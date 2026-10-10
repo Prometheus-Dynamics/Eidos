@@ -154,13 +154,22 @@ fn visible(k: usize, index: usize) -> bool {
     }
 }
 
-fn detector(every: u32) -> TrackedTagDetector {
+/// A tracked detector: full search at the mask `mask_offset`, the windows at
+/// `window_offset`, with or without the full-search window pass.
+fn detector_with(
+    every: u32,
+    mask_offset: i16,
+    window_offset: i16,
+    full_window_pass: bool,
+) -> TrackedTagDetector {
     let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
     let mut policy = QuadDecodePolicy::ADAPTIVE;
     policy.validation = None;
+    let mut mask = ArucoMaskPrepConfig::default();
+    mask.adaptive.offset = mask_offset;
     TrackedTagDetector::new(
         TrackedTagStages {
-            mask: ArucoMaskPrepConfig::default(),
+            mask,
             quads: CandidateQuadFinderConfig::default(),
             decoder: QuadDetectionDecoder::new_with_policy(dict, dict.max_correction_bits, policy),
             validator: MarkerValidator::new(dict, MarkerValidationConfig::DEFAULT),
@@ -175,9 +184,17 @@ fn detector(every: u32) -> TrackedTagDetector {
                 max_missed_frames: 2,
                 ..TagTrackerConfig::DEFAULT
             },
+            window_threshold_offset: window_offset,
+            full_window_pass,
             ..TrackedTagConfig::DEFAULT
         },
     )
+}
+
+/// The default tracked detector: mask offset 7, windows at 3, with the
+/// full-search window pass.
+fn detector(every: u32) -> TrackedTagDetector {
+    detector_with(every, 7, 3, true)
 }
 
 fn run(
@@ -209,10 +226,15 @@ fn signature(out: &TrackedTagOutput) -> Vec<(u32, [[u32; 2]; 4])> {
 fn tracked_frames_report_what_full_search_reports_without_allocating() {
     let pool = BufferPool::lazy(0, FRAMES);
     let frames: Vec<FrameLease> = (0..FRAMES).map(|index| scene(index, &pool)).collect();
-    let mut full = detector(1);
+    // Full search at the mask offset, and at the window offset.
+    let mut full = detector_with(1, 7, 3, false);
+    let mut full_window = detector_with(1, 3, 3, false);
     let mut tracked = detector(8);
-    let (mut full_out, mut tracked_out) =
-        (TrackedTagOutput::default(), TrackedTagOutput::default());
+    let (mut full_out, mut tracked_out, mut window_out) = (
+        TrackedTagOutput::default(),
+        TrackedTagOutput::default(),
+        TrackedTagOutput::default(),
+    );
 
     // Pass 1: tracked against full search, frame by frame.
     let mut tracked_frames = 0;
@@ -222,8 +244,10 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
     for (index, frame) in frames.iter().enumerate() {
         let full_report = run(&mut full, frame, &mut full_out);
         assert!(full_report.plan.full_search.is_some());
+        run(&mut full_window, frame, &mut window_out);
         let report = run(&mut tracked, frame, &mut tracked_out);
         let expected = signature(&full_out);
+        let expected_window = signature(&window_out);
         let visible_count = (0..4).filter(|&k| visible(k, index)).count();
         assert_eq!(expected.len(), visible_count, "frame {index}: scene");
         if report.plan.full_search.is_none() {
@@ -234,15 +258,27 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
             assert!(report.level_pixels < u64::from(WIDTH * HEIGHT / 4));
             recovery_passes += usize::from(report.recovery_pass);
             seen_tracked += tracked_out.validated.kept.items.len();
-            // Every tracked detection is a full-search detection, bit for
-            // bit; new markers may wait for the next full search.
+            // Every tracked detection is a full search's at the window
+            // offset, bit for bit; new markers may wait for the next full
+            // search.
             let got = signature(&tracked_out);
             assert!(
-                got.iter().all(|item| expected.contains(item)),
-                "frame {index}: {got:?} not in {expected:?}"
+                got.iter().all(|item| expected_window.contains(item)),
+                "frame {index}: {got:?} not in {expected_window:?}"
             );
         } else {
-            assert_eq!(signature(&tracked_out), expected, "frame {index}");
+            // A full search keeps every full-search detection; the window
+            // pass adds only detections of the window offset's full search.
+            let got = signature(&tracked_out);
+            assert!(
+                expected.iter().all(|item| got.contains(item)),
+                "frame {index}: {expected:?} not in {got:?}"
+            );
+            assert!(
+                got.iter()
+                    .all(|item| expected.contains(item) || expected_window.contains(item)),
+                "frame {index}: {got:?} is neither full search's"
+            );
         }
         started += report.update.started;
         dropped += report.update.dropped;

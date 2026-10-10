@@ -505,6 +505,8 @@ exceeds `change_threshold`, and when `full_search` is true.
 | `change_step` | int | 8 | 1..=256 | Grid step of the change cue on the level, pixels |
 | `constant_velocity` | bool | true | | Predict with constant velocity; false keeps the last corners |
 | `full_search` | bool | false | | Search this frame in full (on demand), keeping the tracks |
+| `window_threshold_offset` | int | 3 | -255..=255 | Adaptive-mean offset of the window searches (tracked passes, recovery, and the full-search window pass). Full search keeps the mask stage's offset (7 by default). A lower offset keeps low-contrast tags |
+| `full_window_pass` | bool | false | | On a full search, also search the tracks' windows at `window_threshold_offset` and add the window quads that do not repeat a full-search quad (`union_subpixel`), so a held tag does not drop out on full-search frames |
 
 **Track loss.** With `loss_search` `recover` (the default) a track the
 tracked pass misses is searched for again on the same frame in a widened
@@ -523,16 +525,25 @@ test recording this cuts the track-loss full searches by about 60% and the mean
 cost per frame by 12–17% (`docs/stage-timing.md`).
 
 **What a tracked frame guarantees against full search.** A window is
-thresholded with the same kernels as the full level, so a pixel at least the
-threshold radius inside every window edge that is not a frame edge gets the
-same value; a quad is kept only when its corners are outside the window's
-`radius + 2` band. So:
+thresholded with the same kernels as the full level, at the window offset,
+so a pixel at least the threshold radius inside every window edge that is
+not a frame edge gets the same value as on the level at that offset; a quad
+is kept only when its corners are outside the window's `radius + 2` band.
+So:
 
-- every detection of a tracked frame is one full search reports on that
-  frame, with the same id and bit-identical corners (no extra detections;
-  the rule tests the quad corners, so a connected component reaching into
-  the band past its quad corners is the one theoretical exception, measured
-  0 times on the 36h11 test recording);
+- every detection of a tracked frame is an exact detection (same id,
+  bit-identical corners) of a full search on that frame at the mask offset
+  or at the window offset, decoded and validated on that frame (no state is
+  carried over). The rule tests the quad corners, so a connected component
+  reaching into the band past its quad corners is the one theoretical
+  exception; the 36h11 test recording measures none. A tracked frame can
+  report tags that a full search at the mask offset misses: those extras
+  are counted, not an error. With `window_threshold_offset` equal to the
+  mask offset the windows are a subset of full search again;
+- a held tag that a full search at the window offset finds is not lost on a
+  tracked frame when its motion stays within the window margin (a tag lost
+  this way is only one the window offset's full search also misses, which
+  the lower offset causes, not tracking);
 - a tracked tag that stays inside its window is found; one that leaves it
   is found the same frame inside its recovery window (`recover`), and
   otherwise missed on that frame and found by the full search of the next
@@ -545,6 +556,9 @@ same value; a quad is kept only when its corners are outside the window's
   next scheduled full search, within `full_search_every - 1` frames); with
   `loss_full_search_after` K > 1, a tag outside its recovery window can be
   missed up to K frames;
+- with `full_window_pass`, a full-search frame's detections are full search
+  at the mask offset plus the window pass's quads that repeat none of them;
+  where both find a tag, the full search's corners stand;
 - a new tag is found by the next full search, at most
   `full_search_every - 1` frames after it appears;
 - at most `max_tracks` tags are tracked.

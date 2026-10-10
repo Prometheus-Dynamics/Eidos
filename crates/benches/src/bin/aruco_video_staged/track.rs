@@ -101,7 +101,7 @@ impl Default for TrackArgs {
 
 pub(crate) const TRACK_USAGE: &str = "[--track] [--full-every N[,N...]] [--roi-margin PX] \
 [--roi-margin-side F] [--roi-margin-velocity F] [--max-tracks N] [--max-missed N] [--loss-escalation-change C] [--margin-growth-misses N] [--prediction-horizon N] \
-[--loss-search off|next|same|recover] [--recovery-scale F] [--loss-full-after K] [--end-leaving on|off] [--change-threshold T] [--change-step PX] \
+[--loss-search off|next|same|recover] [--recovery-scale F] [--loss-full-after K] [--end-leaving on|off] [--change-threshold T] [--change-step PX] [--window-offset O] [--full-window-pass on|off] \
 [--prediction velocity|position] [--track-log OUT.csv] [--track-misses OUT.csv] [--track-check] [--regime-px SLOW,FAST]";
 
 /// Parses one `--track` option; `false` when `arg` is not one.
@@ -151,6 +151,14 @@ pub(crate) fn parse_track_arg(
         }
         "--change-threshold" => tracking.change_threshold = value(arg)?.parse()?,
         "--change-step" => track.config.change_step = value(arg)?.parse()?,
+        "--window-offset" => track.config.window_threshold_offset = value(arg)?.parse()?,
+        "--full-window-pass" => {
+            track.config.full_window_pass = match value(arg)?.as_str() {
+                "on" => true,
+                "off" => false,
+                other => return Err(format!("--full-window-pass takes on|off, not {other}").into()),
+            }
+        }
         "--prediction" => {
             tracking.prediction = match value(arg)?.as_str() {
                 "velocity" => PredictionMode::ConstantVelocity,
@@ -263,6 +271,35 @@ struct RefMiss {
     full_miss: Option<usize>,
 }
 
+/// Flicker of one tracked detector's output: ids reported on frames t-1 and
+/// t+1 and missing on frame t, a full-search frame.
+#[derive(Default)]
+struct Flicker {
+    older: Vec<u32>,
+    prev: Vec<u32>,
+    prev_full: bool,
+}
+
+impl Flicker {
+    /// Observes frame t+1 with output ids `ids` (sorted, unique); returns the
+    /// flickers of the frame before it.
+    fn observe(&mut self, ids: &[u32], full: bool) -> usize {
+        let count = if self.prev_full {
+            self.older
+                .iter()
+                .filter(|id| ids.binary_search(id).is_ok() && self.prev.binary_search(id).is_err())
+                .count()
+        } else {
+            0
+        };
+        self.older.clone_from(&self.prev);
+        self.prev.clear();
+        self.prev.extend_from_slice(ids);
+        self.prev_full = full;
+        count
+    }
+}
+
 /// Per-id presence bookkeeping of one tracked detector.
 #[derive(Default)]
 struct TagState {
@@ -328,6 +365,24 @@ struct Tracked {
     /// This frame's missed full-search detections: (id, centre, `misses`
     /// index).
     frame_misses: Vec<(u32, [f32; 2], usize)>,
+    flicker: Flicker,
+    flickers: usize,
+    /// Full-search frames that ran the window pass; its windows and added
+    /// detections.
+    window_frames: usize,
+    window_rois: usize,
+    window_added: usize,
+    /// Check (i): tracked detections that match no full-search detection at
+    /// the mask offset or at the window offset, exactly.
+    invalid: usize,
+    /// Check (ii): full-search detections of an acquired tag that tracked
+    /// frames miss although the full search at the window offset finds them.
+    lost: usize,
+    /// Full-search detections of an acquired tag that tracked frames miss
+    /// and the full search at the window offset misses too.
+    lost_inherent: usize,
+    /// Tracked detections that match no reference tag.
+    reference_unmatched: usize,
 }
 
 pub(crate) struct TrackBench {
@@ -344,6 +399,9 @@ pub(crate) struct TrackBench {
     reference_ms: [Vec<f64>; 4],
     /// Fastest tag motion of each frame with a pair, px/frame.
     speeds: Vec<f64>,
+    /// Full search at the window offset, run with `--track-check` for
+    /// check (i).
+    window_pipeline: Option<Pipeline>,
 }
 
 impl TrackBench {
@@ -400,9 +458,25 @@ impl TrackBench {
                     reference_tags: [0; 4],
                     reference_misses: Vec::new(),
                     frame_misses: Vec::new(),
+                    flicker: Flicker::default(),
+                    flickers: 0,
+                    window_frames: 0,
+                    window_rois: 0,
+                    window_added: 0,
+                    invalid: 0,
+                    lost: 0,
+                    lost_inherent: 0,
+                    reference_unmatched: 0,
                 }
             })
             .collect();
+        let window_pipeline = if track.check {
+            let mut window_args = args.clone();
+            window_args.mask.adaptive.offset = track.config.window_threshold_offset;
+            Some(Pipeline::new(&window_args))
+        } else {
+            None
+        };
         let mut log = match &track.log {
             Some(path) => Some(BufWriter::new(fs::File::create(path)?)),
             None => None,
@@ -424,6 +498,7 @@ impl TrackBench {
             previous: Vec::new(),
             reference_ms: Default::default(),
             speeds: Vec::new(),
+            window_pipeline,
         })
     }
 
@@ -432,6 +507,7 @@ impl TrackBench {
         for tracked in &mut self.tracked {
             tracked.detector.reset();
             tracked.states.clear();
+            tracked.flicker = Flicker::default();
         }
         self.previous.clear();
     }
@@ -493,6 +569,18 @@ impl TrackBench {
         let regime = self.regime(&full, score);
         let r = regime as usize;
         self.reference_ms[r].push(reference_ms);
+        // Full search at the window offset, for check (i).
+        let window_full = match self.window_pipeline.as_mut() {
+            Some(window) if score => {
+                window.mask(frame)?;
+                window.quads(frame)?;
+                window.decode(frame)?;
+                window.validate(frame)?;
+                window.refine(frame)?;
+                Some(full_detections(window))
+            }
+            _ => None,
+        };
         for tracked in &mut self.tracked {
             let start = Instant::now();
             let report = tracked
@@ -530,6 +618,24 @@ impl TrackBench {
                 }
             }
             tracked.overflow += report.update.overflow;
+            if report.full_window_pass {
+                tracked.window_frames += 1;
+                tracked.window_rois += report.full_window_rois;
+                tracked.window_added += report.full_window_added;
+            }
+            let mut ids: Vec<u32> = tracked
+                .out
+                .validated
+                .kept
+                .items
+                .iter()
+                .map(|d| d.id)
+                .collect();
+            ids.sort_unstable();
+            ids.dedup();
+            tracked.flickers += tracked
+                .flicker
+                .observe(&ids, report.plan.full_search.is_some());
             if let Some(change) = report.change {
                 tracked.changes.push(f64::from(change));
             }
@@ -538,7 +644,16 @@ impl TrackBench {
             }
             tracked.regimes[r].frames += 1;
             tracked.regimes[r].tracked_frames += usize::from(report.plan.full_search.is_none());
-            let (matched, extra, missed) = tracked.score(index, &full, r);
+            if let Some(window_full) = window_full.as_deref() {
+                tracked.score_exact(&full, window_full);
+            }
+            let (matched, extra, missed) = tracked.score(
+                index,
+                &full,
+                r,
+                report.plan.full_search.is_none(),
+                window_full.as_deref(),
+            );
             if let Some(tags) = tags {
                 tracked.score_reference(tags, pipeline, r);
             }
@@ -584,23 +699,23 @@ impl TrackBench {
             tracked.print(frames, self.level_pixels);
             tracked.print_breakdown(self.frame_size, misses_out.as_mut())?;
             let every = tracked.every as usize;
-            let longest = tracked
-                .stats
-                .values()
-                .map(|s| s.longest_run)
-                .max()
-                .unwrap_or(0);
             let worst_latency = tracked.latencies.iter().copied().max().unwrap_or(0);
-            if longest > 1 {
-                failures.push(format!("N={every}: a miss run of {longest} frames"));
+            if tracked.invalid > 0 {
+                failures.push(format!(
+                    "N={every}: {} tracked detections not exact on their frame",
+                    tracked.invalid
+                ));
+            }
+            if tracked.lost > 0 {
+                failures.push(format!(
+                    "N={every}: {} full-search detections of tracked tags lost on tracked frames (the window offset's full search finds them)",
+                    tracked.lost
+                ));
             }
             if worst_latency >= every.max(1) {
                 failures.push(format!(
                     "N={every}: a new-tag latency of {worst_latency} frames"
                 ));
-            }
-            if tracked.extra > 0 {
-                failures.push(format!("N={every}: {} extra detections", tracked.extra));
             }
         }
         if failures.is_empty() {
@@ -665,6 +780,21 @@ fn full_detections(pipeline: &Pipeline) -> Vec<Detection> {
         .collect()
 }
 
+/// The kept detections of a tracked output, with their corners.
+fn detections_of(out: &TrackedTagOutput) -> Vec<Detection> {
+    out.validated
+        .kept
+        .items
+        .iter()
+        .enumerate()
+        .map(|(k, detection)| Detection {
+            id: detection.id,
+            refined: out.refined.items[k].corners.map(|p| [p.x, p.y]),
+            decoded: out.corners.items[k].corners.map(|p| [p.x, p.y]),
+        })
+        .collect()
+}
+
 fn max_corner_error(a: &Corners, b: &Corners) -> f64 {
     a.iter()
         .zip(b)
@@ -675,20 +805,31 @@ fn max_corner_error(a: &Corners, b: &Corners) -> f64 {
 impl Tracked {
     /// Scores this frame's tracked output against `full`; returns
     /// (matched, extra, missed).
-    fn score(&mut self, index: usize, full: &[Detection], r: usize) -> (usize, usize, usize) {
-        let out = &self.out;
-        let tracked: Vec<Detection> = out
-            .validated
-            .kept
-            .items
-            .iter()
-            .enumerate()
-            .map(|(k, detection)| Detection {
-                id: detection.id,
-                refined: out.refined.items[k].corners.map(|p| [p.x, p.y]),
-                decoded: out.corners.items[k].corners.map(|p| [p.x, p.y]),
-            })
-            .collect();
+    /// Check (i) on this frame: every tracked detection is an exact
+    /// detection of full search at the mask offset or at the window offset.
+    fn score_exact(&mut self, full: &[Detection], window_full: &[Detection]) {
+        for detection in detections_of(&self.out) {
+            let exact = full.iter().chain(window_full).any(|f| {
+                f.id == detection.id && max_corner_error(&f.refined, &detection.refined) <= 1e-4
+            });
+            if !exact {
+                self.invalid += 1;
+            }
+        }
+    }
+
+    /// Scores this frame's tracked output against `full`; returns
+    /// (matched, extra, missed). `tracked_frame`: the frame was tracked
+    /// (windows only), so its misses of acquired tags count as lost.
+    fn score(
+        &mut self,
+        index: usize,
+        full: &[Detection],
+        r: usize,
+        tracked_frame: bool,
+        window: Option<&[Detection]>,
+    ) -> (usize, usize, usize) {
+        let tracked = detections_of(&self.out);
         let mut used = vec![false; tracked.len()];
         // Per id: whether every full-search instance was found.
         let mut found_ids: BTreeMap<u32, bool> = BTreeMap::new();
@@ -738,6 +879,21 @@ impl Tracked {
                     *found = false;
                     missed += 1;
                     let state = &self.states[&f.id];
+                    if tracked_frame && state.present && state.acquired {
+                        // Lost to tracking when the window offset's full search
+                        // finds the tag too (without check: every such miss).
+                        let found_at_window = window.is_none_or(|window| {
+                            window.iter().any(|w| {
+                                w.id == f.id
+                                    && distance(centre(&w.refined), centre(&f.refined)) <= gate
+                            })
+                        });
+                        if found_at_window {
+                            self.lost += 1;
+                        } else {
+                            self.lost_inherent += 1;
+                        }
+                    }
                     self.frame_misses
                         .push((f.id, centre(&f.refined), self.misses.len()));
                     self.misses.push(MissEvent {
@@ -803,6 +959,12 @@ impl Tracked {
     /// `MATCH_RADIUS_RATE` of the tag's side, on the integer quads), and
     /// links each missed tag to the missed full-search detection on it.
     fn score_reference(&mut self, tags: &[ReferenceTag], pipeline: &Pipeline, r: usize) {
+        for d in &self.out.validated.kept.items {
+            let corners = super::corners_f32(&d.quad);
+            if !tags.iter().any(|tag| tag.id == d.id && tag.near(&corners)) {
+                self.reference_unmatched += 1;
+            }
+        }
         for tag in tags {
             self.reference_tags[r] += 1;
             let tracked = self
@@ -1037,6 +1199,15 @@ impl Tracked {
         println!(
             "track matched {}  extra {}  misses {}  longest_miss_run {}",
             self.matched, self.extra, total_misses, longest
+        );
+        println!(
+            "track check (i) invalid {}  (ii) lost {}  (ii) lost_inherent {}  (iii) extra {}  flickers {}",
+            self.invalid, self.lost, self.lost_inherent, self.extra, self.flickers
+        );
+        println!("track reference_unmatched {}", self.reference_unmatched);
+        println!(
+            "track window_pass full_frames {}  windows {}  added {}",
+            self.window_frames, self.window_rois, self.window_added
         );
         let per_tag: Vec<String> = self
             .stats

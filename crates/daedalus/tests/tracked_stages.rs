@@ -101,6 +101,11 @@ fn constants(config: &TrackedDetectConfig) -> Vec<(&'static str, Value)> {
             Value::Int(i64::from(config.loss_full_search_after)),
         ),
         ("downscale_missing", Value::Bool(config.downscale_missing)),
+        (
+            "window_threshold_offset",
+            Value::Int(i64::from(config.window_threshold_offset)),
+        ),
+        ("full_window_pass", Value::Bool(config.full_window_pass)),
     ]
 }
 
@@ -267,6 +272,24 @@ fn cases(dictionary: Dictionary) -> Vec<(String, TrackedDetectConfig)> {
             max_tracks: 2,
             loss_full_search_after: 2,
             loss_escalation_change: 0.0,
+            ..base
+        },
+    ));
+    // The full-search window pass: its windows merge into the full search's
+    // quads (both window offsets, both loss policies that search windows).
+    cases.push((
+        "recover, full-search window pass".into(),
+        TrackedDetectConfig {
+            full_window_pass: true,
+            ..base
+        },
+    ));
+    cases.push((
+        "same_frame, full-search window pass, windows at the mask offset".into(),
+        TrackedDetectConfig {
+            loss_search: LossSearch::SameFrame,
+            full_window_pass: true,
+            window_threshold_offset: 7,
             ..base
         },
     ));

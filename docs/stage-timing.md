@@ -421,15 +421,18 @@ of `radius + 2` level pixels, merged with overlapping windows; decode,
 validation and refinement run on the window quads.
 
 **The contract against full search.** A window is thresholded in place
-(`ArucoMaskPrep::apply_runs_roi_into`) with the full-frame kernels, so its
-pixels at least the radius inside every non-frame edge threshold exactly as
-on the full level, and a quad is kept only when all its corners lie outside
-the band. So, on every frame:
+(`ArucoMaskPrep::apply_runs_roi_into`) with the full-frame kernels at the
+window offset (`window_threshold_offset`, 3 by default; full search keeps
+the mask offset, 7), so its pixels at least the radius inside every non-frame
+edge threshold exactly as on the full level at that offset, and a quad is
+kept only when all its corners lie outside the band. So, on every frame:
 
-- **No extra detections:** every tracked-frame detection is a full-search
-  detection of that frame with the same id and bit-identical corners. (The
-  rule tests quad corners; a connected component reaching into the band
-  beyond its quad corners is the one theoretical exception.)
+- **Valid detections:** every tracked-frame detection is an exact detection
+  (same id, bit-identical corners) of a full search on that frame at the mask
+  offset or at the window offset. The rule tests quad corners; a connected
+  component reaching into the band beyond its quad corners is the one
+  theoretical exception. Extra detections against the mask-offset full search
+  are counted, not failures (see the window offset section below).
 - **Misses:** a tracked tag that stays inside its window is found. A tag
   that left it is missed on that frame and found by the next frame's full
   search (`NextFrame`: missed at most one frame) or by the same frame's
@@ -457,9 +460,13 @@ tag motion in the full-search output: the largest corner displacement, in
 px/frame, of a tag matched to the previous frame's output (same id,
 nearest centre within two sides); `slow` below 5, `medium` below 20, `fast`
 from 20 (`--regime-px SLOW,FAST`), `no_pair` when no tag is on both frames.
-`--track-check` fails the run on a miss run over 1, a latency of N
-or more, or an extra detection; `--track-log OUT.csv` writes one row per
-frame and N. Window, capacity, loss, cue and prediction parameters have
+`--track-check` fails the run on a tracked detection that no full search
+(mask or window offset) reports exactly on its frame, on a full-search
+detection of an acquired tag that a tracked frame misses while the window
+offset's full search finds it, or on a new-tag latency of N or more; extra
+detections are counted. `--window-offset O` and `--full-window-pass on|off`
+set the window threshold offset and the full-search window pass;
+`--track-log OUT.csv` writes one row per frame and N. Window, capacity, loss, cue and prediction parameters have
 options (`--help`).
 
 **The 36h11 test recording, 2042 frames 1280x800, host (x86-64, one core, default
@@ -546,6 +553,76 @@ every frame. The p99 of all frames stays that of a full search: the
 schedule bounds how often one comes, not its cost. The CM5 binaries and run
 script are prepared (`aruco_video_staged --track --full-every 1,4,8,16` on
 each video half); CM5 numbers are to follow.
+
+## Tag tracking: window threshold offset and the full-search window pass (2026-10-09)
+
+The tracked windows threshold at `window_threshold_offset` (3; full search
+keeps the mask offset, 7). The lower offset keeps low-contrast tags that the
+offset-7 windows drop. `full_window_pass` (off by default) also searches the
+tracks' windows at the window offset on full-search frames and adds the
+window quads that repeat no full-search quad, so a held tag does not drop
+out on full-search frames.
+
+Host (x86-64, one core, `--features x86,simd`, 2026-10-09) on the 36h11
+test recording, 2042 frames, reference v4 (4092 tags), `--loss-full-after 0
+--margin-growth-misses 6`, one run per cell. Full search at the mask offset
+finds 3531 (the reference's 4092 includes tags it misses); full search at
+the window offset finds 3650. `tracked/pipe` is the tracked frames' mean cost
+over the same run's full pipeline mean; `full/pipe` the full-search frames'.
+
+| window offset | window pass | N | reference found | extra vs full search | lost (window full search finds it) | lost (it misses too) | flickers | tracked/pipe | full/pipe |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 7 (former) | off | 4 | 3498 | 0 | 0 | 0 | 27 | 0.306 | 1.019 |
+| 7 (former) | off | 8 | 3463 | 0 | 0 | 0 | 13 | 0.290 | 1.030 |
+| 7 (former) | off | 16 | 3398 | 0 | 0 | 0 | 5 | 0.285 | 1.048 |
+| 3 | off | 4 | 3587 | 107 | 0 | 7 | 38 | 0.362 | 1.072 |
+| 3 | off | 8 | 3572 | 122 | 0 | 9 | 21 | 0.351 | 1.006 |
+| 3 | off | 16 | 3504 | 122 | 0 | 10 | 10 | 0.338 | 1.111 |
+| 3 | on | 4 | 3617 | 134 | 0 | 7 | 27 | 0.387 | 1.280 |
+| 3 | on | 8 | 3587 | 135 | 0 | 9 | 16 | 0.386 | 1.317 |
+| 3 | on | 16 | 3510 | 128 | 0 | 10 | 8 | 0.360 | 1.250 |
+| 4 | on | 4 | 3601 | 112 | 0 | 3 | 29 | 0.360 | 1.234 |
+| 4 | on | 8 | 3567 | 111 | 0 | 5 | 14 | 0.335 | 1.246 |
+| 4 | on | 16 | 3493 | 105 | 0 | 6 | 7 | 0.313 | 1.202 |
+| 5 | on | 4 | 3577 | 85 | 0 | 1 | 31 | 0.349 | 1.263 |
+| 5 | on | 8 | 3543 | 84 | 0 | 3 | 16 | 0.330 | 1.216 |
+| 5 | on | 16 | 3470 | 79 | 0 | 3 | 6 | 0.327 | 1.324 |
+
+- **Check (i):** 0 invalid tracked detections in every run (each one is an
+  exact detection of a full search at the mask or the window offset on its
+  frame).
+- **Check (ii):** the literal form (a full-search detection of an acquired
+  tag is lost on a tracked frame) fails at offset 3 with 7 to 10 misses per
+  run. Every one of them is a detection that the full search at the window
+  offset also misses on that frame, so no held tag is lost to tracking; the
+  lower offset itself changes which quads decode. The check now counts only
+  the tracking-attributable losses (the window-offset full search finds the
+  tag) and reports the rest separately; the count of those is 0 in every run.
+- **Extras** (check iii) are counted against the mask-offset full search. At
+  offset 3 they are 107 to 135 per run, and reference tags they match are
+  included in the recall above. Recall at N = 8 rises from 3463 (offset 7) to
+  3572 (offset 3, no pass) and 3587 (offset 3 with the pass), 0 reference-
+  unmatched tracked detections. Offset 5 leaves 1 to 2 reference-unmatched
+  detections per run (not crop-checked).
+- **Flicker**, tags on frames t-1 and t+1 but missing on a full-search frame t
+  (N = 8): 13 at offset 7, 21 at offset 3, 16 at offset 3 with the window pass.
+  The window pass removes about a quarter of the offset-3 flicker, not all.
+- **Cost of the window pass on full-search frames.** Three interleaved rounds
+  at N = 8 on one core (host, `taskset -c 7`), full frame / full pipeline of
+  the same run: pass off 1.10, 0.94, 1.09; pass on 1.32, 1.35, 1.18. The pass
+  adds about a quarter of a full frame (median +0.19 ms absolute, 0.09 to 0.60
+  ms over the rounds). The added quads (about 2.3 per full-search frame) are
+  mostly decoded and rejected. The tracked frames at offset 3 cost about 18%
+  more than at offset 7 (tracked/pipe 0.386 against 0.326 in the same rounds).
+- **Decision.** `window_threshold_offset` 3 is the default: about +3% recall at
+  N = 8 for about +18% on tracked frames. `full_window_pass` stays off: its
+  added cost on full-search frames is not small (aim: about 0.05 ms on the
+  CM5, the window pass's cost on tracked frames), and its recall gain at N = 8
+  is 15 tags. It is measured in the CM5 package as its own mode. Offset 7 with
+  the pass off reproduces the former tracked detector exactly (3463 at N = 8).
+
+CM5 numbers are not measured here (the CM5 package for this change is in
+`eidos-session/wo/cm5`, not yet run).
 
 ## Tag tracking: cheaper track loss (staged recovery)
 

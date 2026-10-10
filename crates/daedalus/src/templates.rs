@@ -449,6 +449,12 @@ tracking_overrides! {
     change_step: usize,
     /// Predict tags with constant velocity.
     constant_velocity: bool,
+    /// Adaptive-mean offset of the window searches; full search keeps the
+    /// mask offset.
+    window_threshold_offset: i16,
+    /// On full-search frames, also search the tracks' windows and add the
+    /// quads full search did not find.
+    full_window_pass: bool,
 }
 
 /// Shape of a tracked detector graph: the tracked group and the same

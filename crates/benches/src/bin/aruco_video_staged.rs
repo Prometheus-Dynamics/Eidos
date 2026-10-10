@@ -148,6 +148,7 @@ enum Predecode {
     Refine,
 }
 
+#[derive(Clone)]
 struct Args {
     video: PathBuf,
     width: usize,

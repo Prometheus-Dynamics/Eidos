@@ -17,9 +17,9 @@ use eidos_core::FrameLease;
 use eidos_daedalus::aruco::{Dictionary, Lens, MultiTagPoseConfig, PoseConfig};
 use eidos_daedalus::templates::{
     CameraInput, DetectorTemplate, MaskRoute, MultiTagPoseTemplate, SearchMode, StructuredInput,
-    TrackedDetectorTemplate, detector_document, detector_graph, detector_group_document,
-    detector_group_document_for, detector_group_graph, detector_group_graph_for, ports,
-    tracked_detector_graph,
+    TrackedDetectorTemplate, TrackingOverrides, detector_document, detector_graph,
+    detector_group_document, detector_group_document_for, detector_group_graph,
+    detector_group_graph_for, ports, tracked_detector_graph,
 };
 use eidos_daedalus::types::{
     CameraCalibration, CameraExtrinsics, KnownTagPoses, KnownTagValue, MultiTagPose, Pose3,
@@ -724,6 +724,20 @@ fn detection_set(output: &common::Output) -> Vec<(u32, [[u32; 2]; 4])> {
     set
 }
 
+/// A tracked template whose windows threshold at the mask offset (7), as
+/// full search does: tracked frames then report exactly what the full group
+/// reports (the default windows are at offset 3 and may report more).
+fn mask_offset_tracked(dictionary: Dictionary, full_search_every: u32) -> TrackedDetectorTemplate {
+    TrackedDetectorTemplate {
+        tracking: TrackingOverrides {
+            window_threshold_offset: Some(7),
+            full_window_pass: Some(false),
+            ..TrackingOverrides::default()
+        },
+        ..TrackedDetectorTemplate::new(dictionary, full_search_every)
+    }
+}
+
 #[test]
 fn tracked_group_reports_what_the_full_group_reports() {
     let registry = registry();
@@ -758,14 +772,8 @@ fn tracked_group_reports_what_the_full_group_reports() {
         );
         let mut tracked = compile(
             &registry,
-            detector_group_graph_for(
-                &registry,
-                dictionary,
-                SearchMode::Tracked {
-                    full_search_every: 4,
-                },
-            )
-            .expect("tracked"),
+            tracked_detector_graph(&registry, &mask_offset_tracked(dictionary, 4))
+                .expect("tracked"),
         );
         for (index, frame) in frames.iter().enumerate() {
             let expected = run_graph(&mut full, frame);
@@ -813,14 +821,8 @@ fn tracked_group_matches_full_search_on_the_webcam_stills() {
         let expected = run_graph(&mut full, &frame);
         let mut tracked = compile(
             &registry,
-            detector_group_graph_for(
-                &registry,
-                Dictionary::AprilTag16h5,
-                SearchMode::Tracked {
-                    full_search_every: 8,
-                },
-            )
-            .expect("tracked"),
+            tracked_detector_graph(&registry, &mask_offset_tracked(Dictionary::AprilTag16h5, 8))
+                .expect("tracked"),
         );
         for pass in ["full search", "tracked frame"] {
             let actual = run_graph(&mut tracked, &frame);
@@ -869,7 +871,7 @@ fn tracked_template_takes_the_pose_tails() {
                 pose: Some(pose),
                 multi_tag_pose: Some(multi_tag_pose),
                 camera: CameraInput::Constant(scene_camera()),
-                ..TrackedDetectorTemplate::new(Dictionary::Aruco4x4_50, 4)
+                ..mask_offset_tracked(Dictionary::Aruco4x4_50, 4)
             },
         )
         .expect("tracked graph"),

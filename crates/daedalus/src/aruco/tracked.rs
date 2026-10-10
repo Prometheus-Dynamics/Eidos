@@ -354,6 +354,18 @@ pub struct TrackedDetectConfig {
         description = "Search this frame in full (on demand); the track table is kept."
     )]
     pub full_search: bool,
+    #[port(
+        default = 3,
+        min = -255,
+        max = 255,
+        description = "Adaptive-mean offset of the window searches (tracked passes and recovery); full search keeps the mask offset."
+    )]
+    pub window_threshold_offset: i16,
+    #[port(
+        default = false,
+        description = "On a full-search frame, also search the tracks' windows at window_threshold_offset and add the quads full search did not find."
+    )]
+    pub full_window_pass: bool,
 }
 
 impl Default for TrackedDetectConfig {
@@ -413,6 +425,8 @@ impl Default for TrackedDetectConfig {
             change_step: TrackedTagConfig::DEFAULT.change_step,
             constant_velocity: true,
             full_search: false,
+            window_threshold_offset: TrackedTagConfig::DEFAULT.window_threshold_offset,
+            full_window_pass: TrackedTagConfig::DEFAULT.full_window_pass,
         }
     }
 }
@@ -508,6 +522,8 @@ impl TrackedDetectConfig {
                 ..TagTrackerConfig::DEFAULT
             },
             change_step: self.change_step,
+            window_threshold_offset: self.window_threshold_offset,
+            full_window_pass: self.full_window_pass,
         }
     }
 

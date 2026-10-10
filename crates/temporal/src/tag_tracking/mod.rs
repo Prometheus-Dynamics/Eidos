@@ -459,6 +459,18 @@ impl TagTracker {
         self.plan
     }
 
+    /// Windows of the tracks as the current frame's tracked pass would
+    /// search them, whatever the frame's plan: the previous frame's tracks
+    /// predicted to the current frame. Used on full-search frames by the
+    /// window pass that keeps a held tag from dropping out on them.
+    /// Replaces [`Self::rois`]; no allocation.
+    pub fn fill_predicted_rois(&mut self) -> usize {
+        self.rois.clear();
+        let (width, height) = self.frame_size;
+        self.fill_rois(self.plan.frame, width, height);
+        self.rois.len()
+    }
+
     /// Turns the current frame into a full search after its tracked pass
     /// (for [`LossSearch::SameFrame`]); the detector then searches it in
     /// full and passes those detections to [`Self::update`].

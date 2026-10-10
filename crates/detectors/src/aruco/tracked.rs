@@ -7,42 +7,56 @@
 //! [`eidos_temporal::TagTracker`] that plans every frame:
 //!
 //! - a **full-search frame** runs the chain on the whole level, exactly as
-//!   the untracked pipeline does;
+//!   the untracked pipeline does (with [`TrackedTagConfig::full_window_pass`],
+//!   also the tracks' windows at the window threshold offset, merged into the
+//!   same decode);
 //! - a **tracked frame** runs mask prep and the quad search only in one
 //!   window per track around its predicted corners (merged where windows
 //!   overlap), then decode, validation and refinement on those quads.
 //!
 //! # What "tracked" guarantees against full search
 //!
-//! Mask prep thresholds a window with the same kernels, so a level pixel at
-//! least the threshold radius from every window edge that is not also a
-//! level edge gets the value it has on the full level. Each window is grown
-//! by a band of `radius + 2` level pixels around the track's predicted
-//! region, and a candidate quad is kept only when every corner lies outside
-//! that band: its contour lies on pixels that threshold exactly as on the
-//! full level. Such a quad is the quad full search finds for that contour,
-//! bit for bit, so decode, validation and refinement (which read the full
-//! frame) report the same id, rotation and corners. Hence:
+//! Windows threshold at [`TrackedTagConfig::window_threshold_offset`] (3 by
+//! default), full search at the mask stage's offset (7 in the default
+//! stages). A window pixel at least the threshold radius from every window
+//! edge that is not also a level edge gets the value it has on the level
+//! at that offset. Each window is grown by a band of `radius + 2` level
+//! pixels around the track's predicted region, and a candidate quad is kept
+//! only when every corner lies outside that band: its contour lies on
+//! pixels that threshold exactly as on the level. Such a quad is the quad a
+//! full search at the window offset finds for that contour, bit for bit, so
+//! decode, validation and refinement (which read the full frame) report the
+//! same id, rotation and corners. Hence:
 //!
-//! - **no extra detections**: every detection of a tracked frame is a
-//!   detection full search reports on that frame, with identical corners.
-//!   The interior rule tests the quad's corners, not the whole connected
-//!   component: a component that reaches into the band past its quad
-//!   corners could in principle threshold differently; the windows are
-//!   sized so a tracked tag's border lies well inside, and the recorded-video
-//!   check in `docs/stage-timing.md` measures 0 extra detections;
-//! - **misses**: a tag whose motion since its last sighting stays within
-//!   the window margin is found. With [`LossSearch::Recover`] (the default)
-//!   one that left its window is searched for the same frame in a widened
-//!   window around its track only (found there, it is not missed; a
-//!   recovery window is exact like any window), and if that fails the next
-//!   frame is a full search once the track has `loss_full_search_after`
-//!   (1) blind misses: a tag full search keeps finding is missed for at
-//!   most one frame. A miss with an undecodable candidate quad at the
-//!   prediction is not blind (full search fails on the same quad), so a
-//!   tag that jumped while a lookalike quad sat at its prediction is the
-//!   one way to a longer miss. [`LossSearch::NextFrame`] searches in full
-//!   after every miss, [`LossSearch::SameFrame`] repeats the frame in full;
+//! - **valid detections**: every detection of a tracked frame is an exact
+//!   detection (same id, corners) of a full search at the mask offset or at
+//!   the window offset on that frame, decoded and validated on that frame:
+//!   nothing is carried over from earlier frames;
+//! - **no loss on tracked frames**: a full-search detection of a tag the
+//!   tracker holds is found on a tracked frame when its motion since the
+//!   last sighting stays within the window margin. With
+//!   [`LossSearch::Recover`] (the default) one that left its window is
+//!   searched for the same frame in a widened window around its track only
+//!   (found there, it is not missed; a recovery window is exact like any
+//!   window), and if that fails the next frame is a full search once the
+//!   track has `loss_full_search_after` (1) blind misses: a tag full search
+//!   keeps finding is missed for at most one frame. A miss with an
+//!   undecodable candidate quad at the prediction is not blind (full search
+//!   fails on the same quad), so a tag that jumped while a lookalike quad
+//!   sat at its prediction is the one way to a longer miss.
+//!   [`LossSearch::NextFrame`] searches in full after every miss,
+//!   [`LossSearch::SameFrame`] repeats the frame in full;
+//! - **extra detections**: a tracked frame can report a tag that full search
+//!   at the mask offset misses (the window offset is lower, so it keeps
+//!   low-contrast tags). Those are counted, not failures. Setting
+//!   `window_threshold_offset` to the mask offset makes the windows a subset
+//!   of full search again;
+//! - **full-search frames** run the full search at the mask offset and, with
+//!   [`TrackedTagConfig::full_window_pass`], also the tracks' windows at the
+//!   window offset: the window quads that do not repeat a full-search quad
+//!   join it ([`union_subpixel`]), so a held low-contrast tag does not drop
+//!   out on every full-search frame. The full search's corners stand where
+//!   both find a tag;
 //! - **new tags** are found by the next full search, at most
 //!   `full_search_every - 1` frames after they appear, or sooner (the
 //!   change cue, a loss, a request, or a window that already covers them);
@@ -97,13 +111,27 @@ pub struct TrackedTagConfig {
     /// Grid step of the change cue ([`FrameChangeCue`]) on the level, in
     /// pixels; the cue runs only with a non-zero `change_threshold`.
     pub change_step: usize,
+    /// Adaptive-mean offset of the window searches (tracked passes, the
+    /// recovery pass and the full-search window pass). Full search keeps
+    /// the mask stage's offset. A lower offset keeps low-contrast tags
+    /// that full search at the mask offset drops.
+    pub window_threshold_offset: i16,
+    /// On a full-search frame, also search the tracks' windows (the
+    /// previous frame's tracks predicted to this frame) at
+    /// `window_threshold_offset` and add the detections full search did
+    /// not report, so a held tag does not drop out on full-search frames.
+    pub full_window_pass: bool,
 }
 
 impl TrackedTagConfig {
-    /// [`TagTrackerConfig::DEFAULT`], change cue every 8 level pixels.
+    /// [`TagTrackerConfig::DEFAULT`], change cue every 8 level pixels,
+    /// window threshold offset 3, full-search window pass off (its cost on
+    /// full-search frames is not small; see `docs/stage-timing.md`).
     pub const DEFAULT: Self = Self {
         tracking: TagTrackerConfig::DEFAULT,
         change_step: 8,
+        window_threshold_offset: 3,
+        full_window_pass: false,
     };
 }
 
@@ -159,6 +187,13 @@ pub struct TrackedFrameReport {
     pub recovery_rois: usize,
     /// Detections the recovery pass added.
     pub recovered: usize,
+    /// A full-search frame ran the window pass ([`TrackedTagConfig::full_window_pass`]).
+    pub full_window_pass: bool,
+    /// Windows of the full-search window pass (after merging).
+    pub full_window_rois: usize,
+    /// Candidate quads the full-search window pass added to the full
+    /// search's (the ones not repeating a full-search quad).
+    pub full_window_added: usize,
     /// Missed tracks whose recovery window held a candidate quad at the
     /// prediction that did not decode: full search fails on it too, so
     /// these misses do not bring on a full search.
@@ -171,6 +206,7 @@ pub struct TrackedFrameReport {
 /// Tracked ArUco/AprilTag detector; see the module docs.
 pub struct TrackedTagDetector {
     search: TrackWindowSearch,
+    full_window_pass: bool,
     decoder: QuadDetectionDecoder,
     validator: MarkerValidator,
     refiner: CornerRefiner,
@@ -183,13 +219,20 @@ pub struct TrackedTagDetector {
     decoded_corners: RefinedCorners,
     /// Detections of the recovery pass, before they join the output.
     recovered: TrackedTagOutput,
+    /// Candidate quads of the full-search window pass, and their sub-pixel
+    /// corners in frame pixels.
+    window_quads: ArucoQuads,
+    window_subpixel: RefinedCorners,
 }
 
 impl TrackedTagDetector {
     pub fn new(stages: TrackedTagStages, config: TrackedTagConfig) -> Self {
         let max_tracks = config.tracking.max_tracks;
+        let mut window_mask = stages.mask;
+        window_mask.adaptive.offset = config.window_threshold_offset;
         Self {
-            search: TrackWindowSearch::new(stages.mask, stages.quads, max_tracks),
+            search: TrackWindowSearch::new(stages.mask, window_mask, stages.quads, max_tracks),
+            full_window_pass: config.full_window_pass,
             decoder: stages.decoder,
             validator: stages.validator,
             refiner: stages.refiner,
@@ -201,6 +244,8 @@ impl TrackedTagDetector {
             decoded: ArucoDetections::default(),
             decoded_corners: RefinedCorners::default(),
             recovered: TrackedTagOutput::default(),
+            window_quads: ArucoQuads::default(),
+            window_subpixel: RefinedCorners::default(),
         }
     }
 
@@ -289,13 +334,44 @@ impl TrackedTagDetector {
                     .apply_full_into(args.level, &mut self.level_quads)?;
                 self.decode_chain(args.frame, level_size, frame_size, out)?;
             }
+            report.candidate_quads = self.level_quads.items.len();
         } else {
             report.level_pixels = self
                 .search
                 .apply_full_into(args.level, &mut self.level_quads)?;
-            self.decode_chain(args.frame, level_size, frame_size, out)?;
+            report.candidate_quads = self.level_quads.items.len();
+            rescale_quads_subpixel(
+                &self.level_quads,
+                (level_size.0 as usize, level_size.1 as usize),
+                (frame_size.0 as usize, frame_size.1 as usize),
+                self.edge_offset,
+                &mut self.subpixel,
+            );
+            if self.full_window_pass && self.tracker.fill_predicted_rois() > 0 {
+                // The held tags' windows at the window offset join the full
+                // search's quads (`union_subpixel`: a window quad that repeats
+                // a full-search quad is dropped, so the full search's corners
+                // stand), and one decode reads them all.
+                report.full_window_pass = true;
+                report.level_pixels += self.search.apply_windows_into(
+                    args.level,
+                    self.tracker.rois(),
+                    frame_size,
+                    &mut self.window_quads,
+                )?;
+                report.full_window_rois = self.search.rois().len();
+                rescale_quads_subpixel(
+                    &self.window_quads,
+                    (level_size.0 as usize, level_size.1 as usize),
+                    (frame_size.0 as usize, frame_size.1 as usize),
+                    self.edge_offset,
+                    &mut self.window_subpixel,
+                );
+                report.full_window_added =
+                    union_subpixel(&mut self.subpixel, &self.window_subpixel);
+            }
+            self.decode_subpixel(args.frame, out)?;
         }
-        report.candidate_quads = self.level_quads.items.len();
         report.update = self.tracker.update(detection_pairs(out));
         report.plan = self.tracker.plan();
         report.tracks = self.tracker.tracks().len();
@@ -327,6 +403,16 @@ impl TrackedTagDetector {
             self.edge_offset,
             &mut self.subpixel,
         );
+        self.decode_subpixel(frame, out)
+    }
+
+    /// Decode, validation and refinement of the sub-pixel quads
+    /// (`self.subpixel`).
+    fn decode_subpixel(
+        &mut self,
+        frame: &FrameLease,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<()> {
         self.decoder.apply_subpixel_into(
             DecodeSubpixelQuadsArgs {
                 frame,
@@ -461,6 +547,9 @@ pub fn mark_unreadable_tracks(tracker: &mut TagTracker, quads: &RefinedCorners) 
 /// full search finds). Scratch lives in the stage; after warm-up no call
 /// allocates.
 pub struct TrackWindowSearch {
+    /// Full-level mask prep (the mask stage's offset).
+    full_mask_prep: ArucoMaskPrep,
+    /// Window mask prep ([`TrackedTagConfig::window_threshold_offset`]).
     mask_prep: ArucoMaskPrep,
     quad_finder: CandidateQuadFinder,
     runs: CompactRunImage,
@@ -470,14 +559,18 @@ pub struct TrackWindowSearch {
 }
 
 impl TrackWindowSearch {
-    /// `max_windows`: the window list's room (the tracker's `max_tracks`).
+    /// `full_mask`: the full-level mask prep; `window_mask`: the window
+    /// mask prep (same radius, the window offset). `max_windows`: the
+    /// window list's room (the tracker's `max_tracks`).
     pub fn new(
-        mask: ArucoMaskPrepConfig,
+        full_mask: ArucoMaskPrepConfig,
+        window_mask: ArucoMaskPrepConfig,
         quads: CandidateQuadFinderConfig,
         max_windows: usize,
     ) -> Self {
         Self {
-            mask_prep: ArucoMaskPrep::new(mask),
+            full_mask_prep: ArucoMaskPrep::new(full_mask),
+            mask_prep: ArucoMaskPrep::new(window_mask),
             quad_finder: CandidateQuadFinder::new(quads),
             runs: CompactRunImage::default(),
             roi_quads: ArucoQuads::default(),
@@ -505,7 +598,7 @@ impl TrackWindowSearch {
         quads: &mut ArucoQuads,
     ) -> EidosResult<u64> {
         self.rois.clear();
-        self.mask_prep.apply_runs_into(level, &mut self.runs)?;
+        self.full_mask_prep.apply_runs_into(level, &mut self.runs)?;
         self.quad_finder.apply_runs_into(&self.runs, quads)?;
         let (width, height) = size_of_frame(level);
         Ok(u64::from(width) * u64::from(height))
@@ -568,6 +661,33 @@ impl TrackWindowSearch {
         }
         Ok(pixels)
     }
+}
+
+/// Whether a quad with `corners` repeats one of `known`: its centre within
+/// half its side of a known quad's centre, the same physical quad found
+/// twice (by two windows, or by a window and a full search).
+pub fn repeats_quad(known: &[RefinedQuad], corners: &[PointF; 4]) -> bool {
+    let (x, y) = quad_centre(corners);
+    let side = quad_side(corners);
+    known.iter().any(|k| {
+        let (kx, ky) = quad_centre(&k.corners);
+        ((kx - x).powi(2) + (ky - y).powi(2)).sqrt() < 0.5 * side
+    })
+}
+
+/// Appends to `full` the quads of `extra` that do not repeat one of
+/// `full`'s quads ([`repeats_quad`]), in order; returns how many. Both are
+/// sub-pixel quads in the same pixels. No allocation once `full` has room.
+pub fn union_subpixel(full: &mut RefinedCorners, extra: &RefinedCorners) -> usize {
+    let known = full.items.len();
+    let mut added = 0;
+    for quad in &extra.items {
+        if !repeats_quad(&full.items[..known], &quad.corners) {
+            full.items.push(*quad);
+            added += 1;
+        }
+    }
+    added
 }
 
 fn quad_centre(corners: &[PointF; 4]) -> (f32, f32) {
@@ -696,6 +816,42 @@ mod tests {
         let mut rois = vec![roi(0, 0, 10, 10), roi(10, 0, 10, 10)];
         merge_overlapping(&mut rois);
         assert_eq!(rois.len(), 2);
+    }
+
+    fn quad_at(x: f32, y: f32, side: f32) -> RefinedQuad {
+        let h = side * 0.5;
+        RefinedQuad {
+            corners: [
+                PointF { x: x - h, y: y - h },
+                PointF { x: x + h, y: y - h },
+                PointF { x: x + h, y: y + h },
+                PointF { x: x - h, y: y + h },
+            ],
+            refined: true,
+        }
+    }
+
+    #[test]
+    fn a_window_quad_repeating_a_full_quad_is_dropped() {
+        let mut full = RefinedCorners {
+            items: vec![quad_at(100.0, 100.0, 40.0)],
+        };
+        let extra = RefinedCorners {
+            items: vec![
+                // Centre 5 px from the full quad (half side 20): the same tag.
+                quad_at(105.0, 100.0, 40.0),
+                // Far away: a new tag.
+                quad_at(300.0, 200.0, 40.0),
+                // Repeats the second one of this set, but not the full quad:
+                // the full quads are the only ones it is checked against.
+                quad_at(301.0, 200.0, 40.0),
+            ],
+        };
+        assert_eq!(union_subpixel(&mut full, &extra), 2);
+        let centres: Vec<(f32, f32)> = full.items.iter().map(|q| quad_centre(&q.corners)).collect();
+        assert_eq!(centres, [(100.0, 100.0), (300.0, 200.0), (301.0, 200.0)]);
+        // Nothing is added twice when the same set is merged again.
+        assert_eq!(union_subpixel(&mut full, &extra), 0);
     }
 
     #[test]

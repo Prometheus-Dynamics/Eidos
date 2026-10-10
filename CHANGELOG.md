@@ -6,6 +6,22 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Tracked detector: a lower threshold offset in the tracked windows.**
+  The tracked windows (tracked passes and recovery) threshold with
+  `window_threshold_offset` (default 3, was the mask stage's 7); full search
+  keeps the mask stage's offset. On the recorded test video (reference v4,
+  N = 8, `--loss-full-after 0 --margin-growth-misses 6`) this finds more real
+  low-contrast tags on tracked frames. Full-search frames also search the
+  tracks' windows at the window offset when `full_window_pass` is on (off by
+  default: it adds about a quarter to a full-search frame's cost on the host)
+  and add the window quads that do not repeat a full-search quad, so a held
+  tag does not drop out on every full-search frame. Full search itself is
+  unchanged. `TrackingOverrides` and the tracked group expose both ports;
+  `window_threshold_offset = 7` with `full_window_pass = false` reproduces
+  the former behaviour. The `--track-check` guarantee changed: tracked
+  detections must be exact detections of a full search on their frame,
+  full-search detections of held tags must not be lost on tracked frames,
+  and extra detections are counted, not failures.
 - **Quick backend coverage check for nodes.** `scripts/simd-coverage.sh`
   runs every Daedalus catalog node once per input in the `simd`, `x86` and
   (under qemu) `neon` builds and prints which backend each one actually ran,
