@@ -624,6 +624,47 @@ over the same run's full pipeline mean; `full/pipe` the full-search frames'.
 CM5 numbers are not measured here (the CM5 package for this change is in
 `eidos-session/wo/cm5`, not yet run).
 
+## Tag tracking: the offset-7 retry and the window-only pass (2026-10-09, follow-up)
+
+- **Retry at the mask offset.** A held track whose tracked window gives no
+  detection is searched again in its window (widened as recovery widens it)
+  at the mask offset (7) before it counts as missed. Daedalus runs the same
+  retry in its recovery stage (`TrackWindows.full_mask`).
+- **Window-only pass (opt-in).** A track is window-only when its last
+  sighting came from a window and no full search has confirmed it
+  (`TagTrack::window_only`). On full-search frames only those tracks are
+  searched in their predicted windows at the window offset; quads that repeat a
+  full-search quad are dropped before decoding. Detector option
+  (`full_window_pass`, bench `--full-window-pass on`); not a Daedalus port.
+
+Host, 2042 frames, reference v4 (4092 tags), `--track-check`, k0g6 (one run per
+cell; `lost` is the tracking loss, `lost_inherent` the miss the window-offset
+full search also has):
+
+| window | window-only pass | N | reference found | lost | lost_inherent | flickers | extra |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 7 | off | 4 / 8 / 16 | 3498 / 3463 / 3398 | 0 | 0 | 27 / 13 / 5 | 0 |
+| 3 | off | 4 / 8 / 16 | 3603 / 3587 / 3522 | 0 | 0 | 42 / 22 / 10 | 104 / 117 / 117 |
+| 3 | on | 4 / 8 / 16 | 3636 / 3609 / 3535 | 0 | 0 | 30 / 17 / 8 | 133 / 134 / 127 |
+
+- **Check (ii) is literal now:** `lost + lost_inherent` must be 0. It is 0 in every
+  row. Before the retry, one miss on the recorded test video's first half at N = 8
+  (frame 660, tag 9, an acquired tag seen from frame 569) was a window-offset
+  loss the offset-7 full search finds too (`lost_inherent` 1); with the retry it
+  is found.
+- **The CM5 timing/check discrepancy** was a classification artefact, not a
+  second loss: without `--track-check` the window-offset full search is not run,
+  so every acquired miss was counted as `lost`. Unchecked misses are now
+  counted as `lost_unclassified`; the checked run is the one that classifies.
+- **Cost of the window-only pass on full-search frames** (host, N = 8, three
+  interleaved rounds, full frame / full pipeline of the same run): off 1.08,
+  0.99, 1.08; on 1.32, 1.37, 1.24. That is about +25 % of a full frame, far above
+  the 5–6 % rule, so it stays opt-in. The cost is the per-window search, not the
+  decode (dropping the repeated quads did not change it).
+- **Retry cost** is not isolated (the retry only runs on frames with a missed
+  track; the host timing is too noisy to separate it). Recovery passes per tracked
+  frame at N = 8: about 0.40.
+
 ## Tag tracking: cheaper track loss (staged recovery)
 
 On the CM5 at N = 8, 179 of half A's 270 full searches were track-loss

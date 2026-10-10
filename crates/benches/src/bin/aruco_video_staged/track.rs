@@ -383,6 +383,9 @@ struct Tracked {
     lost_inherent: usize,
     /// Tracked detections that match no reference tag.
     reference_unmatched: usize,
+    /// Misses of acquired tags on tracked frames, unclassified (no
+    /// --track-check: the window-offset full search was not run).
+    unclassified: usize,
 }
 
 pub(crate) struct TrackBench {
@@ -467,6 +470,7 @@ impl TrackBench {
                     lost: 0,
                     lost_inherent: 0,
                     reference_unmatched: 0,
+                    unclassified: 0,
                 }
             })
             .collect();
@@ -706,10 +710,10 @@ impl TrackBench {
                     tracked.invalid
                 ));
             }
-            if tracked.lost > 0 {
+            if tracked.lost + tracked.lost_inherent > 0 {
                 failures.push(format!(
-                    "N={every}: {} full-search detections of tracked tags lost on tracked frames (the window offset's full search finds them)",
-                    tracked.lost
+                    "N={every}: {} full-search detections of tracked tags lost on tracked frames ({} the window offset's full search finds too)",
+                    tracked.lost + tracked.lost_inherent, tracked.lost
                 ));
             }
             if worst_latency >= every.max(1) {
@@ -888,10 +892,12 @@ impl Tracked {
                                     && distance(centre(&w.refined), centre(&f.refined)) <= gate
                             })
                         });
-                        if found_at_window {
-                            self.lost += 1;
-                        } else {
-                            self.lost_inherent += 1;
+                        match window {
+                            // Without --track-check the window search is not
+                            // run: the miss is not classified.
+                            None => self.unclassified += 1,
+                            Some(_) if found_at_window => self.lost += 1,
+                            Some(_) => self.lost_inherent += 1,
                         }
                     }
                     self.frame_misses
@@ -1205,6 +1211,7 @@ impl Tracked {
             self.invalid, self.lost, self.lost_inherent, self.extra, self.flickers
         );
         println!("track reference_unmatched {}", self.reference_unmatched);
+        println!("track lost_unclassified {}", self.unclassified);
         println!(
             "track window_pass full_frames {}  windows {}  added {}",
             self.window_frames, self.window_rois, self.window_added

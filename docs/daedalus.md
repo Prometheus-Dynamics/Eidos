@@ -506,7 +506,6 @@ exceeds `change_threshold`, and when `full_search` is true.
 | `constant_velocity` | bool | true | | Predict with constant velocity; false keeps the last corners |
 | `full_search` | bool | false | | Search this frame in full (on demand), keeping the tracks |
 | `window_threshold_offset` | int | 3 | -255..=255 | Adaptive-mean offset of the window searches (tracked passes, recovery, and the full-search window pass). Full search keeps the mask stage's offset (7 by default). A lower offset keeps low-contrast tags |
-| `full_window_pass` | bool | false | | On a full search, also search the tracks' windows at `window_threshold_offset` and add the window quads that do not repeat a full-search quad (`union_subpixel`), so a held tag does not drop out on full-search frames |
 
 **Track loss.** With `loss_search` `recover` (the default) a track the
 tracked pass misses is searched for again on the same frame in a widened
@@ -556,8 +555,7 @@ So:
   next scheduled full search, within `full_search_every - 1` frames); with
   `loss_full_search_after` K > 1, a tag outside its recovery window can be
   missed up to K frames;
-- with `full_window_pass`, a full-search frame's detections are full search
-  at the mask offset plus the window pass's quads that repeat none of them;
+- a held tag whose tracked window gives no detection is retried in its window at the mask offset before it is missed (the recovery pass uses the mask offset);
   where both find a tag, the full search's corners stand;
 - a new tag is found by the next full search, at most
   `full_search_every - 1` frames after it appears;

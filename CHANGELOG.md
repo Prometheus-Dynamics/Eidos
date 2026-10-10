@@ -12,11 +12,13 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   keeps the mask stage's offset. On the recorded test video (reference v4,
   N = 8, `--loss-full-after 0 --margin-growth-misses 6`) this finds more real
   low-contrast tags on tracked frames. Full-search frames also search the
-  tracks' windows at the window offset when `full_window_pass` is on (off by
-  default: it adds about a quarter to a full-search frame's cost on the host)
-  and add the window quads that do not repeat a full-search quad, so a held
-  tag does not drop out on every full-search frame. Full search itself is
-  unchanged. `TrackingOverrides` and the tracked group expose both ports;
+  tracks whose sightings are window-offset only, at the window offset, when
+  `full_window_pass` is on (opt-in: about a quarter more cost on a
+  full-search frame on the host). A held track whose tracked window gives no
+  detection is retried at the mask offset (recovery) before it is missed, so
+  a tag full search finds is not lost to the lower offset. Full search itself
+  is unchanged. `full_window_pass` is a detector option; the Daedalus group
+  has no port for it. `TrackingOverrides` and the tracked group expose both ports;
   `window_threshold_offset = 7` with `full_window_pass = false` reproduces
   the former behaviour. The `--track-check` guarantee changed: tracked
   detections must be exact detections of a full search on their frame,

@@ -52,11 +52,15 @@
 //!   `window_threshold_offset` to the mask offset makes the windows a subset
 //!   of full search again;
 //! - **full-search frames** run the full search at the mask offset and, with
-//!   [`TrackedTagConfig::full_window_pass`], also the tracks' windows at the
-//!   window offset: the window quads that do not repeat a full-search quad
-//!   join it ([`union_subpixel`]), so a held low-contrast tag does not drop
-//!   out on every full-search frame. The full search's corners stand where
-//!   both find a tag;
+//!   [`TrackedTagConfig::full_window_pass`], the window pass: the tracks whose
+//!   sightings are window-offset only ([`TagTrack::window_only`]) are searched
+//!   in their predicted windows at the window offset, and their quads that
+//!   repeat no full-search quad ([`repeats_quad`]) are decoded and merged in.
+//!   The full search's corners stand where both find a tag;
+//! - **retries**: a held track whose tracked window gives no detection is
+//!   searched again, in its window (widened as recovery widens it), at the
+//!   mask offset before it counts as missed, so a tag full search finds is
+//!   not lost to the lower offset;
 //! - **new tags** are found by the next full search, at most
 //!   `full_search_every - 1` frames after they appear, or sooner (the
 //!   change cue, a loss, a request, or a window that already covers them);
@@ -220,9 +224,12 @@ pub struct TrackedTagDetector {
     /// Detections of the recovery pass, before they join the output.
     recovered: TrackedTagOutput,
     /// Candidate quads of the full-search window pass, and their sub-pixel
-    /// corners in frame pixels.
+    /// corners.
     window_quads: ArucoQuads,
     window_subpixel: RefinedCorners,
+    /// The full search's detections of the current frame (id, refined
+    /// corners), before the window pass.
+    full_pairs: Vec<(u32, [PointF; 4])>,
 }
 
 impl TrackedTagDetector {
@@ -246,6 +253,7 @@ impl TrackedTagDetector {
             recovered: TrackedTagOutput::default(),
             window_quads: ArucoQuads::default(),
             window_subpixel: RefinedCorners::default(),
+            full_pairs: Vec::with_capacity(config.tracking.max_tracks),
         }
     }
 
@@ -303,7 +311,7 @@ impl TrackedTagDetector {
         };
         if plan.full_search.is_none() {
             report.tracked_pass = true;
-            report.level_pixels = self.search_windows(args.level, frame_size)?;
+            report.level_pixels = self.search_windows(args.level, frame_size, false)?;
             report.rois = self.search.rois().len();
             self.decode_chain(args.frame, level_size, frame_size, out)?;
             if tracking.loss_search == LossSearch::Recover
@@ -312,7 +320,8 @@ impl TrackedTagDetector {
                 // Widened windows around the missed tracks only; the
                 // found tracks keep what the tracked pass gave them.
                 report.recovery_pass = true;
-                report.level_pixels += self.search_windows(args.level, frame_size)?;
+                // The retry is at the mask offset (full search's threshold).
+                report.level_pixels += self.search_windows(args.level, frame_size, true)?;
                 report.recovery_rois = self.search.rois().len();
                 report.rois += self.search.rois().len();
                 let mut recovered = core::mem::take(&mut self.recovered);
@@ -347,16 +356,24 @@ impl TrackedTagDetector {
                 self.edge_offset,
                 &mut self.subpixel,
             );
-            if self.full_window_pass && self.tracker.fill_predicted_rois() > 0 {
-                // The held tags' windows at the window offset join the full
-                // search's quads (`union_subpixel`: a window quad that repeats
-                // a full-search quad is dropped, so the full search's corners
-                // stand), and one decode reads them all.
+            // The full search's detections; the window pass below adds to them.
+            self.decode_subpixel(args.frame, out)?;
+            self.full_pairs.clear();
+            self.full_pairs.extend(detection_pairs(out));
+            if self.full_window_pass
+                && self.tracker.fill_predicted_rois() > 0
+                && self.tracker.retain_window_only_rois() > 0
+            {
+                // Only the tracks whose sightings are window-offset only,
+                // in their predicted windows at the window offset: their
+                // quads are decoded on their own and merged in, so the full
+                // search's detections keep their corners.
                 report.full_window_pass = true;
-                report.level_pixels += self.search.apply_windows_into(
+                report.level_pixels += self.search.apply_windows_mask_into(
                     args.level,
                     self.tracker.rois(),
                     frame_size,
+                    false,
                     &mut self.window_quads,
                 )?;
                 report.full_window_rois = self.search.rois().len();
@@ -367,12 +384,32 @@ impl TrackedTagDetector {
                     self.edge_offset,
                     &mut self.window_subpixel,
                 );
-                report.full_window_added =
-                    union_subpixel(&mut self.subpixel, &self.window_subpixel);
+                // A window quad repeating a full-search quad is the same tag:
+                // it is not decoded again.
+                let full = &self.subpixel.items;
+                self.window_subpixel
+                    .items
+                    .retain(|quad| !repeats_quad(full, &quad.corners));
+                if !self.window_subpixel.items.is_empty() {
+                    core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
+                    let mut window = core::mem::take(&mut self.recovered);
+                    let result = self.decode_subpixel(args.frame, &mut window);
+                    report.full_window_added = merge_new_detections(
+                        TrackedDetectionsMut::of(out),
+                        TrackedDetections::of(&window),
+                    );
+                    self.recovered = window;
+                    result?;
+                }
             }
-            self.decode_subpixel(args.frame, out)?;
         }
         report.update = self.tracker.update(detection_pairs(out));
+        if report.plan.full_search.is_some() {
+            self.tracker
+                .mark_window_only(self.full_pairs.iter().copied());
+        } else {
+            self.tracker.mark_tracked_sightings();
+        }
         report.plan = self.tracker.plan();
         report.tracks = self.tracker.tracks().len();
         Ok(report)
@@ -380,11 +417,17 @@ impl TrackedTagDetector {
 
     /// Searches the tracker's windows into `level_quads`
     /// ([`TrackWindowSearch::apply_windows_into`]).
-    fn search_windows(&mut self, level: &FrameLease, frame_size: (u32, u32)) -> EidosResult<u64> {
-        self.search.apply_windows_into(
+    fn search_windows(
+        &mut self,
+        level: &FrameLease,
+        frame_size: (u32, u32),
+        full_mask: bool,
+    ) -> EidosResult<u64> {
+        self.search.apply_windows_mask_into(
             level,
             self.tracker.rois(),
             frame_size,
+            full_mask,
             &mut self.level_quads,
         )
     }
@@ -588,6 +631,68 @@ impl TrackWindowSearch {
     /// merging); empty after [`Self::apply_full_into`].
     pub fn rois(&self) -> &[FrameRoi] {
         &self.rois
+    }
+
+    /// [`Self::apply_windows_into`] with the window mask (`full_mask`
+    /// false) or the full search's mask (`full_mask` true).
+    pub fn apply_windows_mask_into(
+        &mut self,
+        level: &FrameLease,
+        windows: &[TrackRoi],
+        frame_size: (u32, u32),
+        full_mask: bool,
+        quads: &mut ArucoQuads,
+    ) -> EidosResult<u64> {
+        let level_size = size_of_frame(level);
+        let band = self.band();
+        let scale_x = level_size.0 as f32 / frame_size.0.max(1) as f32;
+        let scale_y = level_size.1 as f32 / frame_size.1.max(1) as f32;
+        self.rois.clear();
+        for roi in windows {
+            let x0 = ((roi.x0 * scale_x).floor() as u32).saturating_sub(band);
+            let y0 = ((roi.y0 * scale_y).floor() as u32).saturating_sub(band);
+            let x1 = ((roi.x1 * scale_x).ceil() as u32)
+                .saturating_add(band)
+                .min(level_size.0);
+            let y1 = ((roi.y1 * scale_y).ceil() as u32)
+                .saturating_add(band)
+                .min(level_size.1);
+            if x1 > x0 && y1 > y0 {
+                self.rois.push(FrameRoi {
+                    x: x0,
+                    y: y0,
+                    width: x1 - x0,
+                    height: y1 - y0,
+                });
+            }
+        }
+        merge_overlapping(&mut self.rois);
+        quads.items.clear();
+        let mut pixels = 0u64;
+        for roi in &self.rois {
+            pixels += u64::from(roi.width) * u64::from(roi.height);
+            let mask = if full_mask {
+                &mut self.full_mask_prep
+            } else {
+                &mut self.mask_prep
+            };
+            mask.apply_runs_roi_into(level, *roi, &mut self.runs)?;
+            self.quad_finder
+                .apply_runs_into(&self.runs, &mut self.roi_quads)?;
+            let interior = Interior::of(*roi, level_size, band);
+            for quad in &self.roi_quads.items {
+                if !quad.corners.iter().all(|c| interior.contains(c.x, c.y)) {
+                    continue;
+                }
+                let mut quad = *quad;
+                for corner in &mut quad.corners {
+                    corner.x += roi.x as i32;
+                    corner.y += roi.y as i32;
+                }
+                quads.items.push(quad);
+            }
+        }
+        Ok(pixels)
     }
 
     /// Candidate quads of the whole level into `quads` (level pixels).

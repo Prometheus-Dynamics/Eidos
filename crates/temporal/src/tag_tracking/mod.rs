@@ -292,6 +292,10 @@ pub struct TagTrack {
     /// its prediction ([`TagTracker::mark_unreadable`]): the misses that
     /// count toward a recovery full search.
     pub blind: u32,
+    /// The last full-search frame that saw the track did not find it at the
+    /// mask offset: its sightings are window-offset only, so the full-search
+    /// window pass searches it ([`TagTracker::retain_window_only_rois`]).
+    pub window_only: bool,
 }
 
 impl TagTrack {
@@ -471,6 +475,45 @@ impl TagTracker {
         self.rois.len()
     }
 
+    /// Keeps only the windows of tracks whose sightings are window-offset
+    /// only ([`TagTrack::window_only`]) among [`Self::rois`]; returns how
+    /// many remain. No allocation.
+    pub fn retain_window_only_rois(&mut self) -> usize {
+        let tracks = &self.tracks;
+        self.rois.retain(|roi| tracks[roi.track].window_only);
+        self.rois.len()
+    }
+
+    /// Marks every track sighted on the current tracked frame window-only:
+    /// a window-offset sighting is not yet confirmed by a full search. Call
+    /// after [`Self::update`] on a tracked frame. No allocation.
+    pub fn mark_tracked_sightings(&mut self) {
+        let frame = self.plan.frame;
+        for track in &mut self.tracks {
+            if track.last_seen == frame {
+                track.window_only = true;
+            }
+        }
+    }
+
+    /// Sets [`TagTrack::window_only`] of every track sighted on the current
+    /// full-search frame: true unless `full` (the frame's full-search
+    /// detections, before the window pass) reports the track. Call after
+    /// [`Self::update`] on a full-search frame. No allocation.
+    pub fn mark_window_only<I>(&mut self, full: I)
+    where
+        I: IntoIterator<Item = (u32, [PointF; 4])> + Clone,
+    {
+        let frame = self.plan.frame;
+        for index in 0..self.tracks.len() {
+            if self.tracks[index].last_seen != frame {
+                continue;
+            }
+            let found = self.found_in(&self.tracks[index], full.clone());
+            self.tracks[index].window_only = !found;
+        }
+    }
+
     /// Turns the current frame into a full search after its tracked pass
     /// (for [`LossSearch::SameFrame`]); the detector then searches it in
     /// full and passes those detections to [`Self::update`].
@@ -625,11 +668,13 @@ impl TagTracker {
         let scale = finite(self.config.recovery_margin_scale).max(1.0);
         for index in 0..self.tracks.len() {
             let track = &self.tracks[index];
-            // A track already missed has its widened window in the tracked
-            // pass (`margin_growth_misses`).
-            if track.missed > 0 || self.found_in(track, detections.clone()) {
+            if self.found_in(track, detections.clone()) {
                 continue;
             }
+            // A track already missed searched its window in the tracked pass
+            // (grown by `margin_growth_misses`): the retry is that same
+            // window, unwidened.
+            let scale = if track.missed > 0 { 1.0 } else { scale };
             if self.config.end_tracks_leaving_frame && self.leaving_frame(track) {
                 continue;
             }
@@ -713,6 +758,7 @@ impl TagTracker {
                         hits: 1,
                         missed: 0,
                         blind: 0,
+                        window_only: false,
                     });
                     self.next_key += 1;
                     update.started += 1;

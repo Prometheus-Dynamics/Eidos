@@ -731,7 +731,6 @@ fn mask_offset_tracked(dictionary: Dictionary, full_search_every: u32) -> Tracke
     TrackedDetectorTemplate {
         tracking: TrackingOverrides {
             window_threshold_offset: Some(7),
-            full_window_pass: Some(false),
             ..TrackingOverrides::default()
         },
         ..TrackedDetectorTemplate::new(dictionary, full_search_every)

@@ -13,12 +13,7 @@
 //! 2. `aruco.mask_prep_runs` and `aruco.quads_from_runs` search the whole
 //!    level (full search only), or `detectors.track_windows` searches the
 //!    windows (`eidos_detectors::aruco::TrackWindowSearch`); on a full
-//!    search it passes the full search's quads on unchanged, unless the
-//!    full-search window pass is on (`full_window_pass`): then the plan
-//!    hands the held tags' windows over with `merge_full`, and
-//!    `detectors.track_windows` returns the full search's quads plus the
-//!    window quads that repeat none of them (`repeats_quad`), as
-//!    `TrackedTagDetector` does.
+//!    search it passes the full search's quads on unchanged.
 //! 3. `aruco.decode`, `aruco.validate` and `aruco.refine`, as in the
 //!    untracked chain.
 //! 4. `detectors.track_loss` (tracked frames) starts the second pass when
@@ -56,7 +51,7 @@ use eidos_core::{EidosError, FrameLease};
 use eidos_detectors::aruco::{
     FullSearchReason, LossSearch as TrackerLossSearch, TagTracker, TagTrackerConfig, TrackRoi,
     TrackWindowSearch, TrackedDetections, TrackedDetectionsMut, mark_unreadable_tracks,
-    merge_new_detections, repeats_quad, tracked_pairs,
+    merge_new_detections, tracked_pairs,
 };
 use eidos_temporal::{FrameChangeCue, FramePlan, PredictionMode};
 
@@ -122,9 +117,9 @@ pub struct TrackWindows {
     pub max_windows: usize,
     /// Adaptive-mean offset of the window search (`window_threshold_offset`).
     pub window_offset: i16,
-    /// A full-search frame's window pass: the windows' quads join the full
-    /// search's (`windows` node), rather than replace them.
-    pub merge_full: bool,
+    /// The retry of a missed track's window: searched at the mask offset
+    /// (the full search's threshold) instead of `window_offset`.
+    pub full_mask: bool,
 }
 
 /// The tracker's parameters: the tracking ports of the tracked groups
@@ -262,11 +257,6 @@ pub struct TrackPlanConfig {
         description = "Adaptive-mean offset of the window searches (tracked passes and recovery); full search keeps the mask offset."
     )]
     pub window_threshold_offset: i16,
-    #[port(
-        default = false,
-        description = "On a full-search frame, also search the tracks' windows at window_threshold_offset and add the quads full search did not find."
-    )]
-    pub full_window_pass: bool,
 }
 
 impl Default for TrackPlanConfig {
@@ -295,7 +285,6 @@ impl Default for TrackPlanConfig {
             constant_velocity: true,
             full_search: false,
             window_threshold_offset: tracked.window_threshold_offset,
-            full_window_pass: tracked.full_window_pass,
         }
     }
 }
@@ -415,11 +404,7 @@ pub fn track_plan(
         None
     };
     let plan = tracker.plan_frame(frame_width, frame_height, change);
-    let full = plan.full_search.is_some();
-    // A full-search frame's window pass: the held tags' windows, predicted
-    // from the tracks (the tracker's rois are cleared on a full search).
-    let full_window = full && config.full_window_pass && tracker.fill_predicted_rois() > 0;
-    let (full_frame, planned) = if full && !full_window {
+    let (full_frame, planned) = if plan.full_search.is_some() {
         (Some(Arc::clone(&frame)), None)
     } else {
         let max_windows = tracker.config().max_tracks;
@@ -437,12 +422,11 @@ pub fn track_plan(
                 out.frame_height = frame_height;
                 out.max_windows = max_windows;
                 out.window_offset = config.window_threshold_offset;
-                out.merge_full = full;
+                out.full_mask = false;
                 Ok(())
             },
         )?;
-        let full_frame = full.then(|| Arc::clone(&frame));
-        (full_frame, Some(planned))
+        (None, Some(planned))
     };
     let window_bytes = std::mem::size_of_val(tracker.rois());
     drop(tracker);
@@ -467,8 +451,6 @@ pub struct TrackWindowsState {
     stage: CachedStage<(MaskPrepConfig, QuadConfig, i16), TrackWindowSearch>,
     source: LevelSource,
     outputs: OutputPool<Quads>,
-    /// The window quads of a merged pass, before they join the full search's.
-    window: Quads,
     telemetry: NodeTelemetry,
 }
 
@@ -508,23 +490,25 @@ pub fn track_windows(
         stage,
         source,
         outputs,
-        window,
         telemetry,
     } = state;
     let start = telemetry.start();
-    let search = stage.get(
-        (mask, quads, windows.window_offset),
-        |(mask, quads, offset)| {
-            let mut window_mask = mask.stage_config();
-            window_mask.adaptive.offset = *offset;
-            TrackWindowSearch::new(
-                mask.stage_config(),
-                window_mask,
-                quads.stage_config(),
-                windows.max_windows,
-            )
-        },
-    );
+    // The window threshold offset, or the mask's for a retry (`full_mask`).
+    let offset = if windows.full_mask {
+        mask.offset
+    } else {
+        windows.window_offset
+    };
+    let search = stage.get((mask, quads, offset), |(mask, quads, offset)| {
+        let mut window_mask = mask.stage_config();
+        window_mask.adaptive.offset = *offset;
+        TrackWindowSearch::new(
+            mask.stage_config(),
+            window_mask,
+            quads.stage_config(),
+            windows.max_windows,
+        )
+    });
     let (level, placement) = source
         .select(frame, mask.pyramid_level, mask.downscale_missing)
         .map_err(node_error)?;
@@ -542,36 +526,12 @@ pub fn track_windows(
                     level,
                     &windows.windows,
                     (windows.frame_width, windows.frame_height),
-                    &mut window.quads,
+                    &mut out.quads,
                 )?;
-                subpixel_quads_to_frame(&window.quads, &placement, true, &mut window.subpixel);
-                rescale_quads_to_frame(&mut window.quads, &placement);
+                subpixel_quads_to_frame(&out.quads, &placement, true, &mut out.subpixel);
+                rescale_quads_to_frame(&mut out.quads, &placement);
                 out.frame_width = placement.frame_width;
                 out.frame_height = placement.frame_height;
-                if windows.merge_full {
-                    // The full search's quads, then the window quads that
-                    // do not repeat one of them (`repeats_quad`).
-                    let full = full_quads
-                        .as_deref()
-                        .ok_or(EidosError::IncompatibleFrames {
-                            reason: "a merged track window pass needs the full search's quads",
-                        })?;
-                    out.quads.items.clear();
-                    out.quads.items.extend_from_slice(&full.quads.items);
-                    out.subpixel.items.clear();
-                    out.subpixel.items.extend_from_slice(&full.subpixel.items);
-                    for (k, quad) in window.subpixel.items.iter().enumerate() {
-                        if !repeats_quad(&full.subpixel.items, &quad.corners) {
-                            out.subpixel.items.push(*quad);
-                            out.quads.items.push(window.quads.items[k]);
-                        }
-                    }
-                } else {
-                    out.quads.items.clear();
-                    out.quads.items.extend_from_slice(&window.quads.items);
-                    out.subpixel.items.clear();
-                    out.subpixel.items.extend_from_slice(&window.subpixel.items);
-                }
                 Ok(())
             },
         )
@@ -633,10 +593,6 @@ pub fn track_loss(
     ),
     NodeError,
 > {
-    if windows.merge_full {
-        // A full search's window pass: nothing to recover.
-        return Ok((None, None, None));
-    }
     let mut tracker = track.lock()?;
     let pairs = tracked_pairs(&detections.detections.items, &refined_corners.corners.items);
     match tracker.config().loss_search {
@@ -658,7 +614,8 @@ pub fn track_loss(
                     out.frame_height = windows.frame_height;
                     out.max_windows = windows.max_windows;
                     out.window_offset = windows.window_offset;
-                    out.merge_full = false;
+                    // The retry is at the mask offset.
+                    out.full_mask = true;
                     Ok(())
                 },
             )?;
