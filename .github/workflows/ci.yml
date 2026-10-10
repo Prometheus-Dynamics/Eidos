@@ -85,6 +85,9 @@ jobs:
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+      - name: Check for downstream names
+        run: ./scripts/check-standalone-names.sh
+
       - name: Build docs
         run: cargo doc --workspace --no-deps
 
