@@ -230,7 +230,10 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
     let mut full = detector_with(1, 7, 3, false);
     let mut full_window = detector_with(1, 3, 3, false);
     let mut tracked = detector(8);
-    let (mut full_out, mut tracked_out, mut window_out) = (
+    // The coarse pass's own detections, which tracked frames also report.
+    let mut coarse = detector(8);
+    let (mut full_out, mut tracked_out, mut window_out, mut coarse_out) = (
+        TrackedTagOutput::default(),
         TrackedTagOutput::default(),
         TrackedTagOutput::default(),
         TrackedTagOutput::default(),
@@ -259,12 +262,18 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
             recovery_passes += usize::from(report.recovery_pass);
             seen_tracked += tracked_out.validated.kept.items.len();
             // Every tracked detection is a full search's at the window
-            // offset, bit for bit; new markers may wait for the next full
-            // search.
+            // offset, or the coarse pass's, bit for bit; new markers may wait
+            // for the next full search.
+            let level = frame.pyramid_level(1).expect("level");
+            coarse
+                .coarse_detections_into(TrackedTagArgs { frame, level }, &mut coarse_out)
+                .expect("coarse pass");
+            let expected_coarse = signature(&coarse_out);
             let got = signature(&tracked_out);
             assert!(
-                got.iter().all(|item| expected_window.contains(item)),
-                "frame {index}: {got:?} not in {expected_window:?}"
+                got.iter()
+                    .all(|item| expected_window.contains(item) || expected_coarse.contains(item)),
+                "frame {index}: {got:?} not in {expected_window:?} or {expected_coarse:?}"
             );
         } else {
             // A full search keeps every full-search detection; the window

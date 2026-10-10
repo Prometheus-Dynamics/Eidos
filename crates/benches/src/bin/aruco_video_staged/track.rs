@@ -85,6 +85,9 @@ pub(crate) struct TrackArgs {
     pub(crate) regime_px: (f32, f32),
     /// Per-frame detections and reference misses (`--dump-detections`).
     pub(crate) dump: Option<PathBuf>,
+    /// Every frame is a single image (`--still`): `apply_still_into`, the
+    /// full search and the coarse pass on the same frame.
+    pub(crate) still: bool,
 }
 
 impl Default for TrackArgs {
@@ -98,13 +101,14 @@ impl Default for TrackArgs {
             check: false,
             regime_px: (5.0, 20.0),
             dump: None,
+            still: false,
         }
     }
 }
 
 pub(crate) const TRACK_USAGE: &str = "[--track] [--full-every N[,N...]] [--roi-margin PX] \
 [--roi-margin-side F] [--roi-margin-velocity F] [--max-tracks N] [--max-missed N] [--loss-escalation-change C] [--margin-growth-misses N] [--prediction-horizon N] \
-[--loss-search off|next|same|recover] [--recovery-scale F] [--loss-full-after K] [--end-leaving on|off] [--change-threshold T] [--change-step PX] [--window-offset O] [--full-window-pass on|off] [--coarse-pass on|off] \
+[--loss-search off|next|same|recover] [--recovery-scale F] [--loss-full-after K] [--end-leaving on|off] [--change-threshold T] [--change-step PX] [--window-offset O] [--full-window-pass on|off] [--coarse-pass on|off] [--still] \
 [--prediction velocity|position] [--track-log OUT.csv] [--track-misses OUT.csv] [--track-check] [--regime-px SLOW,FAST] [--dump-detections OUT.csv]";
 
 /// Parses one `--track` option; `false` when `arg` is not one.
@@ -163,6 +167,7 @@ pub(crate) fn parse_track_arg(
                 other => return Err(format!("--full-window-pass takes on|off, not {other}").into()),
             }
         }
+        "--still" => track.still = true,
         "--coarse-pass" => {
             track.config.coarse_pass = match value(arg)?.as_str() {
                 "on" => true,
@@ -527,6 +532,8 @@ pub(crate) struct TrackBench {
     /// The coarse pass's reference for check (i): every coarse detection of
     /// the frame (`TrackedTagDetector::coarse_detections_into`).
     coarse_reference: Option<(TrackedTagDetector, TrackedTagOutput)>,
+    /// `--still`: each frame through `apply_still_into`.
+    still: bool,
     dump_path: Option<PathBuf>,
     /// Full search's `--dump-detections` rows.
     full_dump: Vec<DumpRow>,
@@ -637,6 +644,7 @@ impl TrackBench {
             speeds: Vec::new(),
             window_pipeline,
             coarse_reference,
+            still: track.still,
             dump_path: track.dump.clone(),
             full_dump: Vec::new(),
         })
@@ -750,9 +758,12 @@ impl TrackBench {
                 );
             }
             let start = Instant::now();
-            let report = tracked
-                .detector
-                .apply_into(TrackedTagArgs { frame, level }, &mut tracked.out)?;
+            let args = TrackedTagArgs { frame, level };
+            let report = if self.still {
+                tracked.detector.apply_still_into(args, &mut tracked.out)?
+            } else {
+                tracked.detector.apply_into(args, &mut tracked.out)?
+            };
             let ms = start.elapsed().as_secs_f64() * 1e3;
             tracked.all_ms.push(ms);
             tracked.regimes[r].all_ms.push(ms);

@@ -13,7 +13,8 @@
 //! The coarse level costs about a third of the finer level's mask and quad
 //! stages, too much to add to every full search on a 1 ms budget, so the
 //! tracked detector runs it on the first tracked frame after each full
-//! search, and with the full search on the first frame (a single image).
+//! search, and `TrackedTagDetector::apply_still_into` after the full search
+//! of a single image.
 
 use crate::EidosResult;
 use eidos_aruco::{

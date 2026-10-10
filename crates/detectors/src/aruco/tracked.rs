@@ -66,10 +66,10 @@
 //!   change cue, a loss, a request, or a window that already covers them);
 //! - **the coarse pass** ([`TrackedTagConfig::coarse_pass`], on by default,
 //!   [`CoarseSearch`]) searches the level below the mask's for tags the
-//!   finer threshold hollows out, with the first frame's full search (a
-//!   single image) and on the first tracked frame after every later full
-//!   search, so full-search frames keep their cost; its new detections are
-//!   merged in last. They count as extra detections against full search;
+//!   finer threshold hollows out, on the first tracked frame after every
+//!   full search (the first frame's included), so no frame carries both;
+//!   [`TrackedTagDetector::apply_still_into`] runs it on a single image. Its
+//!   new detections are merged in last. They count as extra detections against full search;
 //! - up to `max_tracks` tags are tracked; more are reported on full frames
 //!   only ([`TrackUpdate::overflow`]).
 //!
@@ -136,9 +136,10 @@ pub struct TrackedTagConfig {
     /// around the window-only tracks' predicted corners
     /// ([`TagTracker::fill_tight_window_rois`]).
     pub window_only_margin: f32,
-    /// The coarse quad search ([`CoarseSearch`]): the whole coarse level
-    /// with the first frame's full search, and on the first tracked frame
-    /// after every full search (full-search frames keep their cost).
+    /// The coarse quad search ([`CoarseSearch`]): the whole coarse level on
+    /// the first tracked frame after every full search (full-search frames
+    /// keep their cost), and on a single image with
+    /// [`TrackedTagDetector::apply_still_into`].
     pub coarse_pass: bool,
 }
 
@@ -259,8 +260,7 @@ pub struct TrackedTagDetector {
     full_pairs: Vec<(u32, [PointF; 4])>,
     /// The coarse pass; `None` with [`TrackedTagConfig::coarse_pass`] off.
     coarse: Option<CoarseSearch>,
-    /// The next tracked frame runs the coarse pass (set by a full search
-    /// after the first frame).
+    /// The next tracked frame runs the coarse pass (set by a full search).
     coarse_due: bool,
 }
 
@@ -441,12 +441,12 @@ impl TrackedTagDetector {
                 }
             }
         }
-        // The coarse pass, on the frame's final plan: with the first frame's
-        // full search (a single image), and on the first tracked frame after
-        // any later full search, which leaves it due.
+        // The coarse pass, on the frame's final plan: a full search leaves it
+        // due, and the next tracked frame runs it, so no frame carries both
+        // (a stream's first frame included; a single image runs it through
+        // `apply_still_into`).
         if self.coarse.is_some() {
             match self.tracker.plan().full_search {
-                Some(FullSearchReason::Start) => self.coarse_pass(args, &mut report, out)?,
                 Some(_) => self.coarse_due = true,
                 None if self.coarse_due => {
                     self.coarse_due = false;
@@ -464,6 +464,26 @@ impl TrackedTagDetector {
         }
         report.plan = self.tracker.plan();
         report.tracks = self.tracker.tracks().len();
+        Ok(report)
+    }
+
+    /// Detects the tags of a single image (a still, not a stream) into `out`:
+    /// [`Self::reset`], [`Self::apply_into`] (a full search), then the coarse
+    /// pass on the same image, which a stream runs on its next frame instead.
+    /// Its detections are merged in; the tracks are left as the full search
+    /// made them.
+    pub fn apply_still_into(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<TrackedFrameReport> {
+        let TrackedTagArgs { frame, level } = args;
+        self.reset();
+        let mut report = self.apply_into(TrackedTagArgs { frame, level }, out)?;
+        if self.coarse.is_some() {
+            self.coarse_due = false;
+            self.coarse_pass(TrackedTagArgs { frame, level }, &mut report, out)?;
+        }
         Ok(report)
     }
 

@@ -174,7 +174,7 @@ the same pipeline: every node and template takes them through `dictionary`.
 | `eidos:detectors.track_plan` | `frame` | `track` (`eidos:track_state`), `full_frame` (conditional), `windows` (conditional, `eidos:track_windows`) | Tracked stage 1: the change cue and `TagTracker::plan_frame`; holds the tracker |
 | `eidos:detectors.track_windows` | `frame`, `windows` (optional), `full_quads` (optional) | `quads` (conditional) | `TrackWindowSearch::apply_windows_into`: candidate quads inside the track windows; without windows it passes `full_quads` on |
 | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners` | `second_frame`, `recovery_windows`, `full_frame` (all conditional) | A missed track: recovery windows (`recover`) or a full search of the same frame (`same_frame`) |
-| `eidos:detectors.track_coarse` | `frame`, `track` | `detections`, `rejected`, `refined_corners` (all conditional) | The coarse pass (`TrackedTagDetector::coarse_detections_into`): the level below the mask's, on the first frame and on the first tracked frame after a later full search |
+| `eidos:detectors.track_coarse` | `frame`, `track` | `detections`, `rejected`, `refined_corners` (all conditional) | The coarse pass (`TrackedTagDetector::coarse_detections_into`): the level below the mask's, on the first tracked frame after every full search |
 | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `coarse_*` (optional) | `detections`, `rejected`, `refined_corners` | The second pass and the coarse pass joined in (`merge_new_detections`, `mark_unreadable_tracks`), then `TagTracker::update` |
 
 **Pose through the lens model.** Both pose nodes unproject the corners
@@ -436,9 +436,9 @@ Every stage that reads pixels also reads the group's `frame` input.
 - **`detectors.track_coarse`** (`TrackedDetectConfig`, the group's ports)
   runs the coarse pass (`eidos_detectors::aruco::CoarseSearch`, mask prep
   and the quad search on the level below the mask's) and decodes, validates
-  and refines its quads with the group's stages, on the first frame and on
-  the first tracked frame after a later full search (the due flag lives in
-  `TrackState`); on other frames it outputs nothing.
+  and refines its quads with the group's stages, on the first tracked frame
+  after every full search (the due flag lives in `TrackState`); on other
+  frames it outputs nothing.
 - **`detectors.track_update`** joins the second pass in (the recovery's new
   detections, `merge_new_detections`, and the tracks whose recovery window
   held an unreadable quad, `mark_unreadable_tracks`; or the same-frame full

@@ -79,8 +79,7 @@ pub const TRACK_WINDOWS_TYPE_KEY: &str = "eidos:track_windows";
 pub struct TrackState {
     tracker: Mutex<TagTracker>,
     /// The next tracked frame runs the coarse pass (`detectors.track_coarse`),
-    /// set by the update of a full search after the first frame, as in
-    /// `TrackedTagDetector`.
+    /// set by the update of a full search, as in `TrackedTagDetector`.
     coarse_due: AtomicBool,
 }
 
@@ -667,13 +666,12 @@ pub struct TrackCoarseState {
 
 /// The coarse pass of tracked detection (`eidos_detectors::aruco::CoarseSearch`):
 /// candidate quads on the level below the mask's, decoded, validated and
-/// refined as the other passes are, on the first frame and on the first
-/// tracked frame after a later full search (`TrackedTagDetector`'s
-/// schedule). `detectors.track_update` merges its detections in last.
+/// refined as the other passes are, on the first tracked frame after every
+/// full search (`TrackedTagDetector`'s schedule). `detectors.track_update` merges its detections in last.
 /// Nothing on the other frames.
 #[node(
     id = "detectors.track_coarse",
-    summary = "Tracked tag detection: candidate quads on the coarse level, on the first frame and after each full search",
+    summary = "Tracked tag detection: candidate quads on the coarse level, on the first tracked frame after each full search",
     inputs("frame", "track", config = TrackedDetectConfig),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackCoarseState)
@@ -694,7 +692,6 @@ pub fn track_coarse(
     NodeError,
 > {
     let run = match track.lock()?.plan().full_search {
-        Some(FullSearchReason::Start) => true,
         Some(_) => false,
         None => track.coarse_due.load(Ordering::Relaxed),
     };
@@ -834,7 +831,6 @@ pub fn track_update(
     }
     // The coarse pass on the frame's final plan (`TrackedTagDetector`).
     let coarse_runs = match tracker.plan().full_search {
-        Some(FullSearchReason::Start) => true,
         Some(_) => {
             track.coarse_due.store(true, Ordering::Relaxed);
             false
