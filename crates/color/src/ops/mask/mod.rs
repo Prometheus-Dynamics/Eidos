@@ -203,6 +203,10 @@ fn mask_frame(
                 return Ok(rows.on(run(backend)));
             }
             let backend = mask_rows(config, channels, src_width, src_rows, &mut dst_rows)?;
+            eidos_frame::backend_tally::note(
+                backend,
+                usize::try_from(pixels).unwrap_or(usize::MAX),
+            );
             Ok(run(backend))
         }
         FrameFormatClass::Yuyv => {
@@ -228,6 +232,10 @@ fn mask_frame(
                 return Ok(rows.on(color_run(yuv_path, backend, pixels, 2, 1)));
             }
             mask_yuyv_rows(config, src_width, src_rows, &mut dst_rows)?;
+            eidos_frame::backend_tally::note(
+                CvBackendKind::ScalarSpecialized,
+                usize::try_from(pixels).unwrap_or(usize::MAX),
+            );
             Ok(color_run(
                 yuv_path,
                 CvBackendKind::ScalarSpecialized,
@@ -263,6 +271,10 @@ fn mask_frame(
                     .with_io_bytes(pixels, pixels)));
             }
             let backend = mask_nv12_rows(config, src_width, y_rows, uv_rows, &mut dst_rows)?;
+            eidos_frame::backend_tally::note(
+                backend,
+                usize::try_from(pixels).unwrap_or(usize::MAX),
+            );
             Ok(CvRun::new(yuv_path, backend)
                 .with_pixels(pixels, pixels)
                 .with_io_bytes(pixels.saturating_add(pixels / 2), pixels))

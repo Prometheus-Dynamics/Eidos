@@ -6,6 +6,11 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Motion absolute difference and frame difference: YUYV against a stored luma row runs on the vector lanes.** The previous luma is kept as an R8 copy, so a YUYV frame pairs with a native row; that mixed pair fell to the per-pixel route off `wide`. It now keeps the YUYV side on the lanes on every backend. Outputs are unchanged.
+
+- **ArUco mask-prep runs: packed colour input on the window route at ArUco radius.** At radius 3 the x86 and NEON run path had no packed route and rejected RGB and RGBA input, while the portable build and the mask image path accepted it. Packed colour now takes the window route on every backend; outputs match the mask route at every width.
+
+- **Color mask: scalar YUYV, NV12 and packed range rows report their output pixels.** These rows wrote the mask but noted no pixels, so the coverage check showed them as unreported. They now note their backend; the HSV range test itself is still a per-pixel scalar loop.
 - **Warp packed translation rows run on the AVX2 lanes.** `geometry.warp` and `geometry.remap` with bilinear Clamp sampling sent integer-translation rows of RGB and RGBA frames to a scalar fill that has no packed vector kernel. On AVX2 those rows now take the lanes that already serve the rest of the row; luma keeps its vector translation kernel and the other backends are unchanged. A test compares warps of R8, RGB and RGBA frames by translation-row matrices, including sources of width 1 and fractional and out-of-frame offsets, against the Clamp bilinear oracle.
 
 - **Dense bilinear remap of packed and YUYV sources runs on the native vector route.** `sampling.remap` decodes a packed or YUYV source's luma once into a reusable plane and samples that plane with the native rows route, instead of sampling each point from the derived rows. Output is unchanged; a test compares every RGB, RGBA and YUYV source against the per-sample bilinear over widths 2-65, odd widths for RGB, and maps that sample outside the frame.
