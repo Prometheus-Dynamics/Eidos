@@ -8,7 +8,7 @@
 //! | Convex quad | `isContourConvex` | `require_convex` |
 //! | Perimeter | `minMarkerPerimeterRate` (0.03) | `min_perimeter_permille` (30) |
 //! | Corner spacing | `minCornerDistanceRate` (0.05) | `min_corner_distance_permille` (50) |
-//! | Frame margin | `minDistanceToBorder` (3) | `min_distance_to_border` (3) |
+//! | Frame margin | `minDistanceToBorder` (3) | `min_distance_to_border` (3); a corner this close to the edge makes a border candidate, judged by its grid with off-frame cells unknown |
 //! | Corrections | `errorCorrectionRate` (0.6) | `error_correction_percent` (60) |
 //! | Dark border | `maxErroneousBitsInBorderRate` (0.35) | `max_border_error_percent` (35) |
 //! | Cell contrast | `minOtsuStdDev` (5.0) | `min_contrast` (20, between class means) |
@@ -19,8 +19,8 @@
 //! cannot cherry-pick a reading of background texture.
 
 use super::decode_quad::grid::{
-    GridSource, MAX_GRID_CELLS, is_border_cell, key_bit_for_index, quad_corners_f32,
-    sample_full_grid_mean3x3_at,
+    GridSource, MAX_GRID_CELLS, is_border_cell, key_bit_for_index, off_frame_cells,
+    quad_corners_f32, sample_full_grid_mean3x3_at,
 };
 use crate::dictionary::packed_marker_bytes;
 use crate::{
@@ -45,7 +45,9 @@ pub struct MarkerValidationConfig {
     /// perimeter; 0 turns the gate off.
     #[param(default = 50, range(0, 250))]
     pub min_corner_distance_permille: u16,
-    /// Smallest distance of every corner from the frame edge, in pixels.
+    /// A corner this close to the frame edge, in pixels, or beyond it,
+    /// makes the quad a border candidate: judged by its grid, with the cells
+    /// off the frame unknown rather than rejected.
     #[param(default = 3, range(0, 1000))]
     pub min_distance_to_border: u16,
     /// Corrected bits allowed, in percent of the dictionary's
@@ -88,7 +90,9 @@ pub enum MarkerRejectReason {
     NotConvex,
     PerimeterTooSmall,
     CornersTooClose,
-    TooCloseToFrameBorder,
+    /// A border candidate has more grid cells off the frame than
+    /// [`MAX_OFF_FRAME_PERCENT`] allows.
+    TooManyOffFrameCells,
     /// More corrected bits than `error_correction_percent` allows.
     TooManyCorrections,
     /// The id or rotation is not in the dictionary.
@@ -270,6 +274,9 @@ pub(crate) fn validate_marker(
     grid: &mut [u8; MAX_GRID_CELLS],
     presampled: usize,
 ) -> EidosResult<Result<(), MarkerRejectReason>> {
+    // A border candidate fails the margin gate by definition; its cells off
+    // the frame are unknown instead, and the other gates still apply.
+    let border = is_border_quad(&detection.quad, frame_size, config);
     if let Err(reason) = check_geometry(&detection.quad, frame_size, config) {
         return Ok(Err(reason));
     }
@@ -289,6 +296,23 @@ pub(crate) fn validate_marker(
     } else {
         sample_full_grid_mean3x3_at(source, corners, sample_size, grid)?
     };
+    if !border {
+        return Ok(check_grid(
+            &grid[..count],
+            sample_size,
+            border_bits,
+            marker_size,
+            expected_key,
+            allowed,
+            config,
+            None,
+        ));
+    }
+    let mut unknown = [false; MAX_GRID_CELLS];
+    let off = off_frame_cells(corners, sample_size, frame_size, &mut unknown);
+    if !off_frame_usable(off, count) {
+        return Ok(Err(MarkerRejectReason::TooManyOffFrameCells));
+    }
     Ok(check_grid(
         &grid[..count],
         sample_size,
@@ -297,7 +321,36 @@ pub(crate) fn validate_marker(
         expected_key,
         allowed,
         config,
+        Some(&unknown[..count]),
     ))
+}
+
+/// Largest share of a border candidate's grid cells, in percent, that may
+/// lie off the frame. A quarter of the grid keeps the payload mostly read.
+pub(crate) const MAX_OFF_FRAME_PERCENT: usize = 25;
+
+/// Whether `off` off-frame cells out of `count` leave a grid usable.
+pub(crate) fn off_frame_usable(off: usize, count: usize) -> bool {
+    off * 100 <= MAX_OFF_FRAME_PERCENT * count
+}
+
+/// Whether `quad` has a corner within `config.min_distance_to_border` of the
+/// frame edge or beyond it: the candidates the margin gate turns away, and
+/// the ones [`validate_marker`] and the decoder treat as border candidates.
+pub(crate) fn is_border_quad(
+    quad: &ArucoQuad,
+    (width, height): (u32, u32),
+    config: MarkerValidationConfig,
+) -> bool {
+    let margin = i64::from(config.min_distance_to_border);
+    let (max_x, max_y) = (
+        i64::from(width) - 1 - margin,
+        i64::from(height) - 1 - margin,
+    );
+    quad.corners.iter().any(|corner| {
+        let (x, y) = (i64::from(corner.x), i64::from(corner.y));
+        x < margin || y < margin || x > max_x || y > max_y
+    })
 }
 
 /// Corrected bits `config` allows for `dictionary`.
@@ -338,7 +391,7 @@ pub(crate) fn expected_marker_key(
     Some(key)
 }
 
-/// Convexity, perimeter, corner spacing and frame margin of `quad`.
+/// Convexity, perimeter and corner spacing of `quad`.
 pub(crate) fn check_geometry(
     quad: &ArucoQuad,
     (width, height): (u32, u32),
@@ -374,17 +427,6 @@ pub(crate) fn check_geometry(
     if (min_side_sq as f64) < min_distance * min_distance {
         return Err(MarkerRejectReason::CornersTooClose);
     }
-    let margin = i64::from(config.min_distance_to_border);
-    let (max_x, max_y) = (
-        i64::from(width) - 1 - margin,
-        i64::from(height) - 1 - margin,
-    );
-    if corners.iter().any(|corner| {
-        let (x, y) = (i64::from(corner.x), i64::from(corner.y));
-        x < margin || y < margin || x > max_x || y > max_y
-    }) {
-        return Err(MarkerRejectReason::TooCloseToFrameBorder);
-    }
     Ok(())
 }
 
@@ -394,6 +436,7 @@ pub(crate) fn check_geometry(
 /// the midpoint of the two class means at most `max_border_error_percent`
 /// of the border may read bright and at most `allowed_bits` payload cells
 /// may disagree with the code.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn check_grid(
     values: &[u8],
     sample_size: usize,
@@ -402,7 +445,11 @@ pub(crate) fn check_grid(
     expected_key: u64,
     allowed_bits: u8,
     config: MarkerValidationConfig,
+    unknown: Option<&[bool]>,
 ) -> Result<(), MarkerRejectReason> {
+    // Cells off the frame have no pixels; they take part in no mean and no
+    // count.
+    let is_unknown = |index: usize| unknown.is_some_and(|mask| mask[index]);
     let byte_count = packed_marker_bytes(marker_size as u8);
     let expects_bright = |gx: usize, gy: usize| {
         !is_border_cell(gx, gy, sample_size, border_bits) && {
@@ -414,6 +461,9 @@ pub(crate) fn check_grid(
     let (mut dark_sum, mut dark_count) = (0u64, 0u64);
     for gy in 0..sample_size {
         for gx in 0..sample_size {
+            if is_unknown(gy * sample_size + gx) {
+                continue;
+            }
             let value = u64::from(values[gy * sample_size + gx]);
             if expects_bright(gx, gy) {
                 bright_sum += value;
@@ -443,6 +493,9 @@ pub(crate) fn check_grid(
     let mut payload_errors = 0u32;
     for gy in 0..sample_size {
         for gx in 0..sample_size {
+            if is_unknown(gy * sample_size + gx) {
+                continue;
+            }
             let reads_bright = u64::from(values[gy * sample_size + gx]) * scale2 >= midpoint2;
             if is_border_cell(gx, gy, sample_size, border_bits) {
                 border_cells += 1;

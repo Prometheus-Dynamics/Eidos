@@ -1,9 +1,12 @@
+use super::border::decode_masked_border;
 use super::grid::{
-    GridSource, MAX_GRID_CELLS, key_bit_for_index, otsu_dark_level, payload_key_above,
-    quad_corners_f32, sample_full_grid_mean3x3_at,
+    GridSource, MAX_GRID_CELLS, key_bit_for_index, off_frame_cells, otsu_dark_level,
+    payload_key_above, quad_corners_f32, sample_full_grid_mean3x3_at,
 };
 use super::*;
-use crate::decode::validate::validate_marker;
+use crate::decode::validate::{
+    allowed_correction_bits, is_border_quad, off_frame_usable, validate_marker,
+};
 
 impl QuadDetectionDecoder {
     /// Decoder with the default per-quad adaptive policy,
@@ -338,7 +341,40 @@ fn decode_quads_into(
                 report.sampler_out_of_bounds_count.saturating_add(1);
         }
         let mut grid_count = 0usize;
-        let sampled = if let (true, Some(source)) = (grid_sample_mode, grid_source) {
+        // A quad the margin gate turns away is a border candidate: its cells
+        // off the frame are unknown, not errors (see `decode_masked_border`).
+        let frame_size = (descriptor.width, descriptor.height);
+        let border_candidate = grid_sample_mode
+            && grid_source.is_some()
+            && is_border_quad(&quad_value, frame_size, validation.unwrap_or_default());
+        let sampled = if let (true, Some(source)) = (border_candidate, grid_source) {
+            let config = validation.unwrap_or_default();
+            let allowed = allowed_correction_bits(decoder.dictionary, config);
+            // The off-frame share is known from the corners alone: a candidate
+            // over the cap costs no grid read.
+            let mut unknown = [false; MAX_GRID_CELLS];
+            let off = off_frame_cells(sample_corners, sample_size, frame_size, &mut unknown);
+            if off_frame_usable(off, sample_size * sample_size) {
+                grid_count =
+                    sample_full_grid_mean3x3_at(source, sample_corners, sample_size, &mut grid)?;
+                clock.lap(&mut phases.sample);
+                decode_masked_border(
+                    &decoder.exact_lookup,
+                    decoder.dictionary.marker_size,
+                    &grid[..grid_count],
+                    &unknown[..grid_count],
+                    sample_size,
+                    border_bits,
+                    allowed,
+                    config,
+                )
+            } else {
+                Err(DecodeReject::TooManyCorrections {
+                    best_distance: u8::MAX,
+                    max: allowed,
+                })
+            }
+        } else if let (true, Some(source)) = (grid_sample_mode, grid_source) {
             grid_count =
                 sample_full_grid_mean3x3_at(source, sample_corners, sample_size, &mut grid)?;
             clock.lap(&mut phases.sample);

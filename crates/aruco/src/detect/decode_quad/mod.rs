@@ -50,7 +50,7 @@ pub enum DecodeReject {
 pub struct QuadDecoder {
     dictionary: &'static ArucoDictionary,
     max_correction_bits: u8,
-    exact_lookup: Vec<ExactLookupEntry>,
+    pub(super) exact_lookup: Vec<ExactLookupEntry>,
     exact_hash: ExactLookupHash,
     hamming1_first_lookup: Hamming1FirstLookup,
     correction_index: Option<CorrectionIndex>,
@@ -77,10 +77,10 @@ struct CorrectionIndex {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ExactLookupEntry {
-    key: u64,
-    id: u32,
-    rotation: u8,
+pub(super) struct ExactLookupEntry {
+    pub(super) key: u64,
+    pub(super) id: u32,
+    pub(super) rotation: u8,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -324,6 +324,7 @@ pub struct QuadDetectionDecoder {
     last_report: DecodeQuadsReport,
 }
 
+mod border;
 mod detection;
 mod dictionary_decode;
 pub(super) mod grid;

@@ -162,6 +162,38 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a.mul_add(1.0 - t, b * t)
 }
 
+/// Marks in `unknown` the grid cells whose centre falls outside the
+/// `width` x `height` frame, placed as [`sample_full_grid_mean3x3_at`]
+/// places them, and returns how many. Such cells have no pixels to read;
+/// they are unknown rather than bright or dark.
+pub(crate) fn off_frame_cells(
+    corners: [PointF; 4],
+    sample_size: usize,
+    (width, height): (u32, u32),
+    unknown: &mut [bool; MAX_GRID_CELLS],
+) -> usize {
+    let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+    let mut count = 0usize;
+    let mut index = 0usize;
+    for gy in 0..sample_size {
+        let v = (gy as f32 + 0.5) / sample_size as f32;
+        for gx in 0..sample_size {
+            let u = (gx as f32 + 0.5) / sample_size as f32;
+            let top_x = lerp(p00.x, p10.x, u);
+            let top_y = lerp(p00.y, p10.y, u);
+            let bottom_x = lerp(p01.x, p11.x, u);
+            let bottom_y = lerp(p01.y, p11.y, u);
+            let sx = lerp(top_x, bottom_x, v).round();
+            let sy = lerp(top_y, bottom_y, v).round();
+            let off = !(sx >= 0.0 && sy >= 0.0 && sx < width as f32 && sy < height as f32);
+            unknown[index] = off;
+            count += usize::from(off);
+            index += 1;
+        }
+    }
+    count
+}
+
 #[inline(always)]
 pub(crate) fn is_border_cell(gx: usize, gy: usize, sample_size: usize, border_bits: usize) -> bool {
     gx < border_bits

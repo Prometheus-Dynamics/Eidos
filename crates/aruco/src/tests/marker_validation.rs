@@ -274,7 +274,9 @@ fn validator_names_each_gate_and_keeps_good_markers_in_order() {
         vec![
             (1, MarkerRejectReason::NotConvex),
             (2, MarkerRejectReason::PerimeterTooSmall),
-            (3, MarkerRejectReason::TooCloseToFrameBorder),
+            // A border candidate is judged by its grid, not the margin gate:
+            // its ring reads the quiet background.
+            (3, MarkerRejectReason::BorderNotDark),
             (4, MarkerRejectReason::TooManyCorrections),
             (5, MarkerRejectReason::PayloadMismatch),
         ]
