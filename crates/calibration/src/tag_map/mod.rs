@@ -23,6 +23,19 @@
 //!
 //! The solver keeps its scratch: after the first frames with the most tags
 //! it makes no allocation.
+//!
+//! # Frames and units
+//!
+//! Every transform names its frames: `camera_from_reference` maps reference
+//! points into the camera's optical frame, `reference_from_camera` is its
+//! inverse, `reference_from_rig` is the rig's pose. Each is an
+//! [`Se3Transform`]: a unit rotation (readable as a unit quaternion
+//! `(w, x, y, z)` with [`se3_quaternion`]) and a translation in the
+//! length unit of the known tags' `side` (metres in the usual setup). The
+//! optical frame has `x` right, `y` down, `z` forward. The FLU frame of
+//! the same camera has `x` forward, `y` left, `z` up; [`flu_from_optical`],
+//! [`optical_from_flu`], [`flu_pose_from_optical`] and
+//! [`optical_pose_from_flu`] convert between them.
 
 use crate::{
     CalibrationStatus, CameraCalibration, PixelCoordinate, PnpRefineConfig, Point3, Quaternion,
@@ -117,6 +130,30 @@ pub fn flu_from_optical() -> Se3Transform {
     }
 }
 
+/// The forward-left-up frame of a camera (`x` forward, `y` left, `z` up)
+/// in its optical frame (`x` right, `y` down, `z` forward): the inverse of
+/// [`flu_from_optical`], a pure rotation. A point given in FLU coordinates
+/// is `optical_from_flu() * point` in optical coordinates.
+pub fn optical_from_flu() -> Se3Transform {
+    se3_inverse(flu_from_optical())
+}
+
+/// The pose of a camera from its optical frame to its FLU frame: given
+/// `reference_from_camera` (the optical camera frame in the reference
+/// frame), returns `reference_from_camera_flu`, the same rigid motion for
+/// the FLU camera frame. Its translation is unchanged, only the camera's
+/// axes are re-labelled.
+pub fn flu_pose_from_optical(reference_from_camera: Se3Transform) -> Se3Transform {
+    se3_compose(reference_from_camera, optical_from_flu())
+}
+
+/// The inverse of [`flu_pose_from_optical`]: a pose of the FLU camera frame
+/// (`reference_from_camera_flu`) as the optical camera frame's pose
+/// (`reference_from_camera`).
+pub fn optical_pose_from_flu(reference_from_camera_flu: Se3Transform) -> Se3Transform {
+    se3_compose(reference_from_camera_flu, flu_from_optical())
+}
+
 /// The corners of one tag the camera sees, in pixels of the distorted
 /// image and marker corner order.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -202,6 +239,14 @@ pub struct MultiTagPose {
     pub unsolved_tags: u32,
     /// Every seen known tag with an own pose, in input order.
     pub tags: Vec<MultiTagTagPose>,
+}
+
+impl MultiTagPose {
+    /// The ids of the tags the joint pose used (its inliers), in input
+    /// order. Empty unless [`Self::valid`].
+    pub fn used_tag_ids(&self) -> impl Iterator<Item = u32> + '_ {
+        self.tags.iter().filter(|tag| tag.inlier).map(|tag| tag.id)
+    }
 }
 
 impl Default for MultiTagPose {

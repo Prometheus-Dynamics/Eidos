@@ -62,7 +62,8 @@ pub use stereo::{
 };
 pub use tag_map::{
     CameraExtrinsics, KnownTag, KnownTagPoses, MultiTagPose, MultiTagPoseConfig,
-    MultiTagPoseSolver, MultiTagTagPose, TagCorners, flu_from_optical, se3_quaternion,
+    MultiTagPoseSolver, MultiTagTagPose, TagCorners, flu_from_optical, flu_pose_from_optical,
+    optical_from_flu, optical_pose_from_flu, se3_quaternion,
 };
 pub use triangulation::{triangulate_point, triangulate_points};
 pub use types::{

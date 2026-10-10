@@ -15,8 +15,36 @@
 //! The tag frame is [`eidos_calibration::square_object_corners`]'s: origin
 //! at the marker's centre, `x` along the top edge (corner 0 to corner 1),
 //! `y` down the left edge (corner 0 to corner 3), `z` into the marker.
-//! Poses are `camera_from_tag` in the optical frame (`x` right, `y` down,
-//! `z` forward).
+//! # Outputs and frames
+//!
+//! Poses are `camera_from_tag`: a tag-frame point mapped into the camera's
+//! optical frame (`x` right, `y` down, `z` forward). As a [`TagPose`] the
+//! rotation is a unit quaternion stored as `[x, y, z, w]` and the
+//! translation is in metres; [`TagPoseSolution`] carries both IPPE
+//! solutions as typed [`eidos_calibration::Se3Transform`]s, readable as a
+//! unit quaternion `(w, x, y, z)` with [`eidos_calibration::se3_quaternion`].
+//!
+//! Per seen tag ([`TagPoseSolution`]): the tag id, its four corners in
+//! pixels (sub-pixel when refined, in the marker's corner order), the best
+//! and alternative `camera_from_tag` ([`TagPoseSolution::camera_from_tag_best`],
+//! [`TagPoseSolution::camera_from_tag_alternative`]), each solution's
+//! reprojection error in pixels (RMS, through the calibration's lens model)
+//! and the ambiguity in `[0, 1]`: the best error over the alternative's,
+//! near 0 when the alternative is clearly worse and near 1 when the corners
+//! fit both poses (a small or distant tag seen nearly head-on).
+//!
+//! Multi-tag ([`MultiTagPose`] from [`MultiTagPoseEstimator`]): the camera
+//! in the caller's reference frame, `reference_from_camera` (and its
+//! inverse `camera_from_reference`), the rig's pose
+//! (`reference_from_rig`, with [`CameraExtrinsics`]), the RMS pixel error
+//! over the inlier corners, and the ids of the tags used
+//! ([`MultiTagPose::used_tag_ids`]).
+//!
+//! Lens models: both paths unproject corners through the calibration's
+//! lens model (pinhole Brown-Conrady or equidistant fisheye) before IPPE,
+//! and refine and score in the distorted image through the same model.
+//! The FLU helpers of [`eidos_calibration::flu_pose_from_optical`] convert
+//! any of these poses to the forward-left-up camera convention.
 
 use crate::{
     ArucoDetection2d, ArucoDetections, ArucoQuad, EidosResult, PointF, PointI, RefinedCorners,
@@ -62,18 +90,26 @@ pub struct TagPoseEstimator {
     poses: TagPoses,
 }
 
+/// A tag's pose as single-precision arrays: `translation` is
+/// `camera_from_tag`'s translation in metres (optical camera frame) and
+/// `rotation` its unit quaternion stored as `[x, y, z, w]`. For a typed
+/// transform, use [`TagPoseSolution::camera_from_tag_best`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TagPose {
     pub id: u32,
     pub translation: [f32; 3],
+    /// `[x, y, z, w]`.
     pub rotation: [f32; 4],
 }
 
-/// One detection's full pose solution: both IPPE poses, refined, with
-/// their reprojection errors and ambiguity.
+/// One detection's full pose solution: its tag id, the four corners it was
+/// solved from (pixels, marker corner order), and both IPPE poses, refined,
+/// with their reprojection errors and ambiguity.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TagPoseSolution {
     pub id: u32,
+    /// The corners used: the refined ones when the solve had them.
+    pub corners: [PixelCoordinate; 4],
     pub solution: SquarePoseSolution,
 }
 
@@ -90,9 +126,28 @@ impl TagPoseSolution {
             .map(|alternative| tag_pose_from_se3(self.id, &alternative.camera_from_object))
     }
 
+    /// The better IPPE solution as `camera_from_tag` (optical camera frame).
+    pub fn camera_from_tag_best(&self) -> Se3Transform {
+        self.solution.best.camera_from_object
+    }
+
+    /// The other IPPE solution as `camera_from_tag`, when there is one.
+    pub fn camera_from_tag_alternative(&self) -> Option<Se3Transform> {
+        self.solution
+            .alternative
+            .map(|alternative| alternative.camera_from_object)
+    }
+
     /// Root mean square reprojection error of the better pose, in pixels.
     pub fn reprojection_error_px(&self) -> f64 {
         self.solution.best.rms_px
+    }
+
+    /// Root mean square reprojection error of the other pose, in pixels.
+    pub fn alternative_reprojection_error_px(&self) -> Option<f64> {
+        self.solution
+            .alternative
+            .map(|alternative| alternative.rms_px)
     }
 
     /// See [`SquarePoseSolution::ambiguity`].
@@ -281,7 +336,11 @@ impl TagPoseEstimator {
         for (id, corners) in detection_corners(&args)? {
             if let Some(solution) = solve_square_pnp(&corners, side, args.calibration, self.refine)
             {
-                out.items.push(TagPoseSolution { id, solution });
+                out.items.push(TagPoseSolution {
+                    id,
+                    corners,
+                    solution,
+                });
             }
         }
         Ok(())
@@ -473,13 +532,13 @@ pub fn estimate_tag_pose_solution(
     tag_size_meters: f32,
     refine: PnpRefineConfig,
 ) -> Option<TagPoseSolution> {
-    let solution = solve_square_pnp(
-        &pixel_corners(corners),
-        f64::from(tag_size_meters),
-        calibration,
-        refine,
-    )?;
-    Some(TagPoseSolution { id, solution })
+    let pixels = pixel_corners(corners);
+    let solution = solve_square_pnp(&pixels, f64::from(tag_size_meters), calibration, refine)?;
+    Some(TagPoseSolution {
+        id,
+        corners: pixels,
+        solution,
+    })
 }
 
 pub fn project_tag_corners(
