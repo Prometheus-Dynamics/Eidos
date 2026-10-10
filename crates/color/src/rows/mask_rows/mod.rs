@@ -30,6 +30,11 @@ pub(crate) fn mask_rows(
         return mask_rgb_ranges_rows(ranges, channels, width, src, dst)
             .map(|()| CvBackendKind::ScalarSpecialized);
     }
+    if let ColorMaskConfig::HsvRange(range) = config
+        && super::packed_rows::hsv_range_mask_on_lanes()
+    {
+        return mask_hsv_range_rows(*range, channels, width, src, dst);
+    }
     let bpp = channels.bytes_per_pixel();
     let mut result = Ok(());
     dst.for_each_row_mut(|y, mut dst_row| {
@@ -64,6 +69,40 @@ pub(crate) fn mask_rows(
         }
     });
     result.map(|()| CvBackendKind::ScalarSpecialized)
+}
+
+/// HSV range rows on the vector lanes, one row at a time.
+fn mask_hsv_range_rows(
+    range: HsvRange,
+    channels: PackedChannels,
+    width: usize,
+    src: eidos_core::VisibleRows<'_>,
+    dst: &mut eidos_core::VisibleRowsMut<'_>,
+) -> EidosResult<CvBackendKind> {
+    let mut backend = CvBackendKind::ScalarSpecialized;
+    let mut result = Ok(());
+    dst.for_each_row_mut(|y, mut dst_row| {
+        if result.is_err() {
+            return;
+        }
+        let Some(src_row) = src.row(y) else {
+            result = Err(EidosError::InvalidFrameDescriptor {
+                reason: "color mask source row is outside frame data",
+            });
+            return;
+        };
+        match super::packed_rows::hsv_range_mask_row(
+            range,
+            channels,
+            width,
+            src_row.data(),
+            dst_row.data(),
+        ) {
+            Ok(ran) => backend = ran,
+            Err(error) => result = Err(error),
+        }
+    });
+    result.map(|()| backend)
 }
 
 fn mask_rgb_range_rows(

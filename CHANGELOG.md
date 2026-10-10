@@ -10,6 +10,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 - **ArUco mask-prep runs: packed colour input on the window route at ArUco radius.** At radius 3 the x86 and NEON run path had no packed route and rejected RGB and RGBA input, while the portable build and the mask image path accepted it. Packed colour now takes the window route on every backend; outputs match the mask route at every width.
 
+- **Color mask HSV range: vector kernel for packed colour on native lanes.** The default `color.mask` mode tested each pixel's HSV in a scalar loop on every backend. Packed RGB and RGBA now recompute the `f32` HSV in lanes with the scalar operation order and run the range test there, bit-identical to the scalar mask, on AVX2 and NEON. The portable arrays and SSE2 keep the scalar rows; YUYV and NV12 HSV still run scalar.
+
 - **Color mask: scalar YUYV, NV12 and packed range rows report their output pixels.** These rows wrote the mask but noted no pixels, so the coverage check showed them as unreported. They now note their backend; the HSV range test itself is still a per-pixel scalar loop.
 - **Warp packed translation rows run on the AVX2 lanes.** `geometry.warp` and `geometry.remap` with bilinear Clamp sampling sent integer-translation rows of RGB and RGBA frames to a scalar fill that has no packed vector kernel. On AVX2 those rows now take the lanes that already serve the rest of the row; luma keeps its vector translation kernel and the other backends are unchanged. A test compares warps of R8, RGB and RGBA frames by translation-row matrices, including sources of width 1 and fractional and out-of-frame offsets, against the Clamp bilinear oracle.
 
