@@ -302,8 +302,76 @@ fn frame_difference_x86_metrics_match_the_kernel_selected_for_each_source_kind()
     );
     assert_eq!(
         selected_backend(FixtureFormat::R8, FixtureFormat::Yuyv, 16),
-        CvBackendKind::Scalar
+        vector
     );
+    assert_eq!(
+        selected_backend(FixtureFormat::Yuyv, FixtureFormat::R8, 16),
+        vector
+    );
+}
+
+/// A YUYV frame paired with a stored native luma row, the pair the
+/// absolute-difference and frame-difference nodes form from their previous
+/// frame, runs on the vector lanes at every even width: below one register,
+/// across a register boundary and in a ragged tail. YUYV rows need even
+/// widths.
+#[cfg(any(
+    feature = "simd",
+    all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+    all(feature = "neon", target_arch = "aarch64"),
+))]
+#[test]
+fn mixed_yuyv_and_native_luma_pairs_report_the_vector_lanes_at_every_width() {
+    use threshold_hysteresis::luma_encoded_frame;
+    let vector = super::vector_backend();
+    for (prev_format, current_format) in [
+        (FixtureFormat::R8, FixtureFormat::Yuyv),
+        (FixtureFormat::Yuyv, FixtureFormat::R8),
+    ] {
+        for width in (2..=40).step_by(2).chain([66, 130, 258]) {
+            let height = 2;
+            let luma = |seed: usize| -> Vec<u8> {
+                (0..width * height)
+                    .map(|index| ((index * 37 + seed * 11) % 251) as u8)
+                    .collect()
+            };
+            let prev = luma_encoded_frame(prev_format, width, height, 0, &luma(3));
+            let current = luma_encoded_frame(current_format, width, height, 0, &luma(8));
+            let mut heat = heatmap(width as u32, height as u32, 0);
+            let mut absolute = AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
+                .with_metrics_level(CvMetricsLevel::Summary);
+            absolute
+                .apply(AbsoluteDifferenceArgs {
+                    prev: &prev,
+                    current: &current,
+                    dst: &mut heat,
+                })
+                .expect("absolute difference");
+            assert_eq!(
+                absolute.metrics().selected_backend,
+                vector,
+                "abs {prev_format:?}->{current_format:?} width {width}"
+            );
+            let mut mask = motion_mask(width as u32, height as u32, 0);
+            let mut frame = FrameDifference::new(FrameDifferenceConfig {
+                threshold: 16,
+                ..FrameDifferenceConfig::default()
+            })
+            .with_metrics_level(CvMetricsLevel::Summary);
+            frame
+                .apply(FrameDifferenceArgs {
+                    prev: &prev,
+                    current: &current,
+                    dst: &mut mask,
+                })
+                .expect("frame difference");
+            assert_eq!(
+                frame.metrics().selected_backend,
+                vector,
+                "frame {prev_format:?}->{current_format:?} width {width}"
+            );
+        }
+    }
 }
 
 #[cfg(feature = "rayon")]

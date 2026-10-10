@@ -169,6 +169,29 @@ impl<'a> LumaSlice<'a> {
         Ok(Some(Self { layout, data }))
     }
 
+    /// [`LumaSlice::new`] for one side of a pair whose other side is a
+    /// native luma row. The lanes split YUYV luma on every backend, so a
+    /// mixed pair takes the vector rows here instead of the per-pixel route
+    /// that [`LumaSlice::new`] falls back to off `wide`.
+    pub(crate) fn new_mixed(
+        kind: LumaSourceKind,
+        data: &'a [u8],
+        width: usize,
+    ) -> EidosResult<Option<Self>> {
+        if kind != LumaSourceKind::Yuyv {
+            return Self::new(kind, data, width);
+        }
+        let data =
+            data.get(..width.saturating_mul(2))
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "motion luma row is shorter than its width",
+                })?;
+        Ok(Some(Self {
+            layout: LumaLayout::Yuyv,
+            data,
+        }))
+    }
+
     /// [`LumaSlice::new`] over a luma row's visible pixels.
     pub(crate) fn of_row(row: LumaRow<'a>) -> EidosResult<Option<Self>> {
         Self::new(row.kind(), row.data(), row.width())

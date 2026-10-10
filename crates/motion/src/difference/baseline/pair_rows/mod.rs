@@ -128,10 +128,30 @@ pub(crate) fn luma_pair_span(
         note(backend, pixels);
         return Ok(true);
     }
-    if let (Some(prev), Some(current)) = (
-        LumaSlice::new(prev_kind, prev, end)?,
-        LumaSlice::new(current_kind, current, end)?,
-    ) {
+    // A YUYV frame paired with a native luma row (a stored previous luma)
+    // keeps its YUYV side on the lanes on every backend.
+    let mixed_yuyv = matches!(
+        (prev_kind, current_kind),
+        (
+            LumaSourceKind::Yuyv,
+            LumaSourceKind::Native | LumaSourceKind::Nv12
+        ) | (
+            LumaSourceKind::Native | LumaSourceKind::Nv12,
+            LumaSourceKind::Yuyv
+        )
+    );
+    let (prev_slice, current_slice) = if mixed_yuyv {
+        (
+            LumaSlice::new_mixed(prev_kind, prev, end)?,
+            LumaSlice::new_mixed(current_kind, current, end)?,
+        )
+    } else {
+        (
+            LumaSlice::new(prev_kind, prev, end)?,
+            LumaSlice::new(current_kind, current, end)?,
+        )
+    };
+    if let (Some(prev), Some(current)) = (prev_slice, current_slice) {
         let backend = run_pair_row(op, prev.skip(start), current.skip(start), pixels, dst);
         note(backend, pixels);
         return Ok(true);
