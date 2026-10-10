@@ -139,6 +139,38 @@ fn compact_runs_match_mask_runs_across_radii_offsets_and_layouts() {
     }
 }
 
+/// Packed colour runs take the window route at every radius, the ArUco
+/// radius included, on every backend, and emit the mask route's runs.
+#[test]
+fn compact_runs_match_mask_runs_for_packed_colour_at_every_width() {
+    let mut runs = CompactRunImage::default();
+    let mut expected = CompactRunImage::default();
+    let mut seed = 2000u32;
+    for format in [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Bgr3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Bgra,
+    ] {
+        for radius in [1usize, 3, 5] {
+            for width in [1u32, 2, 5, 15, 16, 17, 33, 64, 81] {
+                for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
+                    seed += 1;
+                    let src = textured_source(format, width, 9, 3, seed);
+                    assert_runs_match_mask(
+                        &src,
+                        AdaptiveThresholdConfig { radius, offset: 7 },
+                        polarity,
+                        &mut runs,
+                        &mut expected,
+                        &format!("{format:?} r{radius} {width}x9 {polarity:?} seed {seed}"),
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn compact_runs_match_mask_runs_on_a_marker_scene() {
     // A 640x400 half-size camera plane: textured background,

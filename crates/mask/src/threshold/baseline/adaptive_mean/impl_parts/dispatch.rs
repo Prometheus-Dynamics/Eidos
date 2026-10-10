@@ -171,10 +171,14 @@ pub(crate) fn adaptive_mean_threshold_compact_runs(
         offset: config.offset,
         polarity,
     };
+    // Packed colour has no strided run row, so it always takes the window
+    // route, which materializes its luma once; the strided rows below serve
+    // native, NV12 and YUYV luma only.
+    let packed = matches!(src.kind(), LumaSourceKind::PackedColor(_));
     let window_route = match crate::luma_vector::selected_backend() {
         CvBackendKind::PortableSimd => box_sums_fit_i16(config.radius),
-        CvBackendKind::ScalarSpecialized => false,
-        _ => config.radius != 3,
+        CvBackendKind::ScalarSpecialized => packed,
+        _ => config.radius != 3 || packed,
     };
     if window_route && box_threshold_supported(rule, config.radius) {
         dst.reset_dimensions(src.width() as u32, src.len() as u32)?;
