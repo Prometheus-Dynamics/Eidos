@@ -345,13 +345,12 @@ fn guarded_sweep(
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct DumpSlot {
-    /// `SLOT_EMPTY`, `SLOT_DIGEST`, `SLOT_PANIC` or `SLOT_FAULT`.
+    /// `SLOT_DIGEST`, `SLOT_PANIC` or `SLOT_FAULT`; zero (`0`) when the case has not run.
     state: usize,
     ret: usize,
     digest: u64,
 }
 
-const SLOT_EMPTY: usize = 0;
 const SLOT_DIGEST: usize = 1;
 const SLOT_PANIC: usize = 2;
 const SLOT_FAULT: usize = 3;
@@ -385,7 +384,7 @@ fn dump_sweep(
     let current = shared.cast::<usize>();
     // SAFETY: the mapping holds `bytes` bytes, and the slots follow the word.
     let slots = unsafe { shared.cast::<u8>().add(words).cast::<DumpSlot>() };
-    // SAFETY: `all.len()` zeroed slots lie inside the mapping; zero is `SLOT_EMPTY`.
+    // SAFETY: `all.len()` zeroed slots lie inside the mapping; zero means not run.
     unsafe {
         core::ptr::write_bytes(slots, 0, all.len());
     }
