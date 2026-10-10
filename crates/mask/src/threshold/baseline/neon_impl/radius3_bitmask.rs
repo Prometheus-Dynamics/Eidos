@@ -690,9 +690,11 @@ unsafe fn adaptive_gaussian_radius3_offset5_threshold_row_u16_neon(
     while x + 8 <= interior_end {
         let window0 = weighted_radius3_sum_u16x4(row0, row1, row2, row3, row4, row5, row6, x);
         let window1 = weighted_radius3_sum_u16x4(row0, row1, row2, row3, row4, row5, row6, x + 4);
-        let src = vld1q_u8(src_data.as_ptr().add(x));
-        let src_lo = vmovl_u16(vget_low_u16(vmovl_u8(vget_low_u8(src))));
-        let src_hi = vmovl_u16(vget_high_u16(vmovl_u8(vget_low_u8(src))));
+        // Eight source bytes at `x`: the loop keeps `x + 8 <= width - 3`, so a
+        // 16-byte load would read up to eight bytes past the row.
+        let src = vmovl_u8(vld1_u8(src_data.as_ptr().add(x)));
+        let src_lo = vmovl_u16(vget_low_u16(src));
+        let src_hi = vmovl_u16(vget_high_u16(src));
         let upper0 = vaddq_u32(vmulq_u32(src_lo, full_weight), offset_term);
         let upper1 = vaddq_u32(vmulq_u32(src_hi, full_weight), offset_term);
         let mask0 = vcgtq_u32(upper0, vaddq_u32(window0, half_count));
