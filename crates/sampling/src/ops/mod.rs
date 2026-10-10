@@ -19,6 +19,7 @@ use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind,
     CvRun, EidosResult, FourCc,
 };
+use eidos_frame::derived_luma::DerivedLumaPlane;
 use eidos_frame::row_execution::ExecutionSummary;
 use eidos_frame::{LumaRows, LumaSource, LumaSourceKind};
 
@@ -38,6 +39,8 @@ pub struct LumaPatchExtractor {
 /// Fills a luma buffer through a dense remap map.
 pub struct LumaRemapper {
     metrics: CvMetricsState,
+    /// The decoded luma of a packed or YUYV source, reused across calls.
+    derived_luma: DerivedLumaPlane,
 }
 
 impl LumaGridSampler {
@@ -183,6 +186,7 @@ impl LumaRemapper {
     pub fn new() -> Self {
         Self {
             metrics: CvMetricsState::new(CvOperationId::SamplingRemapper),
+            derived_luma: DerivedLumaPlane::new(),
         }
     }
 
@@ -202,6 +206,11 @@ impl LumaRemapper {
     }
 
     /// Runs [`crate::fill_luma_remap_bilinear`] over the whole source.
+    ///
+    /// A dense map reads most of the source, so a packed or YUYV source is
+    /// decoded once into the reusable luma plane and the native rows route
+    /// samples that plane. Its rows read the same luma values as the derived
+    /// rows, so the output is the same either way.
     pub fn remap_bilinear(
         &mut self,
         border: BorderMode,
@@ -209,7 +218,18 @@ impl LumaRemapper {
         map: &DenseRemapMap,
         dst: &mut [u8],
     ) -> EidosResult<()> {
+        let derived_luma = &mut self.derived_luma;
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
+            let decoded = if matches!(
+                rows.kind(),
+                LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            ) {
+                derived_luma.copy(rows)?;
+                Some(derived_luma.rows_or(rows)?)
+            } else {
+                None
+            };
+            let rows = decoded.unwrap_or(rows);
             let (backend, execution) =
                 fill_luma_remap_bilinear_routed(border, rows, size, map, dst)?;
             Ok(sampled(backend, dst.len(), 4).on(execution))

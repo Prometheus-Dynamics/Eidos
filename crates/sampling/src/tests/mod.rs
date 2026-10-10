@@ -597,6 +597,76 @@ pub(super) fn dense_bilinear_luma_remap_matches_oracle_across_vector_width() {
     assert_eq!(dst.as_slice(), expected.as_slice());
 }
 
+/// A dense bilinear remap of a packed or YUYV source decodes the luma once
+/// and samples that plane on the native route. Its output must equal the
+/// per-sample bilinear of the derived rows, across widths below and above a
+/// vector, odd widths (RGB only), and maps that sample outside the frame.
+#[test]
+pub(super) fn dense_bilinear_remap_of_derived_sources_matches_per_sample_luma() {
+    let mut remapper = LumaRemapper::new();
+    for format in [
+        FixtureFormat::Rgb3,
+        FixtureFormat::Rgba,
+        FixtureFormat::Yuyv,
+    ] {
+        let yuyv = matches!(format, FixtureFormat::Yuyv);
+        for (width, height) in [(2, 1), (4, 3), (8, 5), (17, 3), (40, 9), (65, 2)] {
+            if yuyv && width % 2 == 1 {
+                continue;
+            }
+            let frame = FrameFixture::new(FixtureSize { width, height })
+                .format(format)
+                .pattern(FixturePattern::Checkerboard {
+                    tile: 3,
+                    low: 7,
+                    high: 230,
+                })
+                .build()
+                .expect("frame");
+            let source = SampleSize {
+                width: width as usize,
+                height: height as usize,
+            };
+            let (dst_width, dst_height) = (width as usize + 5, height as usize + 2);
+            let points = (0..dst_height)
+                .flat_map(|dy| {
+                    (0..dst_width).map(move |dx| RemapPoint {
+                        x: dx as f32 * 1.3 - 4.25,
+                        y: dy as f32 * 0.9 - 1.5,
+                    })
+                })
+                .collect::<Vec<_>>();
+            let map = DenseRemapMap::new(dst_width, dst_height, points.clone()).unwrap();
+            let mut dst = vec![0u8; dst_width * dst_height];
+
+            let luma = luma_source(&frame, LumaPolicy::PreferNative).expect("luma");
+            remapper
+                .remap_bilinear(BorderMode::Clamp, luma, &map, &mut dst)
+                .unwrap();
+
+            let rows = luma_source(&frame, LumaPolicy::PreferNative)
+                .expect("luma")
+                .rows()
+                .expect("rows");
+            let expected = points
+                .iter()
+                .map(|point| {
+                    sample_luma_bilinear(
+                        BorderMode::Clamp,
+                        rows,
+                        source.width,
+                        source.height,
+                        point.x,
+                        point.y,
+                    )
+                    .unwrap()
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(dst, expected, "{format:?} {width}x{height}");
+        }
+    }
+}
+
 #[test]
 pub(super) fn patch_extraction_rejects_empty_output_size() {
     let rows = luma_rows(FixturePattern::HorizontalGradient);
