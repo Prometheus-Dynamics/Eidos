@@ -300,6 +300,7 @@ fn register_tracked_group(
         // Coarse pass.
         edge("host", "frame", "coarse", "frame")?;
         edge("plan", "track", "coarse", "track")?;
+        edge("plan", "windows", "coarse", "windows")?;
         // Update.
         edge("plan", "track", "update", "track")?;
         edge("validate", "detections", "update", "detections")?;

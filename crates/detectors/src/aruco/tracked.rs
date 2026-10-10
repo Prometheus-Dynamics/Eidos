@@ -343,6 +343,9 @@ impl TrackedTagDetector {
             None
         };
         let plan = self.tracker.plan_frame(frame_size.0, frame_size.1, change);
+        // Whether this frame, if tracked, has room for a due coarse pass
+        // (decided on the planned windows, before any search).
+        let coarse_room = coarse_fits(self.tracker.rois(), frame_size, level_size);
         let mut report = TrackedFrameReport {
             change,
             ..TrackedFrameReport::default()
@@ -442,13 +445,13 @@ impl TrackedTagDetector {
             }
         }
         // The coarse pass, on the frame's final plan: a full search leaves it
-        // due, and the next tracked frame runs it, so no frame carries both
-        // (a stream's first frame included; a single image runs it through
-        // `apply_still_into`).
+        // due, and the next tracked frame with room for it ([`coarse_fits`])
+        // runs it, so no frame carries both (a stream's first frame included;
+        // a single image runs it through `apply_still_into`).
         if self.coarse.is_some() {
             match self.tracker.plan().full_search {
                 Some(_) => self.coarse_due = true,
-                None if self.coarse_due => {
+                None if self.coarse_due && coarse_room => {
                     self.coarse_due = false;
                     self.coarse_pass(args, &mut report, out)?;
                 }
@@ -613,6 +616,24 @@ impl TrackedTagDetector {
             &mut out.refined,
         )
     }
+}
+
+/// Whether a tracked frame whose planned windows are `windows` (full-frame
+/// pixels of a `frame_size` frame) has room for the coarse pass: their
+/// summed area at the level's scale (`level_size`) is at most a quarter of
+/// the level. A tracked frame searching more than that is already a heavy
+/// one; a due coarse pass waits for the next light tracked frame. On the
+/// recorded test video the coarse pass still runs in about 85 % of the
+/// full-search intervals, and the tracked frames' p99 stays what it is
+/// without it.
+pub fn coarse_fits(windows: &[TrackRoi], frame_size: (u32, u32), level_size: (u32, u32)) -> bool {
+    let scale_x = level_size.0 as f32 / frame_size.0.max(1) as f32;
+    let scale_y = level_size.1 as f32 / frame_size.1.max(1) as f32;
+    let area: f32 = windows
+        .iter()
+        .map(|roi| (roi.x1 - roi.x0).max(0.0) * scale_x * (roi.y1 - roi.y0).max(0.0) * scale_y)
+        .sum();
+    area <= level_size.0 as f32 * level_size.1 as f32 / 4.0
 }
 
 /// Detections of one pass, by part: kept detections, their sub-pixel

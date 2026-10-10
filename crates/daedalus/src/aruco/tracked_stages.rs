@@ -52,7 +52,7 @@ use eidos_core::{EidosError, FrameLease};
 use eidos_detectors::aruco::{
     FullSearchReason, LossSearch as TrackerLossSearch, TagTracker, TagTrackerConfig, TrackRoi,
     TrackWindowSearch, TrackedDetections, TrackedDetectionsMut, TrackedTagArgs, TrackedTagDetector,
-    TrackedTagOutput, mark_unreadable_tracks, merge_new_detections, tracked_pairs,
+    TrackedTagOutput, coarse_fits, mark_unreadable_tracks, merge_new_detections, tracked_pairs,
 };
 use eidos_temporal::{FrameChangeCue, FramePlan, PredictionMode};
 
@@ -667,12 +667,13 @@ pub struct TrackCoarseState {
 /// The coarse pass of tracked detection (`eidos_detectors::aruco::CoarseSearch`):
 /// candidate quads on the level below the mask's, decoded, validated and
 /// refined as the other passes are, on the first tracked frame after every
-/// full search (`TrackedTagDetector`'s schedule). `detectors.track_update` merges its detections in last.
+/// full search with room for it (`coarse_fits` on the planned `windows`;
+/// `TrackedTagDetector`'s schedule). `detectors.track_update` merges its detections in last.
 /// Nothing on the other frames.
 #[node(
     id = "detectors.track_coarse",
     summary = "Tracked tag detection: candidate quads on the coarse level, on the first tracked frame after each full search",
-    inputs("frame", "track", config = TrackedDetectConfig),
+    inputs("frame", "track", "windows", config = TrackedDetectConfig),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackCoarseState)
 )]
@@ -680,6 +681,7 @@ pub struct TrackCoarseState {
 pub fn track_coarse(
     frame: &FrameLease,
     track: &TrackState,
+    windows: Option<&TrackWindows>,
     config: TrackedDetectConfig,
     state: &mut TrackCoarseState,
     ctx: &ExecutionContext,
@@ -691,11 +693,12 @@ pub fn track_coarse(
     ),
     NodeError,
 > {
-    let run = match track.lock()?.plan().full_search {
-        Some(_) => false,
-        None => track.coarse_due.load(Ordering::Relaxed),
+    // A tracked frame (planned windows) with the pass due; the room test
+    // needs the level, below.
+    let (Some(windows), None) = (windows, track.lock()?.plan().full_search) else {
+        return Ok((None, None, None));
     };
-    if !run {
+    if !track.coarse_due.load(Ordering::Relaxed) {
         return Ok((None, None, None));
     }
     let TrackCoarseState {
@@ -715,6 +718,13 @@ pub fn track_coarse(
     let (level, _) = source
         .select(frame, mask.pyramid_level, mask.downscale_missing)
         .map_err(node_error)?;
+    if !coarse_fits(
+        &windows.windows,
+        (windows.frame_width, windows.frame_height),
+        frame_size(level),
+    ) {
+        return Ok((None, None, None));
+    }
     let pixels = detector
         .coarse_detections_into(TrackedTagArgs { frame, level }, out)
         .map_err(node_error)?;
@@ -835,7 +845,14 @@ pub fn track_update(
             track.coarse_due.store(true, Ordering::Relaxed);
             false
         }
-        None => track.coarse_due.swap(false, Ordering::Relaxed),
+        // The coarse node ran (it had room): the pass is done.
+        None => {
+            let ran = coarse_detections.is_some();
+            if ran {
+                track.coarse_due.store(false, Ordering::Relaxed);
+            }
+            ran
+        }
     };
     let coarse = match (
         coarse_runs,
