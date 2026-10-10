@@ -30,9 +30,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
   reporting a usage error when unset. Docs use `<board-data-root>` and
   `<report>.md` placeholders. `scripts/check-standalone-names.sh` (run by
   `scripts/ci.sh` and the lint job) fails if a downstream app, board or product
-  name returns. The `package-surface` job now runs `cargo package --list` per
-  publishable crate, because `cargo package --workspace` cannot resolve
-  workspace crates that are not yet published.
+  name returns. The `package-surface` job is gone: Eidos is consumed as a git
+  dependency and no crate is published, so packaging is not checked.
 - **Faster CI.** Test and dev builds carry no debug info and test builds no
   thin local LTO (warm test steps 1101 s against 1303 s with it); the Rayon
   row tests and the inlined-intrinsics check run as their own jobs; and
