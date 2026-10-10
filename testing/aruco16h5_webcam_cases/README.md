@@ -13,7 +13,7 @@ Each case has `{id}.md` with expected result notes. Each case now has `{id}.gray
 - `reference.csv`: every tag in every still, reviewed by eye, with its id and corners in
   image pixels (corner order as the detector reports it). `corner_off_frame` marks tags cut by
   the frame edge (their off-frame corners are extrapolated), `corners_poor` tags whose corners
-  are only approximate, and `notes` the review remarks. 1392 tags over the 78 stills.
+  are only approximate, and `notes` the review remarks. 1393 tags over the 78 stills.
 - `false_positives.csv`: detections reviewed as not being tags, with the reason.
 
 To score a detector, match a detection to a reference tag of the same still when the ids agree
