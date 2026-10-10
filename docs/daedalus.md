@@ -439,7 +439,8 @@ Every stage that reads pixels also reads the group's `frame` input.
   and refines its quads with the group's stages, on the first tracked frame
   after every full search whose planned windows (`windows`, from the plan)
   leave room for it (`coarse_fits`: their area at most a quarter of the
-  level); the due flag lives in `TrackState`. On other frames it outputs
+  level) and that runs no second pass (`second_frame` from
+  `detectors.track_loss`); the due flag lives in `TrackState`. On other frames it outputs
   nothing.
 - **`detectors.track_update`** joins the second pass in (the recovery's new
   detections, `merge_new_detections`, and the tracks whose recovery window

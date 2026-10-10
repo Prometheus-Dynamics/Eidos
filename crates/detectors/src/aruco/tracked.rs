@@ -445,13 +445,13 @@ impl TrackedTagDetector {
             }
         }
         // The coarse pass, on the frame's final plan: a full search leaves it
-        // due, and the next tracked frame with room for it ([`coarse_fits`])
-        // runs it, so no frame carries both (a stream's first frame included;
+        // due, and the next tracked frame with room for it ([`coarse_fits`],
+        // and no second pass) runs it, so no frame carries both (a stream's first frame included;
         // a single image runs it through `apply_still_into`).
         if self.coarse.is_some() {
             match self.tracker.plan().full_search {
                 Some(_) => self.coarse_due = true,
-                None if self.coarse_due && coarse_room => {
+                None if self.coarse_due && coarse_room && !report.recovery_pass => {
                     self.coarse_due = false;
                     self.coarse_pass(args, &mut report, out)?;
                 }
@@ -621,8 +621,9 @@ impl TrackedTagDetector {
 /// Whether a tracked frame whose planned windows are `windows` (full-frame
 /// pixels of a `frame_size` frame) has room for the coarse pass: their
 /// summed area at the level's scale (`level_size`) is at most a quarter of
-/// the level. A tracked frame searching more than that is already a heavy
-/// one; a due coarse pass waits for the next light tracked frame. On the
+/// the level. A tracked frame searching more than that, or one that runs a
+/// second pass (the recovery windows), is already a heavy one; a due coarse
+/// pass waits for the next light tracked frame. On the
 /// recorded test video the coarse pass still runs in about 85 % of the
 /// full-search intervals, and the tracked frames' p99 stays what it is
 /// without it.

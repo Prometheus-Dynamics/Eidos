@@ -301,6 +301,7 @@ fn register_tracked_group(
         edge("host", "frame", "coarse", "frame")?;
         edge("plan", "track", "coarse", "track")?;
         edge("plan", "windows", "coarse", "windows")?;
+        edge("loss", "second_frame", "coarse", "second_frame")?;
         // Update.
         edge("plan", "track", "update", "track")?;
         edge("validate", "detections", "update", "detections")?;

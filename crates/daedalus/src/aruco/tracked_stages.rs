@@ -673,15 +673,22 @@ pub struct TrackCoarseState {
 #[node(
     id = "detectors.track_coarse",
     summary = "Tracked tag detection: candidate quads on the coarse level, on the first tracked frame after each full search",
-    inputs("frame", "track", "windows", config = TrackedDetectConfig),
+    inputs(
+        "frame",
+        "track",
+        "windows",
+        "second_frame",
+        config = TrackedDetectConfig
+    ),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackCoarseState)
 )]
-#[allow(clippy::type_complexity)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_coarse(
     frame: &FrameLease,
     track: &TrackState,
     windows: Option<&TrackWindows>,
+    second_frame: Option<&FrameLease>,
     config: TrackedDetectConfig,
     state: &mut TrackCoarseState,
     ctx: &ExecutionContext,
@@ -698,7 +705,8 @@ pub fn track_coarse(
     let (Some(windows), None) = (windows, track.lock()?.plan().full_search) else {
         return Ok((None, None, None));
     };
-    if !track.coarse_due.load(Ordering::Relaxed) {
+    // Not due, or the frame runs a second pass (`detectors.track_loss`).
+    if !track.coarse_due.load(Ordering::Relaxed) || second_frame.is_some() {
         return Ok((None, None, None));
     }
     let TrackCoarseState {
