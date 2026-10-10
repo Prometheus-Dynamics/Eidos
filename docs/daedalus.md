@@ -404,7 +404,9 @@ Every stage that reads pixels also reads the group's `frame` input.
 
 - **`detectors.track_plan`** (`TrackPlanConfig`: the tracking ports and
   `pyramid_level`, `downscale_missing`) runs the change cue and
-  `TagTracker::plan_frame`. On a full search it outputs the frame
+  `TagTracker::plan_frame`. The cue reads native rows as slices (same
+  samples and change values as before; about 20 us a frame less on the host,
+  see `docs/stage-timing.md`). On a full search it outputs the frame
   (`full_frame`), which runs `aruco.mask_prep_runs` and
   `aruco.quads_from_runs` on the whole level; on a tracked frame it outputs
   the track windows (`windows`). It owns the tracker and hands it to the

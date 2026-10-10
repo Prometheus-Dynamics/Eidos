@@ -901,3 +901,51 @@ Measured and not kept:
   tracked detector never saw (they appear and vanish between two full
   searches), so there is no position to search around but the dormant
   tracks', which already run.
+
+## Tag tracking: the change cue on every frame (2026-10-09)
+
+The frame change cue (`FrameChangeCue`, every frame, full search or tracked)
+read every 8th level pixel through `LumaRow::value`, a kind match and a
+`Result` per sample. Native rows are now read as slices; other kinds keep the
+per-pixel path. The samples, sums and change values are identical, so the
+plans and detections are too (`--dump-detections` cmp-identical on both halves
+of the recorded test video, default and `--full-window-pass on`). The cue cost
+about 20 us a frame on the host, most of the tracked full-search frame's
+overhead over the bare full pipeline.
+
+Host (x86-64, `taskset -c 7`, `--features x86,simd`, N = 8,
+`--loss-full-after 0 --margin-growth-misses 6`, `--runs 4`, three interleaved
+rounds, before = ec02efde3, after = 4db612d4b). Overhead is the full-search
+frames' p50 over the same run's bare pipeline p50 (per round, then median):
+
+| half | pass | before overhead | after overhead | full p99 before / after (median) | tracked p99 before / after (median) | all-frames mean before / after (median) |
+| --- | --- | --- | --- | --- | --- | --- |
+| a | off | +5.8% | +2.3% | 0.666 / 0.611 | 0.224 / 0.179 | 0.261 / 0.231 |
+| b | off | +6.5% | +2.5% | 0.771 / 0.628 | 0.198 / 0.178 | 0.254 / 0.223 |
+| a | on | +15.8% | +14.1% | 0.744 / 0.835 | 0.213 / 0.183 | 0.244 / 0.224 |
+| b | on | +15.4% | +13.4% | 0.656 / 0.737 | 0.173 / 0.160 | 0.222 / 0.208 |
+
+The target (overhead about 3% of the bare pipeline) holds with the pass off.
+The pass-on rows keep the window pass's own cost (about 8% of a full frame,
+see below); the single-run p99 values are noisy on this shared host (load
+about 20 on 24 cores), so read the medians, not one round.
+
+Accuracy, unchanged by the cue (before / after, identical): `--track-check` ok
+in every run, lost 0, lost_inherent 0. Reference found, half a / half b: 1416 /
+1619 (pass off) and 1417 / 1621 (pass on), against the halves' 1482 and 1667
+reference tags. Flickers (N = 8): 10 / 13 (pass off), 7 / 12 (pass on). Extra
+detections against full search: 45 / 72 (off), 49 / 80 (on).
+
+**Retry and window-only pass, not changed.** Measured on the same host run:
+the offset-7 retry's recovery search costs about 95 us and its decode about
+27 us per retry frame (283 on half a). The part a reused offset-3 window could
+skip is the vertical box sums (`column_update`), 17 us of the 131 us full-level
+mask, so about 4 us per retry. Storing the per-pixel window sums of the
+offset-3 pass to reuse them would write more on every tracked frame than the
+retry saves, so the retry is unchanged. Retrying on the tracked window instead
+of the widened one left the track check at lost 0 and lost_inherent 0, but
+reference found fell by 3 (1419 to 1416, half a) and the windows only fell
+311 to 298, so it was not adopted. The window-only pass costs about 35 us per
+full-search frame on the host (2.1 windows, 7.4k pixels; about 8% of a full
+frame), above the 5% aim; the aim would need a stored full-level sum plane,
+which costs more than the pass, so `full_window_pass` stays opt-in.
