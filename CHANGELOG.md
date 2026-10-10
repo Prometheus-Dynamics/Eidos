@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Radius-3 mask run rows report their backend.** The scalar bit route that cuts runs (the whole row for YUYV on x86, the edge columns elsewhere) recorded no backend, so the check showed YUYV as unreported. It now reports its pixels as scalar. No vector route exists for stride-2 rows on x86, so the output path is unchanged.
+
 - **Coverage check: a by-design reason per input.** `alpha_unpremultiply` on three-byte RGB has no alpha, so it reports no pixels. The coverage harness now takes per-input by-design entries (`SCALAR_BY_DESIGN_INPUTS`) and marks that cell by design with the reason, rather than as a hole. No kernel or output changes.
 
 - **Frame overlay source-over on three-byte rows: the policy states what the code does.** A same-layout three-byte source has no alpha, so the row is a whole-row copy (`copy_from_slice`), not a blend. The coverage policy now says so in its reason on every axis. No output changes.

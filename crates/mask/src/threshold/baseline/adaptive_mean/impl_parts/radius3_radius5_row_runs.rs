@@ -474,6 +474,9 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
     if from >= to {
         return;
     }
+    // The bit route is scalar code: report its pixels so the operation's
+    // backend is recorded rather than left unreported.
+    eidos_frame::backend_tally::note(eidos_core::CvBackendKind::ScalarSpecialized, to - from);
     let invert = u8::from(polarity == ThresholdPolarity::BinaryInv);
     let (interior_start, interior_end) = if width > RADIUS * 2 {
         (RADIUS, width - RADIUS)
