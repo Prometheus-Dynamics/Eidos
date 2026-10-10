@@ -362,7 +362,7 @@ mod neon_sweep {
         drive(lines, mode, &format!("box_compact_r{R}"), |m, c, r| {
             let src = Buf::new(m, c.width * c.stride, || r.byte());
             let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = 0usize;
+            let mut rs = usize::MAX;
             let mut img = CompactRunImage::new(c.width as u32, 1);
             let ret = adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16::<R>(
                 src.slice(),
@@ -395,7 +395,7 @@ mod neon_sweep {
             let src = Buf::new(m, c.width * c.stride, || r.byte());
             let cs = Buf::new(m, c.width, || r.column_sum());
             let mut mask = Buf::new(m, c.width, || 0u8);
-            let mut rs = 0usize;
+            let mut rs = usize::MAX;
             let mut img = CompactRunImage::new(c.width as u32, 1);
             let ret = adaptive_mean_box_offset_threshold_row_compact_runs_mask_shrn_u16::<R>(
                 src.slice(),
@@ -415,7 +415,7 @@ mod neon_sweep {
             let add = Buf::new(m, c.width, || r.byte());
             let sub = Buf::new(m, c.width, || r.byte());
             let mut cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = 0usize;
+            let mut rs = usize::MAX;
             let mut img = CompactRunImage::new(c.width as u32, 1);
             let ret = adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_u16::<R>(
                 src.slice(),
@@ -437,7 +437,7 @@ mod neon_sweep {
         drive(lines, mode, &format!("large_box_compact_r{R}"), |m, c, r| {
             let src = Buf::new(m, c.width * c.stride, || r.byte());
             let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = 0usize;
+            let mut rs = usize::MAX;
             let mut img = CompactRunImage::new(c.width as u32, 1);
             let vertical = 1 + (c.offset as u32 % 3);
             let ret = adaptive_mean_large_box_offset_threshold_row_compact_runs_u16::<R>(
@@ -541,7 +541,7 @@ mod neon_sweep {
         drive(lines, mode, "adaptive_mean_radius3_offset_threshold_row_runs_shrn_u16", |m, c, r| {
             let src = Buf::new(m, c.width * c.stride, || r.byte());
             let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = 0usize;
+            let mut rs = usize::MAX;
             let mut runs: Vec<BinaryRun> = Vec::new();
             let ret = adaptive_mean_radius3_offset_threshold_row_runs_shrn_u16(
                 src.slice(),
@@ -559,7 +559,7 @@ mod neon_sweep {
         drive(lines, mode, "adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_u16", |m, c, r| {
             let src = Buf::new(m, c.width * c.stride, || r.byte());
             let cs = Buf::new(m, c.width, || r.column_sum());
-            let (mut dark_rs, mut bright_rs) = (0usize, 0usize);
+            let (mut dark_rs, mut bright_rs) = (usize::MAX, usize::MAX);
             let mut dark: Vec<BinaryRun> = Vec::new();
             let mut bright: Vec<BinaryRun> = Vec::new();
             let ret = adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_u16(
@@ -583,7 +583,7 @@ mod neon_sweep {
         drive(lines, mode, "adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16", |m, c, r| {
             let src = Buf::new(m, c.width * c.stride, || r.byte());
             let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = 0usize;
+            let mut rs = usize::MAX;
             let mut img = CompactRunImage::new(c.width as u32, 1);
             let ret = adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
                 src.slice(),
@@ -617,7 +617,7 @@ mod neon_sweep {
             let add = Buf::new(m, c.width, || r.byte());
             let sub = Buf::new(m, c.width, || r.byte());
             let mut cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = 0usize;
+            let mut rs = usize::MAX;
             let mut img = CompactRunImage::new(c.width as u32, 1);
             let ret = adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16(
                 src.slice(),
@@ -739,7 +739,7 @@ mod x86_sweep {
         drive(lines, mode, "sse2_adaptive_mean_radius3_offset_threshold_row_compact_runs_u16", |m, c, r| {
             let src = Buf::new(m, c.width, || r.byte());
             let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = 0usize;
+            let mut rs = usize::MAX;
             let mut img = CompactRunImage::new(c.width as u32, 1);
             // SAFETY: as above.
             let ret = unsafe {
@@ -778,7 +778,7 @@ mod x86_sweep {
         drive(lines, mode, &format!("box_compact_r{R}"), |m, c, r| {
             let src = Buf::new(m, c.width * c.stride, || r.byte());
             let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = 0usize;
+            let mut rs = usize::MAX;
             let mut img = CompactRunImage::new(c.width as u32, 1);
             let ret = adaptive_mean_box_offset_threshold_row_compact_runs_u16::<R>(
                 src.slice(),
@@ -880,7 +880,7 @@ mod x86_sweep {
         drive(lines, mode, "adaptive_mean_radius3_offset_threshold_row_compact_runs_u16", |m, c, r| {
             let src = Buf::new(m, c.width * c.stride, || r.byte());
             let cs = Buf::new(m, c.width, || r.column_sum());
-            let mut rs = 0usize;
+            let mut rs = usize::MAX;
             let mut img = CompactRunImage::new(c.width as u32, 1);
             let ret = adaptive_mean_radius3_offset_threshold_row_compact_runs_u16(
                 src.slice(),
@@ -957,6 +957,41 @@ mod x86_sweep {
             );
             (ret, fnv(FNV_OFFSET, state.slice()))
         });
+    }
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn small_width_add_sub_kernels_do_not_panic() {
+    use super::neon::*;
+    for width in 1..=32usize {
+        for stride in [1usize, 2] {
+            for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
+                for offset in [0i16, 4, 8, 9] {
+                    let src = vec![7u8; width * stride];
+                    let add = vec![9u8; width];
+                    let sub = vec![3u8; width];
+                    let mut cs = vec![40u16; width];
+                    let (mut rs, mut img) = (usize::MAX, CompactRunImage::new(width as u32, 1));
+                    adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16(
+                        &src, &add, &sub, stride, &mut cs, width, offset, polarity, &mut rs,
+                        &mut img,
+                    );
+                    let mut rs = usize::MAX;
+                    let mut img = CompactRunImage::new(width as u32, 1);
+                    adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_u16::<6>(
+                        &src, &add, &sub, stride, &mut cs, width, offset, polarity, &mut rs,
+                        &mut img,
+                    );
+                    let mut rs = usize::MAX;
+                    let mut img = CompactRunImage::new(width as u32, 1);
+                    adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_u16::<7>(
+                        &src, &add, &sub, stride, &mut cs, width, offset, polarity, &mut rs,
+                        &mut img,
+                    );
+                }
+            }
+        }
     }
 }
 
