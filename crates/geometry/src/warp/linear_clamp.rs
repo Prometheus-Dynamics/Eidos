@@ -453,9 +453,14 @@ impl LinearLanes {
     }
 }
 
+/// Which rows take the lanes on the dispatched backend. Float rows: on AVX2,
+/// and on NEON, where affine, perspective and remap rows measured 1.6x to
+/// 2.3x the scalar sampler on a Cortex-A76 at 1280x800 (luma, three- and
+/// four-byte), byte-identical; the portable arrays measured 0.5-0.9x for
+/// affine and remap rows and keep perspective rows on x86 only.
 pub(crate) fn linear_lanes() -> LinearLanes {
     let backend = crate::helpers::dispatched_backend();
-    let all = backend == CvBackendKind::X86Avx2;
+    let all = matches!(backend, CvBackendKind::X86Avx2 | CvBackendKind::Neon);
     let portable = matches!(
         backend,
         CvBackendKind::PortableSimd | CvBackendKind::ScalarSpecialized

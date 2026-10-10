@@ -459,12 +459,14 @@ pub(super) fn linear_double_pair<const BPP: usize>(
 /// Whether serial linear-double row pairs of `bytes_per_pixel`-byte pixels
 /// run on the lanes, checked once per frame: on AVX2, where they measured
 /// 1.7x (luma), 4.1x (three-byte) and 2.2x (four-byte) faster than the
-/// word rows, and for packed pixels on `wide` on x86-64 (2x and 1.45x; luma
-/// ties). NEON, SSE2 and `wide` on aarch64 keep the word rows until
-/// measured; the portable arrays keep them.
+/// word rows; on NEON, where a Cortex-A76 measured 2.0x (luma), 2.0x
+/// (three-byte) and 1.45x (four-byte) at 1280x800, byte-identical; and for
+/// packed pixels on `wide` on x86-64 (2x and 1.45x; luma ties). SSE2 and
+/// `wide` on aarch64 keep the word rows until measured; the portable arrays
+/// keep them.
 pub(crate) fn linear_double_lanes(bytes_per_pixel: usize) -> bool {
     match crate::helpers::dispatched_backend() {
-        CvBackendKind::X86Avx2 => true,
+        CvBackendKind::X86Avx2 | CvBackendKind::Neon => true,
         CvBackendKind::PortableSimd => {
             bytes_per_pixel != 1 && cfg!(any(target_arch = "x86", target_arch = "x86_64"))
         }

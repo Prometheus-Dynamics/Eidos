@@ -6,6 +6,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **NEON: warp, remap and resize-double rows on the lanes.** The float bilinear rows of `geometry.warp` and `geometry.remap` and the linear-double resize rows were held on the scalar sampler and word rows on NEON until measured. On a Cortex-A76 at 1280x800 the lanes measured 1.6x to 2.3x for warps and remaps and 1.45x to 2.0x for resize-double (luma, three- and four-byte), with byte-identical output, so NEON now takes them as AVX2 does. Half-size luma resize (1.07x) stays as it was.
 - **Motion absolute difference and frame difference: YUYV against a stored luma row runs on the vector lanes.** The previous luma is kept as an R8 copy, so a YUYV frame pairs with a native row; that mixed pair fell to the per-pixel route off `wide`. It now keeps the YUYV side on the lanes on every backend. Outputs are unchanged.
 
 - **ArUco mask-prep runs: packed colour input on the window route at ArUco radius.** At radius 3 the x86 and NEON run path had no packed route and rejected RGB and RGBA input, while the portable build and the mask image path accepted it. Packed colour now takes the window route on every backend; outputs match the mask route at every width.
