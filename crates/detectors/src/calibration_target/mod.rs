@@ -17,7 +17,7 @@ mod chessboard;
 mod image;
 pub mod view;
 
-pub use board::{CharucoBoard, ChessboardBoard};
+pub use board::{BoardError, CharucoBoard, CharucoLayout, ChessboardBoard};
 pub use charuco::{
     CharucoCorner, CharucoDetection, CharucoDetector, CharucoDetectorConfig, CharucoMarker,
 };

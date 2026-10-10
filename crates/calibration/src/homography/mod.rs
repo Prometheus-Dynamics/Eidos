@@ -222,24 +222,51 @@ fn next_combination(indices: &mut [usize; 4], len: usize) -> bool {
     false
 }
 
+/// Area of the convex hull of the object (or image) points. The hull does not
+/// depend on the order of `pairs`: a shoelace over the points in input order
+/// can self-intersect and cancel to zero for a valid, non-collinear set (the
+/// nearest neighbours of a point, sorted by distance, do this on a grid).
 fn polygon_area_from_pairs(pairs: &[CalibrationPointPair], object: bool) -> f64 {
     if pairs.len() < 3 {
         return 0.0;
     }
+    let mut points: Vec<(f64, f64)> = pairs
+        .iter()
+        .map(|pair| {
+            let p = if object { pair.object } else { pair.image };
+            (p.x, p.y)
+        })
+        .collect();
+    points.sort_by(|a, b| {
+        a.0.partial_cmp(&b.0)
+            .unwrap_or(core::cmp::Ordering::Equal)
+            .then(a.1.partial_cmp(&b.1).unwrap_or(core::cmp::Ordering::Equal))
+    });
+    // Andrew's monotone chain: lower hull, then upper hull.
+    let cross = |o: (f64, f64), a: (f64, f64), b: (f64, f64)| {
+        (a.0 - o.0) * (b.1 - o.1) - (a.1 - o.1) * (b.0 - o.0)
+    };
+    let mut hull: Vec<(f64, f64)> = Vec::with_capacity(2 * points.len());
+    for &p in &points {
+        while hull.len() >= 2 && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0 {
+            hull.pop();
+        }
+        hull.push(p);
+    }
+    let lower_len = hull.len() + 1;
+    for &p in points.iter().rev().skip(1) {
+        while hull.len() >= lower_len && cross(hull[hull.len() - 2], hull[hull.len() - 1], p) <= 0.0
+        {
+            hull.pop();
+        }
+        hull.push(p);
+    }
+    hull.pop();
     let mut area = 0.0;
-    for index in 0..pairs.len() {
-        let next = (index + 1) % pairs.len();
-        let a = if object {
-            pairs[index].object
-        } else {
-            pairs[index].image
-        };
-        let b = if object {
-            pairs[next].object
-        } else {
-            pairs[next].image
-        };
-        area += a.x * b.y - b.x * a.y;
+    for index in 0..hull.len() {
+        let a = hull[index];
+        let b = hull[(index + 1) % hull.len()];
+        area += a.0 * b.1 - b.0 * a.1;
     }
     (area * 0.5).abs()
 }

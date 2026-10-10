@@ -128,6 +128,36 @@ fn homography_degeneracy_audit_rejects_underconstrained_and_collinear_pairs() {
 }
 
 #[test]
+fn degeneracy_audit_does_not_depend_on_the_order_of_the_points() {
+    // A unit square listed as a bow tie: the shoelace over this order cancels
+    // to zero, but the points are not degenerate.
+    let bow_tie = [(0.0, 0.0), (1.0, 1.0), (1.0, 0.0), (0.0, 1.0)];
+    let pairs: Vec<CalibrationPointPair> = bow_tie
+        .iter()
+        .map(|&(x, y)| CalibrationPointPair {
+            object: Point2 { x, y },
+            image: Point2 {
+                x: 10.0 * x + 5.0,
+                y: 10.0 * y + 5.0,
+            },
+        })
+        .collect();
+    let report = audit_homography_degeneracy(&pairs);
+    assert!(
+        (report.object_area - 1.0).abs() < 1e-12,
+        "{}",
+        report.object_area
+    );
+    assert!(
+        (report.image_area - 100.0).abs() < 1e-9,
+        "{}",
+        report.image_area
+    );
+    assert!(!report.is_degenerate);
+    assert!(estimate_homography_normalized(&pairs).is_some());
+}
+
+#[test]
 fn apply_homography_and_decompose_reject_non_finite_degenerate_cases() {
     let zero_w = Homography3 {
         m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 0.0]],

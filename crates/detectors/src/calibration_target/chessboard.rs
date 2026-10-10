@@ -141,7 +141,12 @@ impl ChessboardDetector {
     pub fn detect_luma(&self, luma: LumaRef<'_>) -> Option<ChessboardDetection> {
         let gray = Gray::from_luma(luma).blur(self.config.pre_blur_sigma);
         let candidates = self.candidates(&gray)?;
-        let square = nearest_median(&candidates.iter().map(|c| (c.x, c.y)).collect::<Vec<_>>())?;
+        let square = self.strongest_spacing(
+            &candidates
+                .iter()
+                .map(|c| (c.x, c.y, c.response))
+                .collect::<Vec<_>>(),
+        )?;
         if square < 4.0 {
             return None;
         }
@@ -163,6 +168,21 @@ impl ChessboardDetector {
         self.orient(&cands, &gray, (height, width), &grid, square)
     }
 
+    /// Median nearest-neighbour distance of the strongest candidates (`(x, y,
+    /// response)`), about the board's nodes: corners and square ring. Weaker
+    /// saddles from noise would otherwise halve the spacing on a small board,
+    /// and the refinement windows and lattice tolerances follow the spacing.
+    fn strongest_spacing(&self, points: &[(f64, f64, f32)]) -> Option<f64> {
+        let rows = self.board.inner_rows() as usize;
+        let cols = self.board.inner_cols() as usize;
+        let nodes = rows * cols + 2 * (rows + cols) + 8;
+        let mut by_response = points.to_vec();
+        by_response.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(core::cmp::Ordering::Equal));
+        by_response.truncate(nodes);
+        let xy: Vec<(f64, f64)> = by_response.iter().map(|&(x, y, _)| (x, y)).collect();
+        nearest_median(&xy)
+    }
+
     /// Saddle candidates, refined to sub-pixel, without duplicates, as
     /// `Candidate`s (orientation filled in later).
     fn candidates(&self, gray: &Gray) -> Option<Vec<Candidate>> {
@@ -177,9 +197,9 @@ impl ChessboardDetector {
         if raw.len() < 4 {
             return None;
         }
-        let spacing = nearest_median(
+        let spacing = self.strongest_spacing(
             &raw.iter()
-                .map(|&(x, y, _)| (x as f64, y as f64))
+                .map(|&(x, y, v)| (x as f64, y as f64, v))
                 .collect::<Vec<_>>(),
         )?;
         if spacing < 4.0 {
@@ -244,8 +264,8 @@ impl ChessboardDetector {
         grid: &[Option<usize>],
         square: f64,
     ) -> Option<ChessboardDetection> {
-        let rows = self.board.inner_rows as i64;
-        let cols = self.board.inner_cols as i64;
+        let rows = self.board.inner_rows() as i64;
+        let cols = self.board.inner_cols() as i64;
         let at = |r: usize, c: usize| grid[r * width + c].map(|i| (cands[i].x, cands[i].y));
         // Interior node colours: the lattice square up-left of the node is
         // dark when the diagonal squares are darker than the other two.
@@ -525,8 +545,8 @@ impl ChessboardDetector {
         for &(index, (r, c)) in placed {
             occupied.insert((r - min_r, c - min_c), index);
         }
-        let rows = self.board.inner_rows as usize;
-        let cols = self.board.inner_cols as usize;
+        let rows = self.board.inner_rows() as usize;
+        let cols = self.board.inner_cols() as usize;
         let mut best: Option<(usize, usize, usize, usize, usize)> = None;
         let shapes = if rows == cols {
             vec![(rows, cols)]
@@ -566,6 +586,28 @@ impl ChessboardDetector {
             }
         }
         let (_, wh, ww, r0, c0) = best?;
+        // A window inside a larger board is not the board: the lattice goes on
+        // past it with interior corners (four neighbours each). A whole board
+        // is bordered only by its square ring, which has no outward neighbours.
+        let four_neighbours = |r: i32, c: i32| {
+            STEP.iter()
+                .all(|&(dr, dc)| occupied.contains_key(&(r + dr, c + dc)))
+        };
+        let (top, left) = (r0 as i32, c0 as i32);
+        let (bottom, right) = ((r0 + wh) as i32, (c0 + ww) as i32);
+        for r in top..bottom {
+            for c in left..right {
+                for &(dr, dc) in &STEP {
+                    let (nr, nc) = (r + dr, c + dc);
+                    if (top..bottom).contains(&nr) && (left..right).contains(&nc) {
+                        continue;
+                    }
+                    if occupied.contains_key(&(nr, nc)) && four_neighbours(nr, nc) {
+                        return None;
+                    }
+                }
+            }
+        }
         let mut grid = vec![None; wh * ww];
         for i in 0..wh {
             for j in 0..ww {

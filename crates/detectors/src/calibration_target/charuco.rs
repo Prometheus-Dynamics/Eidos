@@ -6,16 +6,22 @@
 //!    gradient rule as the chessboard detector, falling back to the integer
 //!    corners when that fails.
 //! 2. The known correspondences start as the marker corners (object point in
-//!    board metres, image point in pixels). The square size in pixels is the
+//!    board units, image point in pixels). The square size in pixels is the
 //!    median marker side scaled by the board's marker-to-square ratio.
-//! 3. Chessboard corners are then added in passes. For each unresolved corner
+//! 3. The decoded markers must agree with one board geometry. Each marker's
+//!    corners are predicted from the other markers by a local homography; a
+//!    marker that misses by more than `marker_consistency` square sizes means
+//!    the description does not match the board in view (wrong squares, first
+//!    id, layout or dictionary, or a false decode), so the detection is
+//!    refused rather than labelled wrongly.
+//! 4. Chessboard corners are then added in passes. For each unresolved corner
 //!    the 16 nearest known correspondences (by board position) give a local
 //!    homography, which predicts the corner. The prediction is refined
 //!    sub-pixel, and kept only when the refinement converges within
 //!    `agreement` square sizes of the prediction and the window has two
 //!    edges. A kept corner joins the correspondences, so distortion is
 //!    followed locally from one pass to the next.
-//! 4. Partial boards and occluded markers work: a corner needs only nearby
+//! 5. Partial boards and occluded markers work: a corner needs only nearby
 //!    correspondences, and corners that cannot be predicted or refined are
 //!    left out of the output.
 //!
@@ -48,6 +54,10 @@ pub struct CharucoDetectorConfig {
     /// correspondences, in square sizes. Corners beside an occluder pass the
     /// refinement but fail this check.
     pub consistency: f64,
+    /// Largest distance between a decoded marker corner and its prediction
+    /// from the other decoded markers, in square sizes. A larger miss refuses
+    /// the whole detection.
+    pub marker_consistency: f64,
 }
 
 impl Default for CharucoDetectorConfig {
@@ -59,11 +69,12 @@ impl Default for CharucoDetectorConfig {
             local_neighbours: 16,
             max_passes: 32,
             consistency: 0.04,
+            marker_consistency: 0.3,
         }
     }
 }
 
-/// A chessboard corner: its id, sub-pixel position and board point (metres).
+/// A chessboard corner: its id, sub-pixel position and board point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CharucoCorner {
     pub id: u32,
@@ -71,7 +82,8 @@ pub struct CharucoCorner {
     pub object: Point2,
 }
 
-/// A decoded board marker: its id and its four corners in marker order.
+/// A decoded board marker: its dictionary id and its four corners in marker
+/// order.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CharucoMarker {
     pub id: u32,
@@ -80,9 +92,11 @@ pub struct CharucoMarker {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CharucoDetection {
-    /// Corners in id order; partial boards give fewer than the board has.
+    /// Chessboard corners in id order; partial boards give fewer than the
+    /// board has.
     pub corners: Vec<CharucoCorner>,
-    /// Markers of the board that decoded, in id order.
+    /// Markers of the board that decoded, in layout order (marker square
+    /// order, top row first).
     pub markers: Vec<CharucoMarker>,
     /// Square size in pixels, from the marker sizes.
     pub square_px: f64,
@@ -100,9 +114,10 @@ impl CharucoDetector {
     }
 
     pub fn with_config(board: CharucoBoard, config: CharucoDetectorConfig) -> Self {
+        let kind = board.dictionary();
         let aruco = ArucoDetector::new(ArucoDetectorConfig {
-            dictionary: board.dictionary,
-            max_correction_bits: dictionary(board.dictionary).max_correction_bits,
+            dictionary: kind,
+            max_correction_bits: dictionary(kind).max_correction_bits,
             ..ArucoDetectorConfig::default()
         });
         Self {
@@ -112,12 +127,13 @@ impl CharucoDetector {
         }
     }
 
-    pub fn board(&self) -> CharucoBoard {
-        self.board
+    pub fn board(&self) -> &CharucoBoard {
+        &self.board
     }
 
     /// Detects the board in a one-byte luma frame. `Ok(None)` when no marker
-    /// of the board decodes.
+    /// of the board decodes, or when the decoded markers do not agree with
+    /// the board's geometry.
     pub fn detect(&mut self, frame: &FrameLease) -> EidosResult<Option<CharucoDetection>> {
         let luma = LumaRef::from_frame(frame)?;
         let decoded = self.aruco.apply(frame)?;
@@ -126,25 +142,26 @@ impl CharucoDetector {
     }
 
     fn detect_markers(&self, gray: &Gray, decoded: &ArucoDetections) -> Option<CharucoDetection> {
-        let board = self.board;
-        // One decode per board marker id, in id order.
-        let mut by_id: Vec<Option<[PixelCoordinate; 4]>> = vec![None; board.marker_count()];
+        let board = &self.board;
+        // One decode per board marker, by layout index.
+        let mut by_index: Vec<Option<[PixelCoordinate; 4]>> = vec![None; board.marker_count()];
         for item in &decoded.items {
-            let Some(slot) = by_id.get_mut(item.id as usize) else {
+            let Some(index) = board.marker_index(item.id) else {
                 continue;
             };
-            if slot.is_some() {
+            if by_index[index].is_some() {
                 continue;
             }
-            *slot = Some(item.quad.corners.map(|p| PixelCoordinate {
+            by_index[index] = Some(item.quad.corners.map(|p| PixelCoordinate {
                 u: f64::from(p.x),
                 v: f64::from(p.y),
             }));
         }
 
-        let mut markers: Vec<CharucoMarker> = Vec::new();
+        // Decoded markers as (layout index, marker), in layout order.
+        let mut decoded_markers: Vec<(usize, CharucoMarker)> = Vec::new();
         let mut sides = Vec::new();
-        for (id, slot) in by_id.iter().enumerate() {
+        for (index, slot) in by_index.iter().enumerate() {
             let Some(integer) = slot else {
                 continue;
             };
@@ -156,24 +173,54 @@ impl CharucoDetector {
                     .filter(|r| r.eigen_ratio >= self.config.min_eigen_ratio)
                     .map_or(c, |r| PixelCoordinate { u: r.x, v: r.y })
             });
-            markers.push(CharucoMarker {
-                id: id as u32,
-                corners,
-            });
+            decoded_markers.push((
+                index,
+                CharucoMarker {
+                    id: board.marker_id(index)?,
+                    corners,
+                },
+            ));
         }
-        if markers.is_empty() {
+        if decoded_markers.is_empty() {
             return None;
         }
         let side_px = median(&mut sides)?;
-        let square_px = side_px * board.square_size_m / board.marker_size_m;
+        let square_px = side_px * board.square_size() / board.marker_size();
 
-        // Known correspondences: object point (board metres) and image pixel.
+        // Known correspondences: object point (board units) and image pixel.
         // The last element is the chessboard corner id (`None` for markers).
         let mut known: Vec<(Point2, PixelCoordinate, Option<usize>)> = Vec::new();
-        for marker in &markers {
-            let object = board.marker_corners(marker.id)?;
+        // Marker corners by marker layout index, for the consistency check.
+        let mut marker_known: Vec<(usize, Point2, PixelCoordinate)> = Vec::new();
+        for (index, marker) in &decoded_markers {
+            let object = board.marker_corners(*index)?;
             for (o, p) in object.iter().zip(marker.corners.iter()) {
                 known.push((*o, *p, None));
+                marker_known.push((*index, *o, *p));
+            }
+        }
+
+        // The decoded markers must agree with one geometry: each marker's
+        // corners, predicted from the other markers, must land on it.
+        let marker_tolerance = self.config.marker_consistency * square_px;
+        for (index, marker) in &decoded_markers {
+            let others: Vec<(Point2, PixelCoordinate, Option<usize>)> = marker_known
+                .iter()
+                .filter(|k| k.0 != *index)
+                .map(|k| (k.1, k.2, None))
+                .collect();
+            if others.len() < 4 {
+                continue;
+            }
+            let object = board.marker_corners(*index)?;
+            for (o, p) in object.iter().zip(marker.corners.iter()) {
+                // A degenerate neighbourhood cannot test the marker: skip it.
+                let Some(predicted) = predict(&others, *o, self.config.local_neighbours) else {
+                    continue;
+                };
+                if distance(predicted, *p) > marker_tolerance {
+                    return None;
+                }
             }
         }
 
@@ -189,12 +236,12 @@ impl CharucoDetector {
         // predicted quads of the markers that did not decode (cut by the frame
         // edge, or occluded), from the local homography of the decoded corners.
         let mut marker_quads: Vec<[PixelCoordinate; 4]> =
-            markers.iter().map(|m| m.corners).collect();
-        for id in 0..board.marker_count() as u32 {
-            if markers.iter().any(|m| m.id == id) {
+            decoded_markers.iter().map(|(_, m)| m.corners).collect();
+        for index in 0..board.marker_count() {
+            if decoded_markers.iter().any(|(i, _)| *i == index) {
                 continue;
             }
-            let Some(object) = board.marker_corners(id) else {
+            let Some(object) = board.marker_corners(index) else {
                 continue;
             };
             let predicted: Option<Vec<PixelCoordinate>> = object
@@ -258,10 +305,7 @@ impl CharucoDetector {
             let others: Vec<(Point2, PixelCoordinate, Option<usize>)> =
                 known.iter().filter(|k| k.2 != Some(id)).copied().collect();
             let agrees = match predict(&others, object, self.config.local_neighbours) {
-                Some(predicted) => {
-                    ((predicted.u - position.u).powi(2) + (predicted.v - position.v).powi(2)).sqrt()
-                        <= tolerance
-                }
+                Some(predicted) => distance(predicted, position) <= tolerance,
                 None => true,
             };
             if !agrees {
@@ -286,10 +330,14 @@ impl CharucoDetector {
         }
         Some(CharucoDetection {
             corners,
-            markers,
+            markers: decoded_markers.into_iter().map(|(_, m)| m).collect(),
             square_px,
         })
     }
+}
+
+fn distance(a: PixelCoordinate, b: PixelCoordinate) -> f64 {
+    ((a.u - b.u).powi(2) + (a.v - b.v).powi(2)).sqrt()
 }
 
 /// Whether `(x, y)` lies inside `quad`, or within `margin` pixels of its
@@ -309,8 +357,8 @@ fn near_quad(quad: &[PixelCoordinate; 4], x: f64, y: f64, margin: f64) -> bool {
         let b = quad[(i + 1) % 4];
         let (ex, ey) = (b.u - a.u, b.v - a.v);
         let len = (ex * ex + ey * ey).sqrt().max(1e-9);
-        let distance = sign * (ex * (y - a.v) - ey * (x - a.u)) / len;
-        if distance < -margin {
+        let offset = sign * (ex * (y - a.v) - ey * (x - a.u)) / len;
+        if offset < -margin {
             return false;
         }
     }

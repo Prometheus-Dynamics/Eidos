@@ -1,8 +1,8 @@
 //! Turns detections into the calibration solver's input.
 //!
 //! [`chessboard_view`] and [`charuco_view`] give one [`CalibrationView`] per
-//! image, with the board's object `(x, y)` in metres and the detected pixel
-//! of every corner that was found. The views feed
+//! image, with the board's object `(x, y)` in the board's length unit and the
+//! detected pixel of every corner that was found. The views feed
 //! [`eidos_calibration::calibrate_camera`] for either lens model. A full
 //! chessboard view also converts to the calibration crate's
 //! [`CheckerboardObservation`].
@@ -39,7 +39,7 @@ pub fn chessboard_view(
 
 /// One view from a ChArUco detection, with the corners it found (partial
 /// boards give fewer points).
-pub fn charuco_view(_board: CharucoBoard, detection: &CharucoDetection) -> CalibrationView {
+pub fn charuco_view(_board: &CharucoBoard, detection: &CharucoDetection) -> CalibrationView {
     let points = detection
         .corners
         .iter()

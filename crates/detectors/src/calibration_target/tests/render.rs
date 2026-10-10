@@ -5,7 +5,7 @@
 //! the lens distortion of the render is exact. Supersampled 2x2, blurred
 //! lightly, with deterministic uniform noise.
 
-use eidos_aruco::{ArucoDictionaryKind, BitGrid, dictionary};
+use eidos_aruco::{BitGrid, dictionary};
 use eidos_calibration::{
     CameraCalibration, DistortionCoefficients, LensModel, RodriguesVector, distort_norm,
     rodrigues_to_matrix, undistort_iter,
@@ -231,26 +231,33 @@ pub(crate) fn chessboard_shade(squares_x: i64, squares_y: i64, s: f64) -> impl F
     }
 }
 
-/// Shading of a ChArUco board: chessboard squares with the markers of
-/// `dictionary` in the white squares (bit set is white; black border).
-pub(crate) fn charuco_shade(board: CharucoBoard) -> impl Fn(f64, f64) -> u8 {
-    let s = board.square_size_m;
-    let m = board.marker_size_m;
-    let dict = dictionary(board.dictionary);
+/// Shading of a ChArUco board as the board describes it: black squares where
+/// the layout says so, and in each marker square the marker of the board's
+/// dictionary id for that layout index (bit set is white; black border).
+pub(crate) fn charuco_shade(board: &CharucoBoard) -> impl Fn(f64, f64) -> u8 + use<> {
+    let s = board.square_size();
+    let m = board.marker_size();
+    let dict = dictionary(board.dictionary());
     let grid_size = usize::from(dict.marker_size);
-    // Payload bits of every marker, by board marker id.
-    let mut bits: Vec<Option<BitGrid>> = Vec::new();
-    for id in 0..board.marker_count() as u32 {
-        bits.push(BitGrid::from_marker(dict, id, 0));
-    }
-    // Marker index of every white square, row-major over the squares.
-    let (sx, sy) = (i64::from(board.squares_x), i64::from(board.squares_y));
-    let mut index_of = vec![None; (sx * sy) as usize];
+    // Payload bits of every marker, by layout index.
+    let bits: Vec<Option<BitGrid>> = (0..board.marker_count())
+        .map(|index| {
+            let id = board.marker_id(index)?;
+            BitGrid::from_marker(dict, id, 0)
+        })
+        .collect();
+    // Layout index of every marker square, row-major over the squares; None
+    // for the black squares.
+    let (sx, sy) = (i64::from(board.squares_x()), i64::from(board.squares_y()));
+    let mut index_of: Vec<Option<usize>> = vec![None; (sx * sy) as usize];
+    let mut is_marker = vec![false; (sx * sy) as usize];
     let mut next = 0usize;
     for r in 0..sy {
         for c in 0..sx {
-            if (r + c) % 2 == 1 {
-                index_of[(r * sx + c) as usize] = Some(next);
+            let slot = (r * sx + c) as usize;
+            if board.is_marker_square(r as u32, c as u32) {
+                is_marker[slot] = true;
+                index_of[slot] = Some(next);
                 next += 1;
             }
         }
@@ -261,10 +268,11 @@ pub(crate) fn charuco_shade(board: CharucoBoard) -> impl Fn(f64, f64) -> u8 {
         if c < 0 || r < 0 || c >= sx || r >= sy {
             return 200;
         }
-        if (r + c) % 2 == 0 {
+        let slot = (r * sx + c) as usize;
+        if !is_marker[slot] {
             return 35;
         }
-        let index = index_of[(r * sx + c) as usize].unwrap_or(usize::MAX);
+        let index = index_of[slot].unwrap_or(usize::MAX);
         let cx = (c as f64 - 0.5) * s;
         let cy = (r as f64 - 0.5) * s;
         let u = (x - (cx - m * 0.5)) / m;
@@ -293,13 +301,9 @@ pub(crate) fn charuco_shade(board: CharucoBoard) -> impl Fn(f64, f64) -> u8 {
 
 pub(crate) fn chessboard_squares(board: ChessboardBoard) -> (i64, i64) {
     (
-        i64::from(board.inner_cols) + 1,
-        i64::from(board.inner_rows) + 1,
+        i64::from(board.inner_cols()) + 1,
+        i64::from(board.inner_rows()) + 1,
     )
-}
-
-pub(crate) fn dictionary_kind() -> ArucoDictionaryKind {
-    ArucoDictionaryKind::Aruco4x4_50
 }
 
 /// Distortion of a pinhole camera with radial, tangential and `k3` terms.
