@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Backend coverage check: per-axis policy.** `backend_coverage` reads `docs/backend-coverage-policy.csv` at test time and reports a scalar or unreported node as `by-policy` on an axis when the policy marks its operation inapplicable there for that input format; the policy reason is printed per node. `SCALAR_BY_DESIGN` keeps the axis-independent cases. `scripts/simd-coverage.sh` labels the cells and lists the reasons. The portable-simd, x86 and neon checks go from 90, 34 and 42 holes to 22, 20 and 23.
+
 - **Adaptive thresholds: public-API reference test.** The adaptive mean and radius-1..=14 Gaussian thresholds are checked against a direct reference of their window rule over radii 1-15, widths 1-64 and the 639-1281 edges, heights at `1`, `2`, `2r+1`, `2r+2` and `40`, both polarities, offsets 0/3/7, and native and YUYV luma. An ignored test records a `u64` overflow in the generic Gaussian scalar rows at radius 15.
 
 - **NEON radius-3 run kernels: no column-sum reads past the row.** The radius-3 runs and dark/bright run kernels built their window sums from loads that reached two column sums past the row end at some widths (`(width - 6) % 16` of 0 or 1). They now take the sums from seven unaligned loads per window, reading `x - 3 ..= x + 18`; outputs are unchanged.

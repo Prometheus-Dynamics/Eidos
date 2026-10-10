@@ -11,8 +11,12 @@
 //! ```
 //!
 //! `status` is `vector`, `scalar`, `unreported` (the node noted no output
-//! pixels) or `by-design` (a scalar or unreported node listed in [`SCALAR_BY_DESIGN`]). Holes are
-//! printed as warnings. They fail the test only with
+//! pixels), `by-design` (a scalar or unreported node listed in
+//! [`SCALAR_BY_DESIGN`]) or `by-policy` (a scalar or unreported node whose
+//! operation `docs/backend-coverage-policy.csv` marks inapplicable on this
+//! axis for this input). A `by-policy` cell is followed by a line
+//! `backend-policy <axis> <node> <input> <reason>` with the policy's reason.
+//! Holes are printed as warnings. They fail the test only with
 //! `EIDOS_BACKEND_COVERAGE_STRICT=1`, which also fails on stale
 //! [`SCALAR_BY_DESIGN`] entries.
 //!
@@ -236,6 +240,258 @@ const SCALAR_BY_DESIGN: &[(&str, &str)] = &[
     ),
 ];
 
+/// The ledger operations a node runs, where they differ from its name: the
+/// node `<crate>.<name>` runs the operation `<name>` of its crate unless it is
+/// listed here. A node that runs several operations is `by-policy` only when
+/// the policy marks every one of them inapplicable.
+const NODE_OPS: &[(&str, &[&str])] = &[
+    ("color.adjust", &["adjust_color"]),
+    (
+        "color.convert",
+        &[
+            "rgb_to_hsv",
+            "hsv_to_rgb",
+            "rgb_to_lab",
+            "lab_to_rgb",
+            "rgb_to_ycbcr",
+            "ycbcr_to_rgb",
+        ],
+    ),
+    ("color.histogram", &["histogram_color"]),
+    ("color.mask", &["threshold_color"]),
+    ("color.mask_apply", &["apply_mask"]),
+    ("color.percentiles", &["measure_color_percentiles"]),
+    ("color.stats", &["measure_color_stats"]),
+    ("color.to_luma", &["convert_to_luma"]),
+    ("color.bayer_demosaic", &["bayer_demosaic_to_rgb"]),
+    ("color.swap_red_blue", &["in_place_channel_swap"]),
+    ("draw.component_bounds", &["draw_component_labels"]),
+    ("draw.frame_overlay.replace", &["overlay_frame_replace"]),
+    (
+        "draw.frame_overlay.source_over",
+        &["overlay_frame_source_over"],
+    ),
+    ("draw.frame_overlay.additive", &["overlay_frame_additive"]),
+    ("draw.mask_overlay.replace", &["overlay_mask_replace"]),
+    (
+        "draw.mask_overlay.source_over",
+        &["overlay_mask_source_over"],
+    ),
+    ("draw.mask_overlay.additive", &["overlay_mask_additive"]),
+    ("filter.gaussian_blur", &["blur_gaussian"]),
+    ("filter.box_blur", &["blur_box"]),
+    ("filter.median_blur", &["blur_median"]),
+    ("filter.bilateral", &["filter_bilateral"]),
+    ("filter.fast_guided", &["filter_fast_guided"]),
+    ("filter.local", &["filter_local"]),
+    ("filter.speckle_denoise", &["denoise_speckles"]),
+    ("filter.convolve", &["convolve_luma"]),
+    ("filter.convolve_f32", &["convolve_luma_f32"]),
+    ("filter.gamma", &["gamma_correction"]),
+    ("filter.log_intensity", &["log_intensity_correction"]),
+    (
+        "filter.tile_percentile_stretch",
+        &["tile_percentile_contrast_stretch"],
+    ),
+    (
+        "filter.tile_mean_stddev_normalize_fixed",
+        &["tile_mean_stddev_fixed_point_normalize"],
+    ),
+    ("filter.tile_gain_map", &["tile_mean_gain_map_correction"]),
+    ("filter.clahe64", &["clahe_64bin"]),
+    ("filter.high_boost", &["high_boost_sharpen"]),
+    ("filter.sobel", &["sobel_edges"]),
+    (
+        "filter.edges",
+        &["edge_luma", "prewitt_edges", "scharr_edges", "sobel_edges"],
+    ),
+    ("filter.gradient", &["compute_gradient"]),
+    ("filter.pyramid", &["build_pyramid"]),
+    (
+        "geometry.resize",
+        &["resize_nearest", "resize_area", "resize_linear"],
+    ),
+    (
+        "geometry.warp",
+        &[
+            "warp_affine_identity_copy",
+            "warp_affine_linear",
+            "warp_affine_translation_nearest",
+        ],
+    ),
+    ("sampling.grid", &["sample_grid"]),
+    ("sampling.patch", &["extract_patch"]),
+    ("sampling.remap", &["sample_remap"]),
+    ("motion.frame_difference", &["difference"]),
+    ("motion.highlight", &["highlight_motion"]),
+    ("motion.regions", &["extract_regions"]),
+    ("motion.trail", &["trail_motion"]),
+    ("mask.threshold", &["threshold"]),
+    ("mask.adaptive_mean_threshold", &["threshold_adaptive_mean"]),
+    (
+        "mask.adaptive_gaussian_threshold",
+        &["threshold_adaptive_gaussian"],
+    ),
+    ("mask.bradley_roth_threshold", &["threshold_bradley_roth"]),
+    ("mask.sauvola_threshold", &["threshold_sauvola"]),
+    ("mask.niblack_threshold", &["threshold_niblack"]),
+    (
+        "mask.integral_sauvola_threshold",
+        &["threshold_integral_sauvola"],
+    ),
+    (
+        "mask.integral_niblack_threshold",
+        &["threshold_integral_niblack"],
+    ),
+    (
+        "mask.mean_sauvola_cascade_threshold",
+        &["threshold_mean_sauvola_cascade"],
+    ),
+    ("mask.hysteresis_threshold", &["threshold_hysteresis"]),
+    ("mask.otsu_threshold", &["threshold_otsu"]),
+    ("mask.triangle_threshold", &["threshold_triangle"]),
+    ("mask.grayscale_arithmetic", &["apply_luma_arithmetic"]),
+    ("mask.grayscale_morphology", &["morphology"]),
+    ("mask.reconstruct", &["reconstruct_morphology"]),
+    ("mask.border_clear", &["clear_border"]),
+    ("mask.hole_fill", &["fill_holes"]),
+    ("mask.majority", &["filter_majority"]),
+    ("mask.sparse_prune", &["prune_sparse"]),
+    ("mask.sparse_apply", &["apply_sparse"]),
+    ("mask.watershed_prep", &["prepare_watershed"]),
+    ("mask.seeded_flood_fill", &["flood_fill_seeded"]),
+    ("mask.luma_flood_fill", &["flood_fill_luma_tolerance"]),
+    ("mask.gradient_gate", &["gate_by_gradient"]),
+];
+
+/// One row of `docs/backend-coverage-policy.csv`: an inapplicable operation
+/// on an axis, scoped by input format, output format and path. An empty
+/// scope matches any value; the policy file is the same one the op-level
+/// ledger reads (`scripts/backend-coverage.py`), so nothing is copied here.
+struct PolicyRow {
+    crate_name: String,
+    operation: String,
+    input: String,
+    output: String,
+    path: String,
+    axis: String,
+    reason: String,
+}
+
+/// The policy rows, read from the repository at test time.
+fn load_policy() -> Vec<PolicyRow> {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../docs/backend-coverage-policy.csv"
+    );
+    let text =
+        std::fs::read_to_string(path).unwrap_or_else(|error| panic!("cannot read {path}: {error}"));
+    text.lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+        .skip(1) // the header
+        .map(|line| {
+            // The reason is the last column and may contain commas.
+            let cols: Vec<&str> = line.splitn(7, ',').collect();
+            assert_eq!(cols.len(), 7, "policy row needs seven columns: {line}");
+            PolicyRow {
+                crate_name: cols[0].into(),
+                operation: cols[1].into(),
+                input: cols[2].into(),
+                output: cols[3].into(),
+                path: cols[4].into(),
+                axis: cols[5].into(),
+                reason: cols[6].into(),
+            }
+        })
+        .collect()
+}
+
+/// The ledger format codes a coverage input stands for. A luma frame is an R8
+/// or GREY frame; the other fixtures name the one format they are.
+fn input_codes(label: &str) -> &'static [&'static str] {
+    match label {
+        "luma_scene" => &["R8", "GREY"],
+        "rgb3" => &["RGB3"],
+        "rgba" => &["RGBA"],
+        "bayer_rggb" => &["RGGB"],
+        "yuyv" => &["YUYV"],
+        _ => &[],
+    }
+}
+
+/// The path an input takes, as the ledger names it. Luma planes run native,
+/// packed colour and YUYV are derived to luma, and Bayer is converted. The
+/// output format is taken to be the input format: these nodes write their
+/// output in the layout they read.
+fn input_path(codes: &[&str]) -> &'static str {
+    if codes.is_empty() {
+        ""
+    } else if codes
+        .iter()
+        .any(|code| matches!(*code, "R8" | "GREY" | "NV12"))
+    {
+        "native"
+    } else if codes.contains(&"RGGB") {
+        "converted"
+    } else {
+        "derived-luma"
+    }
+}
+
+/// Whether `text` matches `pattern`, which is `*`, an exact name, or a name
+/// with a `*` at one end (`*A`, `*24`, `blur_*`).
+fn glob(pattern: &str, text: &str) -> bool {
+    if pattern == "*" || pattern == text {
+        true
+    } else if let Some(suffix) = pattern.strip_prefix('*') {
+        text.ends_with(suffix)
+    } else if let Some(prefix) = pattern.strip_suffix('*') {
+        text.starts_with(prefix)
+    } else {
+        false
+    }
+}
+
+/// The policy row that marks `operation` of `crate_name` inapplicable on
+/// `axis` for an input with `codes` on `path`, if any.
+fn policy_row<'a>(
+    policy: &'a [PolicyRow],
+    crate_name: &str,
+    operation: &str,
+    axis: &str,
+    codes: &[&str],
+    path: &str,
+) -> Option<&'a PolicyRow> {
+    policy.iter().find(|row| {
+        row.crate_name == crate_name
+            && glob(&row.operation, operation)
+            && (row.axis == "*" || row.axis == axis)
+            && (row.input.is_empty() || codes.iter().any(|code| glob(&row.input, code)))
+            && (row.output.is_empty() || codes.iter().any(|code| glob(&row.output, code)))
+            && (row.path.is_empty() || glob(&row.path, path))
+    })
+}
+
+/// The policy reason for a scalar or unreported `node` on `axis` with the
+/// input `label`, when the policy marks every operation the node runs
+/// inapplicable there. `None` when any of them is not marked.
+fn policy_reason(policy: &[PolicyRow], node: &str, label: &str, axis: &str) -> Option<String> {
+    let (crate_name, name) = node.split_once('.')?;
+    let explicit = NODE_OPS.iter().find(|(entry, _)| *entry == node);
+    let default = [name];
+    let operations: &[&str] = explicit.map_or(&default[..], |(_, ops)| *ops);
+    let codes = input_codes(label);
+    let path = input_path(codes);
+    let mut reasons: Vec<&str> = Vec::new();
+    for operation in operations {
+        let row = policy_row(policy, crate_name, operation, axis, codes, path)?;
+        if !reasons.contains(&row.reason.as_str()) {
+            reasons.push(&row.reason);
+        }
+    }
+    (!reasons.is_empty()).then(|| reasons.join("; "))
+}
+
 /// Parameter values that a node runs with instead of its catalog defaults,
 /// `(node, [(param, value)])`. The defaults of these nodes pick a scalar
 /// route that the vector kernels do not serve (a `Reflect101` border, which
@@ -410,6 +666,7 @@ fn warm_case(descriptor: &OpDescriptor, candidate: usize) -> Option<Result<Case,
 fn every_catalog_node_reports_its_backend() {
     let axis_label = axis().unwrap_or("scalar");
     let strict = std::env::var_os("EIDOS_BACKEND_COVERAGE_STRICT").is_some_and(|v| v == "1");
+    let policy = load_policy();
     let mut holes = Vec::new();
     let mut by_design_used = Vec::new();
     for descriptor in descriptors() {
@@ -436,14 +693,26 @@ fn every_catalog_node_reports_its_backend() {
             } else {
                 "scalar"
             };
+            let mut policy_why = None;
             if by_design && matches!(status, "scalar" | "unreported") {
                 status = "by-design";
                 by_design_used.push(descriptor.name);
+            } else if axis().is_some() && matches!(status, "scalar" | "unreported") {
+                policy_why = policy_reason(&policy, descriptor.name, &input, axis_label);
+                if policy_why.is_some() {
+                    status = "by-policy";
+                }
             }
             println!(
                 "backend-coverage {axis_label} {} {input} {status} {:?} {}",
                 descriptor.name, summary.backend, summary.pixels
             );
+            if let Some(why) = policy_why {
+                println!(
+                    "backend-policy {axis_label} {} {input} {why}",
+                    descriptor.name
+                );
+            }
             if axis().is_some() && matches!(status, "scalar" | "unreported") {
                 holes.push(format!("{} on {input}: {status}", descriptor.name));
             }
