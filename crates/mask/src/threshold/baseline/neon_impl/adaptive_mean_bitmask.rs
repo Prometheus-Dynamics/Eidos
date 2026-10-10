@@ -331,12 +331,12 @@ unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_shrn_core<
     let mut x = RADIUS;
     while x + LANES * 2 <= interior_end {
         let base = x - RADIUS;
-        let c0 = vld1q_u16(column_sums.as_ptr().add(base));
-        let c1 = vld1q_u16(column_sums.as_ptr().add(base + 8));
-        let c2 = vld1q_u16(column_sums.as_ptr().add(base + 16));
-        let c3 = vld1q_u16(column_sums.as_ptr().add(base + 24));
-        let c4 = vld1q_u16(column_sums.as_ptr().add(base + 32));
-        let c5 = vld1q_u16(column_sums.as_ptr().add(base + 40));
+        let c0 = column_vec_u16(column_sums, base);
+        let c1 = column_vec_u16(column_sums, base + 8);
+        let c2 = column_vec_u16(column_sums, base + 16);
+        let c3 = column_vec_u16(column_sums, base + 24);
+        let c4 = column_vec_u16(column_sums, base + 32);
+        let c5 = column_vec_u16(column_sums, base + 40);
 
         let mask = adaptive_mean_box_offset_mask_from_windows::<RADIUS, INVERT>(
             load_src(x),
@@ -375,10 +375,10 @@ unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_shrn_core<
     }
     while x + LANES <= interior_end {
         let base = x - RADIUS;
-        let c0 = vld1q_u16(column_sums.as_ptr().add(base));
-        let c1 = vld1q_u16(column_sums.as_ptr().add(base + 8));
-        let c2 = vld1q_u16(column_sums.as_ptr().add(base + 16));
-        let c3 = vld1q_u16(column_sums.as_ptr().add(base + 24));
+        let c0 = column_vec_u16(column_sums, base);
+        let c1 = column_vec_u16(column_sums, base + 8);
+        let c2 = column_vec_u16(column_sums, base + 16);
+        let c3 = column_vec_u16(column_sums, base + 24);
         let mask = adaptive_mean_box_offset_mask_from_windows::<RADIUS, INVERT>(
             load_src(x),
             c0,

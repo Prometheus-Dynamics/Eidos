@@ -1,3 +1,22 @@
+/// The eight column sums at `index`. A load past the end of the row gathers
+/// the entries that exist and fills the rest with zeros, so no read leaves
+/// the slice. The lanes that see a filler belong to pixels whose windows
+/// reach past the row; the box blocks only keep pixels whose windows lie
+/// inside it, so no result depends on a filler.
+#[inline(always)]
+unsafe fn column_vec_u16(column_sums: &[u16], index: usize) -> uint16x8_t {
+    if index + 8 <= column_sums.len() {
+        return vld1q_u16(column_sums.as_ptr().add(index));
+    }
+    let mut lanes = [0u16; 8];
+    for (k, lane) in lanes.iter_mut().enumerate() {
+        if let Some(&value) = column_sums.get(index + k) {
+            *lane = value;
+        }
+    }
+    vld1q_u16(lanes.as_ptr())
+}
+
 /// The radius-3 window sums of `column_sums` at `x` and `x + 8`, from
 /// fourteen unaligned loads: lane `j` of the first is the sum of
 /// `column_sums[x + j - 3 ..= x + j + 3]`, lane `j` of the second the same
@@ -138,10 +157,10 @@ unsafe fn adaptive_mean_box_offset_threshold_16_bits<const RADIUS: usize, const 
     half_count: uint16x8_t,
 ) -> u64 {
     let base = x - RADIUS;
-    let c0 = vld1q_u16(column_sums.as_ptr().add(base));
-    let c1 = vld1q_u16(column_sums.as_ptr().add(base + 8));
-    let c2 = vld1q_u16(column_sums.as_ptr().add(base + 16));
-    let c3 = vld1q_u16(column_sums.as_ptr().add(base + 24));
+    let c0 = column_vec_u16(column_sums, base);
+    let c1 = column_vec_u16(column_sums, base + 8);
+    let c2 = column_vec_u16(column_sums, base + 16);
+    let c3 = column_vec_u16(column_sums, base + 24);
     let lo_window = sum_ext_width_u16::<RADIUS>(c0, c1, c2);
     let hi_window = sum_ext_width_u16::<RADIUS>(c1, c2, c3);
     let src = load_src(x);

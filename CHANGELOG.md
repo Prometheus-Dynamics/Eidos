@@ -18,6 +18,10 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 - **Adaptive Gaussian threshold: exact at radii 15 to 63.** The generic Gaussian rows summed their window in `u64`, which overflows from radius 15 (a debug-build panic, silent wrap in release). Radii up to 14 are unchanged; larger radii sum in five 64-bit limbs with exact binomial weights. The reference test now covers radii 1 to 63 and offsets 0, 3, 7, 9 and 12.
 
+- **NEON add/sub row kernels: no reads or writes past the row.** The radius-5 and box add/sub kernels loaded and stored column sums up to ten columns past the block they computed, so some widths read or wrote past the row end. Their vector loops now stop where every block ends inside the row; the scalar tail finishes the row as before.
+
+- **NEON box row kernels: no column-sum reads past the row.** The box mask, compact and bitmask kernels at radius 4 to 7 loaded up to 32 column sums per block, past the row end at some widths. Loads past the row now read zeros for the missing entries, so outputs are unchanged.
+
 - **Row kernels: guard-page bounds harness.** Test-only sweep (Unix) that runs every NEON and x86 row threshold wrapper over widths 1-300 and 640/1280 with buffers ending at a `PROT_NONE` page, and can dump per-case output digests for before/after checks.
 - **Standalone names.** The bench bins and CM5 scripts no longer carry built-in
   board data paths or hosts: `color_space_mask_timing` takes `--root` or
