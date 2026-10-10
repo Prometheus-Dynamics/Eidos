@@ -51,7 +51,7 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_stride1_
     let mut next_unstored = 0usize;
     let mut vector_block_seen = false;
 
-    while x + LANES * 4 <= interior_end {
+    while x + LANES * 4 <= interior_end && x + LANES * 5 <= width + RADIUS {
         let base = x - RADIUS;
         debug_assert_eq!(base, next_unstored);
         vector_block_seen = true;
@@ -158,7 +158,7 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_stride1_
         x += LANES * 4;
     }
 
-    while x + LANES * 2 <= interior_end {
+    while x + LANES * 2 <= interior_end && x + LANES * 3 <= width + RADIUS {
         let base = x - RADIUS;
         debug_assert_eq!(base, next_unstored);
         vector_block_seen = true;
@@ -223,7 +223,7 @@ unsafe fn adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_stride1_
         x += LANES * 2;
     }
 
-    if x + LANES <= interior_end && x + 27 <= width {
+    if x + LANES <= interior_end && x + LANES * 2 <= width + RADIUS {
         let base = x - RADIUS;
         debug_assert_eq!(base, next_unstored);
         vector_block_seen = true;
@@ -357,7 +357,7 @@ unsafe fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_stride1_core
     let mut next_unstored = 0usize;
     let mut vector_block_seen = false;
 
-    while x + LANES * 4 <= interior_end {
+    while x + LANES * 4 <= interior_end && x + LANES * 5 <= width + RADIUS {
         let base = x - RADIUS;
         debug_assert_eq!(base, next_unstored);
         vector_block_seen = true;
@@ -516,7 +516,7 @@ unsafe fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_stride1_core
         x += LANES * 4;
     }
 
-    while x + LANES * 2 <= interior_end {
+    while x + LANES * 2 <= interior_end && x + LANES * 3 <= width + RADIUS {
         let base = x - RADIUS;
         debug_assert_eq!(base, next_unstored);
         vector_block_seen = true;
@@ -606,7 +606,7 @@ unsafe fn adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_stride1_core
         x += LANES * 2;
     }
 
-    if x + LANES <= interior_end && x + 27 <= width {
+    if x + LANES <= interior_end && x + LANES * 2 <= width + RADIUS {
         let base = x - RADIUS;
         debug_assert_eq!(base, next_unstored);
         vector_block_seen = true;
