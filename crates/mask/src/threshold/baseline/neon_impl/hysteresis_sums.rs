@@ -292,19 +292,6 @@ unsafe fn sum7_u16(
 }
 
 #[inline(always)]
-unsafe fn sum7_ext_u16(a: uint16x8_t, b: uint16x8_t) -> uint16x8_t {
-    sum7_u16(
-        a,
-        vextq_u16::<1>(a, b),
-        vextq_u16::<2>(a, b),
-        vextq_u16::<3>(a, b),
-        vextq_u16::<4>(a, b),
-        vextq_u16::<5>(a, b),
-        vextq_u16::<6>(a, b),
-    )
-}
-
-#[inline(always)]
 unsafe fn sum_ext_width_u16<const RADIUS: usize>(
     a: uint16x8_t,
     b: uint16x8_t,
