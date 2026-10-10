@@ -16,6 +16,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 - **NEON radius-3 Gaussian row kernel: no source reads past the row.** `adaptive_gaussian_radius3_offset5_threshold_row_u16` loaded 16 source bytes where its loop only keeps eight in the row; it now loads eight.
 
+- **Adaptive Gaussian threshold: exact at radii 15 to 63.** The generic Gaussian rows summed their window in `u64`, which overflows from radius 15 (a debug-build panic, silent wrap in release). Radii up to 14 are unchanged; larger radii sum in five 64-bit limbs with exact binomial weights. The reference test now covers radii 1 to 63 and offsets 0, 3, 7, 9 and 12.
+
 - **Row kernels: guard-page bounds harness.** Test-only sweep (Unix) that runs every NEON and x86 row threshold wrapper over widths 1-300 and 640/1280 with buffers ending at a `PROT_NONE` page, and can dump per-case output digests for before/after checks.
 - **Standalone names.** The bench bins and CM5 scripts no longer carry built-in
   board data paths or hosts: `color_space_mask_timing` takes `--root` or

@@ -3,6 +3,8 @@ pub(crate) use super::*;
 use eidos_core::prelude::*;
 mod radius3;
 pub(crate) use radius3::*;
+mod wide;
+pub(crate) use wide::*;
 
 pub(crate) struct AdaptiveGaussianThresholdWork<'a> {
     pub(crate) scratch: &'a mut Scratch,
@@ -83,6 +85,10 @@ pub(crate) fn adaptive_gaussian_threshold_rows(
             dst,
             &mut *work.radius3_column_sums,
         );
+    }
+    if radius > GAUSSIAN_U64_MAX_RADIUS {
+        gaussian_wide_threshold_rows(config, values, width, height, dst);
+        return Ok(());
     }
     let kernel = gaussian_integer_kernel(radius);
     work.column_sums.resize(width, 0);

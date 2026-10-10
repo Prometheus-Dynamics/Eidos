@@ -11,12 +11,6 @@
 use super::*;
 use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
 
-/// The largest Gaussian radius the scalar rows sum without overflowing
-/// `u64`: a window's weights total `4^r` and its pixels reach 255, so
-/// `255 * 4^r` must fit in 64 bits. Radius 15 is checked separately and
-/// ignored, see `gaussian_radius_15_window_sum_overflows`.
-const GAUSSIAN_MAX_CHECKED_RADIUS: usize = 14;
-
 /// Widths `1..=64` and the 512-bit and 640-pixel edges around 640 and 1280.
 fn widths() -> impl Iterator<Item = usize> {
     (1..=64usize).chain([639, 640, 641, 1279, 1280, 1281])
@@ -195,7 +189,7 @@ fn gaussian_check(src: &FrameLease, radius: usize, offset: i16, label: &str) {
 fn public_adaptive_thresholds_match_the_reference_on_sampled_grid() {
     // Every radius, width and height, with the format, polarity and offset
     // rotated per case so that all of them recur across the grid.
-    const OFFSETS: [i16; 3] = [0, 3, 7];
+    const OFFSETS: [i16; 5] = [0, 3, 7, 9, 12];
     let mut case = 0u32;
     for radius in 1..=15usize {
         for width in widths() {
@@ -207,7 +201,7 @@ fn public_adaptive_thresholds_match_the_reference_on_sampled_grid() {
                 } else {
                     FixtureFormat::R8
                 };
-                let offset = OFFSETS[(case % 3) as usize];
+                let offset = OFFSETS[(case % OFFSETS.len() as u32) as usize];
                 let polarity = if (case / 3).is_multiple_of(2) {
                     ThresholdPolarity::Binary
                 } else {
@@ -218,9 +212,7 @@ fn public_adaptive_thresholds_match_the_reference_on_sampled_grid() {
                     "{format:?} r{radius} {width}x{height} o{offset} {polarity:?} case {case}"
                 );
                 mean_check(&src, radius, offset, polarity, &label);
-                if radius <= GAUSSIAN_MAX_CHECKED_RADIUS {
-                    gaussian_check(&src, radius, offset, &label);
-                }
+                gaussian_check(&src, radius, offset, &label);
             }
         }
     }
@@ -238,7 +230,7 @@ fn public_adaptive_thresholds_match_the_reference_on_full_small_grid() {
                     if format == FixtureFormat::Yuyv && width % 2 == 1 {
                         continue;
                     }
-                    for offset in [0i16, 3, 7] {
+                    for offset in [0i16, 3, 7, 9, 12] {
                         for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
                             seed += 1;
                             let src = source(format, width, height, seed);
@@ -248,13 +240,10 @@ fn public_adaptive_thresholds_match_the_reference_on_full_small_grid() {
                             mean_check(&src, radius, offset, polarity, &label);
                         }
                         seed += 1;
-                        if radius <= GAUSSIAN_MAX_CHECKED_RADIUS {
-                            let src = source(format, width, height, seed);
-                            let label = format!(
-                                "{format:?} r{radius} {width}x{height} o{offset} seed {seed}"
-                            );
-                            gaussian_check(&src, radius, offset, &label);
-                        }
+                        let src = source(format, width, height, seed);
+                        let label =
+                            format!("{format:?} r{radius} {width}x{height} o{offset} seed {seed}");
+                        gaussian_check(&src, radius, offset, &label);
                     }
                 }
             }
@@ -269,15 +258,177 @@ fn binomial_weights_are_the_gaussian_kernel() {
     assert_eq!(binomial_weights(15).len(), 31);
 }
 
-/// Radius 15 Gaussian windows sum past `u64` in the generic scalar rows
-/// (`threshold/baseline/adaptive_gaussian/mod.rs`): the saturated window sum
-/// then overflows in `window_sum + count / 2`, a panic in debug builds.
-/// Ignored until the scalar sums widen; run with `--ignored` to reproduce.
+/// Exact unsigned integers for the reference at radii 31 and 63, whose
+/// window sums need more than 128 bits: little-endian base-2^32 digits.
+type Big = Vec<u32>;
+
+fn big_trim(mut value: Big) -> Big {
+    while value.last() == Some(&0) {
+        value.pop();
+    }
+    value
+}
+
+fn big_from(value: u128) -> Big {
+    big_trim(vec![
+        value as u32,
+        (value >> 32) as u32,
+        (value >> 64) as u32,
+        (value >> 96) as u32,
+    ])
+}
+
+fn big_add(a: &Big, b: &Big) -> Big {
+    let mut out = vec![0u32; a.len().max(b.len()) + 1];
+    let mut carry = 0u64;
+    for (i, digit) in out.iter_mut().enumerate() {
+        let sum = u64::from(a.get(i).copied().unwrap_or(0))
+            + u64::from(b.get(i).copied().unwrap_or(0))
+            + carry;
+        *digit = sum as u32;
+        carry = sum >> 32;
+    }
+    big_trim(out)
+}
+
+fn big_mul(a: &Big, b: &Big) -> Big {
+    let mut out = vec![0u32; a.len() + b.len()];
+    for (i, &x) in a.iter().enumerate() {
+        let mut carry = 0u64;
+        for (j, &y) in b.iter().enumerate() {
+            // x * y + out + carry < 2^64, as both digits are below 2^32.
+            let t = u64::from(x) * u64::from(y) + u64::from(out[i + j]) + carry;
+            out[i + j] = t as u32;
+            carry = t >> 32;
+        }
+        out[i + b.len()] = carry as u32;
+    }
+    big_trim(out)
+}
+
+fn big_half(a: &Big) -> Big {
+    let mut out = a.clone();
+    for i in 0..out.len() {
+        let high = out.get(i + 1).map_or(0, |d| (d & 1) << 31);
+        out[i] = (out[i] >> 1) | high;
+    }
+    big_trim(out)
+}
+
+fn big_less(a: &Big, b: &Big) -> bool {
+    if a.len() != b.len() {
+        return a.len() < b.len();
+    }
+    for i in (0..a.len()).rev() {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+    }
+    false
+}
+
+/// `reference_threshold` with exact big-integer sums, for radii whose
+/// window sums outgrow `u128`.
+fn reference_threshold_big(
+    luma: &[Vec<u8>],
+    radius: usize,
+    offset: i16,
+    weights: &[u128],
+) -> Vec<Vec<u8>> {
+    let height = luma.len();
+    let width = luma.first().map_or(0, Vec::len);
+    let reach = |center: usize, limit: usize| {
+        (
+            center.saturating_sub(radius),
+            (center + radius).min(limit.saturating_sub(1)),
+        )
+    };
+    let weight = |tap: usize| big_from(weights[tap]);
+    let mut out = vec![vec![0u8; width]; height];
+    for y in 0..height {
+        let (lo, hi) = reach(y, height);
+        let vertical: Big = big_trim((lo..=hi).fold(vec![0u32], |acc, yy| {
+            big_add(&acc, &big_from(weights[yy + radius - y]))
+        }));
+        // Column sums of the vertical window, exact.
+        let columns: Vec<Big> = (0..width)
+            .map(|x| {
+                (lo..=hi).fold(vec![0u32], |acc, yy| {
+                    big_add(
+                        &acc,
+                        &big_mul(&weight(yy + radius - y), &big_from(u128::from(luma[yy][x]))),
+                    )
+                })
+            })
+            .collect();
+        for x in 0..width {
+            let (x_lo, x_hi) = reach(x, width);
+            let mut sum: Big = vec![0];
+            let mut horizontal = 0u128;
+            for xx in x_lo..=x_hi {
+                let w = weights[xx + radius - x];
+                horizontal += w;
+                sum = big_add(&sum, &big_mul(&weight(xx + radius - x), &columns[xx]));
+            }
+            let count = big_mul(&vertical, &big_from(horizontal));
+            let numerator = big_add(&sum, &big_half(&count));
+            let value = i32::from(luma[y][x]) + i32::from(offset);
+            let on = value >= 0 && {
+                let upper = big_mul(&big_from((value + 1) as u128), &count);
+                big_less(&numerator, &upper)
+            };
+            out[y][x] = if on { 255 } else { 0 };
+        }
+    }
+    out
+}
+
+fn gaussian_check_big(src: &FrameLease, radius: usize, offset: i16, label: &str) {
+    let descriptor = src.descriptor();
+    let (width, height) = (descriptor.width as usize, descriptor.height as usize);
+    let weights = binomial_weights(radius);
+    let expected = reference_threshold_big(&luma_rows(src), radius, offset, &weights);
+    let mut dst = FrameFixture::new(FixtureSize {
+        width: descriptor.width,
+        height: descriptor.height,
+    })
+    .build_mask()
+    .expect("mask");
+    AdaptiveGaussianThreshold::new(AdaptiveThresholdConfig { radius, offset })
+        .apply(ThresholdArgs { src, dst: &mut dst })
+        .expect("gaussian threshold");
+    assert_eq!(mask_rows(&dst, width, height), expected, "gaussian {label}");
+}
+
 #[test]
-#[ignore = "known overflow in the generic Gaussian scalar rows at radius 15"]
-fn gaussian_radius_15_window_sum_overflows() {
-    for (width, height) in [(64usize, 40usize), (641, 40), (1281, 40)] {
-        let src = source(FixtureFormat::R8, width, height, 15);
-        gaussian_check(&src, 15, 3, &format!("r15 {width}x{height}"));
+fn gaussian_wide_radii_match_the_exact_reference() {
+    // Radii 15, 16 and 29 fit the `u128` reference; 31 and 63 need big sums.
+    let mut seed = 900u32;
+    for radius in [15usize, 16, 29] {
+        for (width, height) in [
+            (1usize, 1usize),
+            (2, 2),
+            (3, 3),
+            (17, 2),
+            (64, 40),
+            (641, 3),
+        ] {
+            for offset in [0i16, 3, 7, 9, 12] {
+                seed += 1;
+                let src = source(FixtureFormat::R8, width, height, seed);
+                let label = format!("r{radius} {width}x{height} o{offset} seed {seed}");
+                gaussian_check(&src, radius, offset, &label);
+            }
+        }
+    }
+    for radius in [31usize, 63] {
+        for (width, height) in [(1usize, 1usize), (2, 3), (17, 5), (64, 40)] {
+            for offset in [0i16, 9] {
+                seed += 1;
+                let src = source(FixtureFormat::R8, width, height, seed);
+                let label = format!("r{radius} {width}x{height} o{offset} seed {seed}");
+                gaussian_check_big(&src, radius, offset, &label);
+            }
+        }
     }
 }
