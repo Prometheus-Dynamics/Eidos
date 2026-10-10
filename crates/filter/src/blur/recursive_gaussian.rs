@@ -1,3 +1,4 @@
+use super::recursive_gaussian_vector::{round_row, round_row_scalar, smooth_columns};
 use super::*;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -8,7 +9,6 @@ impl RecursiveGaussianBlur {
             config,
             temp: Vec::new(),
             row_f32: Vec::new(),
-            column_f32: Vec::new(),
             luma_row: Vec::new(),
         }
     }
@@ -21,7 +21,6 @@ impl RecursiveGaussianBlur {
         self.temp
             .capacity()
             .saturating_add(self.row_f32.capacity())
-            .saturating_add(self.column_f32.capacity())
             .saturating_mul(core::mem::size_of::<f32>())
             .saturating_add(self.luma_row.capacity())
     }
@@ -60,7 +59,6 @@ impl RecursiveGaussianBlur {
         let len = width.saturating_mul(height);
         self.temp.resize(len, 0.0);
         self.row_f32.resize(width, 0.0);
-        self.column_f32.resize(height, 0.0);
         self.luma_row.resize(width, 0);
         let alpha = recursive_gaussian_alpha(self.config.sigma);
 
@@ -75,25 +73,20 @@ impl RecursiveGaussianBlur {
             self.temp[start..start + width].copy_from_slice(&self.row_f32);
         }
 
+        smooth_columns(&mut self.temp, width, height, alpha);
         dst_rows.for_each_row_mut(|y, mut dst_row| {
             let dst_data = &mut dst_row.data()[..width];
-            if y == 0 {
-                for x in 0..width {
-                    for yy in 0..height {
-                        self.column_f32[yy] = self.temp[yy * width + x];
-                    }
-                    recursive_smooth_line(&mut self.column_f32, alpha);
-                    for yy in 0..height {
-                        self.temp[yy * width + x] = self.column_f32[yy];
-                    }
-                }
-            }
             let start = y * width;
-            for (dst, value) in dst_data
-                .iter_mut()
-                .zip(self.temp[start..start + width].iter())
-            {
-                *dst = value.round().clamp(0.0, 255.0) as u8;
+            let src = &self.temp[start..start + width];
+            match round_row(src, dst_data) {
+                Some((covered, backend)) => {
+                    crate::backend::note_vector_row(backend, width, covered);
+                    round_row_scalar(src, dst_data, covered);
+                }
+                None => {
+                    round_row_scalar(src, dst_data, 0);
+                    eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width);
+                }
             }
         });
         Ok(())

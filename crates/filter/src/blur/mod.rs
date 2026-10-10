@@ -69,6 +69,7 @@ mod guided_output;
 mod local;
 mod median;
 mod recursive_gaussian;
+mod recursive_gaussian_vector;
 mod speckle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

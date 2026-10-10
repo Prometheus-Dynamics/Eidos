@@ -831,3 +831,85 @@ fn expected_gaussian_3x3_backend() -> CvBackendKind {
     }
     CvBackendKind::ScalarSpecialized
 }
+
+/// The original scalar recursive blur: a row recursion, then a column
+/// recursion over every column, then round and clamp.
+fn recursive_reference(src: &[u8], width: usize, height: usize, sigma: f32) -> Vec<u8> {
+    fn smooth(line: &mut [f32], alpha: f32) {
+        if line.len() <= 1 {
+            return;
+        }
+        for index in 1..line.len() {
+            line[index] = line[index - 1] + alpha * (line[index] - line[index - 1]);
+        }
+        for index in (0..line.len() - 1).rev() {
+            line[index] = line[index + 1] + alpha * (line[index] - line[index + 1]);
+        }
+    }
+    let alpha = 1.0 - (-core::f32::consts::SQRT_2 / sigma.max(0.001)).exp();
+    let mut temp = vec![0.0f32; width * height];
+    for y in 0..height {
+        let mut line: Vec<f32> = src[y * width..][..width]
+            .iter()
+            .map(|v| f32::from(*v))
+            .collect();
+        smooth(&mut line, alpha);
+        temp[y * width..][..width].copy_from_slice(&line);
+    }
+    for x in 0..width {
+        let mut column: Vec<f32> = (0..height).map(|y| temp[y * width + x]).collect();
+        smooth(&mut column, alpha);
+        for (y, value) in column.iter().enumerate() {
+            temp[y * width + x] = *value;
+        }
+    }
+    temp.iter()
+        .map(|value| value.round().clamp(0.0, 255.0) as u8)
+        .collect()
+}
+
+#[test]
+fn recursive_gaussian_matches_the_scalar_recursion_for_every_tail_and_sigma() {
+    for (width, height) in [
+        (1usize, 1usize),
+        (1, 7),
+        (2, 3),
+        (3, 2),
+        (5, 5),
+        (9, 4),
+        (15, 3),
+        (16, 6),
+        (17, 2),
+        (31, 5),
+        (33, 4),
+        (65, 3),
+        (257, 4),
+        (640, 3),
+    ] {
+        for sigma in [0.5f32, 2.0, 7.5] {
+            let src: Vec<u8> = (0..width * height)
+                .map(|i| match i % 9 {
+                    0 => 0,
+                    1 => 255,
+                    _ => ((i * 53 + width * 7) % 256) as u8,
+                })
+                .collect();
+            let src_frame = luma_src(width as u32, height as u32, 3, &src);
+            let mut dst = luma_dst(width as u32, height as u32, 3);
+            let mut blur = RecursiveGaussianBlur::new(RecursiveGaussianConfig {
+                sigma,
+                border: BorderMode::Clamp,
+            });
+            blur.apply(FrameToFrameArgs {
+                src: &src_frame,
+                dst: &mut dst,
+            })
+            .expect("recursive gaussian");
+            assert_eq!(
+                visible_luma_bytes(dst.as_frame(), width, height),
+                recursive_reference(&src, width, height, sigma),
+                "{width}x{height} sigma={sigma}"
+            );
+        }
+    }
+}

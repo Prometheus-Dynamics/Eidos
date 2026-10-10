@@ -744,7 +744,6 @@ pub struct RecursiveGaussianBlur {
     pub(crate) config: RecursiveGaussianConfig,
     pub(crate) temp: Vec<f32>,
     pub(crate) row_f32: Vec<f32>,
-    pub(crate) column_f32: Vec<f32>,
     pub(crate) luma_row: Vec<u8>,
 }
 
