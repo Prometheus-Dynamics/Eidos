@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Frame overlay source-over on three-byte rows: the policy states what the code does.** A same-layout three-byte source has no alpha, so the row is a whole-row copy (`copy_from_slice`), not a blend. The coverage policy now says so in its reason on every axis. No output changes.
+
 - **Frame overlay source-over on portable SIMD: four-byte rows run on the lanes.** The `simd` build had no packed four-byte source-over kernel and ran the overlay row scalar. The portable kernel blends eight pixels per step in `u16` lanes and is bit-identical to the scalar rule, including the `/255` rounding. NEON and SSSE3 keep their own kernels. A new test compares the overlay row with the scalar rule over many widths, short rows and alpha 0, 255 and mixed.
 
 - **NEON adaptive mean at radius 4: the box window had one extra tap.** The shared window sum added the radius-5 tap at radius 4, so the NEON row kernel summed ten values under a nine-by-nine count. Radius 4 is reached only from the test harness; radii 5 to 7 are unchanged. A new test checks the window sum lane by lane against a scalar sum at radii 4 to 7.

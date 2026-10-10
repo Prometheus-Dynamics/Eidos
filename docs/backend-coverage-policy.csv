@@ -164,10 +164,10 @@ draw,overlay_frame,,*24,,x86,three-byte same-layout overlays have no alpha; each
 draw,overlay_frame,,*3,,x86,three-byte same-layout overlays have no alpha; each row is a plain copy
 draw,overlay_frame,,*24,,neon,three-byte same-layout overlays have no alpha; each row is a plain copy
 draw,overlay_frame,,*3,,neon,three-byte same-layout overlays have no alpha; each row is a plain copy
-draw,overlay_frame_source_over,,*24,,x86,three-byte same-layout overlays have no alpha; each row is a plain copy
-draw,overlay_frame_source_over,,*3,,x86,three-byte same-layout overlays have no alpha; each row is a plain copy
-draw,overlay_frame_source_over,,*24,,neon,three-byte same-layout overlays have no alpha; each row is a plain copy
-draw,overlay_frame_source_over,,*3,,neon,three-byte same-layout overlays have no alpha; each row is a plain copy
+draw,overlay_frame_source_over,,*24,,x86,plain copy for same-layout input without alpha: three-byte rows are copied whole
+draw,overlay_frame_source_over,,*3,,x86,plain copy for same-layout input without alpha: three-byte rows are copied whole
+draw,overlay_frame_source_over,,*24,,neon,plain copy for same-layout input without alpha: three-byte rows are copied whole
+draw,overlay_frame_source_over,,*3,,neon,plain copy for same-layout input without alpha: three-byte rows are copied whole
 sampling,extract_patch,,,,portable-simd,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
 sampling,extract_patch,,,,x86,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
 sampling,extract_patch,,,,neon,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
