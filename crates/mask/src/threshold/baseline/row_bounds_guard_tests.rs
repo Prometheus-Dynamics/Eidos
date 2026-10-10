@@ -335,7 +335,13 @@ fn guarded_sweep(
                 c.offset,
                 libc::WTERMSIG(status)
             ));
-            start = current + 1;
+            // Cases are ordered by width, so skip the rest of this width: one
+            // fault per kernel and width is enough to find the over-read.
+            let width = all[current].width;
+            start = all[current..]
+                .iter()
+                .position(|c| c.width != width)
+                .map_or(all.len(), |k| current + k);
         } else {
             break;
         }
