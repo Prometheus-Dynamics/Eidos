@@ -1036,3 +1036,46 @@ pub fn median_5x5_row_pair(
     // SAFETY: `u8x16` needs no optional target feature.
     unsafe { super::median5_backend::row_pair::<u8x16>(rows, width, dst0, dst1, scratch) }
 }
+
+/// Source-over of four-byte pixels onto a same-layout row, eight pixels per
+/// `u16x8`. Returns the number of leading pixels it wrote; the caller finishes
+/// the rest with the scalar row.
+///
+/// Exact against the scalar rule `(s * a + d * (255 - a) + 127) / 255`: the two
+/// products sum to at most 255 * 255, so `u16` lanes hold the numerator, and
+/// `(n + 1 + ((n + 1) >> 8)) >> 8` equals `n / 255` for every `n < 65536`.
+pub fn source_over_packed4_row_prefix(width: usize, src: &[u8], dst: &mut [u8]) -> usize {
+    let len = width.min(src.len() / 4).min(dst.len() / 4);
+    let mut x = 0usize;
+    let one = u16x8::splat(1);
+    let bias = u16x8::splat(127);
+    let full = u16x8::splat(255);
+    while x + 8 <= len {
+        let base = x * 4;
+        let mut alpha = [0u16; 8];
+        for (lane, value) in alpha.iter_mut().enumerate() {
+            *value = u16::from(src[base + lane * 4 + 3]);
+        }
+        let alpha = u16x8::new(alpha);
+        let inv = full - alpha;
+        for channel in 0..3 {
+            let mut source = [0u16; 8];
+            let mut destination = [0u16; 8];
+            for lane in 0..8 {
+                source[lane] = u16::from(src[base + lane * 4 + channel]);
+                destination[lane] = u16::from(dst[base + lane * 4 + channel]);
+            }
+            let numerator = u16x8::new(source) * alpha + u16x8::new(destination) * inv + bias;
+            let shifted = numerator + one;
+            let quotient: u16x8 = (shifted + (shifted >> 8)) >> 8;
+            for (lane, value) in quotient.to_array().into_iter().enumerate() {
+                dst[base + lane * 4 + channel] = value as u8;
+            }
+        }
+        for lane in 0..8 {
+            dst[base + lane * 4 + 3] = 255;
+        }
+        x += 8;
+    }
+    x
+}

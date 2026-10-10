@@ -473,6 +473,16 @@ pub fn source_over_packed4_row_with_backend(
             return Some(eidos_core::CvBackendKind::X86Ssse3);
         }
     }
+    #[cfg(feature = "simd")]
+    {
+        // The portable kernel writes whole groups of eight pixels; the scalar
+        // row finishes the rest.
+        let done = crate::row_kernels::simd::source_over_packed4_row_prefix(width, src, dst);
+        if done > 0 {
+            source_over_packed4_row_scalar(width - done, &src[done * 4..], &mut dst[done * 4..]);
+            return Some(eidos_core::CvBackendKind::PortableSimd);
+        }
+    }
     source_over_packed4_row_scalar(width, src, dst);
     Some(eidos_core::CvBackendKind::ScalarSpecialized)
 }

@@ -207,7 +207,7 @@ filter,clahe_64bin,,,,x86,per-tile equalization tables dominate (each 8x8 tile b
 filter,clahe_64bin,,,,neon,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map measured 0.94-0.97x of the scalar map on AVX2 so it was not ported
 filter,clahe_64bin,,,,portable-simd,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map measured 0.94-0.97x of the scalar map on AVX2 and wide's lookup256 is portable
 draw,overlay_frame,,,,portable-simd,three-byte same-layout overlays have no alpha; each row is a plain copy
-draw,overlay_frame_source_over,,,,portable-simd,three-byte same-layout overlays have no alpha; each row is a plain copy
+draw,overlay_frame_source_over,RGB3,,,portable-simd,plain copy for same-layout input without alpha: three-byte rows are copied whole
 color,bayer_to_luma,,,,rayon,one copy of the raw mosaic plane; Rayon only pays past about 3 MB on 4 workers and the 2 MB 1080p plane lost (2026-10-02)
 draw,draw_contours,,,,portable-simd,1-px polyline rasterization; the fixture's horizontal runs (about 20 px) are shorter than one register
 draw,draw_contours,,*24,,x86,1-px polyline rasterization; the fixture's horizontal runs (about 20 px) are shorter than one register

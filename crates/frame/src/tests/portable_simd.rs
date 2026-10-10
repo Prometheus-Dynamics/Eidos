@@ -635,3 +635,58 @@ fn public_range_mask_and_absdiff_dispatches_cover_non_vector_tail_widths() {
     }
     assert_guard(&diff, width);
 }
+
+/// The scalar source-over rule for four-byte pixels, written out here so the
+/// test does not depend on the code under test.
+fn source_over_packed4_reference(width: usize, src: &[u8], dst: &[u8]) -> Vec<u8> {
+    let mut out = dst.to_vec();
+    let len = width.min(src.len() / 4).min(dst.len() / 4);
+    for x in 0..len {
+        let base = x * 4;
+        let alpha = u32::from(src[base + 3]);
+        let inv = 255 - alpha;
+        for channel in 0..3 {
+            let numerator =
+                u32::from(src[base + channel]) * alpha + u32::from(dst[base + channel]) * inv + 127;
+            out[base + channel] = (numerator / 255) as u8;
+        }
+        out[base + 3] = 255;
+    }
+    out
+}
+
+#[test]
+fn portable_source_over_packed4_matches_scalar_over_widths_and_alpha() {
+    let widths = [
+        0usize, 1, 2, 7, 8, 9, 15, 16, 17, 23, 31, 33, 63, 64, 65, 127, 129, 300,
+    ];
+    // Alpha 0, alpha 255, and mixed alpha from the pattern.
+    for alpha_mode in 0..3 {
+        for &width in &widths {
+            for (channels, layout) in [(PackedChannels::Rgba, 0), (PackedChannels::Bgra, 1)] {
+                let mut src = pattern(width * 4 + 4, 3 + layout);
+                for x in 0..width + 1 {
+                    src[x * 4 + 3] = match alpha_mode {
+                        0 => 0,
+                        1 => 255,
+                        _ => src[x * 4 + 3],
+                    };
+                }
+                let dst = pattern(width * 4 + 4, 11 + alpha_mode);
+                let expected = source_over_packed4_reference(width, &src, &dst);
+                let mut actual = dst.clone();
+                let _ = crate::pixels::source_over_packed4_row_with_backend(
+                    channels,
+                    channels,
+                    width,
+                    &src,
+                    &mut actual,
+                );
+                assert_eq!(
+                    actual, expected,
+                    "source-over width {width} alpha mode {alpha_mode} layout {layout}"
+                );
+            }
+        }
+    }
+}
