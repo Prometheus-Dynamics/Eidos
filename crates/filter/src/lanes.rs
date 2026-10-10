@@ -51,6 +51,40 @@ pub(crate) fn run_lanes_overlapping<V: U8x, K: LaneStep>(
     end - start
 }
 
+/// Where a row's luma samples sit for vector taps: contiguous bytes, or
+/// the even bytes of YUYV pairs. Both read in place, so a derived-luma row
+/// needs no scratch copy.
+pub(crate) trait LumaTaps: Copy {
+    /// Bytes per luma sample in the row.
+    const STRIDE: usize;
+    /// The `V::LANES` luma samples starting at sample `x` of `row`.
+    fn load<V: U8x>(row: &[u8], x: usize) -> V;
+}
+
+/// Luma bytes stored one per sample.
+#[derive(Clone, Copy)]
+pub(crate) struct NativeTaps;
+
+impl LumaTaps for NativeTaps {
+    const STRIDE: usize = 1;
+    #[inline(always)]
+    fn load<V: U8x>(row: &[u8], x: usize) -> V {
+        V::load(&row[x..][..V::LANES])
+    }
+}
+
+/// YUYV rows: luma is the even byte of each `[Y, U|V]` pair.
+#[derive(Clone, Copy)]
+pub(crate) struct YuyvTaps;
+
+impl LumaTaps for YuyvTaps {
+    const STRIDE: usize = 2;
+    #[inline(always)]
+    fn load<V: U8x>(row: &[u8], x: usize) -> V {
+        V::load2(&row[2 * x..][..2 * V::LANES])[0]
+    }
+}
+
 /// Loads the register at column `x` of `row`. Kernels call helpers like
 /// this rather than closures: closures do not inherit the dispatch entry's
 /// target features, so vector code inside them would not inline.

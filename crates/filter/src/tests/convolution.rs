@@ -697,9 +697,10 @@ fn generic_yuyv_i16_convolution_remains_row_local() {
         visible_luma_bytes(native_dst.as_frame(), WIDTH, HEIGHT)
     );
     assert_eq!(yuyv.metrics().selected_path, CvPathKind::DerivedLuma);
+    // The row-local YUYV taps run the same vector rows as native luma.
     assert_eq!(
         yuyv.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
+        native_convolution.metrics().selected_backend
     );
     assert_eq!(yuyv.scratch_capacity_bytes(), 0);
     assert_eq!(yuyv.metrics().counters.scratch_high_water_bytes, 0);
@@ -747,9 +748,10 @@ fn generic_yuyv_f32_convolution_remains_row_local() {
         visible_luma_bytes(native_dst.as_frame(), WIDTH, HEIGHT)
     );
     assert_eq!(yuyv.metrics().selected_path, CvPathKind::DerivedLuma);
+    // The row-local YUYV taps run the same vector rows as native luma.
     assert_eq!(
         yuyv.metrics().selected_backend,
-        CvBackendKind::ScalarSpecialized
+        native_convolution.metrics().selected_backend
     );
     assert_eq!(yuyv.scratch_capacity_bytes(), 0);
     assert_eq!(yuyv.metrics().counters.scratch_high_water_bytes, 0);

@@ -18,6 +18,8 @@ pub(crate) use samples::*;
 mod detect;
 pub(crate) use detect::*;
 pub(crate) mod f32_vector;
+mod int3x3_vector;
+pub(crate) use int3x3_vector::*;
 mod utils;
 pub(crate) use utils::*;
 

@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use crate::lanes::{NativeTaps, YuyvTaps};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
@@ -121,13 +122,24 @@ fn write_i16_3x3_row(
         return;
     }
     dst[0] = convolve_3x3_pixel_clamp_edge(rows, 0, width, config.kernel, divisor, config.offset);
-    for (x, output) in dst
-        .iter_mut()
-        .enumerate()
-        .take(width.saturating_sub(1))
-        .skip(1)
-    {
-        *output = convolve_3x3_pixel_interior(rows, x, config.kernel, divisor, config.offset);
+    if rows[0].kind() == LumaSourceKind::Yuyv && conv3x3_vector_route(config.kernel, divisor) {
+        let raw = rows.map(|row| row.data());
+        conv3x3_interior::<YuyvTaps>(
+            config.kernel,
+            divisor,
+            config.offset,
+            raw,
+            &mut dst[..width],
+        );
+    } else {
+        for (x, output) in dst
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *output = convolve_3x3_pixel_interior(rows, x, config.kernel, divisor, config.offset);
+        }
     }
     if width > 1 {
         dst[width - 1] = convolve_3x3_pixel_clamp_edge(
@@ -154,14 +166,31 @@ fn write_i16_3x3_native_row(
     let [a, b, c] = rows.map(|row| row.data());
     dst[0] =
         convolve_3x3_luma_slices_edge(a, b, c, 0, width, config.kernel, divisor, config.offset);
-    for (x, output) in dst
-        .iter_mut()
-        .enumerate()
-        .take(width.saturating_sub(1))
-        .skip(1)
-    {
-        *output =
-            convolve_3x3_luma_slices_interior(a, b, c, x, config.kernel, divisor, config.offset);
+    if conv3x3_vector_route(config.kernel, divisor) {
+        conv3x3_interior::<NativeTaps>(
+            config.kernel,
+            divisor,
+            config.offset,
+            [a, b, c],
+            &mut dst[..width],
+        );
+    } else {
+        for (x, output) in dst
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *output = convolve_3x3_luma_slices_interior(
+                a,
+                b,
+                c,
+                x,
+                config.kernel,
+                divisor,
+                config.offset,
+            );
+        }
     }
     if width > 1 {
         dst[width - 1] = convolve_3x3_luma_slices_edge(

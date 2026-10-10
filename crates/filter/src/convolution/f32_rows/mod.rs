@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use crate::lanes::NativeTaps;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
@@ -144,13 +145,23 @@ fn write_f32_3x3_row(
         return;
     }
     dst[0] = convolve_f32_3x3_pixel_clamp_edge(rows, 0, width, evaluator);
-    for (x, output) in dst
-        .iter_mut()
-        .enumerate()
-        .take(width.saturating_sub(1))
-        .skip(1)
-    {
-        *output = convolve_f32_3x3_pixel_interior(rows, x, evaluator);
+    if rows[0].kind() == LumaSourceKind::Yuyv && evaluator.vector() {
+        let raw = rows.map(|row| row.data());
+        let interior = super::f32_vector::convolve_f32_interior_yuyv(
+            evaluator.config(),
+            &raw,
+            &mut dst[..width],
+        );
+        eidos_frame::backend_tally::note(CvBackendKind::ScalarSpecialized, width - interior.len());
+    } else {
+        for (x, output) in dst
+            .iter_mut()
+            .enumerate()
+            .take(width.saturating_sub(1))
+            .skip(1)
+        {
+            *output = convolve_f32_3x3_pixel_interior(rows, x, evaluator);
+        }
     }
     if width > 1 {
         dst[width - 1] = convolve_f32_3x3_pixel_clamp_edge(rows, width - 1, width, evaluator);
@@ -398,21 +409,31 @@ pub(crate) fn convolve_rows_3x3_clamp_luma_ring(
         }
         dst_data[0] =
             convolve_3x3_luma_slices_edge(a, b, c, 0, width, config.kernel, divisor, config.offset);
-        for (x, dst) in dst_data
-            .iter_mut()
-            .enumerate()
-            .take(width.saturating_sub(1))
-            .skip(1)
-        {
-            *dst = convolve_3x3_luma_slices_interior(
-                a,
-                b,
-                c,
-                x,
+        if conv3x3_vector_route(config.kernel, divisor) {
+            conv3x3_interior::<NativeTaps>(
                 config.kernel,
                 divisor,
                 config.offset,
+                [a, b, c],
+                &mut dst_data[..width],
             );
+        } else {
+            for (x, dst) in dst_data
+                .iter_mut()
+                .enumerate()
+                .take(width.saturating_sub(1))
+                .skip(1)
+            {
+                *dst = convolve_3x3_luma_slices_interior(
+                    a,
+                    b,
+                    c,
+                    x,
+                    config.kernel,
+                    divisor,
+                    config.offset,
+                );
+            }
         }
         if width > 1 {
             let x = width - 1;
