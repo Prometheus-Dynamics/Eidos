@@ -3,9 +3,7 @@
 //! [`calibrate_camera`] runs Zhang's closed-form initialisation (one
 //! homography per view, zero skew) and then a Levenberg-Marquardt bundle
 //! adjustment of the intrinsics, the lens coefficients and every view's pose
-//! under the pinhole (Brown-Conrady) or the equidistant fisheye model. The
-//! baseline [`crate::solve_camera_calibration`] stays as it was: it estimates
-//! affine intrinsics and leaves the distortion at zero.
+//! under the pinhole (Brown-Conrady) or the equidistant fisheye model.
 //!
 //! The object points are planar (`z = 0`); each [`crate::CalibrationView`]
 //! gives its object `(x, y)` in the target's metres and the observed pixels.
