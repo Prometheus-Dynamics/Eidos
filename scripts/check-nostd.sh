@@ -6,6 +6,14 @@
 # Each crate in NOSTD_CRATES must build with `--no-default-features` alone:
 # selecting only these packages keeps every std-only crate (and its `std`
 # requests) out of the build. Add a crate here when it is ported.
+#
+# Usage: check-nostd.sh [SECTION...]. With no argument every section runs;
+# the sections are independent, so they can also run at the same time (each
+# with its own CARGO_TARGET_DIR, as the CI replica does):
+#   thumbv7em-none-eabihf, aarch64-unknown-none   lints, stage-timing lints, firmware image
+#   riscv32imc-unknown-none-elf                   lints with critical-section
+#   host-scalar, host-x86-simd                    host tests without std, per feature set
+#   smoke                                         the smoke op set, no_std and std
 set -euo pipefail
 
 root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -14,6 +22,14 @@ cd "$root_dir"
 # Tests build the workspace crates at opt-level 1, as CI does (Cargo.toml keeps
 # 0 for local edit-build loops); opt-level 0 runs the image tests 5-15x slower.
 export CARGO_PROFILE_TEST_OPT_LEVEL="${CARGO_PROFILE_TEST_OPT_LEVEL:-1}"
+# No debug info in test and dev builds, as CI: no backtraces are printed there
+# (panics still name file and line), and the line tables cost about a tenth
+# of a test build and most of its target dir.
+export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-false}"
+export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-false}"
+# No thin local LTO in test builds, as CI (the test binaries link faster, and
+# their runs were not slower).
+export CARGO_PROFILE_TEST_LTO="${CARGO_PROFILE_TEST_LTO:-off}"
 
 crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-filter eidos-calibration eidos-geometry eidos-mask eidos-motion eidos-color eidos-contour eidos-draw eidos eidos-nostd-smoke)
 package_args=()
@@ -21,12 +37,29 @@ for crate in "${crates[@]}"; do
     package_args+=(-p "$crate")
 done
 
+all_sections=(thumbv7em-none-eabihf aarch64-unknown-none riscv32imc-unknown-none-elf host-scalar host-x86-simd smoke)
+if [[ $# -eq 0 ]]; then
+    sections=("${all_sections[@]}")
+else
+    sections=("$@")
+    for section in "${sections[@]}"; do
+        if [[ " ${all_sections[*]} " != *" $section "* ]]; then
+            echo "unknown section $section (sections: ${all_sections[*]})" >&2
+            exit 2
+        fi
+    done
+fi
+selected() {
+    [[ " ${sections[*]} " == *" $1 "* ]]
+}
+
 installed_targets="$(rustup target list --installed 2>/dev/null || true)"
 have_target() {
     grep -qx "$1" <<<"$installed_targets"
 }
 
 for target in thumbv7em-none-eabihf aarch64-unknown-none; do
+    selected "$target" || continue
     if ! have_target "$target"; then
         echo "==> Skipping $target (rustup target add $target)"
         continue
@@ -48,7 +81,7 @@ done
 
 # Targets without compare-and-swap: atomics, Arc and the spin locks through
 # the platform's critical section.
-if have_target riscv32imc-unknown-none-elf; then
+if selected riscv32imc-unknown-none-elf && have_target riscv32imc-unknown-none-elf; then
     echo "==> clippy riscv32imc-unknown-none-elf [critical-section]"
     cargo clippy --locked --target riscv32imc-unknown-none-elf --no-default-features \
         --features critical-section "${package_args[@]}" -- -D warnings
@@ -70,6 +103,8 @@ for crate in "${host_crates[@]}"; do
     host_args+=(-p "$crate")
 done
 for features in "" "x86,simd"; do
+    section=host-${features:-scalar}
+    selected "${section//,/-}" || continue
     echo "==> host tests without std [${features:-scalar}]"
     if cargo tree --locked -e features --no-default-features --features "$features" "${host_args[@]}" \
         | grep -E '(eidos-[a-z-]+|styx-core-rs) feature "std"'; then
@@ -79,9 +114,11 @@ for features in "" "x86,simd"; do
     cargo test --locked --no-default-features --features "$features" "${host_args[@]}" \
         -- --test-threads=1
 done
-echo "==> smoke op set: no_std and std builds against the same digests"
-# These rebuild the op crates and run for well under a second: opt-level 0.
-CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke
-CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke --features x86,simd
-CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke --features std
-echo "no_std checks passed"
+if selected smoke; then
+    echo "==> smoke op set: no_std and std builds against the same digests"
+    # These rebuild the op crates and run for well under a second: opt-level 0.
+    CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke
+    CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke --features x86,simd
+    CARGO_PROFILE_TEST_OPT_LEVEL=0 cargo test --locked -p eidos-nostd-smoke --features std
+fi
+echo "no_std checks passed (${sections[*]})"

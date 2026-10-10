@@ -13,6 +13,14 @@ env:
   # local edit-build loops): most of CI's time is running the image tests,
   # which opt-level 0 slows 5-15x. Debug assertions and overflow checks stay on.
   CARGO_PROFILE_TEST_OPT_LEVEL: "1"
+  # No debug info in test and dev builds: CI prints no backtraces (panics
+  # still name file and line), and the line tables cost about a tenth of a
+  # test build and most of its target dir (and so of the cache).
+  CARGO_PROFILE_TEST_DEBUG: "false"
+  CARGO_PROFILE_DEV_DEBUG: "false"
+  # No thin local LTO in test builds: the test binaries link faster and their
+  # runs were not slower (warm test runs about 15% faster on one pair).
+  CARGO_PROFILE_TEST_LTO: "off"
 
 jobs:
   workspace:
@@ -39,6 +47,21 @@ jobs:
       - name: Run workspace tests
         run: cargo test --workspace
 
+  rayon-rows:
+    # Its own job: the Rayon builds share no Eidos crate with the workspace
+    # tests, which ran them one after the other.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.99.0
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
       # Row-parallel ops against serial rows on x86, Rayon on: byte-identical
       # outputs and the executor each run reports.
       - name: Run Rayon row tests
@@ -62,11 +85,26 @@ jobs:
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
-      - name: Check vector kernels inline their x86 intrinsics
-        run: ./scripts/check-inlined-intrinsics.sh
-
       - name: Build docs
         run: cargo doc --workspace --no-deps
+
+  inlined-intrinsics:
+    # Its own job: a release build with fat LTO, sharing nothing with the
+    # check-mode lints and docs it ran after.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.99.0
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Check vector kernels inline their x86 intrinsics
+        run: ./scripts/check-inlined-intrinsics.sh
 
   desktop-feature-matrix:
     # One job, one target dir: the eight x86 benchmark profiles share every

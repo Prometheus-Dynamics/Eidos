@@ -43,6 +43,29 @@ pub fn compile(registry: &PluginRegistry, graph: Graph) -> HostGraph<HandlerRegi
         .expect("compile graph")
 }
 
+/// Runs `work` on every item (with its index) on up to eight threads. For
+/// test loops whose iterations share nothing mutable (each builds its own
+/// graphs): the same checks, spread over the cores, where one such loop was
+/// the longest test of its binary. A failed check panics its thread and,
+/// once every thread is done, the caller.
+pub fn for_each_parallel<T: Sync>(items: &[T], work: impl Fn(usize, &T) + Sync) {
+    let threads = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(8);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..threads {
+            scope.spawn(|| {
+                loop {
+                    let index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some(item) = items.get(index) else { break };
+                    work(index, item);
+                }
+            });
+        }
+    });
+}
+
 /// What one frame produced.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Output {

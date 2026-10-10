@@ -7,6 +7,14 @@ cd "$root_dir"
 # Tests build the workspace crates at opt-level 1, as CI does (Cargo.toml keeps
 # 0 for local edit-build loops); opt-level 0 runs the image tests 5-15x slower.
 export CARGO_PROFILE_TEST_OPT_LEVEL="${CARGO_PROFILE_TEST_OPT_LEVEL:-1}"
+# No debug info in test and dev builds, as CI: no backtraces are printed there
+# (panics still name file and line), and the line tables cost about a tenth
+# of a test build and most of its target dir.
+export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-false}"
+export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-false}"
+# No thin local LTO in test builds, as CI (the test binaries link faster, and
+# their runs were not slower).
+export CARGO_PROFILE_TEST_LTO="${CARGO_PROFILE_TEST_LTO:-off}"
 
 echo "==> Checking formatting"
 cargo fmt --check

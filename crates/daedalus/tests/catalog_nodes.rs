@@ -405,7 +405,9 @@ fn tick(host: &mut HostGraph<HandlerRegistry>, inputs: &[Payload], outputs: usiz
 #[test]
 fn every_generated_node_matches_its_op_called_directly() {
     let registry = common::registry();
-    for descriptor in generated() {
+    // Each node gets its own graph, so the nodes are independent.
+    let generated: Vec<_> = generated().collect();
+    common::for_each_parallel(&generated, |_, &descriptor| {
         let id = format!("eidos:{}", descriptor.name);
         let case = direct_case(descriptor);
         let mut host = compile(&registry, node_graph(&registry, descriptor, &id, &[]));
@@ -424,7 +426,7 @@ fn every_generated_node_matches_its_op_called_directly() {
                 .collect();
             assert_eq!(&graph, direct, "{id}");
         }
-    }
+    });
 }
 
 #[test]

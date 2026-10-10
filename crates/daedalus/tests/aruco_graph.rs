@@ -7,7 +7,8 @@ mod common;
 use std::sync::Arc;
 
 use common::{
-    DirectChain, compile, marker_scene, registry, run_graph, webcam_case, with_half_level,
+    DirectChain, compile, for_each_parallel, marker_scene, registry, run_graph, webcam_case,
+    with_half_level,
 };
 use eidos_aruco::{
     ArucoDictionaryKind, MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs, RefinedPoseArgs,
@@ -814,25 +815,36 @@ fn tracked_group_matches_full_search_on_the_webcam_stills() {
         detector_group_graph_for(&registry, Dictionary::AprilTag16h5, SearchMode::Full)
             .expect("full"),
     );
-    let mut found = 0;
-    for (index, name) in names.iter().enumerate() {
-        let frame = Arc::new(with_half_level(webcam_case(name, index as u64 + 1)));
-        let expected = run_graph(&mut full, &frame);
+    // The full group's reports, one still after the other through one graph.
+    let cases: Vec<_> = names
+        .iter()
+        .enumerate()
+        .map(|(index, name)| {
+            let frame = Arc::new(with_half_level(webcam_case(name, index as u64 + 1)));
+            let expected = run_graph(&mut full, &frame);
+            (name, frame, expected)
+        })
+        .collect();
+    // Each still gets a fresh tracked group, so the stills are independent.
+    for_each_parallel(&cases, |_, (name, frame, expected)| {
         let mut tracked = compile(
             &registry,
             tracked_detector_graph(&registry, &mask_offset_tracked(Dictionary::AprilTag16h5, 8))
                 .expect("tracked"),
         );
         for pass in ["full search", "tracked frame"] {
-            let actual = run_graph(&mut tracked, &frame);
+            let actual = run_graph(&mut tracked, frame);
             assert_eq!(
                 detection_set(&actual),
-                detection_set(&expected),
+                detection_set(expected),
                 "{name}: {pass}"
             );
         }
-        found += expected.detections.items.len();
-    }
+    });
+    let found: usize = cases
+        .iter()
+        .map(|(_, _, expected)| expected.detections.items.len())
+        .sum();
     assert!(found > names.len(), "{found} detections on the stills");
 }
 

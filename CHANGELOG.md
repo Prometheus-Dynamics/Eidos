@@ -6,6 +6,13 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Faster CI.** Test and dev builds carry no debug info and test builds no
+  thin local LTO (warm test steps 1101 s against 1303 s with it); the Rayon
+  row tests and the inlined-intrinsics check run as their own jobs; and
+  `scripts/check-nostd.sh` takes optional sections so its parts can run at
+  the same time (no arguments runs everything, as before). Two Daedalus tests
+  run their independent cases on threads. Local replica: about 26 minutes
+  against 76 on the same cores; every former step still runs.
 - **Tracked detector: cheaper frame change cue, outputs unchanged.** The change
   cue (`FrameChangeCue`), which runs on every frame, reads each native luma
   row as a slice instead of pixel by pixel. It was about 20 us a frame of the
