@@ -77,6 +77,23 @@ impl<T> Drop for Guarded<T> {
     }
 }
 
+/// Column sums that hold the `sub` value each pixel is about to lose, as a
+/// sliding window's sums do. The add/sub kernels subtract that value, so
+/// unrelated sums would wrap, a state the real callers never reach.
+fn consistent_column_sums(
+    mode: Mode,
+    width: usize,
+    sub: &[u8],
+    stride: usize,
+    r: &mut Rng,
+) -> Buf<u16> {
+    let mut cs = Buf::new(mode, width, || 0u16);
+    for (x, value) in cs.slice_mut().iter_mut().enumerate() {
+        *value = u16::from(sub[x * stride]) + (r.next() % 2550) as u16;
+    }
+    cs
+}
+
 /// A row buffer: guard-paged in `Guard` mode, a plain `Vec` in `Dump` mode.
 enum Buf<T> {
     Guard(Guarded<T>),
@@ -535,7 +552,7 @@ mod neon_sweep {
             let src = Buf::new(m, c.width * c.stride, || r.byte());
             let add = Buf::new(m, c.width, || r.byte());
             let sub = Buf::new(m, c.width, || r.byte());
-            let mut cs = Buf::new(m, c.width, || r.column_sum());
+            let mut cs = consistent_column_sums(m, c.width, sub.slice(), 1, r);
             let mut rs = usize::MAX;
             let mut img = CompactRunImage::new(c.width as u32, 1);
             let ret = adaptive_mean_box_add_sub_threshold_row_compact_runs_shrn_u16::<R>(
@@ -597,7 +614,7 @@ mod neon_sweep {
         drive(lines, mode, "add_sub_u8_rows_to_u16_row", |m, c, r| {
             let add = Buf::new(m, c.width * c.stride, || r.byte());
             let sub = Buf::new(m, c.width * c.stride, || r.byte());
-            let mut cs = Buf::new(m, c.width, || r.column_sum());
+            let mut cs = consistent_column_sums(m, c.width, sub.slice(), c.stride, r);
             let ret =
                 add_sub_u8_rows_to_u16_row(add.slice(), sub.slice(), c.stride, cs.slice_mut());
             (ret, fnv(FNV_OFFSET, cs.slice()))
@@ -783,7 +800,7 @@ mod neon_sweep {
                 let src = Buf::new(m, c.width * c.stride, || r.byte());
                 let add = Buf::new(m, c.width, || r.byte());
                 let sub = Buf::new(m, c.width, || r.byte());
-                let mut cs = Buf::new(m, c.width, || r.column_sum());
+                let mut cs = consistent_column_sums(m, c.width, sub.slice(), 1, r);
                 let mut rs = usize::MAX;
                 let mut img = CompactRunImage::new(c.width as u32, 1);
                 let ret = adaptive_mean_radius5_add_sub_threshold_row_compact_runs_shrn_u16(
@@ -902,7 +919,7 @@ mod x86_sweep {
             |m, c, r| {
                 let add = Buf::new(m, c.width, || r.byte());
                 let sub = Buf::new(m, c.width, || r.byte());
-                let mut cs = Buf::new(m, c.width, || r.column_sum());
+                let mut cs = consistent_column_sums(m, c.width, sub.slice(), 1, r);
                 // SAFETY: as above.
                 let ret = unsafe {
                     add_sub_u8_rows_to_u16_row_stride1_sse2(
@@ -1021,7 +1038,7 @@ mod x86_sweep {
         drive(lines, mode, "add_sub_u8_rows_to_u16_row", |m, c, r| {
             let add = Buf::new(m, c.width * c.stride, || r.byte());
             let sub = Buf::new(m, c.width * c.stride, || r.byte());
-            let mut cs = Buf::new(m, c.width, || r.column_sum());
+            let mut cs = consistent_column_sums(m, c.width, sub.slice(), c.stride, r);
             let ret =
                 add_sub_u8_rows_to_u16_row(add.slice(), sub.slice(), c.stride, cs.slice_mut());
             (ret, fnv(FNV_OFFSET, cs.slice()))
