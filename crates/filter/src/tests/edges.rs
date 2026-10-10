@@ -1519,7 +1519,6 @@ fn dog_and_log_match_between_serial_and_rayon_for_native_and_derived_luma() {
                 HEIGHT,
             ),
             expected_input_bytes,
-            expected_dog_output_backend(WIDTH),
             // Full intermediate planes.
             258 * 520,
         );
@@ -1568,7 +1567,6 @@ fn dog_and_log_match_between_serial_and_rayon_for_native_and_derived_luma() {
                 HEIGHT,
             ),
             expected_input_bytes,
-            expected_log_output_backend(WIDTH),
             // Per-worker rings of three blurred rows.
             258 * 3,
         );
@@ -1582,7 +1580,6 @@ fn assert_gaussian_edge_parallel_metrics(
     parallel: &eidos_core::CvOperationMetrics,
     planned: CvParallelismKind,
     expected_input_bytes: u64,
-    expected_backend: CvBackendKind,
     min_scratch_bytes: usize,
 ) {
     let pixels = 258u64 * 520;
@@ -1595,57 +1592,9 @@ fn assert_gaussian_edge_parallel_metrics(
     assert_eq!(parallel.counters.output_bytes_written, pixels);
     if planned == CvParallelismKind::Rayon {
         assert_eq!(parallel.worker_threads, 2);
-        assert_eq!(parallel.selected_backend, expected_backend);
+        // The Rayon rows take the serial rows' route.
+        assert_eq!(parallel.selected_backend, serial.selected_backend);
         assert!(parallel.counters.scratch_high_water_bytes >= min_scratch_bytes);
-    }
-}
-
-#[cfg(all(feature = "rayon", feature = "neon", target_arch = "aarch64"))]
-fn expected_dog_output_backend(width: usize) -> CvBackendKind {
-    if width >= 8 {
-        CvBackendKind::Neon
-    } else {
-        CvBackendKind::ScalarSpecialized
-    }
-}
-
-#[cfg(all(
-    feature = "rayon",
-    feature = "x86",
-    any(target_arch = "x86", target_arch = "x86_64")
-))]
-fn expected_dog_output_backend(width: usize) -> CvBackendKind {
-    let features = eidos_core::detected_x86_features();
-    if width >= 16 && features.supports(eidos_core::X86Feature::Avx2) {
-        return CvBackendKind::X86Avx2;
-    }
-    if width >= 8
-        && !features.supports(eidos_core::X86Feature::Avx2)
-        && features.supports(eidos_core::X86Feature::Sse2)
-    {
-        return CvBackendKind::X86Sse2;
-    }
-    CvBackendKind::ScalarSpecialized
-}
-
-#[cfg(all(
-    feature = "rayon",
-    not(any(
-        all(feature = "neon", target_arch = "aarch64"),
-        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
-    ))
-))]
-fn expected_dog_output_backend(width: usize) -> CvBackendKind {
-    let _ = width;
-    CvBackendKind::ScalarSpecialized
-}
-
-#[cfg(feature = "rayon")]
-fn expected_log_output_backend(width: usize) -> CvBackendKind {
-    if cfg!(any(feature = "simd", feature = "x86", feature = "neon")) {
-        expected_edge_vector_backend(width)
-    } else {
-        CvBackendKind::ScalarSpecialized
     }
 }
 

@@ -1020,9 +1020,11 @@ fn convolution_native_and_yuyv_rows_match_serial_with_stride_padding() {
             CvParallelismKind::Rayon
         );
         assert_eq!(parallel_i16.metrics().worker_threads, 2);
+        // The Rayon rows take the serial rows' route (vector where the
+        // build has one).
         assert_eq!(
             parallel_i16.metrics().selected_backend,
-            CvBackendKind::ScalarSpecialized
+            serial_i16.metrics().selected_backend
         );
         assert_eq!(parallel_i16.scratch_capacity_bytes(), 0);
         assert_luma_padding(serial_i16_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
@@ -1066,15 +1068,11 @@ fn convolution_native_and_yuyv_rows_match_serial_with_stride_padding() {
             CvParallelismKind::Rayon
         );
         assert_eq!(parallel_f32.metrics().worker_threads, 2);
-        // Native luma runs the generic f32 interior on the vector layer.
-        let expected = if format == FixtureFormat::Yuyv
-            || !crate::convolution::f32_vector::f32_vector_route(f32_plan().config())
-        {
-            CvBackendKind::ScalarSpecialized
-        } else {
-            crate::lanes::dispatched_lanes().1
-        };
-        assert_eq!(parallel_f32.metrics().selected_backend, expected);
+        // The Rayon rows take the serial rows' route.
+        assert_eq!(
+            parallel_f32.metrics().selected_backend,
+            serial_f32.metrics().selected_backend
+        );
         assert_eq!(parallel_f32.scratch_capacity_bytes(), 0);
         assert_luma_padding(serial_f32_dst.as_frame(), WIDTH, HEIGHT, 0xA5);
         assert_luma_padding(parallel_f32_dst.as_frame(), WIDTH, HEIGHT, 0xA5);

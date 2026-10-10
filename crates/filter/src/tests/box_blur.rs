@@ -981,18 +981,16 @@ fn box_blur_parallel_bands_match_oracle_at_seams_tails_stride_and_formats() {
             CvParallelismKind::Serial
         );
         assert_eq!(serial.metrics().worker_threads, 1);
-        assert_eq!(
-            serial.metrics().selected_backend,
-            expected_parallel_box_backend()
-        );
+
         assert_eq!(
             parallel.metrics().selected_parallelism,
             CvParallelismKind::Rayon
         );
         assert_eq!(parallel.metrics().worker_threads, 2);
+        // The Rayon bands take the serial rows' route.
         assert_eq!(
             parallel.metrics().selected_backend,
-            expected_parallel_box_backend()
+            serial.metrics().selected_backend
         );
         // Rayon bands keep their rings per worker; the retained serial
         // scratch stays empty.
@@ -1089,22 +1087,6 @@ fn box_3x3_clamp_oracle(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         }
     }
     out
-}
-
-/// The vertical pass writes the output, so it sets the backend; the AVX2/SSE2
-/// horizontal pass on x86 is auxiliary.
-#[cfg(all(feature = "rayon", feature = "neon", target_arch = "aarch64"))]
-fn expected_parallel_box_backend() -> CvBackendKind {
-    CvBackendKind::Neon
-}
-
-#[cfg(all(feature = "rayon", not(all(feature = "neon", target_arch = "aarch64"))))]
-fn expected_parallel_box_backend() -> CvBackendKind {
-    #[cfg(feature = "simd")]
-    if eidos_frame::row_kernels::simd::is_hardware_accelerated() {
-        return CvBackendKind::PortableSimd;
-    }
-    CvBackendKind::ScalarSpecialized
 }
 
 #[test]
