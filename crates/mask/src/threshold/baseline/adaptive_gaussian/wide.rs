@@ -57,9 +57,8 @@ impl Wide {
             let mut carry = 0u128;
             for j in 0..LIMBS - i {
                 // a * b + out + carry <= (2^64 - 1)^2 + 2 * (2^64 - 1) < 2^128.
-                let t = u128::from(self.0[i]) * u128::from(other.0[j])
-                    + u128::from(out[i + j])
-                    + carry;
+                let t =
+                    u128::from(self.0[i]) * u128::from(other.0[j]) + u128::from(out[i + j]) + carry;
                 out[i + j] = t as u64;
                 carry = t >> 64;
             }
@@ -71,7 +70,11 @@ impl Wide {
     fn half(self) -> Self {
         let mut out = [0u64; LIMBS];
         for i in 0..LIMBS {
-            let high = if i + 1 < LIMBS { self.0[i + 1] << 63 } else { 0 };
+            let high = if i + 1 < LIMBS {
+                self.0[i + 1] << 63
+            } else {
+                0
+            };
             out[i] = (self.0[i] >> 1) | high;
         }
         Self(out)
@@ -118,9 +121,7 @@ pub(crate) fn gaussian_wide_threshold_rows(
     dst.for_each_row_mut(|y, mut dst_row| {
         let y_min = y.saturating_sub(radius);
         let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
-        let vertical: u128 = (y_min..=y_max)
-            .map(|yy| kernel[yy + radius - y])
-            .sum();
+        let vertical: u128 = (y_min..=y_max).map(|yy| kernel[yy + radius - y]).sum();
         columns.fill(Wide::ZERO);
         for yy in y_min..=y_max {
             let weight = Wide::from_u128(kernel[yy + radius - y]);
