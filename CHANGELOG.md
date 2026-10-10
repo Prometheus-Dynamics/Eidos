@@ -12,6 +12,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 - **NEON radius-3 bitmask kernels: no column-sum reads past the row.** The radius-3 bitmask rows (`bitmask_shrn`, stride 1 inverted and the generic 16-pixel block) had the same three-load window as the run kernels and now use the seven-load sums.
 
+- **NEON radius-3 offset-5 row kernel: no column-sum reads past the row.** `adaptive_mean_radius3_offset5_threshold_row_u16` (and the `offset_threshold_row_u16` wrapper that routes to it) now uses the seven-load window sums too.
+
 - **Row kernels: guard-page bounds harness.** Test-only sweep (Unix) that runs every NEON and x86 row threshold wrapper over widths 1-300 and 640/1280 with buffers ending at a `PROT_NONE` page, and can dump per-case output digests for before/after checks.
 - **Standalone names.** The bench bins and CM5 scripts no longer carry built-in
   board data paths or hosts: `color_space_mask_timing` takes `--root` or
