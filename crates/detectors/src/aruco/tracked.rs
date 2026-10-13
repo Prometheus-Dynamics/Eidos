@@ -70,6 +70,21 @@
 //!   full search (the first frame's included), so no frame carries both;
 //!   [`TrackedTagDetector::apply_still_into`] runs it on a single image. Its
 //!   new detections are merged in last. They count as extra detections against full search;
+//! - **the full-resolution searches** ([`TrackedTagConfig::fine_pass`], on
+//!   by default) find and hold tags too thin for the level (a distant
+//!   oblique 16h5 tag of 2 px cells): one band of the frame itself
+//!   ([`fine_band`], 112 rows, 48 shared with the next) on each tracked frame
+//!   light enough ([`fine_band_fits`]) that runs no second and no coarse
+//!   pass, so 12 frames sweep a 1280x800 frame; a track read from a frame
+//!   quad the level did not read is marked [`TagTrack::full_res`](eidos_temporal::TagTrack::full_res) until it
+//!   grows to [`FINE_RELEASE_SIDE`], and its windows are searched on the
+//!   frame (then on the level when that reads nothing), and on a full
+//!   search when the full search does not read it, within
+//!   [`FINE_FULL_SEARCH_MAX_AREA`]. The band's and the frame windows'
+//!   detections are exact detections of a full-resolution search of the
+//!   frame at the mask or the window offset
+//!   ([`TrackedTagDetector::fine_detections_into`]), and count as extra
+//!   detections against full search;
 //! - up to `max_tracks` tags are tracked; more are reported on full frames
 //!   only ([`TrackUpdate::overflow`]).
 //!
@@ -141,13 +156,19 @@ pub struct TrackedTagConfig {
     /// keep their cost), and on a single image with
     /// [`TrackedTagDetector::apply_still_into`].
     pub coarse_pass: bool,
+    /// The full-resolution searches: one horizontal band
+    /// of the frame itself is searched on each light tracked frame
+    /// ([`fine_band_fits`]), so tags too small for the level are found, and
+    /// a track last seen through a frame quad is searched in its windows on
+    /// the frame as well as the level, so it is held.
+    pub fine_pass: bool,
 }
 
 impl TrackedTagConfig {
     /// [`TagTrackerConfig::DEFAULT`], change cue every 8 level pixels,
     /// window threshold offset 3, full-search window pass off (its cost on
     /// full-search frames is not small; see `docs/stage-timing.md`), coarse
-    /// pass on.
+    /// pass on, full-resolution searches on.
     pub const DEFAULT: Self = Self {
         tracking: TagTrackerConfig::DEFAULT,
         change_step: 8,
@@ -155,6 +176,7 @@ impl TrackedTagConfig {
         full_window_pass: false,
         window_only_margin: 12.0,
         coarse_pass: true,
+        fine_pass: true,
     };
 }
 
@@ -165,6 +187,7 @@ impl Default for TrackedTagConfig {
 }
 
 /// Inputs of one frame.
+#[derive(Clone, Copy)]
 pub struct TrackedTagArgs<'a> {
     /// The full-resolution frame decode, validation and refinement read.
     pub frame: &'a FrameLease,
@@ -225,6 +248,14 @@ pub struct TrackedFrameReport {
     pub coarse_pixels: u64,
     /// Detections the coarse pass added.
     pub coarse_added: usize,
+    /// Frame pixels the full-resolution searches thresholded: the small
+    /// tracks' windows and the band ([`TrackedTagConfig::fine_pass`]).
+    pub fine_pixels: u64,
+    /// The band searched on this frame, when one was.
+    pub fine_band: Option<usize>,
+    /// Detections the full-resolution band and, on full-search frames, the
+    /// small tracks' windows added.
+    pub fine_added: usize,
     /// Missed tracks whose recovery window held a candidate quad at the
     /// prediction that did not decode: full search fails on it too, so
     /// these misses do not bring on a full search.
@@ -239,16 +270,12 @@ pub struct TrackedTagDetector {
     search: TrackWindowSearch,
     full_window_pass: bool,
     window_only_margin: f32,
-    decoder: QuadDetectionDecoder,
-    validator: MarkerValidator,
-    refiner: CornerRefiner,
+    stages: DecodeStages,
     edge_offset: f32,
     tracker: TagTracker,
     cue: FrameChangeCue,
     level_quads: ArucoQuads,
     subpixel: RefinedCorners,
-    decoded: ArucoDetections,
-    decoded_corners: RefinedCorners,
     /// Detections of the recovery pass, before they join the output.
     recovered: TrackedTagOutput,
     /// Candidate quads of the full-search window pass, and their sub-pixel
@@ -262,6 +289,9 @@ pub struct TrackedTagDetector {
     coarse: Option<CoarseSearch>,
     /// The next tracked frame runs the coarse pass (set by a full search).
     coarse_due: bool,
+    /// The full-resolution searches; `None` with
+    /// [`TrackedTagConfig::fine_pass`] off.
+    fine: Option<FineSearch>,
 }
 
 impl TrackedTagDetector {
@@ -273,16 +303,18 @@ impl TrackedTagDetector {
             search: TrackWindowSearch::new(stages.mask, window_mask, stages.quads, max_tracks),
             full_window_pass: config.full_window_pass,
             window_only_margin: config.window_only_margin,
-            decoder: stages.decoder,
-            validator: stages.validator,
-            refiner: stages.refiner,
+            stages: DecodeStages {
+                decoder: stages.decoder,
+                validator: stages.validator,
+                refiner: stages.refiner,
+                decoded: ArucoDetections::default(),
+                decoded_corners: RefinedCorners::default(),
+            },
             edge_offset: stages.edge_offset,
             tracker: TagTracker::new(config.tracking),
             cue: FrameChangeCue::new(config.change_step),
             level_quads: ArucoQuads::default(),
             subpixel: RefinedCorners::default(),
-            decoded: ArucoDetections::default(),
-            decoded_corners: RefinedCorners::default(),
             recovered: TrackedTagOutput::default(),
             window_quads: ArucoQuads::default(),
             window_subpixel: RefinedCorners::default(),
@@ -291,6 +323,18 @@ impl TrackedTagDetector {
                 .coarse_pass
                 .then(|| CoarseSearch::new(stages.mask, stages.quads)),
             coarse_due: false,
+            fine: config.fine_pass.then(|| FineSearch {
+                search: TrackWindowSearch::new(stages.mask, window_mask, stages.quads, max_tracks),
+                small: Vec::with_capacity(max_tracks),
+                level: Vec::with_capacity(max_tracks),
+                retry: Vec::with_capacity(max_tracks),
+                quads: ArucoQuads::default(),
+                subpixel: RefinedCorners::default(),
+                found: TrackedTagOutput::default(),
+                band_found: TrackedTagOutput::default(),
+                seen: Vec::with_capacity(max_tracks),
+                band: 0,
+            }),
         }
     }
 
@@ -309,6 +353,9 @@ impl TrackedTagDetector {
         self.tracker.reset();
         self.cue.reset();
         self.coarse_due = false;
+        if let Some(fine) = self.fine.as_mut() {
+            fine.band = 0;
+        }
     }
 
     /// Windows of the last tracked pass, level pixels.
@@ -346,15 +393,18 @@ impl TrackedTagDetector {
         // Whether this frame, if tracked, has room for a due coarse pass
         // (decided on the planned windows, before any search).
         let coarse_room = coarse_fits(self.tracker.rois(), frame_size, level_size);
+        let fine_room = fine_band_fits(self.tracker.rois(), frame_size, level_size);
+        if let Some(fine) = self.fine.as_mut() {
+            fine.seen.clear();
+        }
         let mut report = TrackedFrameReport {
             change,
             ..TrackedFrameReport::default()
         };
         if plan.full_search.is_none() {
             report.tracked_pass = true;
-            report.level_pixels = self.search_windows(args.level, frame_size, false)?;
+            report.level_pixels = self.windows_pass(args, false, &mut report, out)?;
             report.rois = self.search.rois().len();
-            self.decode_chain(args.frame, level_size, frame_size, out)?;
             if tracking.loss_search == LossSearch::Recover
                 && self.tracker.fill_recovery_rois(detection_pairs(out)) > 0
             {
@@ -362,11 +412,12 @@ impl TrackedTagDetector {
                 // found tracks keep what the tracked pass gave them.
                 report.recovery_pass = true;
                 // The retry is at the mask offset (full search's threshold).
-                report.level_pixels += self.search_windows(args.level, frame_size, true)?;
+                let mut recovered = core::mem::take(&mut self.recovered);
+                let result = self.windows_pass(args, true, &mut report, &mut recovered);
+                report.level_pixels += *result.as_ref().unwrap_or(&0);
                 report.recovery_rois = self.search.rois().len();
                 report.rois += self.search.rois().len();
-                let mut recovered = core::mem::take(&mut self.recovered);
-                let result = self.decode_chain(args.frame, level_size, frame_size, &mut recovered);
+                let result = result.map(|_| ());
                 report.recovered = merge_new_detections(
                     TrackedDetectionsMut::of(out),
                     TrackedDetections::of(&recovered),
@@ -444,6 +495,12 @@ impl TrackedTagDetector {
                 }
             }
         }
+        // On a full-search frame the level misses what only the frame shows:
+        // the small tracks are searched in their predicted windows on the
+        // frame, and what they add is merged in.
+        if plan.full_search.is_some() {
+            self.fine_track_windows(args, &mut report, out)?;
+        }
         // The coarse pass, on the frame's final plan: a full search leaves it
         // due, and the next tracked frame with room for it ([`coarse_fits`],
         // and no second pass) runs it, so no frame carries both (a stream's first frame included;
@@ -458,7 +515,22 @@ impl TrackedTagDetector {
                 None => {}
             }
         }
+        // One band of the frame at full resolution, on a light tracked frame
+        // that runs no other extra pass ([`fine_band_fits`], no recovery pass,
+        // no coarse pass), so new small tags are found within a sweep.
+        if self.fine.is_some()
+            && self.tracker.plan().full_search.is_none()
+            && fine_room
+            && !report.recovery_pass
+            && report.coarse_pixels == 0
+        {
+            self.fine_band_pass(args, &mut report, out)?;
+        }
         report.update = self.tracker.update(detection_pairs(out));
+        if let Some(fine) = self.fine.as_ref() {
+            self.tracker
+                .mark_full_res_sightings(fine.seen.iter().copied(), FINE_RELEASE_SIDE);
+        }
         if report.plan.full_search.is_some() {
             self.tracker
                 .mark_window_only(self.full_pairs.iter().copied());
@@ -550,6 +622,241 @@ impl TrackedTagDetector {
         result
     }
 
+    /// The tracker's windows into `out`: the windows of the tracks marked
+    /// [`TagTrack::full_res`](eidos_temporal::TagTrack::full_res) on the frame itself, the others on the level
+    /// ([`FineSearch::split_tracked`]); the frame's new detections are merged
+    /// in. At the window offset, or the mask offset
+    /// with `full_mask`. Returns the level pixels thresholded; the
+    /// frame pixels go to `report.fine_pixels`.
+    fn windows_pass(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        full_mask: bool,
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<u64> {
+        let frame_size = size_of_frame(args.frame);
+        let level_size = size_of_frame(args.level);
+        let Some(fine) = self.fine.as_mut() else {
+            let pixels = self.search_windows(args.level, frame_size, full_mask)?;
+            self.decode_chain(args.frame, level_size, frame_size, out)?;
+            return Ok(pixels);
+        };
+        fine.split_tracked(&self.tracker);
+        let pixels = self.search.apply_windows_mask_into(
+            args.level,
+            &fine.level,
+            frame_size,
+            full_mask,
+            &mut self.level_quads,
+        )?;
+        self.decode_chain(args.frame, level_size, frame_size, out)?;
+        let Some(fine) = self.fine.as_mut() else {
+            return Ok(pixels);
+        };
+        let (fine_pixels, added, retry_pixels) = fine.tracked(
+            &mut self.search,
+            &mut self.stages,
+            self.edge_offset,
+            &self.tracker,
+            args,
+            full_mask,
+            out,
+        )?;
+        report.fine_pixels += fine_pixels;
+        report.fine_added += added;
+        Ok(pixels + retry_pixels)
+    }
+
+    /// On a full-search frame, the predicted windows of the tracks last seen
+    /// through a frame quad that the full search did not read
+    /// ([`FineSearch::split`]), on the frame itself at the window offset,
+    /// within [`FINE_FULL_SEARCH_MAX_AREA`]; their new detections are merged
+    /// into `out`.
+    fn fine_track_windows(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<()> {
+        let Some(fine) = self.fine.as_mut() else {
+            return Ok(());
+        };
+        if self.tracker.fill_predicted_rois() == 0 {
+            return Ok(());
+        }
+        let (pixels, added) = fine.windows(
+            &mut self.stages,
+            self.edge_offset,
+            &self.tracker,
+            args.frame,
+            false,
+            FINE_FULL_SEARCH_MAX_AREA,
+            out,
+        )?;
+        report.fine_pixels += pixels;
+        report.fine_added += added;
+        Ok(())
+    }
+
+    /// One band of the frame at full resolution, at the mask offset; its
+    /// new detections are merged into `out`, and the next band is due.
+    fn fine_band_pass(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        report: &mut TrackedFrameReport,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<()> {
+        let Some(fine) = self.fine.as_mut() else {
+            return Ok(());
+        };
+        let mut found = core::mem::take(&mut fine.band_found);
+        let result = fine.band(&mut self.stages, self.edge_offset, args.frame, &mut found);
+        if let Ok((band, pixels)) = result {
+            report.fine_band = Some(band);
+            report.fine_pixels += pixels;
+            report.fine_added += fine.merge(out, &found);
+        }
+        fine.band_found = found;
+        result.map(|_| ())
+    }
+
+    /// The full-resolution fallback windows of `tracker`'s current windows
+    /// ([`TagTracker::rois`]) into `out`, as a frame of
+    /// [`Self::apply_into`] runs them: the windows of the tracks marked
+    /// [`TagTrack::full_res`](eidos_temporal::TagTrack::full_res) that `out` does not read, within `budget`
+    /// full-frame pixels, at the window offset or, with `full_mask`, the
+    /// mask offset; their new detections are merged into `out`. For the
+    /// stage nodes, which hold the tracker apart; nothing with
+    /// [`TrackedTagConfig::fine_pass`] off. Returns the frame pixels
+    /// thresholded and the detections added (the last ones of `out`).
+    pub fn fine_windows_into(
+        &mut self,
+        frame: &FrameLease,
+        tracker: &TagTracker,
+        full_mask: bool,
+        budget: f32,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<(u64, usize)> {
+        let Some(fine) = self.fine.as_mut() else {
+            return Ok((0, 0));
+        };
+        fine.windows(
+            &mut self.stages,
+            self.edge_offset,
+            tracker,
+            frame,
+            full_mask,
+            budget,
+            out,
+        )
+    }
+
+    /// The full-resolution part of a tracked pass over `tracker`'s current
+    /// windows ([`TagTracker::rois`]) into `out`, which holds the pass's
+    /// level detections of the windows not marked [`TagTrack::full_res`](eidos_temporal::TagTrack::full_res):
+    /// the marked tracks' windows on the frame itself, then those that read
+    /// nothing on the level too, their new detections merged in, as a frame
+    /// of [`Self::apply_into`] runs them. At the window offset or, with
+    /// `full_mask`, the mask offset. For the stage nodes, which hold the
+    /// tracker apart; nothing with [`TrackedTagConfig::fine_pass`] off.
+    /// Returns the frame pixels and the level pixels thresholded and the
+    /// detections added (the last ones of `out`).
+    pub fn fine_tracked_into(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        tracker: &TagTracker,
+        full_mask: bool,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<(u64, u64, usize)> {
+        let Some(fine) = self.fine.as_mut() else {
+            return Ok((0, 0, 0));
+        };
+        fine.split_tracked(tracker);
+        let before = out.validated.kept.items.len();
+        let (fine_pixels, _, retry_pixels) = fine.tracked(
+            &mut self.search,
+            &mut self.stages,
+            self.edge_offset,
+            tracker,
+            args,
+            full_mask,
+            out,
+        )?;
+        Ok((
+            fine_pixels,
+            retry_pixels,
+            out.validated.kept.items.len() - before,
+        ))
+    }
+
+    /// The next full-resolution band of `frame` into `out` (every
+    /// detection, none merged), as a frame of [`Self::apply_into`] searches
+    /// it; the band after it is due next. For the stage nodes; `out` is
+    /// empty with [`TrackedTagConfig::fine_pass`] off. Returns the band and
+    /// the frame pixels thresholded.
+    pub fn fine_band_into(
+        &mut self,
+        frame: &FrameLease,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<(usize, u64)> {
+        let Some(fine) = self.fine.as_mut() else {
+            *out = TrackedTagOutput::default();
+            return Ok((0, 0));
+        };
+        fine.band(&mut self.stages, self.edge_offset, frame, out)
+    }
+
+    /// Every detection of a full-resolution search of the whole frame, at
+    /// the mask offset and at the window offset, into `out` (each search
+    /// decoded, validated and refined on its own as tracked frames do, the
+    /// window offset's appended, none dropped for repeating another), without touching the tracks; `out` is empty with
+    /// [`TrackedTagConfig::fine_pass`] off. The full-resolution windows and
+    /// bands report exact detections of these searches: for checking a
+    /// tracked frame against the frame. Returns the frame pixels
+    /// thresholded.
+    pub fn fine_detections_into(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<u64> {
+        let Some(fine) = self.fine.as_mut() else {
+            *out = TrackedTagOutput::default();
+            return Ok(0);
+        };
+        let frame_size = size_of_frame(args.frame);
+        let mut pixels = fine.search.apply_full_into(args.frame, &mut fine.quads)?;
+        let whole = TrackRoi {
+            x0: 0.0,
+            y0: 0.0,
+            x1: frame_size.0 as f32,
+            y1: frame_size.1 as f32,
+            track: 0,
+        };
+        fine.decode(&mut self.stages, self.edge_offset, args.frame, out)?;
+        // The window offset's search, decoded on its own and appended.
+        pixels += fine.search.apply_windows_mask_into(
+            args.frame,
+            core::slice::from_ref(&whole),
+            frame_size,
+            false,
+            &mut fine.quads,
+        )?;
+        let mut found = core::mem::take(&mut fine.found);
+        let result = fine.decode(&mut self.stages, self.edge_offset, args.frame, &mut found);
+        out.validated
+            .kept
+            .items
+            .extend_from_slice(&found.validated.kept.items);
+        out.corners.items.extend_from_slice(&found.corners.items);
+        out.refined.items.extend_from_slice(&found.refined.items);
+        out.validated
+            .rejected
+            .extend_from_slice(&found.validated.rejected);
+        fine.found = found;
+        result.map(|()| pixels)
+    }
+
     /// Searches the tracker's windows into `level_quads`
     /// ([`TrackWindowSearch::apply_windows_into`]).
     fn search_windows(
@@ -591,11 +898,30 @@ impl TrackedTagDetector {
         frame: &FrameLease,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
+        self.stages.run(frame, &self.subpixel, out)
+    }
+}
+
+/// The decode, validation and refinement stages of [`TrackedTagDetector`],
+/// with their scratch.
+struct DecodeStages {
+    decoder: QuadDetectionDecoder,
+    validator: MarkerValidator,
+    refiner: CornerRefiner,
+    decoded: ArucoDetections,
+    decoded_corners: RefinedCorners,
+}
+
+impl DecodeStages {
+    /// Decode, validation and refinement of the sub-pixel `quads` into `out`.
+    fn run(
+        &mut self,
+        frame: &FrameLease,
+        quads: &RefinedCorners,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<()> {
         self.decoder.apply_subpixel_into(
-            DecodeSubpixelQuadsArgs {
-                frame,
-                quads: &self.subpixel,
-            },
+            DecodeSubpixelQuadsArgs { frame, quads },
             &mut self.decoded,
             &mut self.decoded_corners,
         )?;
@@ -618,6 +944,356 @@ impl TrackedTagDetector {
     }
 }
 
+/// Largest window, full-frame pixels, searched on the frame itself for a
+/// track the level misses (a wider one is shrunk to it about its centre on
+/// tracked frames, and left out of a full search's fallback): about 0.04 ms
+/// on a Cortex-A76 (CM5).
+pub const FINE_WINDOW_MAX_AREA: f32 = 32768.0;
+
+/// Largest summed area, full-frame pixels, of the frame windows on a
+/// full-search frame, already the heaviest of the stream: room for a
+/// distant tag's window or two (one 20 px tag's is about 7000).
+pub const FINE_FULL_SEARCH_MAX_AREA: f32 = 8192.0;
+
+/// `roi` shrunk about its centre, aspect kept, to at most `area` pixels.
+fn fit_window(roi: TrackRoi, area: f32) -> TrackRoi {
+    let (width, height) = (roi.x1 - roi.x0, roi.y1 - roi.y0);
+    if width * height <= area {
+        return roi;
+    }
+    let scale = (area / (width * height)).sqrt();
+    let (cx, cy) = ((roi.x0 + roi.x1) * 0.5, (roi.y0 + roi.y1) * 0.5);
+    let (half_w, half_h) = (width * scale * 0.5, height * scale * 0.5);
+    TrackRoi {
+        x0: cx - half_w,
+        y0: cy - half_h,
+        x1: cx + half_w,
+        y1: cy + half_h,
+        track: roi.track,
+    }
+}
+
+/// Mean side, full-frame pixels, from which a track the frame's windows
+/// hold goes back to the level's alone.
+pub const FINE_RELEASE_SIDE: f32 = 32.0;
+
+/// Rows of one full-resolution band ([`TrackedTagConfig::fine_pass`]), and
+/// the rows neighbouring bands share: a tag up to that tall lies wholly
+/// inside one band (each band's window is grown by the window band, so its
+/// trusted interior is the band itself). Tags of 32 px and more are the
+/// level's to find, and one under 32 px is at most 45 px tall at any angle.
+pub const FINE_BAND_ROWS: u32 = 112;
+pub const FINE_BAND_OVERLAP: u32 = 48;
+
+/// How many full-resolution bands cover a frame `height` rows tall.
+pub fn fine_band_count(height: u32) -> usize {
+    if height <= FINE_BAND_ROWS {
+        return 1;
+    }
+    let step = FINE_BAND_ROWS - FINE_BAND_OVERLAP;
+    (height - FINE_BAND_OVERLAP).div_ceil(step) as usize
+}
+
+/// Band `index` of a `frame_size` frame, full-frame pixels: the whole
+/// width, [`FINE_BAND_ROWS`] rows from `index` steps of
+/// `FINE_BAND_ROWS - FINE_BAND_OVERLAP`, the last band ending on the
+/// frame's last row.
+pub fn fine_band(index: usize, frame_size: (u32, u32)) -> TrackRoi {
+    let (width, height) = frame_size;
+    let step = FINE_BAND_ROWS - FINE_BAND_OVERLAP;
+    let rows = FINE_BAND_ROWS.min(height);
+    let y0 = (index as u32 * step).min(height - rows);
+    TrackRoi {
+        x0: 0.0,
+        y0: y0 as f32,
+        x1: width as f32,
+        y1: (y0 + rows) as f32,
+        track: 0,
+    }
+}
+
+/// The full-resolution searches of [`TrackedTagDetector`]
+/// ([`TrackedTagConfig::fine_pass`]): their window search on the frame, the
+/// fallback windows, scratch quads and detections, the frame sightings of
+/// the current frame, and the next band.
+struct FineSearch {
+    search: TrackWindowSearch,
+    /// Windows of the current pass searched on the frame itself.
+    small: Vec<TrackRoi>,
+    /// Windows of the current tracked pass searched on the level
+    /// ([`Self::split_tracked`]).
+    level: Vec<TrackRoi>,
+    /// The windows of `small` whose tag the frame did not read, searched on
+    /// the level after it ([`Self::unread_small`]).
+    retry: Vec<TrackRoi>,
+    quads: ArucoQuads,
+    subpixel: RefinedCorners,
+    /// Detections of the frame quads, before they join the output.
+    found: TrackedTagOutput,
+    /// Detections of the band, before they join the output.
+    band_found: TrackedTagOutput,
+    /// Detections of the current frame read from frame quads.
+    seen: Vec<(u32, [PointF; 4])>,
+    band: usize,
+}
+
+impl FineSearch {
+    /// The tracker's windows into `small` whose track is marked
+    /// [`TagTrack::full_res`](eidos_temporal::TagTrack::full_res), is not read in `out` (no detection of its id
+    /// centred in the window) and spans at most [`FINE_WINDOW_MAX_AREA`], in
+    /// tracker order while their summed area stays within `budget`; whether
+    /// there are any. The frame's windows are a fallback for the tags the
+    /// level misses, sized for small tags. No allocation.
+    fn split(&mut self, tracker: &TagTracker, out: &TrackedTagOutput, budget: f32) -> bool {
+        self.small.clear();
+        let tracks = tracker.tracks();
+        let read = |id: u32, roi: &TrackRoi| {
+            out.validated
+                .kept
+                .items
+                .iter()
+                .zip(&out.refined.items)
+                .any(|(d, r)| {
+                    let (x, y) = quad_centre(&r.corners);
+                    d.id == id && x >= roi.x0 && x < roi.x1 && y >= roi.y0 && y < roi.y1
+                })
+        };
+        let mut area = 0.0;
+        for roi in tracker.rois() {
+            let roi_area = (roi.x1 - roi.x0) * (roi.y1 - roi.y0);
+            let wanted = roi_area <= FINE_WINDOW_MAX_AREA
+                && area + roi_area <= budget
+                && tracks
+                    .get(roi.track)
+                    .is_some_and(|track| track.full_res && !read(track.id, roi));
+            if wanted {
+                area += roi_area;
+                self.small.push(*roi);
+            }
+        }
+        !self.small.is_empty()
+    }
+
+    /// The tracked pass's windows of `tracker` split by where they are
+    /// searched: the windows of the tracks marked [`TagTrack::full_res`](eidos_temporal::TagTrack::full_res)
+    /// into `small` (the frame itself; one wider than
+    /// [`FINE_WINDOW_MAX_AREA`] shrunk to that area about its centre), the
+    /// others into `level`. A level window around a tag the level cannot
+    /// outline would trace contours cut by its edge. No allocation.
+    fn split_tracked(&mut self, tracker: &TagTracker) {
+        self.small.clear();
+        self.level.clear();
+        let tracks = tracker.tracks();
+        for roi in tracker.rois() {
+            if tracks.get(roi.track).is_some_and(|track| track.full_res) {
+                self.small.push(fit_window(*roi, FINE_WINDOW_MAX_AREA));
+            } else {
+                self.level.push(*roi);
+            }
+        }
+    }
+
+    /// The tracked pass's frame windows (`small`, from
+    /// [`Self::split_tracked`]) on `args.frame`, their new detections merged
+    /// into `out`, then the ones that read nothing on `args.level` with
+    /// `level_search`, decoded on their own and merged too, so a tag the
+    /// level reads is not lost to the frame. Returns the frame pixels, the
+    /// detections the frame added and the level pixels.
+    #[allow(clippy::too_many_arguments)]
+    fn tracked(
+        &mut self,
+        level_search: &mut TrackWindowSearch,
+        stages: &mut DecodeStages,
+        edge_offset: f32,
+        tracker: &TagTracker,
+        args: TrackedTagArgs<'_>,
+        full_mask: bool,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<(u64, usize, u64)> {
+        let (pixels, added) = self.search_small(stages, edge_offset, args.frame, full_mask, out)?;
+        if !self.unread_small(tracker, out) {
+            return Ok((pixels, added, 0));
+        }
+        let frame_size = size_of_frame(args.frame);
+        let level_size = size_of_frame(args.level);
+        let retry_pixels = level_search.apply_windows_mask_into(
+            args.level,
+            &self.retry,
+            frame_size,
+            full_mask,
+            &mut self.quads,
+        )?;
+        rescale_quads_subpixel(
+            &self.quads,
+            (level_size.0 as usize, level_size.1 as usize),
+            (frame_size.0 as usize, frame_size.1 as usize),
+            edge_offset,
+            &mut self.subpixel,
+        );
+        let mut found = core::mem::take(&mut self.found);
+        let result = stages.run(args.frame, &self.subpixel, &mut found);
+        merge_new_detections(TrackedDetectionsMut::of(out), TrackedDetections::of(&found));
+        self.found = found;
+        result.map(|()| (pixels, added, retry_pixels))
+    }
+
+    /// The windows of `small` whose track `out` does not read into `retry`;
+    /// whether there are any. No allocation.
+    fn unread_small(&mut self, tracker: &TagTracker, out: &TrackedTagOutput) -> bool {
+        self.retry.clear();
+        let tracks = tracker.tracks();
+        for roi in &self.small {
+            let read = tracks.get(roi.track).is_some_and(|track| {
+                out.validated
+                    .kept
+                    .items
+                    .iter()
+                    .zip(&out.refined.items)
+                    .any(|(d, r)| {
+                        let (x, y) = quad_centre(&r.corners);
+                        d.id == track.id && x >= roi.x0 && x < roi.x1 && y >= roi.y0 && y < roi.y1
+                    })
+            });
+            if !read {
+                self.retry.push(*roi);
+            }
+        }
+        !self.retry.is_empty()
+    }
+
+    /// Searches `small` on `frame`, decodes it on its own and merges the new
+    /// detections into `out`. Returns the frame pixels thresholded and the
+    /// detections added.
+    fn search_small(
+        &mut self,
+        stages: &mut DecodeStages,
+        edge_offset: f32,
+        frame: &FrameLease,
+        full_mask: bool,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<(u64, usize)> {
+        if self.small.is_empty() {
+            return Ok((0, 0));
+        }
+        let pixels = self.search.apply_windows_mask_into(
+            frame,
+            &self.small,
+            size_of_frame(frame),
+            full_mask,
+            &mut self.quads,
+        )?;
+        let mut found = core::mem::take(&mut self.found);
+        let result = self.decode(stages, edge_offset, frame, &mut found);
+        let added = self.merge(out, &found);
+        self.found = found;
+        result.map(|()| (pixels, added))
+    }
+
+    /// The fallback windows ([`Self::split`]) of `tracker`'s windows on
+    /// `frame`, decoded on their own, their new detections merged into
+    /// `out`. Returns the frame pixels thresholded and the detections
+    /// added.
+    #[allow(clippy::too_many_arguments)]
+    fn windows(
+        &mut self,
+        stages: &mut DecodeStages,
+        edge_offset: f32,
+        tracker: &TagTracker,
+        frame: &FrameLease,
+        full_mask: bool,
+        budget: f32,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<(u64, usize)> {
+        if !self.split(tracker, out, budget) {
+            return Ok((0, 0));
+        }
+        self.search_small(stages, edge_offset, frame, full_mask, out)
+    }
+
+    /// The next band of `frame` at the mask offset, decoded into `out`; the
+    /// band after it is due next. Returns the band and the frame pixels.
+    fn band(
+        &mut self,
+        stages: &mut DecodeStages,
+        edge_offset: f32,
+        frame: &FrameLease,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<(usize, u64)> {
+        let frame_size = size_of_frame(frame);
+        let count = fine_band_count(frame_size.1);
+        let band = self.band % count;
+        self.band = (band + 1) % count;
+        let window = fine_band(band, frame_size);
+        let pixels = self.search.apply_windows_mask_into(
+            frame,
+            core::slice::from_ref(&window),
+            frame_size,
+            true,
+            &mut self.quads,
+        )?;
+        self.decode(stages, edge_offset, frame, out)?;
+        Ok((band, pixels))
+    }
+
+    /// Decode, validation and refinement of `quads` (frame pixels) into
+    /// `out`.
+    fn decode(
+        &mut self,
+        stages: &mut DecodeStages,
+        edge_offset: f32,
+        frame: &FrameLease,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<()> {
+        let frame_size = size_of_frame(frame);
+        rescale_quads_subpixel(
+            &self.quads,
+            (frame_size.0 as usize, frame_size.1 as usize),
+            (frame_size.0 as usize, frame_size.1 as usize),
+            edge_offset,
+            &mut self.subpixel,
+        );
+        stages.run(frame, &self.subpixel, out)
+    }
+
+    /// Merges into `out` the detections of `found` it does not have yet
+    /// ([`merge_new_detections`]) and records them as frame sightings
+    /// (`seen`). Returns how many.
+    fn merge(&mut self, out: &mut TrackedTagOutput, found: &TrackedTagOutput) -> usize {
+        let before = out.validated.kept.items.len();
+        let added =
+            merge_new_detections(TrackedDetectionsMut::of(out), TrackedDetections::of(found));
+        self.seen.extend(tracked_pairs(
+            &out.validated.kept.items[before..],
+            &out.refined.items[before..],
+        ));
+        added
+    }
+}
+
+/// Whether a tracked frame whose planned windows are `windows` (full-frame
+/// pixels of a `frame_size` frame) has room for a full-resolution band
+/// ([`TrackedTagConfig::fine_pass`]): their summed area at the level's scale
+/// is at most a sixteenth of the level. A band costs about a third of a
+/// level's full search; on the recorded test video the tracked frames that
+/// light stay under 0.72 ms on a Cortex-A76 (CM5) without it.
+pub fn fine_band_fits(
+    windows: &[TrackRoi],
+    frame_size: (u32, u32),
+    level_size: (u32, u32),
+) -> bool {
+    windows_level_area(windows, frame_size, level_size)
+        <= level_size.0 as f32 * level_size.1 as f32 / 16.0
+}
+
+fn windows_level_area(windows: &[TrackRoi], frame_size: (u32, u32), level_size: (u32, u32)) -> f32 {
+    let scale_x = level_size.0 as f32 / frame_size.0.max(1) as f32;
+    let scale_y = level_size.1 as f32 / frame_size.1.max(1) as f32;
+    windows
+        .iter()
+        .map(|roi| (roi.x1 - roi.x0).max(0.0) * scale_x * (roi.y1 - roi.y0).max(0.0) * scale_y)
+        .sum()
+}
+
 /// Whether a tracked frame whose planned windows are `windows` (full-frame
 /// pixels of a `frame_size` frame) has room for the coarse pass: their
 /// summed area at the level's scale (`level_size`) is at most a quarter of
@@ -628,13 +1304,8 @@ impl TrackedTagDetector {
 /// full-search intervals, and the tracked frames' p99 stays what it is
 /// without it.
 pub fn coarse_fits(windows: &[TrackRoi], frame_size: (u32, u32), level_size: (u32, u32)) -> bool {
-    let scale_x = level_size.0 as f32 / frame_size.0.max(1) as f32;
-    let scale_y = level_size.1 as f32 / frame_size.1.max(1) as f32;
-    let area: f32 = windows
-        .iter()
-        .map(|roi| (roi.x1 - roi.x0).max(0.0) * scale_x * (roi.y1 - roi.y0).max(0.0) * scale_y)
-        .sum();
-    area <= level_size.0 as f32 * level_size.1 as f32 / 4.0
+    windows_level_area(windows, frame_size, level_size)
+        <= level_size.0 as f32 * level_size.1 as f32 / 4.0
 }
 
 /// Detections of one pass, by part: kept detections, their sub-pixel

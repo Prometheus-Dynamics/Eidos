@@ -17,7 +17,9 @@
 //! | `eidos:detectors.track_windows` | `frame`, `windows`, `full_quads` | `quads` |
 //! | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners` | `second_frame`, `recovery_windows`, `full_frame` |
 //! | `eidos:detectors.track_coarse` | `frame`, `track` | `detections`, `rejected`, `refined_corners` |
-//! | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `coarse_*` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_fine_windows` | `frame`, `track`, `windows`, `full_frame`, `detections`, `rejected`, `refined_corners` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_fine_band` | `frame`, `track`, `windows`, `second_frame` | `detections`, `rejected`, `refined_corners` |
+//! | `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `coarse_*`, `band_*` | `detections`, `rejected`, `refined_corners` |
 //!
 //! `frame` is a Styx `FrameLease` (`styx:framelease`). Mask prep runs on the
 //! frame's half-size pyramid companion by default and the quad nodes
@@ -72,11 +74,12 @@ pub use tracked::{
     TrackedDetectConfig, TrackedDetectNode, TrackedDetectNodeHandle, TrackedDetectState,
 };
 pub use tracked_stages::{
-    TRACK_STATE_TYPE_KEY, TRACK_WINDOWS_TYPE_KEY, TrackCoarseNode, TrackCoarseNodeHandle,
-    TrackCoarseState, TrackLossNode, TrackLossNodeHandle, TrackLossState, TrackPlanConfig,
-    TrackPlanNode, TrackPlanNodeHandle, TrackPlanState, TrackState, TrackUpdateNode,
-    TrackUpdateNodeHandle, TrackUpdateState, TrackWindows, TrackWindowsNode,
-    TrackWindowsNodeHandle, TrackWindowsState,
+    PassOutputs, TRACK_STATE_TYPE_KEY, TRACK_WINDOWS_TYPE_KEY, TrackCoarseNode,
+    TrackCoarseNodeHandle, TrackCoarseState, TrackFineBandNode, TrackFineBandNodeHandle,
+    TrackFineBandState, TrackFineWindowsNode, TrackFineWindowsNodeHandle, TrackFineWindowsState,
+    TrackLossNode, TrackLossNodeHandle, TrackLossState, TrackPlanConfig, TrackPlanNode,
+    TrackPlanNodeHandle, TrackPlanState, TrackState, TrackUpdateNode, TrackUpdateNodeHandle,
+    TrackUpdateState, TrackWindows, TrackWindowsNode, TrackWindowsNodeHandle, TrackWindowsState,
 };
 
 /// Full node ids of the ArUco stage nodes.
@@ -95,5 +98,7 @@ pub mod ids {
     pub const TRACK_WINDOWS: &str = "eidos:detectors.track_windows";
     pub const TRACK_LOSS: &str = "eidos:detectors.track_loss";
     pub const TRACK_COARSE: &str = "eidos:detectors.track_coarse";
+    pub const TRACK_FINE_WINDOWS: &str = "eidos:detectors.track_fine_windows";
+    pub const TRACK_FINE_BAND: &str = "eidos:detectors.track_fine_band";
     pub const TRACK_UPDATE: &str = "eidos:detectors.track_update";
 }

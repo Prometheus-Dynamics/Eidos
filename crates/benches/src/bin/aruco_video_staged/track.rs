@@ -109,7 +109,7 @@ impl Default for TrackArgs {
 pub(crate) const TRACK_USAGE: &str = "[--track] [--full-every N[,N...]] [--roi-margin PX] \
 [--roi-margin-side F] [--roi-margin-velocity F] [--max-tracks N] [--max-missed N] [--loss-escalation-change C] [--margin-growth-misses N] [--prediction-horizon N] \
 [--loss-search off|next|same|recover] [--recovery-scale F] [--loss-full-after K] [--end-leaving on|off] [--change-threshold T] [--change-step PX] [--window-offset O] [--full-window-pass on|off] [--coarse-pass on|off] [--still] \
-[--prediction velocity|position] [--track-log OUT.csv] [--track-misses OUT.csv] [--track-check] [--regime-px SLOW,FAST] [--dump-detections OUT.csv]";
+[--fine-pass on|off] [--prediction velocity|position] [--track-log OUT.csv] [--track-misses OUT.csv] [--track-check] [--regime-px SLOW,FAST] [--dump-detections OUT.csv]";
 
 /// Parses one `--track` option; `false` when `arg` is not one.
 pub(crate) fn parse_track_arg(
@@ -173,6 +173,13 @@ pub(crate) fn parse_track_arg(
                 "on" => true,
                 "off" => false,
                 other => return Err(format!("--coarse-pass takes on|off, not {other}").into()),
+            }
+        }
+        "--fine-pass" => {
+            track.config.fine_pass = match value(arg)?.as_str() {
+                "on" => true,
+                "off" => false,
+                other => return Err(format!("--fine-pass takes on|off, not {other}").into()),
             }
         }
         "--prediction" => {
@@ -615,12 +622,13 @@ impl TrackBench {
         } else {
             None
         };
-        let coarse_reference = (track.check && track.config.coarse_pass).then(|| {
-            (
-                TrackedTagDetector::new(stages(args), track.config),
-                TrackedTagOutput::default(),
-            )
-        });
+        let coarse_reference =
+            (track.check && (track.config.coarse_pass || track.config.fine_pass)).then(|| {
+                (
+                    TrackedTagDetector::new(stages(args), track.config),
+                    TrackedTagOutput::default(),
+                )
+            });
         let mut log = match &track.log {
             Some(path) => Some(BufWriter::new(fs::File::create(path)?)),
             None => None,
@@ -729,11 +737,15 @@ impl TrackBench {
             }
             _ => None,
         };
-        // The coarse pass's detections on this frame, for check (i).
+        // The coarse pass's and the full-resolution searches' detections on
+        // this frame, for check (i).
         let coarse_full = match self.coarse_reference.as_mut() {
             Some((detector, out)) if score => {
                 detector.coarse_detections_into(TrackedTagArgs { frame, level }, out)?;
-                detections_of(out)
+                let mut found = detections_of(out);
+                detector.fine_detections_into(TrackedTagArgs { frame, level }, out)?;
+                found.extend(detections_of(out));
+                found
             }
             _ => Vec::new(),
         };

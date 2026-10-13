@@ -296,6 +296,11 @@ pub struct TagTrack {
     /// mask offset: its sightings are window-offset only, so the full-search
     /// window pass searches it ([`TagTracker::retain_window_only_rois`]).
     pub window_only: bool,
+    /// A sighting came through a full-resolution quad the level did not
+    /// read ([`TagTracker::mark_full_res_sightings`]): the detector also
+    /// searches the track's windows on the frame itself, until the tag
+    /// grows past the release side or the track ends.
+    pub full_res: bool,
 }
 
 impl TagTrack {
@@ -550,6 +555,30 @@ impl TagTracker {
         }
     }
 
+    /// Sets [`TagTrack::full_res`] of every track sighted on the current
+    /// frame through one of `sightings` (detections read from
+    /// full-resolution quads), and clears it once a held track's mean side
+    /// reaches `release_side`. Call after [`Self::update`]. No allocation.
+    pub fn mark_full_res_sightings<I>(&mut self, sightings: I, release_side: f32)
+    where
+        I: IntoIterator<Item = (u32, [PointF; 4])> + Clone,
+    {
+        let frame = self.plan.frame;
+        for index in 0..self.tracks.len() {
+            if self.tracks[index].last_seen != frame {
+                continue;
+            }
+            let track = &self.tracks[index];
+            if !track.full_res {
+                if self.found_in(track, sightings.clone()) {
+                    self.tracks[index].full_res = true;
+                }
+            } else if track.side() >= release_side {
+                self.tracks[index].full_res = false;
+            }
+        }
+    }
+
     /// Turns the current frame into a full search after its tracked pass
     /// (for [`LossSearch::SameFrame`]); the detector then searches it in
     /// full and passes those detections to [`Self::update`].
@@ -795,6 +824,7 @@ impl TagTracker {
                         missed: 0,
                         blind: 0,
                         window_only: false,
+                        full_res: false,
                     });
                     self.next_key += 1;
                     update.started += 1;

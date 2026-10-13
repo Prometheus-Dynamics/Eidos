@@ -165,9 +165,11 @@ fn port_names<C: NodeConfig>(types: &TypeRegistry) -> Vec<String> {
 /// The stage nodes of a tracked group, in pipeline order (see
 /// `tracked_stages.rs`): the plan, the full search's mask prep and quads,
 /// the window search, decode, validation and refinement; the loss stage;
+/// the full-resolution fallback windows of the search; the loss stage;
 /// the second pass (the same-frame full search's mask prep and quads, the
-/// second window search, decode, validation and refinement); the coarse
-/// pass; the update.
+/// second window search, decode, validation and refinement, and its
+/// full-resolution fallback); the coarse pass; the full-resolution band;
+/// the update.
 /// The second instance of a stage id is downstream of the first (see
 /// `tracked_stages.rs` on Daedalus's schedule order).
 fn tracked_stages() -> Vec<TrackedStage> {
@@ -198,6 +200,7 @@ fn tracked_stages() -> Vec<TrackedStage> {
         stage("decode", ids::DECODE, &decode),
         stage("validate", ids::VALIDATE, &validate),
         stage("refine", ids::REFINE, &refine),
+        stage("fine_windows", ids::TRACK_FINE_WINDOWS, &coarse),
         stage("loss", ids::TRACK_LOSS, &Vec::new()),
         stage("same_frame_mask_prep", ids::MASK_PREP_RUNS, &mask),
         stage("same_frame_quads", ids::QUADS_FROM_RUNS, &quads),
@@ -205,7 +208,9 @@ fn tracked_stages() -> Vec<TrackedStage> {
         stage("second_decode", ids::DECODE, &decode),
         stage("second_validate", ids::VALIDATE, &validate),
         stage("second_refine", ids::REFINE, &refine),
+        stage("second_fine_windows", ids::TRACK_FINE_WINDOWS, &coarse),
         stage("coarse", ids::TRACK_COARSE, &coarse),
+        stage("fine_band", ids::TRACK_FINE_BAND, &coarse),
         stage("update", ids::TRACK_UPDATE, &Vec::new()),
     ]
 }
@@ -285,13 +290,39 @@ fn register_tracked_group(
             edge(&decode, "detections", &validate, "detections")?;
             edge(&validate, "detections", &refine, "detections")?;
         }
+        // The full-resolution fallback of each pass: the first on the
+        // planned windows or the full search, the second on the recovery
+        // windows.
+        for (prefix, windows) in [
+            ("", ("plan", "windows")),
+            ("second_", ("loss", "recovery_windows")),
+        ] {
+            let fine = format!("{prefix}fine_windows");
+            edge("host", "frame", &fine, "frame")?;
+            edge("plan", "track", &fine, "track")?;
+            edge(windows.0, windows.1, &fine, "windows")?;
+            edge(
+                &format!("{prefix}validate"),
+                "detections",
+                &fine,
+                "detections",
+            )?;
+            edge(&format!("{prefix}validate"), "rejected", &fine, "rejected")?;
+            edge(
+                &format!("{prefix}refine"),
+                "refined_corners",
+                &fine,
+                "refined_corners",
+            )?;
+        }
+        edge("plan", "full_frame", "fine_windows", "full_frame")?;
         // Loss: the second pass, recovery windows or the same frame in
         // full.
         edge("host", "frame", "loss", "frame")?;
         edge("plan", "track", "loss", "track")?;
         edge("plan", "windows", "loss", "windows")?;
-        edge("validate", "detections", "loss", "detections")?;
-        edge("refine", "refined_corners", "loss", "refined_corners")?;
+        edge("fine_windows", "detections", "loss", "detections")?;
+        edge("fine_windows", "refined_corners", "loss", "refined_corners")?;
         edge("loss", "full_frame", "same_frame_mask_prep", "frame")?;
         edge("same_frame_mask_prep", "runs", "same_frame_quads", "runs")?;
         edge("loss", "second_frame", "second_windows", "frame")?;
@@ -302,21 +333,36 @@ fn register_tracked_group(
         edge("plan", "track", "coarse", "track")?;
         edge("plan", "windows", "coarse", "windows")?;
         edge("loss", "second_frame", "coarse", "second_frame")?;
+        // Full-resolution band.
+        edge("host", "frame", "fine_band", "frame")?;
+        edge("plan", "track", "fine_band", "track")?;
+        edge("plan", "windows", "fine_band", "windows")?;
+        edge("loss", "second_frame", "fine_band", "second_frame")?;
         // Update.
         edge("plan", "track", "update", "track")?;
-        edge("validate", "detections", "update", "detections")?;
-        edge("validate", "rejected", "update", "rejected")?;
-        edge("refine", "refined_corners", "update", "refined_corners")?;
+        edge("fine_windows", "detections", "update", "detections")?;
+        edge("fine_windows", "rejected", "update", "rejected")?;
+        edge(
+            "fine_windows",
+            "refined_corners",
+            "update",
+            "refined_corners",
+        )?;
         edge("second_windows", "quads", "update", "second_quads")?;
         edge(
-            "second_validate",
+            "second_fine_windows",
             "detections",
             "update",
             "second_detections",
         )?;
-        edge("second_validate", "rejected", "update", "second_rejected")?;
         edge(
-            "second_refine",
+            "second_fine_windows",
+            "rejected",
+            "update",
+            "second_rejected",
+        )?;
+        edge(
+            "second_fine_windows",
             "refined_corners",
             "update",
             "second_refined_corners",
@@ -328,6 +374,14 @@ fn register_tracked_group(
             "refined_corners",
             "update",
             "coarse_refined_corners",
+        )?;
+        edge("fine_band", "detections", "update", "band_detections")?;
+        edge("fine_band", "rejected", "update", "band_rejected")?;
+        edge(
+            "fine_band",
+            "refined_corners",
+            "update",
+            "band_refined_corners",
         )?;
     }
     for (from, to) in &edges {

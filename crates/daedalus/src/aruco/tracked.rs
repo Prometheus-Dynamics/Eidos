@@ -523,6 +523,7 @@ impl TrackedDetectConfig {
             window_only_margin: TrackedTagConfig::DEFAULT.window_only_margin,
             // Part of the one default, not a port.
             coarse_pass: TrackedTagConfig::DEFAULT.coarse_pass,
+            fine_pass: TrackedTagConfig::DEFAULT.fine_pass,
         }
     }
 

@@ -50,9 +50,10 @@ use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_aruco::{StageBytes, StageSub};
 use eidos_core::{EidosError, FrameLease};
 use eidos_detectors::aruco::{
-    FullSearchReason, LossSearch as TrackerLossSearch, TagTracker, TagTrackerConfig, TrackRoi,
-    TrackWindowSearch, TrackedDetections, TrackedDetectionsMut, TrackedTagArgs, TrackedTagDetector,
-    TrackedTagOutput, coarse_fits, mark_unreadable_tracks, merge_new_detections, tracked_pairs,
+    FINE_FULL_SEARCH_MAX_AREA, FINE_RELEASE_SIDE, FullSearchReason,
+    LossSearch as TrackerLossSearch, TagTracker, TagTrackerConfig, TrackRoi, TrackWindowSearch,
+    TrackedDetections, TrackedDetectionsMut, TrackedTagArgs, TrackedTagDetector, TrackedTagOutput,
+    coarse_fits, fine_band_fits, mark_unreadable_tracks, merge_new_detections, tracked_pairs,
 };
 use eidos_temporal::{FrameChangeCue, FramePlan, PredictionMode};
 
@@ -81,14 +82,28 @@ pub struct TrackState {
     /// The next tracked frame runs the coarse pass (`detectors.track_coarse`),
     /// set by the update of a full search, as in `TrackedTagDetector`.
     coarse_due: AtomicBool,
+    /// The frame's detections read from full-resolution quads
+    /// (`detectors.track_fine_windows`, `detectors.track_fine_band`), that
+    /// the update marks on the tracks (`TagTracker::mark_full_res_sightings`).
+    fine_seen: Mutex<Sightings>,
 }
+
+/// `(id, refined corners)` of detections read from full-resolution quads.
+type Sightings = Vec<(u32, [eidos_aruco::PointF; 4])>;
 
 impl TrackState {
     fn new(tracker: TagTracker) -> Self {
         Self {
             tracker: Mutex::new(tracker),
             coarse_due: AtomicBool::new(false),
+            fine_seen: Mutex::new(Vec::new()),
         }
+    }
+
+    fn lock_fine_seen(&self) -> Result<MutexGuard<'_, Sightings>, NodeError> {
+        self.fine_seen
+            .lock()
+            .map_err(|_| NodeError::Handler("track state lock poisoned".into()))
     }
 
     fn lock(&self) -> Result<MutexGuard<'_, TagTracker>, NodeError> {
@@ -126,6 +141,28 @@ pub struct TrackWindows {
     /// The retry of a missed track's window: searched at the mask offset
     /// (the full search's threshold) instead of `window_offset`.
     pub full_mask: bool,
+    /// Per window, whether its track is marked `TagTrack::full_res`: such a
+    /// window is searched on the frame itself by
+    /// `detectors.track_fine_windows`, not on the level by
+    /// `detectors.track_windows`.
+    pub full_res: Vec<bool>,
+}
+
+impl TrackWindows {
+    /// Copies `tracker`'s current windows ([`TagTracker::rois`]) and their
+    /// tracks' `full_res` marks in. No allocation once the lists have room.
+    fn copy_from(&mut self, tracker: &TagTracker) {
+        let tracks = tracker.tracks();
+        self.windows.clear();
+        self.windows.extend_from_slice(tracker.rois());
+        self.full_res.clear();
+        self.full_res.extend(
+            tracker
+                .rois()
+                .iter()
+                .map(|roi| tracks.get(roi.track).is_some_and(|track| track.full_res)),
+        );
+    }
 }
 
 /// The tracker's parameters: the tracking ports of the tracked groups
@@ -397,6 +434,7 @@ pub fn track_plan(
         return Err(NodeError::Handler("track plan state".into()));
     };
     let (frame_width, frame_height) = frame_size(&frame);
+    track.lock_fine_seen()?.clear();
     let mut tracker = track.lock()?;
     if config.full_search {
         tracker.request_full_search();
@@ -421,12 +459,12 @@ pub fn track_plan(
             || {
                 Ok(TrackWindows {
                     windows: Vec::with_capacity(max_windows),
+                    full_res: Vec::with_capacity(max_windows),
                     ..TrackWindows::default()
                 })
             },
             |out| {
-                out.windows.clear();
-                out.windows.extend_from_slice(tracker.rois());
+                out.copy_from(&tracker);
                 out.frame_width = frame_width;
                 out.frame_height = frame_height;
                 out.max_windows = max_windows;
@@ -458,6 +496,8 @@ pub fn track_plan(
 #[derive(Default)]
 pub struct TrackWindowsState {
     stage: CachedStage<(MaskPrepConfig, QuadConfig, i16), TrackWindowSearch>,
+    /// The windows not marked `full_res`.
+    level_windows: Vec<TrackRoi>,
     source: LevelSource,
     outputs: OutputPool<Quads>,
     telemetry: NodeTelemetry,
@@ -497,10 +537,27 @@ pub fn track_windows(
     };
     let TrackWindowsState {
         stage,
+        level_windows,
         source,
         outputs,
         telemetry,
     } = state;
+    // The windows of tracks marked `full_res` are the frame's
+    // (`detectors.track_fine_windows`).
+    let searched = if windows.full_res.iter().any(|&full_res| full_res) {
+        level_windows.clear();
+        level_windows.extend(
+            windows
+                .windows
+                .iter()
+                .zip(&windows.full_res)
+                .filter(|(_, full_res)| !**full_res)
+                .map(|(roi, _)| *roi),
+        );
+        &level_windows[..]
+    } else {
+        &windows.windows[..]
+    };
     let start = telemetry.start();
     // The window threshold offset, or the mask's for a retry (`full_mask`).
     let offset = if windows.full_mask {
@@ -533,7 +590,7 @@ pub fn track_windows(
             |out| {
                 pixels = search.apply_windows_into(
                     level,
-                    &windows.windows,
+                    searched,
                     (windows.frame_width, windows.frame_height),
                     &mut out.quads,
                 )?;
@@ -613,12 +670,12 @@ pub fn track_loss(
                 || {
                     Ok(TrackWindows {
                         windows: Vec::with_capacity(windows.max_windows),
+                        full_res: Vec::with_capacity(windows.max_windows),
                         ..TrackWindows::default()
                     })
                 },
                 |out| {
-                    out.windows.clear();
-                    out.windows.extend_from_slice(tracker.rois());
+                    out.copy_from(&tracker);
                     out.frame_width = windows.frame_width;
                     out.frame_height = windows.frame_height;
                     out.max_windows = windows.max_windows;
@@ -782,6 +839,295 @@ pub fn track_coarse(
     Ok((Some(kept), Some(rejected), Some(refined)))
 }
 
+/// Copies a pass's detections, rejected markers and refined corners into
+/// `out`.
+fn load_output(
+    out: &mut TrackedTagOutput,
+    detections: &Detections,
+    rejected: &RejectedMarkers,
+    refined: &RefinedCorners,
+) {
+    out.validated.kept.items.clear();
+    out.validated
+        .kept
+        .items
+        .extend_from_slice(&detections.detections.items);
+    out.corners.items.clear();
+    out.corners
+        .items
+        .extend_from_slice(&detections.subpixel.items);
+    out.refined.items.clear();
+    out.refined.items.extend_from_slice(&refined.corners.items);
+    out.validated.rejected.clear();
+    out.validated.rejected.extend_from_slice(&rejected.items);
+}
+
+/// The reused outputs of a node that hands on a pass's detections.
+#[derive(Default)]
+pub struct PassOutputs {
+    detections: OutputPool<Detections>,
+    rejected: OutputPool<RejectedMarkers>,
+    refined: OutputPool<RefinedCorners>,
+}
+
+impl PassOutputs {
+    #[allow(clippy::type_complexity)]
+    fn fill(
+        &mut self,
+        out: &TrackedTagOutput,
+        (frame_width, frame_height): (u32, u32),
+    ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+        let kept = self.detections.fill::<NodeError>(
+            || Ok(Detections::default()),
+            |dst| {
+                dst.frame_width = frame_width;
+                dst.frame_height = frame_height;
+                dst.detections.items.clear();
+                dst.detections
+                    .items
+                    .extend_from_slice(&out.validated.kept.items);
+                dst.subpixel.items.clear();
+                dst.subpixel.items.extend_from_slice(&out.corners.items);
+                Ok(())
+            },
+        )?;
+        let rejected = self.rejected.fill::<NodeError>(
+            || Ok(RejectedMarkers::default()),
+            |dst| {
+                dst.items.clear();
+                dst.items.extend_from_slice(&out.validated.rejected);
+                Ok(())
+            },
+        )?;
+        let refined = self.refined.fill::<NodeError>(
+            || Ok(RefinedCorners::default()),
+            |dst| {
+                dst.corners.items.clear();
+                dst.corners.items.extend_from_slice(&out.refined.items);
+                Ok(())
+            },
+        )?;
+        Ok((kept, rejected, refined))
+    }
+}
+
+/// Full-resolution windows node state: the detector whose full-resolution
+/// search and decode chain run here (`TrackedTagDetector::fine_windows_into`),
+/// the pass's detections and the reused outputs.
+#[derive(Default)]
+pub struct TrackFineWindowsState {
+    stage: CachedStage<TrackedDetectConfig, TrackedTagDetector>,
+    source: LevelSource,
+    out: TrackedTagOutput,
+    outputs: PassOutputs,
+    telemetry: NodeTelemetry,
+}
+
+/// The full-resolution fallback of a pass (`TrackedTagDetector`'s full-resolution
+/// searches): the windows of the tracks marked `TagTrack::full_res` that the
+/// pass's detections do not read are searched on the frame itself, and
+/// their new detections join the pass's. On a tracked pass (`windows`, the
+/// tracker's current windows: the planned ones, or the recovery windows of
+/// the second pass) at that pass's offset, within `FINE_WINDOW_MAX_AREA`
+/// per window; on a full search (`full_frame`) in the tracks' predicted
+/// windows at the window offset, within `FINE_FULL_SEARCH_MAX_AREA` in all.
+/// The pass's outputs pass through unchanged when nothing joins them.
+#[node(
+    id = "detectors.track_fine_windows",
+    summary = "Tracked tag detection: full-resolution windows of the small tracks the level does not read",
+    inputs(
+        "frame",
+        "track",
+        "windows",
+        "full_frame",
+        "detections",
+        "rejected",
+        "refined_corners",
+        config = TrackedDetectConfig
+    ),
+    outputs("detections", "rejected", "refined_corners"),
+    state(TrackFineWindowsState)
+)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn track_fine_windows(
+    frame: &FrameLease,
+    track: &TrackState,
+    windows: Option<&TrackWindows>,
+    full_frame: Option<&FrameLease>,
+    detections: Arc<Detections>,
+    rejected: Arc<RejectedMarkers>,
+    refined_corners: Arc<RefinedCorners>,
+    config: TrackedDetectConfig,
+    state: &mut TrackFineWindowsState,
+    ctx: &ExecutionContext,
+) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+    let mut tracker = track.lock()?;
+    if !tracker.tracks().iter().any(|track| track.full_res) {
+        return Ok((detections, rejected, refined_corners));
+    }
+    let tracked = match (windows, full_frame) {
+        (Some(windows), _) => Some(windows.full_mask),
+        (None, Some(_)) if tracker.plan().full_search.is_some() => {
+            if tracker.fill_predicted_rois() == 0 {
+                return Ok((detections, rejected, refined_corners));
+            }
+            None
+        }
+        _ => return Ok((detections, rejected, refined_corners)),
+    };
+    let TrackFineWindowsState {
+        stage,
+        source,
+        out,
+        outputs,
+        telemetry,
+    } = state;
+    let start = telemetry.start();
+    let detector = stage.get(config.shape(), TrackedDetectConfig::detector);
+    load_output(out, &detections, &rejected, &refined_corners);
+    let (pixels, added) = match tracked {
+        // A tracked pass: the marked tracks' windows on the frame, then
+        // the ones that read nothing on the level.
+        Some(full_mask) => {
+            let mask = config.mask();
+            let (level, _) = source
+                .select(frame, mask.pyramid_level, mask.downscale_missing)
+                .map_err(node_error)?;
+            let (fine_pixels, level_pixels, added) = detector
+                .fine_tracked_into(TrackedTagArgs { frame, level }, &tracker, full_mask, out)
+                .map_err(node_error)?;
+            (fine_pixels + level_pixels, added)
+        }
+        // A full search: the predicted windows the search did not read.
+        None => detector
+            .fine_windows_into(frame, &tracker, false, FINE_FULL_SEARCH_MAX_AREA, out)
+            .map_err(node_error)?,
+    };
+    drop(tracker);
+    // Nothing joined: the pass's outputs as they came (rejections join too).
+    if added == 0 && out.validated.rejected.len() == rejected.items.len() {
+        return Ok((detections, rejected, refined_corners));
+    }
+    let kept = out.validated.kept.items.len();
+    track.lock_fine_seen()?.extend(tracked_pairs(
+        &out.validated.kept.items[kept - added..],
+        &out.refined.items[kept - added..],
+    ));
+    let result = outputs.fill(out, frame_size(frame))?;
+    telemetry.record(ctx, start, "track_fine_windows", Some(frame), || {
+        StageReport::new(
+            StageSub::None,
+            StageBytes {
+                read: pixels,
+                written: (added * size_of::<eidos_aruco::ArucoDetection2d>()) as u64,
+                scratch_in_use: 0,
+            },
+            0,
+        )
+    });
+    Ok(result)
+}
+
+/// Full-resolution band node state: the detector whose band search and
+/// decode chain run here (`TrackedTagDetector::fine_band_into`, which keeps
+/// the band due next), the level source, the band's detections and the
+/// reused outputs.
+#[derive(Default)]
+pub struct TrackFineBandState {
+    stage: CachedStage<TrackedDetectConfig, TrackedTagDetector>,
+    source: LevelSource,
+    out: TrackedTagOutput,
+    outputs: PassOutputs,
+    telemetry: NodeTelemetry,
+}
+
+/// One full-resolution band of the frame (`TrackedTagDetector`'s
+/// full-resolution searches), on a tracked frame whose planned `windows`
+/// leave room for it (`fine_band_fits`) and that runs no second pass and
+/// no coarse pass, as `TrackedTagDetector` schedules it; the next band is
+/// due after it. `detectors.track_update` merges its detections in after
+/// the coarse pass's. Nothing on the other frames.
+#[node(
+    id = "detectors.track_fine_band",
+    summary = "Tracked tag detection: one full-resolution band of the frame on a light tracked frame",
+    inputs(
+        "frame",
+        "track",
+        "windows",
+        "second_frame",
+        config = TrackedDetectConfig
+    ),
+    outputs("detections", "rejected", "refined_corners"),
+    state(TrackFineBandState)
+)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+pub fn track_fine_band(
+    frame: &FrameLease,
+    track: &TrackState,
+    windows: Option<&TrackWindows>,
+    second_frame: Option<&FrameLease>,
+    config: TrackedDetectConfig,
+    state: &mut TrackFineBandState,
+    ctx: &ExecutionContext,
+) -> Result<
+    (
+        Option<Arc<Detections>>,
+        Option<Arc<RejectedMarkers>>,
+        Option<Arc<RefinedCorners>>,
+    ),
+    NodeError,
+> {
+    let tracking = config.tracking();
+    let (Some(windows), None, true) = (
+        windows,
+        track.lock()?.plan().full_search,
+        tracking.fine_pass,
+    ) else {
+        return Ok((None, None, None));
+    };
+    if second_frame.is_some() {
+        return Ok((None, None, None));
+    }
+    let TrackFineBandState {
+        stage,
+        source,
+        out,
+        outputs,
+        telemetry,
+    } = state;
+    let start = telemetry.start();
+    let mask = config.mask();
+    let (level, _) = source
+        .select(frame, mask.pyramid_level, mask.downscale_missing)
+        .map_err(node_error)?;
+    let frame_dims = (windows.frame_width, windows.frame_height);
+    let level_size = frame_size(level);
+    // The coarse pass takes the frame when it is due and has room
+    // (`detectors.track_coarse`); the band waits.
+    let coarse_runs = tracking.coarse_pass
+        && track.coarse_due.load(Ordering::Relaxed)
+        && coarse_fits(&windows.windows, frame_dims, level_size);
+    if coarse_runs || !fine_band_fits(&windows.windows, frame_dims, level_size) {
+        return Ok((None, None, None));
+    }
+    let detector = stage.get(config.shape(), TrackedDetectConfig::detector);
+    let (_, pixels) = detector.fine_band_into(frame, out).map_err(node_error)?;
+    let (kept, rejected, refined) = outputs.fill(out, frame_size(frame))?;
+    telemetry.record(ctx, start, "track_fine_band", Some(frame), || {
+        StageReport::new(
+            StageSub::None,
+            StageBytes {
+                read: pixels,
+                written: (kept.detections.items.len() * size_of::<eidos_aruco::ArucoDetection2d>())
+                    as u64,
+                scratch_in_use: 0,
+            },
+            0,
+        )
+    });
+    Ok((Some(kept), Some(rejected), Some(refined)))
+}
+
 /// The tracker's update and the frame's detections: those of the search
 /// (`detections`, `rejected`, `refined_corners`), or, when the second pass
 /// ran (`second_*`), with `loss_search` `same_frame` those of the second,
@@ -806,7 +1152,10 @@ pub fn track_coarse(
         "second_refined_corners",
         "coarse_detections",
         "coarse_rejected",
-        "coarse_refined_corners"
+        "coarse_refined_corners",
+        "band_detections",
+        "band_rejected",
+        "band_refined_corners"
     ),
     outputs("detections", "rejected", "refined_corners"),
     state(TrackUpdateState)
@@ -824,6 +1173,9 @@ pub fn track_update(
     coarse_detections: Option<Arc<Detections>>,
     coarse_rejected: Option<Arc<RejectedMarkers>>,
     coarse_refined_corners: Option<Arc<RefinedCorners>>,
+    band_detections: Option<Arc<Detections>>,
+    band_rejected: Option<Arc<RejectedMarkers>>,
+    band_refined_corners: Option<Arc<RefinedCorners>>,
     state: &mut TrackUpdateState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
     let mut tracker = track.lock()?;
@@ -871,94 +1223,123 @@ pub fn track_update(
         (true, Some(kept), Some(rejected), Some(refined)) => Some((kept, rejected, refined)),
         _ => None,
     };
-    let (detections, rejected, refined_corners) = if recovery.is_none() && coarse.is_none() {
-        base
-    } else {
-        let TrackUpdateState {
-            kept,
-            corners,
-            refined,
-            rejected: rejected_scratch,
-            detections: detections_pool,
-            rejected_pool,
-            refined_pool,
-        } = state;
-        let (detections, rejected, refined_corners) = &base;
-        kept.clear();
-        kept.extend_from_slice(&detections.detections.items);
-        corners.clear();
-        corners.extend_from_slice(&detections.subpixel.items);
-        refined.clear();
-        refined.extend_from_slice(&refined_corners.corners.items);
-        rejected_scratch.clear();
-        rejected_scratch.extend_from_slice(&rejected.items);
-        if let Some((quads, extra, extra_rejected, extra_refined)) = &recovery {
-            merge_new_detections(
-                TrackedDetectionsMut {
-                    kept,
-                    corners,
-                    refined,
-                    rejected: rejected_scratch,
-                },
-                TrackedDetections {
-                    kept: &extra.detections.items,
-                    corners: &extra.subpixel.items,
-                    refined: &extra_refined.corners.items,
-                    rejected: &extra_rejected.items,
-                },
-            );
-            mark_unreadable_tracks(&mut tracker, &quads.subpixel);
-        }
-        if let Some((extra, extra_rejected, extra_refined)) = &coarse {
-            merge_new_detections(
-                TrackedDetectionsMut {
-                    kept,
-                    corners,
-                    refined,
-                    rejected: rejected_scratch,
-                },
-                TrackedDetections {
-                    kept: &extra.detections.items,
-                    corners: &extra.subpixel.items,
-                    refined: &extra_refined.corners.items,
-                    rejected: &extra_rejected.items,
-                },
-            );
-        }
-        let (frame_width, frame_height) = (detections.frame_width, detections.frame_height);
-        let merged = detections_pool.fill::<NodeError>(
-            || Ok(Detections::default()),
-            |out| {
-                out.frame_width = frame_width;
-                out.frame_height = frame_height;
-                out.detections.items.clear();
-                out.detections.items.extend_from_slice(kept);
-                out.subpixel.items.clear();
-                out.subpixel.items.extend_from_slice(corners);
-                Ok(())
-            },
-        )?;
-        let merged_rejected = rejected_pool.fill::<NodeError>(
-            || Ok(RejectedMarkers::default()),
-            |out| {
-                out.items.clear();
-                out.items.extend_from_slice(rejected_scratch);
-                Ok(())
-            },
-        )?;
-        let merged_refined = refined_pool.fill::<NodeError>(
-            || Ok(RefinedCorners::default()),
-            |out| {
-                out.corners.items.clear();
-                out.corners.items.extend_from_slice(refined);
-                Ok(())
-            },
-        )?;
-        (merged, merged_rejected, merged_refined)
+    let band = match (band_detections, band_rejected, band_refined_corners) {
+        (Some(kept), Some(rejected), Some(refined)) => Some((kept, rejected, refined)),
+        _ => None,
     };
+    let (detections, rejected, refined_corners) =
+        if recovery.is_none() && coarse.is_none() && band.is_none() {
+            base
+        } else {
+            let TrackUpdateState {
+                kept,
+                corners,
+                refined,
+                rejected: rejected_scratch,
+                detections: detections_pool,
+                rejected_pool,
+                refined_pool,
+            } = state;
+            let (detections, rejected, refined_corners) = &base;
+            kept.clear();
+            kept.extend_from_slice(&detections.detections.items);
+            corners.clear();
+            corners.extend_from_slice(&detections.subpixel.items);
+            refined.clear();
+            refined.extend_from_slice(&refined_corners.corners.items);
+            rejected_scratch.clear();
+            rejected_scratch.extend_from_slice(&rejected.items);
+            if let Some((quads, extra, extra_rejected, extra_refined)) = &recovery {
+                merge_new_detections(
+                    TrackedDetectionsMut {
+                        kept,
+                        corners,
+                        refined,
+                        rejected: rejected_scratch,
+                    },
+                    TrackedDetections {
+                        kept: &extra.detections.items,
+                        corners: &extra.subpixel.items,
+                        refined: &extra_refined.corners.items,
+                        rejected: &extra_rejected.items,
+                    },
+                );
+                mark_unreadable_tracks(&mut tracker, &quads.subpixel);
+            }
+            if let Some((extra, extra_rejected, extra_refined)) = &coarse {
+                merge_new_detections(
+                    TrackedDetectionsMut {
+                        kept,
+                        corners,
+                        refined,
+                        rejected: rejected_scratch,
+                    },
+                    TrackedDetections {
+                        kept: &extra.detections.items,
+                        corners: &extra.subpixel.items,
+                        refined: &extra_refined.corners.items,
+                        rejected: &extra_rejected.items,
+                    },
+                );
+            }
+            // The full-resolution band's new detections, read from frame quads.
+            if let Some((extra, extra_rejected, extra_refined)) = &band {
+                let before = kept.len();
+                merge_new_detections(
+                    TrackedDetectionsMut {
+                        kept,
+                        corners,
+                        refined,
+                        rejected: rejected_scratch,
+                    },
+                    TrackedDetections {
+                        kept: &extra.detections.items,
+                        corners: &extra.subpixel.items,
+                        refined: &extra_refined.corners.items,
+                        rejected: &extra_rejected.items,
+                    },
+                );
+                track
+                    .lock_fine_seen()?
+                    .extend(tracked_pairs(&kept[before..], &refined[before..]));
+            }
+            let (frame_width, frame_height) = (detections.frame_width, detections.frame_height);
+            let merged = detections_pool.fill::<NodeError>(
+                || Ok(Detections::default()),
+                |out| {
+                    out.frame_width = frame_width;
+                    out.frame_height = frame_height;
+                    out.detections.items.clear();
+                    out.detections.items.extend_from_slice(kept);
+                    out.subpixel.items.clear();
+                    out.subpixel.items.extend_from_slice(corners);
+                    Ok(())
+                },
+            )?;
+            let merged_rejected = rejected_pool.fill::<NodeError>(
+                || Ok(RejectedMarkers::default()),
+                |out| {
+                    out.items.clear();
+                    out.items.extend_from_slice(rejected_scratch);
+                    Ok(())
+                },
+            )?;
+            let merged_refined = refined_pool.fill::<NodeError>(
+                || Ok(RefinedCorners::default()),
+                |out| {
+                    out.corners.items.clear();
+                    out.corners.items.extend_from_slice(refined);
+                    Ok(())
+                },
+            )?;
+            (merged, merged_rejected, merged_refined)
+        };
     tracker.update(tracked_pairs(
         &detections.detections.items,
         &refined_corners.corners.items,
     ));
+    let mut seen = track.lock_fine_seen()?;
+    tracker.mark_full_res_sightings(seen.iter().copied(), FINE_RELEASE_SIDE);
+    seen.clear();
     Ok((detections, rejected, refined_corners))
 }

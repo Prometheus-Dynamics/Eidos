@@ -308,6 +308,85 @@ pub fn with_half_level(frame: FrameLease) -> FrameLease {
     frame.with_box_pyramid(1, 1).expect("pyramid")
 }
 
+/// Frame `index` of a 640x400 stream with one distant oblique 16h5 marker
+/// (id 6, cells 2.1 x 3.8 px, 13 x 23 px with a white quiet zone of one
+/// cell), too thin for the half-size level: area-sampled 4x4 per pixel and
+/// blurred by a 3x3 box, drifting a third of a pixel per frame over a noisy
+/// background. Carries its half-size level.
+pub fn thin_tag_scene(index: usize) -> FrameLease {
+    let (width, height) = (640usize, 400usize);
+    let (cell_w, cell_h) = (2.1f32, 3.8f32);
+    let grid = BitGrid::from_marker(dictionary(ArucoDictionaryKind::AprilTag16h5), 6, 0)
+        .expect("marker grid");
+    let (left, top) = (300.0 + index as f32 / 3.0, 150.0 + index as f32 / 5.0);
+    let marker = |x: f32, y: f32| -> Option<f32> {
+        let cx = ((x - left) / cell_w + 1.0).floor();
+        let cy = ((y - top) / cell_h + 1.0).floor();
+        if !(0.0..8.0).contains(&cx) || !(0.0..8.0).contains(&cy) {
+            return None;
+        }
+        let (cx, cy) = (cx as usize, cy as usize);
+        if cx == 0 || cy == 0 || cx == 7 || cy == 7 {
+            return Some(230.0);
+        }
+        let (cx, cy) = (cx - 1, cy - 1);
+        let border = cx == 0 || cy == 0 || cx == 5 || cy == 5;
+        Some(if !border && grid.bit(cx - 1, cy - 1) {
+            225.0
+        } else {
+            25.0
+        })
+    };
+    let mut sharp = vec![0f32; width * height];
+    let mut state = 0x9e37_79b9_7f4a_7c15u64 ^ index as u64;
+    for y in 0..height {
+        for x in 0..width {
+            let (mut sum, mut inside) = (0.0, 0);
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let at = (
+                        x as f32 + (sx as f32 + 0.5) / 4.0,
+                        y as f32 + (sy as f32 + 0.5) / 4.0,
+                    );
+                    if let Some(value) = marker(at.0, at.1) {
+                        sum += value;
+                        inside += 1;
+                    }
+                }
+            }
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let background = 170.0 + (state >> 59) as f32;
+            sharp[y * width + x] = (sum + background * (16 - inside) as f32) / 16.0;
+        }
+    }
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .pattern(FixturePattern::Solid(180))
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data()[..width].iter_mut().enumerate() {
+                let mut sum = 0.0;
+                for dy in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        let xx = (x as i32 + dx).clamp(0, width as i32 - 1) as usize;
+                        let yy = (y as i32 + dy).clamp(0, height as i32 - 1) as usize;
+                        sum += sharp[yy * width + xx];
+                    }
+                }
+                *value = (sum / 9.0).round() as u8;
+            }
+        });
+    with_half_level(frame_with_timestamp(frame, 1000 + index as u64))
+}
+
 /// A committed real camera fixture (`testing/aruco16h5_webcam_cases`), a
 /// binary 8-bit PGM.
 ///

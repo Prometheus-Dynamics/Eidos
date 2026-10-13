@@ -116,6 +116,8 @@ pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "detectors.track_windows",
     "detectors.track_loss",
     "detectors.track_coarse",
+    "detectors.track_fine_windows",
+    "detectors.track_fine_band",
     "detectors.track_update",
 ];
 

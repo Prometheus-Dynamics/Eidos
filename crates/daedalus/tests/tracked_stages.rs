@@ -10,7 +10,7 @@ mod common;
 
 use std::sync::Arc;
 
-use common::{compile, marker_scene, registry, webcam_case, with_half_level};
+use common::{compile, marker_scene, registry, thin_tag_scene, webcam_case, with_half_level};
 use daedalus::data::model::Value;
 use daedalus::engine::HostGraph;
 use daedalus::runtime::handler_registry::HandlerRegistry;
@@ -151,6 +151,8 @@ struct Coverage {
     same_frame: usize,
     loss_full: usize,
     detections: usize,
+    fine_bands: usize,
+    fine_added: usize,
 }
 
 /// Runs `frames` through the staged group, the single node and (with
@@ -196,6 +198,8 @@ fn check(
                 !report.tracked_pass
                     && report.plan.full_search == Some(FullSearchReason::TrackLost),
             );
+            coverage.fine_bands += usize::from(report.fine_band.is_some());
+            coverage.fine_added += report.fine_added;
         }
         coverage.detections += actual.detections.len();
     }
@@ -821,4 +825,30 @@ fn template_tracking_overrides_cover_the_tracking_ports_and_apply() {
         detections += actual.detections.len();
     }
     assert!(detections > 0, "the frames held no markers");
+}
+
+/// A tag too thin for the half-size level: the full-resolution band finds
+/// it, the full-resolution windows (`detectors.track_fine_windows`) and
+/// bands (`detectors.track_fine_band`) of the staged group report what the
+/// single node and the detector report.
+#[test]
+fn staged_tracked_group_matches_on_a_tag_too_thin_for_the_level() {
+    let registry = registry();
+    let frames: Vec<Arc<FrameLease>> = (0..40)
+        .map(|index| Arc::new(thin_tag_scene(index)))
+        .collect();
+    let mut coverage = Coverage::default();
+    for (name, config) in cases(Dictionary::AprilTag16h5) {
+        check(
+            &registry,
+            &config,
+            &frames,
+            true,
+            &format!("thin tag, {name}"),
+            &mut coverage,
+        );
+    }
+    assert!(coverage.fine_bands > 0, "{coverage:?}");
+    assert!(coverage.fine_added > 0, "{coverage:?}");
+    assert!(coverage.detections > 0, "{coverage:?}");
 }

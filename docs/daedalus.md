@@ -175,7 +175,9 @@ the same pipeline: every node and template takes them through `dictionary`.
 | `eidos:detectors.track_windows` | `frame`, `windows` (optional), `full_quads` (optional) | `quads` (conditional) | `TrackWindowSearch::apply_windows_into`: candidate quads inside the track windows; without windows it passes `full_quads` on |
 | `eidos:detectors.track_loss` | `frame`, `track`, `windows`, `detections`, `refined_corners` | `second_frame`, `recovery_windows`, `full_frame` (all conditional) | A missed track: recovery windows (`recover`) or a full search of the same frame (`same_frame`) |
 | `eidos:detectors.track_coarse` | `frame`, `track` | `detections`, `rejected`, `refined_corners` (all conditional) | The coarse pass (`TrackedTagDetector::coarse_detections_into`): the level below the mask's, on the first tracked frame after every full search whose planned windows leave room for it (`coarse_fits`) |
-| `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `coarse_*` (optional) | `detections`, `rejected`, `refined_corners` | The second pass and the coarse pass joined in (`merge_new_detections`, `mark_unreadable_tracks`), then `TagTracker::update` |
+| `eidos:detectors.track_fine_windows` | `frame`, `track`, `windows` (optional), `full_frame` (optional), `detections`, `rejected`, `refined_corners` | `detections`, `rejected`, `refined_corners` | The full-resolution part of a pass: the windows of the tracks marked `TagTrack::full_res` on the frame itself, then on the level when they read nothing (`TrackedTagDetector::fine_tracked_into`); on a full search the predicted windows of the marked tracks it did not read (`fine_windows_into`) |
+| `eidos:detectors.track_fine_band` | `frame`, `track`, `windows`, `second_frame` | `detections`, `rejected`, `refined_corners` (all conditional) | One full-resolution band of the frame (`TrackedTagDetector::fine_band_into`) on a light tracked frame (`fine_band_fits`) that runs no second pass and no coarse pass |
+| `eidos:detectors.track_update` | `track`, `detections`, `rejected`, `refined_corners`, `second_*`, `coarse_*`, `band_*` (optional) | `detections`, `rejected`, `refined_corners` | The second pass, the coarse pass and the band joined in (`merge_new_detections`, `mark_unreadable_tracks`), then `TagTracker::update` and `TagTracker::mark_full_res_sightings` |
 
 **Pose through the lens model.** Both pose nodes unproject the corners
 through the configured lens model, `pinhole` (Brown-Conrady, OpenCV's
@@ -390,14 +392,18 @@ track_plan --full_frame?--> mask_prep_runs --> quads_from_runs --full_quads--+
     |  +-----windows?-------------------------------------------------> track_windows
     |                                                                      | quads
     |                                         decode --> validate --> refine
+    |                                                       |
+    |                                                track_fine_windows
     |                                                       | detections, refined_corners
     +--track--> track_loss <--------------------------------+
     |             +--full_frame?--> mask_prep_runs --> quads_from_runs --full_quads--+
     |             +--second_frame?, recovery_windows?----------------------> track_windows
     |                                                                          | quads
-    |                                         decode --> validate --> refine (second_*)
+    |                                         decode --> validate --> refine
+    |                                                track_fine_windows (second_*)
     +--track--> track_coarse --> detections, rejected, refined_corners (coarse_*)
-    +--track--> track_update <-- detections, rejected, refined_corners, second_*, coarse_*
+    +--track--> track_fine_band --> detections, rejected, refined_corners (band_*)
+    +--track--> track_update <-- detections, rejected, refined_corners, second_*, coarse_*, band_*
                      +--> detections, rejected, refined_corners (the group's outputs)
 ```
 
@@ -442,22 +448,38 @@ Every stage that reads pixels also reads the group's `frame` input.
   level) and that runs no second pass (`second_frame` from
   `detectors.track_loss`); the due flag lives in `TrackState`. On other frames it outputs
   nothing.
+- **`detectors.track_fine_windows`** (`TrackedDetectConfig`) follows each
+  pass's refine. A track whose tag was read from a full-resolution quad the
+  level did not read is marked `TagTrack::full_res` (until it grows to 32 px
+  or ends); `detectors.track_windows` leaves its windows out (`TrackWindows::full_res`),
+  and this node searches them on the frame itself, then on the level the
+  ones that read nothing, and merges the new detections into the pass's.
+  On a full search it searches the predicted windows of the marked tracks
+  the full search did not read, within 8192 px in all. The frame's
+  detections it adds are recorded in `TrackState` for the update.
+- **`detectors.track_fine_band`** (`TrackedDetectConfig`) searches one
+  112-row band of the frame at full resolution (12 bands cover 1280x800)
+  on a tracked frame whose planned windows cover at most a sixteenth of the
+  level (`fine_band_fits`) and that runs no second pass and no coarse pass;
+  the next band is due after it.
 - **`detectors.track_update`** joins the second pass in (the recovery's new
   detections, `merge_new_detections`, and the tracks whose recovery window
   held an unreadable quad, `mark_unreadable_tracks`; or the same-frame full
   search's detections in place of the first pass's), then the coarse pass's
-  new detections, runs `TagTracker::update`, and outputs the frame's
-  detections.
+  and the band's new detections, runs `TagTracker::update`, marks the tracks
+  read from full-resolution quads (`TagTracker::mark_full_res_sightings`),
+  and outputs the frame's detections.
 
 Nodes on a path that does not run on a frame are skipped (conditional
-outputs, required inputs): a tracked frame without a loss runs 7 nodes
-(plan, window search, decode, validate, refine, loss, update), a full search
-8. The group reports exactly what `eidos:detectors.tracked_detect`, the
+outputs, required inputs): a tracked frame without a loss runs 8 nodes
+(plan, window search, decode, validate, refine, full-resolution windows,
+loss, update) and the band on a light frame, a full search 9. The group reports exactly what `eidos:detectors.tracked_detect`, the
 detector in one node (`eidos_detectors::aruco::TrackedTagDetector` with
 its track table, windows and scratch in node state), reports: the same
 detections, sub-pixel and refined corners and rejections, in the same
 order, on every frame (`tests/tracked_stages.rs`, on every loss policy, on
-synthetic scenes and the webcam stills; `aruco_graph_overhead --graph
+synthetic scenes, a tag too thin for the half-size level and the webcam
+stills; `aruco_graph_overhead --graph
 tracked` on the 36h11 test recording). That node stays registered for
 graphs that use it directly. The track table is allocated for
 `max_tracks` up front, so tracks starting and ending allocate nothing (the

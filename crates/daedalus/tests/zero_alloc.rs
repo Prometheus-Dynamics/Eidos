@@ -442,6 +442,57 @@ fn shadow_track_coarse(
 }
 
 #[node(
+    id = "detectors.track_fine_windows",
+    inputs(
+        "frame",
+        "track",
+        "windows",
+        "full_frame",
+        "detections",
+        "rejected",
+        "refined_corners",
+        config = TrackedDetectConfig
+    ),
+    outputs("detections", "rejected", "refined_corners")
+)]
+#[allow(clippy::type_complexity, clippy::too_many_arguments)]
+fn shadow_track_fine_windows(
+    _frame: &FrameLease,
+    _track: &ShadowTrackState,
+    _windows: Option<&TrackWindows>,
+    _full_frame: Option<&FrameLease>,
+    detections: Arc<Detections>,
+    rejected: Arc<RejectedMarkers>,
+    refined_corners: Arc<RefinedCorners>,
+    _config: TrackedDetectConfig,
+) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+    Ok((detections, rejected, refined_corners))
+}
+
+#[node(
+    id = "detectors.track_fine_band",
+    inputs("frame", "track", "windows", "second_frame", config = TrackedDetectConfig),
+    outputs("detections", "rejected", "refined_corners")
+)]
+#[allow(clippy::type_complexity)]
+fn shadow_track_fine_band(
+    _frame: &FrameLease,
+    _track: &ShadowTrackState,
+    _windows: Option<&TrackWindows>,
+    _second_frame: Option<&FrameLease>,
+    _config: TrackedDetectConfig,
+) -> Result<
+    (
+        Option<Arc<Detections>>,
+        Option<Arc<RejectedMarkers>>,
+        Option<Arc<RefinedCorners>>,
+    ),
+    NodeError,
+> {
+    Ok((None, None, None))
+}
+
+#[node(
     id = "detectors.track_update",
     inputs(
         "track",
@@ -454,7 +505,10 @@ fn shadow_track_coarse(
         "second_refined_corners",
         "coarse_detections",
         "coarse_rejected",
-        "coarse_refined_corners"
+        "coarse_refined_corners",
+        "band_detections",
+        "band_rejected",
+        "band_refined_corners"
     ),
     outputs("detections", "rejected", "refined_corners"),
     state(ShadowTrackedState)
@@ -472,6 +526,9 @@ fn shadow_track_update(
     _coarse_detections: Option<Arc<Detections>>,
     _coarse_rejected: Option<Arc<RejectedMarkers>>,
     _coarse_refined_corners: Option<Arc<RefinedCorners>>,
+    _band_detections: Option<Arc<Detections>>,
+    _band_rejected: Option<Arc<RejectedMarkers>>,
+    _band_refined_corners: Option<Arc<RefinedCorners>>,
     state: &mut ShadowTrackedState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
     let plan = scheduled(false);
@@ -534,6 +591,8 @@ fn shadow_track_update(
         shadow_track_windows,
         shadow_track_loss,
         shadow_track_coarse,
+        shadow_track_fine_windows,
+        shadow_track_fine_band,
         shadow_track_update
     )
 )]
