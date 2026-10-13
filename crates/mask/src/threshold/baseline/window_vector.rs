@@ -281,17 +281,36 @@ pub(crate) fn box_threshold_compact_runs<R: WindowRule>(
     buffer: &mut [u8],
     diagnostics: &mut crate::AdaptiveMeanThresholdDiagnostics,
 ) -> EidosResult<()> {
-    let mut cursor = WindowRunsCursor::default();
-    box_threshold_compact_runs_advance(
-        rule,
-        radius,
-        src,
-        src.len(),
-        &mut cursor,
-        dst,
-        buffer,
-        diagnostics,
-    )
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    let (width, height) = (src.width(), src.len());
+    if height == 0 || width == 0 {
+        return Ok(());
+    }
+    let (row, planes) = buffer.split_at_mut(width);
+    let mut window = WindowRows::new(src, 0..height, planes)?;
+    let mut summed = 0..0;
+    for y in 0..height {
+        dst.begin_row(y);
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let threshold_start = eidos_core::time::Instant::now();
+        window.box_row(rule, radius, &mut summed, y, row)?;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let runs_start = eidos_core::time::Instant::now();
+        crate::types::append_mask_row_compact_runs(row, width, dst);
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            // The window's box sums and threshold are one pass here.
+            diagnostics.threshold_rows_ns = diagnostics
+                .threshold_rows_ns
+                .saturating_add(runs_start.duration_since(threshold_start).as_nanos());
+            diagnostics.runs_ns = diagnostics
+                .runs_ns
+                .saturating_add(runs_start.elapsed().as_nanos());
+            diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
+        }
+    }
+    Ok(())
 }
 
 /// Where a top-to-bottom [`box_threshold_compact_runs`] pass stands: rows
@@ -307,9 +326,9 @@ pub(crate) struct WindowRunsCursor {
 /// Runs [`box_threshold_compact_runs`] over every row whose window lies in
 /// source rows `0..rows_ready`, from where `cursor` stands; `buffer` carries
 /// the planes between calls. Luma that is not native or NV12 is
-/// materialized whole, so it waits until every row is ready. The rows are
-/// those of the whole-frame pass, which is this function with every row
-/// ready.
+/// materialized whole, so it waits until every row is ready. Each row is
+/// the one the whole-frame pass writes: the same planes and row kernel.
+/// The whole-frame pass keeps its own loop, so its code is unchanged.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn box_threshold_compact_runs_advance<R: WindowRule>(
     rule: R,

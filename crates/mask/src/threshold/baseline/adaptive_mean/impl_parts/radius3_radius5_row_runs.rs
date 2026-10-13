@@ -350,6 +350,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_dark_bright_runs_u16<cons
 /// pixel and cuts the runs from the bits. Both give each pixel the value of
 /// [`rounded_mean_threshold_value`] over its clamped 7 x `vertical_count`
 /// window, so the runs are the same whatever covers which pixel.
+#[inline(always)]
 pub(crate) fn adaptive_mean_radius3_threshold_luma_row_compact_runs_u16<const STRIDE: usize>(
     src_data: &[u8],
     column_sums: &[u16],

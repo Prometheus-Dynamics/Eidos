@@ -232,6 +232,21 @@ fn main() -> Result<(), BoxError> {
             s_times.after_last.push((done - last).as_secs_f64() * 1e3);
             s_times.busy.push(busy.as_secs_f64() * 1e3);
             s_times.full.push(sliced_report.plan.full_search.is_some());
+            if std::env::var_os("SLICE_REPLAY_SLOW").is_some()
+                && (done - last).as_secs_f64() > 0.4e-3
+            {
+                eprintln!(
+                    "slow frame: {:.3} ms after last row, plan {:?}, tracked {} recovery {} coarse {} band {:?} fine px {} level px {}",
+                    (done - last).as_secs_f64() * 1e3,
+                    sliced_report.plan.full_search,
+                    sliced_report.tracked_pass,
+                    sliced_report.recovery_pass,
+                    sliced_report.coarse_pixels,
+                    sliced_report.fine_band,
+                    sliced_report.fine_pixels,
+                    sliced_report.level_pixels
+                );
+            }
             // Whole-frame: all of it after the last row.
             let t = Instant::now();
             let whole_report = whole.apply_into(args, &mut whole_out)?;

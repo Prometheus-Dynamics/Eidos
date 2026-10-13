@@ -1021,6 +1021,109 @@ impl FrameChangeCue {
         self.size = Some((width, height));
         Ok(previous.map(|()| total as f32 / count.max(1) as f32))
     }
+
+    /// Starts [`Self::measure`] on a `width` x `height` frame whose rows
+    /// arrive top to bottom: [`Self::advance_slices`] measures them as they
+    /// come, [`Self::finish_slices`] the rest. Until it finishes, the
+    /// previous frame's samples are untouched, so a dropped frame changes
+    /// nothing.
+    pub fn begin_slices(&self, width: usize, height: usize, slices: &mut ChangeCueSlices) {
+        let step = self.step;
+        slices.width = width;
+        slices.height = height;
+        slices.previous = self.size == Some((width, height));
+        slices.count = width.div_ceil(step) * height.div_ceil(step);
+        slices.next_row = 0;
+        slices.total = 0;
+        slices.samples.clear();
+        slices.samples.resize(slices.count, 0);
+    }
+
+    /// Measures the sampled rows of `rows` among rows `0..rows_ready` not
+    /// measured yet. Rows past `rows_ready` are not read.
+    pub fn advance_slices(
+        &self,
+        rows: LumaRows<'_>,
+        rows_ready: usize,
+        slices: &mut ChangeCueSlices,
+    ) -> eidos_core::EidosResult<()> {
+        let (width, step) = (slices.width, self.step);
+        let per_row = width.div_ceil(step);
+        let rows_ready = rows_ready.min(slices.height);
+        while slices.next_row < rows_ready {
+            let y = slices.next_row;
+            let index = y / step;
+            let row = rows.row(y)?;
+            let start = index * per_row;
+            let new = &mut slices.samples[start..start + per_row];
+            // The previous frame's samples, or zeros after a size change.
+            let old = self
+                .samples
+                .get(start..start + per_row)
+                .filter(|_| slices.previous);
+            let old_at = |i: usize| old.map_or(0, |old| old[i]);
+            let native = matches!(
+                row.kind(),
+                eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12
+            );
+            if native && row.data().len() >= width {
+                let data = &row.data()[..width];
+                let mut row_total = 0u64;
+                for (i, (sample, chunk)) in new.iter_mut().zip(data.chunks(step)).enumerate() {
+                    let value = chunk[0];
+                    row_total += u64::from(value.abs_diff(old_at(i)));
+                    *sample = value;
+                }
+                slices.total += row_total;
+            } else {
+                for (i, (sample, x)) in new.iter_mut().zip((0..width).step_by(step)).enumerate() {
+                    let value = row.value(x)?;
+                    slices.total += u64::from(value.abs_diff(old_at(i)));
+                    *sample = value;
+                }
+            }
+            slices.next_row += step;
+        }
+        Ok(())
+    }
+
+    /// The measure so far is above `threshold`, so the whole frame's is too
+    /// (the sum only grows): `false` for a first frame or after a size
+    /// change, which measure nothing.
+    pub fn exceeds_so_far(&self, slices: &ChangeCueSlices, threshold: f32) -> bool {
+        slices.previous && slices.total as f32 / slices.count.max(1) as f32 > threshold
+    }
+
+    /// Finishes the measure [`Self::begin_slices`] started on the complete
+    /// `rows`: what [`Self::measure`] returns for them, however the rows
+    /// arrived. The frame's samples become the previous frame's.
+    pub fn finish_slices(
+        &mut self,
+        rows: LumaRows<'_>,
+        slices: &mut ChangeCueSlices,
+    ) -> eidos_core::EidosResult<Option<f32>> {
+        self.advance_slices(rows, slices.height, slices)?;
+        core::mem::swap(&mut self.samples, &mut slices.samples);
+        self.size = Some((slices.width, slices.height));
+        Ok(slices
+            .previous
+            .then(|| slices.total as f32 / slices.count.max(1) as f32))
+    }
+}
+
+/// A [`FrameChangeCue`] measure of a frame whose rows arrive top to bottom:
+/// the frame's samples so far and their summed change. Reused across
+/// frames, so steady state makes no heap allocations.
+#[derive(Clone, Debug, Default)]
+pub struct ChangeCueSlices {
+    width: usize,
+    height: usize,
+    count: usize,
+    previous: bool,
+    /// The next row to measure (a multiple of the step).
+    next_row: usize,
+    total: u64,
+    samples: Vec<u8>,
 }
 
 #[cfg(test)]

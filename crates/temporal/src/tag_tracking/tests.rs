@@ -442,3 +442,71 @@ fn full_search_due_predicts_the_plan_without_planning() {
         tracker.update(core::iter::empty());
     }
 }
+
+#[test]
+fn the_sliced_change_cue_measures_what_the_whole_frame_one_does() {
+    use eidos_core::{
+        BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
+    };
+    let (width, height) = (37usize, 29usize);
+    let pool = BufferPool::with_limits(4, width * height, 4);
+    let frame = |seed: u32| {
+        let mut buffer = pool.lease();
+        buffer.resize(width * height);
+        for (i, value) in buffer.as_mut_slice().iter_mut().enumerate() {
+            *value = ((i as u32)
+                .wrapping_mul(2_654_435_761)
+                .wrapping_add(seed * 97)
+                >> 24) as u8;
+        }
+        let format = MediaFormat::new(
+            FourCc::GREY,
+            Resolution::new(width as u32, height as u32).expect("size"),
+            ColorSpace::Unknown,
+        );
+        FrameLease::single_plane(FrameMeta::new(format, 0), buffer, width * height, width)
+    };
+    fn rows(frame: &FrameLease) -> eidos_frame::LumaRows<'_> {
+        eidos_frame::luma_source(frame, eidos_frame::LumaPolicy::PreferNative)
+            .expect("source")
+            .rows()
+            .expect("rows")
+    }
+    let (mut whole, mut sliced) = (FrameChangeCue::new(4), FrameChangeCue::new(4));
+    let mut slices = ChangeCueSlices::default();
+    for seed in 0..12u32 {
+        let src = frame(seed % 5);
+        let expected = whole.measure(rows(&src)).expect("whole");
+        sliced.begin_slices(width, height, &mut slices);
+        let mut exceeded = false;
+        for mark in [0, 3, 4, 9, 9, 20, 28] {
+            sliced
+                .advance_slices(rows(&src), mark, &mut slices)
+                .expect("advance");
+            // Once above a threshold, the frame's measure is too.
+            exceeded |= sliced.exceeds_so_far(&slices, 30.0);
+        }
+        // A dropped frame leaves the previous samples alone.
+        if seed == 6 {
+            sliced.begin_slices(width, height, &mut slices);
+            sliced
+                .advance_slices(rows(&frame(99)), 20, &mut slices)
+                .expect("dropped");
+            sliced.begin_slices(width, height, &mut slices);
+            sliced
+                .advance_slices(rows(&src), 28, &mut slices)
+                .expect("again");
+        }
+        let got = sliced
+            .finish_slices(rows(&src), &mut slices)
+            .expect("finish");
+        assert_eq!(
+            got.map(f32::to_bits),
+            expected.map(f32::to_bits),
+            "frame {seed}"
+        );
+        if exceeded {
+            assert!(got.is_some_and(|change| change > 30.0), "frame {seed}");
+        }
+    }
+}

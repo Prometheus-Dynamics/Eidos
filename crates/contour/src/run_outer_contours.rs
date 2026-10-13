@@ -163,9 +163,10 @@ impl RunOuterContourScratch {
 /// Joins rows `joined_rows..rows_done` of `runs` into the components of
 /// [`trace_run_outer_contours`], where an earlier call stopped. Rows
 /// `0..rows_done` of `runs` must be finished (their offsets written) and
-/// unchanged since the earlier calls; later rows are not read. Whole-frame
-/// tracing joins the remaining rows itself, so joining as rows arrive and
-/// then tracing gives its contours exactly.
+/// unchanged since the earlier calls; later rows are not read. The sets
+/// are those [`join_all_components`] builds for the whole image, so
+/// [`trace_closed_components`], which joins whatever rows remain, traces
+/// the whole-frame call's contours.
 pub(crate) fn join_run_rows(
     runs: &CompactRunImage,
     rows_done: usize,
@@ -415,11 +416,9 @@ where
     let offsets = runs.row_offsets();
     let mut report = RunOuterContourReport::default();
     if all_runs.is_empty() || offsets.len() != height + 1 {
-        scratch.reset_join();
         return report;
     }
     if is_all_foreground(all_runs, width, height) {
-        scratch.reset_join();
         // The byte-mask path emits every frame-border pixel for a full mask.
         report.components = 1;
         if width as u32 >= gate.min_width && height as u32 >= gate.min_height {
@@ -444,7 +443,6 @@ where
         return report;
     }
 
-    join_run_rows(runs, height, scratch);
     let RunOuterContourScratch {
         parent,
         bounds,
@@ -453,13 +451,11 @@ where
         kept,
         planes,
         contour,
-        join,
         ..
     } = scratch;
-    let root_count = join.root_count;
-    report.substage_ns.join += join.ns;
-    *join = JoinCursor::default();
     let mut clock = PhaseClock::start();
+    let root_count = join_all_components(all_runs, offsets, height, parent, bounds, roots);
+    clock.lap(&mut report.substage_ns.join);
     let run_count = all_runs.len();
     if keep.len() < run_count {
         keep.resize(run_count, false);
@@ -559,6 +555,70 @@ fn is_all_foreground(runs: &[RowRun], width: usize, height: usize) -> bool {
         && runs
             .iter()
             .all(|run| run.start_x == 0 && run.end_x as usize == width)
+}
+
+/// [`join_components`] over every row of a complete image at once (the
+/// whole-frame call's join, kept as its own loop).
+fn join_all_components(
+    runs: &[RowRun],
+    offsets: &[usize],
+    height: usize,
+    parent: &mut Vec<u32>,
+    bounds: &mut Vec<RunBounds>,
+    roots: &mut Vec<u32>,
+) -> usize {
+    for buffer in [&mut *parent, &mut *roots] {
+        if buffer.len() < runs.len() {
+            buffer.resize(runs.len(), 0);
+        }
+    }
+    if bounds.len() < runs.len() {
+        bounds.resize(runs.len(), RunBounds::default());
+    }
+    let parent = &mut parent[..runs.len()];
+    let bounds = &mut bounds[..runs.len()];
+    let roots = &mut roots[..runs.len()];
+    let mut root_count = 0usize;
+    for y in 0..height {
+        let (above_start, above_end) = if y == 0 {
+            (0, 0)
+        } else {
+            (offsets[y - 1], offsets[y])
+        };
+        let mut first_above = above_start;
+        for current in offsets[y]..offsets[y + 1] {
+            let run = runs[current];
+            while first_above < above_end && runs[first_above].end_x < run.start_x {
+                first_above += 1;
+            }
+            let mut above = first_above;
+            if above < above_end && runs[above].start_x <= run.end_x {
+                let mut root = find_root(parent, above as u32);
+                above += 1;
+                while above < above_end && runs[above].start_x <= run.end_x {
+                    let other = find_root(parent, above as u32);
+                    if other != root {
+                        let (low, high) = (root.min(other), root.max(other));
+                        parent[high as usize] = low;
+                        let merged = bounds[high as usize];
+                        bounds[low as usize].merge(&merged);
+                        root = low;
+                    }
+                    above += 1;
+                }
+                parent[current] = root;
+                let entry = &mut bounds[root as usize];
+                *entry = entry.with_run(run, y);
+                entry.links += (above - first_above - 1) as u32;
+            } else {
+                parent[current] = current as u32;
+                bounds[current] = RunBounds::of_run(run, y);
+                roots[root_count] = current as u32;
+                root_count += 1;
+            }
+        }
+    }
+    root_count
 }
 
 /// Union-find over runs with 8-connectivity: a run joins every run of the
