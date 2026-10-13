@@ -28,6 +28,9 @@ pub use styx_core::{
         FrameStorageKind, MediaFormat, PackedChannelOrder, PackedPixelSchema, PlaneSchema,
         Resolution,
     },
+    // One row of `box_downscale_luma_in`: lets a level arriving by rows be
+    // downscaled row by row into the same pixels.
+    simd::box2_row,
 };
 
 extern crate alloc;

@@ -97,6 +97,7 @@
 //! heap allocation.
 
 use super::CoarseSearch;
+use super::coarse::CoarseSlices;
 use crate::EidosResult;
 use eidos_aruco::{
     ArucoDetection2d, ArucoDetections, ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuad, ArucoQuads,
@@ -246,6 +247,8 @@ pub struct TrackedTagSlices {
     fine: FineEarly,
     /// The frame's change measure, taken as the level's rows arrive.
     cue: ChangeCueSlices,
+    /// The coarse pass the planned frame runs, searched early.
+    coarse: CoarseSlices,
     cue_on: bool,
     /// Scratch windows, level or frame pixels.
     rois: Vec<FrameRoi>,
@@ -492,6 +495,7 @@ impl TrackedTagDetector {
         slices.full = self.tracker.full_search_due(None);
         slices.windows.clear();
         slices.fine.clear();
+        CoarseSearch::stop_slices(&mut slices.coarse);
         slices.cue_on = self.tracker.config().change_threshold > 0.0;
         if slices.cue_on {
             let rows = eidos_frame::luma_source(args.level, eidos_frame::LumaPolicy::PreferNative)?
@@ -525,6 +529,14 @@ impl TrackedTagDetector {
                 &mut slices.windows.rois,
             );
             slices.windows.spans.resize(slices.windows.rois.len(), None);
+            // The coarse pass runs on the first tracked frame with room for
+            // it after a full search (and no recovery pass, known only at
+            // the end).
+            let coarse_planned =
+                self.coarse_due && coarse_fits(planned.rois(), frame_size, level_size);
+            if let (Some(coarse), true) = (self.coarse.as_mut(), coarse_planned) {
+                coarse.begin_slices(args.frame, args.level, &mut slices.coarse)?;
+            }
             if let Some(fine) = self.fine.as_ref() {
                 // The band due and the frame windows, and the frame rows
                 // their searches and decodes read.
@@ -532,9 +544,7 @@ impl TrackedTagDetector {
                 let band = fine.band_due(frame_size);
                 // The band runs on a light tracked frame with no coarse
                 // pass (and no recovery pass, known only at the end).
-                let coarse = self.coarse.is_some()
-                    && self.coarse_due
-                    && coarse_fits(planned.rois(), frame_size, level_size);
+                let coarse = self.coarse.is_some() && coarse_planned;
                 let room = fine_band_fits(planned.rois(), frame_size, level_size);
                 early.band = (room && !coarse).then_some(band);
                 fine.search.level_window_rois(
@@ -588,6 +598,7 @@ impl TrackedTagDetector {
                 slices.full = true;
                 slices.windows.clear();
                 slices.fine.clear();
+                CoarseSearch::stop_slices(&mut slices.coarse);
                 self.search
                     .begin_full_slices(args.level, &mut slices.level)?;
             }
@@ -598,6 +609,9 @@ impl TrackedTagDetector {
         } else {
             self.search
                 .advance_windows(args.level, level_rows, &mut slices.windows)?;
+            if let Some(coarse) = self.coarse.as_mut() {
+                coarse.advance_slices(args.level, level_rows, &mut slices.coarse)?;
+            }
             if let Some(fine) = self.fine.as_mut() {
                 let early = &mut slices.fine;
                 if let Some(band) = early.band
@@ -654,6 +668,7 @@ impl TrackedTagDetector {
         slices.full = false;
         slices.windows.clear();
         slices.fine.clear();
+        CoarseSearch::stop_slices(&mut slices.coarse);
     }
 
     /// Detects the tags of one frame into `out`; see the module docs.
@@ -826,7 +841,8 @@ impl TrackedTagDetector {
                 Some(_) => self.coarse_due = true,
                 None if self.coarse_due && coarse_room && !report.recovery_pass => {
                     self.coarse_due = false;
-                    self.coarse_pass(args, &mut report, out)?;
+                    let early = slices.as_deref_mut().map(|slices| &mut slices.coarse);
+                    self.coarse_pass(args, &mut report, early, out)?;
                 }
                 None => {}
             }
@@ -874,7 +890,7 @@ impl TrackedTagDetector {
         let mut report = self.apply_into(TrackedTagArgs { frame, level }, out)?;
         if self.coarse.is_some() {
             self.coarse_due = false;
-            self.coarse_pass(TrackedTagArgs { frame, level }, &mut report, out)?;
+            self.coarse_pass(TrackedTagArgs { frame, level }, &mut report, None, out)?;
         }
         Ok(report)
     }
@@ -913,17 +929,28 @@ impl TrackedTagDetector {
         &mut self,
         args: TrackedTagArgs<'_>,
         report: &mut TrackedFrameReport,
+        early: Option<&mut CoarseSlices>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
         let Some(coarse) = self.coarse.as_mut() else {
             return Ok(());
         };
-        report.coarse_pixels = coarse.apply_into(
-            args.frame,
-            args.level,
-            self.edge_offset,
-            &mut self.window_subpixel,
-        )?;
+        report.coarse_pixels = match early {
+            // Built and searched as the level's rows arrived.
+            Some(early) => coarse.finish_slices_into(
+                args.frame,
+                args.level,
+                self.edge_offset,
+                &mut self.window_subpixel,
+                early,
+            )?,
+            None => coarse.apply_into(
+                args.frame,
+                args.level,
+                self.edge_offset,
+                &mut self.window_subpixel,
+            )?,
+        };
         if self.window_subpixel.items.is_empty() {
             return Ok(());
         }

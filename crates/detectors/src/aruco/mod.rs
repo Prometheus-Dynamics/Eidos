@@ -74,7 +74,7 @@ mod detector;
 mod prepared;
 mod tracked;
 
-pub use coarse::CoarseSearch;
+pub use coarse::{CoarseSearch, CoarseSlices};
 pub use eidos_temporal::{
     FramePlan, FullSearchReason, LossSearch, TagTrack, TagTracker, TagTrackerConfig, TrackRoi,
     TrackUpdate,

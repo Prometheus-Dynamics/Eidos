@@ -19,9 +19,22 @@
 use crate::EidosResult;
 use eidos_aruco::{
     ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinder, CandidateQuadFinderConfig,
-    CompactRunImage, RefinedCorners, rescale_quads_subpixel,
+    CompactRunImage, CompactRunSlices, RefinedCorners, RunQuadSlices, rescale_quads_subpixel,
 };
-use eidos_core::{BufferPool, EidosError, FrameLease, box_downscale_luma_in};
+use eidos_core::{BufferPool, EidosError, FrameLease, box_downscale_luma_in, box2_row};
+
+/// A coarse search of a level whose rows arrive top to bottom
+/// ([`CoarseSearch::begin_slices`]): the coarse rows built so far and the
+/// sliced mask and quad passes over them.
+#[derive(Clone, Debug, Default)]
+pub struct CoarseSlices {
+    active: bool,
+    /// Coarse rows built from the level so far.
+    rows_built: usize,
+    runs: CompactRunImage,
+    mask: CompactRunSlices,
+    quads: RunQuadSlices,
+}
 
 /// The coarse quad search; see the module docs. Scratch lives in the stage;
 /// after warm-up no call allocates.
@@ -98,6 +111,170 @@ impl CoarseSearch {
             subpixel,
         );
         Ok(u64::from(cw) * u64::from(ch))
+    }
+
+    /// Starts [`Self::apply_into`] on a `level` whose rows arrive top to
+    /// bottom: the coarse level is built from `level` row by row as its
+    /// rows land ([`Self::advance_slices`]) and searched as it fills.
+    /// Returns `false`, starting nothing, when `frame` carries its own
+    /// coarse level, which the search then reads whole.
+    pub fn begin_slices(
+        &mut self,
+        frame: &FrameLease,
+        level: &FrameLease,
+        slices: &mut CoarseSlices,
+    ) -> EidosResult<bool> {
+        slices.active = false;
+        let (lw, lh) = size_of(level);
+        let want = (lw / 2, lh / 2);
+        if (1..=4u8).any(|k| frame.pyramid_level(k).is_some_and(|l| size_of(l) == want)) {
+            return Ok(false);
+        }
+        // The buffer and frame description of the coarse level; its rows
+        // are rewritten from the level's as they land. The last frame's
+        // coarse level serves when it has this one's size and the level is
+        // uncropped (the search reads only its size and pixels).
+        let reuse = level.meta().crop.is_none()
+            && self
+                .built
+                .as_ref()
+                .is_some_and(|built| size_of(built) == want && built.meta().crop.is_none());
+        if !reuse {
+            let built = box_downscale_luma_in(level, 1, &self.pool).map_err(|_| {
+                EidosError::InvalidFrameDescriptor {
+                    reason: "coarse level could not be built from the level",
+                }
+            })?;
+            self.built = Some(built);
+        }
+        let built = self
+            .built
+            .as_ref()
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "coarse level missing",
+            })?;
+        self.mask_prep
+            .begin_runs_slices(built, &mut slices.runs, &mut slices.mask)?;
+        self.quad_finder.begin_runs_slices(&mut slices.quads);
+        slices.rows_built = 0;
+        slices.active = true;
+        Ok(true)
+    }
+
+    /// Builds the coarse rows that level rows `0..level_rows` complete
+    /// (coarse row `y` reads level rows `2y` and `2y + 1`) and searches the
+    /// coarse rows they finish.
+    pub fn advance_slices(
+        &mut self,
+        level: &FrameLease,
+        level_rows: usize,
+        slices: &mut CoarseSlices,
+    ) -> EidosResult<()> {
+        if !slices.active {
+            return Ok(());
+        }
+        let built = self
+            .built
+            .as_mut()
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "coarse level missing",
+            })?;
+        let (cw, ch) = size_of(built);
+        let ready = (level_rows / 2).min(ch as usize);
+        if ready > slices.rows_built {
+            let source = level
+                .luma_rows()
+                .map_err(|_| EidosError::InvalidFrameDescriptor {
+                    reason: "coarse level source has no luma rows",
+                })?;
+            let first = slices.rows_built;
+            let mut result = Ok(());
+            built
+                .visible_rows_mut(0)
+                .map_err(|_| EidosError::InvalidFrameDescriptor {
+                    reason: "coarse level rows are not writable",
+                })?
+                .for_each_row_mut(|y, mut row| {
+                    if y < first || y >= ready || result.is_err() {
+                        return;
+                    }
+                    match (source.row(2 * y), source.row(2 * y + 1)) {
+                        (Some(top), Some(bottom)) => {
+                            box2_row(
+                                top.data(),
+                                bottom.data(),
+                                &mut row.data()[..cw as usize],
+                                cw as usize,
+                            );
+                        }
+                        _ => {
+                            result = Err(EidosError::InvalidFrameDescriptor {
+                                reason: "coarse level source rows missing",
+                            })
+                        }
+                    }
+                });
+            result?;
+            slices.rows_built = ready;
+        }
+        let built = self
+            .built
+            .as_ref()
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "coarse level missing",
+            })?;
+        let done = self.mask_prep.advance_runs_slices(
+            built,
+            slices.rows_built,
+            &mut slices.runs,
+            &mut slices.mask,
+        )?;
+        self.quad_finder
+            .advance_runs_slices(&slices.runs, done, &mut slices.quads)
+    }
+
+    /// [`Self::apply_into`] on the complete `level` of a sliced search:
+    /// the same sub-pixel quads and return value, with the coarse level
+    /// built and searched as its rows arrived. Runs [`Self::apply_into`]
+    /// when the search was not sliced.
+    pub fn finish_slices_into(
+        &mut self,
+        frame: &FrameLease,
+        level: &FrameLease,
+        edge_offset: f32,
+        subpixel: &mut RefinedCorners,
+        slices: &mut CoarseSlices,
+    ) -> EidosResult<u64> {
+        if !slices.active {
+            return self.apply_into(frame, level, edge_offset, subpixel);
+        }
+        let (_, lh) = size_of(level);
+        self.advance_slices(level, lh as usize, slices)?;
+        slices.active = false;
+        let frame_size = size_of(frame);
+        let built = self
+            .built
+            .as_ref()
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "coarse level missing",
+            })?;
+        let (cw, ch) = size_of(built);
+        self.quad_finder
+            .finish_runs_slices(&slices.runs, &mut slices.quads, &mut self.quads)?;
+        rescale_quads_subpixel(
+            &self.quads,
+            (cw as usize, ch as usize),
+            (frame_size.0 as usize, frame_size.1 as usize),
+            edge_offset,
+            subpixel,
+        );
+        Ok(u64::from(cw) * u64::from(ch))
+    }
+
+    /// Drops a sliced search: the next [`Self::finish_slices_into`] runs
+    /// [`Self::apply_into`].
+    pub fn stop_slices(slices: &mut CoarseSlices) {
+        slices.active = false;
     }
 
     /// Coarse quads of the last [`Self::apply_into`], coarse-level pixels.
