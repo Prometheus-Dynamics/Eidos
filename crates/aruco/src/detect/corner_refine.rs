@@ -2,13 +2,21 @@
 //! background.
 //!
 //! For each side of a quad, luma is sampled along the side's outward normal
-//! at points spread over the middle 70 % of the side; the strongest
-//! dark-to-light step of each profile is located with parabolic sub-sample
-//! interpolation. A total-least-squares line is fit through those edge
-//! points and neighbouring lines are intersected. A wide first pass
-//! (radius 6 % of the side, 3..12 px) recovers corners that polygon
-//! approximation or a 2x-downscaled candidate search cut off; a narrow
-//! second pass (1.5 px) polishes the fit.
+//! at points spread along the side, an edge point is found on each profile,
+//! a total-least-squares line is fit through those points and neighbouring
+//! lines are intersected.
+//!
+//! A wide first pass (radius 6 % of the side, 3..12 px, half a point per
+//! pixel over the middle 70 % of the side) takes the strongest dark-to-light
+//! step of each profile, with parabolic sub-sample interpolation; it
+//! recovers corners that polygon approximation or a 2x-downscaled candidate
+//! search cut off. One or two polishing passes (two below 32 px of side)
+//! then sample one point per pixel (at most `max_side_samples`) over
+//! the middle 90 % of the side, take the centroid of the positive gradient
+//! inside a window of a tenth of the side (1.5..3 px) and fit each line
+//! weighted by the gradient mass, as AprilTag's edge refinement does; the
+//! centroid uses the whole blurred edge instead of its peak and roughly
+//! halves the corner jitter on noisy frames.
 
 use crate::decode::luma_plane::StridedLuma;
 use crate::{
@@ -24,6 +32,16 @@ const MAX_PROFILE: usize = 64;
 const MAX_SIDE_SAMPLES: usize = 64;
 /// Shortest side the refiner accepts, in pixels.
 const MIN_SIDE_LENGTH: f32 = 8.0;
+/// Polishing passes after the first pass: two on small quads, whose few
+/// edge points leave the first polish noisier, one from
+/// [`ONE_POLISH_SIDE`] px of mean side up.
+const POLISH_PASSES: usize = 2;
+const ONE_POLISH_SIDE: f32 = 32.0;
+/// Polish window radius as a fraction of the side, and its smallest value.
+const POLISH_RATE: f32 = 0.1;
+const MIN_POLISH_RADIUS: f32 = 1.5;
+/// Radius of the decoder retry's single peak polish.
+const RETRY_POLISH_RADIUS: f32 = 1.5;
 
 /// Tuning of [`CornerRefiner`].
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
@@ -41,15 +59,17 @@ pub struct CornerRefinerConfig {
     pub min_radius: f32,
     #[param(default = 12.0, range(0.5, 15.75))]
     pub max_radius: f32,
-    /// Radius of the second, polishing pass; `0.0` skips it.
-    #[param(default = 1.5, range(0.0, 15.75))]
+    /// Largest radius of the polishing passes, whose window is a tenth of
+    /// the side (at least 1.5 px); `0.0` skips them.
+    #[param(default = 3.0, range(0.0, 15.75))]
     pub polish_radius: f32,
     /// Weakest accepted step, as the central luma difference across one
     /// pixel (two profile steps).
     #[param(default = 4.0, range(0.0, 255.0))]
     pub min_step: f32,
-    /// Edge points per side are `side / 2`, clamped to `4..=max_side_samples`
-    /// (at most 64).
+    /// First-pass edge points per side are `side / 2`, clamped to
+    /// `4..=max_side_samples` (at most 64); the polishing passes take one
+    /// per pixel, from 8 up to the same bound.
     #[param(default = 32, range(4, 64))]
     pub max_side_samples: usize,
 }
@@ -59,7 +79,7 @@ impl CornerRefinerConfig {
         search_rate: 0.06,
         min_radius: 3.0,
         max_radius: 12.0,
-        polish_radius: 1.5,
+        polish_radius: 3.0,
         min_step: 4.0,
         max_side_samples: 32,
     };
@@ -222,8 +242,14 @@ fn refine_from(
 ) -> RefinedQuad {
     let mut clock = crate::stage_record::StageClock::start();
     let phases = &mut report.substage_ns;
-    let Some(first) = refine_pass_timed(plane, coarse.corners, None, config, &mut clock, phases)
-    else {
+    let Some(first) = refine_pass_timed(
+        plane,
+        coarse.corners,
+        Pass::Wide,
+        config,
+        &mut clock,
+        phases,
+    ) else {
         report.unrefined_count += 1;
         return coarse;
     };
@@ -233,14 +259,7 @@ fn refine_from(
     report.refined_count += 1;
     let corners = if config.polish_radius > 0.0 {
         let phases = &mut report.substage_ns;
-        match refine_pass_timed(
-            plane,
-            first,
-            Some(config.polish_radius),
-            config,
-            &mut clock,
-            phases,
-        ) {
+        match polish(plane, first, config, &mut clock, phases) {
             Some(polished) => polished,
             None => {
                 report.polish_fallback_count += 1;
@@ -256,20 +275,64 @@ fn refine_from(
     }
 }
 
-/// Both passes of [`CornerRefiner`] on `corners`; `None` when the first
-/// pass fails. A failed polish keeps the first pass.
+/// The decoder's corner retry: the first pass of [`CornerRefiner`] and,
+/// unless `polish_radius` is `0.0`, one peak polish of
+/// [`RETRY_POLISH_RADIUS`]; `None` when the first pass fails. A failed polish
+/// keeps the first pass. The retry only resamples the grid, so it keeps the
+/// cheaper peak fit, whose corners decode the same tags.
 pub(crate) fn refine_corners(
     plane: StridedLuma<'_>,
     corners: [PointF; 4],
     config: CornerRefinerConfig,
 ) -> Option<[PointF; 4]> {
-    let first = refine_pass(plane, corners, None, config)?;
+    let first = refine_pass(plane, corners, Pass::Wide, config)?;
     if config.polish_radius > 0.0 {
         return Some(
-            refine_pass(plane, first, Some(config.polish_radius), config).unwrap_or(first),
+            refine_pass(plane, first, Pass::Peak(RETRY_POLISH_RADIUS), config).unwrap_or(first),
         );
     }
     Some(first)
+}
+
+/// One refinement pass: how far each profile reaches and how its edge
+/// point is found.
+#[derive(Clone, Copy)]
+enum Pass {
+    /// The first pass: radius `search_rate` of the side, strongest step.
+    Wide,
+    /// Strongest step within this radius.
+    Peak(f32),
+    /// Gradient centroid within a tenth of the side, at most this radius.
+    Centroid(f32),
+}
+
+/// Polishing passes on the first pass's `corners`: one or
+/// [`POLISH_PASSES`] gradient-centroid line fits; `None` when the first of them fails, and a
+/// later failure keeps the pass before it.
+fn polish<C: StageLapLive>(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    config: CornerRefinerConfig,
+    clock: &mut C,
+    phases: &mut crate::RefineSubstageNs,
+) -> Option<[PointF; 4]> {
+    let pass = Pass::Centroid(config.polish_radius);
+    let mut current = refine_pass_timed(plane, corners, pass, config, clock, phases)?;
+    let perimeter = (0..4)
+        .map(|k| distance(current[k], current[(k + 1) % 4]))
+        .sum::<f32>();
+    let passes = if perimeter >= 4.0 * ONE_POLISH_SIDE {
+        1
+    } else {
+        POLISH_PASSES
+    };
+    for _ in 1..passes {
+        match refine_pass_timed(plane, current, pass, config, clock, phases) {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+    Some(current)
 }
 
 /// A fitted line: a point on it and its unit direction.
@@ -282,13 +345,13 @@ struct Line {
 fn refine_pass(
     plane: StridedLuma<'_>,
     corners: [PointF; 4],
-    radius: Option<f32>,
+    pass: Pass,
     config: CornerRefinerConfig,
 ) -> Option<[PointF; 4]> {
     refine_pass_timed(
         plane,
         corners,
-        radius,
+        pass,
         config,
         &mut eidos_core::stage_timing::NoLapClock,
         &mut crate::RefineSubstageNs::default(),
@@ -301,7 +364,7 @@ fn refine_pass(
 fn refine_pass_timed<C: StageLapLive>(
     plane: StridedLuma<'_>,
     corners: [PointF; 4],
-    radius: Option<f32>,
+    pass: Pass,
     config: CornerRefinerConfig,
     clock: &mut C,
     phases: &mut crate::RefineSubstageNs,
@@ -317,6 +380,7 @@ fn refine_pass_timed<C: StageLapLive>(
         dir: PointF::default(),
     }; 4];
     let mut points = [PointF::default(); MAX_SIDE_SAMPLES];
+    let mut weights = [1.0f32; MAX_SIDE_SAMPLES];
     for side in 0..4 {
         let (a, b) = (corners[side], corners[(side + 1) % 4]);
         let length = distance(a, b);
@@ -341,14 +405,30 @@ fn refine_pass_timed<C: StageLapLive>(
                 y: -normal.y,
             };
         }
-        let side_radius = radius
-            .unwrap_or((config.search_rate * length).clamp(config.min_radius, config.max_radius))
-            .min(((MAX_PROFILE - 1) as f32 * PROFILE_STEP) * 0.5);
+        // The centroid window is a tenth of the side, on the profile grid so
+        // it is centred on the current line: wide enough to hold the
+        // blurred edge, short of the next cell edge inward.
+        let centroid = matches!(pass, Pass::Centroid(_));
+        let side_radius = match pass {
+            Pass::Wide => (config.search_rate * length).clamp(config.min_radius, config.max_radius),
+            Pass::Peak(radius) => radius,
+            Pass::Centroid(largest) => {
+                ((POLISH_RATE * length).clamp(MIN_POLISH_RADIUS, largest.max(MIN_POLISH_RADIUS))
+                    / PROFILE_STEP)
+                    .round()
+                    * PROFILE_STEP
+            }
+        }
+        .min(((MAX_PROFILE - 1) as f32 * PROFILE_STEP) * 0.5);
         max_radius = max_radius.max(side_radius);
-        let samples = ((length / 2.0) as usize).clamp(4, max_samples);
+        let (samples, span) = if centroid {
+            ((length as usize).clamp(8, max_samples.max(8)), 0.9)
+        } else {
+            (((length / 2.0) as usize).clamp(4, max_samples), 0.7)
+        };
         let mut count = 0usize;
         for k in 0..samples {
-            let t = 0.15 + 0.7 * k as f32 / (samples - 1) as f32;
+            let t = (1.0 - span) * 0.5 + span * k as f32 / (samples - 1) as f32;
             let p = PointF {
                 x: (b.x - a.x) * t + a.x,
                 y: (b.y - a.y) * t + a.y,
@@ -358,11 +438,14 @@ fn refine_pass_timed<C: StageLapLive>(
                 phases.sample_loads +=
                     4 * (((2.0 * side_radius / PROFILE_STEP) as u64 + 1).min(MAX_PROFILE as u64));
             }
-            if let Some(offset) = edge_offset(plane, p, normal, side_radius, config.min_step) {
+            if let Some((offset, weight)) =
+                edge_offset(plane, p, normal, side_radius, config.min_step, centroid)
+            {
                 points[count] = PointF {
                     x: normal.x * offset + p.x,
                     y: normal.y * offset + p.y,
                 };
+                weights[count] = if centroid { weight } else { 1.0 };
                 count += 1;
             }
         }
@@ -370,7 +453,7 @@ fn refine_pass_timed<C: StageLapLive>(
         if count < samples / 2 + 1 {
             return None;
         }
-        lines[side] = fit_line(&points[..count]);
+        lines[side] = fit_line(&points[..count], &weights[..count]);
         clock.lap(&mut phases.fit);
     }
     let mut refined = [PointF::default(); 4];
@@ -403,15 +486,19 @@ impl StageLapLive for eidos_core::stage_timing::NoLapClock {
     const LIVE: bool = false;
 }
 
-/// Signed distance along `normal` from `p` to the strongest dark-to-light
-/// step within `radius`, with parabolic sub-sample interpolation.
+/// Signed distance along `normal` from `p` to the dark-to-light edge within
+/// `radius`, and the edge's weight: with `centroid`, the centroid of the
+/// positive gradient and its sum, else the strongest step with parabolic
+/// sub-sample interpolation and its height. `None` when the strongest step
+/// is under `min_step`.
 fn edge_offset(
     plane: StridedLuma<'_>,
     p: PointF,
     normal: PointF,
     radius: f32,
     min_step: f32,
-) -> Option<f32> {
+    centroid: bool,
+) -> Option<(f32, f32)> {
     let n = ((2.0 * radius / PROFILE_STEP) as usize + 1).min(MAX_PROFILE);
     if n < 3 {
         return None;
@@ -451,6 +538,17 @@ fn edge_offset(
     if peak.is_nan() || peak < min_step {
         return None;
     }
+    if centroid {
+        let (mut sum, mut moment) = (0.0f32, 0.0f32);
+        for g in 0..gradient_len {
+            let value = gradient_at(g);
+            if value > 0.0 {
+                sum += value;
+                moment += value * (g + 1) as f32;
+            }
+        }
+        return Some((-radius + moment / sum * PROFILE_STEP, sum));
+    }
     let mut shift = 0.0f32;
     if best > 0 && best + 1 < gradient_len {
         let (left, right) = (gradient_at(best - 1), gradient_at(best + 1));
@@ -459,27 +557,30 @@ fn edge_offset(
             shift = (0.5 * (left - right) / denom).clamp(-0.5, 0.5);
         }
     }
-    Some(-radius + (best + 1) as f32 * PROFILE_STEP + shift * PROFILE_STEP)
+    Some((
+        -radius + (best + 1) as f32 * PROFILE_STEP + shift * PROFILE_STEP,
+        peak,
+    ))
 }
 
 /// Total least squares line through `points`.
-fn fit_line(points: &[PointF]) -> Line {
-    let count = points.len() as f32;
-    let (mut sum_x, mut sum_y) = (0.0f32, 0.0f32);
-    for point in points {
-        sum_x += point.x;
-        sum_y += point.y;
+fn fit_line(points: &[PointF], weights: &[f32]) -> Line {
+    let (mut total, mut sum_x, mut sum_y) = (0.0f32, 0.0f32, 0.0f32);
+    for (point, &w) in points.iter().zip(weights) {
+        total += w;
+        sum_x += w * point.x;
+        sum_y += w * point.y;
     }
     let mean = PointF {
-        x: sum_x / count,
-        y: sum_y / count,
+        x: sum_x / total,
+        y: sum_y / total,
     };
     let (mut sxx, mut sxy, mut syy) = (0.0f32, 0.0f32, 0.0f32);
-    for point in points {
+    for (point, &w) in points.iter().zip(weights) {
         let (dx, dy) = (point.x - mean.x, point.y - mean.y);
-        sxx += dx * dx;
-        sxy += dx * dy;
-        syy += dy * dy;
+        sxx += w * dx * dx;
+        sxy += w * dx * dy;
+        syy += w * dy * dy;
     }
     let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
     let (sin, cos) = angle.sin_cos();

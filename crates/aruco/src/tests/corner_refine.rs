@@ -127,6 +127,78 @@ fn recovers_a_corner_cut_short() {
     );
 }
 
+/// 64x64 frame of a dark 20 px square rotated by 20 degrees about
+/// (32.3, 31.7), area-sampled 8x8 per pixel, plus uniform +-6 grey noise
+/// from `seed`; returns it with the square's corners.
+fn small_tilted_square(seed: u32) -> (FrameLease, [(f32, f32); 4]) {
+    let (cx, cy, half) = (32.3f32, 31.7f32, 10.0f32);
+    let (sin, cos) = 20f32.to_radians().sin_cos();
+    let corners = [(-half, -half), (half, -half), (half, half), (-half, half)]
+        .map(|(u, v)| (cx + u * cos - v * sin, cy + u * sin + v * cos));
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: 64,
+        height: 64,
+    })
+    .pattern(FixturePattern::Solid(0))
+    .build()
+    .expect("frame");
+    let mut seed = seed.wrapping_mul(0x9e37_79b9) ^ 0x2545_f491;
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data().iter_mut().enumerate() {
+                let mut inside = 0u32;
+                for sy in 0..8 {
+                    for sx in 0..8 {
+                        let px = x as f32 - 0.5 + (sx as f32 + 0.5) / 8.0 - cx;
+                        let py = y as f32 - 0.5 + (sy as f32 + 0.5) / 8.0 - cy;
+                        let (u, v) = (px * cos + py * sin, -px * sin + py * cos);
+                        inside += u32::from(u.abs() < half && v.abs() < half);
+                    }
+                }
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 24) as f32 / 255.0 * 12.0 - 6.0;
+                *value = (200.0 - 160.0 * inside as f32 / 64.0 + noise).round() as u8;
+            }
+        });
+    (frame, corners)
+}
+
+#[test]
+fn small_tilted_square_corners_are_accurate_and_steady_under_noise() {
+    // Sixteen noisy frames of one scene: every corner within a tenth of a
+    // pixel, and the rms spread around each corner's mean (the jitter a
+    // static tag shows) under 0.03 px.
+    let mut sum = [(0.0f32, 0.0f32); 4];
+    let mut runs = Vec::new();
+    for seed in 0..16 {
+        let (frame, truth) = small_tilted_square(seed);
+        let input = quad(truth.map(|(x, y)| (x.round() as i32, y.round() as i32)));
+        let refined = refine_one(&frame, input);
+        assert!(refined.refined);
+        for (k, (corner, expected)) in refined.corners.iter().zip(truth).enumerate() {
+            assert!(
+                distance(*corner, expected) < 0.1,
+                "seed {seed}: {corner:?} vs {expected:?}"
+            );
+            sum[k].0 += corner.x;
+            sum[k].1 += corner.y;
+        }
+        runs.push(refined.corners);
+    }
+    let count = runs.len() as f32;
+    let mean = sum.map(|(x, y)| (x / count, y / count));
+    let mut squares = 0.0f32;
+    for corners in &runs {
+        for (corner, centre) in corners.iter().zip(mean) {
+            squares += distance(*corner, centre).powi(2);
+        }
+    }
+    let jitter = (squares / (4.0 * count)).sqrt();
+    assert!(jitter < 0.03, "jitter {jitter}");
+}
+
 #[test]
 fn flat_frame_keeps_the_input_corners() {
     let frame = FrameFixture::new(FixtureSize {

@@ -422,10 +422,10 @@ pub struct RefineConfig {
     )]
     pub max_radius: f32,
     #[port(
-        default = 1.5,
+        default = 3.0,
         min = 0.0,
         max = 15.75,
-        description = "Radius of the second, polishing pass; 0 skips it."
+        description = "Largest radius of the polishing passes (a tenth of the side, at least 1.5 px); 0 skips them."
     )]
     pub polish_radius: f32,
     #[port(
@@ -450,7 +450,7 @@ impl Default for RefineConfig {
             search_rate: 0.06,
             min_radius: 3.0,
             max_radius: 12.0,
-            polish_radius: 1.5,
+            polish_radius: 3.0,
             min_step: 4.0,
             max_side_samples: 32,
         }

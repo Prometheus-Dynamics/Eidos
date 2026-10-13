@@ -222,10 +222,10 @@ pub struct TrackedDetectConfig {
     )]
     pub max_radius: f32,
     #[port(
-        default = 1.5,
+        default = 3.0,
         min = 0.0,
         max = 15.75,
-        description = "Radius of the second, polishing pass; 0 skips it."
+        description = "Largest radius of the polishing passes (a tenth of the side, at least 1.5 px); 0 skips them."
     )]
     pub polish_radius: f32,
     #[port(

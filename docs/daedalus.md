@@ -340,7 +340,7 @@ the variants) and take a variant by name, case-insensitive, or by index.
 | --- | --- | --- | --- | --- |
 | `search_rate` | float | 0.06 | 0..=0.5 | First-pass radius, fraction of the side |
 | `min_radius`, `max_radius` | float | 3, 12 | 0.5..=15.75 | Bounds of the first-pass radius |
-| `polish_radius` | float | 1.5 | 0..=15.75 | Second pass; 0 skips it |
+| `polish_radius` | float | 3 | 0..=15.75 | Largest polishing radius; 0 skips polishing |
 | `min_step` | float | 4 | 0..=255 | Weakest accepted edge step |
 | `max_side_samples` | int | 32 | 4..=64 | Edge points per side |
 
