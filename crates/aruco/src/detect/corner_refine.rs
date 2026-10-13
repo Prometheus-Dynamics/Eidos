@@ -6,12 +6,12 @@
 //! a total-least-squares line is fit through those points and neighbouring
 //! lines are intersected.
 //!
-//! A wide first pass (radius 6 % of the side, 3..12 px, half a point per
-//! pixel over the middle 70 % of the side) takes the strongest dark-to-light
+//! A wide first pass (radius 6 % of the side, 3..12 px, a point every four
+//! pixels over the middle 70 % of the side) takes the strongest dark-to-light
 //! step of each profile, with parabolic sub-sample interpolation; it
 //! recovers corners that polygon approximation or a 2x-downscaled candidate
 //! search cut off. One or two polishing passes (two below 32 px of side)
-//! then sample one point per pixel (at most `max_side_samples`) over
+//! then sample a point every two pixels (at most `max_side_samples`) over
 //! the middle 90 % of the side, take the centroid of the positive gradient
 //! inside a window of a tenth of the side (1.5..3 px) and fit each line
 //! weighted by the gradient mass, as AprilTag's edge refinement does; the
@@ -42,6 +42,12 @@ const POLISH_RATE: f32 = 0.1;
 const MIN_POLISH_RADIUS: f32 = 1.5;
 /// Radius of the decoder retry's single peak polish.
 const RETRY_POLISH_RADIUS: f32 = 1.5;
+/// Edge points per pixel of side: the stage's first pass, which the
+/// polish then corrects, the decoder retry's first pass, whose corners are
+/// read as they are, and the polishing passes.
+const STAGE_WIDE_DENSITY: f32 = 0.25;
+const RETRY_WIDE_DENSITY: f32 = 0.5;
+const POLISH_DENSITY: f32 = 0.5;
 
 /// Tuning of [`CornerRefiner`].
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
@@ -67,9 +73,9 @@ pub struct CornerRefinerConfig {
     /// pixel (two profile steps).
     #[param(default = 4.0, range(0.0, 255.0))]
     pub min_step: f32,
-    /// First-pass edge points per side are `side / 2`, clamped to
-    /// `4..=max_side_samples` (at most 64); the polishing passes take one
-    /// per pixel, from 8 up to the same bound.
+    /// Most edge points per side (at most 64): the first pass takes one
+    /// every four pixels of side, at least 4, and the polishing passes one
+    /// every two pixels, at least 8.
     #[param(default = 32, range(4, 64))]
     pub max_side_samples: usize,
 }
@@ -245,7 +251,7 @@ fn refine_from(
     let Some(first) = refine_pass_timed(
         plane,
         coarse.corners,
-        Pass::Wide,
+        Pass::Wide(STAGE_WIDE_DENSITY),
         config,
         &mut clock,
         phases,
@@ -285,7 +291,7 @@ pub(crate) fn refine_corners(
     corners: [PointF; 4],
     config: CornerRefinerConfig,
 ) -> Option<[PointF; 4]> {
-    let first = refine_pass(plane, corners, Pass::Wide, config)?;
+    let first = refine_pass(plane, corners, Pass::Wide(RETRY_WIDE_DENSITY), config)?;
     if config.polish_radius > 0.0 {
         return Some(
             refine_pass(plane, first, Pass::Peak(RETRY_POLISH_RADIUS), config).unwrap_or(first),
@@ -298,8 +304,9 @@ pub(crate) fn refine_corners(
 /// point is found.
 #[derive(Clone, Copy)]
 enum Pass {
-    /// The first pass: radius `search_rate` of the side, strongest step.
-    Wide,
+    /// The first pass: radius `search_rate` of the side, strongest step,
+    /// this many edge points per pixel of side.
+    Wide(f32),
     /// Strongest step within this radius.
     Peak(f32),
     /// Gradient centroid within a tenth of the side, at most this radius.
@@ -410,7 +417,9 @@ fn refine_pass_timed<C: StageLapLive>(
         // blurred edge, short of the next cell edge inward.
         let centroid = matches!(pass, Pass::Centroid(_));
         let side_radius = match pass {
-            Pass::Wide => (config.search_rate * length).clamp(config.min_radius, config.max_radius),
+            Pass::Wide(_) => {
+                (config.search_rate * length).clamp(config.min_radius, config.max_radius)
+            }
             Pass::Peak(radius) => radius,
             Pass::Centroid(largest) => {
                 ((POLISH_RATE * length).clamp(MIN_POLISH_RADIUS, largest.max(MIN_POLISH_RADIUS))
@@ -421,10 +430,13 @@ fn refine_pass_timed<C: StageLapLive>(
         }
         .min(((MAX_PROFILE - 1) as f32 * PROFILE_STEP) * 0.5);
         max_radius = max_radius.max(side_radius);
-        let (samples, span) = if centroid {
-            ((length as usize).clamp(8, max_samples.max(8)), 0.9)
-        } else {
-            (((length / 2.0) as usize).clamp(4, max_samples), 0.7)
+        let (samples, span) = match pass {
+            Pass::Centroid(_) => (
+                ((length * POLISH_DENSITY) as usize).clamp(8, max_samples.max(8)),
+                0.9,
+            ),
+            Pass::Wide(density) => (((length * density) as usize).clamp(4, max_samples), 0.7),
+            Pass::Peak(_) => (((length / 2.0) as usize).clamp(4, max_samples), 0.7),
         };
         let mut count = 0usize;
         for k in 0..samples {
