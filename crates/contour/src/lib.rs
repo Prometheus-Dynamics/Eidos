@@ -60,7 +60,7 @@ pub use candidate_quads::{
     ContourCandidateQuadFinderArgs, ContourCandidateQuadFinderCompactRunBandsRoiArgs,
     ContourCandidateQuadFinderConfig, ContourCandidateQuadFinderReport,
     ContourCandidateQuadFinderRoiArgs, ContourCandidateQuadRunsReport, ContourCandidateQuadTiming,
-    RunQuadsSubstageNs,
+    RunQuadSlices, RunQuadsSubstageNs,
 };
 pub use component_boundary_roots::{
     BoundaryExtremaSlotQuadBatchAppendArgs, BoundaryExtremaSlotQuadBatchAppendCleanArgs,

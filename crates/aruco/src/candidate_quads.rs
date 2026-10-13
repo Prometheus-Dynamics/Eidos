@@ -6,6 +6,7 @@ use eidos_contour::{
     ContourCandidateQuadFinderCompactRunBandsRoiArgs, ContourCandidateQuadFinderConfig,
     ContourCandidateQuadFinderReport, ContourCandidateQuadFinderRoiArgs,
     ContourCandidateQuadRunsReport, ContourCandidateQuadTiming, PointF, QuadCandidate,
+    RunQuadSlices,
 };
 use eidos_core::{CvMetricsLevel, MaskFrame};
 use eidos_frame::FrameRoi;
@@ -92,6 +93,43 @@ impl CandidateQuadFinder {
         let report = self
             .inner
             .apply_runs_quads_into(runs, &mut self.candidate_buffer)?;
+        dst.items.clear();
+        append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
+        Ok(report)
+    }
+
+    /// Starts [`CandidateQuadFinder::apply_runs_into`] over a run image
+    /// whose rows arrive top to bottom ([`crate::ArucoMaskPrep::advance_runs_slices`]).
+    pub fn begin_runs_slices(&mut self, slices: &mut RunQuadSlices) {
+        self.inner.begin_runs_slices(slices);
+    }
+
+    /// Joins rows `0..rows_done` of `runs` into components, from where the
+    /// last call on `slices` stopped, and traces the components they close.
+    /// Those rows must be finished; later rows are not read.
+    pub fn advance_runs_slices(
+        &mut self,
+        runs: &CompactRunImage,
+        rows_done: usize,
+        slices: &mut RunQuadSlices,
+    ) -> EidosResult<()> {
+        self.inner.advance_runs_slices(runs, rows_done, slices)
+    }
+
+    /// Finishes a sliced pass on the complete `runs`: replaces `dst` with the
+    /// quads [`CandidateQuadFinder::apply_runs_into`] returns for the same
+    /// runs, in the same order. Other calls on the finder between slices do
+    /// not disturb `slices`.
+    pub fn finish_runs_slices(
+        &mut self,
+        runs: &CompactRunImage,
+        slices: &mut RunQuadSlices,
+        dst: &mut ArucoQuads,
+    ) -> EidosResult<CandidateQuadRunsReport> {
+        self.candidate_buffer.clear();
+        let report = self
+            .inner
+            .finish_runs_slices(runs, slices, &mut self.candidate_buffer)?;
         dst.items.clear();
         append_candidates_to_quads(self.candidate_buffer.as_slice(), dst)?;
         Ok(report)

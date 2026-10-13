@@ -137,6 +137,20 @@ impl<'a> WindowRows<'a> {
         })
     }
 
+    /// The planes left in `buffer` by an earlier call over the same `src`,
+    /// not zeroed. Native and NV12 luma only: other layouts are
+    /// materialized by [`Self::new`], which needs every row.
+    fn resume(src: LumaRows<'a>, buffer: &'a mut [u8]) -> EidosResult<Self> {
+        let (planes, luma) = buffer.split_at_mut(src.width() * 2);
+        let (lo, hi) = planes.split_at_mut(src.width());
+        Ok(Self {
+            span: LumaSpan::new(src, 0..0, luma)?,
+            lo,
+            hi,
+            height: src.len(),
+        })
+    }
+
     /// Slides the box planes from rows `summed` to the window of row `y`,
     /// then thresholds row `y` into `dst`.
     fn box_row<R: WindowRule>(
@@ -267,23 +281,79 @@ pub(crate) fn box_threshold_compact_runs<R: WindowRule>(
     buffer: &mut [u8],
     diagnostics: &mut crate::AdaptiveMeanThresholdDiagnostics,
 ) -> EidosResult<()> {
+    let mut cursor = WindowRunsCursor::default();
+    box_threshold_compact_runs_advance(
+        rule,
+        radius,
+        src,
+        src.len(),
+        &mut cursor,
+        dst,
+        buffer,
+        diagnostics,
+    )
+}
+
+/// Where a top-to-bottom [`box_threshold_compact_runs`] pass stands: rows
+/// `0..next_y` of the destination are finished, and once `started` the
+/// planes in the caller's buffer hold the box sums of source rows `summed`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct WindowRunsCursor {
+    pub(crate) next_y: usize,
+    summed: core::ops::Range<usize>,
+    started: bool,
+}
+
+/// Runs [`box_threshold_compact_runs`] over every row whose window lies in
+/// source rows `0..rows_ready`, from where `cursor` stands; `buffer` carries
+/// the planes between calls. Luma that is not native or NV12 is
+/// materialized whole, so it waits until every row is ready. The rows are
+/// those of the whole-frame pass, which is this function with every row
+/// ready.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn box_threshold_compact_runs_advance<R: WindowRule>(
+    rule: R,
+    radius: usize,
+    src: LumaRows<'_>,
+    rows_ready: usize,
+    cursor: &mut WindowRunsCursor,
+    dst: &mut crate::CompactRunImage,
+    buffer: &mut [u8],
+    diagnostics: &mut crate::AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
     #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
     let _ = diagnostics;
     let (width, height) = (src.width(), src.len());
-    if height == 0 || width == 0 {
+    let rows_ready = rows_ready.min(height);
+    if height == 0 || width == 0 || cursor.next_y >= height {
+        return Ok(());
+    }
+    // The window of row `y` ends before this source row.
+    let window_end = |y: usize| (y + radius + 1).min(height);
+    if window_end(cursor.next_y) > rows_ready {
+        return Ok(());
+    }
+    let native = matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12);
+    if !native && rows_ready < height {
         return Ok(());
     }
     let (row, planes) = buffer.split_at_mut(width);
-    let mut window = WindowRows::new(src, 0..height, planes)?;
-    let mut summed = 0..0;
-    for y in 0..height {
+    let mut window = if cursor.started {
+        WindowRows::resume(src, planes)?
+    } else {
+        cursor.started = true;
+        WindowRows::new(src, 0..height, planes)?
+    };
+    let mut y = cursor.next_y;
+    while y < height && window_end(y) <= rows_ready {
         dst.begin_row(y);
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let threshold_start = eidos_core::time::Instant::now();
-        window.box_row(rule, radius, &mut summed, y, row)?;
+        window.box_row(rule, radius, &mut cursor.summed, y, row)?;
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let runs_start = eidos_core::time::Instant::now();
         crate::types::append_mask_row_compact_runs(row, width, dst);
+        dst.end_row(y);
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         {
             // The window's box sums and threshold are one pass here.
@@ -295,7 +365,9 @@ pub(crate) fn box_threshold_compact_runs<R: WindowRule>(
                 .saturating_add(runs_start.elapsed().as_nanos());
             diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
         }
+        y += 1;
     }
+    cursor.next_y = y;
     Ok(())
 }
 

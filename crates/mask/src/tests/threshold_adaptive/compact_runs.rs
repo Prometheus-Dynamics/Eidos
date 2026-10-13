@@ -8,7 +8,7 @@ use crate::CompactRunImage;
 
 /// Textures that exercise every lane pattern: noise, ramps, flat areas with
 /// edges, and dark marker-like squares on a bright background.
-fn textured_source(
+pub(super) fn textured_source(
     format: FixtureFormat,
     width: u32,
     height: u32,

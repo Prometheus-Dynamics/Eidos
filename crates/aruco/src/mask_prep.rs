@@ -3,7 +3,7 @@ use eidos_core::{FrameLease, MaskFrame};
 use eidos_frame::FrameRoi;
 use eidos_mask::{
     AdaptiveMeanThreshold, AdaptiveMeanThresholdDiagnostics, AdaptiveThresholdConfig,
-    CompactRunImage, ThresholdArgs, ThresholdPolarity,
+    CompactRunImage, CompactRunSlices, ThresholdArgs, ThresholdPolarity,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
@@ -78,6 +78,38 @@ impl ArucoMaskPrep {
     ) -> EidosResult<()> {
         self.threshold
             .apply_compact_runs_with_polarity(src, dst, self.polarity())
+    }
+
+    /// Starts [`ArucoMaskPrep::apply_runs_into`] over a frame whose rows
+    /// arrive top to bottom: resets `dst` to the frame size and `slices` to
+    /// the frame. Reads no pixels.
+    pub fn begin_runs_slices(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut CompactRunImage,
+        slices: &mut CompactRunSlices,
+    ) -> EidosResult<()> {
+        let polarity = self.polarity();
+        self.threshold
+            .begin_compact_runs_slices(src, dst, polarity, slices)
+    }
+
+    /// Thresholds the rows of `src` that rows `0..rows_ready` complete into
+    /// `dst` and returns the rows of `dst` finished. A row needs the
+    /// threshold radius of rows below it, so the finished rows trail
+    /// `rows_ready` until it reaches the height; rows at or past
+    /// `rows_ready` are never read. Once every row is ready, `dst` holds
+    /// exactly the runs of [`ArucoMaskPrep::apply_runs_into`], however the
+    /// rows were split.
+    pub fn advance_runs_slices(
+        &mut self,
+        src: &FrameLease,
+        rows_ready: usize,
+        dst: &mut CompactRunImage,
+        slices: &mut CompactRunSlices,
+    ) -> EidosResult<usize> {
+        self.threshold
+            .advance_compact_runs_slices(src, rows_ready, dst, slices)
     }
 
     /// Thresholds the `roi` window of `src` into the window's foreground

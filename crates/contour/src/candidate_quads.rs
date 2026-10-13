@@ -1,5 +1,6 @@
 use crate::run_outer_contours::{
-    RunComponentGate, RunOuterContourScratch, trace_run_outer_contours,
+    RunComponentGate, RunOuterContourScratch, is_all_foreground_image, trace_closed_components,
+    trace_run_outer_contours,
 };
 use crate::{
     ContourApproximationMode, ContourFinder, ContourFinderArgs, ContourFinderConfig,
@@ -257,6 +258,31 @@ pub struct CompactRunRoiQuadTracer {
     config: CompactRunRoiQuadTraceConfig,
 }
 
+/// A [`ContourCandidateQuadFinder::apply_runs_quads_into`] pass over a run
+/// image whose rows arrive top to bottom: the components joined so far and
+/// the tracing scratch, owned apart from the finder's own so the finder can
+/// run other calls between slices. Steady state makes no heap allocations.
+#[derive(Clone, Debug, Default)]
+pub struct RunQuadSlices {
+    scratch: RunOuterContourScratch,
+    /// Candidates of the components traced so far, each with the index of
+    /// the run that emitted its contour (the whole-frame order).
+    candidates: Vec<(u32, QuadCandidate)>,
+}
+
+impl RunQuadSlices {
+    /// Rows of the current image joined so far.
+    pub fn joined_rows(&self) -> usize {
+        self.scratch.joined_rows()
+    }
+
+    /// Candidates of the components traced so far, before
+    /// [`ContourCandidateQuadFinder::finish_runs_slices`] orders them.
+    pub fn traced_candidates(&self) -> usize {
+        self.candidates.len()
+    }
+}
+
 impl ContourCandidateQuadFinder {
     pub fn new(config: ContourCandidateQuadFinderConfig) -> Self {
         Self::new_with_external_only(config, true)
@@ -342,6 +368,118 @@ impl ContourCandidateQuadFinder {
         runs: &CompactRunImage,
         dst: &mut Vec<QuadCandidate>,
     ) -> EidosResult<ContourCandidateQuadRunsReport> {
+        let mut scratch = core::mem::take(&mut self.run_scratch);
+        scratch.reset_join();
+        let report = self.runs_quads_with(runs, &mut scratch, dst);
+        self.run_scratch = scratch;
+        report
+    }
+
+    /// Starts [`Self::apply_runs_quads_into`] over a run image whose rows
+    /// arrive top to bottom: forgets whatever `slices` holds.
+    pub fn begin_runs_slices(&mut self, slices: &mut RunQuadSlices) {
+        slices.scratch.reset_join();
+        slices.candidates.clear();
+    }
+
+    /// Joins the runs of rows `0..rows_done` of `runs` into components, from
+    /// where the last call on `slices` stopped, and traces the components
+    /// those rows close (no run on row `rows_done - 1`): their candidates
+    /// are final. Those rows must be finished and unchanged since the
+    /// earlier calls; later rows are not read.
+    pub fn advance_runs_slices(
+        &mut self,
+        runs: &CompactRunImage,
+        rows_done: usize,
+        slices: &mut RunQuadSlices,
+    ) -> EidosResult<()> {
+        if !self.run_trace.supported {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "run-based candidate quads need external-only suzuki-ccomp contours",
+            });
+        }
+        // The last row closes every component; `finish_runs_slices` traces
+        // them, after the whole-image special cases.
+        let rows_done = rows_done.min((runs.height() as usize).saturating_sub(1));
+        let extractor = &mut self.extractor;
+        let candidates = &mut slices.candidates;
+        trace_closed_components(
+            runs,
+            rows_done,
+            self.run_trace.gate,
+            self.run_trace.chain_approx_simple,
+            &mut slices.scratch,
+            |key, contour, measurement, clock, phases| {
+                if let Some(candidate) =
+                    extractor.candidate_no_report_timed(contour, measurement, clock, phases)
+                {
+                    candidates.push((key, candidate));
+                }
+            },
+        );
+        Ok(())
+    }
+
+    /// Finishes a sliced pass on the complete `runs`: traces the components
+    /// still open and appends every candidate in whole-frame order. They
+    /// are the candidates [`Self::apply_runs_quads_into`] appends for the
+    /// same runs, in the same order, however the rows arrived. Other calls
+    /// on the finder between slices do not disturb `slices`.
+    pub fn finish_runs_slices(
+        &mut self,
+        runs: &CompactRunImage,
+        slices: &mut RunQuadSlices,
+        dst: &mut Vec<QuadCandidate>,
+    ) -> EidosResult<ContourCandidateQuadRunsReport> {
+        if !self.run_trace.supported {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "run-based candidate quads need external-only suzuki-ccomp contours",
+            });
+        }
+        if runs.runs().is_empty() || is_all_foreground_image(runs) {
+            // The whole-frame call's special cases; an all-foreground image
+            // has one component, closed only by its last row, so nothing
+            // was traced before.
+            slices.scratch.reset_join();
+            slices.candidates.clear();
+            return self.runs_quads_with(runs, &mut slices.scratch, dst);
+        }
+        let start_len = dst.len();
+        let extractor = &mut self.extractor;
+        let candidates = &mut slices.candidates;
+        let trace = trace_closed_components(
+            runs,
+            runs.height() as usize,
+            self.run_trace.gate,
+            self.run_trace.chain_approx_simple,
+            &mut slices.scratch,
+            |key, contour, measurement, clock, phases| {
+                if let Some(candidate) =
+                    extractor.candidate_no_report_timed(contour, measurement, clock, phases)
+                {
+                    candidates.push((key, candidate));
+                }
+            },
+        );
+        // Run indices are unique, so the order is total.
+        candidates.sort_unstable_by_key(|&(key, _)| key);
+        dst.extend(candidates.drain(..).map(|(_, candidate)| candidate));
+        slices.scratch.reset_join();
+        Ok(ContourCandidateQuadRunsReport {
+            component_count: trace.components,
+            traced_component_count: trace.kept_components,
+            contour_count: trace.contours,
+            accepted_count: dst.len().saturating_sub(start_len),
+            substage_ns: trace.substage_ns,
+        })
+    }
+
+    fn runs_quads_with(
+        &mut self,
+        runs: &CompactRunImage,
+        scratch: &mut RunOuterContourScratch,
+        dst: &mut Vec<QuadCandidate>,
+    ) -> EidosResult<ContourCandidateQuadRunsReport> {
         if !self.run_trace.supported {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "run-based candidate quads need external-only suzuki-ccomp contours",
@@ -353,7 +491,7 @@ impl ContourCandidateQuadFinder {
             runs,
             self.run_trace.gate,
             self.run_trace.chain_approx_simple,
-            &mut self.run_scratch,
+            scratch,
             |contour, measurement, clock, phases| {
                 if let Some(candidate) =
                     extractor.candidate_no_report_timed(contour, measurement, clock, phases)

@@ -204,9 +204,6 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize
     scratch: &mut Scratch,
     diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
 ) -> EidosResult<()> {
-    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
-    let _ = diagnostics;
-    const RADIUS: usize = 3;
     let height = src.len();
     let width = src.width();
     dst.reset_dimensions(width as u32, height as u32)?;
@@ -214,28 +211,89 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize
     if height == 0 {
         return Ok(());
     }
-
     let column_sums = scratch.named_u16s("adaptive-radius3-column-sums", width);
-    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-    let column_init_start = eidos_core::time::Instant::now();
-    column_sums.fill(0);
-    let mut summed_y_min = 0usize;
-    let mut summed_y_max = RADIUS.min(height.saturating_sub(1));
-    for yy in summed_y_min..=summed_y_max {
-        let src_row = src.row(yy)?;
-        add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
-    }
-    #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
-    {
-        diagnostics.column_init_ns = diagnostics
-            .column_init_ns
-            .saturating_add(column_init_start.elapsed().as_nanos());
-    }
+    let mut cursor = Radius3RunsCursor::default();
+    adaptive_mean_radius3_strided_compact_runs_advance_u16::<STRIDE>(
+        config,
+        polarity,
+        src,
+        height,
+        &mut cursor,
+        column_sums,
+        dst,
+        diagnostics,
+    )
+}
 
-    for y in 0..height {
+/// Where a top-to-bottom radius-3 pass into compact runs stands: rows
+/// `0..next_y` of the destination are finished, and once `started` the
+/// column sums hold source rows `summed_y_min..=summed_y_max`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Radius3RunsCursor {
+    pub(crate) next_y: usize,
+    summed_y_min: usize,
+    summed_y_max: usize,
+    started: bool,
+}
+
+/// Runs the radius-3 pass of
+/// [`adaptive_mean_radius3_strided_compact_runs_u16`] over every row whose
+/// window lies in source rows `0..rows_ready`, from where `cursor` stands.
+/// Row `y` needs source rows up to `y + 3` (the last row at the bottom), so
+/// the pass stops three rows short of `rows_ready` until the frame is
+/// complete. `dst` was reset to the source size before the first call;
+/// `column_sums` (`width` entries) carry over between calls. The rows are
+/// those the whole-frame pass writes: it is this function with every row
+/// ready.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn adaptive_mean_radius3_strided_compact_runs_advance_u16<const STRIDE: usize>(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    rows_ready: usize,
+    cursor: &mut Radius3RunsCursor,
+    column_sums: &mut [u16],
+    dst: &mut CompactRunImage,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<()> {
+    #[cfg(not(all(feature = "metrics", feature = "threshold-substage-timing")))]
+    let _ = diagnostics;
+    const RADIUS: usize = 3;
+    let height = src.len();
+    let width = src.width();
+    let rows_ready = rows_ready.min(height);
+    if height == 0 || cursor.next_y >= height {
+        return Ok(());
+    }
+    // The window of row `y` ends at this source row.
+    let window_end = |y: usize| y.saturating_add(RADIUS).min(height.saturating_sub(1));
+    if !cursor.started {
+        if window_end(0) >= rows_ready {
+            return Ok(());
+        }
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        let column_init_start = eidos_core::time::Instant::now();
+        column_sums.fill(0);
+        cursor.summed_y_min = 0;
+        cursor.summed_y_max = RADIUS.min(height.saturating_sub(1));
+        for yy in cursor.summed_y_min..=cursor.summed_y_max {
+            let src_row = src.row(yy)?;
+            add_strided_row_u16::<STRIDE>(src_row.data(), width, column_sums);
+        }
+        cursor.started = true;
+        #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+        {
+            diagnostics.column_init_ns = diagnostics
+                .column_init_ns
+                .saturating_add(column_init_start.elapsed().as_nanos());
+        }
+    }
+    let (mut summed_y_min, mut summed_y_max) = (cursor.summed_y_min, cursor.summed_y_max);
+    let mut y = cursor.next_y;
+    while y < height && window_end(y) < rows_ready {
         dst.begin_row(y);
         let y_min = y.saturating_sub(RADIUS);
-        let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
+        let y_max = window_end(y);
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let column_update_start = eidos_core::time::Instant::now();
         while summed_y_min < y_min && summed_y_max < y_max {
@@ -275,6 +333,7 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize
             polarity,
             dst,
         );
+        dst.end_row(y);
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         {
             diagnostics.threshold_rows_ns = diagnostics
@@ -282,8 +341,14 @@ pub(crate) fn adaptive_mean_radius3_strided_compact_runs_u16<const STRIDE: usize
                 .saturating_add(threshold_start.elapsed().as_nanos());
             diagnostics.rows_processed = diagnostics.rows_processed.saturating_add(1);
         }
+        y += 1;
     }
-    dst.finish_rows();
+    cursor.summed_y_min = summed_y_min;
+    cursor.summed_y_max = summed_y_max;
+    cursor.next_y = y;
+    if y == height {
+        dst.finish_rows();
+    }
     Ok(())
 }
 

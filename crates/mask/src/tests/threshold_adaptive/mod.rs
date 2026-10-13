@@ -10,6 +10,7 @@ mod hysteresis;
 mod local_statistics;
 mod native_mean;
 mod row_kernel_reference;
+mod sliced_runs;
 
 #[test]
 fn adaptive_mean_threshold_uses_local_window() {

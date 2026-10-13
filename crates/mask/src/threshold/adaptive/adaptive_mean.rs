@@ -243,6 +243,72 @@ impl AdaptiveMeanThreshold {
         )
     }
 
+    /// Starts [`Self::apply_compact_runs_with_polarity`] over a frame whose
+    /// rows arrive top to bottom: resets `dst` to the frame size and
+    /// `slices` to the frame's route. Rows are then thresholded by
+    /// [`Self::advance_compact_runs_slices`] as they become ready. Reads no
+    /// pixels.
+    pub fn begin_compact_runs_slices(
+        &mut self,
+        src: &FrameLease,
+        dst: &mut CompactRunImage,
+        polarity: ThresholdPolarity,
+        slices: &mut crate::CompactRunSlices,
+    ) -> EidosResult<()> {
+        self.diagnostics = AdaptiveMeanThresholdDiagnostics::default();
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let rows = source.rows()?;
+        dst.reset_dimensions(rows.width() as u32, rows.len() as u32)?;
+        dst.reserve_runs(rows.width().saturating_mul(rows.len()).saturating_div(32));
+        slices.route = crate::threshold::SlicedRunsRoute::select(self.config, polarity, rows);
+        slices.polarity = polarity;
+        slices.height = rows.len();
+        slices.rows_done = 0;
+        Ok(())
+    }
+
+    /// Thresholds every row of the frame `slices` was begun on whose window
+    /// lies in source rows `0..rows_ready`, and returns the rows of `dst`
+    /// finished so far. Rows at or past `rows_ready` are never read, so the
+    /// frame may still be filling below them. A row needs the `radius` rows
+    /// below it (none past the last row), and once `rows_ready` reaches the
+    /// height every row is finished. The runs are exactly those of
+    /// [`Self::apply_compact_runs_with_polarity`] on the complete frame,
+    /// however the rows were split. Routes that cannot resume (other radii
+    /// on the strided rows, packed colour) threshold the whole frame once
+    /// every row is ready.
+    pub fn advance_compact_runs_slices(
+        &mut self,
+        src: &FrameLease,
+        rows_ready: usize,
+        dst: &mut CompactRunImage,
+        slices: &mut crate::CompactRunSlices,
+    ) -> EidosResult<usize> {
+        let source = luma_source(src, LumaPolicy::PreferNative)?;
+        let rows = source.rows()?;
+        let crate::CompactRunSlices {
+            route,
+            polarity,
+            window,
+            column_sums,
+            rows_done,
+            ..
+        } = slices;
+        *rows_done = crate::threshold::adaptive_mean_threshold_compact_runs_advance(
+            self.config,
+            *polarity,
+            rows,
+            rows_ready,
+            route,
+            window,
+            column_sums,
+            dst,
+            &mut self.scratch,
+            &mut self.diagnostics,
+        )?;
+        Ok(*rows_done)
+    }
+
     /// Thresholds the `roi` window of `src` into `dst`'s foreground runs, in
     /// the window's own coordinates (`dst` is `roi.width` x `roi.height`).
     ///

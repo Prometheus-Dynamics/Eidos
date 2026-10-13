@@ -268,6 +268,129 @@ pub(crate) fn adaptive_mean_threshold_compact_runs(
     })
 }
 
+/// The route a sliced compact-runs pass takes: the route
+/// [`adaptive_mean_threshold_compact_runs`] picks for the same source, so
+/// the slices write the runs the whole-frame call writes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum SlicedRunsRoute {
+    /// The shared vector window rows, resumed between slices.
+    Window(WindowRunsCursor),
+    /// The radius-3 strided rows of native or NV12 (`stride` 1) or YUYV
+    /// (`stride` 2) luma, resumed between slices.
+    Radius3 { stride: usize, cursor: Radius3RunsCursor },
+    /// Every other route: the whole-frame call once every row is ready.
+    Whole { done: bool },
+}
+
+impl SlicedRunsRoute {
+    /// The route for `src`, mirroring [`adaptive_mean_threshold_compact_runs`].
+    pub(crate) fn select(config: AdaptiveThresholdConfig, polarity: ThresholdPolarity, src: eidos_frame::LumaRows<'_>) -> Self {
+        let rule = MeanRule {
+            offset: config.offset,
+            polarity,
+        };
+        let packed = matches!(src.kind(), LumaSourceKind::PackedColor(_));
+        let window_route = match crate::luma_vector::selected_backend() {
+            CvBackendKind::PortableSimd => box_sums_fit_i16(config.radius),
+            CvBackendKind::ScalarSpecialized => packed,
+            _ => config.radius != 3 || packed,
+        };
+        if window_route && box_threshold_supported(rule, config.radius) {
+            return Self::Window(WindowRunsCursor::default());
+        }
+        if config.radius == 3 {
+            if matches!(src.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+                return Self::Radius3 { stride: 1, cursor: Radius3RunsCursor::default() };
+            }
+            if src.kind() == LumaSourceKind::Yuyv {
+                return Self::Radius3 { stride: 2, cursor: Radius3RunsCursor::default() };
+            }
+        }
+        Self::Whole { done: false }
+    }
+
+    /// Destination rows finished so far, of `height`.
+    pub(crate) fn rows_done(&self, height: usize) -> usize {
+        match self {
+            Self::Window(cursor) => cursor.next_y,
+            Self::Radius3 { cursor, .. } => cursor.next_y,
+            Self::Whole { done } => if *done { height } else { 0 },
+        }
+    }
+}
+
+/// Advances a sliced compact-runs pass to source rows `0..rows_ready`.
+/// `dst` was reset to the source size and `window` / `column_sums` are the
+/// pass's own buffers, kept between calls. Returns the destination rows
+/// finished.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn adaptive_mean_threshold_compact_runs_advance(
+    config: AdaptiveThresholdConfig,
+    polarity: ThresholdPolarity,
+    src: eidos_frame::LumaRows<'_>,
+    rows_ready: usize,
+    route: &mut SlicedRunsRoute,
+    window: &mut Vec<u8>,
+    column_sums: &mut Vec<u16>,
+    dst: &mut CompactRunImage,
+    scratch: &mut Scratch,
+    diagnostics: &mut AdaptiveMeanThresholdDiagnostics,
+) -> EidosResult<usize> {
+    let height = src.len();
+    match route {
+        SlicedRunsRoute::Window(cursor) => {
+            let rule = MeanRule {
+                offset: config.offset,
+                polarity,
+            };
+            let len = window_threshold_runs_buffer_len(src);
+            if window.len() < len {
+                window.resize(len, 0);
+            }
+            box_threshold_compact_runs_advance(
+                rule,
+                config.radius,
+                src,
+                rows_ready,
+                cursor,
+                dst,
+                &mut window[..len],
+                diagnostics,
+            )?;
+            if cursor.next_y == height {
+                dst.finish_rows();
+            }
+        }
+        SlicedRunsRoute::Radius3 { stride, cursor } => {
+            #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
+            {
+                diagnostics.threshold_runs_fused = true;
+            }
+            let width = src.width();
+            if column_sums.len() < width {
+                column_sums.resize(width, 0);
+            }
+            let sums = &mut column_sums[..width];
+            if *stride == 1 {
+                adaptive_mean_radius3_strided_compact_runs_advance_u16::<1>(
+                    config, polarity, src, rows_ready, cursor, sums, dst, diagnostics,
+                )?;
+            } else {
+                adaptive_mean_radius3_strided_compact_runs_advance_u16::<2>(
+                    config, polarity, src, rows_ready, cursor, sums, dst, diagnostics,
+                )?;
+            }
+        }
+        SlicedRunsRoute::Whole { done } => {
+            if !*done && rows_ready >= height {
+                adaptive_mean_threshold_compact_runs(config, polarity, src, dst, scratch, diagnostics)?;
+                *done = true;
+            }
+        }
+    }
+    Ok(route.rows_done(height))
+}
+
 pub(crate) fn adaptive_mean_threshold_compact_runs_range(
     config: AdaptiveThresholdConfig,
     polarity: ThresholdPolarity,

@@ -81,9 +81,9 @@ pub use eidos_temporal::{
 };
 pub use tracked::{
     FINE_BAND_OVERLAP, FINE_BAND_ROWS, FINE_FULL_SEARCH_MAX_AREA, FINE_RELEASE_SIDE,
-    FINE_WINDOW_MAX_AREA, TrackWindowSearch, TrackedDetections, TrackedDetectionsMut,
+    FINE_WINDOW_MAX_AREA, LevelSlices, TrackWindowSearch, TrackedDetections, TrackedDetectionsMut,
     TrackedFrameReport, TrackedTagArgs, TrackedTagConfig, TrackedTagDetector, TrackedTagOutput,
-    TrackedTagStages, coarse_fits, fine_band, fine_band_count, fine_band_fits,
+    TrackedTagSlices, TrackedTagStages, coarse_fits, fine_band, fine_band_count, fine_band_fits,
     mark_unreadable_tracks, merge_new_detections, repeats_quad, tracked_pairs, union_subpixel,
 };
 

@@ -401,3 +401,44 @@ fn a_blind_miss_escalates_only_when_the_frame_moved() {
         Some(FullSearchReason::TrackLost)
     );
 }
+
+#[test]
+fn full_search_due_predicts_the_plan_without_planning() {
+    let mut tracker = TagTracker::new(TagTrackerConfig {
+        change_threshold: 10.0,
+        ..config(3)
+    });
+    let changes = [
+        None,
+        Some(9.0),
+        Some(11.0),
+        None,
+        None,
+        Some(30.0),
+        None,
+        None,
+        None,
+    ];
+    for (step, &change) in changes.iter().cycle().take(40).enumerate() {
+        if step == 17 {
+            tracker.request_full_search();
+        }
+        if step == 29 {
+            tracker.reset();
+        }
+        let due = tracker.full_search_due(change);
+        let without_change = tracker.full_search_due(None);
+        let before = tracker.clone();
+        let plan = tracker.plan_frame(64, 64, change);
+        assert_eq!(due, plan.full_search.is_some(), "step {step}");
+        // Due without the measure means due whatever it is.
+        if without_change {
+            let mut other = before.clone();
+            assert!(
+                other.plan_frame(64, 64, Some(0.0)).full_search.is_some(),
+                "step {step}"
+            );
+        }
+        tracker.update(core::iter::empty());
+    }
+}

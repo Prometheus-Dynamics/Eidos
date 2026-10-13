@@ -59,6 +59,14 @@ name = "aruco_quads_replay"
 path = "src/bin/aruco_quads_replay.rs"
 
 [[bin]]
+name = "aruco_slice_check"
+path = "src/bin/aruco_slice_check.rs"
+
+[[bin]]
+name = "aruco_slice_replay"
+path = "src/bin/aruco_slice_replay.rs"
+
+[[bin]]
 name = "aruco_graph_overhead"
 path = "src/bin/aruco_graph_overhead.rs"
 required-features = ["graph"]

@@ -426,6 +426,23 @@ impl TagTracker {
         self.plan
     }
 
+    /// Whether [`Self::plan_frame`] would plan the next frame as a full
+    /// search for this `change` measure, without planning it. A full search
+    /// that is due without the change measure (a start, the schedule, a
+    /// request or a loss) is due whatever the measure: the measure only adds
+    /// a reason.
+    pub fn full_search_due(&self, change: Option<f32>) -> bool {
+        let frame = self.next_frame;
+        let threshold = self.config.change_threshold;
+        let every = u64::from(self.config.full_search_every.max(1));
+        self.pending.is_some()
+            || match self.last_full {
+                None => true,
+                Some(last) => frame.saturating_sub(last) >= every,
+            }
+            || (threshold > 0.0 && change.is_some_and(|change| change > threshold))
+    }
+
     /// Plans the next frame of a `frame_width` x `frame_height` stream.
     /// `change` is the frame's change measure (see
     /// [`TagTrackerConfig::change_threshold`]), `None` when unknown.

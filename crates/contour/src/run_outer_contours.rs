@@ -112,6 +112,245 @@ pub(crate) struct RunOuterContourScratch {
     kept: Vec<(u32, u32)>,
     planes: BitPlanes,
     contour: Contour,
+    /// Where the join of the current image stands ([`join_run_rows`]).
+    join: JoinCursor,
+    /// Components traced as they close ([`trace_closed_components`]).
+    slice: SliceTrace,
+}
+
+/// The state of [`trace_closed_components`] over one image: the roots not
+/// yet closed, the components closed but not yet traced, whether the plane
+/// was reset for the image, and the counts so far.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct SliceTrace {
+    /// Roots of sets not yet closed, oldest first.
+    open: Vec<u32>,
+    /// `roots` entries already moved to `open`.
+    roots_seen: usize,
+    /// Per run index: the run is the root of a kept set closed in this call.
+    closing: Vec<bool>,
+    planes_ready: bool,
+    report: RunOuterContourReport,
+}
+
+/// Rows `0..rows` of the current image are joined, and `root_count` runs
+/// started a set; `ns` is the join time so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct JoinCursor {
+    pub(crate) rows: usize,
+    root_count: usize,
+    ns: u64,
+}
+
+impl RunOuterContourScratch {
+    /// Forgets the join of the previous image: the next [`join_run_rows`]
+    /// starts at row 0.
+    pub(crate) fn reset_join(&mut self) {
+        self.join = JoinCursor::default();
+        let slice = &mut self.slice;
+        slice.open.clear();
+        slice.roots_seen = 0;
+        slice.planes_ready = false;
+        slice.report = RunOuterContourReport::default();
+    }
+
+    /// Rows of the current image joined so far.
+    pub(crate) fn joined_rows(&self) -> usize {
+        self.join.rows
+    }
+}
+
+/// Joins rows `joined_rows..rows_done` of `runs` into the components of
+/// [`trace_run_outer_contours`], where an earlier call stopped. Rows
+/// `0..rows_done` of `runs` must be finished (their offsets written) and
+/// unchanged since the earlier calls; later rows are not read. Whole-frame
+/// tracing joins the remaining rows itself, so joining as rows arrive and
+/// then tracing gives its contours exactly.
+pub(crate) fn join_run_rows(
+    runs: &CompactRunImage,
+    rows_done: usize,
+    scratch: &mut RunOuterContourScratch,
+) {
+    let height = runs.height() as usize;
+    let rows_done = rows_done.min(height);
+    let offsets = runs.row_offsets();
+    if rows_done <= scratch.join.rows || offsets.len() != height + 1 {
+        return;
+    }
+    let clock = PhaseClock::start();
+    let RunOuterContourScratch {
+        parent,
+        bounds,
+        roots,
+        join,
+        ..
+    } = scratch;
+    let run_count = offsets[rows_done];
+    join.root_count = join_components(
+        &runs.runs()[..run_count],
+        offsets,
+        join.rows..rows_done,
+        join.root_count,
+        parent,
+        bounds,
+        roots,
+    );
+    join.rows = rows_done;
+    let mut ns = 0;
+    let mut clock = clock;
+    clock.lap(&mut ns);
+    join.ns += ns;
+}
+
+/// Traces, as rows arrive, every component of `runs` that rows
+/// `0..rows_done` close: a set with no run on row `rows_done - 1` can gain
+/// no more runs, so its box, hole count and pixels are final. Joins the
+/// rows first ([`join_run_rows`]). Each component is gated, painted and
+/// traced as [`trace_run_outer_contours`] does it, and `visit` gets each
+/// emitted contour with the index of the run whose start emitted it: the
+/// whole-frame call emits its contours in that run order, so sorting by it
+/// gives that order (components never touch, so tracing one never changes
+/// another's contours). With `rows_done` at the height every component is
+/// closed. Returns the counts of the image so far.
+///
+/// The empty and all-foreground images are the whole-frame call's special
+/// cases: the caller handles them on the complete image (an all-foreground
+/// image closes only at its last row, so nothing was emitted before).
+pub(crate) fn trace_closed_components<F>(
+    runs: &CompactRunImage,
+    rows_done: usize,
+    gate: RunComponentGate,
+    chain_approx_simple: bool,
+    scratch: &mut RunOuterContourScratch,
+    mut visit: F,
+) -> RunOuterContourReport
+where
+    F: FnMut(u32, &Contour, ContourMeasurement, &mut PhaseClock, &mut RunQuadsSubstageNs),
+{
+    let width = runs.width() as usize;
+    let height = runs.height() as usize;
+    let rows_done = rows_done.min(height);
+    join_run_rows(runs, rows_done, scratch);
+    let rows_done = scratch.join.rows;
+    let RunOuterContourScratch {
+        parent,
+        bounds,
+        roots,
+        kept,
+        planes,
+        contour,
+        join,
+        slice,
+        ..
+    } = scratch;
+    let mut clock = PhaseClock::start();
+    let report = &mut slice.report;
+    if rows_done == 0 {
+        return *report;
+    }
+    let all_runs = runs.runs();
+    let offsets = runs.row_offsets();
+    let run_count = offsets[rows_done];
+    if slice.closing.len() < run_count {
+        slice.closing.resize(run_count, false);
+    }
+    // New sets join the open list; sets merged away leave it, and sets
+    // without a run on the last finished row close.
+    slice
+        .open
+        .extend_from_slice(&roots[slice.roots_seen..join.root_count]);
+    slice.roots_seen = join.root_count;
+    let last_row = (rows_done - 1) as u32;
+    let finished = rows_done == height;
+    let (mut first_row, mut closed_kept) = (u32::MAX, 0usize);
+    let closing = &mut slice.closing;
+    slice.open.retain(|&start| {
+        let index = start as usize;
+        if parent[index] != start {
+            return false;
+        }
+        let bounds = bounds[index];
+        if !finished && bounds.max_y >= last_row {
+            return true;
+        }
+        let (box_width, box_height) = (
+            bounds.max_x.wrapping_sub(bounds.min_x).wrapping_add(1),
+            bounds.max_y.wrapping_sub(bounds.min_y).wrapping_add(1),
+        );
+        let solid_too_large =
+            (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
+        let traced = (box_width >= gate.min_width)
+            & (box_height >= gate.min_height)
+            & !(solid_too_large & !bounds.has_hole());
+        report.components += 1;
+        if traced {
+            report.kept_components += 1;
+            closing[index] = true;
+            closed_kept += 1;
+            first_row = first_row.min(bounds.min_y);
+        }
+        false
+    });
+    clock.lap(&mut report.substage_ns.bounds);
+    if closed_kept == 0 {
+        return *report;
+    }
+    // The closing components' runs in scan order, from the first row any
+    // of them reaches.
+    if kept.len() < run_count {
+        kept.resize(run_count, (0, 0));
+    }
+    let mut kept_runs = 0usize;
+    for y in first_row as usize..rows_done {
+        for index in offsets[y]..offsets[y + 1] {
+            let root = find_root(parent, index as u32);
+            kept[kept_runs] = (index as u32, y as u32);
+            kept_runs += usize::from(closing[root as usize]);
+        }
+    }
+    if !slice.planes_ready {
+        planes.reset(width, height);
+        slice.planes_ready = true;
+    }
+    let kept = &kept[..kept_runs];
+    for &(index, y) in kept {
+        planes.paint(all_runs[index as usize], y as usize);
+    }
+    clock.lap(&mut report.substage_ns.paint);
+    for &(index, y) in kept {
+        let run = all_runs[index as usize];
+        let y = y as usize;
+        let start = (i32::from(run.start_x), y as i32);
+        if !planes.is_visited(start) {
+            contour.points.clear();
+            if chain_approx_simple {
+                planes.trace::<true, true>(start, WEST, &mut contour.points);
+            } else {
+                planes.trace::<true, false>(start, WEST, &mut contour.points);
+            }
+            report.contours += 1;
+            let measurement = measure_points(&contour.points);
+            clock.lap(&mut report.substage_ns.trace);
+            visit(
+                index,
+                contour,
+                measurement,
+                &mut clock,
+                &mut report.substage_ns,
+            );
+            clock.lap(&mut report.substage_ns.extract);
+        }
+        let end = (i32::from(run.end_x) - 1, y as i32);
+        if !planes.is_visited(end) {
+            planes.trace::<false, false>(end, EAST, &mut contour.points);
+        }
+    }
+    clock.lap(&mut report.substage_ns.trace);
+    for &(index, _) in kept {
+        let root = find_root(parent, index);
+        closing[root as usize] = false;
+    }
+    *report
 }
 
 impl RunOuterContourScratch {
@@ -176,9 +415,11 @@ where
     let offsets = runs.row_offsets();
     let mut report = RunOuterContourReport::default();
     if all_runs.is_empty() || offsets.len() != height + 1 {
+        scratch.reset_join();
         return report;
     }
     if is_all_foreground(all_runs, width, height) {
+        scratch.reset_join();
         // The byte-mask path emits every frame-border pixel for a full mask.
         report.components = 1;
         if width as u32 >= gate.min_width && height as u32 >= gate.min_height {
@@ -203,6 +444,7 @@ where
         return report;
     }
 
+    join_run_rows(runs, height, scratch);
     let RunOuterContourScratch {
         parent,
         bounds,
@@ -211,10 +453,13 @@ where
         kept,
         planes,
         contour,
+        join,
+        ..
     } = scratch;
+    let root_count = join.root_count;
+    report.substage_ns.join += join.ns;
+    *join = JoinCursor::default();
     let mut clock = PhaseClock::start();
-    let root_count = join_components(all_runs, offsets, height, parent, bounds, roots);
-    clock.lap(&mut report.substage_ns.join);
     let run_count = all_runs.len();
     if keep.len() < run_count {
         keep.resize(run_count, false);
@@ -303,6 +548,12 @@ where
     report
 }
 
+/// `runs` covers every pixel of its image (the whole-frame call's special
+/// case).
+pub(crate) fn is_all_foreground_image(runs: &CompactRunImage) -> bool {
+    is_all_foreground(runs.runs(), runs.width() as usize, runs.height() as usize)
+}
+
 fn is_all_foreground(runs: &[RowRun], width: usize, height: usize) -> bool {
     runs.len() == height
         && runs
@@ -314,8 +565,11 @@ fn is_all_foreground(runs: &[RowRun], width: usize, height: usize) -> bool {
 /// row above that overlaps `[start - 1, end + 1)`. The root of a set is its
 /// lowest run index, its component's first run in scan order. Each root's
 /// [`RunBounds`] are kept up to date as runs join and sets merge. Every run
-/// that started a set is written to `roots`, and their number returned
-/// (the sets still rooted there at the end are the components).
+/// that started a set is written to `roots` after the `root_count` written
+/// by earlier calls, and the new count returned (the sets still rooted
+/// there at the end are the components). Joins rows `rows`: the rows above
+/// them were joined by earlier calls, so a frame can be joined as its rows
+/// arrive.
 ///
 /// A run that touches no run above starts its own set; one that does takes
 /// the first touching run's root, merges the other touching runs' sets into
@@ -329,7 +583,8 @@ fn is_all_foreground(runs: &[RowRun], width: usize, height: usize) -> bool {
 fn join_components(
     runs: &[RowRun],
     offsets: &[usize],
-    height: usize,
+    rows: core::ops::Range<usize>,
+    mut root_count: usize,
     parent: &mut Vec<u32>,
     bounds: &mut Vec<RunBounds>,
     roots: &mut Vec<u32>,
@@ -345,8 +600,7 @@ fn join_components(
     let parent = &mut parent[..runs.len()];
     let bounds = &mut bounds[..runs.len()];
     let roots = &mut roots[..runs.len()];
-    let mut root_count = 0usize;
-    for y in 0..height {
+    for y in rows {
         let (above_start, above_end) = if y == 0 {
             (0, 0)
         } else {

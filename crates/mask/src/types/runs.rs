@@ -282,6 +282,13 @@ impl CompactRunImage {
         self.current_row_start = self.runs.len();
     }
 
+    /// Closes row `y`: its runs end at the current length, so rows `0..=y`
+    /// can be read before the image is finished. The next
+    /// [`Self::begin_row`] writes the same offset again.
+    pub(crate) fn end_row(&mut self, y: usize) {
+        self.row_offsets[y + 1] = self.runs.len();
+    }
+
     pub(crate) fn finish_rows(&mut self) {
         if let Some(last) = self.row_offsets.last_mut() {
             *last = self.runs.len();

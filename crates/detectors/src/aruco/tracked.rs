@@ -100,9 +100,10 @@ use super::CoarseSearch;
 use crate::EidosResult;
 use eidos_aruco::{
     ArucoDetection2d, ArucoDetections, ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads,
-    CandidateQuadFinder, CandidateQuadFinderConfig, CompactRunImage, CornerRefineCornersArgs,
-    CornerRefiner, DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs, MarkerValidator, PointF,
-    QuadDetectionDecoder, RefinedCorners, RefinedQuad, ValidatedDetections, rescale_quads_subpixel,
+    CandidateQuadFinder, CandidateQuadFinderConfig, CompactRunImage, CompactRunSlices,
+    CornerRefineCornersArgs, CornerRefiner, DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs,
+    MarkerValidator, PointF, QuadDetectionDecoder, RefinedCorners, RefinedQuad, RunQuadSlices,
+    ValidatedDetections, rescale_quads_subpixel,
 };
 use eidos_core::{EidosError, FrameLease};
 use eidos_frame::FrameRoi;
@@ -184,6 +185,29 @@ impl Default for TrackedTagConfig {
     fn default() -> Self {
         Self::DEFAULT
     }
+}
+
+/// A level search whose rows arrive top to bottom
+/// ([`TrackWindowSearch::begin_full_slices`]): the level's runs so far and
+/// the sliced mask and quad passes over them.
+#[derive(Clone, Debug, Default)]
+pub struct LevelSlices {
+    runs: CompactRunImage,
+    mask: CompactRunSlices,
+    quads: RunQuadSlices,
+}
+
+/// A frame whose rows arrive top to bottom, between
+/// [`TrackedTagDetector::begin_frame`] and [`TrackedTagDetector::finish`]:
+/// the work its rows can start before the frame is complete. Reused across
+/// frames, so steady state makes no heap allocations.
+#[derive(Clone, Debug, Default)]
+pub struct TrackedTagSlices {
+    /// The frame is a full search whatever its change measure: its level is
+    /// searched as its rows arrive.
+    full: bool,
+    level: LevelSlices,
+    started: bool,
 }
 
 /// Inputs of one frame.
@@ -368,10 +392,96 @@ impl TrackedTagDetector {
         &self.level_quads
     }
 
+    /// Starts a frame whose rows arrive top to bottom: `args` are the
+    /// frame and level buffers, filled from the top as the rows arrive
+    /// ([`Self::rows_ready`]), and `slices` the frame's state. Reads no
+    /// pixels. [`Self::finish`] on the complete frame then gives exactly
+    /// what [`Self::apply_into`] gives for it, however the rows arrived; the
+    /// work the rows allow is done as they arrive instead of all at the end.
+    pub fn begin_frame(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        slices: &mut TrackedTagSlices,
+    ) -> EidosResult<()> {
+        let frame_size = size_of_frame(args.frame);
+        let level_size = size_of_frame(args.level);
+        if level_size.0 > frame_size.0 || level_size.1 > frame_size.1 {
+            return Err(EidosError::IncompatibleFrames {
+                reason: "tracked detector level is larger than the frame",
+            });
+        }
+        slices.started = true;
+        // A full search due without the change measure is due whatever it
+        // is, so its level search can start on the first rows.
+        slices.full = self.tracker.full_search_due(None);
+        if slices.full {
+            self.search
+                .begin_full_slices(args.level, &mut slices.level)?;
+        }
+        Ok(())
+    }
+
+    /// Rows `0..frame_rows` of the frame and `0..level_rows` of the level
+    /// are final: does the work they allow. Rows past them are not read.
+    pub fn rows_ready(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        frame_rows: usize,
+        level_rows: usize,
+        slices: &mut TrackedTagSlices,
+    ) -> EidosResult<()> {
+        let _ = frame_rows;
+        if !slices.started {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "tracked detector rows arrived before begin_frame",
+            });
+        }
+        if slices.full {
+            self.search
+                .advance_full_slices(args.level, level_rows, &mut slices.level)?;
+        }
+        Ok(())
+    }
+
+    /// Finishes the frame [`Self::begin_frame`] started, now complete: the
+    /// detections, tracks and report of [`Self::apply_into`] on it.
+    pub fn finish(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        slices: &mut TrackedTagSlices,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<TrackedFrameReport> {
+        if !slices.started {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "tracked detector finish without begin_frame",
+            });
+        }
+        slices.started = false;
+        self.frame_into(args, Some(slices), out)
+    }
+
+    /// Drops a frame [`Self::begin_frame`] started: the tracks are left as
+    /// they were.
+    pub fn abandon(&mut self, slices: &mut TrackedTagSlices) {
+        slices.started = false;
+        slices.full = false;
+    }
+
     /// Detects the tags of one frame into `out`; see the module docs.
     pub fn apply_into(
         &mut self,
         args: TrackedTagArgs<'_>,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<TrackedFrameReport> {
+        self.frame_into(args, None, out)
+    }
+
+    /// [`Self::apply_into`], with the level search of a sliced full-search
+    /// frame finished from `slices` instead of run whole.
+    fn frame_into(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        slices: Option<&mut TrackedTagSlices>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<TrackedFrameReport> {
         let frame_size = size_of_frame(args.frame);
@@ -437,9 +547,16 @@ impl TrackedTagDetector {
             }
             report.candidate_quads = self.level_quads.items.len();
         } else {
-            report.level_pixels = self
-                .search
-                .apply_full_into(args.level, &mut self.level_quads)?;
+            report.level_pixels = match slices.filter(|slices| slices.full) {
+                Some(slices) => self.search.finish_full_slices(
+                    args.level,
+                    &mut slices.level,
+                    &mut self.level_quads,
+                )?,
+                None => self
+                    .search
+                    .apply_full_into(args.level, &mut self.level_quads)?,
+            };
             report.candidate_quads = self.level_quads.items.len();
             rescale_quads_subpixel(
                 &self.level_quads,
@@ -1531,6 +1648,54 @@ impl TrackWindowSearch {
         self.full_mask_prep.apply_runs_into(level, &mut self.runs)?;
         self.quad_finder.apply_runs_into(&self.runs, quads)?;
         let (width, height) = size_of_frame(level);
+        Ok(u64::from(width) * u64::from(height))
+    }
+
+    /// Starts [`Self::apply_full_into`] on a level whose rows arrive top to
+    /// bottom; [`Self::advance_full_slices`] searches them as they come.
+    pub fn begin_full_slices(
+        &mut self,
+        level: &FrameLease,
+        slices: &mut LevelSlices,
+    ) -> EidosResult<()> {
+        self.full_mask_prep
+            .begin_runs_slices(level, &mut slices.runs, &mut slices.mask)?;
+        self.quad_finder.begin_runs_slices(&mut slices.quads);
+        Ok(())
+    }
+
+    /// Thresholds and joins the level rows that rows `0..rows_ready` of
+    /// `level` complete, and traces the components they close.
+    pub fn advance_full_slices(
+        &mut self,
+        level: &FrameLease,
+        rows_ready: usize,
+        slices: &mut LevelSlices,
+    ) -> EidosResult<()> {
+        let done = self.full_mask_prep.advance_runs_slices(
+            level,
+            rows_ready,
+            &mut slices.runs,
+            &mut slices.mask,
+        )?;
+        self.quad_finder
+            .advance_runs_slices(&slices.runs, done, &mut slices.quads)
+    }
+
+    /// Finishes the sliced search on the complete `level`: `quads` gets the
+    /// quads [`Self::apply_full_into`] gives, in the same order. Returns
+    /// the level pixels thresholded.
+    pub fn finish_full_slices(
+        &mut self,
+        level: &FrameLease,
+        slices: &mut LevelSlices,
+        quads: &mut ArucoQuads,
+    ) -> EidosResult<u64> {
+        self.rois.clear();
+        let (width, height) = size_of_frame(level);
+        self.advance_full_slices(level, height as usize, slices)?;
+        self.quad_finder
+            .finish_runs_slices(&slices.runs, &mut slices.quads, quads)?;
         Ok(u64::from(width) * u64::from(height))
     }
 

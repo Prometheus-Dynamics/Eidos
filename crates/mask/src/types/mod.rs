@@ -812,6 +812,46 @@ pub struct ThresholdLuma {
     pub(crate) metrics: CvMetricsState,
 }
 
+/// A compact-runs threshold pass over a frame whose rows arrive top to
+/// bottom, from [`AdaptiveMeanThreshold::begin_compact_runs_slices`]: the
+/// route chosen for the frame, where it stands, and the buffers it carries
+/// between slices. It owns those buffers, so the threshold can run other
+/// calls between slices.
+#[derive(Clone, Debug)]
+pub struct CompactRunSlices {
+    pub(crate) route: crate::threshold::SlicedRunsRoute,
+    pub(crate) polarity: crate::ThresholdPolarity,
+    pub(crate) window: Vec<u8>,
+    pub(crate) column_sums: Vec<u16>,
+    pub(crate) height: usize,
+    pub(crate) rows_done: usize,
+}
+
+impl Default for CompactRunSlices {
+    fn default() -> Self {
+        Self {
+            route: crate::threshold::SlicedRunsRoute::Whole { done: true },
+            polarity: crate::ThresholdPolarity::Binary,
+            window: Vec::new(),
+            column_sums: Vec::new(),
+            height: 0,
+            rows_done: 0,
+        }
+    }
+}
+
+impl CompactRunSlices {
+    /// Destination rows finished: their runs are final and readable.
+    pub fn rows_done(&self) -> usize {
+        self.rows_done
+    }
+
+    /// Every row is finished.
+    pub fn is_finished(&self) -> bool {
+        self.rows_done >= self.height
+    }
+}
+
 pub struct AdaptiveMeanThreshold {
     pub(crate) config: AdaptiveThresholdConfig,
     pub(crate) scratch: Scratch,

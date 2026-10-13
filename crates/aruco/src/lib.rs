@@ -150,6 +150,10 @@ pub use detection_dedup::{
     variant_detections_support_each_other,
 };
 pub use dictionary::{detector_boundary, dictionary, hamming_bytes};
+/// The state of a sliced pass ([`ArucoMaskPrep::advance_runs_slices`],
+/// [`CandidateQuadFinder::advance_runs_slices`]).
+pub use eidos_contour::RunQuadSlices;
+pub use eidos_mask::CompactRunSlices;
 pub use eidos_mask::{CompactRunImage, RowRun};
 pub use family_grid_discriminator::{
     FamilyGridDiscrimination, FamilyGridDiscriminator, FamilyGridDiscriminatorArgs,
