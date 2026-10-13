@@ -253,6 +253,13 @@ pub struct TrackedTagSlices {
     /// Scratch windows, level or frame pixels.
     rois: Vec<FrameRoi>,
     started: bool,
+    /// The detector's frame count when this frame began
+    /// ([`TrackedTagDetector::begin_frame`]); another frame since makes it
+    /// stale.
+    generation: u64,
+    /// The last watermarks, and the frame's and level's heights.
+    ready: (usize, usize),
+    heights: (usize, usize),
 }
 
 /// The full-resolution searches of a tracked frame whose rows arrive top
@@ -392,6 +399,9 @@ pub struct TrackedTagDetector {
     coarse: Option<CoarseSearch>,
     /// The next tracked frame runs the coarse pass (set by a full search).
     coarse_due: bool,
+    /// Frames begun or run, for the staleness check of
+    /// [`TrackedTagSlices`].
+    slice_generation: u64,
     /// The full-resolution searches; `None` with
     /// [`TrackedTagConfig::fine_pass`] off.
     fine: Option<FineSearch>,
@@ -426,6 +436,7 @@ impl TrackedTagDetector {
                 .coarse_pass
                 .then(|| CoarseSearch::new(stages.mask, stages.quads)),
             coarse_due: false,
+            slice_generation: 0,
             fine: config.fine_pass.then(|| FineSearch {
                 search: TrackWindowSearch::new(stages.mask, window_mask, stages.quads, max_tracks),
                 small: Vec::with_capacity(max_tracks),
@@ -482,6 +493,35 @@ impl TrackedTagDetector {
         args: TrackedTagArgs<'_>,
         slices: &mut TrackedTagSlices,
     ) -> EidosResult<()> {
+        // A new frame: slices begun before it are stale from now on.
+        self.slice_generation = self.slice_generation.wrapping_add(1);
+        slices.started = false;
+        match self.begin_frame_state(args, slices) {
+            Ok(()) => {
+                slices.started = true;
+                slices.generation = self.slice_generation;
+                slices.ready = (0, 0);
+                slices.heights = (
+                    size_of_frame(args.frame).1 as usize,
+                    size_of_frame(args.level).1 as usize,
+                );
+                Ok(())
+            }
+            Err(error) => {
+                // Nothing half-started is left for rows_ready or finish.
+                self.abandon(slices);
+                Err(error)
+            }
+        }
+    }
+
+    /// The fallible part of [`Self::begin_frame`]: the frame's speculative
+    /// plan and the searches it starts.
+    fn begin_frame_state(
+        &mut self,
+        args: TrackedTagArgs<'_>,
+        slices: &mut TrackedTagSlices,
+    ) -> EidosResult<()> {
         let frame_size = size_of_frame(args.frame);
         let level_size = size_of_frame(args.level);
         if level_size.0 > frame_size.0 || level_size.1 > frame_size.1 {
@@ -489,7 +529,6 @@ impl TrackedTagDetector {
                 reason: "tracked detector level is larger than the frame",
             });
         }
-        slices.started = true;
         // A full search due without the change measure is due whatever it
         // is, so its level search can start on the first rows.
         slices.full = self.tracker.full_search_due(None);
@@ -587,6 +626,20 @@ impl TrackedTagDetector {
                 reason: "tracked detector rows arrived before begin_frame",
             });
         }
+        if slices.generation != self.slice_generation {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "tracked detector ran another frame since begin_frame",
+            });
+        }
+        debug_assert!(
+            frame_rows >= slices.ready.0 && level_rows >= slices.ready.1,
+            "rows_ready watermarks only move forward"
+        );
+        debug_assert!(
+            frame_rows <= slices.heights.0 && level_rows <= slices.heights.1,
+            "rows_ready watermarks within the frame and level heights"
+        );
+        slices.ready = (frame_rows, level_rows);
         if slices.cue_on {
             let rows = eidos_frame::luma_source(args.level, eidos_frame::LumaPolicy::PreferNative)?
                 .rows()?;
@@ -658,6 +711,11 @@ impl TrackedTagDetector {
             });
         }
         slices.started = false;
+        if slices.generation != self.slice_generation {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "tracked detector ran another frame since begin_frame",
+            });
+        }
         self.frame_into(args, Some(slices), out)
     }
 
@@ -677,6 +735,8 @@ impl TrackedTagDetector {
         args: TrackedTagArgs<'_>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<TrackedFrameReport> {
+        // A frame begun with begin_frame and not finished is stale now.
+        self.slice_generation = self.slice_generation.wrapping_add(1);
         self.frame_into(args, None, out)
     }
 
