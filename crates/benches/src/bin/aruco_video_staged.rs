@@ -7,7 +7,13 @@
 //! (untimed) into a frame buffer, then:
 //!
 //! 1. `pyramid`: the half-size level is box-downscaled from the frame, as a
-//!    camera ISP provides it (reported, not counted in `pipeline`);
+//!    camera ISP provides it (reported, not counted in `pipeline`); with
+//!    `--level-video RAW` it is read instead from a tight half-size GREY
+//!    stream captured with the video (an ISP's own downscale). By default
+//!    (`--cache cold`) frames are read 16 ahead and the level is made as a
+//!    frame is read, so both are cold in the cache when processed, as a
+//!    camera's DMA leaves them; `--cache hot` processes each frame just
+//!    after reading it;
 //! 2. `mask`: `ArucoMaskPrep::apply_runs_into` (or `apply` with
 //!    `--route mask`) on the pyramid level `--level`;
 //! 3. `quads`: `CandidateQuadFinder::apply_runs_into` (or `apply`), mapped to
@@ -33,7 +39,7 @@
 //! ```text
 //! aruco_video_staged --video RAW --width W --height H [--stride S]
 //!     [--reference CSV] [--dict 36h11|4x4_50|...] [--frames N] [--start N]
-//!     [--runs N] [--level 0|1] [--route runs|mask] [--radius R] [--offset O]
+//!     [--runs N] [--level 0|1] [--level-video RAW] [--cache cold|hot] [--route runs|mask] [--radius R] [--offset O]
 //!     [--dp-fraction-x1000 F] [--dp-min-x100 M] [--min-size PX] [--solid-max-side PX]
 //!     [--hull-fallback-min-side PX] [--hull-fallback-min-side PX]
 //!     [--sampler MODE] [--corners integer|subpixel] [--edge-offset PX]
@@ -151,6 +157,15 @@ enum Predecode {
 #[derive(Clone)]
 struct Args {
     video: PathBuf,
+    /// `--level-video`: the half-size level of every frame, a tight GREY
+    /// raw stream read in step with the video and attached as the frame's
+    /// pyramid level 1 (as a capture device with a hardware downscale
+    /// provides it) in place of the box downscale.
+    level_video: Option<PathBuf>,
+    /// `--cache cold|hot`: whether the frame and level are cold in the
+    /// cache when processed (read [`RING_FRAMES`] frames ahead, as a
+    /// camera's DMA leaves them) or just read.
+    cache: CacheMode,
     width: usize,
     height: usize,
     stride: usize,
@@ -195,7 +210,7 @@ struct Args {
 
 const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stride S] \
 [--reference CSV] [--dict 36h11|4x4_50|NAME] [--frames N] [--start N] [--runs N] \
-[--level 0|1] [--route runs|mask] [--radius R] [--offset O] [--dp-fraction-x1000 F] \
+[--level 0|1] [--level-video RAW] [--cache cold|hot] [--route runs|mask] [--radius R] [--offset O] [--dp-fraction-x1000 F] \
 [--dp-min-x100 M] [--min-size PX] [--solid-max-side PX] [--hull-fallback-min-side PX] [--sampler MODE] \
 [--corners integer|subpixel] [--edge-offset PX] [--predecode none|refine] \
 [--weak-refine none|default|single] [--dark-border on|off] [--max-correction BITS] \
@@ -210,6 +225,8 @@ fn parse_args() -> BoxResult<Args> {
     policy.validation = None;
     let mut args = Args {
         video: PathBuf::new(),
+        level_video: None,
+        cache: CacheMode::Cold,
         width: 0,
         height: 0,
         stride: 0,
@@ -249,6 +266,14 @@ fn parse_args() -> BoxResult<Args> {
             "--width" => width = Some(value("--width")?.parse()?),
             "--height" => height = Some(value("--height")?.parse()?),
             "--stride" => stride = Some(value("--stride")?.parse()?),
+            "--level-video" => args.level_video = Some(PathBuf::from(value("--level-video")?)),
+            "--cache" => {
+                args.cache = match value("--cache")?.as_str() {
+                    "cold" => CacheMode::Cold,
+                    "hot" => CacheMode::Hot,
+                    other => return Err(format!("--cache takes cold|hot, not {other}").into()),
+                }
+            }
             "--reference" => args.reference = Some(PathBuf::from(value("--reference")?)),
             "--dict" => args.dict = parse_dict(&value("--dict")?)?,
             "--frames" => args.frames = Some(value("--frames")?.parse()?),
@@ -894,6 +919,16 @@ impl Pipeline {
     }
 }
 
+/// Frames read ahead with `--cache cold`: 16 MB of 1280x800 frames, well
+/// past a 2 MB last-level cache.
+const RING_FRAMES: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CacheMode {
+    Cold,
+    Hot,
+}
+
 fn ms(start: Instant, end: Instant) -> f64 {
     (end - start).as_secs_f64() * 1e3
 }
@@ -933,7 +968,26 @@ fn main() -> BoxResult<()> {
         Resolution::new(args.width as u32, args.height as u32).ok_or("invalid resolution")?;
     let format = MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown);
     let layout = plane_layout_with_stride(resolution.width, resolution.height, args.stride);
-    let frame_pool = BufferPool::with_limits(2, frame_bytes.max(layout.len), 2);
+    let frame_pool = BufferPool::with_limits(
+        RING_FRAMES + 2,
+        frame_bytes.max(layout.len),
+        RING_FRAMES + 2,
+    );
+    let ring_level_pool = BufferPool::lazy(0, RING_FRAMES + 2);
+    let level_resolution = Resolution::new(args.width as u32 / 2, args.height as u32 / 2)
+        .ok_or("invalid level resolution")?;
+    let level_format = MediaFormat::new(FourCc::GREY, level_resolution, ColorSpace::Unknown);
+    let level_layout = plane_layout_with_stride(
+        level_resolution.width,
+        level_resolution.height,
+        args.width / 2,
+    );
+    let level_bytes = (args.width / 2) * (args.height / 2);
+    let level_pool = BufferPool::with_limits(
+        RING_FRAMES + 2,
+        level_bytes.max(level_layout.len),
+        RING_FRAMES + 2,
+    );
     let mut hasher = args.sha256_prefix.as_ref().map(|_| Sha256::new());
     let mut last_frame = None;
     let mut stage_detail = match &args.stage_detail {
@@ -952,32 +1006,84 @@ fn main() -> BoxResult<()> {
             track.start_run();
         }
         let mut file = BufReader::with_capacity(frame_bytes * 2, fs::File::open(&args.video)?);
-        let mut index = 0usize;
-        let mut processed = 0usize;
+        let mut level_file = match &args.level_video {
+            Some(path) => Some(BufReader::with_capacity(
+                level_bytes * 2,
+                fs::File::open(path)?,
+            )),
+            None => None,
+        };
+        // Frames are read ahead into a ring: with `--cache cold` (the
+        // default) RING_FRAMES of them, so the frame processed was written
+        // RING_FRAMES frames (more than the last-level cache) ago, as a
+        // camera's DMA leaves it in DRAM; with `--cache hot` one, just read.
+        let ahead = match args.cache {
+            CacheMode::Cold => RING_FRAMES,
+            CacheMode::Hot => 1,
+        };
+        let mut ring: std::collections::VecDeque<(usize, FrameLease)> =
+            std::collections::VecDeque::with_capacity(ahead + 1);
+        let (mut read_index, mut ended, mut processed) = (0usize, false, 0usize);
         loop {
             if args.frames.is_some_and(|limit| processed >= limit) {
                 break;
             }
-            let mut buffer = frame_pool.lease();
-            buffer.resize(frame_bytes);
-            if !read_frame(&mut file, buffer.as_mut_slice())? {
+            while !ended && ring.len() < ahead {
+                let mut buffer = frame_pool.lease();
+                buffer.resize(frame_bytes);
+                if !read_frame(&mut file, buffer.as_mut_slice())? {
+                    ended = true;
+                    break;
+                }
+                let level = match level_file.as_mut() {
+                    Some(level_file) => {
+                        let mut level = level_pool.lease();
+                        level.resize(level_bytes);
+                        if !read_frame(level_file, level.as_mut_slice())? {
+                            return Err("--level-video ends before the video".into());
+                        }
+                        Some(level)
+                    }
+                    None => None,
+                };
+                if run == 0
+                    && let Some(hasher) = hasher.as_mut()
+                {
+                    hasher.update(buffer.as_slice());
+                }
+                let index = read_index;
+                read_index += 1;
+                if index < args.start {
+                    continue;
+                }
+                let frame = FrameLease::single_plane(
+                    frame_meta(format, index, args.fps),
+                    buffer,
+                    layout.len,
+                    args.stride,
+                );
+                let frame = match level {
+                    Some(level) => frame.with_companion(
+                        styx_core::prelude::CompanionKind::Pyramid { level: 1 },
+                        FrameLease::single_plane(
+                            frame_meta(level_format, index, args.fps),
+                            level,
+                            level_layout.len,
+                            args.width / 2,
+                        ),
+                    )?,
+                    // Cold: the level is made as the frame arrives, so it is
+                    // as cold as the frame when processed.
+                    None if args.cache == CacheMode::Cold && args.level > 0 => {
+                        frame.with_box_pyramid_in(1, 1, &ring_level_pool)?
+                    }
+                    None => frame,
+                };
+                ring.push_back((index, frame));
+            }
+            let Some((index, frame)) = ring.pop_front() else {
                 break;
-            }
-            if run == 0
-                && let Some(hasher) = hasher.as_mut()
-            {
-                hasher.update(buffer.as_slice());
-            }
-            if index < args.start {
-                index += 1;
-                continue;
-            }
-            let frame = FrameLease::single_plane(
-                frame_meta(format, index, args.fps),
-                buffer,
-                layout.len,
-                args.stride,
-            );
+            };
 
             let t0 = Instant::now();
             let frame = pipeline.pyramid(frame)?;
@@ -1095,7 +1201,6 @@ fn main() -> BoxResult<()> {
                     run == 0,
                 )?;
             }
-            index += 1;
             processed += 1;
             last_frame = Some(frame);
         }
