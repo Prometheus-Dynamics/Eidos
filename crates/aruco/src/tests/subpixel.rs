@@ -289,6 +289,62 @@ fn weak_decodes_are_refined_and_decoded_again() {
 }
 
 #[test]
+fn small_16h5_quads_retry_with_refined_corners() {
+    // A 16h5 marker of 3 px cells, its quad a pixel inside the outline:
+    // 16h5 corrects no bits, so the first read fails; the nearest code is a
+    // few bits away, so the quad is refined and read again.
+    let dict = dictionary(ArucoDictionaryKind::AprilTag16h5);
+    let grid = BitGrid::from_marker(dict, 6, 1).expect("grid");
+    let fixture = MarkerFixture {
+        cell: 3,
+        quiet: 12,
+        ..MarkerFixture::default()
+    };
+    let frame = fixture.build(&grid);
+    let lo = fixture.quiet as i32 + 1;
+    let hi = (fixture.quiet + fixture.side(&grid)) as i32 - 2;
+    let quads = ArucoQuads {
+        items: vec![ArucoQuad {
+            corners: [
+                PointI { x: lo, y: lo },
+                PointI { x: hi, y: lo },
+                PointI { x: hi, y: hi },
+                PointI { x: lo, y: hi },
+            ],
+        }],
+    };
+    let decode = |refine_weak: bool| {
+        let mut decoder = QuadDetectionDecoder::new_with_policy(
+            dict,
+            dict.max_correction_bits,
+            QuadDecodePolicy {
+                validation: None,
+                refine_weak,
+                ..QuadDecodePolicy::default()
+            },
+        );
+        let mut detections = ArucoDetections::default();
+        decoder
+            .apply_into(
+                DecodeQuadsArgs {
+                    frame: &frame,
+                    quads: &quads,
+                },
+                &mut detections,
+            )
+            .expect("decode");
+        (detections, decoder.last_report())
+    };
+    let (plain, _) = decode(false);
+    assert!(plain.items.is_empty(), "{plain:?}");
+    let (refined, report) = decode(true);
+    assert_eq!(report.weak_refine_count, 1, "{report:?}");
+    assert_eq!(refined.items.len(), 1, "{report:?}");
+    assert_eq!(refined.items[0].id, 6);
+    assert_eq!(refined.items[0].hamming_distance, 0);
+}
+
+#[test]
 fn quad_refinement_from_corners_matches_refinement_from_quads() {
     let dict = dictionary(ArucoDictionaryKind::Aruco4x4_50);
     let grid = BitGrid::from_marker(dict, 3, 0).expect("grid");

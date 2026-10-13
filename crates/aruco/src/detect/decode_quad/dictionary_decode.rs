@@ -67,6 +67,15 @@ impl QuadDecoder {
         }
     }
 
+    /// Smallest Hamming distance from `key` to any code and rotation.
+    pub(crate) fn nearest_distance(&self, key: u64) -> u32 {
+        self.exact_keys
+            .iter()
+            .map(|&code| (code ^ key).count_ones())
+            .min()
+            .unwrap_or(u32::MAX)
+    }
+
     pub fn max_correction_bits(mut self, max_correction_bits: u8) -> Self {
         if max_correction_bits != self.max_correction_bits {
             self.correction_index = CorrectionIndex::new(&self.exact_lookup, max_correction_bits);

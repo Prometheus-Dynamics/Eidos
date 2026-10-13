@@ -1,7 +1,7 @@
 use super::border::decode_masked_border;
 use super::grid::{
     GridSource, MAX_GRID_CELLS, key_bit_for_index, off_frame_cells, otsu_dark_level,
-    payload_key_above, quad_corners_f32, sample_full_grid_mean3x3_at,
+    payload_key_above, quad_corners_f32, sample_full_grid_mean3x3_at, sample_full_grid_point_at,
 };
 use super::*;
 use crate::decode::validate::{
@@ -234,6 +234,18 @@ pub(crate) fn round_corners(corners: [PointF; 4]) -> ArucoQuad {
 /// corners are off by a pixel or two still do.
 pub const WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT: u32 = 50;
 
+/// A failed quad of a dictionary that corrects fewer than two bits is
+/// retried when its nearest code is within this many bits beyond the
+/// allowed corrections. The retry still decodes within those corrections,
+/// so it accepts nothing a first read of the refined corners would not.
+const LOW_CORRECTION_RETRY_SLACK: u32 = 3;
+
+/// A retried quad whose cells are narrower than this, in pixels, and whose
+/// 3x3-mean grid still fails is read once more at the exact cell centres
+/// ([`sample_full_grid_point_at`]): a 3x3 mean of cells that small reaches
+/// into the neighbouring cells.
+const POINT_SAMPLE_MAX_CELL_PX: f32 = 4.0;
+
 fn decode_quads_into(
     decoder: &QuadDecoder,
     sampler: &mut BitGridSampler,
@@ -403,9 +415,25 @@ fn decode_quads_into(
             let weak = match &first {
                 Ok(decoded) => decoded.hamming_distance > retry_above,
                 // Only the full correction search reports a measured best
-                // distance; the exact and one-bit lookups do not.
+                // distance; the exact and one-bit lookups do not, so a
+                // dictionary correcting fewer than two bits (16h5 corrects
+                // none) measures its nearest code here.
                 Err(DecodeReject::TooManyCorrections { best_distance, max }) => {
-                    *max >= 2 && *best_distance <= max.saturating_add(1)
+                    if *max >= 2 {
+                        *best_distance <= max.saturating_add(1)
+                    } else {
+                        let dark_level = otsu_dark_level(&grid[..grid_count])
+                            .map_or(i16::from(sampler.config.threshold) - 1, i16::from);
+                        let key = payload_key_above(
+                            &grid[..grid_count],
+                            sample_size,
+                            border_bits,
+                            marker_size,
+                            dark_level,
+                        );
+                        decoder.nearest_distance(key)
+                            <= u32::from(*max) + LOW_CORRECTION_RETRY_SLACK
+                    }
                 }
                 Err(_) => false,
             };
@@ -428,7 +456,7 @@ fn decode_quads_into(
                                 sample_size,
                                 &mut retry,
                             )?;
-                            let second = otsu_grid_decode(
+                            let mut second = otsu_grid_decode(
                                 decoder,
                                 &retry[..count],
                                 sample_size,
@@ -437,6 +465,35 @@ fn decode_quads_into(
                                 sampler.config.threshold,
                                 require_dark_border,
                             );
+                            let pitch = (0..4)
+                                .map(|k| {
+                                    let (a, b) = (corners[k], corners[(k + 1) % 4]);
+                                    (a.x - b.x).hypot(a.y - b.y)
+                                })
+                                .fold(f32::MAX, f32::min)
+                                / sample_size as f32;
+                            if second.is_err() && pitch < POINT_SAMPLE_MAX_CELL_PX {
+                                let mut point = [0u8; MAX_GRID_CELLS];
+                                let count = sample_full_grid_point_at(
+                                    plane,
+                                    corners,
+                                    sample_size,
+                                    &mut point,
+                                )?;
+                                let third = otsu_grid_decode(
+                                    decoder,
+                                    &point[..count],
+                                    sample_size,
+                                    border_bits,
+                                    marker_size,
+                                    sampler.config.threshold,
+                                    require_dark_border,
+                                );
+                                if third.is_ok() {
+                                    retry = point;
+                                    second = third;
+                                }
+                            }
                             let better = match (&first, &second) {
                                 (_, Err(_)) => false,
                                 (Err(_), Ok(_)) => true,

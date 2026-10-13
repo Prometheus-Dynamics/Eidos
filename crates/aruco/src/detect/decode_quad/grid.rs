@@ -157,6 +157,37 @@ pub(crate) fn sample_full_grid_mean3x3_at(
     Ok(count)
 }
 
+/// [`sample_full_grid_mean3x3_at`] reading each cell as the bilinear luma
+/// at its exact centre instead of the 3x3 mean at the rounded centre: for
+/// cells a few pixels wide, whose 3x3 mean reaches into the neighbours.
+pub(crate) fn sample_full_grid_point_at(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    sample_size: usize,
+    values: &mut [u8; MAX_GRID_CELLS],
+) -> EidosResult<usize> {
+    let count = sample_size * sample_size;
+    if sample_size == 0 || count > MAX_GRID_CELLS {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "decode grid must be between 1x1 and 9x9 cells",
+        });
+    }
+    let (p00, p10, p11, p01) = (corners[0], corners[1], corners[2], corners[3]);
+    let mut index = 0usize;
+    for gy in 0..sample_size {
+        let v = (gy as f32 + 0.5) / sample_size as f32;
+        for gx in 0..sample_size {
+            let u = (gx as f32 + 0.5) / sample_size as f32;
+            let (top_x, top_y) = (lerp(p00.x, p10.x, u), lerp(p00.y, p10.y, u));
+            let (bottom_x, bottom_y) = (lerp(p01.x, p11.x, u), lerp(p01.y, p11.y, u));
+            let value = plane.bilinear(lerp(top_x, bottom_x, v), lerp(top_y, bottom_y, v));
+            values[index] = value.round().clamp(0.0, 255.0) as u8;
+            index += 1;
+        }
+    }
+    Ok(count)
+}
+
 #[inline(always)]
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a.mul_add(1.0 - t, b * t)
@@ -371,5 +402,62 @@ mod tests {
         }
         assert_eq!(otsu_dark_level(&[7; 10]), None);
         assert_eq!(otsu_dark_level(&[]), None);
+    }
+
+    #[test]
+    fn cell_centre_samples_read_two_pixel_cells_that_3x3_means_blur() {
+        use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
+        // A 6x6 checkerboard of 2 px cells (30 and 220) from pixel 4.
+        let (origin, cell, cells) = (4usize, 2usize, 6usize);
+        let level = |gx: usize, gy: usize| {
+            if (gx + gy).is_multiple_of(2) {
+                30u8
+            } else {
+                220
+            }
+        };
+        let mut frame = FrameFixture::new(FixtureSize {
+            width: 20,
+            height: 20,
+        })
+        .pattern(FixturePattern::Solid(128))
+        .build()
+        .expect("frame");
+        frame
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                for (x, value) in row.data().iter_mut().enumerate() {
+                    let inside = |v: usize| (origin..origin + cell * cells).contains(&v);
+                    if inside(x) && inside(y) {
+                        *value = level((x - origin) / cell, (y - origin) / cell);
+                    }
+                }
+            });
+        let plane = StridedLuma::from_frame(&frame)
+            .expect("plane")
+            .expect("luma");
+        let (lo, hi) = (origin as f32 - 0.5, (origin + cell * cells) as f32 - 0.5);
+        let corners = [
+            PointF { x: lo, y: lo },
+            PointF { x: hi, y: lo },
+            PointF { x: hi, y: hi },
+            PointF { x: lo, y: hi },
+        ];
+        let mut point = [0u8; MAX_GRID_CELLS];
+        let count = sample_full_grid_point_at(plane, corners, cells, &mut point).expect("point");
+        let mut mean = [0u8; MAX_GRID_CELLS];
+        sample_full_grid_mean3x3_at(GridSource::Plane(plane), corners, cells, &mut mean)
+            .expect("mean");
+        let mut blurred = 0;
+        for index in 0..count {
+            let want = level(index % cells, index / cells);
+            assert_eq!(point[index], want, "cell {index}");
+            blurred += usize::from(mean[index] != want);
+        }
+        assert_eq!(
+            blurred, count,
+            "every 3x3 mean of a 2 px cell mixes in neighbours"
+        );
     }
 }
