@@ -99,7 +99,7 @@
 use super::CoarseSearch;
 use crate::EidosResult;
 use eidos_aruco::{
-    ArucoDetection2d, ArucoDetections, ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads,
+    ArucoDetection2d, ArucoDetections, ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuad, ArucoQuads,
     CandidateQuadFinder, CandidateQuadFinderConfig, CompactRunImage, CompactRunSlices,
     CornerRefineCornersArgs, CornerRefiner, DecodeSubpixelQuadsArgs, MarkerValidateSubpixelArgs,
     MarkerValidator, PointF, QuadDetectionDecoder, RefinedCorners, RefinedQuad, RunQuadSlices,
@@ -197,6 +197,34 @@ pub struct LevelSlices {
     quads: RunQuadSlices,
 }
 
+/// The tracked pass's level windows of a frame whose rows arrive top to
+/// bottom, searched as their rows land: the windows the frame's plan gives
+/// when it is not a full search, and the quads of each one searched so far.
+#[derive(Clone, Debug, Default)]
+pub struct WindowSlices {
+    rois: Vec<FrameRoi>,
+    /// Per window: its quads' span in `quads`, once searched.
+    spans: Vec<Option<(usize, usize)>>,
+    quads: Vec<ArucoQuad>,
+}
+
+impl WindowSlices {
+    fn clear(&mut self) {
+        self.rois.clear();
+        self.spans.clear();
+        self.quads.clear();
+    }
+
+    /// The quads of window `index`, once searched.
+    fn found(&self, index: usize) -> Option<&[ArucoQuad]> {
+        self.spans
+            .get(index)
+            .copied()
+            .flatten()
+            .map(|(start, end)| &self.quads[start..end])
+    }
+}
+
 /// A frame whose rows arrive top to bottom, between
 /// [`TrackedTagDetector::begin_frame`] and [`TrackedTagDetector::finish`]:
 /// the work its rows can start before the frame is complete. Reused across
@@ -207,8 +235,53 @@ pub struct TrackedTagSlices {
     /// searched as its rows arrive.
     full: bool,
     level: LevelSlices,
+    /// On a frame planned as tracked: its windows, searched early.
+    windows: WindowSlices,
+    /// The tracker as the frame's plan leaves it when the change measure
+    /// does not make it a full search (a spare, reused across frames).
+    planned: Option<TagTracker>,
+    /// The planned tracked pass's level windows, full-frame pixels.
+    level_windows: Vec<TrackRoi>,
+    /// The planned frame's full-resolution searches, run early.
+    fine: FineEarly,
+    /// Scratch windows, level or frame pixels.
+    rois: Vec<FrameRoi>,
     started: bool,
 }
+
+/// The full-resolution searches of a tracked frame whose rows arrive top
+/// to bottom ([`TrackedTagConfig::fine_pass`]), run once the rows they read
+/// have landed: the band due, and the tracked pass's frame windows. Each
+/// result is used only if the frame's final plan runs the same search.
+#[derive(Clone, Debug, Default)]
+struct FineEarly {
+    /// The band due, the frame rows it needs, and once searched its pixels
+    /// and detections.
+    band: Option<usize>,
+    band_rows: usize,
+    band_pixels: Option<u64>,
+    band_found: TrackedTagOutput,
+    /// The planned frame windows, the frame rows they need, and once
+    /// searched their pixels and detections.
+    small: Vec<TrackRoi>,
+    small_rows: usize,
+    small_pixels: Option<u64>,
+    small_found: TrackedTagOutput,
+}
+
+impl FineEarly {
+    fn clear(&mut self) {
+        self.band = None;
+        self.band_pixels = None;
+        self.small.clear();
+        self.small_pixels = None;
+    }
+}
+
+/// Frame rows below a window that its decode may read: the corner
+/// refinement reaches about 17 px past a quad, whose corners lie in the
+/// window.
+const DECODE_ROWS_BELOW: usize = 24;
 
 /// Inputs of one frame.
 #[derive(Clone, Copy)]
@@ -414,9 +487,68 @@ impl TrackedTagDetector {
         // A full search due without the change measure is due whatever it
         // is, so its level search can start on the first rows.
         slices.full = self.tracker.full_search_due(None);
+        slices.windows.clear();
+        slices.fine.clear();
         if slices.full {
             self.search
                 .begin_full_slices(args.level, &mut slices.level)?;
+        } else {
+            // The plan the frame gets unless its change measure makes it a
+            // full search (the windows do not depend on the measure), and
+            // its tracked pass's level windows, searched as rows land.
+            let planned = slices.planned.get_or_insert_with(|| self.tracker.clone());
+            planned.clone_from(&self.tracker);
+            planned.plan_frame(frame_size.0, frame_size.1, None);
+            slices.level_windows.clear();
+            let fine = self.fine.is_some();
+            slices.level_windows.extend(
+                planned
+                    .rois()
+                    .iter()
+                    .filter(|roi| !(fine && is_frame_window(planned, roi)))
+                    .copied(),
+            );
+            self.search.level_window_rois(
+                level_size,
+                &slices.level_windows,
+                frame_size,
+                &mut slices.windows.rois,
+            );
+            slices.windows.spans.resize(slices.windows.rois.len(), None);
+            if let Some(fine) = self.fine.as_ref() {
+                // The band due and the frame windows, and the frame rows
+                // their searches and decodes read.
+                let early = &mut slices.fine;
+                let band = fine.band_due(frame_size);
+                // The band runs on a light tracked frame with no coarse
+                // pass (and no recovery pass, known only at the end).
+                let coarse = self.coarse.is_some()
+                    && self.coarse_due
+                    && coarse_fits(planned.rois(), frame_size, level_size);
+                let room = fine_band_fits(planned.rois(), frame_size, level_size);
+                early.band = (room && !coarse).then_some(band);
+                fine.search.level_window_rois(
+                    frame_size,
+                    &[fine_band(band, frame_size)],
+                    frame_size,
+                    &mut slices.rois,
+                );
+                early.band_rows = rows_below(&slices.rois, frame_size.1);
+                early.small.extend(
+                    planned
+                        .rois()
+                        .iter()
+                        .filter(|roi| is_frame_window(planned, roi))
+                        .map(|roi| fit_window(*roi, FINE_WINDOW_MAX_AREA)),
+                );
+                fine.search.level_window_rois(
+                    frame_size,
+                    &early.small,
+                    frame_size,
+                    &mut slices.rois,
+                );
+                early.small_rows = rows_below(&slices.rois, frame_size.1);
+            }
         }
         Ok(())
     }
@@ -430,7 +562,6 @@ impl TrackedTagDetector {
         level_rows: usize,
         slices: &mut TrackedTagSlices,
     ) -> EidosResult<()> {
-        let _ = frame_rows;
         if !slices.started {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "tracked detector rows arrived before begin_frame",
@@ -439,6 +570,37 @@ impl TrackedTagDetector {
         if slices.full {
             self.search
                 .advance_full_slices(args.level, level_rows, &mut slices.level)?;
+        } else {
+            self.search
+                .advance_windows(args.level, level_rows, &mut slices.windows)?;
+            if let Some(fine) = self.fine.as_mut() {
+                let early = &mut slices.fine;
+                if let Some(band) = early.band
+                    && early.band_pixels.is_none()
+                    && frame_rows >= early.band_rows
+                {
+                    early.band_pixels = Some(fine.band_at(
+                        &mut self.stages,
+                        self.edge_offset,
+                        args.frame,
+                        band,
+                        &mut early.band_found,
+                    )?);
+                }
+                if !early.small.is_empty()
+                    && early.small_pixels.is_none()
+                    && frame_rows >= early.small_rows
+                {
+                    early.small_pixels = Some(fine.small_found(
+                        &mut self.stages,
+                        self.edge_offset,
+                        args.frame,
+                        &early.small,
+                        false,
+                        &mut early.small_found,
+                    )?);
+                }
+            }
         }
         Ok(())
     }
@@ -465,6 +627,8 @@ impl TrackedTagDetector {
     pub fn abandon(&mut self, slices: &mut TrackedTagSlices) {
         slices.started = false;
         slices.full = false;
+        slices.windows.clear();
+        slices.fine.clear();
     }
 
     /// Detects the tags of one frame into `out`; see the module docs.
@@ -481,7 +645,7 @@ impl TrackedTagDetector {
     fn frame_into(
         &mut self,
         args: TrackedTagArgs<'_>,
-        slices: Option<&mut TrackedTagSlices>,
+        mut slices: Option<&mut TrackedTagSlices>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<TrackedFrameReport> {
         let frame_size = size_of_frame(args.frame);
@@ -513,7 +677,8 @@ impl TrackedTagDetector {
         };
         if plan.full_search.is_none() {
             report.tracked_pass = true;
-            report.level_pixels = self.windows_pass(args, false, &mut report, out)?;
+            let early = slices.as_deref_mut();
+            report.level_pixels = self.windows_pass(args, false, early, &mut report, out)?;
             report.rois = self.search.rois().len();
             if tracking.loss_search == LossSearch::Recover
                 && self.tracker.fill_recovery_rois(detection_pairs(out)) > 0
@@ -523,7 +688,7 @@ impl TrackedTagDetector {
                 report.recovery_pass = true;
                 // The retry is at the mask offset (full search's threshold).
                 let mut recovered = core::mem::take(&mut self.recovered);
-                let result = self.windows_pass(args, true, &mut report, &mut recovered);
+                let result = self.windows_pass(args, true, None, &mut report, &mut recovered);
                 report.level_pixels += *result.as_ref().unwrap_or(&0);
                 report.recovery_rois = self.search.rois().len();
                 report.rois += self.search.rois().len();
@@ -547,7 +712,7 @@ impl TrackedTagDetector {
             }
             report.candidate_quads = self.level_quads.items.len();
         } else {
-            report.level_pixels = match slices.filter(|slices| slices.full) {
+            report.level_pixels = match slices.as_deref_mut().filter(|slices| slices.full) {
                 Some(slices) => self.search.finish_full_slices(
                     args.level,
                     &mut slices.level,
@@ -641,7 +806,8 @@ impl TrackedTagDetector {
             && !report.recovery_pass
             && report.coarse_pixels == 0
         {
-            self.fine_band_pass(args, &mut report, out)?;
+            let early = slices.map(|slices| &mut slices.fine);
+            self.fine_band_pass(args, &mut report, early, out)?;
         }
         report.update = self.tracker.update(detection_pairs(out));
         if let Some(fine) = self.fine.as_ref() {
@@ -749,23 +915,36 @@ impl TrackedTagDetector {
         &mut self,
         args: TrackedTagArgs<'_>,
         full_mask: bool,
+        early: Option<&mut TrackedTagSlices>,
         report: &mut TrackedFrameReport,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<u64> {
         let frame_size = size_of_frame(args.frame);
         let level_size = size_of_frame(args.level);
+        let (early, fine_early) = match early {
+            Some(slices) => (Some(&slices.windows), Some(&mut slices.fine)),
+            None => (None, None),
+        };
         let Some(fine) = self.fine.as_mut() else {
-            let pixels = self.search_windows(args.level, frame_size, full_mask)?;
+            let pixels = self.search.apply_windows_mask_with(
+                args.level,
+                self.tracker.rois(),
+                frame_size,
+                full_mask,
+                &mut self.level_quads,
+                early,
+            )?;
             self.decode_chain(args.frame, level_size, frame_size, out)?;
             return Ok(pixels);
         };
         fine.split_tracked(&self.tracker);
-        let pixels = self.search.apply_windows_mask_into(
+        let pixels = self.search.apply_windows_mask_with(
             args.level,
             &fine.level,
             frame_size,
             full_mask,
             &mut self.level_quads,
+            early,
         )?;
         self.decode_chain(args.frame, level_size, frame_size, out)?;
         let Some(fine) = self.fine.as_mut() else {
@@ -778,6 +957,7 @@ impl TrackedTagDetector {
             &self.tracker,
             args,
             full_mask,
+            fine_early,
             out,
         )?;
         report.fine_pixels += fine_pixels;
@@ -822,13 +1002,27 @@ impl TrackedTagDetector {
         &mut self,
         args: TrackedTagArgs<'_>,
         report: &mut TrackedFrameReport,
+        early: Option<&mut FineEarly>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
         let Some(fine) = self.fine.as_mut() else {
             return Ok(());
         };
         let mut found = core::mem::take(&mut fine.band_found);
-        let result = fine.band(&mut self.stages, self.edge_offset, args.frame, &mut found);
+        let frame_size = size_of_frame(args.frame);
+        // The same band searched as the frame's rows arrived.
+        let due = fine.band_due(frame_size);
+        let early = early.filter(|early| early.band_pixels.is_some() && early.band == Some(due));
+        let result = match early {
+            Some(early) => {
+                core::mem::swap(&mut found, &mut early.band_found);
+                Ok((
+                    fine.take_band(frame_size),
+                    early.band_pixels.take().unwrap_or(0),
+                ))
+            }
+            None => fine.band(&mut self.stages, self.edge_offset, args.frame, &mut found),
+        };
         if let Ok((band, pixels)) = result {
             report.fine_band = Some(band);
             report.fine_pixels += pixels;
@@ -898,6 +1092,7 @@ impl TrackedTagDetector {
             tracker,
             args,
             full_mask,
+            None,
             out,
         )?;
         Ok((
@@ -976,21 +1171,6 @@ impl TrackedTagDetector {
 
     /// Searches the tracker's windows into `level_quads`
     /// ([`TrackWindowSearch::apply_windows_into`]).
-    fn search_windows(
-        &mut self,
-        level: &FrameLease,
-        frame_size: (u32, u32),
-        full_mask: bool,
-    ) -> EidosResult<u64> {
-        self.search.apply_windows_mask_into(
-            level,
-            self.tracker.rois(),
-            frame_size,
-            full_mask,
-            &mut self.level_quads,
-        )
-    }
-
     fn decode_chain(
         &mut self,
         frame: &FrameLease,
@@ -1071,6 +1251,27 @@ pub const FINE_WINDOW_MAX_AREA: f32 = 32768.0;
 /// full-search frame, already the heaviest of the stream: room for a
 /// distant tag's window or two (one 20 px tag's is about 7000).
 pub const FINE_FULL_SEARCH_MAX_AREA: f32 = 8192.0;
+
+/// Frame rows the searches and decodes of the windows `rois` read: down
+/// to the lowest window's last row and [`DECODE_ROWS_BELOW`] more, within
+/// `height`. Zero without windows.
+fn rows_below(rois: &[FrameRoi], height: u32) -> usize {
+    rois.iter()
+        .map(|roi| (roi.y + roi.height) as usize + DECODE_ROWS_BELOW)
+        .max()
+        .unwrap_or(0)
+        .min(height as usize)
+}
+
+/// A tracked window searched on the frame itself
+/// ([`TrackedTagConfig::fine_pass`]): its track holds a tag too thin for the
+/// level.
+fn is_frame_window(tracker: &TagTracker, roi: &TrackRoi) -> bool {
+    tracker
+        .tracks()
+        .get(roi.track)
+        .is_some_and(|track| track.full_res)
+}
 
 /// `roi` shrunk about its centre, aspect kept, to at most `area` pixels.
 fn fit_window(roi: TrackRoi, area: f32) -> TrackRoi {
@@ -1200,9 +1401,8 @@ impl FineSearch {
     fn split_tracked(&mut self, tracker: &TagTracker) {
         self.small.clear();
         self.level.clear();
-        let tracks = tracker.tracks();
         for roi in tracker.rois() {
-            if tracks.get(roi.track).is_some_and(|track| track.full_res) {
+            if is_frame_window(tracker, roi) {
                 self.small.push(fit_window(*roi, FINE_WINDOW_MAX_AREA));
             } else {
                 self.level.push(*roi);
@@ -1225,9 +1425,11 @@ impl FineSearch {
         tracker: &TagTracker,
         args: TrackedTagArgs<'_>,
         full_mask: bool,
+        early: Option<&mut FineEarly>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<(u64, usize, u64)> {
-        let (pixels, added) = self.search_small(stages, edge_offset, args.frame, full_mask, out)?;
+        let (pixels, added) =
+            self.search_small(stages, edge_offset, args.frame, full_mask, early, out)?;
         if !self.unread_small(tracker, out) {
             return Ok((pixels, added, 0));
         }
@@ -1287,23 +1489,40 @@ impl FineSearch {
         edge_offset: f32,
         frame: &FrameLease,
         full_mask: bool,
+        early: Option<&mut FineEarly>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<(u64, usize)> {
         if self.small.is_empty() {
             return Ok((0, 0));
         }
-        let pixels = self.search.apply_windows_mask_into(
-            frame,
-            &self.small,
-            size_of_frame(frame),
-            full_mask,
-            &mut self.quads,
-        )?;
         let mut found = core::mem::take(&mut self.found);
-        let result = self.decode(stages, edge_offset, frame, &mut found);
+        // The same windows searched as the frame's rows arrived.
+        let early = early.filter(|early| {
+            !full_mask && early.small_pixels.is_some() && early.small == self.small
+        });
+        let result = match early {
+            Some(early) => {
+                core::mem::swap(&mut found, &mut early.small_found);
+                Ok(early.small_pixels.take().unwrap_or(0))
+            }
+            None => {
+                let small = core::mem::take(&mut self.small);
+                let result =
+                    self.small_found(stages, edge_offset, frame, &small, full_mask, &mut found);
+                self.small = small;
+                result
+            }
+        };
+        let pixels = match result {
+            Ok(pixels) => pixels,
+            Err(error) => {
+                self.found = found;
+                return Err(error);
+            }
+        };
         let added = self.merge(out, &found);
         self.found = found;
-        result.map(|()| (pixels, added))
+        Ok((pixels, added))
     }
 
     /// The fallback windows ([`Self::split`]) of `tracker`'s windows on
@@ -1324,7 +1543,7 @@ impl FineSearch {
         if !self.split(tracker, out, budget) {
             return Ok((0, 0));
         }
-        self.search_small(stages, edge_offset, frame, full_mask, out)
+        self.search_small(stages, edge_offset, frame, full_mask, None, out)
     }
 
     /// The next band of `frame` at the mask offset, decoded into `out`; the
@@ -1336,10 +1555,34 @@ impl FineSearch {
         frame: &FrameLease,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<(usize, u64)> {
+        let band = self.take_band(size_of_frame(frame));
+        let pixels = self.band_at(stages, edge_offset, frame, band, out)?;
+        Ok((band, pixels))
+    }
+
+    /// The band due next on a `frame_size` frame.
+    fn band_due(&self, frame_size: (u32, u32)) -> usize {
+        self.band % fine_band_count(frame_size.1)
+    }
+
+    /// The band due next; the one after it is due from now on.
+    fn take_band(&mut self, frame_size: (u32, u32)) -> usize {
+        let band = self.band_due(frame_size);
+        self.band = (band + 1) % fine_band_count(frame_size.1);
+        band
+    }
+
+    /// Band `band` of `frame` searched at the mask offset and its quads
+    /// decoded into `out`. Returns the frame pixels thresholded.
+    fn band_at(
+        &mut self,
+        stages: &mut DecodeStages,
+        edge_offset: f32,
+        frame: &FrameLease,
+        band: usize,
+        out: &mut TrackedTagOutput,
+    ) -> EidosResult<u64> {
         let frame_size = size_of_frame(frame);
-        let count = fine_band_count(frame_size.1);
-        let band = self.band % count;
-        self.band = (band + 1) % count;
         let window = fine_band(band, frame_size);
         let pixels = self.search.apply_windows_mask_into(
             frame,
@@ -1349,7 +1592,30 @@ impl FineSearch {
             &mut self.quads,
         )?;
         self.decode(stages, edge_offset, frame, out)?;
-        Ok((band, pixels))
+        Ok(pixels)
+    }
+
+    /// `windows` searched on `frame` and their quads decoded into `found`
+    /// (the window offset, or the mask offset with `full_mask`). Returns
+    /// the frame pixels thresholded.
+    fn small_found(
+        &mut self,
+        stages: &mut DecodeStages,
+        edge_offset: f32,
+        frame: &FrameLease,
+        windows: &[TrackRoi],
+        full_mask: bool,
+        found: &mut TrackedTagOutput,
+    ) -> EidosResult<u64> {
+        let pixels = self.search.apply_windows_mask_into(
+            frame,
+            windows,
+            size_of_frame(frame),
+            full_mask,
+            &mut self.quads,
+        )?;
+        self.decode(stages, edge_offset, frame, found)?;
+        Ok(pixels)
     }
 
     /// Decode, validation and refinement of `quads` (frame pixels) into
@@ -1585,11 +1851,24 @@ impl TrackWindowSearch {
         full_mask: bool,
         quads: &mut ArucoQuads,
     ) -> EidosResult<u64> {
-        let level_size = size_of_frame(level);
+        self.apply_windows_mask_with(level, windows, frame_size, full_mask, quads, None)
+    }
+
+    /// The level windows [`Self::apply_windows_mask_into`] searches for
+    /// `windows` (full-frame pixels of a `frame_size` frame) on a
+    /// `level_size` level: each grown by the band and clipped, overlapping
+    /// ones merged. Into `rois`.
+    pub fn level_window_rois(
+        &self,
+        level_size: (u32, u32),
+        windows: &[TrackRoi],
+        frame_size: (u32, u32),
+        rois: &mut Vec<FrameRoi>,
+    ) {
         let band = self.band();
         let scale_x = level_size.0 as f32 / frame_size.0.max(1) as f32;
         let scale_y = level_size.1 as f32 / frame_size.1.max(1) as f32;
-        self.rois.clear();
+        rois.clear();
         for roi in windows {
             let x0 = ((roi.x0 * scale_x).floor() as u32).saturating_sub(band);
             let y0 = ((roi.y0 * scale_y).floor() as u32).saturating_sub(band);
@@ -1600,7 +1879,7 @@ impl TrackWindowSearch {
                 .saturating_add(band)
                 .min(level_size.1);
             if x1 > x0 && y1 > y0 {
-                self.rois.push(FrameRoi {
+                rois.push(FrameRoi {
                     x: x0,
                     y: y0,
                     width: x1 - x0,
@@ -1608,33 +1887,97 @@ impl TrackWindowSearch {
                 });
             }
         }
-        merge_overlapping(&mut self.rois);
+        merge_overlapping(rois);
+    }
+
+    /// The quads of one level window `roi` whose corners lie in its trusted
+    /// interior, level pixels, appended to `quads`. Reads level rows
+    /// `roi.y..roi.y + roi.height` only.
+    fn window_quads(
+        &mut self,
+        level: &FrameLease,
+        roi: FrameRoi,
+        full_mask: bool,
+        quads: &mut Vec<ArucoQuad>,
+    ) -> EidosResult<()> {
+        let level_size = size_of_frame(level);
+        let band = self.band();
+        let mask = if full_mask {
+            &mut self.full_mask_prep
+        } else {
+            &mut self.mask_prep
+        };
+        mask.apply_runs_roi_into(level, roi, &mut self.runs)?;
+        self.quad_finder
+            .apply_runs_into(&self.runs, &mut self.roi_quads)?;
+        let interior = Interior::of(roi, level_size, band);
+        for quad in &self.roi_quads.items {
+            if !quad.corners.iter().all(|c| interior.contains(c.x, c.y)) {
+                continue;
+            }
+            let mut quad = *quad;
+            for corner in &mut quad.corners {
+                corner.x += roi.x as i32;
+                corner.y += roi.y as i32;
+            }
+            quads.push(quad);
+        }
+        Ok(())
+    }
+
+    /// [`Self::apply_windows_mask_into`], taking the quads of the windows
+    /// `early` already searched (the same windows, at the window offset)
+    /// from it instead of searching them again.
+    fn apply_windows_mask_with(
+        &mut self,
+        level: &FrameLease,
+        windows: &[TrackRoi],
+        frame_size: (u32, u32),
+        full_mask: bool,
+        quads: &mut ArucoQuads,
+        early: Option<&WindowSlices>,
+    ) -> EidosResult<u64> {
+        let level_size = size_of_frame(level);
+        let mut rois = core::mem::take(&mut self.rois);
+        self.level_window_rois(level_size, windows, frame_size, &mut rois);
+        let early = early.filter(|early| !full_mask && early.rois == rois);
         quads.items.clear();
         let mut pixels = 0u64;
-        for roi in &self.rois {
+        let mut result = Ok(());
+        for (index, roi) in rois.iter().enumerate() {
             pixels += u64::from(roi.width) * u64::from(roi.height);
-            let mask = if full_mask {
-                &mut self.full_mask_prep
-            } else {
-                &mut self.mask_prep
-            };
-            mask.apply_runs_roi_into(level, *roi, &mut self.runs)?;
-            self.quad_finder
-                .apply_runs_into(&self.runs, &mut self.roi_quads)?;
-            let interior = Interior::of(*roi, level_size, band);
-            for quad in &self.roi_quads.items {
-                if !quad.corners.iter().all(|c| interior.contains(c.x, c.y)) {
-                    continue;
+            match early.and_then(|early| early.found(index)) {
+                Some(found) => quads.items.extend_from_slice(found),
+                None => {
+                    result = self.window_quads(level, *roi, full_mask, &mut quads.items);
+                    if result.is_err() {
+                        break;
+                    }
                 }
-                let mut quad = *quad;
-                for corner in &mut quad.corners {
-                    corner.x += roi.x as i32;
-                    corner.y += roi.y as i32;
-                }
-                quads.items.push(quad);
             }
         }
-        Ok(pixels)
+        self.rois = rois;
+        result.map(|()| pixels)
+    }
+
+    /// Searches the windows of `early` that rows `0..level_rows` of `level`
+    /// complete and that are not searched yet, at the window offset.
+    fn advance_windows(
+        &mut self,
+        level: &FrameLease,
+        level_rows: usize,
+        early: &mut WindowSlices,
+    ) -> EidosResult<()> {
+        for index in 0..early.rois.len() {
+            let roi = early.rois[index];
+            if early.spans[index].is_some() || (roi.y + roi.height) as usize > level_rows {
+                continue;
+            }
+            let start = early.quads.len();
+            self.window_quads(level, roi, false, &mut early.quads)?;
+            early.spans[index] = Some((start, early.quads.len()));
+        }
+        Ok(())
     }
 
     /// Candidate quads of the whole level into `quads` (level pixels).

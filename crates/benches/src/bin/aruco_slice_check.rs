@@ -59,6 +59,40 @@ fn level_rows_for(frame_rows: usize, frame_height: usize, level_height: usize) -
     (frame_rows.saturating_sub(6) / 2 / 2 * 2).min(level_height)
 }
 
+/// Overwrites every pixel of `frame` with a pattern unlike any image.
+fn garble(frame: &mut FrameLease) {
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data().iter_mut().enumerate() {
+                *value = ((x * 37 + y * 101) % 251) as u8;
+            }
+        });
+}
+
+/// Copies rows `rows` of `from` into `to` (same size).
+fn copy_rows(from: &FrameLease, to: &mut FrameLease, rows: core::ops::Range<usize>) {
+    if rows.is_empty() {
+        return;
+    }
+    let source = from.visible_rows(0).expect("rows");
+    let mut lines: Vec<Vec<u8>> = Vec::with_capacity(rows.len());
+    for y in rows.clone() {
+        lines.push(source.row(y).expect("row").data().to_vec());
+    }
+    to.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            if rows.contains(&y) {
+                let line = &lines[y - rows.start];
+                let data = row.data();
+                let len = data.len().min(line.len());
+                data[..len].copy_from_slice(&line[..len]);
+            }
+        });
+}
+
 /// A whole-frame detector and sliced ones in lockstep.
 struct DetectorCheck {
     whole: TrackedTagDetector,
@@ -86,11 +120,15 @@ impl DetectorCheck {
         }
     }
 
-    /// Returns (detections, mismatches) of one frame.
+    /// Returns (detections, mismatches) of one frame. The sliced detectors
+    /// read `filling` and `filling_level`, which start as garbage and get
+    /// the frame's rows slice by slice, so a read past the ready rows shows.
     fn check(
         &mut self,
         frame: &FrameLease,
         level: &FrameLease,
+        filling: &mut FrameLease,
+        filling_level: &mut FrameLease,
         label: &str,
     ) -> Result<(usize, usize), BoxError> {
         let args = TrackedTagArgs { frame, level };
@@ -108,16 +146,41 @@ impl DetectorCheck {
                     .map(|k| (k * 16).min(height))
                     .collect()
             };
-            detector.begin_frame(args, &mut self.slices)?;
+            garble(filling);
+            garble(filling_level);
+            detector.begin_frame(
+                TrackedTagArgs {
+                    frame: filling,
+                    level: filling_level,
+                },
+                &mut self.slices,
+            )?;
+            let (mut copied, mut copied_level) = (0, 0);
             for &mark in &marks[..marks.len() - 1] {
+                let level_mark = level_rows_for(mark, height, level_height);
+                copy_rows(frame, filling, copied..mark);
+                copy_rows(level, filling_level, copied_level..level_mark);
+                (copied, copied_level) = (mark, level_mark);
                 detector.rows_ready(
-                    args,
+                    TrackedTagArgs {
+                        frame: filling,
+                        level: filling_level,
+                    },
                     mark,
-                    level_rows_for(mark, height, level_height),
+                    level_mark,
                     &mut self.slices,
                 )?;
             }
-            let sliced_report = detector.finish(args, &mut self.slices, &mut self.out)?;
+            copy_rows(frame, filling, copied..height);
+            copy_rows(level, filling_level, copied_level..level_height);
+            let sliced_report = detector.finish(
+                TrackedTagArgs {
+                    frame: filling,
+                    level: filling_level,
+                },
+                &mut self.slices,
+                &mut self.out,
+            )?;
             if sliced_report != report || self.out != self.expected {
                 mismatches += 1;
                 println!(
@@ -285,7 +348,7 @@ fn main() -> Result<(), BoxError> {
         expected_runs: CompactRunImage::default(),
         expected_quads: ArucoQuads::default(),
     };
-    let pool = BufferPool::with_limits(4, 4096 * 4096, 4);
+    let pool = BufferPool::with_limits(8, 4096 * 4096, 8);
     let mut total_mismatches = 0;
     for (path, width, height) in inputs {
         let bytes = std::fs::read(&path)?;
@@ -321,7 +384,15 @@ fn main() -> Result<(), BoxError> {
                 if frames == 1 {
                     check.reset();
                 }
-                let (d, m) = check.check(&full, &level, &format!("{path} frame {frame}"))?;
+                let mut filling = lease(pixels, width, height, &pool)?;
+                let mut filling_level = lease(&vec![0u8; lw * lh], lw, lh, &pool)?;
+                let (d, m) = check.check(
+                    &full,
+                    &level,
+                    &mut filling,
+                    &mut filling_level,
+                    &format!("{path} frame {frame}"),
+                )?;
                 detections += d;
                 mismatches += m;
             }
