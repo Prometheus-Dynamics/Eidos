@@ -157,6 +157,24 @@ pub(crate) fn sample_full_grid_mean3x3_at(
     Ok(count)
 }
 
+/// Cells narrower than this, in pixels, are read at their exact centres
+/// ([`sample_full_grid_point_at`]) where a grid is read again (the decoder's
+/// retry) or checked (validation): a 3x3 mean of cells that small reaches
+/// into the neighbouring cells.
+pub(crate) const POINT_SAMPLE_MAX_CELL_PX: f32 = 4.0;
+
+/// The narrowest cell of a `sample_size`-cell grid on `corners`: the
+/// shortest side over the cell count.
+pub(crate) fn cell_pitch(corners: [PointF; 4], sample_size: usize) -> f32 {
+    (0..4)
+        .map(|k| {
+            let (a, b) = (corners[k], corners[(k + 1) % 4]);
+            (a.x - b.x).hypot(a.y - b.y)
+        })
+        .fold(f32::MAX, f32::min)
+        / sample_size.max(1) as f32
+}
+
 /// [`sample_full_grid_mean3x3_at`] reading each cell as the bilinear luma
 /// at its exact centre instead of the 3x3 mean at the rounded centre: for
 /// cells a few pixels wide, whose 3x3 mean reaches into the neighbours.

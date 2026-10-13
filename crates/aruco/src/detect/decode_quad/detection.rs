@@ -1,7 +1,8 @@
 use super::border::decode_masked_border;
 use super::grid::{
-    GridSource, MAX_GRID_CELLS, key_bit_for_index, off_frame_cells, otsu_dark_level,
-    payload_key_above, quad_corners_f32, sample_full_grid_mean3x3_at, sample_full_grid_point_at,
+    GridSource, MAX_GRID_CELLS, POINT_SAMPLE_MAX_CELL_PX, cell_pitch, key_bit_for_index,
+    off_frame_cells, otsu_dark_level, payload_key_above, quad_corners_f32,
+    sample_full_grid_mean3x3_at, sample_full_grid_point_at,
 };
 use super::*;
 use crate::decode::validate::{
@@ -240,12 +241,6 @@ pub const WEAK_REFINE_MAX_BRIGHT_BORDER_PERCENT: u32 = 50;
 /// so it accepts nothing a first read of the refined corners would not.
 const LOW_CORRECTION_RETRY_SLACK: u32 = 3;
 
-/// A retried quad whose cells are narrower than this, in pixels, and whose
-/// 3x3-mean grid still fails is read once more at the exact cell centres
-/// ([`sample_full_grid_point_at`]): a 3x3 mean of cells that small reaches
-/// into the neighbouring cells.
-const POINT_SAMPLE_MAX_CELL_PX: f32 = 4.0;
-
 fn decode_quads_into(
     decoder: &QuadDecoder,
     sampler: &mut BitGridSampler,
@@ -465,13 +460,7 @@ fn decode_quads_into(
                                 sampler.config.threshold,
                                 require_dark_border,
                             );
-                            let pitch = (0..4)
-                                .map(|k| {
-                                    let (a, b) = (corners[k], corners[(k + 1) % 4]);
-                                    (a.x - b.x).hypot(a.y - b.y)
-                                })
-                                .fold(f32::MAX, f32::min)
-                                / sample_size as f32;
+                            let pitch = cell_pitch(corners, sample_size);
                             if second.is_err() && pitch < POINT_SAMPLE_MAX_CELL_PX {
                                 let mut point = [0u8; MAX_GRID_CELLS];
                                 let count = sample_full_grid_point_at(

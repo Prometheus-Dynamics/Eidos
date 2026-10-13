@@ -338,3 +338,43 @@ fn steady_state_validation_does_not_allocate() {
     assert_eq!(out.kept.items.len(), 2);
     assert_eq!(out.rejected.len(), 1);
 }
+
+#[test]
+fn small_dim_cells_pass_on_their_centres_when_their_3x3_means_blur() {
+    // A dim 16h5 marker of 2 px cells (grey 150 against 185): each cell's 3x3
+    // mean reaches into its neighbours, which halves the class contrast under
+    // the 20 the validator asks for; read at the cells' centres the marker
+    // clears it.
+    let dict = dictionary(ArucoDictionaryKind::AprilTag16h5);
+    let grid = BitGrid::from_marker(dict, 6, 0).expect("grid");
+    let fixture = MarkerFixture {
+        cell: 2,
+        quiet: 8,
+        background: 185,
+        border: 150,
+        dark: 150,
+        bright: 185,
+        ..MarkerFixture::default()
+    };
+    let frame = fixture.build(&grid);
+    let detections = ArucoDetections {
+        items: vec![ArucoDetection2d {
+            id: 6,
+            rotation: 0,
+            hamming_distance: 0,
+            quad: fixture.quad(&grid),
+        }],
+    };
+    let mut validator = MarkerValidator::new(dict, MarkerValidationConfig::DEFAULT);
+    let mut out = ValidatedDetections::default();
+    validator
+        .apply_into(
+            MarkerValidateArgs {
+                frame: &frame,
+                detections: &detections,
+            },
+            &mut out,
+        )
+        .expect("validate");
+    assert_eq!(out.kept.items, detections.items, "{:?}", out.rejected);
+}

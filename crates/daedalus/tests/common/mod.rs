@@ -308,9 +308,10 @@ pub fn with_half_level(frame: FrameLease) -> FrameLease {
     frame.with_box_pyramid(1, 1).expect("pyramid")
 }
 
-/// Frame `index` of a 640x400 stream with one distant oblique 16h5 marker
-/// (id 6, cells 2.1 x 3.8 px, 13 x 23 px with a white quiet zone of one
-/// cell), too thin for the half-size level: area-sampled 4x4 per pixel and
+/// Frame `index` of a 640x400 stream with one distant, dim, oblique 16h5
+/// marker (id 6, cells 2.1 x 3.8 px of 205 and 140 over a background of
+/// 170, 13 x 23 px with a quiet zone of one cell), too thin for the
+/// half-size level to read on most frames: area-sampled 4x4 per pixel and
 /// blurred by a 3x3 box, drifting a third of a pixel per frame over a noisy
 /// background. Carries its half-size level.
 pub fn thin_tag_scene(index: usize) -> FrameLease {
@@ -327,14 +328,14 @@ pub fn thin_tag_scene(index: usize) -> FrameLease {
         }
         let (cx, cy) = (cx as usize, cy as usize);
         if cx == 0 || cy == 0 || cx == 7 || cy == 7 {
-            return Some(230.0);
+            return Some(205.0);
         }
         let (cx, cy) = (cx - 1, cy - 1);
         let border = cx == 0 || cy == 0 || cx == 5 || cy == 5;
         Some(if !border && grid.bit(cx - 1, cy - 1) {
-            225.0
+            205.0
         } else {
-            25.0
+            140.0
         })
     };
     let mut sharp = vec![0f32; width * height];

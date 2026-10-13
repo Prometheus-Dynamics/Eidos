@@ -17,9 +17,11 @@ use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 const WIDTH: u32 = 640;
 const HEIGHT: u32 = 400;
 
-/// Frame `index`: a noisy background and one 16h5 marker (id 6, with a
-/// white quiet zone of one cell) of 2.1 x 3.8 px cells (13 x 23 px), drifting a third of a pixel per frame, area-sampled 4x4 per
-/// pixel and blurred by a 3x3 box, as a camera images a distant tag.
+/// Frame `index`: a noisy background and one dim 16h5 marker (id 6, cells
+/// 205 and 140 over a background of 170, with a quiet zone of one cell) of
+/// 2.1 x 3.8 px cells (13 x 23 px), drifting a third of a pixel per frame,
+/// area-sampled 4x4 per pixel and blurred by a 3x3 box, as a camera images
+/// a distant tag.
 fn scene(index: usize, pool: &BufferPool) -> FrameLease {
     let (cell_w, cell_h) = (2.1f32, 3.8f32);
     let dict = dictionary(ArucoDictionaryKind::AprilTag16h5);
@@ -36,14 +38,14 @@ fn scene(index: usize, pool: &BufferPool) -> FrameLease {
         }
         let (cx, cy) = (cx as usize, cy as usize);
         if cx == 0 || cy == 0 || cx == 7 || cy == 7 {
-            return Some(230.0);
+            return Some(205.0);
         }
         let (cx, cy) = (cx - 1, cy - 1);
         let border = cx == 0 || cy == 0 || cx == 5 || cy == 5;
         Some(if !border && grid.bit(cx - 1, cy - 1) {
-            225.0
+            205.0
         } else {
-            25.0
+            140.0
         })
     };
     let (w, h) = (WIDTH as usize, HEIGHT as usize);

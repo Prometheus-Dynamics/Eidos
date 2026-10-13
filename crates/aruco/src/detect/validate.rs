@@ -19,8 +19,9 @@
 //! cannot cherry-pick a reading of background texture.
 
 use super::decode_quad::grid::{
-    GridSource, MAX_GRID_CELLS, is_border_cell, key_bit_for_index, off_frame_cells,
-    quad_corners_f32, sample_full_grid_mean3x3_at,
+    GridSource, MAX_GRID_CELLS, POINT_SAMPLE_MAX_CELL_PX, cell_pitch, is_border_cell,
+    key_bit_for_index, off_frame_cells, quad_corners_f32, sample_full_grid_mean3x3_at,
+    sample_full_grid_point_at,
 };
 use crate::dictionary::packed_marker_bytes;
 use crate::{
@@ -296,9 +297,62 @@ pub(crate) fn validate_marker(
     } else {
         sample_full_grid_mean3x3_at(source, corners, sample_size, grid)?
     };
+    let verdict = check_grid_of(
+        &grid[..count],
+        sample_size,
+        border_bits,
+        marker_size,
+        expected_key,
+        allowed,
+        config,
+        border,
+        corners,
+        frame_size,
+    );
+    // Cells under POINT_SAMPLE_MAX_CELL_PX blur into their neighbours in a
+    // 3x3 mean and lose their contrast: such a grid that fails is checked
+    // again on the cells' centres.
+    match (verdict, source.plane()) {
+        (Ok(Err(_)), Some(plane))
+            if cell_pitch(corners, sample_size) < POINT_SAMPLE_MAX_CELL_PX =>
+        {
+            let count = sample_full_grid_point_at(plane, corners, sample_size, grid)?;
+            Ok(check_grid_of(
+                &grid[..count],
+                sample_size,
+                border_bits,
+                marker_size,
+                expected_key,
+                allowed,
+                config,
+                border,
+                corners,
+                frame_size,
+            )?)
+        }
+        (verdict, _) => verdict,
+    }
+}
+
+/// [`check_grid`] of a full grid, the cells off the frame unknown for a
+/// border candidate (`border`); the outer `Result` is always `Ok`.
+#[allow(clippy::too_many_arguments)]
+fn check_grid_of(
+    grid: &[u8],
+    sample_size: usize,
+    border_bits: usize,
+    marker_size: usize,
+    expected_key: u64,
+    allowed: u8,
+    config: MarkerValidationConfig,
+    border: bool,
+    corners: [PointF; 4],
+    frame_size: (u32, u32),
+) -> EidosResult<Result<(), MarkerRejectReason>> {
+    let count = grid.len();
     if !border {
         return Ok(check_grid(
-            &grid[..count],
+            grid,
             sample_size,
             border_bits,
             marker_size,
@@ -314,7 +368,7 @@ pub(crate) fn validate_marker(
         return Ok(Err(MarkerRejectReason::TooManyOffFrameCells));
     }
     Ok(check_grid(
-        &grid[..count],
+        grid,
         sample_size,
         border_bits,
         marker_size,
@@ -431,7 +485,8 @@ pub(crate) fn check_geometry(
 }
 
 /// Photometric gates on a full sampled grid (border ring plus payload, 3x3
-/// means, row-major). The cells `expected_key` expects bright must beat the
+/// means, or for cells under four pixels that fail on them their centres;
+/// row-major). The cells `expected_key` expects bright must beat the
 /// cells it expects dark (border included) by `min_contrast` on average; at
 /// the midpoint of the two class means at most `max_border_error_percent`
 /// of the border may read bright and at most `allowed_bits` payload cells
