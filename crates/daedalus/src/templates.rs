@@ -113,6 +113,9 @@ pub struct MultiTagPoseTemplate {
 /// Shape of a detector graph.
 #[derive(Clone, Debug, PartialEq)]
 pub struct DetectorTemplate {
+    /// The family of the tags to detect. It must be the family the tags
+    /// are printed in: quads of another family never decode, so the graph
+    /// then reports no detections and no rejections at all.
     pub dictionary: Dictionary,
     pub route: MaskRoute,
     /// Pyramid level of mask prep and the quad search (see
@@ -458,6 +461,9 @@ tracking_overrides! {
 /// optional pose tails as [`DetectorTemplate`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackedDetectorTemplate {
+    /// The family of the tags to detect. It must be the family the tags
+    /// are printed in: quads of another family never decode, so the graph
+    /// then reports no detections and no rejections at all.
     pub dictionary: Dictionary,
     /// Full search at least every this many frames (the group's
     /// `full_search_every`).

@@ -395,10 +395,16 @@ pub fn thin_tag_scene(index: usize) -> FrameLease {
 /// `eidos-core/serde`, which would make this test build's Eidos types
 /// differ from the plugin library's in `dylib_load`.
 pub fn webcam_case(name: &str, timestamp: u64) -> FrameLease {
+    testing_pgm(&format!("aruco16h5_webcam_cases/{name}.pgm"), timestamp)
+}
+
+/// The binary PGM at `path` under `testing/` as an R8 frame stamped
+/// `timestamp`.
+pub fn testing_pgm(path: &str, timestamp: u64) -> FrameLease {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testing/aruco16h5_webcam_cases")
-        .join(format!("{name}.pgm"));
-    let bytes = std::fs::read(&path).expect("webcam fixture");
+        .join("../../testing")
+        .join(path);
+    let bytes = std::fs::read(&path).expect("testing fixture");
     let mut fields = Vec::new();
     let mut at = 0;
     while fields.len() < 4 {

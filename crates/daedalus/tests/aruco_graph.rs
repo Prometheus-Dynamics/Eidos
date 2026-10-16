@@ -7,8 +7,8 @@ mod common;
 use std::sync::Arc;
 
 use common::{
-    DirectChain, compile, for_each_parallel, marker_scene, registry, run_graph, webcam_case,
-    with_half_level,
+    DirectChain, compile, for_each_parallel, marker_scene, registry, run_graph, testing_pgm,
+    webcam_case, with_half_level,
 };
 use eidos_aruco::{
     ArucoDictionaryKind, MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs, RefinedPoseArgs,
@@ -967,4 +967,100 @@ fn tracked_template_takes_the_pose_tails() {
         solved += usize::from(camera_pose.valid);
     }
     assert!(solved > 0, "the scene's tags should give a camera pose");
+}
+
+/// A real frame of 16h5 tags on a wall (`testing/apriltag16h5_wall`): the
+/// tracked template, with the tracking ports a camera host sets, reports
+/// on a full search and the tracked frames after it exactly what the
+/// tracked detector built from its default parameters reports, the three
+/// tags of the frame included. With the 36h11 family the same graph reports
+/// no detection and no rejection: no quad of another family decodes, so
+/// nothing reaches validation, which is how a family mismatch shows.
+#[test]
+fn tracked_template_matches_the_default_detector_on_a_real_frame() {
+    use eidos_core::catalog::OpParams;
+    use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
+    use eidos_detectors::catalog::TrackedDetectorParams;
+
+    let registry = registry();
+    let template = |dictionary| TrackedDetectorTemplate {
+        tracking: TrackingOverrides {
+            loss_full_search_after: Some(0),
+            margin_growth_misses: Some(6),
+            ..TrackingOverrides::default()
+        },
+        ..TrackedDetectorTemplate::new(dictionary, 8)
+    };
+    let mut graph = compile(
+        &registry,
+        tracked_detector_graph(&registry, &template(Dictionary::AprilTag16h5)).expect("16h5"),
+    );
+    let mut other_family = compile(
+        &registry,
+        tracked_detector_graph(&registry, &template(Dictionary::AprilTag36h11)).expect("36h11"),
+    );
+    let mut params = TrackedDetectorParams::from_params(&[]);
+    params.dictionary = ArucoDictionaryKind::AprilTag16h5;
+    params.full_search_every = 8;
+    let mut direct = params.detector();
+    let mut out = TrackedTagOutput::default();
+    for pass in 0..4u64 {
+        let frame = Arc::new(with_half_level(testing_pgm(
+            "apriltag16h5_wall/wall.pgm",
+            pass + 1,
+        )));
+        let level = frame.pyramid_level(1).expect("level");
+        direct
+            .apply_into(
+                TrackedTagArgs {
+                    frame: &frame,
+                    level,
+                },
+                &mut out,
+            )
+            .expect("direct");
+        let expected: Vec<(u32, [[u32; 2]; 4])> = out
+            .validated
+            .kept
+            .items
+            .iter()
+            .zip(&out.refined.items)
+            .map(|(detection, refined)| {
+                (
+                    detection.id,
+                    refined
+                        .corners
+                        .map(|corner| [corner.x.to_bits(), corner.y.to_bits()]),
+                )
+            })
+            .collect();
+        let output = run_graph(&mut graph, &frame);
+        let actual: Vec<(u32, [[u32; 2]; 4])> = output
+            .detections
+            .items
+            .iter()
+            .zip(&output.refined.items)
+            .map(|(detection, refined)| {
+                (
+                    detection.id,
+                    refined
+                        .corners
+                        .map(|corner| [corner.x.to_bits(), corner.y.to_bits()]),
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected, "pass {pass}");
+        let mut ids: Vec<u32> = actual.iter().map(|(id, _)| *id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        for id in [1, 3, 5] {
+            assert!(ids.contains(&id), "pass {pass}: tag {id} in {ids:?}");
+        }
+        let other = run_graph(&mut other_family, &frame);
+        assert!(
+            other.detections.items.is_empty(),
+            "pass {pass}: 36h11 detections"
+        );
+        assert!(other.rejected.is_empty(), "pass {pass}: 36h11 rejections");
+    }
 }
