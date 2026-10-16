@@ -584,10 +584,13 @@ impl TrackedDetectState {
 )]
 #[allow(clippy::type_complexity)]
 pub fn tracked_detect(
-    frame: &FrameLease,
+    frame: Arc<FrameLease>,
     config: TrackedDetectConfig,
     state: &mut TrackedDetectState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+    // The shared frame, for its level shared across the stages.
+    let shared_frame = frame;
+    let frame: &FrameLease = &shared_frame;
     let TrackedDetectState {
         detector: slot,
         source,
@@ -608,7 +611,11 @@ pub fn tracked_detect(
         detector.request_full_search();
     }
     let (level, placement) = source
-        .select(frame, config.pyramid_level, config.downscale_missing)
+        .select(
+            &shared_frame,
+            config.pyramid_level,
+            config.downscale_missing,
+        )
         .map_err(node_error)?;
     *report = detector
         .apply_into(TrackedTagArgs { frame, level }, out)

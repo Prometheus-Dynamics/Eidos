@@ -524,7 +524,7 @@ pub struct TrackWindowsState {
     shareable
 )]
 pub fn track_windows(
-    frame: &FrameLease,
+    frame: Arc<FrameLease>,
     windows: Option<&TrackWindows>,
     full_quads: Option<Arc<Quads>>,
     mask: MaskPrepConfig,
@@ -532,6 +532,9 @@ pub fn track_windows(
     state: &mut TrackWindowsState,
     ctx: &ExecutionContext,
 ) -> Result<Option<Arc<Quads>>, NodeError> {
+    // The shared frame, for its level shared across the stages.
+    let shared_frame = frame;
+    let frame: &FrameLease = &shared_frame;
     let Some(windows) = windows else {
         return Ok(full_quads);
     };
@@ -576,7 +579,7 @@ pub fn track_windows(
         )
     });
     let (level, placement) = source
-        .select(frame, mask.pyramid_level, mask.downscale_missing)
+        .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
         .map_err(node_error)?;
     if placement.width > placement.frame_width || placement.height > placement.frame_height {
         return Err(node_error(EidosError::IncompatibleFrames {
@@ -742,7 +745,7 @@ pub struct TrackCoarseState {
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_coarse(
-    frame: &FrameLease,
+    frame: Arc<FrameLease>,
     track: &TrackState,
     windows: Option<&TrackWindows>,
     second_frame: Option<&FrameLease>,
@@ -757,6 +760,9 @@ pub fn track_coarse(
     ),
     NodeError,
 > {
+    // The shared frame, for its level shared across the stages.
+    let shared_frame = frame;
+    let frame: &FrameLease = &shared_frame;
     // A tracked frame (planned windows) with the pass due; the room test
     // needs the level, below.
     let (Some(windows), None) = (windows, track.lock()?.plan().full_search) else {
@@ -781,7 +787,7 @@ pub fn track_coarse(
     let detector = stage.get(config.shape(), TrackedDetectConfig::detector);
     let mask = config.mask();
     let (level, _) = source
-        .select(frame, mask.pyramid_level, mask.downscale_missing)
+        .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
         .map_err(node_error)?;
     if !coarse_fits(
         &windows.windows,
@@ -950,7 +956,7 @@ pub struct TrackFineWindowsState {
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_fine_windows(
-    frame: &FrameLease,
+    frame: Arc<FrameLease>,
     track: &TrackState,
     windows: Option<&TrackWindows>,
     full_frame: Option<&FrameLease>,
@@ -961,6 +967,9 @@ pub fn track_fine_windows(
     state: &mut TrackFineWindowsState,
     ctx: &ExecutionContext,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+    // The shared frame, for its level shared across the stages.
+    let shared_frame = frame;
+    let frame: &FrameLease = &shared_frame;
     let mut tracker = track.lock()?;
     if !tracker.tracks().iter().any(|track| track.full_res) {
         return Ok((detections, rejected, refined_corners));
@@ -991,7 +1000,7 @@ pub fn track_fine_windows(
         Some(full_mask) => {
             let mask = config.mask();
             let (level, _) = source
-                .select(frame, mask.pyramid_level, mask.downscale_missing)
+                .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
                 .map_err(node_error)?;
             let (fine_pixels, level_pixels, added) = detector
                 .fine_tracked_into(TrackedTagArgs { frame, level }, &tracker, full_mask, out)
@@ -1062,7 +1071,7 @@ pub struct TrackFineBandState {
 )]
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub fn track_fine_band(
-    frame: &FrameLease,
+    frame: Arc<FrameLease>,
     track: &TrackState,
     windows: Option<&TrackWindows>,
     second_frame: Option<&FrameLease>,
@@ -1077,6 +1086,9 @@ pub fn track_fine_band(
     ),
     NodeError,
 > {
+    // The shared frame, for its level shared across the stages.
+    let shared_frame = frame;
+    let frame: &FrameLease = &shared_frame;
     let tracking = config.tracking();
     let (Some(windows), None, true) = (
         windows,
@@ -1098,7 +1110,7 @@ pub fn track_fine_band(
     let start = telemetry.start();
     let mask = config.mask();
     let (level, _) = source
-        .select(frame, mask.pyramid_level, mask.downscale_missing)
+        .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
         .map_err(node_error)?;
     let frame_dims = (windows.frame_width, windows.frame_height);
     let level_size = frame_size(level);
