@@ -6,17 +6,21 @@
 //!
 //! ```text
 //! aruco_slice_replay RAW WIDTH HEIGHT [--dict 16h5|36h11] [--frames N]
-//!     [--readout-ms F] [--slices R1,R2,...] [--rounds N]
+//!     [--readout-ms F] [--slices ROWS[:LEVEL][@MS],...] [--rounds N]
 //! ```
 //!
 //! Each frame's rows land evenly over `--readout-ms` (7.6, 1280x800 at
 //! 120 fps); the slices end at the `--slices` rows (400,688; the last
 //! slice ends at the height) and the level's rows trail the frame's by
 //! three rows. The level is the frame's 2x2 box average, made before
-//! timing. Reported per mode: the time from the last row to the result
-//! (p50, p90, p99, max, ms), the detector's busy time per frame, and the
-//! frames whose result came over 0.5 ms after the last row. Both modes
-//! give the same detections (checked).
+//! timing. A slice may give its level rows (`:LEVEL`) and its publish
+//! time from the frame's start (`@MS`), as a camera that delivers slices
+//! reports them, e.g. `--slices 552:274@6.15,800@7.02`; an entry at the
+//! height times the whole frame's delivery. Reported per mode: the time
+//! from the last row to the result (p50, p90, p99, max, ms), the
+//! detector's busy time per frame, and the frames whose result came over
+//! 0.5 ms after the last row. Both modes give the same detections
+//! (checked).
 use std::time::{Duration, Instant};
 
 use eidos_aruco::{
@@ -140,7 +144,10 @@ fn main() -> Result<(), BoxError> {
     let (width, height) = (args[1].parse::<usize>()?, args[2].parse::<usize>()?);
     let (mut kind, mut max_frames, mut readout_ms, mut rounds) =
         (ArucoDictionaryKind::AprilTag36h11, 200usize, 7.6f64, 1usize);
-    let mut slice_ends = vec![400usize, 688];
+    // Slices as (frame rows, level rows if given, publish time in ms if
+    // given): `--slices 552:274@6.0,800@6.92`.
+    let mut slice_ends: Vec<(usize, Option<usize>, Option<f64>)> =
+        vec![(400, None, None), (688, None, None)];
     let mut rest = args[3..].iter();
     while let Some(flag) = rest.next() {
         let value = rest.next().ok_or("missing value")?;
@@ -158,7 +165,17 @@ fn main() -> Result<(), BoxError> {
             "--slices" => {
                 slice_ends = value
                     .split(',')
-                    .map(|v| v.parse::<usize>())
+                    .map(|entry| -> Result<_, BoxError> {
+                        let (rows, at) = match entry.split_once('@') {
+                            Some((rows, at)) => (rows, Some(at.parse::<f64>()?)),
+                            None => (entry, None),
+                        };
+                        let (rows, level) = match rows.split_once(':') {
+                            Some((rows, level)) => (rows, Some(level.parse::<usize>()?)),
+                            None => (rows, None),
+                        };
+                        Ok((rows.parse::<usize>()?, level, at))
+                    })
                     .collect::<Result<_, _>>()?
             }
             other => return Err(format!("unknown argument {other}").into()),
@@ -186,7 +203,7 @@ fn main() -> Result<(), BoxError> {
         }
     };
     println!(
-        "{width}x{height}, {frames_n} frames x {rounds}, readout {readout_ms} ms, slices end {slice_ends:?},{height}"
+        "{width}x{height}, {frames_n} frames x {rounds}, readout {readout_ms} ms, slices (rows, level rows, ms) {slice_ends:?}"
     );
     let mut sliced_out = TrackedTagOutput::default();
     let mut whole_out = TrackedTagOutput::default();
@@ -217,13 +234,23 @@ fn main() -> Result<(), BoxError> {
             let t = Instant::now();
             sliced.begin_frame(args, &mut slices)?;
             busy += t.elapsed();
-            for &end in slice_ends.iter().filter(|&&end| end < height) {
-                spin_until(lands(end));
+            let at = |rows: usize, ms: Option<f64>| match ms {
+                Some(ms) => start + Duration::from_secs_f64(ms * 1e-3),
+                None => lands(rows),
+            };
+            for &(end, level, ms) in slice_ends.iter().filter(|&&(end, _, _)| end < height) {
+                spin_until(at(end, ms));
                 let t = Instant::now();
-                sliced.rows_ready(args, end, level_rows(end), &mut slices)?;
+                let level = level.unwrap_or_else(|| level_rows(end));
+                sliced.rows_ready(args, end, level, &mut slices)?;
                 busy += t.elapsed();
             }
-            let last = lands(height);
+            // The whole frame lands at its own publish time when given.
+            let last_ms = slice_ends
+                .iter()
+                .find(|&&(end, _, _)| end >= height)
+                .and_then(|&(_, _, ms)| ms);
+            let last = at(height, last_ms);
             spin_until(last);
             let t = Instant::now();
             let sliced_report = sliced.finish(args, &mut slices, &mut sliced_out)?;
