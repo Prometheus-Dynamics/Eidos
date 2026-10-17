@@ -34,7 +34,6 @@ from typing import Iterable, Sequence
 TARGET = "aarch64-unknown-linux-gnu"
 TARGET_CPU = "cortex-a76"
 RUSTFLAGS = f"-C target-cpu={TARGET_CPU}"
-DEFAULT_HOST = "root@172.31.250.1"
 DEFAULT_REMOTE_ROOT = "/tmp/eidos-myra-ops-cm5"
 FULL_MATRIX_NAMED_OPERATION_VARIANTS = 130
 FULL_MATRIX_CELL_COUNT = 1_482
@@ -565,8 +564,8 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
     )
     parser.add_argument(
         "--host",
-        default=os.environ.get("CM5_HOST", DEFAULT_HOST),
-        help=f"SSH target (default: CM5_HOST or {DEFAULT_HOST})",
+        default=os.environ.get("EIDOS_AARCH64_HOST", ""),
+        help="SSH target root@<board>, required (default: $EIDOS_AARCH64_HOST)",
     )
     parser.add_argument(
         "--remote-root",
@@ -2182,6 +2181,8 @@ def validate_operations(raw: str) -> None:
 
 
 def real_main(args: argparse.Namespace, repo_root: Path) -> int:
+    if not args.host:
+        raise ValueError("no board: pass --host user@host or set EIDOS_AARCH64_HOST")
     if not args.input.is_file():
         raise FileNotFoundError(f"input image does not exist: {args.input}")
     validate_operations(args.operations)
