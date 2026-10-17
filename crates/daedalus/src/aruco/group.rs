@@ -104,6 +104,23 @@ pub fn detector_group_ports() -> DetectorGroupPorts {
     }
 }
 
+/// Drops from a group's inner graph the stage metadata that only documents
+/// the stages (summaries, descriptions, input descriptions and ranges):
+/// each stage's own declaration carries it, and the group's embedded copy
+/// of the graph is kept in every group declaration.
+fn strip_stage_docs(graph: &mut daedalus::planner::Graph) {
+    for node in &mut graph.nodes {
+        node.metadata.retain(|key, _| {
+            let documents = matches!(key.as_str(), "summary" | "description")
+                || (key.starts_with("inputs.")
+                    && [".description", ".min", ".max", ".step"]
+                        .iter()
+                        .any(|suffix| key.ends_with(suffix)));
+            !documents
+        });
+    }
+}
+
 fn install_error(message: impl Into<String>) -> PluginError {
     PluginError::Install {
         message: message.into(),
@@ -417,9 +434,10 @@ fn register_tracked_group(
         ctx.try_bind_output(name, &update.output(name))
             .map_err(|error| install_error(error.to_string()))?;
     }
-    let graph = ctx
+    let mut graph = ctx
         .try_build()
         .map_err(|error| install_error(error.to_string()))?;
+    strip_stage_docs(&mut graph);
     let graph_json = graph_to_json(&graph).map_err(|error| install_error(error.to_string()))?;
 
     let mut decl = NodeDecl::new(id).label(label).input(
@@ -516,9 +534,10 @@ fn register_group(
         ctx.try_bind_output(name, from)
             .map_err(|error| install_error(error.to_string()))?;
     }
-    let graph = ctx
+    let mut graph = ctx
         .try_build()
         .map_err(|error| install_error(error.to_string()))?;
+    strip_stage_docs(&mut graph);
     let graph_json = graph_to_json(&graph).map_err(|error| install_error(error.to_string()))?;
 
     let mut decl = NodeDecl::new(id).label(label).input(

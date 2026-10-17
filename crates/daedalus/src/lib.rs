@@ -29,6 +29,7 @@
 
 pub mod aruco;
 pub mod catalog;
+pub mod palette;
 mod support;
 pub mod templates;
 pub mod types;
@@ -192,7 +193,9 @@ impl Plugin for EidosPlugin {
     fn install(&self, ctx: &mut PluginInstallContext<'_>) -> PluginResult<()> {
         self.nodes.install(ctx)?;
         catalog::install(ctx)?;
-        aruco::register_detector_groups(ctx)
+        aruco::register_detector_groups(ctx)?;
+        palette::apply(ctx);
+        Ok(())
     }
 }
 

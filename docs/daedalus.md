@@ -78,6 +78,29 @@ it is ignored by default because a workspace-wide build unifies other
 members' features into the host's `styx-core-rs` dependencies, and the
 separately built library then rightly fails the frame-type check).
 
+### Node declarations for palettes
+
+Every Eidos node declaration carries what a node palette needs, set in one
+place (`eidos_daedalus::palette`):
+
+- `label`: a short title ("Gaussian blur", "Mask prep (runs)", "AprilTag
+  detector (tracked)"); the one-line sentence stays in the `summary`
+  metadata.
+- `category` metadata: one of `fiducials`, `calibration`, `color`, `contour`,
+  `draw`, `filter`, `geometry`, `io`, `mask`, `motion`, `sampling`
+  (`palette::CATEGORIES`).
+- `stage_of` metadata on the stages of the tracked detector groups
+  (`detectors.track_*`): the list of groups they make up
+  (`eidos:detectors.aruco_tracked`, `eidos:detectors.apriltag_tracked`), so a
+  palette can show them under the groups rather than as nodes of their own.
+- `inputs.<port>.min` and `.max` on every numeric config input, and
+  `inputs.<port>.step` on the float ones: the power of ten that cuts the
+  range into 100 to 1000 steps.
+
+The detector groups' embedded graphs (`daedalus.embedded_graph`) leave out
+the stages' summaries, input descriptions and ranges, which each stage's own
+declaration carries.
+
 ### Shipping the plugin from a product workspace
 
 `eidos-daedalus-plugin` is `cdylib`-only: another workspace cannot build it

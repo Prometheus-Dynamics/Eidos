@@ -152,6 +152,21 @@ fn cdylib_plugin_installs_and_runs_like_the_static_plugin() {
     );
     assert!(schema_nodes.is_subset(&eidos_nodes(&static_registry)));
     assert!(schema_nodes.contains("eidos:aruco.decode"));
+    // The palette titles and categories come through the library too.
+    for (id, label, category) in [
+        ("eidos:filter.gaussian_blur", "Gaussian blur", "filter"),
+        ("eidos:detectors.track_coarse", "Coarse pass", "fiducials"),
+    ] {
+        let decl = dynamic_registry
+            .transport_capabilities
+            .nodes()
+            .values()
+            .find(|decl| decl.id.to_string() == id)
+            .unwrap_or_else(|| panic!("{id} not installed"));
+        assert_eq!(decl.label.as_deref(), Some(label), "{id}");
+        let category_json = decl.metadata_json.get("category").expect("category");
+        assert!(category_json.contains(category), "{id}: {category_json}");
+    }
 
     let frame = Arc::new(common::with_half_level(common::marker_scene(
         ArucoDictionaryKind::Aruco4x4_50,
