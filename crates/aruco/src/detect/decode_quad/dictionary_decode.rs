@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 impl BitGrid {
     pub fn new(size: u8, bits: Vec<bool>) -> Result<Self, DecodeReject> {
@@ -50,26 +51,36 @@ impl BitGrid {
 }
 
 impl QuadDecoder {
+    /// A decoder of `dictionary`. Its lookup tables are those another
+    /// decoder of `dictionary` already holds, else built here and shared
+    /// with the next ones.
     pub fn new(dictionary: &'static ArucoDictionary) -> Self {
-        let exact_lookup = build_exact_lookup(dictionary);
-        let exact_hash = ExactLookupHash::new(&exact_lookup);
-        let hamming1_first_lookup = Hamming1FirstLookup::new(dictionary, &exact_hash);
-        let correction_index = CorrectionIndex::new(&exact_lookup, dictionary.max_correction_bits);
-        let exact_keys = exact_lookup.iter().map(|entry| entry.key).collect();
+        let tables = shared(&DECODE_TABLES, (dictionary, 0), || {
+            let exact_lookup = build_exact_lookup(dictionary);
+            let exact_hash = ExactLookupHash::new(&exact_lookup);
+            let hamming1_first_lookup = Hamming1FirstLookup::new(dictionary, &exact_hash);
+            let exact_keys = exact_lookup.iter().map(|entry| entry.key).collect();
+            DecodeTables {
+                exact_lookup,
+                exact_keys,
+                exact_hash,
+                hamming1_first_lookup,
+            }
+        });
+        let correction_index =
+            correction_index(dictionary, &tables, dictionary.max_correction_bits);
         Self {
             dictionary,
             max_correction_bits: dictionary.max_correction_bits,
-            exact_lookup,
-            exact_keys,
-            exact_hash,
-            hamming1_first_lookup,
+            tables,
             correction_index,
         }
     }
 
     /// Smallest Hamming distance from `key` to any code and rotation.
     pub(crate) fn nearest_distance(&self, key: u64) -> u32 {
-        self.exact_keys
+        self.tables
+            .exact_keys
             .iter()
             .map(|&code| (code ^ key).count_ones())
             .min()
@@ -78,7 +89,8 @@ impl QuadDecoder {
 
     pub fn max_correction_bits(mut self, max_correction_bits: u8) -> Self {
         if max_correction_bits != self.max_correction_bits {
-            self.correction_index = CorrectionIndex::new(&self.exact_lookup, max_correction_bits);
+            self.correction_index =
+                correction_index(self.dictionary, &self.tables, max_correction_bits);
         }
         self.max_correction_bits = max_correction_bits;
         self
@@ -88,7 +100,7 @@ impl QuadDecoder {
         decode_packed_bytes_with_lookup(
             self.dictionary,
             self.max_correction_bits,
-            &self.exact_lookup,
+            &self.tables.exact_lookup,
             bytes,
         )
     }
@@ -97,24 +109,24 @@ impl QuadDecoder {
     /// is at most `max_correction_bits + 1`, and a lower bound above that
     /// when the dictionary has a correction index.
     pub(crate) fn decode_packed_key(&self, key: u64) -> Result<DecodedMarker, DecodeReject> {
-        if let Some(index) = &self.correction_index
+        if let Some(index) = &*self.correction_index
             && self.max_correction_bits > 1
         {
-            if let Some(entry) = self.exact_hash.lookup(key) {
+            if let Some(entry) = self.tables.exact_hash.lookup(key) {
                 return Ok(DecodedMarker {
                     id: entry.id,
                     rotation: entry.rotation,
                     hamming_distance: 0,
                 });
             }
-            return index.nearest(&self.exact_lookup, key, self.max_correction_bits);
+            return index.nearest(&self.tables.exact_lookup, key, self.max_correction_bits);
         }
         decode_packed_key_with_lookup_and_hash(
             self.dictionary,
             self.max_correction_bits,
-            &self.exact_lookup,
-            &self.exact_hash,
-            &self.hamming1_first_lookup,
+            &self.tables.exact_lookup,
+            &self.tables.exact_hash,
+            &self.tables.hamming1_first_lookup,
             key,
         )
     }
@@ -129,6 +141,51 @@ impl QuadDecoder {
         self.decode_packed_bytes(bits.packed_bytes())
     }
 }
+/// Tables shared by the decoders of one dictionary (and, for the
+/// correction index, one `max_correction_bits`), each held weakly: the
+/// last decoder to drop them frees them.
+type SharedTables<T> = Mutex<Vec<(usize, u8, Weak<T>)>>;
+
+static DECODE_TABLES: SharedTables<DecodeTables> = Mutex::new(Vec::new());
+static CORRECTION_INDEXES: SharedTables<Option<CorrectionIndex>> = Mutex::new(Vec::new());
+
+/// The `T` of `(dictionary, bits)` a decoder still holds, or the one `build`
+/// gives, shared from then on.
+fn shared<T>(
+    cache: &SharedTables<T>,
+    (dictionary, bits): (&'static ArucoDictionary, u8),
+    build: impl FnOnce() -> T,
+) -> Arc<T> {
+    // Dictionaries are `'static`: the address names one for the process.
+    let key = (core::ptr::from_ref(dictionary) as usize, bits);
+    let mut cache = cache.lock().unwrap_or_else(PoisonError::into_inner);
+    cache.retain(|(.., held)| held.strong_count() > 0);
+    if let Some(held) = cache
+        .iter()
+        .filter(|(address, held_bits, _)| (*address, *held_bits) == key)
+        .find_map(|(.., held)| held.upgrade())
+    {
+        return held;
+    }
+    let built = Arc::new(build());
+    cache.push((key.0, key.1, Arc::downgrade(&built)));
+    built
+}
+
+/// The correction index of `dictionary` at `max_correction_bits`
+/// ([`CorrectionIndex::new`]), shared like the tables.
+fn correction_index(
+    dictionary: &'static ArucoDictionary,
+    tables: &DecodeTables,
+    max_correction_bits: u8,
+) -> Arc<Option<CorrectionIndex>> {
+    shared(
+        &CORRECTION_INDEXES,
+        (dictionary, max_correction_bits),
+        || CorrectionIndex::new(&tables.exact_lookup, max_correction_bits),
+    )
+}
+
 pub fn decode_packed_bytes(
     dictionary: &ArucoDictionary,
     max_correction_bits: u8,
@@ -553,5 +610,39 @@ impl CorrectionIndex {
             rotation: entry.rotation,
             hamming_distance: best_distance as u8,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{ArucoDictionaryKind, dictionary};
+
+    #[test]
+    fn decoders_of_a_dictionary_share_its_tables_while_one_holds_them() {
+        let april = dictionary(ArucoDictionaryKind::AprilTag36h11);
+        let first = QuadDecoder::new(april);
+        let second = QuadDecoder::new(april).max_correction_bits(april.max_correction_bits);
+        assert!(Arc::ptr_eq(&first.tables, &second.tables));
+        assert!(Arc::ptr_eq(
+            &first.correction_index,
+            &second.correction_index
+        ));
+        // Another correction depth shares the tables, not the index.
+        let other = QuadDecoder::new(april).max_correction_bits(2);
+        assert!(Arc::ptr_eq(&first.tables, &other.tables));
+        assert!(!Arc::ptr_eq(
+            &first.correction_index,
+            &other.correction_index
+        ));
+        // Another dictionary has its own.
+        let small = QuadDecoder::new(dictionary(ArucoDictionaryKind::AprilTag16h5));
+        assert!(!Arc::ptr_eq(&first.tables, &small.tables));
+
+        // A decoder built after these are dropped has the same tables
+        // (the shared ones, or rebuilt when no other test holds them).
+        let keys = first.tables.exact_keys.clone();
+        drop((first, second, other));
+        assert_eq!(QuadDecoder::new(april).tables.exact_keys, keys);
     }
 }

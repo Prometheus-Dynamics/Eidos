@@ -66,7 +66,7 @@ pub(crate) fn decode_masked_border(
         best_distance: u8::MAX,
         max: allowed,
     };
-    let (codes, keys) = (&decoder.exact_lookup, &decoder.exact_keys);
+    let (codes, keys) = (&decoder.tables.exact_lookup, &decoder.tables.exact_keys);
     if codes.is_empty() {
         return Err(DecodeReject::EmptyDictionary);
     }

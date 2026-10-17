@@ -1071,7 +1071,7 @@ fn best_threshold_decode_exact16(
             key &= !(1u16 << (15 - sorted[off_start].1));
             off_start += 1;
         }
-        if let Some(entry) = decoder.exact_hash.lookup(u64::from(key)) {
+        if let Some(entry) = decoder.tables.exact_hash.lookup(u64::from(key)) {
             return Ok(DecodedMarker {
                 id: entry.id,
                 rotation: entry.rotation,
@@ -1087,7 +1087,7 @@ fn best_threshold_decode_exact16(
             key128 |= 1u16 << (15 - index);
         }
     }
-    if let Some(entry) = decoder.exact_hash.lookup(u64::from(key128)) {
+    if let Some(entry) = decoder.tables.exact_hash.lookup(u64::from(key128)) {
         return Ok(DecodedMarker {
             id: entry.id,
             rotation: entry.rotation,
@@ -1149,7 +1149,7 @@ fn best_threshold_decode_hamming1_exact16(
             return Ok(decoded);
         }
         if first_hamming.is_none()
-            && let Some(decoded) = decoder.hamming1_first_lookup.lookup(u64::from(key))
+            && let Some(decoded) = decoder.tables.hamming1_first_lookup.lookup(u64::from(key))
         {
             first_hamming = Some(decoded);
         }
@@ -1166,7 +1166,10 @@ fn best_threshold_decode_hamming1_exact16(
         return Ok(decoded);
     }
     if first_hamming.is_none()
-        && let Some(decoded) = decoder.hamming1_first_lookup.lookup(u64::from(key128))
+        && let Some(decoded) = decoder
+            .tables
+            .hamming1_first_lookup
+            .lookup(u64::from(key128))
     {
         first_hamming = Some(decoded);
     }
@@ -1245,6 +1248,7 @@ fn exact16_lookup_value_sweep(decoder: &QuadDecoder, values: &[u8]) -> Option<De
 #[inline(always)]
 fn exact16_lookup_key(decoder: &QuadDecoder, key: u16) -> Option<DecodedMarker> {
     decoder
+        .tables
         .exact_hash
         .lookup(u64::from(key))
         .map(|entry| DecodedMarker {

@@ -11,6 +11,7 @@ pub(crate) use eidos_sampling::{
 };
 #[cfg(feature = "rayon")]
 use rayon::prelude::*;
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BitGrid {
@@ -50,6 +51,15 @@ pub enum DecodeReject {
 pub struct QuadDecoder {
     dictionary: &'static ArucoDictionary,
     max_correction_bits: u8,
+    /// The dictionary's lookup tables, built once and shared by every
+    /// decoder of the dictionary while one holds them.
+    pub(super) tables: Arc<DecodeTables>,
+    /// Shared the same way, per dictionary and `max_correction_bits`.
+    correction_index: Arc<Option<CorrectionIndex>>,
+}
+
+/// The lookup tables of one dictionary, which never change once built.
+pub(super) struct DecodeTables {
     pub(super) exact_lookup: Vec<ExactLookupEntry>,
     /// The keys of `exact_lookup`, in its order, for the masked border search
     /// ([`border::nearest_unique`]): a plain key array lets that scan run on
@@ -57,7 +67,6 @@ pub struct QuadDecoder {
     pub(super) exact_keys: Vec<u64>,
     exact_hash: ExactLookupHash,
     hamming1_first_lookup: Hamming1FirstLookup,
-    correction_index: Option<CorrectionIndex>,
 }
 
 /// Multi-index search for the nearest code: the used key bits are split
