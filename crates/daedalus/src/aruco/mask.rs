@@ -12,7 +12,7 @@ use eidos_mask::AdaptiveThresholdConfig;
 use styx_core::buffer::box_downscale_luma_in;
 
 use super::telemetry::{NodeTelemetry, StageReport, plane_pixels};
-use crate::support::{CachedStage, OutputPool, frame_size, node_error};
+use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
 use crate::types::{Mask, PyramidPlacement, Runs};
 use eidos_aruco::{StageBytes, StageSub};
 use eidos_core::stage_timing::CopyStats;
@@ -302,6 +302,8 @@ pub fn mask_prep(
     state: &mut MaskPrepState,
     ctx: &ExecutionContext,
 ) -> Result<Arc<Mask>, NodeError> {
+    // A sliced frame is read once complete.
+    wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -383,6 +385,8 @@ pub fn mask_prep_runs(
     state: &mut MaskPrepRunsState,
     ctx: &ExecutionContext,
 ) -> Result<Arc<Runs>, NodeError> {
+    // A sliced frame is read once complete.
+    wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;

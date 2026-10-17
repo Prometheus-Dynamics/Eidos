@@ -1505,7 +1505,7 @@ dependencies = [
 [[package]]
 name = "styx"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#e27c6901d686a4874a1ee3452eb836022f0fc6a0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
 dependencies = [
  "futures-core",
  "libc",
@@ -1524,7 +1524,7 @@ dependencies = [
 [[package]]
 name = "styx-capture"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#e27c6901d686a4874a1ee3452eb836022f0fc6a0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
 dependencies = [
  "smallvec",
  "styx-core-rs",
@@ -1533,7 +1533,7 @@ dependencies = [
 [[package]]
 name = "styx-codec"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#e27c6901d686a4874a1ee3452eb836022f0fc6a0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
 dependencies = [
  "jpeg-decoder",
  "parking_lot",
@@ -1546,7 +1546,7 @@ dependencies = [
 [[package]]
 name = "styx-core-rs"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#e27c6901d686a4874a1ee3452eb836022f0fc6a0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
 dependencies = [
  "critical-section",
  "crossbeam-queue",
@@ -1565,7 +1565,7 @@ dependencies = [
 [[package]]
 name = "styx-graph"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#e27c6901d686a4874a1ee3452eb836022f0fc6a0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
 dependencies = [
  "futures-core",
  "libc",
@@ -1575,7 +1575,7 @@ dependencies = [
 [[package]]
 name = "styx-kernel"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#e27c6901d686a4874a1ee3452eb836022f0fc6a0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
 dependencies = [
  "libc",
 ]
@@ -1583,7 +1583,7 @@ dependencies = [
 [[package]]
 name = "styx-v4l2"
 version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#e27c6901d686a4874a1ee3452eb836022f0fc6a0"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
 dependencies = [
  "libc",
  "smallvec",

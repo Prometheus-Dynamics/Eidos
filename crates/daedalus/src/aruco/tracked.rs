@@ -19,15 +19,18 @@ use eidos_aruco::SUBPIXEL_QUAD_EDGE_OFFSET;
 use eidos_core::FrameLease;
 use eidos_detectors::aruco::{
     TagTrackerConfig, TrackedFrameReport, TrackedTagArgs, TrackedTagConfig, TrackedTagDetector,
-    TrackedTagOutput, TrackedTagStages,
+    TrackedTagOutput, TrackedTagSlices, TrackedTagStages,
 };
 use eidos_temporal::PredictionMode;
 
 use super::mask::LevelSource;
 use super::params::{Dictionary, LossSearch, Sampler};
 use super::{DecodeConfig, MaskPrepConfig, QuadConfig, RefineConfig, ValidateConfig};
-use crate::support::{OutputPool, node_error};
+use crate::support::{
+    FRAME_WAIT, OutputPool, frame_failed, frame_size, frame_stalled, node_error, wait_complete,
+};
 use crate::types::{Detections, RefinedCorners, RejectedMarkers};
+use styx_core::buffer::ProgressWait;
 
 /// Every parameter of the tracked detector: the stage ports of the
 /// detector group (same names, defaults and meaning) and the tracking
@@ -563,6 +566,8 @@ pub struct TrackedDetectState {
     rejected: OutputPool<RejectedMarkers>,
     refined: OutputPool<RefinedCorners>,
     report: TrackedFrameReport,
+    /// A sliced frame's state between its slices.
+    slices: TrackedTagSlices,
 }
 
 impl TrackedDetectState {
@@ -575,6 +580,16 @@ impl TrackedDetectState {
 /// Tracked ArUco/AprilTag detection: validated detections, rejections and
 /// refined corners, like the detector group, searching only windows around
 /// tracked tags between full searches.
+///
+/// A sliced frame, handed out while its rows are still being written
+/// (`FrameLease::progress`) with its level as a companion that fills with
+/// it, is detected as it arrives: the rows final when the node runs start
+/// the work they allow, and each later slice the work it allows
+/// (`TrackedTagDetector::begin_frame` / `rows_ready`), so only the rest is
+/// left once the frame completes (`finish`). The detections are exactly
+/// those of the complete frame. A sliced frame without that level is read
+/// once complete. A frame that fails, or whose rows stop arriving for
+/// half a second, is an error, and the tracks are as before it.
 #[node(
     id = "detectors.tracked_detect",
     summary = "ArUco/AprilTag detection with tag tracking: full search on a schedule, windows around predicted tags in between",
@@ -599,6 +614,7 @@ pub fn tracked_detect(
         rejected,
         refined,
         report,
+        slices,
     } = state;
     let shape = config.shape();
     // Rebuilt (tracks dropped) only when a parameter other than the
@@ -610,17 +626,29 @@ pub fn tracked_detect(
     if config.full_search {
         detector.request_full_search();
     }
-    let (level, placement) = source
-        .select(
-            &shared_frame,
-            config.pyramid_level,
-            config.downscale_missing,
-        )
-        .map_err(node_error)?;
-    *report = detector
-        .apply_into(TrackedTagArgs { frame, level }, out)
-        .map_err(node_error)?;
-    let (frame_width, frame_height) = (placement.frame_width, placement.frame_height);
+    let sliced = frame
+        .progress()
+        .is_some_and(|progress| !progress.is_complete());
+    let (frame_width, frame_height) = match frame.pyramid_level(config.pyramid_level) {
+        Some(level) if sliced => {
+            *report = detect_sliced(detector, TrackedTagArgs { frame, level }, slices, out)?;
+            frame_size(frame)
+        }
+        _ => {
+            wait_complete(frame)?;
+            let (level, placement) = source
+                .select(
+                    &shared_frame,
+                    config.pyramid_level,
+                    config.downscale_missing,
+                )
+                .map_err(node_error)?;
+            *report = detector
+                .apply_into(TrackedTagArgs { frame, level }, out)
+                .map_err(node_error)?;
+            (placement.frame_width, placement.frame_height)
+        }
+    };
     let kept = detections.fill::<NodeError>(
         || Ok(Detections::default()),
         |kept| {
@@ -652,4 +680,57 @@ pub fn tracked_detect(
         },
     )?;
     Ok((kept, rejected, refined))
+}
+
+/// `args.frame` and its level while their rows are still being written:
+/// the detector begins on the frame, takes each slice's rows as they become
+/// final, and finishes once the frame is complete. A frame that fails or
+/// stalls is abandoned.
+fn detect_sliced(
+    detector: &mut TrackedTagDetector,
+    args: TrackedTagArgs<'_>,
+    slices: &mut TrackedTagSlices,
+    out: &mut TrackedTagOutput,
+) -> Result<TrackedFrameReport, NodeError> {
+    let Some(progress) = args.frame.progress() else {
+        return detector.apply_into(args, out).map_err(node_error);
+    };
+    let heights = (frame_size(args.frame).1, frame_size(args.level).1);
+    // Rows final so far, within each buffer (a level without progress of
+    // its own is complete).
+    let final_rows = || {
+        (
+            progress.rows().min(heights.0),
+            args.level
+                .progress()
+                .map_or(heights.1, |level| level.rows().min(heights.1)),
+        )
+    };
+    detector.begin_frame(args, slices).map_err(node_error)?;
+    let mut ready = (0, 0);
+    loop {
+        let rows = final_rows();
+        if rows != ready {
+            ready = rows;
+            if let Err(error) =
+                detector.rows_ready(args, ready.0 as usize, ready.1 as usize, slices)
+            {
+                detector.abandon(slices);
+                return Err(node_error(error));
+            }
+        }
+        match progress.wait(ready.0 + 1, FRAME_WAIT) {
+            ProgressWait::Rows(_) => {}
+            ProgressWait::Complete => break,
+            ProgressWait::Failed => {
+                detector.abandon(slices);
+                return Err(frame_failed());
+            }
+            ProgressWait::TimedOut => {
+                detector.abandon(slices);
+                return Err(frame_stalled());
+            }
+        }
+    }
+    detector.finish(args, slices, out).map_err(node_error)
 }

@@ -17,12 +17,13 @@ use daedalus::data::model::{EnumVariant, TypeExpr, Value, ValueType};
 use daedalus::registry::capability::{NodeDecl, PortDecl};
 use daedalus::runtime::{ExecutionContext, NodeError, NodeIo, RuntimeNode};
 use daedalus::transport::Payload;
+use eidos_core::FrameLease;
 use eidos_core::catalog::{
     CatalogOp, OpDescriptor, OpInputs, OpOutputs, ParamKind, ParamSpec, ParamValue,
 };
 
 use super::kinds::{Context, OutputSlot, kind_spec};
-use crate::support::node_error;
+use crate::support::{node_error, wait_complete};
 
 /// Most inputs or outputs a catalog op may have; the plugin refuses a
 /// descriptor with more.
@@ -215,6 +216,10 @@ impl NodeState {
         for (port, slot) in descriptor.inputs.iter().zip(&mut inputs) {
             match io.get_payload(port.name) {
                 Some(payload) => {
+                    // A sliced frame is read once complete.
+                    if let Some(frame) = payload.get_ref::<FrameLease>() {
+                        wait_complete(frame)?;
+                    }
                     *slot = Some(
                         kind_spec(port.kind)
                             .read(payload, &mut context)

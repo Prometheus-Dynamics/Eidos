@@ -508,6 +508,28 @@ graphs that use it directly. The track table is allocated for
 `max_tracks` up front, so tracks starting and ending allocate nothing (the
 zero-allocation test covers both forms).
 
+**Sliced frames.** A host may hand a graph a frame while its rows are still
+being written: a Styx sliced frame, whose `FrameLease::progress` counts the
+rows final so far, and whose half-size companion fills with it under its own
+count. `eidos:detectors.tracked_detect` starts on such a frame at once. The
+rows final when it runs start the work they allow, each later slice the
+work it allows (`TrackedTagDetector::begin_frame`, `rows_ready`), and only
+the rest is left once the frame completes (`finish`). Its detections are
+exactly those of the complete frame. A frame that fails is an error and
+leaves the tracks as they were; so is one whose rows stop arriving for half
+a second. A sliced frame without the level companion is read once complete.
+Every other Eidos node that reads a frame waits for it to complete first,
+the catalog nodes and the tracked group's stages included, so a graph never
+reads rows that are not final. The group gains nothing from a sliced frame:
+its plan needs the whole level before the stages after it run. Measured on a
+Cortex-A76 (CM5) over 100 recorded 1280x800 frames of 16h5 tags with their
+half level, delivered as a camera service does (552 of 800 rows, then the
+rest 0.92 ms later), the single node's result comes 0.16 ms after the frame
+completes at the median and 0.48 ms at worst. The group's comes 0.55 ms
+after (p99 1.10 ms). `TrackedDetectorTemplate::single_node` builds the
+tracked template around the one node (`tests/sliced_frames.rs` checks it
+against the group on frames that start as garbage and fill slice by slice).
+
 **Graphs with several groups.** Daedalus `dev` c927136 schedules node
 instances along the edges and keeps each instance's state apart, so any
 mix of full and tracked groups and ArUco stage nodes can share one graph,
@@ -921,7 +943,7 @@ pixels.
 | `detector_graph(&registry, &DetectorTemplate)` | The stage nodes. `DetectorTemplate` picks the dictionary, the mask route (`Runs` or `Mask`), the pyramid level, a separate validation stage or the decoder's own, refinement, and the optional tails: a tag pose stage (`pose: Some(PoseConfig)`) and a multi-tag pose stage (`multi_tag_pose: Some(MultiTagPoseTemplate { config, known_tags, extrinsics })`, the known tags a graph constant), with the camera `camera: CameraInput`. `DetectorTemplate::aruco(dictionary)` and `DetectorTemplate::apriltag()` are the full chain without them. |
 | `detector_group_graph(&registry, dictionary)` | One detector group node. |
 | `tracked_detector_group_graph(&registry, dictionary, full_search_every)` | One tracked detector group node (`eidos:detectors.*_tracked`, expanded into the tracked stage nodes), same ports. |
-| `tracked_detector_graph(&registry, &TrackedDetectorTemplate)` | The tracked group with the same optional `pose` and `multi_tag_pose` tails and `camera` as `DetectorTemplate`, reading the refined corners; outputs as the stage template with those tails. `tracking: TrackingOverrides` sets any of the group's tracking ports (each field is the port's name, `None` keeps its default), e.g. `loss_full_search_after: Some(0)` and `margin_growth_misses: Some(6)`. |
+| `tracked_detector_graph(&registry, &TrackedDetectorTemplate)` | The tracked group with the same optional `pose` and `multi_tag_pose` tails and `camera` as `DetectorTemplate`, reading the refined corners; outputs as the stage template with those tails. `tracking: TrackingOverrides` sets any of the group's tracking ports (each field is the port's name, `None` keeps its default), e.g. `loss_full_search_after: Some(0)` and `margin_growth_misses: Some(6)`. `single_node: true` uses `eidos:detectors.tracked_detect` in place of the group (same ports and detections, no stage nodes; starts on sliced frames, see [Tracked detector groups](#tracked-detector-groups)). |
 | `detector_group_graph_for(&registry, dictionary, SearchMode)` | `SearchMode::Full` or `SearchMode::Tracked { full_search_every }`: a host picks full or tracked search with one value. |
 | `detector_document`, `detector_group_document`, `detector_group_document_for` | The same as graph documents. |
 

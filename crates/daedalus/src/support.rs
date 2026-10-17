@@ -1,9 +1,45 @@
 //! Node state helpers: reused outputs, cached stages, error mapping.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use daedalus::runtime::NodeError;
 use eidos_core::{EidosError, FrameLease};
+use styx_core::buffer::ProgressWait;
+
+/// How long a node waits for a frame still being written to complete, or
+/// for its next rows.
+pub(crate) const FRAME_WAIT: Duration = Duration::from_millis(500);
+
+/// Waits for `frame` to be complete when it was handed out while its rows
+/// were still being written (a sliced frame, [`FrameLease::progress`]);
+/// returns at once for any other frame. Every node reading a frame's pixels
+/// calls it first, so no node reads rows that are not final; only
+/// `detectors.tracked_detect` starts on a sliced frame's first rows. A frame
+/// that fails, or does not complete within [`FRAME_WAIT`], is an error.
+pub(crate) fn wait_complete(frame: &FrameLease) -> Result<(), NodeError> {
+    let Some(progress) = frame.progress() else {
+        return Ok(());
+    };
+    match progress.wait_complete(FRAME_WAIT) {
+        ProgressWait::Complete => Ok(()),
+        ProgressWait::Failed => Err(frame_failed()),
+        ProgressWait::Rows(_) | ProgressWait::TimedOut => Err(frame_stalled()),
+    }
+}
+
+/// A sliced frame that will not complete.
+pub(crate) fn frame_failed() -> NodeError {
+    NodeError::Handler("the frame failed while its rows were being written".into())
+}
+
+/// A sliced frame whose rows stopped arriving.
+pub(crate) fn frame_stalled() -> NodeError {
+    NodeError::Handler(format!(
+        "the frame's rows stopped arriving (nothing new within {} ms)",
+        FRAME_WAIT.as_millis()
+    ))
+}
 
 /// Most outputs a node keeps for reuse; more in flight than this and the
 /// oldest is replaced instead of kept.

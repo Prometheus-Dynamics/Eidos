@@ -478,6 +478,12 @@ pub struct TrackedDetectorTemplate {
     pub multi_tag_pose: Option<MultiTagPoseTemplate>,
     /// The camera of the pose stages.
     pub camera: CameraInput,
+    /// Run the detector as one node (`eidos:detectors.tracked_detect`, same
+    /// ports and detections) instead of the group of stage nodes. The graph
+    /// then has no per-stage nodes to time or inspect, but it ticks about
+    /// 0.1 ms faster, holds about half the memory, and starts on a sliced
+    /// frame's first rows rather than at its last one.
+    pub single_node: bool,
 }
 
 impl TrackedDetectorTemplate {
@@ -490,20 +496,24 @@ impl TrackedDetectorTemplate {
             pose: None,
             multi_tag_pose: None,
             camera: CameraInput::None,
+            single_node: false,
         }
     }
 }
 
 /// The tracked detector group (`eidos:detectors.aruco_tracked`, or
-/// `eidos:detectors.apriltag_tracked` for the AprilTag families) with the
-/// template's pose tails.
+/// `eidos:detectors.apriltag_tracked` for the AprilTag families), or with
+/// [`TrackedDetectorTemplate::single_node`] the one tracked node
+/// (`eidos:detectors.tracked_detect`), with the template's pose tails.
 pub fn tracked_detector_graph(
     registry: &PluginRegistry,
     template: &TrackedDetectorTemplate,
 ) -> Result<Graph, TemplateError> {
     let dictionary = template.dictionary;
     let full_search_every = template.full_search_every;
-    let group = if dictionary.is_apriltag() {
+    let group = if template.single_node {
+        crate::aruco::ids::TRACKED_DETECT
+    } else if dictionary.is_apriltag() {
         APRILTAG_TRACKED_DETECTOR_GROUP_ID
     } else {
         ARUCO_TRACKED_DETECTOR_GROUP_ID

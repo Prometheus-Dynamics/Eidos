@@ -63,7 +63,7 @@ use super::quads::{rescale_quads_to_frame, subpixel_quads_to_frame};
 use super::telemetry::{NodeTelemetry, StageReport};
 use super::tracked::TrackedDetectConfig;
 use super::{MaskPrepConfig, QuadConfig};
-use crate::support::{CachedStage, OutputPool, frame_size, node_error};
+use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
 use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers};
 
 pub const TRACK_STATE_TYPE_KEY: &str = "eidos:track_state";
@@ -406,6 +406,8 @@ pub fn track_plan(
     ),
     NodeError,
 > {
+    // A sliced frame is read once complete.
+    wait_complete(&frame)?;
     let TrackPlanState {
         built,
         track,
@@ -532,6 +534,8 @@ pub fn track_windows(
     state: &mut TrackWindowsState,
     ctx: &ExecutionContext,
 ) -> Result<Option<Arc<Quads>>, NodeError> {
+    // A sliced frame is read once complete.
+    wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -662,6 +666,8 @@ pub fn track_loss(
     ),
     NodeError,
 > {
+    // A sliced frame is read once complete.
+    wait_complete(&frame)?;
     let mut tracker = track.lock()?;
     let pairs = tracked_pairs(&detections.detections.items, &refined_corners.corners.items);
     match tracker.config().loss_search {
@@ -760,6 +766,8 @@ pub fn track_coarse(
     ),
     NodeError,
 > {
+    // A sliced frame is read once complete.
+    wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -967,6 +975,8 @@ pub fn track_fine_windows(
     state: &mut TrackFineWindowsState,
     ctx: &ExecutionContext,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+    // A sliced frame is read once complete.
+    wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -1086,6 +1096,8 @@ pub fn track_fine_band(
     ),
     NodeError,
 > {
+    // A sliced frame is read once complete.
+    wait_complete(&frame)?;
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;

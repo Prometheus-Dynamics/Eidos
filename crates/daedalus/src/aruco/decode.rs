@@ -16,7 +16,7 @@ use eidos_core::FrameLease;
 
 use super::params::{Dictionary, Sampler};
 use super::telemetry::{NodeTelemetry, StageReport, grid_loads};
-use crate::support::{CachedStage, OutputPool, frame_size, node_error};
+use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
 use crate::types::{Detections, Quads, RefinedCorners, RejectedMarkers};
 use eidos_aruco::{ArucoDetection2d, RefinedQuad, RejectedMarker, StageBytes, StageSub};
 
@@ -146,6 +146,8 @@ pub fn decode(
     state: &mut DecodeState,
     ctx: &ExecutionContext,
 ) -> Result<Arc<Detections>, NodeError> {
+    // A sliced frame is read once complete.
+    wait_complete(frame)?;
     check_frame(frame, quads.frame_width, quads.frame_height)?;
     let DecodeState {
         stage,
@@ -320,6 +322,8 @@ pub fn validate(
     state: &mut ValidateState,
     ctx: &ExecutionContext,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), NodeError> {
+    // A sliced frame is read once complete.
+    wait_complete(frame)?;
     check_frame(frame, detections.frame_width, detections.frame_height)?;
     let ValidateState {
         stage,
@@ -496,6 +500,8 @@ pub fn refine(
     state: &mut RefineState,
     ctx: &ExecutionContext,
 ) -> Result<Arc<RefinedCorners>, NodeError> {
+    // A sliced frame is read once complete.
+    wait_complete(frame)?;
     check_frame(frame, detections.frame_width, detections.frame_height)?;
     let RefineState {
         stage,
