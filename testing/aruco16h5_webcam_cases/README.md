@@ -1,6 +1,6 @@
 # ArUco 16h5 Webcam Cases
 
-Repo-local regression images copied from `/home/sozo/Pictures/Webcam` and renamed to the shorthand IDs used during detector debugging.
+Repo-local regression images copied from local webcam captures and renamed to the shorthand IDs used during detector debugging.
 
 Each case has `{id}.md` with expected result notes. Each case now has `{id}.gray.raw` for detector benchmarking. Live captures keep the original `{id}.pgm`; standalone JPGs also have derived grayscale `{id}.pgm`.
 
