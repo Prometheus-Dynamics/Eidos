@@ -55,9 +55,6 @@ matrix = importlib.util.module_from_spec(_SPEC)
 sys.modules[_SPEC.name] = matrix
 _SPEC.loader.exec_module(matrix)
 
-DEFAULT_OPENCV = pathlib.Path(
-    "/run/media/sozo/25dc9f42-24e2-41ff-893a-14479e852b8d/opencv/opencv-5.0.0-aarch64-install"
-)
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
 MUSL = "aarch64-unknown-linux-musl"
 GNU = "aarch64-unknown-linux-gnu"
@@ -93,7 +90,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--categories")
     parser.add_argument("--operations")
     parser.add_argument("--formats")
-    parser.add_argument("--opencv-install", type=pathlib.Path, default=DEFAULT_OPENCV)
+    parser.add_argument(
+        "--opencv-install",
+        type=pathlib.Path,
+        default=os.environ.get("EIDOS_OPENCV_AARCH64_INSTALL") or None,
+        help="OpenCV aarch64 install prefix from build-opencv5-aarch64.sh "
+        "(default: $EIDOS_OPENCV_AARCH64_INSTALL, required)",
+    )
     parser.add_argument(
         "--cargo-target-dir",
         type=pathlib.Path,
@@ -102,6 +105,8 @@ def parse_args() -> argparse.Namespace:
     args = parser.parse_args()
     if not args.host:
         parser.error("no board: pass --host root@<board> or set EIDOS_AARCH64_HOST")
+    if args.opencv_install is None:
+        parser.error("no OpenCV install: pass --opencv-install or set EIDOS_OPENCV_AARCH64_INSTALL")
     if args.smoke:
         args.samples, args.warmup, args.min_sample_ms, args.max_batch = 1, 0, 0.001, 1
     if args.samples < 1 or args.warmup < 0 or args.min_sample_ms <= 0 or args.max_batch < 1:

@@ -22,11 +22,13 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 opencv_version="5.0.0"
 opencv_commit="40738fb16ceddb5fb3fea747585f7ce6abb0605b"
-stable_root="/run/media/sozo/25dc9f42-24e2-41ff-893a-14479e852b8d/opencv"
-source_dir="$stable_root/opencv-$opencv_version-src"
-build_dir="$stable_root/opencv-$opencv_version-aarch64-build"
-install_dir="$stable_root/opencv-$opencv_version-aarch64-install"
-toolchain_dir="$stable_root/aarch64-toolchain"
+# Root of the OpenCV source, build, install and toolchain trees. Set
+# EIDOS_OPENCV_ROOT or pass --stable-root; the per-tree flags override it.
+stable_root="${EIDOS_OPENCV_ROOT:-}"
+source_dir=""
+build_dir=""
+install_dir=""
+toolchain_dir=""
 sysroot="/usr/aarch64-redhat-linux/sys-root/fc43"
 cross_prefix="aarch64-linux-gnu-"
 max_glibc="2.41"
@@ -36,10 +38,12 @@ usage() {
   cat <<'EOF'
 Usage: scripts/build-opencv5-aarch64.sh [options]
 
+  --stable-root PATH    Root for the trees below (default: $EIDOS_OPENCV_ROOT)
   --source-dir PATH     OpenCV 5.0.0 checkout (cloned when missing)
   --build-dir PATH      CMake build tree
-  --install-dir PATH    Install prefix (default: .../opencv-5.0.0-aarch64-install)
+  --install-dir PATH    Install prefix (default: ROOT/opencv-5.0.0-aarch64-install)
   --toolchain-dir PATH  Where the aarch64 libstdc++/libgcc RPMs are unpacked
+                        (default: ROOT/aarch64-toolchain)
   --sysroot PATH        aarch64 glibc sysroot (default: Fedora fc43 sysroot)
   --jobs N              Parallel build jobs
   -h, --help            Show this help
@@ -48,6 +52,7 @@ EOF
 
 while (($# > 0)); do
   case "$1" in
+    --stable-root) stable_root="$2"; shift 2 ;;
     --source-dir) source_dir="$2"; shift 2 ;;
     --build-dir) build_dir="$2"; shift 2 ;;
     --install-dir) install_dir="$2"; shift 2 ;;
@@ -58,6 +63,12 @@ while (($# > 0)); do
     *) echo "error: unknown argument: $1" >&2; usage >&2; exit 2 ;;
   esac
 done
+
+: "${stable_root:?set EIDOS_OPENCV_ROOT or pass --stable-root}"
+source_dir="${source_dir:-$stable_root/opencv-$opencv_version-src}"
+build_dir="${build_dir:-$stable_root/opencv-$opencv_version-aarch64-build}"
+install_dir="${install_dir:-$stable_root/opencv-$opencv_version-aarch64-install}"
+toolchain_dir="${toolchain_dir:-$stable_root/aarch64-toolchain}"
 
 for tool in "${cross_prefix}gcc" "${cross_prefix}g++" cmake ninja dnf rpm rpm2cpio cpio; do
   command -v "$tool" >/dev/null || { echo "error: $tool is required" >&2; exit 1; }
