@@ -41,7 +41,7 @@ pub fn write_pgm_with_report<P: AsRef<Path>>(
     }
     args.frame.validate_plane_layouts()?;
     let descriptor = args.frame.descriptor();
-    let mut file = File::create(args.path)?;
+    let mut file = BufWriter::new(File::create(args.path)?);
     write!(
         file,
         "P5\n{} {}\n255\n",
@@ -51,6 +51,7 @@ pub fn write_pgm_with_report<P: AsRef<Path>>(
     for row in args.frame.visible_rows(0)?.iter().take(shape.height) {
         file.write_all(row.data())?;
     }
+    file.flush()?;
     Ok(DebugImageWriteReport {
         schema_version: 1,
         source_fourcc: trim_fourcc(fourcc),
@@ -76,7 +77,7 @@ pub fn write_pgm_roi_with_report<P: AsRef<Path>>(
     args.frame.validate_plane_layouts()?;
     let roi = roi_view(args.frame, args.roi)?;
     let rows = roi.luma_rows(LumaPolicy::PreferNative)?;
-    let mut file = File::create(args.path)?;
+    let mut file = BufWriter::new(File::create(args.path)?);
     write!(file, "P5\n{} {}\n255\n", args.roi.width, args.roi.height)?;
     for y in 0..rows.len() {
         let row = rows.row(y)?;
@@ -84,6 +85,7 @@ pub fn write_pgm_roi_with_report<P: AsRef<Path>>(
             file.write_all(&[row.value(x)?])?;
         }
     }
+    file.flush()?;
     Ok(DebugImageWriteReport {
         schema_version: 1,
         source_fourcc: trim_fourcc(fourcc),
@@ -112,7 +114,7 @@ pub fn write_ppm_with_report<P: AsRef<Path>>(
         eidos_core::FourCc::BGRA => PackedDebugChannels::Bgra,
         _ => return Err(EidosError::UnsupportedFormat { fourcc }),
     };
-    let mut file = File::create(args.path)?;
+    let mut file = BufWriter::new(File::create(args.path)?);
     write!(
         file,
         "P6\n{} {}\n255\n",
@@ -137,6 +139,7 @@ pub fn write_ppm_with_report<P: AsRef<Path>>(
             }
         }
     }
+    file.flush()?;
     Ok(ppm_debug_write_report(fourcc, channels))
 }
 
@@ -162,7 +165,7 @@ pub fn write_ppm_roi_with_report<P: AsRef<Path>>(
         rows.channels().bytes_per_pixel(),
         expected_channels.bytes_per_pixel()
     );
-    let mut file = File::create(args.path)?;
+    let mut file = BufWriter::new(File::create(args.path)?);
     write!(file, "P6\n{} {}\n255\n", args.roi.width, args.roi.height)?;
     for y in 0..rows.len() {
         let row = rows.row(y)?;
@@ -178,6 +181,7 @@ pub fn write_ppm_roi_with_report<P: AsRef<Path>>(
             }
         }
     }
+    file.flush()?;
     let mut report = ppm_debug_write_report(fourcc, expected_channels);
     report.operations.push("crop ROI".to_owned());
     Ok(report)

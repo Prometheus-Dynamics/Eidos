@@ -600,3 +600,71 @@ pub(super) fn pnm_loader_rejects_mismatched_raster_length() {
     assert!(matches!(err, EidosError::InvalidFrameDescriptor { .. }));
     let _ = fs::remove_file(path);
 }
+
+#[test]
+pub(super) fn pnm_writers_round_trip_through_their_loaders() {
+    // Padded luma: only the visible 37 columns of each row are written.
+    let mut luma = FrameFixture::new(FixtureSize {
+        width: 37,
+        height: 5,
+    })
+    .stride_padding(3)
+    .build()
+    .expect("luma frame");
+    luma.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data().iter_mut().take(37).enumerate() {
+                *value = (y * 53 + x * 7) as u8;
+            }
+        });
+    let mut expected_luma = Vec::with_capacity(37 * 5);
+    for y in 0..5usize {
+        for x in 0..37usize {
+            expected_luma.push((y * 53 + x * 7) as u8);
+        }
+    }
+    let pgm = std::env::temp_dir().join(format!("eidos-pgm-roundtrip-{}.pgm", std::process::id()));
+    write_pgm(WriteDebugImage {
+        frame: &luma,
+        path: &pgm,
+    })
+    .expect("pgm");
+    let bytes = fs::read(&pgm).expect("pgm bytes");
+    assert_eq!(&bytes[..12], b"P5\n37 5\n255\n");
+    assert_eq!(bytes.len(), 12 + 37 * 5);
+    let loaded = load_pgm(LoadDebugImage::new(&pgm)).expect("load pgm");
+    assert_eq!(loaded.planes().pop().expect("plane").data(), &expected_luma);
+    let _ = fs::remove_file(pgm);
+
+    // Packed BGR: the writer reorders to RGB and the loader reads it back.
+    let mut bgr = FrameFixture::new(FixtureSize {
+        width: 4,
+        height: 3,
+    })
+    .format(eidos_test_fixtures::FixtureFormat::Bgr3)
+    .build()
+    .expect("bgr frame");
+    bgr.visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            let data = row.data();
+            for x in 0..4usize {
+                let p = (y * 4 + x) as u8;
+                data[x * 3..x * 3 + 3].copy_from_slice(&[p, p + 1, p + 2]);
+            }
+        });
+    let mut expected_rgb = Vec::with_capacity(4 * 3 * 3);
+    for p in 0..12u8 {
+        expected_rgb.extend_from_slice(&[p + 2, p + 1, p]);
+    }
+    let ppm = std::env::temp_dir().join(format!("eidos-ppm-roundtrip-{}.ppm", std::process::id()));
+    write_ppm(WriteDebugImage {
+        frame: &bgr,
+        path: &ppm,
+    })
+    .expect("ppm");
+    let loaded = load_ppm(LoadDebugImage::new(&ppm)).expect("load ppm");
+    assert_eq!(loaded.planes().pop().expect("plane").data(), &expected_rgb);
+    let _ = fs::remove_file(ppm);
+}
