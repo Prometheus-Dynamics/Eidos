@@ -11,6 +11,8 @@
 //! `Skip` is not padded: it fails on the first sample outside the frame, so
 //! it keeps the per-tap route, which reports that error.
 
+use alloc::vec::Vec;
+
 use crate::{BorderMode, EidosResult, FrameToFrameArgs, LumaFrame};
 use eidos_core::{EidosError, FourCc, FrameLease};
 use eidos_frame::{LumaPolicy, luma_source};
@@ -21,13 +23,74 @@ pub(crate) fn uses_padded_source(border: BorderMode) -> bool {
     !matches!(border, BorderMode::Clamp | BorderMode::Skip)
 }
 
+/// The padded copies and maps [`apply_padded`] reuses: a frame of the same
+/// size reuses them all, so a steady stream allocates nothing.
+#[derive(Default)]
+struct PadScratch {
+    columns: Vec<Option<usize>>,
+    line: Vec<u8>,
+    src: Option<FrameLease>,
+    dst: Option<LumaFrame>,
+}
+
+/// `frame` when it is an R8 frame of `width` x `height`, else a new one.
+fn frame_of_size(
+    frame: &mut Option<FrameLease>,
+    width: usize,
+    height: usize,
+) -> EidosResult<&mut FrameLease> {
+    let fits = frame.as_ref().is_some_and(|frame| {
+        let resolution = frame.meta().format.resolution;
+        (
+            resolution.width.get() as usize,
+            resolution.height.get() as usize,
+        ) == (width, height)
+    });
+    if !fits {
+        *frame = Some(eidos_frame::allocate(
+            FourCc::R8,
+            width as u32,
+            height as u32,
+        )?);
+    }
+    Ok(frame.as_mut().expect("set above"))
+}
+
+#[cfg(feature = "std")]
+std::thread_local! {
+    static PAD_SCRATCH: core::cell::RefCell<PadScratch> = core::cell::RefCell::new(PadScratch::default());
+}
+
+/// Runs `work` with this thread's [`PadScratch`] (a fresh one when it is in
+/// use further up the stack, or without `std`).
+fn with_scratch<T>(work: impl FnOnce(&mut PadScratch) -> T) -> T {
+    #[cfg(feature = "std")]
+    {
+        let mut work = Some(work);
+        let reused = PAD_SCRATCH.with(|cell| {
+            cell.try_borrow_mut()
+                .ok()
+                .map(|mut scratch| (work.take().expect("runs once"))(&mut scratch))
+        });
+        if let Some(result) = reused {
+            return result;
+        }
+        (work.take().expect("runs once"))(&mut PadScratch::default())
+    }
+    #[cfg(not(feature = "std"))]
+    {
+        work(&mut PadScratch::default())
+    }
+}
+
 /// Runs `clamp_apply` (the filter's Clamp route, given the source and the
 /// destination it must write) over `args` with `border` applied through a
 /// padded luma copy that reaches `pad` pixels outside the frame.
 ///
 /// `clamp_apply` receives a padded source and a padded destination of the
 /// same size; only the frame-sized interior of the destination is copied
-/// back. Errors from `clamp_apply` are returned unchanged.
+/// back. Errors from `clamp_apply` are returned unchanged. The padded copies
+/// are kept per thread and reused for frames of the same size.
 pub(crate) fn apply_padded(
     border: BorderMode,
     pad: usize,
@@ -45,53 +108,72 @@ pub(crate) fn apply_padded(
         BorderMode::Constant(value) => value,
         _ => 0,
     };
-    // The column and row each padded coordinate maps to, or `None` where
-    // the border gives the constant fill. The modes map each axis on its
-    // own; Constant and Transparent give the fill on any axis out of range.
-    // Rows the border maps to nothing keep the fill the buffer starts with.
-    let columns: Vec<Option<usize>> = (0..padded_width)
-        .map(|px| border_coord(border, width, height, px as i32 - pad as i32, 0).map(|(x, _)| x))
-        .collect();
-    let mut bytes = vec![fill; padded_width * padded_height];
-    let mut line = vec![0u8; width];
-    for py in 0..padded_height {
-        let Some((_, source_y)) = border_coord(border, width, height, 0, py as i32 - pad as i32)
-        else {
-            continue;
-        };
-        let out = &mut bytes[py * padded_width..(py + 1) * padded_width];
-        let row = src_rows.row(source_y)?;
-        row.copy_luma_to(&mut line)?;
-        // Frame columns map to themselves; only the pad columns need the map.
-        out[pad..pad + width].copy_from_slice(&line);
-        for px in (0..pad).chain(pad + width..padded_width) {
-            if let Some(x) = columns[px] {
-                out[px] = line[x];
+    with_scratch(|scratch| {
+        let PadScratch {
+            columns,
+            line,
+            src: padded_src,
+            dst: padded_dst,
+        } = scratch;
+        // The column each padded coordinate maps to, or `None` where the
+        // border gives the constant fill. The modes map each axis on its
+        // own; Constant and Transparent give the fill on any axis out of
+        // range, and rows the border maps to nothing are all fill.
+        columns.clear();
+        columns.extend((0..padded_width).map(|px| {
+            border_coord(border, width, height, px as i32 - pad as i32, 0).map(|(x, _)| x)
+        }));
+        line.clear();
+        line.resize(width, 0);
+        let padded = frame_of_size(padded_src, padded_width, padded_height)?;
+        {
+            let mut planes = padded.planes_mut();
+            let stride = planes[0].stride();
+            let bytes = planes[0].data();
+            for py in 0..padded_height {
+                let out = &mut bytes[py * stride..py * stride + padded_width];
+                let Some((_, source_y)) =
+                    border_coord(border, width, height, 0, py as i32 - pad as i32)
+                else {
+                    out.fill(fill);
+                    continue;
+                };
+                src_rows.row(source_y)?.copy_luma_to(line)?;
+                // Frame columns map to themselves; only the pad columns need
+                // the map.
+                out[pad..pad + width].copy_from_slice(line);
+                for px in (0..pad).chain(pad + width..padded_width) {
+                    out[px] = columns[px].map_or(fill, |x| line[x]);
+                }
             }
         }
-    }
-    let padded_src = eidos_frame::from_bytes(
-        FourCc::R8,
-        padded_width as u32,
-        padded_height as u32,
-        &bytes,
-    )?;
-    let mut padded_dst = LumaFrame::from_frame_unchecked(eidos_frame::allocate(
-        FourCc::R8,
-        padded_width as u32,
-        padded_height as u32,
-    )?);
-    clamp_apply(FrameToFrameArgs {
-        src: &padded_src,
-        dst: &mut padded_dst,
-    })?;
-    copy_interior(
-        padded_dst.as_frame(),
-        pad,
-        args.dst.as_frame_mut(),
-        width,
-        height,
-    )
+        let fits = padded_dst.as_ref().is_some_and(|dst| {
+            let resolution = dst.as_frame().meta().format.resolution;
+            (
+                resolution.width.get() as usize,
+                resolution.height.get() as usize,
+            ) == (padded_width, padded_height)
+        });
+        if !fits {
+            *padded_dst = Some(LumaFrame::from_frame_unchecked(eidos_frame::allocate(
+                FourCc::R8,
+                padded_width as u32,
+                padded_height as u32,
+            )?));
+        }
+        let padded_dst = padded_dst.as_mut().expect("set above");
+        clamp_apply(FrameToFrameArgs {
+            src: padded_src.as_ref().expect("set above"),
+            dst: padded_dst,
+        })?;
+        copy_interior(
+            padded_dst.as_frame(),
+            pad,
+            args.dst.as_frame_mut(),
+            width,
+            height,
+        )
+    })
 }
 
 fn copy_interior(
