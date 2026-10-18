@@ -122,7 +122,34 @@ pub fn sample_cell_grid_luma_into(
     cell: SampleSize,
     dst: &mut [u8],
 ) -> EidosResult<()> {
-    sample_cell_grid_luma_routed(mode, border, src, source, grid, cell, dst, &mut Vec::new())
+    let mut column_sums = Vec::new();
+    sample_cell_grid_luma_with_scratch(
+        mode,
+        border,
+        src,
+        source,
+        grid,
+        cell,
+        dst,
+        &mut column_sums,
+    )
+}
+
+/// [`sample_cell_grid_luma_into`] with the caller's scratch row for the
+/// column sums, kept between calls so a steady stream of grids allocates
+/// nothing. The scratch is only grown by the vector route.
+#[allow(clippy::too_many_arguments)]
+pub fn sample_cell_grid_luma_with_scratch(
+    mode: CellSamplerMode,
+    border: BorderMode,
+    src: LumaRows<'_>,
+    source: SampleSize,
+    grid: GridSampler,
+    cell: SampleSize,
+    dst: &mut [u8],
+    column_sums: &mut Vec<i16>,
+) -> EidosResult<()> {
+    sample_cell_grid_luma_routed(mode, border, src, source, grid, cell, dst, column_sums)
         .map(|_| ())
 }
 
