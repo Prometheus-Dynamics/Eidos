@@ -330,7 +330,7 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         }
         ("calibration", "undistort_map") => "Brown-Conrady undistort map generation",
         ("calibration", "estimate_pose") => "planar pose estimation solve",
-        ("calibration", "solve_stereo") => "stereo baseline parameter solve",
+        ("calibration", "solve_stereo") => "Bouguet stereo rectification",
         ("temporal", "smooth_detections") => "exponential detection smoothing",
         ("temporal", "smooth_observations") => "exponential observation smoothing",
         ("temporal", "smooth_pose_observations") => "exponential pose observation smoothing",

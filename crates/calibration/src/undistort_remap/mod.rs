@@ -19,8 +19,8 @@
 //! [`UndistortRemap::outside_source_count`] reports how many there are.
 
 use crate::{
-    CalibrationStatus, CameraCalibration, CameraIntrinsics, PixelCoordinate, Point2, distort_norm,
-    undistort_norm, unproject_pixel,
+    CalibrationStatus, CameraCalibration, CameraIntrinsics, PixelCoordinate, Point2,
+    RotationMatrix3, distort_norm, undistort_norm, unproject_pixel,
 };
 use alloc::vec::Vec;
 #[allow(unused_imports)]
@@ -28,6 +28,10 @@ use eidos_core::prelude::*;
 
 /// Border samples per source edge when fitting a balanced camera.
 const BORDER_SAMPLES: usize = 64;
+
+/// The source coordinate of a rectified ray that points behind the source
+/// camera: far outside any frame.
+const BEHIND: f32 = -1.0e6;
 
 /// How the output (new) camera is chosen.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,6 +141,64 @@ impl UndistortRemap {
                     return None;
                 }
                 points.push([x, y]);
+            }
+        }
+        Some(Self {
+            width,
+            height,
+            new_intrinsics,
+            points,
+        })
+    }
+
+    /// The rectification map of one camera of a stereo pair
+    /// (`cv::initUndistortRectifyMap` with `R` and `P`): each output pixel
+    /// goes through `new_intrinsics` (the rectified camera, from
+    /// [`crate::StereoRectification`]) to a ray, through the inverse of
+    /// `rotation` (`r1` or `r2`) into the source camera, then through the
+    /// source lens. A ray that turns behind the source camera maps to a
+    /// point far outside the frame.
+    ///
+    /// `None` when the calibration is unusable, the output is empty, the
+    /// intrinsics are degenerate, or a map entry is not finite.
+    pub fn build_rectified(
+        calibration: &CameraCalibration,
+        output_size: (u32, u32),
+        rotation: RotationMatrix3,
+        new_intrinsics: CameraIntrinsics,
+    ) -> Option<Self> {
+        let (width, height) = output_size;
+        if width == 0 || height == 0 {
+            return None;
+        }
+        let new_intrinsics =
+            NewCamera::Explicit(new_intrinsics).resolve(calibration, output_size, output_size)?;
+        let r = rotation.m;
+        let count = (width as usize).checked_mul(height as usize)?;
+        let mut points = Vec::with_capacity(count);
+        for v in 0..height {
+            for u in 0..width {
+                let n = new_intrinsics.normalize(PixelCoordinate {
+                    u: f64::from(u),
+                    v: f64::from(v),
+                });
+                // R^T [n.x, n.y, 1]: back into the source camera.
+                let x = r[0][0] * n.x + r[1][0] * n.y + r[2][0];
+                let y = r[0][1] * n.x + r[1][1] * n.y + r[2][1];
+                let z = r[0][2] * n.x + r[1][2] * n.y + r[2][2];
+                if z.is_nan() || z <= 1e-12 {
+                    points.push([BEHIND, BEHIND]);
+                    continue;
+                }
+                let normalized = Point2 { x: x / z, y: y / z };
+                let distorted =
+                    distort_norm(normalized, calibration.distortion, calibration.lens_model);
+                let source = calibration.intrinsics.project_normalized(distorted);
+                let (sx, sy) = (source.u as f32, source.v as f32);
+                if !sx.is_finite() || !sy.is_finite() {
+                    return None;
+                }
+                points.push([sx, sy]);
             }
         }
         Some(Self {

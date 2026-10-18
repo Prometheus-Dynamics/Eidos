@@ -247,22 +247,6 @@ fn baseline_camera_model_reports_batch_projection_maps_and_jacobians() {
 }
 
 #[test]
-fn calibration_plan_and_handoff_boundaries_are_defined() {
-    let plan = camera_calibration_solve_plan();
-    let boundaries = charuco_handoff_boundaries();
-
-    assert!(plan.owns_intrinsics_solve);
-    assert_eq!(
-        boundaries,
-        [
-            CharucoHandoffBoundary::DetectorProducesCornersAndIds,
-            CharucoHandoffBoundary::ArucoOwnsMarkerDecode,
-            CharucoHandoffBoundary::CalibrationOwnsBoardGeometryAndPose,
-        ]
-    );
-}
-
-#[test]
 fn baseline_homography_pose_and_solver_helpers_are_available() {
     let pairs = [
         CalibrationPointPair {
@@ -326,41 +310,4 @@ fn baseline_quaternion_se3_and_robust_diagnostics_are_available() {
     );
     assert_close(robust_loss_weight(2.0, RobustLoss::Cauchy { c: 2.0 }), 0.5);
     assert!(diagnostics.converged);
-}
-
-#[test]
-fn baseline_stereo_and_multicamera_boundaries_are_available() {
-    let calibration = CameraCalibration {
-        intrinsics: CameraIntrinsics::new(100.0, 100.0, 10.0, 20.0),
-        distortion: DistortionCoefficients::default(),
-        undistort_iters: 5,
-        lens_model: LensModel::Pinhole,
-    };
-    let extrinsics = camera_to_camera_extrinsics(Translation3 {
-        x: 0.2,
-        y: 0.0,
-        z: 0.0,
-    });
-    let model = StereoCameraModel::new(calibration, calibration, extrinsics);
-    let fundamental = estimate_fundamental_translation_only(&model);
-    let line = epipolar_line(fundamental, PixelCoordinate { u: 1.0, v: 2.0 });
-    let rectify_maps = generate_stereo_rectify_maps(2, 2, &model).expect("rectify maps");
-    let plan = stereo_solve_plan();
-    let multi = multi_camera_calibration_plan();
-
-    assert_eq!(
-        default_stereo_camera_model(calibration, calibration).right_from_left,
-        se3_identity()
-    );
-    assert_eq!(disparity_to_depth(100.0, 0.2, 10.0), Some(2.0));
-    assert_eq!(
-        rectify_identity_points(&[Point2 { x: 1.0, y: 2.0 }]).len(),
-        1
-    );
-    assert_eq!(rectify_maps.0.points.len(), 4);
-    assert_eq!(rectify_maps.1.points.len(), 4);
-    assert_eq!(line[1], -0.2);
-    assert!(plan.estimate_fundamental);
-    assert!(multi.owns_camera_to_camera_extrinsics);
-    assert!(multi.hand_eye_deferred);
 }

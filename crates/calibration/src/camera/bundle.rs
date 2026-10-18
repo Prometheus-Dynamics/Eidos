@@ -167,7 +167,7 @@ pub fn calibrate_camera(
     })
 }
 
-fn distortion_from(values: &[f64], lens_model: LensModel) -> DistortionCoefficients {
+pub(crate) fn distortion_from(values: &[f64], lens_model: LensModel) -> DistortionCoefficients {
     match lens_model {
         LensModel::Pinhole => DistortionCoefficients {
             k1: values[0],
@@ -248,16 +248,19 @@ struct BundleProblem<'a> {
     nd: usize,
 }
 
-struct LmOutcome {
-    iterations: u32,
-    converged: bool,
+pub(crate) struct LmOutcome {
+    pub(crate) iterations: u32,
+    pub(crate) converged: bool,
+}
+
+/// A nonlinear least-squares problem for [`levenberg_marquardt`]: a fixed
+/// number of residuals as a function of the parameter vector.
+pub(crate) trait LeastSquaresProblem {
+    fn residual_count(&self) -> usize;
+    fn residuals(&self, params: &[f64], out: &mut Vec<f64>);
 }
 
 impl BundleProblem<'_> {
-    fn residual_count(&self) -> usize {
-        self.views.iter().map(|view| 2 * view.len()).sum()
-    }
-
     fn calibration(&self, params: &[f64]) -> CameraCalibration {
         CameraCalibration {
             intrinsics: CameraIntrinsics {
@@ -271,6 +274,12 @@ impl BundleProblem<'_> {
             undistort_iters: 5,
             lens_model: self.lens_model,
         }
+    }
+}
+
+impl LeastSquaresProblem for BundleProblem<'_> {
+    fn residual_count(&self) -> usize {
+        self.views.iter().map(|view| 2 * view.len()).sum()
     }
 
     fn residuals(&self, params: &[f64], out: &mut Vec<f64>) {
@@ -316,8 +325,8 @@ fn sum_squares(values: &[f64]) -> f64 {
     values.iter().map(|value| value * value).sum()
 }
 
-fn levenberg_marquardt(
-    problem: &BundleProblem<'_>,
+pub(crate) fn levenberg_marquardt(
+    problem: &impl LeastSquaresProblem,
     params: &mut [f64],
     max_iterations: u32,
 ) -> Result<LmOutcome, CalibrationSolveError> {
@@ -460,7 +469,7 @@ fn solve_dense(a: &mut [f64], n: usize, mut b: Vec<f64>) -> Option<Vec<f64>> {
 
 /// The eigenvector of the smallest eigenvalue of a symmetric matrix, by
 /// cyclic Jacobi rotations.
-fn smallest_eigenvector<const N: usize>(mut a: [[f64; N]; N]) -> [f64; N] {
+pub(crate) fn smallest_eigenvector<const N: usize>(mut a: [[f64; N]; N]) -> [f64; N] {
     let mut v = [[0.0; N]; N];
     for (i, row) in v.iter_mut().enumerate() {
         row[i] = 1.0;
@@ -520,7 +529,7 @@ fn smallest_eigenvector<const N: usize>(mut a: [[f64; N]; N]) -> [f64; N] {
 
 /// Hartley-normalised DLT homography from `(object, image)` pairs.
 /// Returns a row-major 3x3 matrix mapping object points to image pixels.
-fn dlt_homography(pairs: &[([f64; 2], [f64; 2])]) -> Option<[[f64; 3]; 3]> {
+pub(crate) fn dlt_homography(pairs: &[([f64; 2], [f64; 2])]) -> Option<[[f64; 3]; 3]> {
     if pairs.len() < 4 {
         return None;
     }
@@ -574,7 +583,7 @@ fn dlt_homography(pairs: &[([f64; 2], [f64; 2])]) -> Option<[[f64; 3]; 3]> {
 }
 
 /// `(scale, centre_x, centre_y)` of Hartley's normalisation.
-fn normalizing(points: impl Iterator<Item = [f64; 2]>) -> (f64, f64, f64) {
+pub(crate) fn normalizing(points: impl Iterator<Item = [f64; 2]>) -> (f64, f64, f64) {
     let mut count = 0.0;
     let mut cx = 0.0;
     let mut cy = 0.0;
@@ -599,7 +608,7 @@ fn normalizing(points: impl Iterator<Item = [f64; 2]>) -> (f64, f64, f64) {
     (scale, cx, cy)
 }
 
-fn apply_norm(t: (f64, f64, f64), p: [f64; 2]) -> (f64, f64) {
+pub(crate) fn apply_norm(t: (f64, f64, f64), p: [f64; 2]) -> (f64, f64) {
     (t.0 * (p[0] - t.1), t.0 * (p[1] - t.2))
 }
 
@@ -663,7 +672,10 @@ fn zhang_intrinsics(homographies: &[[[f64; 3]; 3]]) -> Result<[f64; 4], Calibrat
 
 /// Extrinsics of one view from its homography and the intrinsics, with a
 /// Gram-Schmidt rotation.
-fn initial_pose(h: &[[f64; 3]; 3], k: &[f64; 4]) -> Result<ViewPose, CalibrationSolveError> {
+pub(crate) fn initial_pose(
+    h: &[[f64; 3]; 3],
+    k: &[f64; 4],
+) -> Result<ViewPose, CalibrationSolveError> {
     let kinv = [
         [1.0 / k[0], 0.0, -k[2] / k[0]],
         [0.0, 1.0 / k[1], -k[3] / k[1]],

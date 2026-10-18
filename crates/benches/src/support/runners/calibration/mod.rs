@@ -61,11 +61,30 @@ pub(crate) fn run_calibration_catalog_row(
             }
         }
         "solve_stereo" => {
+            // A side-by-side pair 10 cm apart with a small relative turn.
+            let mut right_from_left = eidos_calibration::se3_identity();
+            right_from_left.rotation =
+                eidos_calibration::rodrigues_to_matrix(eidos_calibration::RodriguesVector {
+                    x: 0.01,
+                    y: -0.02,
+                    z: 0.005,
+                });
+            right_from_left.translation.x = -0.1;
+            let model = eidos_calibration::StereoCameraModel::new(
+                calibration,
+                calibration,
+                right_from_left,
+            );
             for _ in 0..iterations {
-                let model =
-                    eidos_calibration::default_stereo_camera_model(calibration, calibration);
-                let matrix = eidos_calibration::estimate_fundamental_translation_only(&model);
-                checksum = checksum.saturating_add(matrix.m[2][1].to_bits());
+                checksum = checksum.saturating_add(
+                    eidos_calibration::stereo_rectify(
+                        &model,
+                        (size.width, size.height),
+                        eidos_calibration::StereoRectifyConfig::default(),
+                    )
+                    .map(|r| r.p2.m[0][3].to_bits())
+                    .unwrap_or(0),
+                );
             }
         }
         _ => return missing_runner("calibration", row.operation),

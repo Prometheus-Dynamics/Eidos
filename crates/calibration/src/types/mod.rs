@@ -210,26 +210,6 @@ pub struct StereoCalibrationProblem {
     pub observations: Vec<StereoObservationPair>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum StereoCalibrationStep {
-    ValidatePairedViews,
-    EstimatePerViewExtrinsics,
-    EstimateRelativePose,
-    RefineStereoBundle,
-    EstimateFundamentalEssential,
-    GenerateRectificationMaps,
-    ValidateTriangulation,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct StereoCalibrationPlan {
-    pub min_views: usize,
-    pub require_matched_object_points: bool,
-    pub steps: Vec<StereoCalibrationStep>,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ProjectionMatrix3x4 {
@@ -477,53 +457,24 @@ pub struct SolverDiagnostics {
 
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct CameraCalibrationSolvePlan {
-    pub method: String,
-    pub owns_intrinsics_solve: bool,
-    pub owns_extrinsics_solve: bool,
-    pub owns_bundle_adjustment: bool,
-    pub diagnostics: SolverDiagnostics,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub enum CharucoHandoffBoundary {
-    DetectorProducesCornersAndIds,
-    ArucoOwnsMarkerDecode,
-    CalibrationOwnsBoardGeometryAndPose,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct StereoCameraModel {
     pub left: CameraCalibration,
     pub right: CameraCalibration,
     pub right_from_left: Se3Transform,
 }
 
+/// A fundamental matrix: `x_right^T F x_left = 0` for undistorted pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct FundamentalMatrix3 {
     pub m: [[f64; 3]; 3],
 }
 
-#[derive(Clone, Debug, PartialEq)]
+/// An essential matrix: `y_right^T E y_left = 0` for normalised rays.
+#[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct StereoSolvePlan {
-    pub solve_stereo_calibration: bool,
-    pub estimate_fundamental: bool,
-    pub estimate_essential: bool,
-    pub rectify: bool,
-    pub disparity_to_depth: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
-pub struct MultiCameraCalibrationPlan {
-    pub owns_camera_to_camera_extrinsics: bool,
-    pub hand_eye_deferred: bool,
-    pub target_board_models_owned_here: bool,
-    pub diagnostics_owned_here: bool,
+pub struct EssentialMatrix3 {
+    pub m: [[f64; 3]; 3],
 }
 
 /// The product of two 3x3 matrices, summed in the order `k = 0, 1, 2`.

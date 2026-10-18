@@ -27,9 +27,9 @@ mod units;
 
 pub use camera::{
     CameraCalibrationConfig, CameraCalibrationFit, ViewPose, brown_conrady_model_coverage,
-    calibrate_camera, camera_calibration_solve_plan, charuco_handoff_boundaries, distort_norm,
-    distort_norm_fisheye, distort_norm_pinhole, project_camera_point, project_camera_points,
-    projection_jacobian_numeric, undistort_iter, undistort_points_iter,
+    calibrate_camera, distort_norm, distort_norm_fisheye, distort_norm_pinhole,
+    project_camera_point, project_camera_points, projection_jacobian_numeric, undistort_iter,
+    undistort_points_iter,
 };
 pub use homography::{
     apply_homography, audit_homography_degeneracy, decompose_homography, estimate_homography,
@@ -55,11 +55,21 @@ pub use residuals::{
     reprojection_error, reprojection_residuals, reprojection_residuals_into,
     residual_solver_diagnostics, robust_loss_weight,
 };
-pub use stereo::{
-    camera_to_camera_extrinsics, default_stereo_camera_model, disparity_to_depth, epipolar_line,
-    estimate_fundamental_translation_only, generate_stereo_rectify_maps,
-    multi_camera_calibration_plan, rectify_identity_points, stereo_solve_plan,
+pub use stereo::calibrate::{
+    StereoCalibrationConfig, StereoCalibrationFit, stereo_calibrate,
     validate_stereo_calibration_problem,
+};
+pub use stereo::disparity_to_depth;
+pub use stereo::epipolar::{
+    EpipolarRansacConfig, EssentialDecomposition, EssentialRansacResult, FundamentalRansacResult,
+    RECOVER_POSE_DISTANCE, RecoveredPose, RelativePoseEstimate, decompose_essential,
+    epipolar_distance, epipolar_line, essential_from_pose, estimate_essential_matrix,
+    estimate_essential_ransac, estimate_fundamental_matrix, estimate_fundamental_ransac,
+    estimate_relative_pose, fundamental_from_essential, fundamental_from_stereo, recover_pose,
+};
+pub use stereo::rectify::{
+    PixelRect, StereoRectification, StereoRectifyConfig, rectify_points, stereo_rectify,
+    stereo_rectify_maps,
 };
 pub use tag_map::{
     CameraExtrinsics, KnownTag, KnownTagPoses, MultiTagPose, MultiTagPoseConfig,
@@ -69,18 +79,17 @@ pub use tag_map::{
 pub use triangulation::{triangulate_point, triangulate_points};
 pub use types::{
     AngleUnit, CalibrationEvalReport, CalibrationPointPair, CalibrationSolveError, CalibrationView,
-    CameraCalibration, CameraCalibrationSolvePlan, CameraIntrinsics, CharucoHandoffBoundary,
-    CheckerboardObservation, CheckerboardPattern, CircleGridLayout, CircleGridObservation,
-    CircleGridPattern, DevicePose, DistortionCoefficients, DistortionModelCoverage,
-    FixedIntrinsicsSolver, FundamentalMatrix3, Homography3, HomographyDecomposition,
-    HomographyDegeneracyReport, HomographyRansacConfig, HomographyRansacResult, LengthUnit,
-    LensModel, MarkerDefinition, MarkerMap, MarkerObservation, MultiCameraCalibrationPlan,
+    CameraCalibration, CameraIntrinsics, CheckerboardObservation, CheckerboardPattern,
+    CircleGridLayout, CircleGridObservation, CircleGridPattern, DevicePose, DistortionCoefficients,
+    DistortionModelCoverage, EssentialMatrix3, FixedIntrinsicsSolver, FundamentalMatrix3,
+    Homography3, HomographyDecomposition, HomographyDegeneracyReport, HomographyRansacConfig,
+    HomographyRansacResult, LengthUnit, LensModel, MarkerDefinition, MarkerMap, MarkerObservation,
     PixelCoordinate, PlanarPnpConfig, PlanarPnpRansacConfig, PlanarPnpResult, PnpMethodDecision,
     Point2, Point3, PoseEstimationError, PoseEstimationMethod, PoseQualityReport, PoseUnits,
     ProjectionJacobian, ProjectionMatrix3x4, Quaternion, ReprojectionResiduals, RobustLoss,
     RodriguesVector, Rotation2, Rotation3, RotationMatrix3, Se3Transform, SolverDiagnostics,
-    StereoCalibrationPlan, StereoCalibrationProblem, StereoCalibrationStep, StereoCameraModel,
-    StereoObservationPair, StereoSolvePlan, Translation2, Translation3, TriangulatedPoint,
+    StereoCalibrationProblem, StereoCameraModel, StereoObservationPair, Translation2, Translation3,
+    TriangulatedPoint,
 };
 pub use undistort_remap::{NewCamera, UndistortRemap, distort_points, undistort_points};
 pub use units::{convert_angle, convert_length};

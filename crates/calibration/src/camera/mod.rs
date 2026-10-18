@@ -1,14 +1,13 @@
 use crate::{
     CalibrationEvalReport, CalibrationPointPair, CalibrationView, CameraCalibration,
-    CameraCalibrationSolvePlan, CameraIntrinsics, CharucoHandoffBoundary, CheckerboardObservation,
-    CheckerboardPattern, CircleGridLayout, CircleGridObservation, CircleGridPattern,
-    DistortionCoefficients, DistortionModelCoverage, LensModel, PixelCoordinate, Point2, Point3,
-    ProjectionJacobian, SolverDiagnostics, reprojection_residuals,
+    CameraIntrinsics, CheckerboardObservation, CheckerboardPattern, CircleGridLayout,
+    CircleGridObservation, CircleGridPattern, DistortionCoefficients, DistortionModelCoverage,
+    LensModel, PixelCoordinate, Point2, Point3, ProjectionJacobian, reprojection_residuals,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-mod bundle;
+pub(crate) mod bundle;
 pub use bundle::{CameraCalibrationConfig, CameraCalibrationFit, ViewPose, calibrate_camera};
 
 impl CameraIntrinsics {
@@ -376,28 +375,4 @@ pub fn projection_jacobian_numeric(
         du_d_point: du,
         dv_d_point: dv,
     })
-}
-
-pub fn camera_calibration_solve_plan() -> CameraCalibrationSolvePlan {
-    CameraCalibrationSolvePlan {
-        method: "Zhang initialization + fixed-intrinsics extrinsics + bundle adjustment".to_owned(),
-        owns_intrinsics_solve: true,
-        owns_extrinsics_solve: true,
-        owns_bundle_adjustment: true,
-        diagnostics: SolverDiagnostics {
-            messages: vec![
-                "baseline exposes solve ownership and diagnostics before full nonlinear solve"
-                    .to_owned(),
-            ],
-            ..SolverDiagnostics::default()
-        },
-    }
-}
-
-pub fn charuco_handoff_boundaries() -> [CharucoHandoffBoundary; 3] {
-    [
-        CharucoHandoffBoundary::DetectorProducesCornersAndIds,
-        CharucoHandoffBoundary::ArucoOwnsMarkerDecode,
-        CharucoHandoffBoundary::CalibrationOwnsBoardGeometryAndPose,
-    ]
 }

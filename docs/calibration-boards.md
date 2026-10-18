@@ -211,6 +211,11 @@ Partial boards and occluded markers give the corners that are visible.
 - The glue (`calibration_target::view`): `chessboard_view` and `charuco_view`
   make one `CalibrationView` per image, and `chessboard_observation` gives the
   existing `CheckerboardObservation` for a full chessboard.
+- Stereo pairs: pair each image's view (`StereoObservationPair`, the same
+  board points in both images) and run `stereo_calibrate` with both cameras'
+  calibrations, then `stereo_rectify` and `stereo_rectify_maps`. The
+  conventions (OpenCV's `R`, `T`, `E`, `F`, `P1`, `P2`, `Q`) and the measured
+  accuracy are in [`docs/stereo.md`](stereo.md).
 
 ## Measured accuracy (synthetic renders, `cargo test -p eidos-detectors calibration_target`)
 

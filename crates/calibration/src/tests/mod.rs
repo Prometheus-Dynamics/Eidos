@@ -2,6 +2,7 @@ use super::*;
 mod camera_bundle;
 mod pnp_synthetic;
 mod pose_camera;
+mod stereo;
 mod undistort_remap;
 
 fn assert_close(a: f64, b: f64) {
@@ -509,26 +510,6 @@ fn circle_grid_observation_builds_calibration_view() {
 }
 
 #[test]
-fn stereo_calibration_plan_defines_ordered_work() {
-    let plan = StereoCalibrationPlan::default();
-
-    assert_eq!(plan.min_views, 2);
-    assert!(plan.require_matched_object_points);
-    assert_eq!(
-        plan.steps,
-        vec![
-            StereoCalibrationStep::ValidatePairedViews,
-            StereoCalibrationStep::EstimatePerViewExtrinsics,
-            StereoCalibrationStep::EstimateRelativePose,
-            StereoCalibrationStep::RefineStereoBundle,
-            StereoCalibrationStep::EstimateFundamentalEssential,
-            StereoCalibrationStep::GenerateRectificationMaps,
-            StereoCalibrationStep::ValidateTriangulation,
-        ]
-    );
-}
-
-#[test]
 fn stereo_observation_pair_requires_matching_target_points() {
     let left = CalibrationView::new(vec![
         CalibrationPointPair {
@@ -606,9 +587,13 @@ fn stereo_calibration_problem_validation_checks_views_and_pairs() {
     let pair = StereoObservationPair::new(left.clone(), right);
     let valid = StereoCalibrationProblem::new(calibration, calibration, vec![pair.clone(), pair]);
 
+    let two_views = StereoCalibrationConfig {
+        min_views: 2,
+        ..StereoCalibrationConfig::default()
+    };
     assert_eq!(valid.view_count(), 2);
     assert_eq!(valid.point_count(), 8);
-    assert!(validate_stereo_calibration_problem(&valid, &StereoCalibrationPlan::default()).is_ok());
+    assert!(validate_stereo_calibration_problem(&valid, &two_views).is_ok());
 
     let too_few_views = StereoCalibrationProblem::new(
         calibration,
@@ -616,7 +601,7 @@ fn stereo_calibration_problem_validation_checks_views_and_pairs() {
         vec![StereoObservationPair::new(left.clone(), left.clone())],
     );
     assert_eq!(
-        validate_stereo_calibration_problem(&too_few_views, &StereoCalibrationPlan::default()),
+        validate_stereo_calibration_problem(&too_few_views, &two_views),
         Err(CalibrationSolveError::InsufficientViews {
             required: 2,
             provided: 1,
@@ -638,7 +623,7 @@ fn stereo_calibration_problem_validation_checks_views_and_pairs() {
         ],
     );
     assert_eq!(
-        validate_stereo_calibration_problem(&mismatched_counts, &StereoCalibrationPlan::default()),
+        validate_stereo_calibration_problem(&mismatched_counts, &two_views),
         Err(CalibrationSolveError::MismatchedStereoViewPoints {
             view_index: 1,
             left_points: 4,
@@ -657,7 +642,7 @@ fn stereo_calibration_problem_validation_checks_views_and_pairs() {
         ],
     );
     assert_eq!(
-        validate_stereo_calibration_problem(&mismatched_objects, &StereoCalibrationPlan::default()),
+        validate_stereo_calibration_problem(&mismatched_objects, &two_views),
         Err(CalibrationSolveError::MismatchedStereoObjectPoints { view_index: 1 })
     );
 }
