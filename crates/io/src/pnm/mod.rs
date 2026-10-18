@@ -1,4 +1,8 @@
 use super::*;
+
+mod codec;
+pub use codec::*;
+
 pub(super) fn write_debug_preview(
     frame: &FrameLease,
     directory: &Path,

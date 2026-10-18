@@ -3,6 +3,7 @@ use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 use std::sync::Arc;
 mod debug_images;
+mod pnm_codec;
 
 #[test]
 pub(super) fn metadata_report_includes_descriptor_fields() {
