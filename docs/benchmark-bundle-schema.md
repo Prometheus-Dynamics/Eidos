@@ -1,9 +1,9 @@
 # Benchmark bundle schema (version 1)
 
 `scripts/benchmark-bundle.py` merges multi-pass Myra matrix runs (host and
-CM5) with the backend coverage ledger into one data set for reports:
+aarch64 board) with the backend coverage ledger into one data set for reports:
 
-    scripts/benchmark-bundle.py --run HOST_RUN --run CM5_RUN --output-dir BUNDLE
+    scripts/benchmark-bundle.py --run HOST_RUN --run BOARD_RUN --output-dir BUNDLE
 
 It writes `bench-bundle.json` and three CSV views of it: `bench-rows.csv`,
 `bench-coverage.csv` and `bench-platforms.csv`. Fields are only ever added
@@ -16,7 +16,7 @@ within a version. Renaming, removing or changing the meaning of a field bumps
   [--parallel-threads N] [--heap]`. Passing `--sizes` or `--parallel-threads`
   selects the multi-pass mode. Without them the orchestrator behaves exactly as
   before (one size, one thread) and writes no `platform.json`.
-- CM5: `scripts/bench-myra-opencv5-cm5.py --inputs-from HOST_RUN/inputs ...`
+- aarch64 board: `scripts/bench-myra-opencv5-aarch64.py --inputs-from HOST_RUN/inputs ...`
   reuses the host's derived inputs, so both platforms measure byte-identical
   pixels.
 
@@ -48,7 +48,7 @@ stay the same across sizes, platforms and thread modes.
 
 | Field | Meaning |
 |---|---|
-| `platform` | `x86_64-host` or `cm5-aarch64`. |
+| `platform` | `x86_64-host` or `aarch64`. |
 | `thread_mode` | `single` is the main comparison: OpenCV at `setNumThreads(1)`, Eidos built without rayon. `parallel` is OpenCV's default pthreads pool at `threads` threads against Eidos with `rayon` at `RAYON_NUM_THREADS=threads`. |
 | `threads` | Thread count of the pass. |
 | `size_label`, `input_width`, `input_height`, `input_pixels` | Input size (`WxH`). `canonical_size` is `true` for the native Myra size. |
@@ -75,7 +75,7 @@ Each object carries `platform`, `cpu_model`, `kernel`, `machine`, `cxx`,
 OpenCV) and `opencv_reference_provenance` (how the install was built). It also
 records the measurement settings (`samples`, `warmup`, `min_sample_ms`,
 `max_batch`, `smoke`, `heap`, `filters`, `cpu_affinity`, `thread_modes`,
-`sizes`), the build commands (`build_rust`, `compile_cpp`) and `run_dir`. CM5
+`sizes`), the build commands (`build_rust`, `compile_cpp`) and `run_dir`. aarch64 board
 runs add `board` (governor, memory, glibc), `eidos_timing_build`
 (`aarch64-unknown-linux-musl`) and `eidos_heap_build`
 (`aarch64-unknown-linux-gnu`).
@@ -88,7 +88,7 @@ support_operation, input_format, output_format, path, axis, status, reason`.
 
 ## Known asymmetries
 
-- **Heap on the CM5.** The Eidos timing runner there is static musl, which an
+- **Heap on the Cortex-A76.** The Eidos timing runner there is static musl, which an
   LD_PRELOAD shim cannot interpose. Heap numbers come from the same features
   built for aarch64 glibc. Allocation counts reflect Eidos code; byte figures
   use glibc's `malloc_usable_size`.
@@ -96,4 +96,4 @@ support_operation, input_format, output_format, path, axis, status, reason`.
   libraries with IPP and AVX2 dispatch. On aarch64 it is static, with NEON and
   the stock aarch64 HALs, and has no IPP.
 - **CPU affinity.** The host pins passes with `taskset` (`cpu_affinity`); the
-  CM5 has no `taskset`, so its runs are unpinned.
+  Cortex-A76 has no `taskset`, so its runs are unpinned.

@@ -208,7 +208,7 @@ are Daedalus's typed-node input path: the shadow-node baseline of
 `crates/daedalus/tests/zero_alloc.rs` allocates the same, and the Eidos
 nodes add nothing to it.
 
-## CM5 measurements (Cortex-A76, 2.4 GHz, one thread, 2026-10-06)
+## aarch64 board measurements (Cortex-A76, 2.4 GHz, one thread, 2026-10-06)
 
 These are from the full 2042-frame 36h11 test recording, run in two halves on an idle board (performance governor), with musl, NEON + simd, no rayon. Each value is p50 / p99 in ms.
 
@@ -220,7 +220,7 @@ These are from the full 2042-frame 36h11 test recording, run in two halves on an
 | quads | 0.480–0.491 / 0.669–0.696 | 0.484–0.493 / 0.669–0.703 |
 | pipeline | 0.944–0.958 / 1.174–1.224 | 0.961–0.975 / 1.196–1.240 |
 
-The pipeline is about 1.7% slower and mask about 4% slower; decode, validate and refine are within noise. Don't set the flag for Eidos: the generic build is the faster one on the CM5.
+The pipeline is about 1.7% slower and mask about 4% slower; decode, validate and refine are within noise. Don't set the flag for Eidos: the generic build is the faster one on the Cortex-A76.
 
 **Daedalus graph against bare stages** (generic build, ISP companion present; detections equal on every frame):
 
@@ -232,7 +232,7 @@ The pipeline is about 1.7% slower and mask about 4% slower; decode, validate and
 - Per tick: 0 runtime copies, 0 adapters, 4 shared clones, about 6 node-scope allocations (384 B at p50). Those come from Daedalus's typed-node input path, not from Eidos code.
 - Without the ISP companion, the software half-size level adds 0.125 / 0.155 ms per frame.
 
-## CM5: the quad stage's tail (2026-10-06)
+## aarch64 board: the quad stage's tail (2026-10-06)
 
 The same video and setup as above (two halves, generic `aarch64`, NEON +
 simd, no rayon, core 3), main's pipeline against the tuned stages. Every
@@ -320,7 +320,7 @@ Main 52d0c9e60 against the `fullsearch-speed` branch, outputs unchanged:
 detections, losses, unmatched detections and every frame's candidate
 quads are byte-identical on the 36h11 test recording in the portable, x86
 and NEON builds (3034 of 3149 reference tags found, as before; NEON
-checked under qemu, CM5 timing below).
+checked under qemu, Cortex-A76 timing below).
 
 **What changed.**
 
@@ -367,7 +367,7 @@ minimum of three passes, µs p50, sub-steps from the timed build): quads
 bounds 13.8 → 4.0, paint 33.7 → 15.9; trace (70), Douglas-Peucker (47),
 hull and extract are unchanged.
 
-**CM5** (NEON + `simd` and the portable default build, both halves of the
+**aarch64 board** (NEON + `simd` and the portable default build, both halves of the
 36h11 test recording, three interleaved rounds, p50 ms; every step's
 detections identical to main):
 
@@ -550,9 +550,9 @@ N = 1 is the full search inside the tracked detector):
 A tracked frame costs about 13% of a full search (p50), so the mean cost
 per frame falls to 46% (N = 4), 37% (N = 8) and 30% (N = 16) of searching
 every frame. The p99 of all frames stays that of a full search: the
-schedule bounds how often one comes, not its cost. The CM5 binaries and run
+schedule bounds how often one comes, not its cost. The Cortex-A76 binaries and run
 script are prepared (`aruco_video_staged --track --full-every 1,4,8,16` on
-each video half); CM5 numbers are to follow.
+each video half); Cortex-A76 numbers are to follow.
 
 ## Tag tracking: window threshold offset and the full-search window pass (2026-10-09)
 
@@ -617,11 +617,11 @@ over the same run's full pipeline mean; `full/pipe` the full-search frames'.
 - **Decision.** `window_threshold_offset` 3 is the default: about +3% recall at
   N = 8 for about +18% on tracked frames. `full_window_pass` stays off: its
   added cost on full-search frames is not small (aim: about 0.05 ms on the
-  CM5, the window pass's cost on tracked frames), and its recall gain at N = 8
-  is 15 tags. It is measured in the CM5 package as its own mode. Offset 7 with
+  aarch64 board, the window pass's cost on tracked frames), and its recall gain at N = 8
+  is 15 tags. It is measured in the Cortex-A76 package as its own mode. Offset 7 with
   the pass off reproduces the former tracked detector exactly (3463 at N = 8).
 
-CM5 numbers are not measured here (the CM5 package for this change is in
+Cortex-A76 numbers are not measured here (the Cortex-A76 package for this change is in
 `eidos-session/wo/cm5`, not yet run).
 
 ## Tag tracking: the offset-7 retry and the window-only pass (2026-10-09, follow-up)
@@ -652,7 +652,7 @@ full search also has):
   (frame 660, tag 9, an acquired tag seen from frame 569) was a window-offset
   loss the offset-7 full search finds too (`lost_inherent` 1); with the retry it
   is found.
-- **The CM5 timing/check discrepancy** was a classification artefact, not a
+- **The Cortex-A76 timing/check discrepancy** was a classification artefact, not a
   second loss: without `--track-check` the window-offset full search is not run,
   so every acquired miss was counted as `lost`. Unchecked misses are now
   counted as `lost_unclassified`; the checked run is the one that classifies.
@@ -667,7 +667,7 @@ full search also has):
 
 ## Tag tracking: cheaper track loss (staged recovery)
 
-On the CM5 at N = 8, 179 of half A's 270 full searches were track-loss
+On the aarch64 board at N = 8, 179 of half A's 270 full searches were track-loss
 re-searches (`LossSearch::NextFrame`), and they set the mean cost. On the
 36h11 test recording those losses are not tags escaping their windows (no tracked
 tag was ever missed against full search): full search itself stopped
@@ -868,7 +868,7 @@ growth 6 at N = 16, 2992 at 0.27. K = 0 drops the loss full search
 entirely, so a tag that escapes its recovery window waits for its dormant
 window or the next full search; it is not the default.
 
-**On the CM5** (Cortex-A76, NEON + `simd`, both halves of the recording,
+**On the aarch64 board** (Cortex-A76, NEON + `simd`, both halves of the recording,
 three rounds, mean ms per frame for halves a / b; cost against the full
 staged pipeline in the same runs, about 0.85 / 0.84 ms; every run
 `--track-check ok`):
@@ -884,7 +884,7 @@ Full searches (both halves): former 591 / 372 / 270, gated 548 / 306 /
 188, K = 0 165–535 as on the host. The gate's tag counts equal the host's;
 K = 0's differ by one to three tags (the NEON change measure sits
 differently near the gate). p99 is unchanged (about 1.0 ms, a full-search
-frame). Both best-of-both-worlds settings hold on the CM5: K = 0 at N = 8
+frame). Both best-of-both-worlds settings hold on the aarch64 board: K = 0 at N = 8
 finds 3001 at 0.31 ms and K = 0 with growth 6 3010 at 0.32 ms, against the
 former N = 8 default's 0.33 ms.
 

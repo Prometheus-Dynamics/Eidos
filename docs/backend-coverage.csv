@@ -115,7 +115,7 @@ color,adjust_color,BGR3,BGR3,native,portable-simd,covered,
 color,adjust_color,BGR3,BGR3,native,x86,covered,
 color,adjust_color,BGR3,BGR3,native,neon,covered,
 color,adjust_color,BGR3,BGR3,native,rayon,covered,
-color,adjust_color,BGRA,BGRA,native,portable-simd,inapplicable,four-byte rows need a lane lookup256 that wide lacks; its byte gather measured 0.83x of the scalar table on x86-64 and 0.86x on the CM5
+color,adjust_color,BGRA,BGRA,native,portable-simd,inapplicable,four-byte rows need a lane lookup256 that wide lacks; its byte gather measured 0.83x of the scalar table on x86-64 and 0.86x on the Cortex-A76
 color,adjust_color,BGRA,BGRA,native,x86,covered,
 color,adjust_color,BGRA,BGRA,native,neon,covered,
 color,adjust_color,BGRA,BGRA,native,rayon,covered,
@@ -127,7 +127,7 @@ color,adjust_color,RGB3,RGB3,native,portable-simd,covered,
 color,adjust_color,RGB3,RGB3,native,x86,covered,
 color,adjust_color,RGB3,RGB3,native,neon,covered,
 color,adjust_color,RGB3,RGB3,native,rayon,covered,
-color,adjust_color,RGBA,RGBA,native,portable-simd,inapplicable,four-byte rows need a lane lookup256 that wide lacks; its byte gather measured 0.83x of the scalar table on x86-64 and 0.86x on the CM5
+color,adjust_color,RGBA,RGBA,native,portable-simd,inapplicable,four-byte rows need a lane lookup256 that wide lacks; its byte gather measured 0.83x of the scalar table on x86-64 and 0.86x on the Cortex-A76
 color,adjust_color,RGBA,RGBA,native,x86,covered,
 color,adjust_color,RGBA,RGBA,native,neon,covered,
 color,adjust_color,RGBA,RGBA,native,rayon,covered,
@@ -147,27 +147,27 @@ color,alpha_unpremultiply,RGBA,RGBA,native,portable-simd,inapplicable,four-byte 
 color,alpha_unpremultiply,RGBA,RGBA,native,x86,covered,
 color,alpha_unpremultiply,RGBA,RGBA,native,neon,covered,
 color,alpha_unpremultiply,RGBA,RGBA,native,rayon,covered,
-color,apply_mask,BG24,BG24,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the CM5
+color,apply_mask,BG24,BG24,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the Cortex-A76
 color,apply_mask,BG24,BG24,native,x86,covered,
 color,apply_mask,BG24,BG24,native,neon,covered,
 color,apply_mask,BG24,BG24,native,rayon,covered,
-color,apply_mask,BGR3,BGR3,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the CM5
+color,apply_mask,BGR3,BGR3,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the Cortex-A76
 color,apply_mask,BGR3,BGR3,native,x86,covered,
 color,apply_mask,BGR3,BGR3,native,neon,covered,
 color,apply_mask,BGR3,BGR3,native,rayon,covered,
-color,apply_mask,BGRA,BGRA,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the CM5
+color,apply_mask,BGRA,BGRA,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the Cortex-A76
 color,apply_mask,BGRA,BGRA,native,x86,covered,
 color,apply_mask,BGRA,BGRA,native,neon,covered,
 color,apply_mask,BGRA,BGRA,native,rayon,covered,
-color,apply_mask,RG24,RG24,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the CM5
+color,apply_mask,RG24,RG24,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the Cortex-A76
 color,apply_mask,RG24,RG24,native,x86,covered,
 color,apply_mask,RG24,RG24,native,neon,covered,
 color,apply_mask,RG24,RG24,native,rayon,covered,
-color,apply_mask,RGB3,RGB3,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the CM5
+color,apply_mask,RGB3,RGB3,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the Cortex-A76
 color,apply_mask,RGB3,RGB3,native,x86,covered,
 color,apply_mask,RGB3,RGB3,native,neon,covered,
 color,apply_mask,RGB3,RGB3,native,rayon,covered,
-color,apply_mask,RGBA,RGBA,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the CM5
+color,apply_mask,RGBA,RGBA,native,portable-simd,inapplicable,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the Cortex-A76
 color,apply_mask,RGBA,RGBA,native,x86,covered,
 color,apply_mask,RGBA,RGBA,native,neon,covered,
 color,apply_mask,RGBA,RGBA,native,rayon,covered,
@@ -949,147 +949,147 @@ color,joint_histogram,RGBA,RGBA,native,neon,inapplicable,each pixel increments a
 color,joint_histogram,RGBA,RGBA,native,rayon,covered,
 color,lab_to_rgb,BG24,BG24,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,BG24,native,x86,covered,
-color,lab_to_rgb,BG24,BG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BG24,BG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BG24,BG24,native,rayon,covered,
 color,lab_to_rgb,BG24,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,BGR3,converted,x86,covered,
-color,lab_to_rgb,BG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BG24,BGR3,converted,rayon,covered,
 color,lab_to_rgb,BG24,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,BGRA,converted,x86,covered,
-color,lab_to_rgb,BG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BG24,BGRA,converted,rayon,covered,
 color,lab_to_rgb,BG24,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,RG24,converted,x86,covered,
-color,lab_to_rgb,BG24,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BG24,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BG24,RG24,converted,rayon,covered,
 color,lab_to_rgb,BG24,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,RGB3,converted,x86,covered,
-color,lab_to_rgb,BG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BG24,RGB3,converted,rayon,covered,
 color,lab_to_rgb,BG24,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,RGBA,converted,x86,covered,
-color,lab_to_rgb,BG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BG24,RGBA,converted,rayon,covered,
 color,lab_to_rgb,BGR3,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,BG24,converted,x86,covered,
-color,lab_to_rgb,BGR3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGR3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGR3,BG24,converted,rayon,covered,
 color,lab_to_rgb,BGR3,BGR3,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,BGR3,native,x86,covered,
-color,lab_to_rgb,BGR3,BGR3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGR3,BGR3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGR3,BGR3,native,rayon,covered,
 color,lab_to_rgb,BGR3,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,BGRA,converted,x86,covered,
-color,lab_to_rgb,BGR3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGR3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGR3,BGRA,converted,rayon,covered,
 color,lab_to_rgb,BGR3,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,RG24,converted,x86,covered,
-color,lab_to_rgb,BGR3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGR3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGR3,RG24,converted,rayon,covered,
 color,lab_to_rgb,BGR3,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,RGB3,converted,x86,covered,
-color,lab_to_rgb,BGR3,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGR3,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGR3,RGB3,converted,rayon,covered,
 color,lab_to_rgb,BGR3,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,RGBA,converted,x86,covered,
-color,lab_to_rgb,BGR3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGR3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGR3,RGBA,converted,rayon,covered,
 color,lab_to_rgb,BGRA,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,BG24,converted,x86,covered,
-color,lab_to_rgb,BGRA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGRA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGRA,BG24,converted,rayon,covered,
 color,lab_to_rgb,BGRA,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,BGR3,converted,x86,covered,
-color,lab_to_rgb,BGRA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGRA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGRA,BGR3,converted,rayon,covered,
 color,lab_to_rgb,BGRA,BGRA,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,BGRA,native,x86,covered,
-color,lab_to_rgb,BGRA,BGRA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGRA,BGRA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGRA,BGRA,native,rayon,covered,
 color,lab_to_rgb,BGRA,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,RG24,converted,x86,covered,
-color,lab_to_rgb,BGRA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGRA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGRA,RG24,converted,rayon,covered,
 color,lab_to_rgb,BGRA,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,RGB3,converted,x86,covered,
-color,lab_to_rgb,BGRA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGRA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGRA,RGB3,converted,rayon,covered,
 color,lab_to_rgb,BGRA,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,RGBA,converted,x86,covered,
-color,lab_to_rgb,BGRA,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,BGRA,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,BGRA,RGBA,converted,rayon,covered,
 color,lab_to_rgb,RG24,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,BG24,converted,x86,covered,
-color,lab_to_rgb,RG24,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RG24,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RG24,BG24,converted,rayon,covered,
 color,lab_to_rgb,RG24,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,BGR3,converted,x86,covered,
-color,lab_to_rgb,RG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RG24,BGR3,converted,rayon,covered,
 color,lab_to_rgb,RG24,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,BGRA,converted,x86,covered,
-color,lab_to_rgb,RG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RG24,BGRA,converted,rayon,covered,
 color,lab_to_rgb,RG24,RG24,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,RG24,native,x86,covered,
-color,lab_to_rgb,RG24,RG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RG24,RG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RG24,RG24,native,rayon,covered,
 color,lab_to_rgb,RG24,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,RGB3,converted,x86,covered,
-color,lab_to_rgb,RG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RG24,RGB3,converted,rayon,covered,
 color,lab_to_rgb,RG24,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,RGBA,converted,x86,covered,
-color,lab_to_rgb,RG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RG24,RGBA,converted,rayon,covered,
 color,lab_to_rgb,RGB3,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,BG24,converted,x86,covered,
-color,lab_to_rgb,RGB3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGB3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGB3,BG24,converted,rayon,covered,
 color,lab_to_rgb,RGB3,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,BGR3,converted,x86,covered,
-color,lab_to_rgb,RGB3,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGB3,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGB3,BGR3,converted,rayon,covered,
 color,lab_to_rgb,RGB3,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,BGRA,converted,x86,covered,
-color,lab_to_rgb,RGB3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGB3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGB3,BGRA,converted,rayon,covered,
 color,lab_to_rgb,RGB3,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,RG24,converted,x86,covered,
-color,lab_to_rgb,RGB3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGB3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGB3,RG24,converted,rayon,covered,
 color,lab_to_rgb,RGB3,RGB3,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,RGB3,native,x86,covered,
-color,lab_to_rgb,RGB3,RGB3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGB3,RGB3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGB3,RGB3,native,rayon,covered,
 color,lab_to_rgb,RGB3,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,RGBA,converted,x86,covered,
-color,lab_to_rgb,RGB3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGB3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGB3,RGBA,converted,rayon,covered,
 color,lab_to_rgb,RGBA,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,BG24,converted,x86,covered,
-color,lab_to_rgb,RGBA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGBA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGBA,BG24,converted,rayon,covered,
 color,lab_to_rgb,RGBA,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,BGR3,converted,x86,covered,
-color,lab_to_rgb,RGBA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGBA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGBA,BGR3,converted,rayon,covered,
 color,lab_to_rgb,RGBA,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,BGRA,converted,x86,covered,
-color,lab_to_rgb,RGBA,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGBA,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGBA,BGRA,converted,rayon,covered,
 color,lab_to_rgb,RGBA,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,RG24,converted,x86,covered,
-color,lab_to_rgb,RGBA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGBA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGBA,RG24,converted,rayon,covered,
 color,lab_to_rgb,RGBA,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,RGB3,converted,x86,covered,
-color,lab_to_rgb,RGBA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGBA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGBA,RGB3,converted,rayon,covered,
 color,lab_to_rgb,RGBA,RGBA,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,RGBA,native,x86,covered,
-color,lab_to_rgb,RGBA,RGBA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,lab_to_rgb,RGBA,RGBA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,lab_to_rgb,RGBA,RGBA,native,rayon,covered,
 color,luv_to_rgb,BG24,BG24,native,portable-simd,missing,
 color,luv_to_rgb,BG24,BG24,native,x86,missing,
@@ -1581,147 +1581,147 @@ color,rgb_to_hsv,RGBA,RGBA,native,neon,covered,
 color,rgb_to_hsv,RGBA,RGBA,native,rayon,covered,
 color,rgb_to_lab,BG24,BG24,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,BG24,native,x86,covered,
-color,rgb_to_lab,BG24,BG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BG24,BG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BG24,BG24,native,rayon,covered,
 color,rgb_to_lab,BG24,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,BGR3,converted,x86,covered,
-color,rgb_to_lab,BG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BG24,BGR3,converted,rayon,covered,
 color,rgb_to_lab,BG24,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,BGRA,converted,x86,covered,
-color,rgb_to_lab,BG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BG24,BGRA,converted,rayon,covered,
 color,rgb_to_lab,BG24,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,RG24,converted,x86,covered,
-color,rgb_to_lab,BG24,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BG24,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BG24,RG24,converted,rayon,covered,
 color,rgb_to_lab,BG24,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,RGB3,converted,x86,covered,
-color,rgb_to_lab,BG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BG24,RGB3,converted,rayon,covered,
 color,rgb_to_lab,BG24,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,RGBA,converted,x86,covered,
-color,rgb_to_lab,BG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BG24,RGBA,converted,rayon,covered,
 color,rgb_to_lab,BGR3,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,BG24,converted,x86,covered,
-color,rgb_to_lab,BGR3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGR3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGR3,BG24,converted,rayon,covered,
 color,rgb_to_lab,BGR3,BGR3,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,BGR3,native,x86,covered,
-color,rgb_to_lab,BGR3,BGR3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGR3,BGR3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGR3,BGR3,native,rayon,covered,
 color,rgb_to_lab,BGR3,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,BGRA,converted,x86,covered,
-color,rgb_to_lab,BGR3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGR3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGR3,BGRA,converted,rayon,covered,
 color,rgb_to_lab,BGR3,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,RG24,converted,x86,covered,
-color,rgb_to_lab,BGR3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGR3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGR3,RG24,converted,rayon,covered,
 color,rgb_to_lab,BGR3,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,RGB3,converted,x86,covered,
-color,rgb_to_lab,BGR3,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGR3,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGR3,RGB3,converted,rayon,covered,
 color,rgb_to_lab,BGR3,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,RGBA,converted,x86,covered,
-color,rgb_to_lab,BGR3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGR3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGR3,RGBA,converted,rayon,covered,
 color,rgb_to_lab,BGRA,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,BG24,converted,x86,covered,
-color,rgb_to_lab,BGRA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGRA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGRA,BG24,converted,rayon,covered,
 color,rgb_to_lab,BGRA,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,BGR3,converted,x86,covered,
-color,rgb_to_lab,BGRA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGRA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGRA,BGR3,converted,rayon,covered,
 color,rgb_to_lab,BGRA,BGRA,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,BGRA,native,x86,covered,
-color,rgb_to_lab,BGRA,BGRA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGRA,BGRA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGRA,BGRA,native,rayon,covered,
 color,rgb_to_lab,BGRA,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,RG24,converted,x86,covered,
-color,rgb_to_lab,BGRA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGRA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGRA,RG24,converted,rayon,covered,
 color,rgb_to_lab,BGRA,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,RGB3,converted,x86,covered,
-color,rgb_to_lab,BGRA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGRA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGRA,RGB3,converted,rayon,covered,
 color,rgb_to_lab,BGRA,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,RGBA,converted,x86,covered,
-color,rgb_to_lab,BGRA,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,BGRA,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,BGRA,RGBA,converted,rayon,covered,
 color,rgb_to_lab,RG24,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,BG24,converted,x86,covered,
-color,rgb_to_lab,RG24,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RG24,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RG24,BG24,converted,rayon,covered,
 color,rgb_to_lab,RG24,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,BGR3,converted,x86,covered,
-color,rgb_to_lab,RG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RG24,BGR3,converted,rayon,covered,
 color,rgb_to_lab,RG24,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,BGRA,converted,x86,covered,
-color,rgb_to_lab,RG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RG24,BGRA,converted,rayon,covered,
 color,rgb_to_lab,RG24,RG24,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,RG24,native,x86,covered,
-color,rgb_to_lab,RG24,RG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RG24,RG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RG24,RG24,native,rayon,covered,
 color,rgb_to_lab,RG24,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,RGB3,converted,x86,covered,
-color,rgb_to_lab,RG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RG24,RGB3,converted,rayon,covered,
 color,rgb_to_lab,RG24,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,RGBA,converted,x86,covered,
-color,rgb_to_lab,RG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RG24,RGBA,converted,rayon,covered,
 color,rgb_to_lab,RGB3,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,BG24,converted,x86,covered,
-color,rgb_to_lab,RGB3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGB3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGB3,BG24,converted,rayon,covered,
 color,rgb_to_lab,RGB3,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,BGR3,converted,x86,covered,
-color,rgb_to_lab,RGB3,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGB3,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGB3,BGR3,converted,rayon,covered,
 color,rgb_to_lab,RGB3,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,BGRA,converted,x86,covered,
-color,rgb_to_lab,RGB3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGB3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGB3,BGRA,converted,rayon,covered,
 color,rgb_to_lab,RGB3,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,RG24,converted,x86,covered,
-color,rgb_to_lab,RGB3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGB3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGB3,RG24,converted,rayon,covered,
 color,rgb_to_lab,RGB3,RGB3,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,RGB3,native,x86,covered,
-color,rgb_to_lab,RGB3,RGB3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGB3,RGB3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGB3,RGB3,native,rayon,covered,
 color,rgb_to_lab,RGB3,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,RGBA,converted,x86,covered,
-color,rgb_to_lab,RGB3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGB3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGB3,RGBA,converted,rayon,covered,
 color,rgb_to_lab,RGBA,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,BG24,converted,x86,covered,
-color,rgb_to_lab,RGBA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGBA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGBA,BG24,converted,rayon,covered,
 color,rgb_to_lab,RGBA,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,BGR3,converted,x86,covered,
-color,rgb_to_lab,RGBA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGBA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGBA,BGR3,converted,rayon,covered,
 color,rgb_to_lab,RGBA,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,BGRA,converted,x86,covered,
-color,rgb_to_lab,RGBA,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGBA,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGBA,BGRA,converted,rayon,covered,
 color,rgb_to_lab,RGBA,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,RG24,converted,x86,covered,
-color,rgb_to_lab,RGBA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGBA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGBA,RG24,converted,rayon,covered,
 color,rgb_to_lab,RGBA,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,RGB3,converted,x86,covered,
-color,rgb_to_lab,RGBA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGBA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGBA,RGB3,converted,rayon,covered,
 color,rgb_to_lab,RGBA,RGBA,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,RGBA,native,x86,covered,
-color,rgb_to_lab,RGBA,RGBA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on CM5 hardware
+color,rgb_to_lab,RGBA,RGBA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 color,rgb_to_lab,RGBA,RGBA,native,rayon,covered,
 color,rgb_to_luv,BG24,BG24,native,portable-simd,missing,
 color,rgb_to_luv,BG24,BG24,native,x86,missing,
@@ -2921,11 +2921,11 @@ draw,draw_pose_axes,RGBA,RGBA,native,neon,covered,
 draw,draw_pose_axes,RGBA,RGBA,native,rayon,inapplicable,rasterizes a few lines points or glyphs; no independent rows to split
 draw,draw_primitives,BG24,BG24,native,portable-simd,inapplicable,wide span fills measured 0.8x of the scalar fill at 48 px; the fixture's 63 px rect stays scalar below the 96 px wide threshold (2026-10-02)
 draw,draw_primitives,BG24,BG24,native,x86,covered,
-draw,draw_primitives,BG24,BG24,native,neon,inapplicable,the fixture's 63 px rect is below the 64 px NEON fill threshold; threshold kept until timed on CM5 hardware
+draw,draw_primitives,BG24,BG24,native,neon,inapplicable,the fixture's 63 px rect is below the 64 px NEON fill threshold; threshold kept until timed on Cortex-A76 hardware
 draw,draw_primitives,BG24,BG24,native,rayon,inapplicable,rasterizes a few lines points or glyphs; no independent rows to split
 draw,draw_primitives,BGR3,BGR3,native,portable-simd,inapplicable,wide span fills measured 0.8x of the scalar fill at 48 px; the fixture's 63 px rect stays scalar below the 96 px wide threshold (2026-10-02)
 draw,draw_primitives,BGR3,BGR3,native,x86,covered,
-draw,draw_primitives,BGR3,BGR3,native,neon,inapplicable,the fixture's 63 px rect is below the 64 px NEON fill threshold; threshold kept until timed on CM5 hardware
+draw,draw_primitives,BGR3,BGR3,native,neon,inapplicable,the fixture's 63 px rect is below the 64 px NEON fill threshold; threshold kept until timed on Cortex-A76 hardware
 draw,draw_primitives,BGR3,BGR3,native,rayon,inapplicable,rasterizes a few lines points or glyphs; no independent rows to split
 draw,draw_primitives,BGRA,BGRA,native,portable-simd,inapplicable,wide span fills measured 0.8x of the scalar fill at 48 px; the fixture's 63 px rect stays scalar below the 96 px wide threshold (2026-10-02)
 draw,draw_primitives,BGRA,BGRA,native,x86,covered,
@@ -2933,11 +2933,11 @@ draw,draw_primitives,BGRA,BGRA,native,neon,covered,
 draw,draw_primitives,BGRA,BGRA,native,rayon,inapplicable,rasterizes a few lines points or glyphs; no independent rows to split
 draw,draw_primitives,RG24,RG24,native,portable-simd,inapplicable,wide span fills measured 0.8x of the scalar fill at 48 px; the fixture's 63 px rect stays scalar below the 96 px wide threshold (2026-10-02)
 draw,draw_primitives,RG24,RG24,native,x86,covered,
-draw,draw_primitives,RG24,RG24,native,neon,inapplicable,the fixture's 63 px rect is below the 64 px NEON fill threshold; threshold kept until timed on CM5 hardware
+draw,draw_primitives,RG24,RG24,native,neon,inapplicable,the fixture's 63 px rect is below the 64 px NEON fill threshold; threshold kept until timed on Cortex-A76 hardware
 draw,draw_primitives,RG24,RG24,native,rayon,inapplicable,rasterizes a few lines points or glyphs; no independent rows to split
 draw,draw_primitives,RGB3,RGB3,native,portable-simd,inapplicable,wide span fills measured 0.8x of the scalar fill at 48 px; the fixture's 63 px rect stays scalar below the 96 px wide threshold (2026-10-02)
 draw,draw_primitives,RGB3,RGB3,native,x86,covered,
-draw,draw_primitives,RGB3,RGB3,native,neon,inapplicable,the fixture's 63 px rect is below the 64 px NEON fill threshold; threshold kept until timed on CM5 hardware
+draw,draw_primitives,RGB3,RGB3,native,neon,inapplicable,the fixture's 63 px rect is below the 64 px NEON fill threshold; threshold kept until timed on Cortex-A76 hardware
 draw,draw_primitives,RGB3,RGB3,native,rayon,inapplicable,rasterizes a few lines points or glyphs; no independent rows to split
 draw,draw_primitives,RGBA,RGBA,native,portable-simd,inapplicable,wide span fills measured 0.8x of the scalar fill at 48 px; the fixture's 63 px rect stays scalar below the 96 px wide threshold (2026-10-02)
 draw,draw_primitives,RGBA,RGBA,native,x86,covered,
@@ -3047,7 +3047,7 @@ draw,overlay_mask,BGR3,BGR3,native,portable-simd,covered,
 draw,overlay_mask,BGR3,BGR3,native,x86,covered,
 draw,overlay_mask,BGR3,BGR3,native,neon,covered,
 draw,overlay_mask,BGR3,BGR3,native,rayon,covered,
-draw,overlay_mask,BGRA,BGRA,native,portable-simd,inapplicable,four-byte masked blends on wide measured 0.15-0.47x of the scalar writes on x86-64 and 0.38-0.58x on the CM5
+draw,overlay_mask,BGRA,BGRA,native,portable-simd,inapplicable,four-byte masked blends on wide measured 0.15-0.47x of the scalar writes on x86-64 and 0.38-0.58x on the Cortex-A76
 draw,overlay_mask,BGRA,BGRA,native,x86,covered,
 draw,overlay_mask,BGRA,BGRA,native,neon,covered,
 draw,overlay_mask,BGRA,BGRA,native,rayon,covered,
@@ -3059,7 +3059,7 @@ draw,overlay_mask,RGB3,RGB3,native,portable-simd,covered,
 draw,overlay_mask,RGB3,RGB3,native,x86,covered,
 draw,overlay_mask,RGB3,RGB3,native,neon,covered,
 draw,overlay_mask,RGB3,RGB3,native,rayon,covered,
-draw,overlay_mask,RGBA,RGBA,native,portable-simd,inapplicable,four-byte masked blends on wide measured 0.15-0.47x of the scalar writes on x86-64 and 0.38-0.58x on the CM5
+draw,overlay_mask,RGBA,RGBA,native,portable-simd,inapplicable,four-byte masked blends on wide measured 0.15-0.47x of the scalar writes on x86-64 and 0.38-0.58x on the Cortex-A76
 draw,overlay_mask,RGBA,RGBA,native,x86,covered,
 draw,overlay_mask,RGBA,RGBA,native,neon,covered,
 draw,overlay_mask,RGBA,RGBA,native,rayon,covered,
@@ -5215,15 +5215,15 @@ geometry,resize_linear,RGBA,RGBA,native,portable-simd,inapplicable,half-size lin
 geometry,resize_linear,RGBA,RGBA,native,x86,covered,
 geometry,resize_linear,RGBA,RGBA,native,neon,covered,
 geometry,resize_linear,RGBA,RGBA,native,rayon,covered,
-geometry,resize_nearest,BG24,BG24,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the CM5) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
+geometry,resize_nearest,BG24,BG24,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the Cortex-A76) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
 geometry,resize_nearest,BG24,BG24,native,x86,covered,
 geometry,resize_nearest,BG24,BG24,native,neon,covered,
 geometry,resize_nearest,BG24,BG24,native,rayon,covered,
-geometry,resize_nearest,BGR3,BGR3,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the CM5) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
+geometry,resize_nearest,BGR3,BGR3,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the Cortex-A76) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
 geometry,resize_nearest,BGR3,BGR3,native,x86,covered,
 geometry,resize_nearest,BGR3,BGR3,native,neon,covered,
 geometry,resize_nearest,BGR3,BGR3,native,rayon,covered,
-geometry,resize_nearest,BGRA,BGRA,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the CM5) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
+geometry,resize_nearest,BGRA,BGRA,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the Cortex-A76) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
 geometry,resize_nearest,BGRA,BGRA,native,x86,covered,
 geometry,resize_nearest,BGRA,BGRA,native,neon,covered,
 geometry,resize_nearest,BGRA,BGRA,native,rayon,covered,
@@ -5235,15 +5235,15 @@ geometry,resize_nearest,R8,R8,native,portable-simd,covered,
 geometry,resize_nearest,R8,R8,native,x86,covered,
 geometry,resize_nearest,R8,R8,native,neon,covered,
 geometry,resize_nearest,R8,R8,native,rayon,covered,
-geometry,resize_nearest,RG24,RG24,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the CM5) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
+geometry,resize_nearest,RG24,RG24,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the Cortex-A76) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
 geometry,resize_nearest,RG24,RG24,native,x86,covered,
 geometry,resize_nearest,RG24,RG24,native,neon,covered,
 geometry,resize_nearest,RG24,RG24,native,rayon,covered,
-geometry,resize_nearest,RGB3,RGB3,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the CM5) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
+geometry,resize_nearest,RGB3,RGB3,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the Cortex-A76) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
 geometry,resize_nearest,RGB3,RGB3,native,x86,covered,
 geometry,resize_nearest,RGB3,RGB3,native,neon,covered,
 geometry,resize_nearest,RGB3,RGB3,native,rayon,covered,
-geometry,resize_nearest,RGBA,RGBA,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the CM5) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
+geometry,resize_nearest,RGBA,RGBA,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the Cortex-A76) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
 geometry,resize_nearest,RGBA,RGBA,native,x86,covered,
 geometry,resize_nearest,RGBA,RGBA,native,neon,covered,
 geometry,resize_nearest,RGBA,RGBA,native,rayon,covered,

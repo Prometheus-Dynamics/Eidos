@@ -522,7 +522,7 @@ Every other Eidos node that reads a frame waits for it to complete first,
 the catalog nodes and the tracked group's stages included, so a graph never
 reads rows that are not final. The group gains nothing from a sliced frame:
 its plan needs the whole level before the stages after it run. Measured on a
-Cortex-A76 (CM5) over 100 recorded 1280x800 frames of 16h5 tags with their
+Cortex-A76 (aarch64 board) over 100 recorded 1280x800 frames of 16h5 tags with their
 half level, delivered as a camera service does (552 of 800 rows, then the
 rest 0.92 ms later), the single node's result comes 0.16 ms after the frame
 completes at the median and 0.48 ms at worst. The group's comes 0.55 ms

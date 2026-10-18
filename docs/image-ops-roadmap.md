@@ -12,7 +12,7 @@ combined routes; broader native format coverage than OpenCV and image-rs.
 (section 1a) · **Goal complete:** no
 
 This is the single authoritative control page for the image-operations goal.
-The detector roadmap in `docs/TODO.md` is a separate workstream. Checked
+The detector roadmap is a separate workstream. Checked
 manifests, tests, and checksum-verified benchmark artifacts are evidence; chat
 summaries and ad hoc notes are not.
 
@@ -50,7 +50,7 @@ the non-pixel crates (aruco, detectors, calibration, temporal), which the
 policy marks inapplicable. The generated ledger
 [`backend-coverage.csv`](backend-coverage.csv) and its
 [summary](backend-coverage.md) are the Phase 2 to-do list. Regenerate them
-with `scripts/backend-coverage.py run` (NEON runs on the CM5 through
+with `scripts/backend-coverage.py run` (NEON runs on the Cortex-A76 through
 `scripts/aarch64-remote-runner.sh`).
 
 Every crate labels by one rule, `eidos_frame::backend_tally`: an operation
@@ -61,7 +61,7 @@ that rule:
 | Axis | Covered | Missing | Coverage |
 | --- | ---: | ---: | ---: |
 | x86 | 517 | 1,030 | 33% |
-| NEON (measured on the CM5) | 527 | 1,020 | 34% |
+| NEON (measured on the Cortex-A76) | 527 | 1,020 | 34% |
 | Rayon (1080p) | 502 | 1,045 | 32% |
 | portable-SIMD (`wide`) | 162 | 1,385 | 10% |
 
@@ -79,7 +79,7 @@ and a route is used only where it measured faster.
 | Axis | Covered | Missing | Coverage |
 | --- | ---: | ---: | ---: |
 | x86 | 841 | 660 | 56% |
-| NEON (measured on the CM5) | 851 | 650 | 57% |
+| NEON (measured on the Cortex-A76) | 851 | 650 | 57% |
 | portable-SIMD (`wide`) | 495 | 970 | 34% |
 | Rayon | 526 | 1,001 | 34% |
 
@@ -98,7 +98,7 @@ Blocked on layer primitives the agents reported:
    - Every operation/mode/format declares each backend as required or
      inapplicable (with a reason) in the route-contract registry.
    - A test gate checks observed routes against the declarations for each
-     profile, including NEON on the CM5 dev board, and wrong labels are
+     profile, including NEON on the aarch64 board, and wrong labels are
      fixed.
    - Non-pixel code (pose math, smoothing, point-list contour analysis) is
      declared inapplicable.
@@ -152,7 +152,7 @@ Evidence: `aruco_replay_staged` on two 20-frame replay sets of markers
 composited over real OV9782 backgrounds (4x4_50, 36h11) keeps 55/60 and
 58/60 with 0 false positives (`Mean3x3BestHamming` alone: 68 on 4x4_50);
 refined corners are 0.55 px median from truth on 36h11 and 0.20 px from
-OpenCV `cornerSubPix`. Open: CM5 timing of decode, validation and
+OpenCV `cornerSubPix`. Open: Cortex-A76 timing of decode, validation and
 refinement (host: about 0.03-0.04 ms decode, 0.01 ms separate validation,
 0.09-0.15 ms refinement for three markers).
 
@@ -197,7 +197,7 @@ instead of a byte mask, and every stage call is allocation-free once warm.
 - **Allocations.** `tests/aruco_stage_allocations.rs` in `eidos-detectors`
   counts zero heap allocations per call at 1280x800 and 640x400 for mask
   prep, quads (mask and runs) and `ArucoDetector::apply_into`.
-- **Pending.** CM5 timing of `aruco_quad_stage` (cross-built with
+- **Pending.** Cortex-A76 timing of `aruco_quad_stage` (cross-built with
   `neon,simd`).
 
 ## 1. Remaining work at a glance
@@ -216,7 +216,7 @@ instead of a byte mask, and every stage call is allocation-free once warm.
 | Current represented matrix | 127 variants / 1,458 cells / 20 categories (the 2026-07-27 seal covered 111 / 1,390 / 14) |
 | Sealed-evidence exact scope | 76 variants / 522 cells |
 | Post-seal filtered exact progress | +12 complete variants / +61 winning cells; box 3x3 and 5x5 are each 8/8, sharpen is 4/4, Gaussian 3x3 and 5x5 are each 8/8, Median 5x5 is 8/8, Speckle radius-1 is 8/8, hysteresis is 8/8, frame difference is 8/8, exact-half Area/Linear are 2/8 and 3/8 at the default target, nearest-half and nearest-quarter are each 8/8, and retained mask-combine pass 1 is 0/16 |
-| Required backend profiles | 16: 8 desktop + 8 CM5 |
+| Required backend profiles | 16: 8 desktop + 8 aarch64 board |
 
 The 76-variant/522-cell exact scope is derived from the sealed benchmark
 evidence. The retained sharpen bracket makes the current runner's declared
@@ -257,8 +257,8 @@ reconcile the projection.
 | **G2 — drift-proof matrix model** | Existing one-frame manifest covers the represented matrix | Add exact-scope lock and typed operands, results, fixtures, aliases, and generated cells |
 | **G3 — complete catalog coverage** | 63 / 179 eligible identities represented | Add 116 identities; decide all 12 provisional exclusions; add required OpenCV modules |
 | **G4 — complete scalar parity** | Not measurable until G3 fixes the final cell set | Seal every applicable expanded-matrix cell at `>=1.00x` |
-| **G5 — backend proof** | CM5 uses the full current manifest; no whole profile is sealed | Migrate desktop driver; seal 8 desktop + 8 CM5 profiles |
-| **G6 — comparison and release report** | Not started | Run image-rs overlap and publish the reproducible Myra/CM5 package |
+| **G5 — backend proof** | Cortex-A76 uses the full current manifest; no whole profile is sealed | Migrate desktop driver; seal 8 desktop + 8 Cortex-A76 profiles |
+| **G6 — comparison and release report** | Not started | Run image-rs overlap and publish the reproducible Myra/aarch64-board package |
 
 Do not add unlike backlog counts:
 
@@ -281,8 +281,8 @@ Do not add unlike backlog counts:
 | 4 | **G2 — freeze the matrix model** | One typed manifest generates operand roles, fixtures, semantic scope, variants, and exact expected cells |
 | 5 | **G3 — complete operation coverage** | All 179 eligible identities are represented and all 12 exclusions have written decisions |
 | 6 | **G4 — seal expanded scalar matrix** | Every final operation/format cell passes correctness and scalar parity |
-| 7 | **G5 — seal backend profiles** | 8 desktop and 8 CM5 profiles prove route, executor, workers, output, and timing |
-| 8 | **G6 — publish** | image-rs overlap, Myra/OpenCV 5 matrix, CM5/NEON matrix, architecture summary, operations added, and provenance are packaged |
+| 7 | **G5 — seal backend profiles** | 8 desktop and 8 Cortex-A76 profiles prove route, executor, workers, output, and timing |
+| 8 | **G6 — publish** | image-rs overlap, Myra/OpenCV 5 matrix, aarch64-board/NEON matrix, architecture summary, operations added, and provenance are packaged |
 
 At most one unaccepted production candidate stays in the tree. Every retained
 kernel change requires an output-correct, all-applicable-format,
@@ -657,7 +657,7 @@ The goal is complete only when all of these gates are closed:
 1. Every public catalog identity is classified as performance-matrix eligible
    or has a written, reviewed reason why an image benchmark is not applicable.
 2. Every eligible identity is represented in the Rust, OpenCV 5, desktop, and
-   CM5 runners for every semantically applicable operand and format. Configured
+   aarch64 board runners for every semantically applicable operand and format. Configured
    identities that share semantics remain variants of one facade.
 3. The scalar Eidos path is at least as fast as the normal optimized,
    single-threaded OpenCV 5 reference in every applicable cell. Aggregate
@@ -668,7 +668,7 @@ The goal is complete only when all of these gates are closed:
 5. Portable SIMD, x86, NEON, Rayon, and their supported combinations have
    current-source correctness and performance evidence. A compiled feature is
    not evidence that an operation selected that backend.
-6. The final report includes the Myra desktop matrix, the CM5 matrix, the
+6. The final report includes the Myra desktop matrix, the aarch64 board matrix, the
    relevant image-rs comparison, architecture changes, operations added, and
    reproducible provenance.
 
@@ -1437,7 +1437,7 @@ format cell in the affected family.
 
 No fresh profile has yet been sealed across the full current operation/format
 matrix. Old feature-token counts are routing heuristics and are not completion
-evidence. Both desktop and CM5 orchestration now use the
+evidence. Both desktop and aarch64 board orchestration now use the
 `myra_ops_matrix` 111-variant/1,390-cell schema. The desktop driver builds all
 eight required feature profiles, requires a separately supplied OpenCV 5
 evidence root plus exact `artifacts.sha256` trust anchor, and has no fresh
@@ -1462,7 +1462,7 @@ timed samples for each selected cell. It performs no operation call, owns no
 timer, records compiled-feature precedence separately from the backend actually
 selected, and leaves coverage explicitly `not-evaluated`. Missing, duplicate,
 ambiguous, uncompiled, and invalid-worker observations fail closed. The
-desktop, canonical OpenCV-reuse, and CM5 orchestrators validate and retain this
+desktop, canonical OpenCV-reuse, and aarch64 board orchestrators validate and retain this
 sidecar. Thirty-one focused route tests and seven matrix-runner tests pass in
 both no-feature and `x86+simd+rayon` builds; the existing 29 Python
 orchestrator tests also remain green. None of those gates runs a benchmark or
@@ -1504,14 +1504,14 @@ later work.
 
 Median 5x5 now has portable-SIMD, x86 SSE2/AVX2, and AArch64 NEON row-pair
 leaves plus a serial/Rayon adjacent-row executor route for every feature build
-(2026-09-25; see "Median 5x5 backend implementation" below). Its CM5 profile
+(2026-09-25; see "Median 5x5 backend implementation" below). Its aarch64 board profile
 seal is still owed. Speckle now integrates its statically verified
 portable-SIMD, x86 SSE2/AVX2, and AArch64 NEON row-pair leaves behind a
 once-per-apply plan. Only radius-1 Clamp with a nonzero threshold on the eight
 R8/GREY/NV12/YUYV cells is vector-eligible; architecture dispatch wins over
 portable SIMD, while the 12 packed cells remain
 `ScalarSpecialized + Serial`. The exact Speckle routes have now passed saved-
-binary desktop and physical-CM5 profile seals; the packed routes remain
+binary desktop and physical-aarch64-board profile seals; the packed routes remain
 implementation-only work and earn no backend-performance credit.
 
 | Exact-wave route scope | Implemented | Missing |
@@ -1521,12 +1521,12 @@ implementation-only work and earn no backend-performance credit.
 | Backend cell-routes | 40 / 64 | 24 |
 | Executor cell-routes | 30 / 32 | 2 |
 | Backend × executor routes | 78 / 128 | 50 |
-| Desktop + CM5 profile-cell obligations | 156 / 256 | 100 |
+| Desktop + Cortex-A76 profile-cell obligations | 156 / 256 | 100 |
 | Formally sealed profile-cell obligations | 128 / 256 | 128 |
 
 The implementation columns are current-source routing counts. All 128 Speckle
 exact profile-cell obligations are formally sealed: eight exact cells under
-each of eight desktop profiles and eight physical-CM5 profiles. Median 5x5
+each of eight desktop profiles and eight physical-aarch64-board profiles. Median 5x5
 accounts for every one of the 128 still-unsealed obligations. The 28
 implemented-but-unsealed Median profile routes do not receive performance
 credit merely because they currently select a valid fallback.
@@ -1571,8 +1571,8 @@ mixed x86 plus portable SIMD is `2.032525640x`, and the mixed Rayon profile is
 treated as layout/noise rather than a scalar speedup: its linked hot shape is
 preserved byte-for-byte apart from three address displacements.
 
-The physical CM5 seal contains 1,120 timed rows and 160 untimed route rows over
-all eight Cortex-A76 profiles. All eight exact cells are faster than CM5 scalar
+The physical Cortex-A76 seal contains 1,120 timed rows and 160 untimed route rows over
+all eight Cortex-A76 profiles. All eight exact cells are faster than aarch64 board scalar
 under every non-scalar profile: Rayon `1.496497315x`, portable SIMD
 `1.383609992x`, portable SIMD plus Rayon `1.520531170x`, NEON
 `1.346397539x`, NEON plus Rayon `1.488904260x`, mixed SIMD plus NEON
@@ -1584,13 +1584,13 @@ both YUYV cells; that is evidence for a future input-aware selector, not
 permission to tune routing from a single run.
 
 All 12 packed cells correctly remain scalar plus serial in every profile.
-Their CM5 geomeans versus the scalar binary range from `0.979388886x` to
+Their Cortex-A76 geomeans versus the scalar binary range from `0.979388886x` to
 `1.003708713x`; none is counted as completed backend work. Median 5x5's three
 vector leaves and its two YUYV plus Rayon routes are now implemented (below);
-the remaining exact-wave work is their CM5 and full desktop profile seal. Speckle's later packed wave needs actual format-native
+the remaining exact-wave work is their Cortex-A76 and full desktop profile seal. Speckle's later packed wave needs actual format-native
 backend leaves rather than feature-binary timing noise.
 
-The integrated source, all 16 desktop/CM5-profile runners, linked codegen,
+The integrated source, all 16 desktop/aarch64-board-profile runners, linked codegen,
 tests, AArch64/QEMU proof, manifests, and cleanup record are sealed at
 `../Eidos-metrics-archive-20260713/eidos-image-ops-speckle-backend-integration-20260728-v1.tar.zst`
 (8,096,229 bytes; SHA-256
@@ -1599,13 +1599,13 @@ The desktop saved-binary bracket is sealed separately at
 `../Eidos-metrics-archive-20260713/eidos-image-ops-speckle-backends-profile-aba-20260728-v1.tar.zst`
 (48,352 bytes; SHA-256
 `7d1737796124b68a13fad7e3d3b28efdc3d84a167b064b927ac1ba2145aacb33`).
-The physical-CM5 run is sealed at
+The physical-aarch64-board run is sealed at
 `../Eidos-metrics-archive-20260713/eidos-image-ops-speckle-cm5-profiles-20260728-v1.tar.zst`
 (9,461,193 compressed bytes; SHA-256
 `ceb7c53d0008f3f1417ae69a89b61a98e10faf6c4cb1ba51b6138ee56b5abc89`).
 Each archive and sidecar passed its outer checksum, zstd stream, safe
 single-root/no-link listing, inner manifests, independent extraction, exact
-stage comparison, and byte-identical deterministic rebuild. The CM5 result
+stage comparison, and byte-identical deterministic rebuild. The Cortex-A76 result
 root and packaging trees were then removed, reclaiming 195,097,952 bytes and
 440 entries; all durable Speckle archives and the frozen OpenCV corpus were
 revalidated afterward.
@@ -1660,11 +1660,11 @@ identical across all nine runs and match OpenCV on every exact cell:
 The portable leaf is about 5% slower than the scalar profile on x86-64: both
 issue SSE2, and the scalar route keeps register-allocation fences that the
 portable lane type lacks. It is a large gain over the pre-change `simd`
-profile, but it is not scalar parity. Evaluate it on CM5, where it competes
+profile, but it is not scalar parity. Evaluate it on aarch64 board, where it competes
 with NEON, before tuning selection. All eight desktop profiles are 8/8 exact
 wins against frozen OpenCV 5; Rayon rows used CPUs 8–15 and were measured in a
 second pass with the same binaries' checksums. This is implementation
-evidence, not a formal 8+8 profile seal: the CM5 run is still owed.
+evidence, not a formal 8+8 profile seal: the Cortex-A76 run is still owed.
 
 The same work fixed a pre-existing out-of-bounds bug in
 `filter/src/edges/neon.rs`: `while x < width - 2` wrapped for one-pixel rows,
@@ -1717,7 +1717,7 @@ Desktop profiles:
 7. `x86+simd`
 8. `x86+simd+rayon`
 
-CM5 profiles:
+aarch64 board profiles:
 
 1. `scalar`
 2. `rayon`
