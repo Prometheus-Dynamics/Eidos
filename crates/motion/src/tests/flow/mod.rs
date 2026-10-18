@@ -1,4 +1,5 @@
 use super::*;
+mod tracking;
 use eidos_core::EidosError;
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 

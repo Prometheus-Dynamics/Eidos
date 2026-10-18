@@ -435,11 +435,11 @@ pub fn output(kind: IoKind) -> Sample {
         IoKind::RefinedCorners => Box::new(RefinedCorners::default()),
         IoKind::TagPoses => Box::new(TagPoses::default()),
         IoKind::Residuals => Box::new(ReprojectionResiduals::default()),
+        IoKind::Flow => Box::new(FlowObservations::default()),
         IoKind::Kernel
         | IoKind::Lut
         | IoKind::Transform
         | IoKind::RemapGrid
-        | IoKind::Flow
         | IoKind::DrawPrimitives
         | IoKind::Bytes
         | IoKind::Correspondences => panic!("no op writes {kind:?}"),
@@ -492,6 +492,7 @@ pub fn describe(value: &dyn Any) -> String {
         RefinedCorners,
         TagPoses,
         ReprojectionResiduals,
+        FlowObservations,
     );
     panic!("describe: unknown output type");
 }

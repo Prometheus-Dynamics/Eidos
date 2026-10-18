@@ -187,7 +187,7 @@ fn prediction_normalizes_horizon_and_damping() {
 }
 
 #[test]
-fn prediction_reports_history_errors_and_kalman_decision() {
+fn prediction_reports_history_errors() {
     assert_eq!(
         predict_observation(&[], PredictionConfig::default()),
         Err(PredictionError::EmptyHistory)
@@ -217,9 +217,5 @@ fn prediction_reports_history_errors_and_kalman_decision() {
             },
         ),
         Err(PredictionError::MismatchedPointCount)
-    );
-    assert_eq!(
-        kalman_filter_decision(),
-        PredictionError::KalmanFilterNotSelected
     );
 }

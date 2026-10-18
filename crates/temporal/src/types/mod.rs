@@ -318,5 +318,4 @@ pub enum PredictionError {
     EmptyHistory,
     MismatchedObservationIds,
     MismatchedPointCount,
-    KalmanFilterNotSelected,
 }

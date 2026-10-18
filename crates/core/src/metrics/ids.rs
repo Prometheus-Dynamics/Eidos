@@ -277,18 +277,11 @@ operation_ids! {
 
 impl CvOperationId {
     /// Whether the id names an operation an op crate's catalog
-    /// (`eidos_core::catalog`) lists. The others are `Unknown`, the shared
-    /// luma read path (`FrameLumaAccess`, telemetry of an access, not an
-    /// operation), and the optical-flow planners, which plan a flow
-    /// computation but compute no flow to hand on.
+    /// (`eidos_core::catalog`) lists. The others are `Unknown` and the
+    /// shared luma read path (`FrameLumaAccess`, telemetry of an access, not
+    /// an operation).
     pub const fn is_catalog_operation(self) -> bool {
-        !matches!(
-            self,
-            Self::Unknown
-                | Self::FrameLumaAccess
-                | Self::MotionSparseLucasKanade
-                | Self::MotionDenseBlockMatching
-        )
+        !matches!(self, Self::Unknown | Self::FrameLumaAccess)
     }
 }
 

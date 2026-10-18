@@ -25,8 +25,8 @@ mod validation;
 
 pub use background::background_model_boundaries;
 pub use flow::{
-    flow_magnitude_orientation, plan_dense_block_matching, plan_sparse_lucas_kanade,
-    pyramidal_flow_boundary,
+    dense_block_matching, flow_magnitude_orientation, plan_dense_block_matching,
+    plan_sparse_lucas_kanade, pyramidal_flow_boundary, track_sparse_lucas_kanade,
 };
 pub use highlight::draw_blend_alignment;
 pub use scene::{report_scene_change, score_scene_change};

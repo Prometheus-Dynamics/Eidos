@@ -10,6 +10,7 @@ description = "Frame difference and motion operations for Eidos."
 
 [dependencies]
 eidos-core.workspace = true
+eidos-filter.workspace = true
 eidos-frame.workspace = true
 eidos-mask.workspace = true
 
@@ -20,12 +21,12 @@ rayon.workspace = true
 
 [features]
 default = ["std"]
-std = ["eidos-core/std", "eidos-frame/std", "eidos-mask/std", "eidos-geometry/std", "eidos-test-fixtures/std"]
-metrics = ["eidos-core/metrics"]
-rayon = ["std", "eidos-frame/rayon", "eidos-mask/rayon"]
-simd = ["eidos-frame/simd", "eidos-mask/simd"]
-neon = ["eidos-frame/neon", "eidos-mask/neon"]
-x86 = ["eidos-frame/x86", "eidos-mask/x86"]
+std = ["eidos-core/std", "eidos-filter/std", "eidos-frame/std", "eidos-mask/std", "eidos-geometry/std", "eidos-test-fixtures/std"]
+metrics = ["eidos-core/metrics", "eidos-filter/metrics"]
+rayon = ["std", "eidos-filter/rayon", "eidos-frame/rayon", "eidos-mask/rayon"]
+simd = ["eidos-filter/simd", "eidos-frame/simd", "eidos-mask/simd"]
+neon = ["eidos-filter/neon", "eidos-frame/neon", "eidos-mask/neon"]
+x86 = ["eidos-filter/x86", "eidos-frame/x86", "eidos-mask/x86"]
 
 [lints.rust]
 unsafe_code = "deny"

@@ -683,9 +683,10 @@ Eidos operation has a descriptor, that each node in a graph produces exactly
 what its op called directly does, and that a warm node allocates the same per
 frame as a do-nothing node with its declaration (`tests/catalog_ops.rs`
 checks the ops themselves allocate nothing once warm). The ArUco stages and
-the detector are in the catalogs too, with hand-written nodes (above). The
-planner-only operations (`FrameLumaAccess`, the sparse Lucas-Kanade and
-dense block-matching motion planners) are not nodes.
+the detector are in the catalogs too, with hand-written nodes (above).
+`FrameLumaAccess`, the telemetry of a luma read, is the one operation id with
+no node; the flow planners report under the ids of `motion.sparse_flow` and
+`motion.block_flow`.
 
 <!-- catalog:start -->
 
@@ -820,6 +821,8 @@ dense block-matching motion planners) are not nodes.
 | `eidos:motion.heat_map_fade` | `frame`: frame | `frame`: frame | `decay` (8, 0..=255) |
 | `eidos:motion.highlight` | `frame`: frame, `mask`: mask | `frame`: frame | `red` (255, 0..=255), `green` (0, 0..=255), `blue` (0, 0..=255), `blend` (`replace` of replace/source_over/additive) |
 | `eidos:motion.regions` | `mask`: mask | `components`: components |  |
+| `eidos:motion.sparse_flow` | `frame`: frame | `flow`: flow | `spacing` (16, 2..=1024), `window_radius` (7, 1..=63), `pyramid_levels` (3, 1..=8), `max_iterations` (10, 1..=1000), `epsilon` (0.01, 0.000001..=10), `min_eigenvalue` (0.0001, 0..=1) |
+| `eidos:motion.block_flow` | `frame`: frame | `flow`: flow | `block_radius` (4, 1..=32), `search_radius` (8, 1..=64), `stride` (8, 1..=1024) |
 
 #### contour
 

@@ -22,13 +22,15 @@ use eidos_frame::catalog::{
 use eidos_mask::Components;
 
 use crate::{
-    AbsoluteDifference, AbsoluteDifferenceArgs, DifferenceMode, FrameDifference,
-    FrameDifferenceArgs, FrameDifferenceConfig, HeatMapFade, HeatMapFadeArgs, HeatMapFadeConfig,
-    HighlightColor, HighlightMotionArgs, HighlightMotionConfig, MotionCleanupConfig,
-    MotionHighlightBlendMode, MotionHighlighter, MotionRegionExtractor, MotionTrail,
-    MotionTrailArgs, MotionTrailConfig, RunningAverageBackground, RunningAverageBackgroundArgs,
-    RunningAverageBackgroundConfig, RunningVarianceBackground, RunningVarianceBackgroundArgs,
-    RunningVarianceBackgroundConfig, SceneChangeConfig, SceneChangeScore, SceneChangeScorer,
+    AbsoluteDifference, AbsoluteDifferenceArgs, DenseBlockMatcher, DenseBlockMatchingConfig,
+    DenseFlowField, DifferenceMode, FrameDifference, FrameDifferenceArgs, FrameDifferenceConfig,
+    HeatMapFade, HeatMapFadeArgs, HeatMapFadeConfig, HighlightColor, HighlightMotionArgs,
+    HighlightMotionConfig, MotionCleanupConfig, MotionHighlightBlendMode, MotionHighlighter,
+    MotionPoint, MotionRegionExtractor, MotionTrail, MotionTrailArgs, MotionTrailConfig,
+    RunningAverageBackground, RunningAverageBackgroundArgs, RunningAverageBackgroundConfig,
+    RunningVarianceBackground, RunningVarianceBackgroundArgs, RunningVarianceBackgroundConfig,
+    SceneChangeConfig, SceneChangeScore, SceneChangeScorer, SparseFlowObservation,
+    SparseFlowStatus, SparseLucasKanade, SparseLucasKanadeArgs, SparseLucasKanadeConfig,
     ThresholdDifference, ThresholdDifferenceConfig,
 };
 
@@ -95,6 +97,68 @@ impl HighlightParams {
                 g: self.green,
                 b: self.blue,
             },
+        }
+    }
+}
+
+/// Parameters of `motion.sparse_flow` ([`SparseLucasKanadeConfig`] and the
+/// grid of points it tracks).
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
+pub struct SparseFlowParams {
+    /// Pixels between tracked grid points (the first is half a spacing in).
+    #[param(default = 16, range(2, 1024))]
+    pub spacing: u32,
+    /// The tracking window is `2 * window_radius + 1` pixels square.
+    #[param(default = 7, range(1, 63))]
+    pub window_radius: u32,
+    /// Pyramid levels including the full-size one (OpenCV's `maxLevel + 1`).
+    #[param(default = 3, range(1, 8))]
+    pub pyramid_levels: u8,
+    /// Newton steps per level at most.
+    #[param(default = 10, range(1, 1000))]
+    pub max_iterations: u16,
+    /// A step at most this long, in pixels, ends a level.
+    #[param(default = 0.01, range(0.000001, 10.0))]
+    pub epsilon: f32,
+    /// OpenCV's `minEigThreshold`: weaker windows are low texture.
+    #[param(default = 0.0001, range(0.0, 1.0))]
+    pub min_eigenvalue: f32,
+}
+
+impl SparseFlowParams {
+    pub fn config(self) -> SparseLucasKanadeConfig {
+        SparseLucasKanadeConfig {
+            window_radius: self.window_radius,
+            pyramid_levels: self.pyramid_levels,
+            max_iterations: self.max_iterations,
+            epsilon: self.epsilon,
+            min_eigenvalue: self.min_eigenvalue,
+            luma_policy: LumaPolicy::PreferNative,
+        }
+    }
+}
+
+/// Parameters of `motion.block_flow` ([`DenseBlockMatchingConfig`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
+pub struct BlockFlowParams {
+    /// Blocks are `2 * block_radius + 1` pixels square.
+    #[param(default = 4, range(1, 32))]
+    pub block_radius: u32,
+    /// Largest displacement searched along each axis, in pixels.
+    #[param(default = 8, range(1, 64))]
+    pub search_radius: u32,
+    /// Pixels between grid points.
+    #[param(default = 8, range(1, 1024))]
+    pub stride: u32,
+}
+
+impl BlockFlowParams {
+    pub fn config(self) -> DenseBlockMatchingConfig {
+        DenseBlockMatchingConfig {
+            block_radius: self.block_radius,
+            search_radius: self.search_radius,
+            stride: self.stride,
+            luma_policy: LumaPolicy::PreferNative,
         }
     }
 }
@@ -345,6 +409,86 @@ impl CatalogOp for RegionsOp {
     }
 }
 
+/// `motion.sparse_flow`: a grid of the previous frame's points tracked
+/// into this frame by pyramidal Lucas-Kanade.
+struct SparseFlowOp {
+    op: SparseLucasKanade,
+    spacing: u32,
+    previous: PreviousLuma,
+    points: Vec<MotionPoint>,
+    grid_size: (u32, u32),
+}
+
+impl CatalogOp for SparseFlowOp {
+    fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
+        let frame = inputs.get::<FrameLease>(0)?;
+        let flow = outputs.get::<FlowObservations>(0)?;
+        let size = frame_size(frame);
+        if self.grid_size != size {
+            self.grid_size = size;
+            self.points.clear();
+            let spacing = self.spacing.max(1);
+            let mut y = spacing / 2;
+            while y < size.1 {
+                let mut x = spacing / 2;
+                while x < size.0 {
+                    self.points.push(MotionPoint {
+                        x: x as f32,
+                        y: y as f32,
+                    });
+                    x += spacing;
+                }
+                y += spacing;
+            }
+        }
+        match self.previous.of_size(frame) {
+            Some(prev) => self.op.track_into(
+                SparseLucasKanadeArgs {
+                    prev,
+                    current: frame,
+                    points: &self.points,
+                },
+                &mut flow.items,
+            )?,
+            None => flow.items.clear(),
+        }
+        self.previous.store(frame)
+    }
+}
+
+/// `motion.block_flow`: block-matching flow of the previous frame's grid
+/// points into this frame.
+struct BlockFlowOp {
+    op: DenseBlockMatcher,
+    previous: PreviousLuma,
+    field: DenseFlowField,
+}
+
+impl CatalogOp for BlockFlowOp {
+    fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
+        let frame = inputs.get::<FrameLease>(0)?;
+        let flow = outputs.get::<FlowObservations>(0)?;
+        flow.items.clear();
+        if let Some(prev) = self.previous.of_size(frame) {
+            self.op.apply_into(prev, frame, &mut self.field)?;
+            let side = (2 * self.op.config().block_radius + 1) as f32;
+            flow.items
+                .extend(
+                    self.field
+                        .vectors
+                        .iter()
+                        .zip(&self.field.costs)
+                        .map(|(&flow, &cost)| SparseFlowObservation {
+                            flow,
+                            status: SparseFlowStatus::Tracked,
+                            error: cost as f32 / (side * side),
+                        }),
+                );
+        }
+        self.previous.store(frame)
+    }
+}
+
 /// Every motion operation.
 pub fn operations() -> &'static [OpDescriptor] {
     OPERATIONS
@@ -509,6 +653,41 @@ const OPERATIONS: &[OpDescriptor] = &[
             })
         },
     },
+    OpDescriptor {
+        id: CvOperationId::MotionSparseLucasKanade,
+        name: "motion.sparse_flow",
+        summary: "Pyramidal Lucas-Kanade flow of a grid of points from the previous frame of the stream: each point's motion, status and mean window error.",
+        inputs: FRAME_IN,
+        outputs: &[OpPort::new("flow", IoKind::Flow)],
+        params: SparseFlowParams::PARAMS,
+        paths: SparseLucasKanade::supported_paths,
+        instantiate: |params| {
+            let params = SparseFlowParams::from_params(params);
+            boxed(SparseFlowOp {
+                op: SparseLucasKanade::new(params.config()),
+                spacing: params.spacing,
+                previous: PreviousLuma::default(),
+                points: Vec::new(),
+                grid_size: (0, 0),
+            })
+        },
+    },
+    OpDescriptor {
+        id: CvOperationId::MotionDenseBlockMatching,
+        name: "motion.block_flow",
+        summary: "Block-matching flow of a grid against the previous frame of the stream: the displacement with the least absolute difference per grid point.",
+        inputs: FRAME_IN,
+        outputs: &[OpPort::new("flow", IoKind::Flow)],
+        params: BlockFlowParams::PARAMS,
+        paths: DenseBlockMatcher::supported_paths,
+        instantiate: |params| {
+            boxed(BlockFlowOp {
+                op: DenseBlockMatcher::new(BlockFlowParams::from_params(params).config()),
+                previous: PreviousLuma::default(),
+                field: DenseFlowField::default(),
+            })
+        },
+    },
 ];
 
 #[cfg(test)]
@@ -544,6 +723,17 @@ mod tests {
         assert_eq!(
             HighlightParams::from_defaults().config(),
             HighlightMotionConfig::default()
+        );
+        assert_eq!(
+            SparseFlowParams::from_defaults().config(),
+            SparseLucasKanadeConfig::default()
+        );
+        assert_eq!(
+            BlockFlowParams::from_defaults().config(),
+            DenseBlockMatchingConfig {
+                stride: 8,
+                ..DenseBlockMatchingConfig::default()
+            }
         );
     }
 }

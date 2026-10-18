@@ -684,6 +684,7 @@ name = "eidos-motion"
 version = "1.0.0"
 dependencies = [
  "eidos-core",
+ "eidos-filter",
  "eidos-frame",
  "eidos-geometry",
  "eidos-mask",

@@ -580,6 +580,15 @@ pub struct SparseLucasKanadePlanner {
     pub(crate) metrics: CvMetricsState,
 }
 
+/// Tracks sparse points between two frames with pyramidal Lucas-Kanade
+/// (OpenCV `calcOpticalFlowPyrLK` semantics), keeping its pyramids and
+/// derivative buffers between calls.
+pub struct SparseLucasKanade {
+    pub(crate) config: SparseLucasKanadeConfig,
+    pub(crate) metrics: CvMetricsState,
+    pub(crate) workspace: crate::flow::LucasKanadeWorkspace,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DenseBlockMatchingConfig {
     pub block_radius: u32,
@@ -621,6 +630,38 @@ pub struct DenseBlockMatchingPlan {
 pub struct DenseBlockMatchingPlanner {
     pub(crate) config: DenseBlockMatchingConfig,
     pub(crate) metrics: CvMetricsState,
+}
+
+/// Block-matches a frame pair on a grid, keeping its packed luma between
+/// calls.
+pub struct DenseBlockMatcher {
+    pub(crate) config: DenseBlockMatchingConfig,
+    pub(crate) metrics: CvMetricsState,
+    pub(crate) prev: Vec<u8>,
+    pub(crate) current: Vec<u8>,
+}
+
+/// A block-matching flow field: one vector per grid point, row-major, the
+/// grid point at `(gx * stride, gy * stride)`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DenseFlowField {
+    pub width: usize,
+    pub height: usize,
+    pub stride: usize,
+    pub grid_width: usize,
+    pub grid_height: usize,
+    pub vectors: Vec<FlowVector>,
+    /// The best match's sum of absolute differences, per vector.
+    pub costs: Vec<u32>,
+}
+
+impl DenseFlowField {
+    /// The vector of grid point `(gx, gy)`.
+    pub fn vector(&self, gx: usize, gy: usize) -> Option<FlowVector> {
+        (gx < self.grid_width && gy < self.grid_height)
+            .then(|| self.vectors.get(gy * self.grid_width + gx).copied())
+            .flatten()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

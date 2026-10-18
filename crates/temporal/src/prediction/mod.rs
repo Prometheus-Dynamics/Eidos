@@ -33,10 +33,6 @@ pub fn predict_observation_into(
     result
 }
 
-pub fn kalman_filter_decision() -> PredictionError {
-    PredictionError::KalmanFilterNotSelected
-}
-
 fn predict_constant_position_into(
     history: &[StructuredObservation],
     prediction: &mut PredictedObservation,

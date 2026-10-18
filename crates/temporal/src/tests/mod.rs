@@ -1,5 +1,6 @@
 use super::*;
 use eidos_aruco::{ArucoDetection2d, ArucoDetections, ArucoQuad, PointI, TagPose};
+mod kalman_tracking;
 mod prediction;
 
 #[test]

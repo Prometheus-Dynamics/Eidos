@@ -1,0 +1,376 @@
+//! Lucas-Kanade tracking and block matching on synthetic textures whose
+//! motion is known exactly: each frame samples one smooth continuous
+//! pattern, so a sub-pixel shift or a rotation moves every point by a known
+//! amount.
+
+use super::*;
+use eidos_core::FrameLease;
+use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
+
+/// Three octaves of smooth value noise (hashed lattice values joined by
+/// smoothstep interpolation, cells of 40, 13 and 5 pixels): continuous,
+/// with gradients in every direction, structure left on coarse pyramid
+/// levels, and no period (a periodic texture would let a large motion lock
+/// onto an alias).
+fn pattern(x: f32, y: f32) -> f32 {
+    0.5 * value_noise(x, y, 40.0, 1)
+        + 0.3 * value_noise(x, y, 13.0, 2)
+        + 0.2 * value_noise(x, y, 5.0, 3)
+}
+
+fn value_noise(x: f32, y: f32, cell: f32, seed: u32) -> f32 {
+    let lattice = |i: i32, j: i32| -> f32 {
+        let mut h = (i as u32).wrapping_mul(0x9E37_79B1)
+            ^ (j as u32).wrapping_mul(0x85EB_CA77)
+            ^ seed.wrapping_mul(0xC2B2_AE3D);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        h ^= h >> 12;
+        (h & 0xFF) as f32
+    };
+    let (gx, gy) = (x / cell, y / cell);
+    let (i, j) = (gx.floor() as i32, gy.floor() as i32);
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+    let (u, v) = (smooth(gx - gx.floor()), smooth(gy - gy.floor()));
+    let top = lattice(i, j) * (1.0 - u) + lattice(i + 1, j) * u;
+    let bottom = lattice(i, j + 1) * (1.0 - u) + lattice(i + 1, j + 1) * u;
+    top * (1.0 - v) + bottom * v
+}
+
+/// A grey frame whose pixel `(x, y)` is `pattern(source(x, y))`.
+fn rendered(width: u32, height: u32, source: impl Fn(f32, f32) -> (f32, f32)) -> FrameLease {
+    let mut frame = FrameFixture::new(FixtureSize { width, height })
+        .format(FixtureFormat::Grey)
+        .stride_padding(3)
+        .build()
+        .expect("grey frame");
+    {
+        let mut planes = frame.planes_mut();
+        let mut plane = planes.pop().expect("plane");
+        let stride = plane.stride();
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                let (sx, sy) = source(x as f32, y as f32);
+                plane.data()[y * stride + x] = pattern(sx, sy).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    frame
+}
+
+/// The previous frame and the frame the pattern moved `(dx, dy)` in.
+fn translated_pair(width: u32, height: u32, dx: f32, dy: f32) -> (FrameLease, FrameLease) {
+    (
+        rendered(width, height, |x, y| (x, y)),
+        rendered(width, height, |x, y| (x - dx, y - dy)),
+    )
+}
+
+fn grid(from: f32, to: f32, step: f32) -> Vec<MotionPoint> {
+    let mut points = Vec::new();
+    let mut y = from;
+    while y <= to {
+        let mut x = from;
+        while x <= to {
+            points.push(MotionPoint { x, y });
+            x += step;
+        }
+        y += step;
+    }
+    points
+}
+
+fn track(
+    prev: &FrameLease,
+    current: &FrameLease,
+    points: &[MotionPoint],
+    config: SparseLucasKanadeConfig,
+) -> Vec<SparseFlowObservation> {
+    track_sparse_lucas_kanade(
+        SparseLucasKanadeArgs {
+            prev,
+            current,
+            points,
+        },
+        config,
+    )
+    .expect("track")
+}
+
+fn assert_tracked_to(
+    observations: &[SparseFlowObservation],
+    expected: impl Fn(MotionPoint) -> MotionPoint,
+    tolerance: f32,
+    max_error: f32,
+) {
+    for observation in observations {
+        let start = observation.flow.start;
+        let want = expected(start);
+        assert_eq!(
+            observation.status,
+            SparseFlowStatus::Tracked,
+            "point {start:?}"
+        );
+        let (ex, ey) = (
+            observation.flow.end.x - want.x,
+            observation.flow.end.y - want.y,
+        );
+        assert!(
+            ex.abs() <= tolerance && ey.abs() <= tolerance,
+            "point {start:?} tracked to {:?}, expected {want:?}",
+            observation.flow.end
+        );
+        assert!(
+            (observation.flow.dx - (observation.flow.end.x - start.x)).abs() < 1e-6
+                && (observation.flow.dy - (observation.flow.end.y - start.y)).abs() < 1e-6
+        );
+        assert!(
+            observation.error.is_finite() && observation.error < max_error,
+            "point {start:?} error {}",
+            observation.error
+        );
+    }
+}
+
+#[test]
+fn lucas_kanade_recovers_a_sub_pixel_translation() {
+    let (prev, current) = translated_pair(96, 96, 1.35, -0.8);
+    let points = grid(20.0, 76.0, 8.0);
+    let observations = track(&prev, &current, &points, SparseLucasKanadeConfig::default());
+    assert_eq!(observations.len(), points.len());
+    assert_tracked_to(
+        &observations,
+        |p| MotionPoint {
+            x: p.x + 1.35,
+            y: p.y - 0.8,
+        },
+        0.08,
+        2.0,
+    );
+}
+
+#[test]
+fn lucas_kanade_pyramid_follows_motion_larger_than_the_window() {
+    let (dx, dy) = (17.5, 12.25);
+    let (prev, current) = translated_pair(192, 192, dx, dy);
+    let points = grid(48.0, 136.0, 22.0);
+    let pyramid = SparseLucasKanadeConfig::opencv(15, 3, 30, 0.01, 1e-4);
+    let observations = track(&prev, &current, &points, pyramid);
+    assert_tracked_to(
+        &observations,
+        |p| MotionPoint {
+            x: p.x + dx,
+            y: p.y + dy,
+        },
+        0.1,
+        2.0,
+    );
+    // One level cannot see that far: most points stop short.
+    let single = SparseLucasKanadeConfig {
+        pyramid_levels: 1,
+        ..pyramid
+    };
+    let lost = track(&prev, &current, &points, single)
+        .iter()
+        .filter(|o| {
+            o.status != SparseFlowStatus::Tracked
+                || (o.flow.dx - dx).abs() > 0.5
+                || (o.flow.dy - dy).abs() > 0.5
+        })
+        .count();
+    assert!(lost > points.len() / 2, "{lost} of {} lost", points.len());
+}
+
+#[test]
+fn lucas_kanade_tracks_a_small_rotation() {
+    let (cx, cy) = (64.0f32, 64.0f32);
+    let angle = 2.0f32.to_radians();
+    let (sin, cos) = angle.sin_cos();
+    let prev = rendered(128, 128, |x, y| (x, y));
+    // The current frame shows the pattern rotated by `angle` about the
+    // centre: its pixel samples the pattern at the inverse rotation.
+    let current = rendered(128, 128, |x, y| {
+        let (rx, ry) = (x - cx, y - cy);
+        (cx + cos * rx + sin * ry, cy - sin * rx + cos * ry)
+    });
+    let points = grid(30.0, 98.0, 17.0);
+    let observations = track(&prev, &current, &points, SparseLucasKanadeConfig::default());
+    assert_tracked_to(
+        &observations,
+        |p| {
+            let (rx, ry) = (p.x - cx, p.y - cy);
+            MotionPoint {
+                x: cx + cos * rx - sin * ry,
+                y: cy + sin * rx + cos * ry,
+            }
+        },
+        // The window itself rotates, which the translation LK fits cannot
+        // match exactly: corner points, 1.7 pixels from where they started,
+        // land within a fifth of a pixel.
+        0.3,
+        3.0,
+    );
+}
+
+#[test]
+fn lucas_kanade_reports_flat_windows_as_low_texture() {
+    let flat = rendered(64, 64, |_, _| (0.0, 0.0));
+    let points = [MotionPoint { x: 32.0, y: 32.0 }];
+    let observations = track(&flat, &flat, &points, SparseLucasKanadeConfig::default());
+    assert_eq!(observations[0].status, SparseFlowStatus::LowTexture);
+    assert_eq!(observations[0].error, 0.0);
+}
+
+#[test]
+fn lucas_kanade_guesses_start_the_search_and_lost_guesses_are_out_of_bounds() {
+    let (dx, dy) = (14.0, -11.0);
+    let (prev, current) = translated_pair(96, 96, dx, dy);
+    let points = [
+        MotionPoint { x: 40.0, y: 50.0 },
+        MotionPoint { x: 48.0, y: 56.0 },
+    ];
+    let guesses = [
+        MotionPoint { x: 53.0, y: 40.0 },
+        MotionPoint { x: -200.0, y: 56.0 },
+    ];
+    let config = SparseLucasKanadeConfig {
+        pyramid_levels: 1,
+        ..SparseLucasKanadeConfig::default()
+    };
+    let mut tracker = SparseLucasKanade::new(config);
+    let mut out = Vec::new();
+    let args = || SparseLucasKanadeArgs {
+        prev: &prev,
+        current: &current,
+        points: &points,
+    };
+    tracker
+        .track_from_guesses_into(args(), &guesses, &mut out)
+        .expect("track");
+    assert_tracked_to(
+        &out[..1],
+        |p| MotionPoint {
+            x: p.x + dx,
+            y: p.y + dy,
+        },
+        0.08,
+        2.0,
+    );
+    assert_eq!(out[1].status, SparseFlowStatus::OutOfBounds);
+    assert_eq!(out[1].error, 0.0);
+
+    let first = out.clone();
+    tracker
+        .track_from_guesses_into(args(), &guesses, &mut out)
+        .expect("again");
+    assert_eq!(out, first, "a warm tracker repeats itself");
+
+    assert!(
+        tracker
+            .track_from_guesses_into(args(), &guesses[..1], &mut out)
+            .is_err()
+    );
+    let nan = [MotionPoint {
+        x: f32::NAN,
+        y: 0.0,
+    }; 2];
+    assert!(
+        tracker
+            .track_from_guesses_into(args(), &nan, &mut out)
+            .is_err()
+    );
+}
+
+#[test]
+fn lucas_kanade_validates_points_and_config() {
+    let (prev, current) = translated_pair(32, 32, 0.0, 0.0);
+    let outside = [MotionPoint { x: 32.0, y: 1.0 }];
+    assert!(
+        SparseLucasKanade::new(SparseLucasKanadeConfig::default())
+            .track_into(
+                SparseLucasKanadeArgs {
+                    prev: &prev,
+                    current: &current,
+                    points: &outside,
+                },
+                &mut Vec::new(),
+            )
+            .is_err()
+    );
+    let zero_window = SparseLucasKanadeConfig {
+        window_radius: 0,
+        ..SparseLucasKanadeConfig::default()
+    };
+    let inside = [MotionPoint { x: 16.0, y: 16.0 }];
+    assert!(
+        track_sparse_lucas_kanade(
+            SparseLucasKanadeArgs {
+                prev: &prev,
+                current: &current,
+                points: &inside,
+            },
+            zero_window,
+        )
+        .is_err()
+    );
+    // No motion, no error, on a frame too small for a second level.
+    let observations = track(&prev, &current, &inside, SparseLucasKanadeConfig::default());
+    assert_tracked_to(&observations, |p| p, 1e-3, 1e-3);
+    assert!(observations[0].error < 1e-3);
+}
+
+#[test]
+fn opencv_configuration_maps_window_level_and_criteria() {
+    let config = SparseLucasKanadeConfig::opencv(21, 3, 30, 0.01, 1e-4);
+    assert_eq!(config.window_radius, 10);
+    assert_eq!(config.pyramid_levels, 4);
+    assert_eq!(config.max_iterations, 30);
+    assert_eq!(config.epsilon, 0.01);
+    assert_eq!(config.min_eigenvalue, 1e-4);
+    assert_eq!(
+        SparseLucasKanadeConfig::opencv(20, 0, 1, 0.1, 0.0).window_radius,
+        10
+    );
+}
+
+#[test]
+fn block_matching_recovers_an_integer_translation() {
+    let (prev, current) = translated_pair(64, 48, 3.0, -2.0);
+    let config = DenseBlockMatchingConfig {
+        block_radius: 4,
+        search_radius: 5,
+        stride: 8,
+        ..DenseBlockMatchingConfig::default()
+    };
+    let field = dense_block_matching(&prev, &current, config).expect("field");
+    assert_eq!((field.grid_width, field.grid_height), (8, 6));
+    assert_eq!(field.vectors.len(), 48);
+    assert_eq!(field.costs.len(), 48);
+    // Grid points whose block and search stay inside the frame.
+    for gy in 2..4 {
+        for gx in 2..6 {
+            let vector = field.vector(gx, gy).expect("vector");
+            assert_eq!((vector.dx, vector.dy), (3.0, -2.0), "grid ({gx}, {gy})");
+            assert_eq!(
+                vector.start,
+                MotionPoint {
+                    x: (gx * 8) as f32,
+                    y: (gy * 8) as f32
+                }
+            );
+            assert_eq!(field.costs[gy * 8 + gx], 0);
+        }
+    }
+    assert!(field.vector(8, 0).is_none());
+}
+
+#[test]
+fn block_matching_reports_no_motion_on_flat_frames() {
+    let flat = rendered(24, 24, |_, _| (0.0, 0.0));
+    let mut matcher = DenseBlockMatcher::new(DenseBlockMatchingConfig::default());
+    let mut field = DenseFlowField::default();
+    matcher.apply_into(&flat, &flat, &mut field).expect("field");
+    assert_eq!(field.vectors.len(), 36);
+    assert!(field.vectors.iter().all(|v| v.dx == 0.0 && v.dy == 0.0));
+    assert!(field.costs.iter().all(|&c| c == 0));
+}

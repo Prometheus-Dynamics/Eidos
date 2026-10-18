@@ -332,6 +332,7 @@ const ENTRIES: &[Entry] = &[
         "Absolute difference",
         "motion",
     ),
+    node("motion.block_flow", "Block-matching flow", "motion"),
     node("motion.frame_difference", "Frame difference", "motion"),
     node("motion.heat_map_fade", "Heat map fade", "motion"),
     node("motion.highlight", "Motion highlight", "motion"),
@@ -347,6 +348,7 @@ const ENTRIES: &[Entry] = &[
         "motion",
     ),
     node("motion.scene_change", "Scene change", "motion"),
+    node("motion.sparse_flow", "Sparse optical flow (LK)", "motion"),
     node(
         "motion.threshold_difference",
         "Threshold difference",
