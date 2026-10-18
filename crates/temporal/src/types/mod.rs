@@ -78,12 +78,30 @@ pub struct ObservationPoint {
     pub y: f32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct StructuredObservation {
     pub id: u64,
     pub points: Vec<ObservationPoint>,
     pub confidence: f32,
+}
+
+impl Clone for StructuredObservation {
+    fn clone(&self) -> Self {
+        Self {
+            id: self.id,
+            points: self.points.clone(),
+            confidence: self.confidence,
+        }
+    }
+
+    /// Reuses `self.points`' buffer; the derived form would allocate a new
+    /// one each time a track takes a new observation.
+    fn clone_from(&mut self, source: &Self) {
+        self.id = source.id;
+        self.points.clone_from(&source.points);
+        self.confidence = source.confidence;
+    }
 }
 
 pub trait TemporalObservation {

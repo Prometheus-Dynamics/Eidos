@@ -143,7 +143,7 @@ fn update_seen_track(
     frame_index: Option<u64>,
 ) {
     if !passes_association_gate(config, &track.observation, observation) {
-        track.observation = observation.clone();
+        track.observation.clone_from(observation);
         track.age_frames = 1;
         track.hit_frames = 1;
         track.missing_frames = 0;
@@ -155,7 +155,7 @@ fn update_seen_track(
         return;
     }
 
-    track.observation = observation.clone();
+    track.observation.clone_from(observation);
     track.age_frames = track.age_frames.saturating_add(1);
     track.hit_frames = track.hit_frames.saturating_add(1);
     track.missing_frames = 0;
