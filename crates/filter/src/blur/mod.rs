@@ -59,10 +59,13 @@ macro_rules! luma_filter_paths {
 }
 pub(crate) use luma_filter_paths;
 
+pub(crate) use color::{BilateralColorTap, ColorChannelPlanes};
+
 pub(crate) mod baseline;
 mod bilateral;
 mod bilateral_backend;
 mod box_blur;
+mod color;
 mod gaussian;
 mod guided;
 mod guided_output;

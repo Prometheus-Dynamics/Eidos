@@ -68,6 +68,16 @@ pub(crate) fn draw_circle(
     filled: bool,
     config: DrawConfig,
 ) -> EidosResult<()> {
+    if !filled && !config.stroke.is_plain() {
+        let mut canvas = StrokeCanvas {
+            rows,
+            surface: StrokeSurface::Packed(channels),
+            width: bounds.width as i32,
+            height: bounds.height as i32,
+            config,
+        };
+        return draw_stroke_ring(&mut canvas, center, radius, color);
+    }
     let radius = radius as i32;
     let r2 = radius.saturating_mul(radius);
     for y in center.y - radius..=center.y + radius {
@@ -141,6 +151,16 @@ pub(crate) fn draw_line(
     color: Rgba8,
     config: DrawConfig,
 ) -> EidosResult<()> {
+    if !config.stroke.is_plain() {
+        let mut canvas = StrokeCanvas {
+            rows,
+            surface: StrokeSurface::Packed(channels),
+            width,
+            height,
+            config,
+        };
+        return draw_stroke_segment(&mut canvas, start, end, color);
+    }
     if start.y == end.y {
         return draw_horizontal_line_span(rows, channels, width, height, start, end, color, config);
     }

@@ -188,6 +188,7 @@ geometry,resize_nearest,,*24,,portable-simd,measured slower on wide (Ryzen 9 590
 geometry,resize_nearest,,*3,,portable-simd,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the Cortex-A76) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
 geometry,resize_nearest,,*A,,portable-simd,measured slower on wide (Ryzen 9 5900X): RGB24 half rows 0.62x (0.87x on the Cortex-A76) and RGBA half rows 0.46-0.56x of the word copies; luma rows run on wide
 mask,gate_by_gradient,,,,portable-simd,the radius-1 gate clears row interiors through the platform memset which is already vectorized (as mask fill)
+filter,canny,,,,rayon,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
 filter,apply_lut,,,,portable-simd,measured slower on wide (Ryzen 9 5900X): the 256-entry lookup ran 0.82-0.86x of the scalar table loop (wide has no byte shuffle wider than 16 entries); AVX2 and NEON run it
 filter,gamma_correction,,,,portable-simd,a 256-entry table lookup: measured 0.82-0.86x of the scalar table loop on wide (Ryzen 9 5900X); AVX2 and NEON run it
 filter,log_intensity_correction,,,,portable-simd,a 256-entry table lookup: measured 0.82-0.86x of the scalar table loop on wide (Ryzen 9 5900X); AVX2 and NEON run it

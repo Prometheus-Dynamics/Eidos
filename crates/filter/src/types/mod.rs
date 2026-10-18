@@ -143,6 +143,13 @@ pub struct FrameToFrameArgs<'a> {
     pub dst: &'a mut LumaFrame,
 }
 
+/// A packed RGB, BGR, RGBA or BGRA frame filtered into a destination of the
+/// same format and size.
+pub struct ColorFrameArgs<'a> {
+    pub src: &'a FrameLease,
+    pub dst: &'a mut FrameLease,
+}
+
 pub struct FrameToOwnedPyramidArgs<'a> {
     pub src: &'a FrameLease,
 }
@@ -419,6 +426,8 @@ pub struct BilateralFilter {
     pub(crate) derived_pool: eidos_frame::worker_scratch::WorkerScratchPool<
         crate::blur::baseline::BilateralDerived3x3Scratch,
     >,
+    pub(crate) color_taps: Vec<crate::blur::BilateralColorTap>,
+    pub(crate) color_range_weights: Vec<f32>,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -570,6 +579,52 @@ pub struct NonMaxSuppression {
     pub(crate) metrics: CvMetricsState,
 }
 
+/// Gradient operator of [`Canny`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::ParamEnum)]
+pub enum CannyAperture {
+    /// 3x3 Sobel derivatives, OpenCV's `apertureSize = 3`.
+    Sobel,
+    /// 3x3 Scharr derivatives, as OpenCV's `Canny` over `Scharr` `dx`/`dy`.
+    Scharr,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
+pub struct CannyConfig {
+    /// Magnitude a pixel connected to a strong one must exceed.
+    #[param(default = 50.0, range(0.0, 100000.0))]
+    pub low_threshold: f32,
+    /// Magnitude a pixel must exceed to start an edge.
+    #[param(default = 150.0, range(0.0, 100000.0))]
+    pub high_threshold: f32,
+    /// Derivative operator.
+    #[param(default = CannyAperture::Sobel)]
+    pub aperture: CannyAperture,
+    /// `sqrt(dx^2 + dy^2)` rather than `|dx| + |dy|`.
+    #[param(default = false)]
+    pub l2_gradient: bool,
+}
+
+impl CannyConfig {
+    /// OpenCV's `Canny(image, low, high)`: Sobel, L1 magnitude.
+    pub fn new(low_threshold: f32, high_threshold: f32) -> Self {
+        Self {
+            low_threshold,
+            high_threshold,
+            aperture: CannyAperture::Sobel,
+            l2_gradient: false,
+        }
+    }
+}
+
+/// Canny edge detector writing a binary [`EdgeFrame`] (255 on edges).
+/// Smoothing ahead of it, as in OpenCV, is the caller's: run a
+/// [`GaussianBlur`] first when the input is noisy.
+pub struct Canny {
+    pub(crate) config: CannyConfig,
+    pub(crate) scratch: crate::edges::CannyScratch,
+    pub(crate) metrics: CvMetricsState,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FilterMethod {
     Blur,
@@ -611,22 +666,6 @@ pub enum NonLocalMeansBoundary {
 pub enum GaborFrequencyBoundary {
     SpatialGaborBelongsInFilter,
     FrequencyDomainTransformsBelongOutsideFilter,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CannyStage {
-    Smooth,
-    Gradient,
-    NonMaxSuppression,
-    Hysteresis,
-    PipelineComposition,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CannyStageOwner {
-    Filter,
-    Mask,
-    DetectorOrFacade,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -710,6 +749,7 @@ pub struct BoxBlur {
     pub(crate) ring_pools: crate::blur::baseline::RingPools,
     pub(crate) luma_rings:
         eidos_frame::worker_scratch::WorkerScratchPool<crate::blur::baseline::BoxLumaRing>,
+    pub(crate) color_planes: crate::blur::ColorChannelPlanes,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -727,6 +767,7 @@ pub struct GaussianBlur {
     pub(crate) band_pool:
         eidos_frame::worker_scratch::WorkerScratchPool<crate::blur::baseline::Gaussian3x3BandState>,
     pub(crate) ring_pools: crate::blur::baseline::RingPools,
+    pub(crate) color_planes: crate::blur::ColorChannelPlanes,
     pub(crate) metrics: CvMetricsState,
 }
 
@@ -759,6 +800,7 @@ pub struct MedianBlur {
     pub(crate) derived_pool: eidos_frame::worker_scratch::WorkerScratchPool<
         crate::blur::baseline::DerivedLuma3x3Scratch,
     >,
+    pub(crate) color_planes: crate::blur::ColorChannelPlanes,
     pub(crate) metrics: CvMetricsState,
 }
 

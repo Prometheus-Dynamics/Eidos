@@ -142,6 +142,7 @@ pub(crate) fn operation_method(crate_name: &str, operation: &str) -> &'static st
         ("filter", "convolve_luma") => "3x3 i16 sharpen convolution, clamp border",
         ("filter", "edge_luma") => "3x3 Laplacian edge response",
         ("filter", "sobel_edges") => "3x3 Sobel edge magnitude",
+        ("filter", "canny") => "Canny edges: 3x3 Sobel, non-maximum suppression, hysteresis",
         ("filter", "prewitt_edges") => "3x3 Prewitt edge magnitude",
         ("filter", "scharr_edges") => "3x3 Scharr edge magnitude",
         ("filter", "compute_gradient") => "3x3 Sobel magnitude and orientation",

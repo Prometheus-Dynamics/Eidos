@@ -520,6 +520,7 @@ mod tests {
         ("filter.high_boost", 0xaa2c_4a62_a1de_0eda, 3072),
         ("filter.sobel", 0xab70_0289_2fba_9c3f, 3072),
         ("filter.edges", 0xab70_0289_2fba_9c3f, 3072),
+        ("filter.canny", 0x66da_19d1_1ddd_3409, 3072),
         ("filter.laplacian_of_gaussian", 0x17d2_b63e_3aee_c2b3, 3072),
         ("filter.pyramid", 0xd64f_fe78_e3a1_109d, 4032),
         (

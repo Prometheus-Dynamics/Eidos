@@ -21,6 +21,7 @@ impl BoxBlur {
             band_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             ring_pools: crate::blur::baseline::RingPools::default(),
             luma_rings: eidos_frame::worker_scratch::WorkerScratchPool::new(),
+            color_planes: Default::default(),
             metrics: eidos_core::CvMetricsState::new(CvOperationId::FilterBoxBlur),
         }
     }

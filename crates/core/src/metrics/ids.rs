@@ -189,6 +189,7 @@ operation_ids! {
     FilterRowRingMeanStddevNormalize = 2_029,
     FilterTileMeanStddevFixedPointNormalize = 2_030,
     FilterFastGuided = 2_031,
+    FilterCanny = 2_032,
     ColorToLuma = 3_000,
     ColorMask = 3_001,
     ColorAdjust = 3_002,

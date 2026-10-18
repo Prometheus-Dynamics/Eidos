@@ -25,6 +25,14 @@ pub(crate) fn draw_rect(
 
     if filled {
         draw_filled_rect_span(rows, channels, width, height, x0, y0, x1, y1, color, config)?;
+    } else if !config.stroke.is_plain() {
+        let corners = [
+            PointI { x: x0, y: y0 },
+            PointI { x: x1, y: y0 },
+            PointI { x: x1, y: y1 },
+            PointI { x: x0, y: y1 },
+        ];
+        draw_polyline(rows, channels, width, height, &corners, true, color, config)?;
     } else {
         for x in x0..=x1 {
             draw_point(

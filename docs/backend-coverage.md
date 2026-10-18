@@ -6,10 +6,10 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 1059 | 312 | 0 | 542 |
-| x86 | 1351 | 304 | 0 | 258 |
-| neon | 1281 | 304 | 0 | 328 |
-| rayon | 1692 | 12 | 0 | 209 |
+| portable-simd | 1079 | 312 | 0 | 542 |
+| x86 | 1371 | 304 | 0 | 258 |
+| neon | 1301 | 304 | 0 | 328 |
+| rayon | 1692 | 12 | 0 | 229 |
 
 ## Operations not fully covered
 

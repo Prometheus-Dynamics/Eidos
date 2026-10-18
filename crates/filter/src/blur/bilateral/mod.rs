@@ -15,6 +15,8 @@ impl BilateralFilter {
             luma_ring: Vec::new(),
             luma_tags: Vec::new(),
             derived_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
+            color_taps: Vec::new(),
+            color_range_weights: Vec::new(),
             metrics: CvMetricsState::new(CvOperationId::FilterBilateral),
         }
     }

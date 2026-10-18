@@ -141,6 +141,20 @@ pub(crate) fn run_filter_catalog_row(
             retained_buffer_bytes = op.retained_capacity_bytes();
             operation_metrics = Some(op.metrics().clone());
         }
+        "canny" => {
+            let mut op = Canny::new(CannyConfig::new(40.0, 120.0))
+                .with_metrics_level(CvMetricsLevel::Summary);
+            for _ in 0..iterations {
+                op.apply(EdgeArgs {
+                    src: &src,
+                    dst: &mut edge,
+                })?;
+                checksum = checksum.saturating_add(edge.as_frame().descriptor().width as u64);
+            }
+            scratch_high_water_bytes = op.scratch_capacity_bytes();
+            retained_buffer_bytes = op.scratch_capacity_bytes();
+            operation_metrics = Some(op.metrics().clone());
+        }
         "sobel_edges" => {
             let mut op = SobelEdges::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {

@@ -199,6 +199,7 @@ const ENTRIES: &[Entry] = &[
     node("filter.apply_lut", "Apply LUT", "filter"),
     node("filter.bilateral", "Bilateral filter", "filter"),
     node("filter.box_blur", "Box blur", "filter"),
+    node("filter.canny", "Canny edges", "filter"),
     node("filter.clahe", "CLAHE", "filter"),
     node("filter.clahe64", "CLAHE (64 bins)", "filter"),
     node("filter.contrast_stretch", "Contrast stretch", "filter"),

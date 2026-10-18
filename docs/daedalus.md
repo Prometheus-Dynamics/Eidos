@@ -723,6 +723,7 @@ no node; the flow planners report under the ids of `motion.sparse_flow` and
 | `eidos:filter.high_boost` | `frame`: frame | `frame`: frame | `radius` (2, 1..=31), `boost` (1.5, 1..=10), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
 | `eidos:filter.sobel` | `frame`: frame | `frame`: frame |  |
 | `eidos:filter.edges` | `frame`: frame | `frame`: frame | `operator` (`sobel` of sobel/laplacian/scharr/prewitt/roberts), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
+| `eidos:filter.canny` | `frame`: frame | `frame`: frame | `low_threshold` (50, 0..=100000), `high_threshold` (150, 0..=100000), `aperture` (`sobel` of sobel/scharr), `l2_gradient` (false) |
 | `eidos:filter.gradient` | `frame`: frame | `magnitude`: frame, `orientation`: frame | `operator` (`sobel` of sobel/laplacian/scharr/prewitt/roberts), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
 | `eidos:filter.non_max_suppression` | `magnitude`: frame, `orientation`: frame | `frame`: frame | `threshold` (32, 0..=255) |
 | `eidos:filter.laplacian_of_gaussian` | `frame`: frame | `frame`: frame | `radius` (2, 1..=31), `border` (`reflect101` of clamp/mirror/repeat/reflect101) |
@@ -860,7 +861,7 @@ no node; the flow planners report under the ids of `motion.sparse_flow` and
 
 | Node | Inputs | Outputs | Parameters |
 | --- | --- | --- | --- |
-| `eidos:draw.primitives` | `frame`: frame, `primitives`: draw_primitives | `frame`: frame | `blend` (`replace` of replace/source_over/additive) |
+| `eidos:draw.primitives` | `frame`: frame, `primitives`: draw_primitives | `frame`: frame | `blend` (`replace` of replace/source_over/additive), `thickness` (1, 1..=64), `line_type` (`connected8` of connected8/anti_aliased) |
 | `eidos:draw.contours` | `frame`: frame, `contours`: contours | `frame`: frame | `red` (0, 0..=255), `green` (255, 0..=255), `blue` (0, 0..=255), `alpha` (255, 0..=255), `blend` (`replace` of replace/source_over/additive) |
 | `eidos:draw.detections` | `frame`: frame, `detections`: detections | `frame`: frame | `red` (0, 0..=255), `green` (255, 0..=255), `blue` (0, 0..=255), `alpha` (255, 0..=255), `blend` (`replace` of replace/source_over/additive) |
 | `eidos:draw.component_bounds` | `frame`: frame, `components`: components | `frame`: frame | `red` (0, 0..=255), `green` (255, 0..=255), `blue` (0, 0..=255), `alpha` (255, 0..=255), `blend` (`replace` of replace/source_over/additive) |

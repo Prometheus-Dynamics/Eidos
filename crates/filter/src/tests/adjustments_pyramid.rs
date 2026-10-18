@@ -661,18 +661,6 @@ fn filter_boundary_contracts_are_queryable_from_public_api() {
         ]
     );
     assert_eq!(
-        CannyStageOwner::for_stage(CannyStage::Gradient),
-        CannyStageOwner::Filter
-    );
-    assert_eq!(
-        CannyStageOwner::for_stage(CannyStage::Hysteresis),
-        CannyStageOwner::Mask
-    );
-    assert_eq!(
-        CannyStageOwner::for_stage(CannyStage::PipelineComposition),
-        CannyStageOwner::DetectorOrFacade
-    );
-    assert_eq!(
         HistogramEqualizationHandoff::unmasked_luma(),
         HistogramEqualizationHandoff::UnmaskedLumaEqualizationInFilter
     );

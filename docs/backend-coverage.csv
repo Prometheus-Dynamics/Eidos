@@ -3503,6 +3503,86 @@ filter,build_pyramid,YUYV,R8,derived-luma,portable-simd,covered,
 filter,build_pyramid,YUYV,R8,derived-luma,x86,covered,
 filter,build_pyramid,YUYV,R8,derived-luma,neon,covered,
 filter,build_pyramid,YUYV,R8,derived-luma,rayon,covered,
+filter,canny,BG24,GREY,derived-luma,portable-simd,covered,
+filter,canny,BG24,GREY,derived-luma,x86,covered,
+filter,canny,BG24,GREY,derived-luma,neon,covered,
+filter,canny,BG24,GREY,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,BG24,R8,derived-luma,portable-simd,covered,
+filter,canny,BG24,R8,derived-luma,x86,covered,
+filter,canny,BG24,R8,derived-luma,neon,covered,
+filter,canny,BG24,R8,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,BGR3,GREY,derived-luma,portable-simd,covered,
+filter,canny,BGR3,GREY,derived-luma,x86,covered,
+filter,canny,BGR3,GREY,derived-luma,neon,covered,
+filter,canny,BGR3,GREY,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,BGR3,R8,derived-luma,portable-simd,covered,
+filter,canny,BGR3,R8,derived-luma,x86,covered,
+filter,canny,BGR3,R8,derived-luma,neon,covered,
+filter,canny,BGR3,R8,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,BGRA,GREY,derived-luma,portable-simd,covered,
+filter,canny,BGRA,GREY,derived-luma,x86,covered,
+filter,canny,BGRA,GREY,derived-luma,neon,covered,
+filter,canny,BGRA,GREY,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,BGRA,R8,derived-luma,portable-simd,covered,
+filter,canny,BGRA,R8,derived-luma,x86,covered,
+filter,canny,BGRA,R8,derived-luma,neon,covered,
+filter,canny,BGRA,R8,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,GREY,GREY,native,portable-simd,covered,
+filter,canny,GREY,GREY,native,x86,covered,
+filter,canny,GREY,GREY,native,neon,covered,
+filter,canny,GREY,GREY,native,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,GREY,R8,native,portable-simd,covered,
+filter,canny,GREY,R8,native,x86,covered,
+filter,canny,GREY,R8,native,neon,covered,
+filter,canny,GREY,R8,native,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,NV12,GREY,native,portable-simd,covered,
+filter,canny,NV12,GREY,native,x86,covered,
+filter,canny,NV12,GREY,native,neon,covered,
+filter,canny,NV12,GREY,native,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,NV12,R8,native,portable-simd,covered,
+filter,canny,NV12,R8,native,x86,covered,
+filter,canny,NV12,R8,native,neon,covered,
+filter,canny,NV12,R8,native,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,R8,GREY,native,portable-simd,covered,
+filter,canny,R8,GREY,native,x86,covered,
+filter,canny,R8,GREY,native,neon,covered,
+filter,canny,R8,GREY,native,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,R8,R8,native,portable-simd,covered,
+filter,canny,R8,R8,native,x86,covered,
+filter,canny,R8,R8,native,neon,covered,
+filter,canny,R8,R8,native,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,RG24,GREY,derived-luma,portable-simd,covered,
+filter,canny,RG24,GREY,derived-luma,x86,covered,
+filter,canny,RG24,GREY,derived-luma,neon,covered,
+filter,canny,RG24,GREY,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,RG24,R8,derived-luma,portable-simd,covered,
+filter,canny,RG24,R8,derived-luma,x86,covered,
+filter,canny,RG24,R8,derived-luma,neon,covered,
+filter,canny,RG24,R8,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,RGB3,GREY,derived-luma,portable-simd,covered,
+filter,canny,RGB3,GREY,derived-luma,x86,covered,
+filter,canny,RGB3,GREY,derived-luma,neon,covered,
+filter,canny,RGB3,GREY,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,RGB3,R8,derived-luma,portable-simd,covered,
+filter,canny,RGB3,R8,derived-luma,x86,covered,
+filter,canny,RGB3,R8,derived-luma,neon,covered,
+filter,canny,RGB3,R8,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,RGBA,GREY,derived-luma,portable-simd,covered,
+filter,canny,RGBA,GREY,derived-luma,x86,covered,
+filter,canny,RGBA,GREY,derived-luma,neon,covered,
+filter,canny,RGBA,GREY,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,RGBA,R8,derived-luma,portable-simd,covered,
+filter,canny,RGBA,R8,derived-luma,x86,covered,
+filter,canny,RGBA,R8,derived-luma,neon,covered,
+filter,canny,RGBA,R8,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,YUYV,GREY,derived-luma,portable-simd,covered,
+filter,canny,YUYV,GREY,derived-luma,x86,covered,
+filter,canny,YUYV,GREY,derived-luma,neon,covered,
+filter,canny,YUYV,GREY,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
+filter,canny,YUYV,R8,derived-luma,portable-simd,covered,
+filter,canny,YUYV,R8,derived-luma,x86,covered,
+filter,canny,YUYV,R8,derived-luma,neon,covered,
+filter,canny,YUYV,R8,derived-luma,rayon,inapplicable,hysteresis is a frame-wide flood fill from the strong pixels; the gradient and suppression rows stream through three-row rings ahead of it
 filter,clahe,GREY,GREY,native,portable-simd,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map tied the scalar map on AVX2 (0.99-1.06x) and wide's lookup256 is portable
 filter,clahe,GREY,GREY,native,x86,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table): gathering tile rows for U8x::lookup256 measured 0.99-1.06x of the scalar tile map on AVX2 (640x480-1080p)
 filter,clahe,GREY,GREY,native,neon,inapplicable,per-tile equalization tables dominate (each 8x8 tile builds its own table); the lookup256 tile map tied the scalar map on AVX2 (0.99-1.06x) so it was not ported

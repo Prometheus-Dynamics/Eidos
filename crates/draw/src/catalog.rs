@@ -26,7 +26,8 @@ use crate::{
     ContourDrawArgs, ContourDrawer, DrawArgs, DrawConfig, DrawPrimitive, FlowVectorDrawArgs,
     FlowVectorDrawer, FlowVectorStyle, FrameOverlay, FrameOverlayArgs, HeatMapColorMap,
     HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle,
-    LabelMapView, MaskOverlay, MaskOverlayArgs, OverlayFrame, PoseAxesStyle, PrimitiveDrawer,
+    LabelMapView, LineType, MaskOverlay, MaskOverlayArgs, OverlayFrame, PoseAxesStyle,
+    PrimitiveDrawer, Stroke,
 };
 #[cfg(feature = "aruco")]
 use crate::{DetectionDrawArgs, DetectionDrawer, PoseAxesDrawArgs, PoseAxesDrawer};
@@ -67,13 +68,32 @@ impl ColorParams {
     }
 }
 
-/// A blend mode, the parameter of `draw.primitives` (each primitive has its
+/// Parameters of `draw.primitives`: how the primitives combine with the
+/// frame, and the stroke of their lines and outlines (each primitive has its
 /// colour).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
-pub struct BlendParams {
+pub struct PrimitiveParams {
     /// How the primitives combine with the frame.
     #[param(default = BlendMode::Replace)]
     pub blend: BlendMode,
+    /// Width of lines and outlines in pixels; 1 draws single-pixel lines.
+    #[param(default = 1, range(1, 64))]
+    pub thickness: u32,
+    /// Rasterization of lines and outlines; filled shapes stay aliased.
+    #[param(default = LineType::Connected8)]
+    pub line_type: LineType,
+}
+
+impl PrimitiveParams {
+    pub fn config(self) -> DrawConfig {
+        DrawConfig {
+            stroke: Stroke {
+                thickness: self.thickness,
+                line_type: self.line_type,
+            },
+            ..draw_config(self.blend)
+        }
+    }
 }
 
 /// A colour, the parameters of the overlays whose blend mode is their op.
@@ -227,6 +247,7 @@ fn draw_config(blend: BlendMode) -> DrawConfig {
     DrawConfig {
         clip: ClipMode::Clip,
         blend,
+        ..DrawConfig::default()
     }
 }
 
@@ -402,17 +423,17 @@ const OPERATIONS: &[OpDescriptor] = &[
     OpDescriptor {
         id: CvOperationId::DrawPrimitives,
         name: "draw.primitives",
-        summary: "Draws the primitives on the `primitives` input: points, lines, arrows, rectangles, circles, polygons, quads.",
+        summary: "Draws the primitives on the `primitives` input: points, lines, arrows, rectangles, circles, polygons, quads. Lines and outlines take a thickness and an anti-aliased line type.",
         inputs: &[
             OpPort::new("frame", IoKind::Frame),
             OpPort::new("primitives", IoKind::DrawPrimitives),
         ],
         outputs: FRAME_OUT,
-        params: BlendParams::PARAMS,
+        params: PrimitiveParams::PARAMS,
         paths: PrimitiveDrawer::supported_paths,
         instantiate: |params| {
             draw_onto(
-                PrimitiveDrawer::new(draw_config(BlendParams::from_params(params).blend)),
+                PrimitiveDrawer::new(PrimitiveParams::from_params(params).config()),
                 |op, frame, primitives: &Vec<DrawPrimitive>| {
                     op.apply(DrawArgs { frame, primitives })
                 },

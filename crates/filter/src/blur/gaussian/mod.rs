@@ -21,6 +21,7 @@ impl GaussianBlur {
             derived_luma: eidos_frame::derived_luma::DerivedLumaPlane::new(),
             band_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             ring_pools: crate::blur::baseline::RingPools::default(),
+            color_planes: Default::default(),
             metrics: CvMetricsState::new(CvOperationId::FilterGaussianBlur),
         }
     }

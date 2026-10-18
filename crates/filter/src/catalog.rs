@@ -14,22 +14,23 @@ use eidos_frame::catalog::{
 };
 
 use crate::{
-    ApplyLut, BilateralConfig, BilateralFilter, BlurConfig, BorderMode, BoxBlur, Clahe, Clahe64,
-    ClaheConfig, ContrastStretch, ContrastStretchConfig, ConvolutionConfig, ConvolveLuma,
-    ConvolveLumaF32, DifferenceOfGaussians, DifferenceOfGaussiansConfig, EdgeArgs, EdgeConfig,
-    EdgeFrame, EdgeLuma, EdgeToEdgeArgs, EidosResult, EqualizeHistogram, F32KernelConfig,
-    F32KernelPlan, FastGuidedFilter, FastGuidedFilterConfig, FrameToFrameArgs,
-    FrameToOwnedPyramidArgs, GammaConfig, GammaCorrection, GaussianBlur, GradientOutput,
-    GradientOutputArgs, HighBoostConfig, HighBoostSharpen, ImagePyramid, ImagePyramidConfig,
-    ImagePyramidOutput, IntegralMeanStddevNormalize, IntegralMeanStddevNormalizeConfig,
-    KernelNormalization, LaplacianOfGaussian, LaplacianOfGaussianConfig, LocalFilter,
-    LocalFilterConfig, LocalFilterMode, LogIntensityConfig, LogIntensityCorrection,
-    LumaInPlaceArgs, LutArgs, MedianBlur, MinMaxNormalize, NonMaxSuppression,
-    NonMaxSuppressionConfig, RecursiveGaussianBlur, RecursiveGaussianConfig,
-    RowRingMeanStddevNormalize, RowRingMeanStddevNormalizeConfig, SobelEdges, SpeckleDenoise,
-    SpeckleDenoiseConfig, TileMeanGainMapConfig, TileMeanGainMapCorrection,
-    TileMeanStddevFixedPointNormalize, TileMeanStddevNormalize, TileMeanStddevNormalizeConfig,
-    TilePercentileContrastConfig, TilePercentileContrastStretch, UnsharpMask, UnsharpMaskConfig,
+    ApplyLut, BilateralConfig, BilateralFilter, BlurConfig, BorderMode, BoxBlur, Canny,
+    CannyConfig, Clahe, Clahe64, ClaheConfig, ContrastStretch, ContrastStretchConfig,
+    ConvolutionConfig, ConvolveLuma, ConvolveLumaF32, DifferenceOfGaussians,
+    DifferenceOfGaussiansConfig, EdgeArgs, EdgeConfig, EdgeFrame, EdgeLuma, EdgeToEdgeArgs,
+    EidosResult, EqualizeHistogram, F32KernelConfig, F32KernelPlan, FastGuidedFilter,
+    FastGuidedFilterConfig, FrameToFrameArgs, FrameToOwnedPyramidArgs, GammaConfig,
+    GammaCorrection, GaussianBlur, GradientOutput, GradientOutputArgs, HighBoostConfig,
+    HighBoostSharpen, ImagePyramid, ImagePyramidConfig, ImagePyramidOutput,
+    IntegralMeanStddevNormalize, IntegralMeanStddevNormalizeConfig, KernelNormalization,
+    LaplacianOfGaussian, LaplacianOfGaussianConfig, LocalFilter, LocalFilterConfig,
+    LocalFilterMode, LogIntensityConfig, LogIntensityCorrection, LumaInPlaceArgs, LutArgs,
+    MedianBlur, MinMaxNormalize, NonMaxSuppression, NonMaxSuppressionConfig, RecursiveGaussianBlur,
+    RecursiveGaussianConfig, RowRingMeanStddevNormalize, RowRingMeanStddevNormalizeConfig,
+    SobelEdges, SpeckleDenoise, SpeckleDenoiseConfig, TileMeanGainMapConfig,
+    TileMeanGainMapCorrection, TileMeanStddevFixedPointNormalize, TileMeanStddevNormalize,
+    TileMeanStddevNormalizeConfig, TilePercentileContrastConfig, TilePercentileContrastStretch,
+    UnsharpMask, UnsharpMaskConfig,
 };
 
 const FRAME_IN: &[OpPort] = &[OpPort::new("frame", IoKind::Frame)];
@@ -767,6 +768,21 @@ const OPERATIONS: &[OpDescriptor] = &[
         instantiate: |params| {
             frame_to_edge(
                 EdgeLuma::new(EdgeConfig::from_params(params)),
+                |op, src, dst| op.apply(EdgeArgs { src, dst }),
+            )
+        },
+    },
+    OpDescriptor {
+        id: CvOperationId::FilterCanny,
+        name: "filter.canny",
+        summary: "Canny edges of the luma plane: Sobel or Scharr gradient, non-maximum suppression and hysteresis; 255 on edges.",
+        inputs: FRAME_IN,
+        outputs: FRAME_OUT,
+        params: CannyConfig::PARAMS,
+        paths: Canny::supported_paths,
+        instantiate: |params| {
+            frame_to_edge(
+                Canny::new(CannyConfig::from_params(params)),
                 |op, src, dst| op.apply(EdgeArgs { src, dst }),
             )
         },

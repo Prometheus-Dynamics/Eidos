@@ -156,7 +156,7 @@ impl DrawPrimitive {
     }
 }
 
-trait DrawBoundsExt {
+pub(crate) trait DrawBoundsExt {
     fn expanded(self, radius: i32) -> Self;
 }
 
@@ -304,12 +304,63 @@ impl PreparedDrawBatch {
 pub struct DrawConfig {
     pub clip: ClipMode,
     pub blend: BlendMode,
+    /// The thickness and rasterization of lines and outlines.
+    pub stroke: Stroke,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum AntiAliasPolicy {
+/// How a line or outline is rasterized.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, eidos_core::ParamEnum)]
+pub enum LineType {
     #[default]
-    Deferred,
+    /// Aliased: every pixel is fully drawn or not at all (OpenCV `LINE_8`).
+    Connected8,
+    /// Anti-aliased: edge pixels are blended by their coverage of the stroke.
+    AntiAliased,
+}
+
+/// The stroke of lines, polylines, polygon and rectangle outlines, and circle
+/// outlines.
+///
+/// Thickness 1 with [`LineType::Connected8`] is the single-pixel line every
+/// other mode is measured against. Filled circles and rectangles ignore the
+/// stroke; a filled polygon still draws its outline, stroked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stroke {
+    /// Width in pixels; 0 draws as 1.
+    pub thickness: u32,
+    pub line_type: LineType,
+}
+
+impl Default for Stroke {
+    fn default() -> Self {
+        Self {
+            thickness: 1,
+            line_type: LineType::Connected8,
+        }
+    }
+}
+
+impl Stroke {
+    /// The pixel width, at least 1.
+    pub(crate) fn width(self) -> u32 {
+        self.thickness.max(1)
+    }
+
+    /// Whether the stroke is the single-pixel aliased line the original
+    /// rasterizers draw.
+    pub(crate) fn is_plain(self) -> bool {
+        self.width() == 1 && self.line_type == LineType::Connected8
+    }
+
+    /// How far a stroke can reach past its geometry, in pixels: bounds
+    /// culling grows by this much.
+    pub(crate) fn halo(self) -> u32 {
+        if self.is_plain() {
+            0
+        } else {
+            self.width().div_ceil(2) + 1
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -333,10 +384,6 @@ pub enum BlendMode {
     SourceOver,
     /// The colour is added to the pixel, saturating.
     Additive,
-}
-
-pub fn anti_alias_policy() -> AntiAliasPolicy {
-    AntiAliasPolicy::Deferred
 }
 
 pub fn grayscale_draw_policy() -> GrayscaleDrawPolicy {

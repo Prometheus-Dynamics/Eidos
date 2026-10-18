@@ -195,6 +195,7 @@ pub(crate) fn operation_support_catalog() -> Vec<OperationSupportSummary> {
         ("filter", "convolve_luma", LUMA_NATIVE, LUMA_DERIVED),
         ("filter", "edge_luma", LUMA_NATIVE, LUMA_DERIVED),
         ("filter", "sobel_edges", LUMA_NATIVE, LUMA_DERIVED),
+        ("filter", "canny", LUMA_NATIVE, LUMA_DERIVED),
         ("filter", "compute_gradient", LUMA_NATIVE, LUMA_DERIVED),
         ("filter", "convolve_luma_f32", LUMA_NATIVE, LUMA_DERIVED),
         (

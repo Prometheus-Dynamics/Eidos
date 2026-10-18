@@ -279,7 +279,7 @@ fn additive_blend_and_overlay_policy_are_explicit() {
     })
     .expect("draw");
 
-    assert_eq!(anti_alias_policy(), AntiAliasPolicy::Deferred);
+    assert_eq!(Stroke::default().line_type, LineType::Connected8);
     let plane = frame.planes().pop().expect("plane");
     assert_eq!(&plane.data()[0..3], &[145, 35, 160]);
 }

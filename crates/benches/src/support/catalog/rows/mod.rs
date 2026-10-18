@@ -170,6 +170,7 @@ pub(crate) fn append_filter_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         ("convolve_luma", ConvolveLuma::supported_paths()),
         ("edge_luma", EdgeLuma::supported_paths()),
         ("sobel_edges", SobelEdges::supported_paths()),
+        ("canny", Canny::supported_paths()),
         ("prewitt_edges", EdgeLuma::supported_paths()),
         ("scharr_edges", EdgeLuma::supported_paths()),
         ("convolve_luma_f32", ConvolveLumaF32::supported_paths()),

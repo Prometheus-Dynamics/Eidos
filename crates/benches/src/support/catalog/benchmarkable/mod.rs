@@ -63,6 +63,7 @@ pub(crate) fn is_benchmarkable(
                 | ("filter", "convolve_luma")
                 | ("filter", "edge_luma")
                 | ("filter", "sobel_edges")
+                | ("filter", "canny")
                 | ("filter", "prewitt_edges")
                 | ("filter", "scharr_edges")
                 | ("filter", "compute_gradient")

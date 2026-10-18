@@ -4,7 +4,7 @@ use crate::blur::{
 };
 use crate::validation::{validate_edge_dst, validate_luma_dst};
 use crate::{
-    BorderMode, DifferenceOfGaussians, DifferenceOfGaussiansConfig, EdgeArgs, EdgeConfig,
+    BorderMode, Canny, DifferenceOfGaussians, DifferenceOfGaussiansConfig, EdgeArgs, EdgeConfig,
     EdgeKernel, EdgeLuma, EdgeToEdgeArgs, EidosResult, FrameToFrameArgs, GradientOutput,
     GradientOutputArgs, LaplacianOfGaussian, LaplacianOfGaussianConfig, NonMaxSuppression,
     NonMaxSuppressionConfig, SobelEdges,
@@ -66,6 +66,8 @@ macro_rules! edge_filter_paths {
 }
 
 mod baseline;
+mod canny;
+pub(crate) use canny::CannyScratch;
 mod dog;
 
 /// DoG horizontal sums: `i16` where the vertical pass runs on the vector

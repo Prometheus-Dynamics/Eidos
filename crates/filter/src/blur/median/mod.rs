@@ -25,6 +25,7 @@ impl MedianBlur {
             #[cfg(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon"))]
             pair_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
             derived_pool: eidos_frame::worker_scratch::WorkerScratchPool::new(),
+            color_planes: Default::default(),
             metrics: CvMetricsState::new(CvOperationId::FilterMedianBlur),
         }
     }

@@ -1,8 +1,10 @@
 pub(crate) use super::*;
 pub(crate) use crate::pixels::{DrawRows, DrawTarget, measure_draw, write_luma_pixel};
 pub(crate) use crate::raster::{
-    draw_circle, draw_ellipse, draw_line, draw_point, draw_polygon, draw_polyline, draw_rect,
+    StrokeCanvas, StrokeSurface, draw_circle, draw_ellipse, draw_line, draw_point, draw_polygon,
+    draw_polyline, draw_rect, draw_stroke_ring,
 };
+use crate::types::DrawBoundsExt;
 pub(crate) use crate::{
     DrawArgs, DrawConfig, DrawPrimitive, EidosResult, PointF, PointI, PreparedDrawBatchArgs,
     PrimitiveDrawer, RectI, Rgba8,
@@ -40,6 +42,63 @@ impl PrimitiveDrawer {
         )
     }
 
+    /// Draws the segment `start`-`end` in `color`, with the drawer's stroke
+    /// and blend mode. Same pixels as a [`DrawPrimitive::Line`].
+    pub fn line(
+        &mut self,
+        frame: &mut eidos_core::FrameLease,
+        start: PointI,
+        end: PointI,
+        color: Rgba8,
+    ) -> EidosResult<()> {
+        self.draw_borrowed(frame, |raster, target| {
+            raster.line_on(target, start, end, color)
+        })
+    }
+
+    /// Draws the polyline through `points`, closed back to its first point
+    /// when `closed`, in `color`. Takes the points borrowed, so a per-frame
+    /// overlay needs no allocation. Same pixels as a
+    /// [`DrawPrimitive::Polyline`].
+    pub fn polyline(
+        &mut self,
+        frame: &mut eidos_core::FrameLease,
+        points: &[PointI],
+        closed: bool,
+        color: Rgba8,
+    ) -> EidosResult<()> {
+        self.draw_borrowed(frame, |raster, target| {
+            raster.polyline_on(target, points, closed, color)
+        })
+    }
+
+    /// Draws the polygon through `points` in `color`: filled, or its outline
+    /// only. Takes the points borrowed. Same pixels as a
+    /// [`DrawPrimitive::Polygon`].
+    pub fn polygon(
+        &mut self,
+        frame: &mut eidos_core::FrameLease,
+        points: &[PointI],
+        filled: bool,
+        color: Rgba8,
+    ) -> EidosResult<()> {
+        self.draw_borrowed(frame, |raster, target| {
+            raster.polygon_on(target, points, filled, color)
+        })
+    }
+
+    /// Runs one borrowed-shape draw on `frame` under the drawer's metrics.
+    fn draw_borrowed(
+        &mut self,
+        frame: &mut eidos_core::FrameLease,
+        draw: impl FnOnce(&PrimitiveRaster, DrawTarget<'_, '_>) -> EidosResult<()>,
+    ) -> EidosResult<()> {
+        let raster = PrimitiveRaster {
+            config: self.config,
+        };
+        measure_draw(&mut self.metrics, frame, |target| draw(&raster, target))
+    }
+
     fn apply_primitives(
         &mut self,
         frame: &mut eidos_core::FrameLease,
@@ -56,10 +115,13 @@ impl PrimitiveDrawer {
             width: descriptor.width,
             height: descriptor.height,
         };
+        // Stored bounds cover the geometry only; a thick or anti-aliased
+        // stroke reaches past them by its halo.
+        let halo = self.config.stroke.halo() as i32;
         let visible = |index: usize| {
             !precomputed_bounds
                 .and_then(|bounds| bounds.get(index))
-                .is_some_and(|bounds| !bounds.intersects(frame_bounds))
+                .is_some_and(|bounds| !bounds.expanded(halo).intersects(frame_bounds))
         };
         let raster = PrimitiveRaster {
             config: self.config,
@@ -103,6 +165,78 @@ struct PrimitiveRaster {
 }
 
 impl PrimitiveRaster {
+    fn line_on(
+        &self,
+        target: DrawTarget<'_, '_>,
+        start: PointI,
+        end: PointI,
+        color: Rgba8,
+    ) -> EidosResult<()> {
+        match target {
+            DrawTarget::Packed(rows, channels, width, height) => draw_line(
+                rows,
+                channels,
+                width,
+                height,
+                start,
+                end,
+                color,
+                self.config,
+            ),
+            DrawTarget::Luma(rows, width, height) => {
+                draw_luma_line(rows, width, height, start, end, color, self.config)
+            }
+        }
+    }
+
+    fn polyline_on(
+        &self,
+        target: DrawTarget<'_, '_>,
+        points: &[PointI],
+        closed: bool,
+        color: Rgba8,
+    ) -> EidosResult<()> {
+        match target {
+            DrawTarget::Packed(rows, channels, width, height) => draw_polyline(
+                rows,
+                channels,
+                width,
+                height,
+                points,
+                closed,
+                color,
+                self.config,
+            ),
+            DrawTarget::Luma(rows, width, height) => {
+                draw_luma_polyline(rows, width, height, points, closed, color, self.config)
+            }
+        }
+    }
+
+    fn polygon_on(
+        &self,
+        target: DrawTarget<'_, '_>,
+        points: &[PointI],
+        filled: bool,
+        color: Rgba8,
+    ) -> EidosResult<()> {
+        match target {
+            DrawTarget::Packed(rows, channels, width, height) => draw_polygon(
+                rows,
+                channels,
+                width,
+                height,
+                points,
+                color,
+                filled,
+                self.config,
+            ),
+            DrawTarget::Luma(rows, width, height) => {
+                draw_luma_polyline(rows, width, height, points, true, color, self.config)
+            }
+        }
+    }
+
     fn draw_packed_primitive(
         &self,
         rows: &mut DrawRows<'_>,
@@ -662,6 +796,16 @@ fn draw_luma_circle_outline(
     color: Rgba8,
     config: DrawConfig,
 ) -> EidosResult<()> {
+    if !config.stroke.is_plain() {
+        let mut canvas = StrokeCanvas {
+            rows,
+            surface: StrokeSurface::Luma,
+            width,
+            height,
+            config,
+        };
+        return draw_stroke_ring(&mut canvas, center, radius, color);
+    }
     let radius = radius as i32;
     let radius_sq = radius.saturating_mul(radius);
     let inner_sq = (radius - 1).max(0).saturating_mul((radius - 1).max(0));

@@ -1,4 +1,5 @@
 pub(crate) use super::*;
+use crate::raster::{StrokeCanvas, StrokeSurface, draw_stroke_segment};
 pub(crate) fn draw_luma_line(
     rows: &mut DrawRows<'_>,
     width: i32,
@@ -8,6 +9,16 @@ pub(crate) fn draw_luma_line(
     color: Rgba8,
     config: DrawConfig,
 ) -> EidosResult<()> {
+    if !config.stroke.is_plain() {
+        let mut canvas = StrokeCanvas {
+            rows,
+            surface: StrokeSurface::Luma,
+            width,
+            height,
+            config,
+        };
+        return draw_stroke_segment(&mut canvas, start, end, color);
+    }
     let mut x0 = start.x;
     let mut y0 = start.y;
     let x1 = end.x;

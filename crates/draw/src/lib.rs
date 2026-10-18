@@ -54,15 +54,15 @@ mod raster;
 mod types;
 
 pub use types::{
-    AntiAliasPolicy, BlendMode, ClipMode, ComponentLabelDrawArgs, ComponentLabelDrawer,
-    ComponentLabelStyle, ContourDrawArgs, ContourDrawer, DrawArgs, DrawConfig, DrawPrimitive,
-    FlowVectorDrawArgs, FlowVectorDrawer, FlowVectorStyle, FrameOverlay, FrameOverlayArgs,
-    GrayscaleDrawPolicy, HeatMapColorMap, HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, HudItem,
-    HudLayout, HudValue, LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle, LabelMapView, LabelText,
+    BlendMode, ClipMode, ComponentLabelDrawArgs, ComponentLabelDrawer, ComponentLabelStyle,
+    ContourDrawArgs, ContourDrawer, DrawArgs, DrawConfig, DrawPrimitive, FlowVectorDrawArgs,
+    FlowVectorDrawer, FlowVectorStyle, FrameOverlay, FrameOverlayArgs, GrayscaleDrawPolicy,
+    HeatMapColorMap, HeatMapDrawArgs, HeatMapDrawer, HeatMapStyle, HudItem, HudLayout, HudValue,
+    LabelMapDrawArgs, LabelMapDrawer, LabelMapStyle, LabelMapView, LabelText, LineType,
     MaskOverlay, MaskOverlayArgs, PoseAxesDrawArgs, PoseAxesDrawer, PoseAxesStyle,
     PreparedDrawBatch, PreparedDrawBatchArgs, PreparedFrameOverlayArgs, PreparedMaskOverlayArgs,
-    PreparedOverlayWindow, PrimitiveDrawer, TextAnchor, TextExtent, TextRasterStrategy, TextStyle,
-    anti_alias_policy, estimate_text_extent, grayscale_draw_policy,
+    PreparedOverlayWindow, PrimitiveDrawer, Stroke, TextAnchor, TextExtent, TextRasterStrategy,
+    TextStyle, estimate_text_extent, grayscale_draw_policy,
 };
 
 #[cfg(feature = "aruco")]

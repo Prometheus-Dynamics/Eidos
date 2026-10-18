@@ -1,7 +1,6 @@
 use crate::{
-    CannyStage, CannyStageOwner, FilterFormatPolicy, FilterFormatSupport, FilterMethod,
-    GaborFrequencyBoundary, GuidedFilterDecision, HistogramEqualizationHandoff,
-    NonLocalMeansBoundary,
+    FilterFormatPolicy, FilterFormatSupport, FilterMethod, GaborFrequencyBoundary,
+    GuidedFilterDecision, HistogramEqualizationHandoff, NonLocalMeansBoundary,
 };
 use eidos_core::FourCc;
 use eidos_frame::FrameFormatClass;
@@ -58,18 +57,6 @@ impl GaborFrequencyBoundary {
             Self::SpatialGaborBelongsInFilter,
             Self::FrequencyDomainTransformsBelongOutsideFilter,
         ]
-    }
-}
-
-impl CannyStageOwner {
-    pub fn for_stage(stage: CannyStage) -> Self {
-        match stage {
-            CannyStage::Smooth | CannyStage::Gradient | CannyStage::NonMaxSuppression => {
-                Self::Filter
-            }
-            CannyStage::Hysteresis => Self::Mask,
-            CannyStage::PipelineComposition => Self::DetectorOrFacade,
-        }
     }
 }
 
