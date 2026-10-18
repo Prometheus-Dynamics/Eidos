@@ -6,6 +6,7 @@ use crate::{
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+use smallvec::smallvec;
 
 pub fn luma_source<'a>(frame: &'a FrameLease, _policy: LumaPolicy) -> EidosResult<LumaSource<'a>> {
     let readable = validate_readable(frame)?;
@@ -333,7 +334,7 @@ pub fn aligned_roi_view(frame: &FrameLease, roi: FrameRoi) -> EidosResult<FrameR
 pub fn multi_plane_roi(frame: &FrameLease, roi: FrameRoi) -> EidosResult<MultiPlaneRoi> {
     let view = aligned_roi_view(frame, roi)?;
     let planes = match view.format_class() {
-        FrameFormatClass::Nv12 | FrameFormatClass::Nv21 => vec![
+        FrameFormatClass::Nv12 | FrameFormatClass::Nv21 => smallvec![
             PlaneRoi {
                 plane_index: 0,
                 x: roi.x,
@@ -357,7 +358,7 @@ pub fn multi_plane_roi(frame: &FrameLease, roi: FrameRoi) -> EidosResult<MultiPl
                 width: roi.width / 2,
                 height: roi.height / 2,
             };
-            vec![
+            smallvec![
                 PlaneRoi {
                     plane_index: 0,
                     x: roi.x,
@@ -369,7 +370,7 @@ pub fn multi_plane_roi(frame: &FrameLease, roi: FrameRoi) -> EidosResult<MultiPl
                 chroma(2),
             ]
         }
-        _ => vec![PlaneRoi {
+        _ => smallvec![PlaneRoi {
             plane_index: 0,
             x: roi.x,
             y: roi.y,

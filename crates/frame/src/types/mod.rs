@@ -4,6 +4,7 @@ use crate::{
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+use smallvec::SmallVec;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AccessMode {
@@ -240,7 +241,9 @@ pub struct PlaneRoi {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MultiPlaneRoi {
     pub roi: FrameRoi,
-    pub planes: Vec<PlaneRoi>,
+    /// One entry per plane; the formats that exist have at most three
+    /// (I420 and YV12), which are held inline.
+    pub planes: SmallVec<[PlaneRoi; 3]>,
 }
 
 impl FrameFormatClass {
