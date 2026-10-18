@@ -825,7 +825,7 @@ dense block-matching motion planners) are not nodes.
 
 | Node | Inputs | Outputs | Parameters |
 | --- | --- | --- | --- |
-| `eidos:contour.find` | `mask`: mask | `contours`: contours | `external_only` (false), `connectivity` (`eight` of four/eight), `algorithm` (`component_boundary` of component_boundary/suzuki_abe_external/suzuki_abe_ccomp/raster_boundary_scan/link_runs_external), `approximation` (`none` of none/chain_approx_simple) |
+| `eidos:contour.find` | `mask`: mask | `contours`: contours | `external_only` (false), `connectivity` (`eight` of four/eight), `algorithm` (`component_boundary` of component_boundary/suzuki_abe_external/suzuki_abe_ccomp/raster_boundary_scan/link_runs_external), `approximation` (`none` of none/chain_approx_simple/chain_approx_tc89_l1/chain_approx_tc89_kcos) |
 | `eidos:contour.component_boundaries` | `mask`: mask | `contours`: contours |  |
 | `eidos:contour.measure` | `contours`: contours | `measurements`: contour_measurements |  |
 | `eidos:contour.analyze` | `contours`: contours | `analyses`: contour_analyses |  |

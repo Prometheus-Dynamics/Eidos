@@ -113,6 +113,15 @@ pub struct ContourFinder {
     pub(crate) metrics: CvMetricsState,
     pub(crate) row_slices: RowSliceBuffer,
     pub(crate) cropped_row_slices: RowSliceBuffer,
+    /// Scratch of the Teh-Chin approximations.
+    pub(crate) teh_chin: TehChinBuffers,
+}
+
+/// Reusable storage of the Teh-Chin pass over traced borders.
+#[derive(Default)]
+pub(crate) struct TehChinBuffers {
+    pub(crate) scratch: crate::TehChinScratch,
+    pub(crate) points: Vec<PointI>,
 }
 
 /// Reusable storage for the per-call lists of mask row slices, so frames
@@ -441,6 +450,28 @@ pub enum ContourApproximationMode {
     /// horizontal, vertical, and diagonal runs while preserving the contour.
     #[param(name = "chain_approx_simple")]
     ChainApproxSimple,
+    /// OpenCV-style CHAIN_APPROX_TC89_L1: Teh-Chin dominant points under
+    /// 1-curvature. It needs a border traced as a closed chain of
+    /// 8-neighbour steps (the Suzuki-Abe and raster-scan tracers); a point
+    /// set that is not one (component boundaries, link runs) is kept as
+    /// traced. `find_contours` gives OpenCV's exact points.
+    #[param(name = "chain_approx_tc89_l1")]
+    Tc89L1,
+    /// OpenCV-style CHAIN_APPROX_TC89_KCOS: Teh-Chin dominant points under
+    /// k-cosine curvature, on the same terms as `Tc89L1`.
+    #[param(name = "chain_approx_tc89_kcos")]
+    Tc89Kcos,
+}
+
+impl ContourApproximationMode {
+    /// The Teh-Chin curvature of the TC89 modes.
+    pub fn teh_chin_curvature(self) -> Option<crate::TehChinCurvature> {
+        match self {
+            Self::Tc89L1 => Some(crate::TehChinCurvature::L1),
+            Self::Tc89Kcos => Some(crate::TehChinCurvature::KCosine),
+            Self::None | Self::ChainApproxSimple => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

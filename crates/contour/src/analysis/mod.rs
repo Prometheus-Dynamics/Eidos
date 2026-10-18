@@ -12,6 +12,7 @@ use crate::{
 };
 mod baseline;
 mod filter;
+mod fitting;
 mod geometry;
 mod hierarchy;
 mod measure;
@@ -19,9 +20,12 @@ mod policies;
 mod rank;
 mod shape_match;
 mod simplify;
+mod teh_chin;
 
+pub use fitting::{fit_ellipse, fit_line, point_polygon_test};
 pub use geometry::*;
 pub use hierarchy::*;
 pub use policies::*;
 pub use rank::{select_top_n, select_top_n_by, select_top_n_by_into, select_top_n_into};
 pub use shape_match::*;
+pub use teh_chin::{TehChinCurvature, TehChinScratch, approximate_contour_teh_chin_into};

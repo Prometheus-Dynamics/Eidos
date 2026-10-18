@@ -39,19 +39,22 @@ mod component_trace_roi;
 mod find_contours;
 mod indexed_candidate_merge;
 mod quad_mode;
+mod retrieval;
 mod roi_mask;
 mod run_outer_contours;
 mod types;
 
 pub use analysis::{
-    ConvexHullScratch, analyze_contour, approximate_contour_douglas_peucker_into,
+    ConvexHullScratch, TehChinCurvature, TehChinScratch, analyze_contour,
+    approximate_contour_douglas_peucker_into, approximate_contour_teh_chin_into,
     approximate_quad_douglas_peucker, audit_contour_hierarchy, classify_polygon_len,
     contour_hu_moments, contour_shape_metrics, contour_spatial_moments, convex_hull,
     convex_hull_into, convexity_defects, convexity_defects_into, enclosing_circle,
-    extract_quad_candidate, is_convex, match_contour_shapes, match_hu_moments, min_area_rect,
-    minimum_enclosing_triangle_policy, polygon_area, polygon_is_convex, polygon_perimeter,
-    quad_candidate, rotated_rects_intersect, select_top_n, select_top_n_by, select_top_n_by_into,
-    select_top_n_into, subpixel_refinement_policy,
+    extract_quad_candidate, fit_ellipse, fit_line, is_convex, match_contour_shapes,
+    match_hu_moments, min_area_rect, minimum_enclosing_triangle_policy, point_polygon_test,
+    polygon_area, polygon_is_convex, polygon_perimeter, quad_candidate, rotated_rects_intersect,
+    select_top_n, select_top_n_by, select_top_n_by_into, select_top_n_into,
+    subpixel_refinement_policy,
 };
 pub use candidate_quads::{
     CompactRunFrameBoundsQuadTraceArgs, CompactRunIndexedRoiQuadTraceArgs,
@@ -380,6 +383,10 @@ pub use indexed_candidate_merge::{
     IndexedCandidateMergeCleaner, IndexedCandidateMergeMode,
 };
 pub use quad_mode::QuadMode;
+pub use retrieval::{
+    ContourLinks, ContourRetrievalMode, ContourRetriever, LINK_FIRST_CHILD, LINK_NEXT, LINK_PARENT,
+    LINK_PREV, find_contours,
+};
 pub use roi_mask::{
     RoiMaskPixelCountArgs, RoiMaskPixelCountConfig, RoiMaskPixelCountReport,
     RoiMaskPixelCountScratch, RoiMaskPixelCounter,

@@ -56,6 +56,7 @@ impl ContourFinder {
             metrics: eidos_core::CvMetricsState::new(CvOperationId::ContourFinder),
             row_slices: RowSliceBuffer::default(),
             cropped_row_slices: RowSliceBuffer::default(),
+            teh_chin: Default::default(),
         }
     }
 
@@ -110,6 +111,7 @@ impl ContourFinder {
         self.link_label_to_hole_contour = Vec::new();
         self.link_row_offsets = Vec::new();
         self.point_buffers = Vec::new();
+        self.teh_chin = Default::default();
         self.contour_measurements.items = Vec::new();
         self.suzuki_selected_label_width_bits = 0;
         self.suzuki_selected_label_bytes = 0;
@@ -149,6 +151,7 @@ impl ContourFinder {
     }
 
     pub(crate) fn sync_contour_measurements(&mut self) {
+        self.apply_teh_chin_approximation();
         if self.contour_measurements.items.len() == self.contours.items.len() {
             return;
         }
@@ -159,6 +162,30 @@ impl ContourFinder {
                 .iter()
                 .map(|contour| measure_contour_points(&contour.points)),
         );
+    }
+
+    /// Replaces each traced border by its Teh-Chin dominant points under a
+    /// TC89 approximation; the tracers traced every border pixel for it.
+    fn apply_teh_chin_approximation(&mut self) {
+        let Some(curvature) = self.config.approximation.teh_chin_curvature() else {
+            return;
+        };
+        let buffers = &mut self.teh_chin;
+        let mut changed = false;
+        for contour in &mut self.contours.items {
+            if crate::approximate_contour_teh_chin_into(
+                &contour.points,
+                curvature,
+                &mut buffers.points,
+                &mut buffers.scratch,
+            ) {
+                core::mem::swap(&mut contour.points, &mut buffers.points);
+                changed = true;
+            }
+        }
+        if changed {
+            self.contour_measurements.items.clear();
+        }
     }
 
     pub fn take_output(&mut self) -> ContourFinderOutput {
