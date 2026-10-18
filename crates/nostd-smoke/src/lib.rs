@@ -572,6 +572,19 @@ mod tests {
         ("mask.distance_transform", 0x0662_c0f1_1a72_2fa5, 3072),
         ("mask.connected_components", 0x4a8a_623c_9d3b_b477, 24),
         ("mask.component_labels", 0xf3b0_0f4c_d824_b7e5, 12288),
+        ("geometry.resize.cubic_down", 0xd375_14e3_9344_345c, 1073),
+        ("geometry.resize.cubic_up", 0x649c_71c3_3eea_46f8, 6370),
+        ("geometry.warp.affine_cubic", 0x07bb_b24b_5208_f496, 2352),
+        ("color.rgb_to_hls", 0x6693_c8de_2d2d_8141, 12288),
+        ("color.hls_to_rgb", 0x85ad_6ea5_4362_4152, 12288),
+        ("color.rgb_to_xyz", 0x3442_5ab6_2c6f_5bf3, 12288),
+        ("color.xyz_to_rgb", 0x6a22_d973_d945_b2a2, 12288),
+        ("color.yuv_to_rgb", 0x42fa_256f_071a_c55f, 9216),
+        (
+            "color.yuv_to_rgb.yuyv_709_full",
+            0x70f5_ef40_e0bc_33d7,
+            9216,
+        ),
         ("color.to_luma", 0xd7c4_040a_4855_da7b, 3072),
         ("color.rgb_to_hsv", 0x1e70_1525_bcb5_34e4, 12288),
         ("color.hsv_to_rgb", 0x6b10_c388_40c3_7ff8, 12288),
@@ -654,6 +667,8 @@ mod tests {
             }
             "color.rgb_to_lab" => include_bytes!("../reference/color.rgb_to_lab.bin"),
             "color.lab_to_rgb" => include_bytes!("../reference/color.lab_to_rgb.bin"),
+            "color.rgb_to_luv" => include_bytes!("../reference/color.rgb_to_luv.bin"),
+            "color.luv_to_rgb" => include_bytes!("../reference/color.luv_to_rgb.bin"),
             _ => return None,
         })
     }

@@ -30,6 +30,7 @@ impl NearestResizer {
             metrics: eidos_core::CvMetricsState::new(CvOperationId::GeometryNearestResize),
             linear_x: Vec::new(),
             linear_y: Vec::new(),
+            kernel_tables: Default::default(),
         }
     }
 
@@ -160,6 +161,19 @@ impl NearestResizer {
                 src_rows, args.dst, src_width, src_height, dst_height, dst_width, bpp,
             );
             self.finish_resize_metrics(timer, result, metrics_input)
+        } else if let Some(kernel) =
+            crate::interp_weights::SeparableKernel::from_interpolation(args.interpolation)
+        {
+            let whole = crate::RectI {
+                x: 0,
+                y: 0,
+                width: src_width as u32,
+                height: src_height as u32,
+            };
+            let result = self.resize_kernel_rows(
+                src_rows, args.dst, whole, dst_width, dst_height, bpp, kernel,
+            );
+            self.finish_resize_metrics(timer, result, metrics_input)
         } else {
             if args.interpolation != Interpolation::Nearest {
                 return Err(EidosError::IncompatibleFrames {
@@ -257,13 +271,56 @@ impl NearestResizer {
             Interpolation::Linear | Interpolation::LinearFixedPoint => {
                 resize_roi_linear(src_rows, args.dst, args.src_roi, dst_width, dst_height, bpp)
             }
-            Interpolation::Area | Interpolation::Cubic | Interpolation::Lanczos3 => {
-                Err(EidosError::IncompatibleFrames {
-                    reason: "ROI resize supports nearest and linear interpolation",
-                })
+            Interpolation::Cubic | Interpolation::Lanczos3 => {
+                let kernel =
+                    crate::interp_weights::SeparableKernel::from_interpolation(args.interpolation)
+                        .ok_or(EidosError::IncompatibleFrames {
+                            reason: "unsupported ROI resize interpolation",
+                        })?;
+                self.resize_kernel_rows(
+                    src_rows,
+                    args.dst,
+                    args.src_roi,
+                    dst_width,
+                    dst_height,
+                    bpp,
+                    kernel,
+                )
             }
+            Interpolation::Area => Err(EidosError::IncompatibleFrames {
+                reason: "ROI resize supports nearest, linear, cubic and Lanczos3 interpolation",
+            }),
         };
         self.finish_resize_metrics(timer, result, metrics_input)
+    }
+
+    /// Cubic or Lanczos3 rows over `roi`, reusing the resizer's tap tables.
+    #[allow(clippy::too_many_arguments)]
+    fn resize_kernel_rows(
+        &mut self,
+        src_rows: eidos_core::VisibleRows<'_>,
+        dst: &mut eidos_core::FrameLease,
+        roi: crate::RectI,
+        dst_width: usize,
+        dst_height: usize,
+        bpp: usize,
+        kernel: crate::interp_weights::SeparableKernel,
+    ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
+        self.metrics
+            .select_backend(CvBackendKind::ScalarSpecialized);
+        let result = resize_kernel(
+            &mut self.kernel_tables,
+            src_rows,
+            dst,
+            roi,
+            dst_width,
+            dst_height,
+            bpp,
+            kernel,
+        );
+        self.metrics
+            .record_scratch_high_water(self.kernel_tables.scratch_bytes());
+        result
     }
 
     fn finish_resize_metrics(

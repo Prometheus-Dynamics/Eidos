@@ -14,6 +14,7 @@ pub type EidosResult<T> = Result<T, EidosError>;
 
 pub mod catalog;
 mod helpers;
+mod interp_weights;
 mod pixel;
 mod resize;
 mod transform;

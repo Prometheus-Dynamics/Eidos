@@ -101,7 +101,7 @@ fn remap_grid_reuses_output_capacity_after_unmappable_camera_model() {
 fn geometry_policies_and_fixed_point_maps_are_explicit() {
     assert_eq!(
         Interpolation::Cubic.sampling_kernel(),
-        eidos_sampling::InterpolationKernel::Bicubic { a_milli: -500 }
+        eidos_sampling::InterpolationKernel::Bicubic { a_milli: -750 }
     );
     assert_eq!(
         Interpolation::Lanczos3.sampling_kernel(),

@@ -20,6 +20,8 @@ mod api;
 pub(crate) use api::*;
 mod fast_paths;
 pub(crate) use fast_paths::*;
+mod kernel_remap;
+pub(crate) use kernel_remap::*;
 mod lane_points;
 pub(crate) use lane_points::{
     AffineRowPoints, NearestLanePoints, PerspectiveRowPoints, SpanPoints,

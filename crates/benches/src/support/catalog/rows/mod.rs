@@ -247,6 +247,13 @@ pub(crate) fn append_color_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
         ("ycbcr_to_rgb", YcbcrToRgbFrame::supported_paths()),
         ("rgb_to_lab", RgbToLabFrame::supported_paths()),
         ("lab_to_rgb", LabToRgbFrame::supported_paths()),
+        ("rgb_to_hls", RgbToHlsFrame::supported_paths()),
+        ("hls_to_rgb", HlsToRgbFrame::supported_paths()),
+        ("rgb_to_xyz", RgbToXyzFrame::supported_paths()),
+        ("xyz_to_rgb", XyzToRgbFrame::supported_paths()),
+        ("rgb_to_luv", RgbToLuvFrame::supported_paths()),
+        ("luv_to_rgb", LuvToRgbFrame::supported_paths()),
+        ("yuv_to_rgb", YuvToRgbFrame::supported_paths()),
         ("histogram_color", ColorHistogram::supported_paths()),
         ("joint_histogram", JointHistogram::supported_paths()),
         ("measure_color_stats", ColorStats::supported_paths()),
@@ -369,6 +376,13 @@ pub(crate) fn append_geometry_catalog_paths(rows: &mut Vec<SupportMatrixRow>) {
             FrameWarper::supported_paths(),
         ),
         ("warp_affine_linear", FrameWarper::supported_paths()),
+        ("warp_affine_cubic", FrameWarper::supported_paths()),
+        ("warp_affine_lanczos3", FrameWarper::supported_paths()),
+        ("warp_perspective_linear", FrameWarper::supported_paths()),
+        ("warp_perspective_cubic", FrameWarper::supported_paths()),
+        ("warp_perspective_lanczos3", FrameWarper::supported_paths()),
+        ("remap_cubic", Remapper::supported_paths()),
+        ("remap_lanczos3", Remapper::supported_paths()),
     ] {
         append_paths(rows, "geometry", operation, paths);
     }

@@ -8,6 +8,7 @@ use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixtu
 mod affine;
 mod call_overhead;
 mod fast_paths;
+mod kernel_interp;
 mod linear_fixed;
 mod parallel_warp;
 mod perspective;

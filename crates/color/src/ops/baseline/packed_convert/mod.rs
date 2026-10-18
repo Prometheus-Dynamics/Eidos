@@ -283,6 +283,24 @@ pub(crate) fn convert_packed_color_prepared(
         ColorConversionAlgorithm::YcbcrToRgb => crate::ops::colorspace::YCBCR_TO_RGB,
         ColorConversionAlgorithm::RgbToLab => PackedColorTransform::Row(rgb_to_lab_row),
         ColorConversionAlgorithm::LabToRgb => PackedColorTransform::Row(lab_to_rgb_row),
+        ColorConversionAlgorithm::RgbToHls => {
+            PackedColorTransform::Row(crate::rows::rgb_to_hls_row)
+        }
+        ColorConversionAlgorithm::HlsToRgb => {
+            PackedColorTransform::Row(crate::rows::hls_to_rgb_row)
+        }
+        ColorConversionAlgorithm::RgbToXyz => {
+            PackedColorTransform::Row(crate::rows::rgb_to_xyz_row)
+        }
+        ColorConversionAlgorithm::XyzToRgb => {
+            PackedColorTransform::Row(crate::rows::xyz_to_rgb_row)
+        }
+        ColorConversionAlgorithm::RgbToLuv => {
+            PackedColorTransform::Row(crate::rows::rgb_to_luv_row)
+        }
+        ColorConversionAlgorithm::LuvToRgb => {
+            PackedColorTransform::Row(crate::rows::luv_to_rgb_row)
+        }
     };
     run_packed_transform(
         transform,

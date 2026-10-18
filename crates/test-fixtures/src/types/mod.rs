@@ -25,7 +25,11 @@ pub enum FixtureFormat {
     Rgba,
     Bgra,
     Yuyv,
+    /// `UYVY`: 4:2:2 like [`FixtureFormat::Yuyv`] with chroma first.
+    Uyvy,
     Nv12,
+    /// `NV21`: [`FixtureFormat::Nv12`] with V before U.
+    Nv21,
     BayerRggb,
     BayerBggr,
     BayerGbrg,
@@ -219,7 +223,9 @@ impl FixtureFormat {
             Self::Rgba => FourCc::RGBA,
             Self::Bgra => FourCc::BGRA,
             Self::Yuyv => FourCc::YUYV,
+            Self::Uyvy => FourCc::UYVY,
             Self::Nv12 => FourCc::NV12,
+            Self::Nv21 => FourCc::NV21,
             Self::BayerRggb => FourCc::RGGB,
             Self::BayerBggr => FourCc::BGGR,
             Self::BayerGbrg => FourCc::GBRG,

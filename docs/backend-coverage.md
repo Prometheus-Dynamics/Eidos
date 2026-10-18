@@ -6,12 +6,28 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 1059 | 0 | 0 | 542 |
-| x86 | 1343 | 0 | 0 | 258 |
-| neon | 1273 | 0 | 0 | 328 |
-| rayon | 1392 | 0 | 0 | 209 |
+| portable-simd | 1059 | 312 | 0 | 542 |
+| x86 | 1351 | 304 | 0 | 258 |
+| neon | 1281 | 304 | 0 | 328 |
+| rayon | 1692 | 12 | 0 | 209 |
 
 ## Operations not fully covered
 
 | Crate | Operation | portable-simd | x86 | neon | rayon |
 | --- | --- | --- | --- | --- | --- |
+| color | hls_to_rgb | 0/36 | 0/36 | 0/36 | yes |
+| color | luv_to_rgb | 0/36 | 0/36 | 0/36 | yes |
+| color | rgb_to_hls | 0/36 | 0/36 | 0/36 | yes |
+| color | rgb_to_luv | 0/36 | 0/36 | 0/36 | yes |
+| color | rgb_to_xyz | 0/36 | 0/36 | 0/36 | yes |
+| color | xyz_to_rgb | 0/36 | 0/36 | 0/36 | yes |
+| color | yuv_to_rgb | 0/24 | 0/24 | 0/24 | yes |
+| geometry | remap_cubic | 0/8 | 0/8 | 0/8 | yes |
+| geometry | remap_lanczos3 | 0/8 | 0/8 | 0/8 | yes |
+| geometry | resize_cubic | 0/8 | 0/8 | 0/8 | 2/8 |
+| geometry | resize_lanczos3 | 0/8 | 0/8 | 0/8 | 2/8 |
+| geometry | warp_affine_cubic | 0/8 | 0/8 | 0/8 | yes |
+| geometry | warp_affine_lanczos3 | 0/8 | 0/8 | 0/8 | yes |
+| geometry | warp_perspective_cubic | 0/8 | 0/8 | 0/8 | yes |
+| geometry | warp_perspective_lanczos3 | 0/8 | 0/8 | 0/8 | yes |
+| geometry | warp_perspective_linear | 0/8 | yes | yes | yes |

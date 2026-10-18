@@ -15,8 +15,13 @@ use eidos_core::{EidosResult, FourCc, FrameLease, MaskFrame};
 use crate::{Approx, Digest, digest_bytes, digest_frames, frame_bytes, owned_frame, pattern};
 
 /// The color ops whose tables come from transcendental math: the sRGB
-/// transfer (`powf`) and Lab's `cbrt`. Compared within tolerance.
-pub const TOLERANT: &[&str] = &["color.rgb_to_lab", "color.lab_to_rgb"];
+/// transfer (`powf`) and Lab's and Luv's `cbrt`. Compared within tolerance.
+pub const TOLERANT: &[&str] = &[
+    "color.rgb_to_lab",
+    "color.lab_to_rgb",
+    "color.rgb_to_luv",
+    "color.luv_to_rgb",
+];
 
 /// One output slot of `kind`, or `None` for a kind this set does not run.
 fn slot(kind: IoKind) -> EidosResult<Option<Box<dyn Any>>> {
@@ -159,7 +164,11 @@ pub(crate) fn run(digests: &mut Vec<Digest>, approx: &mut Vec<Approx>) -> EidosR
         // One frame in, any further inputs optional (left out).
         let one_frame = matches!(descriptor.inputs, [port, rest @ ..]
             if port.kind == IoKind::Frame && rest.iter().all(|port| port.optional));
-        if !one_frame || descriptor.name.starts_with("color.bayer") {
+        // Bayer and YUV entries read their own layouts (below).
+        if !one_frame
+            || descriptor.name.starts_with("color.bayer")
+            || descriptor.name == "color.yuv_to_rgb"
+        {
             continue;
         }
         let mut inputs: Vec<Option<&dyn Any>> = alloc::vec![None; descriptor.inputs.len()];
@@ -217,6 +226,45 @@ pub(crate) fn run(digests: &mut Vec<Digest>, approx: &mut Vec<Approx>) -> EidosR
             if let Some(slots) = apply(demosaic, &params, &bayer_input)? {
                 record(name, &slots, TOLERANT, digests, approx)?;
             }
+        }
+    }
+
+    // YUV to RGB over an NV12 frame of the pattern (chroma from the
+    // pattern's mirror), and over a YUYV one in BT.709 full range.
+    if let Some(yuv) = catalog.iter().find(|d| d.name == "color.yuv_to_rgb") {
+        let mut nv12 = eidos_frame::allocate(FourCc::NV12, crate::WIDTH, crate::HEIGHT)?;
+        nv12.visible_rows_mut(0)?.for_each_row_mut(|y, mut row| {
+            for (x, byte) in row.data().iter_mut().enumerate() {
+                *byte = pattern(x, y);
+            }
+        });
+        nv12.visible_rows_mut(1)?.for_each_row_mut(|y, mut row| {
+            for (x, byte) in row.data().iter_mut().enumerate() {
+                *byte = 255 - pattern(x, 2 * y);
+            }
+        });
+        let input: [Option<&dyn Any>; 1] = [Some(&nv12)];
+        if let Some(slots) = apply(yuv, &[], &input)? {
+            record(yuv.name, &slots, TOLERANT, digests, approx)?;
+        }
+        let yuyv = owned_frame(FourCc::YUYV, 2, |x, y, c| {
+            if c == 0 {
+                pattern(x, y)
+            } else {
+                255 - pattern(x, y)
+            }
+        })?;
+        let input: [Option<&dyn Any>; 1] = [Some(&yuyv)];
+        // YuvToRgbParams: format, matrix (BT.709 = 1), range (full = 1).
+        let params = [(1, ParamValue::Enum(1)), (2, ParamValue::Enum(1))];
+        if let Some(slots) = apply(yuv, &params, &input)? {
+            record(
+                "color.yuv_to_rgb.yuyv_709_full",
+                &slots,
+                TOLERANT,
+                digests,
+                approx,
+            )?;
         }
     }
 

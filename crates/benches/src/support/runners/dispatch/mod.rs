@@ -21,6 +21,10 @@ pub(crate) fn run_support_row(
         ("geometry", "resize_linear") => {
             run_resize_row(row, size, iterations, Interpolation::Linear)
         }
+        ("geometry", "resize_cubic") => run_resize_row(row, size, iterations, Interpolation::Cubic),
+        ("geometry", "resize_lanczos3") => {
+            run_resize_row(row, size, iterations, Interpolation::Lanczos3)
+        }
         ("geometry", _) => run_geometry_catalog_row(row, size, iterations),
         ("contour", "connected_component_boundaries") => {
             run_connected_component_boundaries_row(row, size, iterations)

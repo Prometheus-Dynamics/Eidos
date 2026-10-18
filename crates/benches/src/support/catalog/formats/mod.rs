@@ -41,6 +41,9 @@ pub(crate) const ALPHA_NATIVE: &[FourCc] = &[FourCc::RGBA, FourCc::BGRA];
 pub(crate) const BAYER_NATIVE: &[FourCc] =
     &[FourCc::RGGB, FourCc::BGGR, FourCc::GBRG, FourCc::GRBG];
 pub(crate) const COLOR_PLANAR_COSTLY: &[FourCc] = &[FourCc::NV12, FourCc::YUYV];
+/// The YUV layouts `yuv_to_rgb` reads.
+pub(crate) const YUV_CONVERTED: &[FourCc] =
+    &[FourCc::NV12, FourCc::NV21, FourCc::YUYV, FourCc::UYVY];
 pub(crate) const HEATMAP_NATIVE: &[FourCc] = &[FourCc::R8, FourCc::GREY];
 pub(crate) const GEOMETRY_NATIVE: &[FourCc] = &[
     FourCc::R8,

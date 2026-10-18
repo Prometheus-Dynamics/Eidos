@@ -445,12 +445,31 @@ where
             &map,
             LinearMath::FixedPoint,
         ),
-        Interpolation::Area | Interpolation::Cubic | Interpolation::Lanczos3 => {
-            Err(EidosError::IncompatibleFrames {
-                reason: "warp/remap supports nearest and linear interpolation",
-            })
-        }
+        Interpolation::Cubic | Interpolation::Lanczos3 => execute_kernel_remap_rows(
+            src_rows,
+            src_width,
+            src_height,
+            dst,
+            0,
+            dst_width,
+            0,
+            dst_height,
+            bpp,
+            border,
+            &map,
+            kernel_of(interpolation)?,
+        ),
+        Interpolation::Area => Err(UNSUPPORTED_WARP_INTERPOLATION),
     }
+}
+
+const UNSUPPORTED_WARP_INTERPOLATION: EidosError = EidosError::IncompatibleFrames {
+    reason: "warp/remap supports nearest, linear, cubic and Lanczos3 interpolation",
+};
+
+fn kernel_of(interpolation: Interpolation) -> EidosResult<crate::interp_weights::SeparableKernel> {
+    crate::interp_weights::SeparableKernel::from_interpolation(interpolation)
+        .ok_or(UNSUPPORTED_WARP_INTERPOLATION)
 }
 
 /// [`execute_remap_rows`] over a dense full-frame map, whose rows bilinear
@@ -604,11 +623,21 @@ where
             &map,
             LinearMath::FixedPoint,
         ),
-        Interpolation::Area | Interpolation::Cubic | Interpolation::Lanczos3 => {
-            Err(EidosError::IncompatibleFrames {
-                reason: "warp/remap supports nearest and linear interpolation",
-            })
-        }
+        Interpolation::Cubic | Interpolation::Lanczos3 => execute_kernel_remap_rows(
+            src_rows,
+            src_width,
+            src_height,
+            dst,
+            window.x as usize,
+            window.right() as usize,
+            window.y as usize,
+            window.bottom() as usize,
+            bpp,
+            border,
+            &map,
+            kernel_of(interpolation)?,
+        ),
+        Interpolation::Area => Err(UNSUPPORTED_WARP_INTERPOLATION),
     }
 }
 

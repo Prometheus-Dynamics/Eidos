@@ -37,6 +37,8 @@ macro_rules! impl_packed_colorspace_paths {
     };
 }
 
+mod opencv_spaces;
+
 impl_packed_colorspace_paths!(
     RgbToHsvFrame,
     CvOperationId::ColorRgbToHsv,

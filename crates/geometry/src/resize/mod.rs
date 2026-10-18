@@ -2,6 +2,8 @@ mod api;
 pub(crate) use api::*;
 mod fast_paths;
 pub(crate) use fast_paths::*;
+mod kernel;
+pub(crate) use kernel::*;
 mod nearest_kernel;
 pub(crate) use nearest_kernel::*;
 mod pyramid;

@@ -29,11 +29,13 @@ pub use types::{
     ColorHistogramView, ColorMask, ColorMaskArgs, ColorMaskConfig, ColorMaskMaskedArgs,
     ColorMaskRoiArgs, ColorPercentileStats, ColorPercentiles, ColorStats, ColorStatsArgs,
     ColorStatsMaskedArgs, ColorStatsResult, ColorStatsRoiArgs, ColorToLuma, ColorToLumaArgs,
-    ColorToLumaRoiArgs, HighBitDepthColorPolicy, HslRange, HsvRange, HsvToRgbFrame,
+    ColorToLumaRoiArgs, HighBitDepthColorPolicy, HlsToRgbFrame, HslRange, HsvRange, HsvToRgbFrame,
     InPlaceChannelSwap, JointHistogram, JointHistogramArgs, JointHistogramResult,
     JointHistogramView, LabConversionPolicy, LabF32, LabToRgbFrame, LumaCoefficientPolicy,
-    LumaCoefficients, MaskApplicator, MergeMasks, MergeMasksArgs, PreparedColorConvertPlan,
-    RgbToHsvFrame, RgbToLabFrame, RgbToYcbcrFrame, WeightedColorSample, YcbcrToRgbFrame,
+    LumaCoefficients, LuvToRgbFrame, MaskApplicator, MergeMasks, MergeMasksArgs,
+    PreparedColorConvertPlan, RgbToHlsFrame, RgbToHsvFrame, RgbToLabFrame, RgbToLuvFrame,
+    RgbToXyzFrame, RgbToYcbcrFrame, WeightedColorSample, XyzToRgbFrame, YcbcrToRgbFrame, YuvMatrix,
+    YuvRange, YuvToRgbArgs, YuvToRgbConfig, YuvToRgbFrame,
 };
 
 #[cfg(test)]

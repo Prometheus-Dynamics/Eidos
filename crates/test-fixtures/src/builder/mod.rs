@@ -72,8 +72,11 @@ impl FrameFixture {
                 .unwrap_or(ColorSpace::Unknown),
         );
         let format_class = FrameFormatClass::from_fourcc(fourcc);
-        if matches!(self.format, FixtureFormat::Nv12) {
+        if matches!(self.format, FixtureFormat::Nv12 | FixtureFormat::Nv21) {
             return self.build_nv12(format);
+        }
+        if matches!(self.format, FixtureFormat::Uyvy) {
+            return self.build_uyvy(format);
         }
         if matches!(format_class, FrameFormatClass::Compressed) {
             return Ok(self.build_compressed(format, resolution));
@@ -140,6 +143,18 @@ impl FrameFixture {
             let mut uv_rows = frame.visible_rows_mut(1)?;
             uv_rows.for_each_row_mut(|_, mut row| row.data().fill(128));
         }
+        Ok(frame)
+    }
+
+    /// Frame formats Eidos reads only through their planes get a host
+    /// allocation of Styx's layout, the pattern in every byte.
+    fn build_uyvy(self, format: MediaFormat) -> Result<FrameLease, EidosError> {
+        let mut frame = FrameLease::allocate_host_owned(format, 0)?;
+        frame.visible_rows_mut(0)?.for_each_row_mut(|y, mut row| {
+            for (x, byte) in row.data().iter_mut().enumerate() {
+                *byte = pattern_value(self.pattern, x, y);
+            }
+        });
         Ok(frame)
     }
 

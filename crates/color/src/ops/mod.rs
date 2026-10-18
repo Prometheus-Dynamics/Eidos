@@ -253,3 +253,4 @@ mod merge_masks;
 mod policies;
 mod stats;
 mod to_luma;
+mod yuv;

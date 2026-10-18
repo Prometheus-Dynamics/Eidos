@@ -20,10 +20,11 @@ use crate::{
     ColorConversionAlgorithm, ColorConvertArgs, ColorHistogram, ColorHistogramArgs,
     ColorHistogramResult, ColorMask, ColorMaskArgs, ColorMaskConfig, ColorPercentileStats,
     ColorPercentiles, ColorStats, ColorStatsArgs, ColorStatsMaskedArgs, ColorStatsResult,
-    ColorToLuma, ColorToLumaArgs, EidosResult, HslRange, HsvRange, HsvToRgbFrame,
+    ColorToLuma, ColorToLumaArgs, EidosResult, HlsToRgbFrame, HslRange, HsvRange, HsvToRgbFrame,
     InPlaceChannelSwap, JointHistogram, JointHistogramArgs, JointHistogramResult, LabToRgbFrame,
-    LumaCoefficients, MaskApplicator, MergeMasks, MergeMasksArgs, RgbToHsvFrame, RgbToLabFrame,
-    RgbToYcbcrFrame, YcbcrToRgbFrame,
+    LumaCoefficients, LuvToRgbFrame, MaskApplicator, MergeMasks, MergeMasksArgs, RgbToHlsFrame,
+    RgbToHsvFrame, RgbToLabFrame, RgbToLuvFrame, RgbToXyzFrame, RgbToYcbcrFrame, XyzToRgbFrame,
+    YcbcrToRgbFrame, YuvMatrix, YuvRange, YuvToRgbArgs, YuvToRgbConfig, YuvToRgbFrame,
 };
 
 const FRAME_IN: &[OpPort] = &[OpPort::new("frame", IoKind::Frame)];
@@ -85,6 +86,20 @@ pub struct DemosaicParams {
     /// Interpolation.
     #[param(default = BayerDemosaicAlgorithm::Bilinear3x3)]
     pub algorithm: BayerDemosaicAlgorithm,
+}
+
+/// Parameters of `color.yuv_to_rgb`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, eidos_core::OpParams)]
+pub struct YuvToRgbParams {
+    /// Output format.
+    #[param(default = PackedFormat::Bgr3)]
+    pub format: PackedFormat,
+    /// YUV matrix.
+    #[param(default = YuvMatrix::Bt601)]
+    pub matrix: YuvMatrix,
+    /// Sample range.
+    #[param(default = YuvRange::Limited)]
+    pub range: YuvRange,
 }
 
 /// Parameters of `color.convert`.
@@ -236,7 +251,7 @@ impl CatalogOp for ToLumaOp {
     }
 }
 
-/// The six colour-space conversions behind one op.
+/// The colour-space conversions behind one op.
 enum Conversion {
     RgbToHsv(RgbToHsvFrame),
     HsvToRgb(HsvToRgbFrame),
@@ -244,6 +259,12 @@ enum Conversion {
     YcbcrToRgb(YcbcrToRgbFrame),
     RgbToLab(RgbToLabFrame),
     LabToRgb(LabToRgbFrame),
+    RgbToHls(RgbToHlsFrame),
+    HlsToRgb(HlsToRgbFrame),
+    RgbToXyz(RgbToXyzFrame),
+    XyzToRgb(XyzToRgbFrame),
+    RgbToLuv(RgbToLuvFrame),
+    LuvToRgb(LuvToRgbFrame),
 }
 
 impl Conversion {
@@ -255,6 +276,12 @@ impl Conversion {
             ColorConversionAlgorithm::YcbcrToRgb => Self::YcbcrToRgb(YcbcrToRgbFrame::new()),
             ColorConversionAlgorithm::RgbToLab => Self::RgbToLab(RgbToLabFrame::new()),
             ColorConversionAlgorithm::LabToRgb => Self::LabToRgb(LabToRgbFrame::new()),
+            ColorConversionAlgorithm::RgbToHls => Self::RgbToHls(RgbToHlsFrame::new()),
+            ColorConversionAlgorithm::HlsToRgb => Self::HlsToRgb(HlsToRgbFrame::new()),
+            ColorConversionAlgorithm::RgbToXyz => Self::RgbToXyz(RgbToXyzFrame::new()),
+            ColorConversionAlgorithm::XyzToRgb => Self::XyzToRgb(XyzToRgbFrame::new()),
+            ColorConversionAlgorithm::RgbToLuv => Self::RgbToLuv(RgbToLuvFrame::new()),
+            ColorConversionAlgorithm::LuvToRgb => Self::LuvToRgb(LuvToRgbFrame::new()),
         }
     }
 
@@ -266,6 +293,12 @@ impl Conversion {
             Self::YcbcrToRgb(op) => op.apply(args),
             Self::RgbToLab(op) => op.apply(args),
             Self::LabToRgb(op) => op.apply(args),
+            Self::RgbToHls(op) => op.apply(args),
+            Self::HlsToRgb(op) => op.apply(args),
+            Self::RgbToXyz(op) => op.apply(args),
+            Self::XyzToRgb(op) => op.apply(args),
+            Self::RgbToLuv(op) => op.apply(args),
+            Self::LuvToRgb(op) => op.apply(args),
         }
     }
 }
@@ -465,6 +498,42 @@ const OPERATIONS: &[OpDescriptor] = &[
         "Packed 8-bit CIE L*a*b* back to sRGB in the same packed layout.",
         LabToRgbFrame
     ),
+    colorspace!(
+        ColorRgbToHls,
+        "color.rgb_to_hls",
+        "Packed RGB to OpenCV's 8-bit HLS (H = degrees / 2) in the same packed layout (H first).",
+        RgbToHlsFrame
+    ),
+    colorspace!(
+        ColorHlsToRgb,
+        "color.hls_to_rgb",
+        "Packed OpenCV 8-bit HLS (H = degrees / 2) back to RGB in the same packed layout.",
+        HlsToRgbFrame
+    ),
+    colorspace!(
+        ColorRgbToXyz,
+        "color.rgb_to_xyz",
+        "Packed RGB to OpenCV's 8-bit linear D65 CIE XYZ in the same packed layout (X first).",
+        RgbToXyzFrame
+    ),
+    colorspace!(
+        ColorXyzToRgb,
+        "color.xyz_to_rgb",
+        "Packed OpenCV 8-bit CIE XYZ back to RGB in the same packed layout.",
+        XyzToRgbFrame
+    ),
+    colorspace!(
+        ColorRgbToLuv,
+        "color.rgb_to_luv",
+        "Packed sRGB to OpenCV's 8-bit CIE L*u*v* in the same packed layout (L first).",
+        RgbToLuvFrame
+    ),
+    colorspace!(
+        ColorLuvToRgb,
+        "color.luv_to_rgb",
+        "Packed OpenCV 8-bit CIE L*u*v* back to sRGB in the same packed layout.",
+        LuvToRgbFrame
+    ),
     OpDescriptor {
         id: CvOperationId::ColorConvert,
         name: "color.convert",
@@ -539,6 +608,33 @@ const OPERATIONS: &[OpDescriptor] = &[
                 BayerDemosaicToRgb::new_with_algorithm(params.algorithm),
                 Some(params.format.fourcc()),
                 |op, src, dst| op.apply(ColorConvertArgs { src, dst }),
+            )
+        },
+    },
+    OpDescriptor {
+        id: CvOperationId::ColorYuvToRgb,
+        name: "color.yuv_to_rgb",
+        summary: "NV12, NV21, YUYV or UYVY to packed colour (BT.601 or BT.709, limited or full range).",
+        inputs: FRAME_IN,
+        outputs: FRAME_OUT,
+        params: YuvToRgbParams::PARAMS,
+        paths: YuvToRgbFrame::supported_paths,
+        instantiate: |params| {
+            let params = YuvToRgbParams::from_params(params);
+            let config = YuvToRgbConfig {
+                matrix: params.matrix,
+                range: params.range,
+            };
+            frame_to_format(
+                (YuvToRgbFrame::new(), config),
+                Some(params.format.fourcc()),
+                |(op, config), src, dst| {
+                    op.apply(YuvToRgbArgs {
+                        src,
+                        dst,
+                        config: *config,
+                    })
+                },
             )
         },
     },

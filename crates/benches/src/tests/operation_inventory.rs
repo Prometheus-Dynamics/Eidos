@@ -163,11 +163,11 @@ fn support_matrix_reports_declared_and_benchmarkable_paths() {
         .map(|row| (row.crate_name, row.operation))
         .collect::<std::collections::BTreeSet<_>>();
 
-    assert_eq!(rows.len(), 1_622);
-    assert_eq!(benchmarkable_rows, 1_601);
+    assert_eq!(rows.len(), 1_934);
+    assert_eq!(benchmarkable_rows, 1_913);
     assert_eq!(rows.len() - benchmarkable_rows, 21);
-    assert_eq!(operation_keys.len(), 194);
-    assert_eq!(benchmarkable_operation_keys.len(), 182);
+    assert_eq!(operation_keys.len(), 210);
+    assert_eq!(benchmarkable_operation_keys.len(), 198);
     assert!(rows.iter().all(|row| {
         row.benchmarkable
             == crate::support::is_benchmarkable(

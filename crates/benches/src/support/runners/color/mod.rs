@@ -214,6 +214,84 @@ pub(crate) fn run_color_catalog_row(
             }
             operation_metrics = Some(op.metrics().clone());
         }
+        "rgb_to_hls" => {
+            let mut op = RgbToHlsFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "hls_to_rgb" => {
+            let mut op = HlsToRgbFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "rgb_to_xyz" => {
+            let mut op = RgbToXyzFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "xyz_to_rgb" => {
+            let mut op = XyzToRgbFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "rgb_to_luv" => {
+            let mut op = RgbToLuvFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "luv_to_rgb" => {
+            let mut op = LuvToRgbFrame::new();
+            for _ in 0..iterations {
+                op.apply(ColorConvertArgs {
+                    src: &src,
+                    dst: &mut dst,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "yuv_to_rgb" => {
+            let mut op = YuvToRgbFrame::new();
+            for _ in 0..iterations {
+                op.apply(YuvToRgbArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    config: YuvToRgbConfig::default(),
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
         "histogram_color" => {
             let mut op = ColorHistogram::new().with_metrics_level(CvMetricsLevel::Summary);
             for _ in 0..iterations {

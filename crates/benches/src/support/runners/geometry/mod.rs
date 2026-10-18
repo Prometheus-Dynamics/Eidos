@@ -30,6 +30,15 @@ pub(crate) fn run_resize_row(
     )
 }
 
+/// A mild keystone, so perspective rows take the general per-pixel divide.
+const BENCH_KEYSTONE: PerspectiveTransform = PerspectiveTransform {
+    m: [
+        [1.0, 0.02, 0.5],
+        [0.01, 1.0, 0.5],
+        [0.000_02, 0.000_01, 1.0],
+    ],
+};
+
 pub(crate) fn run_geometry_catalog_row(
     row: &SupportMatrixRow,
     size: BenchFrameSize,
@@ -226,6 +235,106 @@ pub(crate) fn run_geometry_catalog_row(
                     dst: &mut dst,
                     dst_to_src: AffineTransform::translation(0.5, 0.5),
                     interpolation: Interpolation::Linear,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "warp_affine_cubic" => {
+            let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
+            for _ in 0..iterations {
+                op.warp_affine(WarpAffineArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    dst_to_src: AffineTransform::translation(0.5, 0.5),
+                    interpolation: Interpolation::Cubic,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "remap_cubic" => {
+            let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
+            for _ in 0..iterations {
+                op.apply(RemapArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    map: &linear_map.points,
+                    interpolation: Interpolation::Cubic,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            retained_buffer_bytes = linear_map.storage_bytes();
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "warp_affine_lanczos3" => {
+            let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
+            for _ in 0..iterations {
+                op.warp_affine(WarpAffineArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    dst_to_src: AffineTransform::translation(0.5, 0.5),
+                    interpolation: Interpolation::Lanczos3,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "remap_lanczos3" => {
+            let mut op = Remapper::new().with_metrics_level(CvMetricsLevel::Summary);
+            for _ in 0..iterations {
+                op.apply(RemapArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    map: &linear_map.points,
+                    interpolation: Interpolation::Lanczos3,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            retained_buffer_bytes = linear_map.storage_bytes();
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "warp_perspective_linear" => {
+            let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
+            for _ in 0..iterations {
+                op.warp_perspective(WarpPerspectiveArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    dst_to_src: BENCH_KEYSTONE,
+                    interpolation: Interpolation::Linear,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "warp_perspective_cubic" => {
+            let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
+            for _ in 0..iterations {
+                op.warp_perspective(WarpPerspectiveArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    dst_to_src: BENCH_KEYSTONE,
+                    interpolation: Interpolation::Cubic,
+                    border: BorderMode::Clamp,
+                })?;
+                checksum = checksum.saturating_add(dst.descriptor().width as u64);
+            }
+            operation_metrics = Some(op.metrics().clone());
+        }
+        "warp_perspective_lanczos3" => {
+            let mut op = FrameWarper::new().with_metrics_level(CvMetricsLevel::Summary);
+            for _ in 0..iterations {
+                op.warp_perspective(WarpPerspectiveArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    dst_to_src: BENCH_KEYSTONE,
+                    interpolation: Interpolation::Lanczos3,
                     border: BorderMode::Clamp,
                 })?;
                 checksum = checksum.saturating_add(dst.descriptor().width as u64);

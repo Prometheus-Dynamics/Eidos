@@ -19,6 +19,10 @@ mod encoded_hsv_rows;
 mod hsv_mask_vector;
 mod hsv_vector;
 mod lab_vector;
+mod opencv_space_rows;
+pub(crate) use opencv_space_rows::{
+    hls_to_rgb_row, luv_to_rgb_row, rgb_to_hls_row, rgb_to_luv_row, rgb_to_xyz_row, xyz_to_rgb_row,
+};
 mod pixel_vector;
 mod stats_vector;
 mod vector_pixels;

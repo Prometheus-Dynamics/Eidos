@@ -780,11 +780,18 @@ no node; the flow planners report under the ids of `motion.sparse_flow` and
 | `eidos:color.ycbcr_to_rgb` | `frame`: frame | `frame`: frame |  |
 | `eidos:color.rgb_to_lab` | `frame`: frame | `frame`: frame |  |
 | `eidos:color.lab_to_rgb` | `frame`: frame | `frame`: frame |  |
-| `eidos:color.convert` | `frame`: frame | `frame`: frame | `algorithm` (`rgb_to_hsv` of rgb_to_hsv/hsv_to_rgb/rgb_to_ycbcr/ycbcr_to_rgb/rgb_to_lab/lab_to_rgb) |
+| `eidos:color.rgb_to_hls` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.hls_to_rgb` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.rgb_to_xyz` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.xyz_to_rgb` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.rgb_to_luv` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.luv_to_rgb` | `frame`: frame | `frame`: frame |  |
+| `eidos:color.convert` | `frame`: frame | `frame`: frame | `algorithm` (`rgb_to_hsv` of rgb_to_hsv/hsv_to_rgb/rgb_to_ycbcr/ycbcr_to_rgb/rgb_to_lab/lab_to_rgb/rgb_to_hls/hls_to_rgb/rgb_to_xyz/xyz_to_rgb/rgb_to_luv/luv_to_rgb) |
 | `eidos:color.channel_swap` | `frame`: frame | `frame`: frame | `format` (`bgr3` of rgb3/bgr3/rg24/bg24/rgba/bgra) |
 | `eidos:color.swap_red_blue` | `frame`: frame | `frame`: frame |  |
 | `eidos:color.bayer_to_luma` | `frame`: frame | `frame`: frame |  |
 | `eidos:color.bayer_demosaic` | `frame`: frame | `frame`: frame | `format` (`rgb3` of rgb3/bgr3/rg24/bg24/rgba/bgra), `algorithm` (`bilinear` of bilinear/green_smoothed_bilinear) |
+| `eidos:color.yuv_to_rgb` | `frame`: frame | `frame`: frame | `format` (`bgr3` of rgb3/bgr3/rg24/bg24/rgba/bgra), `matrix` (`bt601` of bt601/bt709), `range` (`limited` of limited/full) |
 | `eidos:color.adjust` | `frame`: frame | `frame`: frame | `brightness` (0, -255..=255), `contrast` (1, 0..=10), `saturation` (1, 0..=10), `hue_degrees` (0, -360..=360) |
 | `eidos:color.alpha_premultiply` | `frame`: frame | `frame`: frame |  |
 | `eidos:color.alpha_unpremultiply` | `frame`: frame | `frame`: frame |  |

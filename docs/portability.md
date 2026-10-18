@@ -118,6 +118,8 @@ differ by one quantization level:
 | `filter.recursive_gaussian` | `exp` (coefficients) |
 | `filter.gradient`, `filter.non_max_suppression` | `atan2` (orientation) |
 | `color.rgb_to_lab`, `color.lab_to_rgb` | `powf` (sRGB transfer), `cbrt` |
+| `color.rgb_to_luv`, `color.luv_to_rgb` | `powf` (sRGB transfer), `cbrt` |
+| `geometry` Lanczos3 resize, warps and remaps | `sin_cos` (tap weights) |
 | `calibration` Rodrigues rotation | `sin`, `cos` |
 | motion flow planning | `atan2` (no image output) |
 

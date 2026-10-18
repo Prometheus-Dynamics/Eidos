@@ -157,6 +157,7 @@ pub struct NearestResizer {
     pub(crate) metrics: CvMetricsState,
     pub(crate) linear_x: Vec<ResizeLinearIndex>,
     pub(crate) linear_y: Vec<ResizeLinearIndex>,
+    pub(crate) kernel_tables: crate::resize::ResizeKernelTables,
 }
 
 #[derive(Clone, Copy, Debug, Default)]

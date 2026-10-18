@@ -1,7 +1,9 @@
-//! eidos-geometry in the op set: resize (nearest and bilinear), rotate,
-//! flip, crop, a dense remap, and affine and perspective warps, all through
-//! the catalog. Their math is exact without std (`floor`, `round`,
-//! `mul_add` and plain arithmetic), so every output is digested.
+//! eidos-geometry in the op set: resize (nearest, bilinear and bicubic),
+//! rotate, flip, crop, a dense remap, and affine and perspective warps
+//! (bilinear, and bicubic for the affine one), all through the catalog.
+//! Their math is exact without std (`floor`, `round`, `round_ties_even`,
+//! `mul_add` and plain arithmetic), so every output is digested. Lanczos3
+//! weights take a `sin_cos` and stay out of the set.
 
 use alloc::vec::Vec;
 use core::any::Any;
@@ -13,9 +15,10 @@ use eidos_sampling::{DenseRemapMap, RemapPoint};
 
 use crate::{Digest, apply_frame_op, digest, find};
 
-/// `Interpolation`'s variants by index (`Nearest`, `Linear`).
+/// `Interpolation`'s variants by index (`Nearest`, `Linear`, `Cubic`).
 const NEAREST: ParamValue = ParamValue::Enum(0);
 const LINEAR: ParamValue = ParamValue::Enum(1);
+const CUBIC: ParamValue = ParamValue::Enum(4);
 
 /// A one-frame op: its catalog name, its digest name and parameters over
 /// the defaults.
@@ -25,7 +28,7 @@ type FrameOp = (&'static str, &'static str, &'static [(usize, ParamValue)]);
 pub(crate) fn run(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosResult<()> {
     let catalog = eidos_geometry::catalog::operations();
     let frame: [Option<&dyn Any>; 1] = [Some(src)];
-    let frame_ops: [FrameOp; 6] = [
+    let frame_ops: [FrameOp; 8] = [
         // Down by a non-integer factor, then up.
         (
             "geometry.resize",
@@ -43,6 +46,24 @@ pub(crate) fn run(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosResult<()
                 (0, ParamValue::Int(91)),
                 (1, ParamValue::Int(70)),
                 (2, LINEAR),
+            ],
+        ),
+        (
+            "geometry.resize",
+            "geometry.resize.cubic_down",
+            &[
+                (0, ParamValue::Int(37)),
+                (1, ParamValue::Int(29)),
+                (2, CUBIC),
+            ],
+        ),
+        (
+            "geometry.resize",
+            "geometry.resize.cubic_up",
+            &[
+                (0, ParamValue::Int(91)),
+                (1, ParamValue::Int(70)),
+                (2, CUBIC),
             ],
         ),
         (
@@ -124,6 +145,20 @@ pub(crate) fn run(src: &FrameLease, digests: &mut Vec<Digest>) -> EidosResult<()
             let out = apply_frame_op(warp, &params, &inputs)?;
             digests.push(digest(name, &out)?);
         }
+        let (name, transform) = (
+            "geometry.warp.affine_cubic",
+            PerspectiveTransform {
+                m: [[0.93, -0.31, 9.4], [0.27, 0.95, -6.2], [0.0, 0.0, 1.0]],
+            },
+        );
+        let inputs: [Option<&dyn Any>; 2] = [Some(src), Some(&transform)];
+        let params = [
+            (0, ParamValue::Int(56)),
+            (1, ParamValue::Int(42)),
+            (2, CUBIC),
+        ];
+        let out = apply_frame_op(warp, &params, &inputs)?;
+        digests.push(digest(name, &out)?);
     }
     Ok(())
 }

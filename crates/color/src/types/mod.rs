@@ -137,6 +137,12 @@ pub enum ColorConversionAlgorithm {
     YcbcrToRgb,
     RgbToLab,
     LabToRgb,
+    RgbToHls,
+    HlsToRgb,
+    RgbToXyz,
+    XyzToRgb,
+    RgbToLuv,
+    LuvToRgb,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -284,6 +290,82 @@ pub struct RgbToLabFrame {
 }
 
 pub struct LabToRgbFrame {
+    pub(crate) metrics: CvMetricsState,
+}
+
+/// The YUV matrix of [`YuvToRgbFrame`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, eidos_core::ParamEnum)]
+pub enum YuvMatrix {
+    /// ITU-R BT.601 (Kr = 0.299, Kb = 0.114), OpenCV's matrix.
+    #[default]
+    Bt601,
+    /// ITU-R BT.709 (Kr = 0.2126, Kb = 0.0722).
+    Bt709,
+}
+
+/// The sample range of [`YuvToRgbFrame`].
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, eidos_core::ParamEnum)]
+pub enum YuvRange {
+    /// Y in 16..=235 and chroma in 16..=240 (studio swing), OpenCV's range.
+    #[default]
+    Limited,
+    /// Y and chroma over 0..=255 (full swing, as JPEG).
+    Full,
+}
+
+/// Matrix and range of a YUV to RGB conversion; the default is OpenCV's
+/// BT.601 limited range.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct YuvToRgbConfig {
+    pub matrix: YuvMatrix,
+    pub range: YuvRange,
+}
+
+pub struct YuvToRgbArgs<'a> {
+    /// `NV12`, `NV21`, `YUYV` or `UYVY`.
+    pub src: &'a FrameLease,
+    /// A packed RGB/BGR frame (with or without alpha, which is set to 255)
+    /// of the same size.
+    pub dst: &'a mut FrameLease,
+    pub config: YuvToRgbConfig,
+}
+
+/// NV12, NV21, YUYV or UYVY to packed RGB/BGR (OpenCV's
+/// `COLOR_YUV2RGB_NV12`, `_NV21`, `_YUYV` and `_UYVY` and their BGR and
+/// alpha forms), for BT.601 or BT.709 in limited or full range.
+pub struct YuvToRgbFrame {
+    pub(crate) metrics: CvMetricsState,
+}
+
+/// Packed RGB to OpenCV's 8-bit HLS (`COLOR_RGB2HLS`): H = degrees / 2,
+/// L and S scaled to 0..=255, in the same packed layout (H first).
+pub struct RgbToHlsFrame {
+    pub(crate) metrics: CvMetricsState,
+}
+
+/// OpenCV's 8-bit HLS back to packed RGB (`COLOR_HLS2RGB`).
+pub struct HlsToRgbFrame {
+    pub(crate) metrics: CvMetricsState,
+}
+
+/// Packed RGB to OpenCV's 8-bit CIE XYZ (`COLOR_RGB2XYZ`: linear D65, no
+/// gamma; Z saturates at 255), X first.
+pub struct RgbToXyzFrame {
+    pub(crate) metrics: CvMetricsState,
+}
+
+/// OpenCV's 8-bit CIE XYZ back to packed RGB (`COLOR_XYZ2RGB`).
+pub struct XyzToRgbFrame {
+    pub(crate) metrics: CvMetricsState,
+}
+
+/// Packed sRGB to OpenCV's 8-bit CIE L*u*v* (`COLOR_RGB2Luv`), L first.
+pub struct RgbToLuvFrame {
+    pub(crate) metrics: CvMetricsState,
+}
+
+/// OpenCV's 8-bit CIE L*u*v* back to packed sRGB (`COLOR_Luv2RGB`).
+pub struct LuvToRgbFrame {
     pub(crate) metrics: CvMetricsState,
 }
 

@@ -21,7 +21,15 @@ pub enum Interpolation {
     LinearFixedPoint,
     /// Box average; integer downscale ratios.
     Area,
+    /// Bicubic over 4x4 taps with OpenCV's `INTER_CUBIC` kernel
+    /// (`A = -0.75`). Resize uses OpenCV's half-pixel coordinates and 11-bit
+    /// fixed-point weights; warps and remaps weight the taps by the source
+    /// point's exact `f32` fraction, as [`Interpolation::Linear`] does.
     Cubic,
+    /// Lanczos with `a = 3` over 6x6 taps, weights normalized to sum to one.
+    /// OpenCV's `INTER_LANCZOS4` is the `a = 4`, 8x8 kernel; this one reads
+    /// fewer taps and rings less, and otherwise follows the same resize,
+    /// warp and remap arithmetic as [`Interpolation::Cubic`].
     Lanczos3,
 }
 
@@ -30,7 +38,7 @@ impl Interpolation {
         match self {
             Self::Nearest => InterpolationKernel::Nearest,
             Self::Linear | Self::LinearFixedPoint | Self::Area => InterpolationKernel::Bilinear,
-            Self::Cubic => InterpolationKernel::Bicubic { a_milli: -500 },
+            Self::Cubic => InterpolationKernel::Bicubic { a_milli: -750 },
             Self::Lanczos3 => InterpolationKernel::Lanczos { lobes: 3 },
         }
     }

@@ -40,6 +40,18 @@ pub fn support_matrix_rows() -> Vec<SupportMatrixRow> {
     );
     append_paths(
         &mut rows,
+        "geometry",
+        "resize_cubic",
+        NearestResizer::supported_paths(),
+    );
+    append_paths(
+        &mut rows,
+        "geometry",
+        "resize_lanczos3",
+        NearestResizer::supported_paths(),
+    );
+    append_paths(
+        &mut rows,
         "contour",
         "connected_component_boundaries",
         ContourFinder::supported_paths(),

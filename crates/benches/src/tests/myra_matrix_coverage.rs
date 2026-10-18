@@ -29,20 +29,20 @@ fn myra_manifest_and_catalog_counts_are_machine_checked() {
 
     assert_eq!(MYRA_OPERATION_VARIANTS.len(), 130);
     assert_eq!(variant_keys.len(), MYRA_OPERATION_VARIANTS.len());
-    assert_eq!(inventory.support_rows, 1_622);
-    assert_eq!(inventory.benchmarkable_support_rows, 1_601);
-    assert_eq!(inventory.internal_operations.len(), 194);
-    assert_eq!(inventory.public_operations.len(), 191);
-    assert_eq!(inventory.benchmark_eligible_operations.len(), 182);
-    assert_eq!(inventory.benchmark_eligible_public_operations.len(), 179);
+    assert_eq!(inventory.support_rows, 1_934);
+    assert_eq!(inventory.benchmarkable_support_rows, 1_913);
+    assert_eq!(inventory.internal_operations.len(), 210);
+    assert_eq!(inventory.public_operations.len(), 207);
+    assert_eq!(inventory.benchmark_eligible_operations.len(), 198);
+    assert_eq!(inventory.benchmark_eligible_public_operations.len(), 195);
     assert_eq!(inventory.manifest_variants, 130);
     assert_eq!(inventory.represented_operations.len(), 81);
     assert_eq!(inventory.directly_represented_operations.len(), 81);
     assert_eq!(inventory.represented_public_operations.len(), 79);
     assert_eq!(inventory.represented_internal_operations.len(), 2);
-    assert_eq!(inventory.eligible_missing_operations.len(), 100);
+    assert_eq!(inventory.eligible_missing_operations.len(), 116);
     assert_eq!(inventory.policy_excluded_public_operations.len(), 12);
-    assert_eq!(inventory.unrepresented_public_operations.len(), 112);
+    assert_eq!(inventory.unrepresented_public_operations.len(), 128);
     assert!(inventory.unknown_manifest_targets.is_empty());
     assert!(inventory.unknown_public_targets.is_empty());
     assert!(inventory.ineligible_manifest_targets.is_empty());
@@ -218,11 +218,11 @@ fn myra_manifest_locks_current_policy_exclusions() {
 #[test]
 fn myra_coverage_markdown_keeps_support_and_opencv_coverage_separate() {
     let markdown = myra_matrix_coverage_markdown();
-    assert!(markdown.contains("Support-benchmarkable format rows | 1601"));
+    assert!(markdown.contains("Support-benchmarkable format rows | 1913"));
     assert!(markdown.contains("Configured Myra variants | 130"));
     assert!(markdown.contains("Myra-represented public identities | 79"));
-    assert!(markdown.contains("Eligible public identities missing Myra coverage | 100"));
-    assert!(markdown.contains("| geometry | 15 | 10 | 5 | 0 | 5 |"));
+    assert!(markdown.contains("Eligible public identities missing Myra coverage | 116"));
+    assert!(markdown.contains("| geometry | 24 | 10 | 14 | 0 | 14 |"));
     assert!(markdown.contains("`filter/prewitt_edges`"));
     assert!(markdown.contains("warp_perspective_keystone_nearest_replicate"));
 
