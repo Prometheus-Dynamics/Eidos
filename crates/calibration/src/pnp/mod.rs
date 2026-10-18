@@ -18,6 +18,7 @@
 //! Nothing here allocates: the square solver works on arrays and the
 //! refinement streams its normal equations over the caller's slices.
 
+use crate::types::mat3_mul;
 use crate::{
     CameraCalibration, PixelCoordinate, Point2, Point3, RobustLoss, RodriguesVector,
     RotationMatrix3, Se3Transform, Translation3, homography::solve_linear_8x8,
@@ -256,7 +257,7 @@ fn ippe_rotations(j: [[f64; 2]; 2], p: f64, q: f64) -> Option<(RotationMatrix3, 
             [c0[2], c1[2], c2[2]],
         ];
         RotationMatrix3 {
-            m: mat_mul(rv, local),
+            m: mat3_mul(rv, local),
         }
     };
     Some((rotation(1.0), rotation(-1.0)))
@@ -500,7 +501,7 @@ fn apply_step(pose: &Se3Transform, step: &[f64; 6]) -> Se3Transform {
     });
     Se3Transform {
         rotation: RotationMatrix3 {
-            m: mat_mul(delta.m, pose.rotation.m),
+            m: mat3_mul(delta.m, pose.rotation.m),
         },
         translation: Translation3 {
             x: pose.translation.x + step[3],
@@ -553,16 +554,6 @@ fn transpose(m: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
         [m[0][1], m[1][1], m[2][1]],
         [m[0][2], m[1][2], m[2][2]],
     ]
-}
-
-fn mat_mul(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    let mut m = [[0.0; 3]; 3];
-    for (r, row) in m.iter_mut().enumerate() {
-        for (c, value) in row.iter_mut().enumerate() {
-            *value = a[r][0] * b[0][c] + a[r][1] * b[1][c] + a[r][2] * b[2][c];
-        }
-    }
-    m
 }
 
 fn mat_vec(m: [[f64; 3]; 3], v: [f64; 3]) -> [f64; 3] {

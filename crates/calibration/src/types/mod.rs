@@ -525,3 +525,16 @@ pub struct MultiCameraCalibrationPlan {
     pub target_board_models_owned_here: bool,
     pub diagnostics_owned_here: bool,
 }
+
+/// The product of two 3x3 matrices, summed in the order `k = 0, 1, 2`.
+pub(crate) fn mat3_mul(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    let mut out = [[0.0; 3]; 3];
+    for i in 0..3 {
+        for j in 0..3 {
+            for k in 0..3 {
+                out[i][j] += a[i][k] * b[k][j];
+            }
+        }
+    }
+    out
+}

@@ -8,6 +8,7 @@
 //! The object points are planar (`z = 0`); each [`crate::CalibrationView`]
 //! gives its object `(x, y)` in the target's metres and the observed pixels.
 
+use crate::types::mat3_mul;
 use crate::{
     CalibrationSolveError, CalibrationView, CameraCalibration, CameraIntrinsics,
     DistortionCoefficients, LensModel, RodriguesVector, RotationMatrix3, Translation3,
@@ -600,18 +601,6 @@ fn normalizing(points: impl Iterator<Item = [f64; 2]>) -> (f64, f64, f64) {
 
 fn apply_norm(t: (f64, f64, f64), p: [f64; 2]) -> (f64, f64) {
     (t.0 * (p[0] - t.1), t.0 * (p[1] - t.2))
-}
-
-fn mat3_mul(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    let mut out = [[0.0; 3]; 3];
-    for i in 0..3 {
-        for j in 0..3 {
-            for k in 0..3 {
-                out[i][j] += a[i][k] * b[k][j];
-            }
-        }
-    }
-    out
 }
 
 /// Zhang's intrinsics from the view homographies with zero skew. Returns
