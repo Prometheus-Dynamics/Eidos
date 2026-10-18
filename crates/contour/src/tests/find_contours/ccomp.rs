@@ -463,3 +463,79 @@ fn suzuki_abe_ccomp_border_following_reuses_scratch_with_stale_empty_rows() {
         }
     );
 }
+
+fn ccomp_mask_from_rows(rows: &[&str]) -> eidos_core::MaskFrame {
+    let mut mask = FrameFixture::new(FixtureSize {
+        width: rows[0].len() as u32,
+        height: rows.len() as u32,
+    })
+    .build_mask()
+    .expect("mask");
+    mask.as_frame_mut()
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, byte) in rows[y].bytes().enumerate() {
+                row.data()[x] = if byte == b'#' { 255 } else { 0 };
+            }
+        });
+    mask
+}
+
+#[test]
+fn suzuki_abe_ccomp_border_following_reports_holes_of_nested_thin_rings() {
+    let mask = ccomp_mask_from_rows(&[
+        "...........",
+        ".#########.",
+        ".#.......#.",
+        ".#.#####.#.",
+        ".#.#...#.#.",
+        ".#.#.#.#.#.",
+        ".#.#...#.#.",
+        ".#.#####.#.",
+        ".#.......#.",
+        ".#########.",
+        "...........",
+    ]);
+    let mut finder = ContourFinder::new(ContourFinderConfig {
+        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+        approximation: ContourApproximationMode::ChainApproxSimple,
+        ..ContourFinderConfig::default()
+    });
+
+    let contours = finder
+        .apply(ContourFinderArgs { mask: &mask })
+        .expect("contours")
+        .clone();
+    let hierarchy = finder.hierarchy().to_vec();
+
+    // Ring A, its hole, ring B, its hole, the dot. The zero right neighbour of
+    // a ring's left column belongs to the hole, so the outer trace must not
+    // mark it as seen or the hole start is skipped.
+    assert_eq!(contours.items.len(), 5);
+    assert_eq!(finder.external_indices().collect::<Vec<_>>(), vec![0]);
+    assert_eq!(finder.hole_indices().collect::<Vec<_>>(), vec![1, 3]);
+    assert_eq!(
+        hierarchy
+            .iter()
+            .map(|entry| entry.parent)
+            .collect::<Vec<_>>(),
+        vec![None, Some(0), Some(1), Some(2), Some(3)]
+    );
+    assert_eq!(hierarchy[0].first_child, Some(1));
+    assert_eq!(hierarchy[2].first_child, Some(3));
+    assert!(contours.items[1].points.contains(&PointI { x: 2, y: 1 }));
+    assert!(contours.items[3].points.contains(&PointI { x: 4, y: 3 }));
+    assert_eq!(contours.items[4].points, vec![PointI { x: 5, y: 5 }]);
+    // Outer point order is unchanged by the fix.
+    assert_eq!(
+        contours.items[0].points,
+        vec![
+            PointI { x: 1, y: 1 },
+            PointI { x: 9, y: 1 },
+            PointI { x: 9, y: 9 },
+            PointI { x: 1, y: 9 },
+            PointI { x: 1, y: 2 },
+        ]
+    );
+}

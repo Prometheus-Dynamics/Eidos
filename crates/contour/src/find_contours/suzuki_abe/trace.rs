@@ -65,7 +65,15 @@ fn translate_contour_points(points: &mut [PointI], roi_offset: PointI) {
     }
 }
 
-pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
+/// `EXAMINED_RIGHT` picks how a border pixel is marked as having background
+/// on its right: true follows Suzuki-Abe (only when the neighbour search
+/// examined that zero pixel), which the hole hierarchy needs; false marks
+/// every pixel whose right neighbour is zero, the rule external-only traces
+/// and `trace_run_outer_contours` share.
+pub(crate) fn trace_suzuki_abe_border_u8<
+    const CHAIN_APPROX_SIMPLE: bool,
+    const EXAMINED_RIGHT: bool,
+>(
     labels: &mut [u8],
     point_buffers: &mut Vec<Vec<PointI>>,
     roi_offset: PointI,
@@ -133,7 +141,12 @@ pub(crate) fn trace_suzuki_abe_border_u8<const CHAIN_APPROX_SIMPLE: bool>(
             &mut emitted_direction,
         );
 
-        if suzuki_low_u8(labels[current_index + 1]) == 0 {
+        let right_seen = if EXAMINED_RIGHT {
+            suzuki_right_zero_examined(previous_direction, next_direction)
+        } else {
+            suzuki_low_u8(labels[current_index + 1]) == 0
+        };
+        if right_seen {
             labels[current_index] = nbd | SUZUKI_U8_RIGHT_FLAG;
         } else if labels[current_index] == 1 {
             labels[current_index] = nbd;
@@ -228,8 +241,16 @@ pub(crate) fn trace_suzuki_abe_border_u8_mark_only(
     point_count
 }
 
+/// `EXAMINED_RIGHT` picks how a border pixel is marked as having background
+/// on its right: true follows Suzuki-Abe (only when the neighbour search
+/// examined that zero pixel), which the hole hierarchy needs; false marks
+/// every pixel whose right neighbour is zero, the rule external-only traces
+/// and `trace_run_outer_contours` share.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn trace_suzuki_abe_border<const CHAIN_APPROX_SIMPLE: bool>(
+pub(crate) fn trace_suzuki_abe_border<
+    const CHAIN_APPROX_SIMPLE: bool,
+    const EXAMINED_RIGHT: bool,
+>(
     labels: &mut [i32],
     point_buffers: &mut Vec<Vec<PointI>>,
     roi_offset: PointI,
@@ -283,7 +304,15 @@ pub(crate) fn trace_suzuki_abe_border<const CHAIN_APPROX_SIMPLE: bool>(
         );
 
         if let Some(index) = suzuki_index(width, height, current.x, current.y) {
-            if suzuki_label(labels, width, height, current.x + 1, current.y) == 0 {
+            let right_seen = if EXAMINED_RIGHT {
+                suzuki_right_zero_examined(
+                    suzuki_direction_index_unchecked(current.x, current.y, previous.x, previous.y),
+                    suzuki_direction_index_unchecked(current.x, current.y, next.x, next.y),
+                )
+            } else {
+                suzuki_label(labels, width, height, current.x + 1, current.y) == 0
+            };
+            if right_seen {
                 labels[index] = -nbd;
             } else if labels[index] == 1 {
                 labels[index] = nbd;
@@ -374,8 +403,16 @@ pub(crate) fn trace_suzuki_abe_border_discard(
     measurement.finish()
 }
 
+/// `EXAMINED_RIGHT` picks how a border pixel is marked as having background
+/// on its right: true follows Suzuki-Abe (only when the neighbour search
+/// examined that zero pixel), which the hole hierarchy needs; false marks
+/// every pixel whose right neighbour is zero, the rule external-only traces
+/// and `trace_run_outer_contours` share.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
+pub(crate) fn trace_suzuki_abe_border_i16<
+    const CHAIN_APPROX_SIMPLE: bool,
+    const EXAMINED_RIGHT: bool,
+>(
     labels: &mut [i16],
     point_buffers: &mut Vec<Vec<PointI>>,
     roi_offset: PointI,
@@ -445,7 +482,15 @@ pub(crate) fn trace_suzuki_abe_border_i16<const CHAIN_APPROX_SIMPLE: bool>(
             },
         );
 
-        if current.x as usize + 1 >= width || labels[current_index + 1] == 0 {
+        let right_seen = if EXAMINED_RIGHT {
+            suzuki_right_zero_examined(
+                suzuki_direction_index_unchecked(current.x, current.y, previous.x, previous.y),
+                suzuki_direction_index_unchecked(current.x, current.y, next.x, next.y),
+            )
+        } else {
+            current.x as usize + 1 >= width || labels[current_index + 1] == 0
+        };
+        if right_seen {
             labels[current_index] = -nbd;
         } else if labels[current_index] == 1 {
             labels[current_index] = nbd;

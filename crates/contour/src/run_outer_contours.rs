@@ -392,14 +392,14 @@ pub(crate) type PhaseClock = eidos_core::stage_timing::NoLapClock;
 /// `visit` also gets the phase clock and the phase times, to split its own
 /// work into phases; whatever it does not lap is counted as `extract`.
 ///
-/// The byte-mask path is not plain Suzuki-Abe: it marks a border pixel as
-/// "right of a border" whenever its right neighbour is background, not only
-/// when the search examined it. A hole whose left edge pixel already lies on
-/// a traced border is then never started as a hole, and the first unvisited
-/// run start to its right starts an outer trace around it instead. This
-/// replays that scan per run: a run start not yet visited starts an emitted
-/// trace from the west, and a run end not yet visited starts a hole trace
-/// from the east that only marks pixels.
+/// The external-only byte-mask path is not plain Suzuki-Abe: it marks a
+/// border pixel as "right of a border" whenever its right neighbour is
+/// background, not only when the search examined it. A hole whose left edge
+/// pixel already lies on a traced border is then never started as a hole,
+/// and the first unvisited run start to its right starts an outer trace
+/// around it instead. This replays that scan per run: a run start not yet
+/// visited starts an emitted trace from the west, and a run end not yet
+/// visited starts a hole trace from the east that only marks pixels.
 pub(crate) fn trace_run_outer_contours<F>(
     runs: &CompactRunImage,
     gate: RunComponentGate,
