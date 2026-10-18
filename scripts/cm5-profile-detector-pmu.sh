@@ -10,7 +10,7 @@ CM5 still suite with PMU counters enabled only around each loaded-image detector
 call. Input loading and result writing are excluded from both timing and PMU.
 
 Options:
-  --host USER@HOST       CM5 ssh target. Default: root@172.31.250.1
+  --host USER@HOST       board ssh target. Default: $EIDOS_AARCH64_HOST (required)
   --pass PASS            sshpass password. Default: root. Empty uses plain ssh.
   --remote-root DIR      CM5 still-suite dir with manifest.csv.
   --threads N            RAYON_NUM_THREADS for detector. Default: 2
@@ -28,7 +28,7 @@ USAGE
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-host="${CM5_HOST:-root@172.31.250.1}"
+host="${EIDOS_AARCH64_HOST:-}"
 pass="${CM5_PASS:-root}"
 remote_root="${CM5_ROOT:?set CM5_ROOT to the stills directory on the board}"
 threads="${RAYON_NUM_THREADS:-2}"
@@ -84,6 +84,7 @@ if [[ -n "$pass" ]]; then
 fi
 
 ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+[[ -n "${host}" ]] || { echo "error: no board: pass --host USER@HOST or set EIDOS_AARCH64_HOST" >&2; exit 2; }
 ssh_base=(ssh "${ssh_opts[@]}" "$host")
 if [[ -n "$pass" ]]; then
   ssh_base=(sshpass -p "$pass" ssh "${ssh_opts[@]}" "$host")

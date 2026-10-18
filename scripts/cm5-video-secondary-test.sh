@@ -4,7 +4,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-host="${CM5_HOST:-root@172.31.250.1}"
+host="${EIDOS_AARCH64_HOST:-}"
 password="${CM5_PASS:-root}"
 raw_input="${CM5_VIDEO_RAW:?set CM5_VIDEO_RAW to the recorded test video (raw gray) on this host}"
 remote_bin="${CM5_VIDEO_BIN:-/tmp/eidos_detect_raw_stream_current}"
@@ -84,6 +84,7 @@ fi
 [[ -x "$binary" ]] || { echo "missing binary: $binary" >&2; exit 1; }
 
 ssh_opts=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
+[[ -n "${host}" ]] || { echo "error: no board: pass --host USER@HOST or set EIDOS_AARCH64_HOST" >&2; exit 2; }
 ssh_cmd=(ssh "${ssh_opts[@]}" "$host")
 scp_cmd=(scp -O "${ssh_opts[@]}")
 if [[ -n "$password" ]]; then

@@ -16,7 +16,7 @@ This script:
      artifacts back into a local metrics/cm5-fastedge-runs/<run_id> folder
 
 Defaults:
-  host:        root@172.31.250.1
+  host:        required: --host USER@HOST or $EIDOS_AARCH64_HOST
   password:    root
   remote data: $CM5_ROOT (required, the stills directory on the board)
   threads:     2

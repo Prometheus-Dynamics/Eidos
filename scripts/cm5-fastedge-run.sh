@@ -12,7 +12,7 @@ Options:
   --extra-case NAME:ENV... Add a case after the defaults. May be repeated.
   --preset NAME            Built-in case set: current, speed, legacy, none (default: current).
   --out DIR                Local archive root (default: metrics/cm5-fastedge-runs).
-  --host USER@HOST         CM5 ssh target (default: root@172.31.250.1).
+  --host USER@HOST         board ssh target (default: $EIDOS_AARCH64_HOST, required).
   --pass PASS              sshpass password (default: root). Empty uses plain ssh.
   --remote-root DIR        CM5 corpus root containing manifest.csv.
   --remote-bin PATH        CM5 binary install path (default: /tmp/eidos_detect_image_current).
@@ -107,7 +107,7 @@ abort_cleanup() {
 trap cleanup_tmp_files EXIT
 trap abort_cleanup INT TERM
 
-cm5_host="${CM5_HOST:-root@172.31.250.1}"
+cm5_host="${EIDOS_AARCH64_HOST:-}"
 cm5_pass="${CM5_PASS:-root}"
 cm5_root="${CM5_ROOT:?set CM5_ROOT to the stills directory on the board}"
 cm5_bin="${CM5_BIN:-/tmp/eidos_detect_image_current}"
@@ -422,6 +422,7 @@ ssh_opts=(
   -o ServerAliveInterval="$cm5_ssh_alive_interval"
   -o ServerAliveCountMax="$cm5_ssh_alive_count"
 )
+[[ -n "${cm5_host}" ]] || { echo "error: no board: pass --host USER@HOST or set EIDOS_AARCH64_HOST" >&2; exit 2; }
 ssh_base=(ssh "${ssh_opts[@]}" "$cm5_host")
 scp_base=(scp -O "${ssh_opts[@]}")
 if [[ -n "$cm5_pass" ]]; then
