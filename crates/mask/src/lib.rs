@@ -70,8 +70,6 @@ mod run_interval_merge;
 mod run_label;
 mod run_materialize;
 mod run_morphology;
-mod signedoff_components;
-mod signedoff_dim_mask;
 mod telemetry;
 mod threshold;
 mod tile_mean;
@@ -1215,9 +1213,6 @@ pub use run_morphology::{
     TraceCurrentByteMaskOpen3ForegroundPublishReport,
     TraceCurrentByteMaskOpen3ForegroundPublishScratch,
     TraceCurrentByteMaskOpen3ForegroundPublisher,
-};
-pub use signedoff_dim_mask::{
-    SignedOffDimEvidence, SignedOffDimMaskArgs, SignedOffDimMaskBuilder, SignedOffDimMaskScratch,
 };
 pub use threshold::OtsuThreshold;
 pub use tile_mean::{
