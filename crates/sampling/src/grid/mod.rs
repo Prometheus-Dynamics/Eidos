@@ -123,16 +123,7 @@ pub fn sample_cell_grid_luma_into(
     dst: &mut [u8],
 ) -> EidosResult<()> {
     let mut column_sums = Vec::new();
-    sample_cell_grid_luma_with_scratch(
-        mode,
-        border,
-        src,
-        source,
-        grid,
-        cell,
-        dst,
-        &mut column_sums,
-    )
+    sample_cell_grid_luma_with_scratch(mode, border, src, source, grid, cell, dst, &mut column_sums)
 }
 
 /// [`sample_cell_grid_luma_into`] with the caller's scratch row for the

@@ -5,14 +5,14 @@ use std::{
     str::FromStr,
 };
 
+#[cfg(feature = "json")]
+use eidos_core::PlaneLayout;
 use eidos_core::{
     BufferPool, ColorSpace, CvBackendKind, CvDimensions, CvEventKind, CvOperationId,
     CvOperationMetrics, CvOutputStorage, CvParallelismKind, CvPathKind, EidosError,
     ExternalBacking, FourCc, FrameLease, FrameMeta, FrameMutability, MediaFormat, OperationContext,
     RasterRole, Resolution, plane_layout_with_stride,
 };
-#[cfg(feature = "json")]
-use eidos_core::PlaneLayout;
 use eidos_frame::{FrameFormatClass, LumaPolicy, roi_view, visible_row_bytes};
 #[cfg(feature = "json")]
 use smallvec::SmallVec;
