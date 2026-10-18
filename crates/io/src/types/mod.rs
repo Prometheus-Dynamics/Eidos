@@ -2,6 +2,7 @@ use std::{path::Path, sync::Arc};
 
 use eidos_core::{CvOperationMetrics, EidosError, FrameLease, RasterRole};
 use eidos_frame::FrameRoi;
+#[cfg(feature = "json")]
 use serde::{Deserialize, Serialize};
 
 pub const DEBUG_IO_FEATURE_NOTE: &str = "encoded image IO should remain behind explicit features";
@@ -79,7 +80,8 @@ impl<'a, P: AsRef<Path>> WriteDebugBundle<'a, P> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct RawFrameSpec {
     pub fourcc: String,
     pub width: u32,
@@ -128,7 +130,8 @@ pub struct LoadFixtureBundle<P: AsRef<Path>> {
     pub directory: P,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct FrameMetadataReport {
     pub schema_version: u32,
     pub role: String,
@@ -142,7 +145,8 @@ pub struct FrameMetadataReport {
     pub planes: Vec<PlaneMetadataReport>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct PlaneMetadataReport {
     pub index: usize,
     pub stride: usize,
@@ -151,7 +155,8 @@ pub struct PlaneMetadataReport {
     pub height: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct DebugImageWriteReport {
     pub schema_version: u32,
     pub source_fourcc: String,
@@ -162,7 +167,8 @@ pub struct DebugImageWriteReport {
     pub operations: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct DebugImageLoadReport {
     pub schema_version: u32,
     pub source_format: String,
@@ -177,7 +183,8 @@ pub struct DebugImageLoadReport {
     pub metrics: CvOperationMetrics,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct RawFrameLoadReport {
     pub schema_version: u32,
     pub source_format: String,
@@ -193,7 +200,8 @@ pub struct RawFrameLoadReport {
     pub metrics: CvOperationMetrics,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct DebugBundleManifest {
     pub schema_version: u32,
     pub metadata_path: String,
@@ -202,7 +210,8 @@ pub struct DebugBundleManifest {
     pub include_padding: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct FixtureBundleManifest {
     pub schema_version: u32,
     pub fourcc: String,
@@ -214,7 +223,8 @@ pub struct FixtureBundleManifest {
     pub planes: Vec<FixturePlaneManifest>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct FixturePlaneManifest {
     pub index: usize,
     pub path: String,
@@ -223,7 +233,8 @@ pub struct FixturePlaneManifest {
     pub stride: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct OperationDiagnosticReport {
     pub schema_version: u32,
     pub context: String,
@@ -231,7 +242,8 @@ pub struct OperationDiagnosticReport {
     pub messages: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct OperationDiagnosticsBundle {
     pub schema_version: u32,
     pub frame: FrameMetadataReport,
@@ -239,7 +251,8 @@ pub struct OperationDiagnosticsBundle {
     pub diagnostic: OperationDiagnosticReport,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct RawPlaneSidecar {
     pub schema_version: u32,
     pub fourcc: String,
@@ -249,7 +262,8 @@ pub struct RawPlaneSidecar {
     pub planes: Vec<FixturePlaneManifest>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct RawPlaneStreamReport {
     pub schema_version: u32,
     pub plane_count: usize,
@@ -257,7 +271,8 @@ pub struct RawPlaneStreamReport {
     pub include_padding: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(feature = "json", derive(Serialize, Deserialize))]
 pub struct IoFormatSupport {
     pub format: &'static str,
     pub direction: &'static str,

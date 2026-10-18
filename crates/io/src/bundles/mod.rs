@@ -1,4 +1,5 @@
 use super::*;
+#[cfg(feature = "json")]
 pub fn write_debug_bundle<P: AsRef<Path>>(
     args: WriteDebugBundle<'_, P>,
 ) -> EidosResult<DebugBundleManifest> {
@@ -212,6 +213,7 @@ impl ExternalBacking for RawFrameExternalBacking {
     }
 }
 
+#[cfg(feature = "json")]
 pub fn read_raw_frame_spec(path: impl AsRef<Path>) -> EidosResult<RawFrameSpec> {
     let file = File::open(path)?;
     serde_json::from_reader(file)
@@ -219,12 +221,14 @@ pub fn read_raw_frame_spec(path: impl AsRef<Path>) -> EidosResult<RawFrameSpec> 
         .map_err(Into::into)
 }
 
+#[cfg(feature = "json")]
 pub fn write_raw_frame_spec(path: impl AsRef<Path>, spec: &RawFrameSpec) -> EidosResult<()> {
     let file = File::create(path)?;
     serde_json::to_writer_pretty(file, spec).map_err(std::io::Error::other)?;
     Ok(())
 }
 
+#[cfg(feature = "json")]
 pub fn load_raw_frame_with_sidecar<P: AsRef<Path>, Q: AsRef<Path>>(
     args: LoadRawFrameWithSidecar<P, Q>,
 ) -> EidosResult<FrameLease> {
@@ -235,6 +239,7 @@ pub fn load_raw_frame_with_sidecar<P: AsRef<Path>, Q: AsRef<Path>>(
     })
 }
 
+#[cfg(feature = "json")]
 pub fn write_fixture_bundle<P: AsRef<Path>>(
     args: WriteFixtureBundle<'_, P>,
 ) -> EidosResult<FixtureBundleManifest> {
@@ -275,6 +280,7 @@ pub fn write_fixture_bundle<P: AsRef<Path>>(
     Ok(manifest)
 }
 
+#[cfg(feature = "json")]
 pub fn read_fixture_bundle_manifest(path: impl AsRef<Path>) -> EidosResult<FixtureBundleManifest> {
     let file = File::open(path)?;
     serde_json::from_reader(file)
@@ -282,6 +288,7 @@ pub fn read_fixture_bundle_manifest(path: impl AsRef<Path>) -> EidosResult<Fixtu
         .map_err(Into::into)
 }
 
+#[cfg(feature = "json")]
 pub fn write_fixture_bundle_manifest(
     path: impl AsRef<Path>,
     manifest: &FixtureBundleManifest,
@@ -291,6 +298,7 @@ pub fn write_fixture_bundle_manifest(
     Ok(())
 }
 
+#[cfg(feature = "json")]
 pub fn load_fixture_bundle<P: AsRef<Path>>(args: LoadFixtureBundle<P>) -> EidosResult<FrameLease> {
     let directory = args.directory.as_ref();
     let manifest = read_fixture_bundle_manifest(directory.join("manifest.json"))?;
@@ -373,6 +381,7 @@ pub fn raw_plane_sidecar(
     })
 }
 
+#[cfg(feature = "json")]
 pub fn write_raw_plane_sidecar(
     path: impl AsRef<Path>,
     sidecar: &RawPlaneSidecar,
@@ -382,6 +391,7 @@ pub fn write_raw_plane_sidecar(
     Ok(())
 }
 
+#[cfg(feature = "json")]
 pub(super) fn load_fixture_bundle_from_manifest(
     directory: &Path,
     manifest: &FixtureBundleManifest,

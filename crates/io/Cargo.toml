@@ -9,10 +9,10 @@ rust-version.workspace = true
 description = "Optional debug and test IO helpers for Eidos."
 
 [dependencies]
-eidos-core = { workspace = true, features = ["std", "serde"] }
+eidos-core = { workspace = true, features = ["std"] }
 eidos-frame = { workspace = true, features = ["std"] }
-serde.workspace = true
-serde_json.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 smallvec.workspace = true
 png = { workspace = true, optional = true }
 zune-jpeg = { workspace = true, optional = true }
@@ -21,7 +21,9 @@ zune-jpeg = { workspace = true, optional = true }
 eidos-test-fixtures = { workspace = true, features = ["std"] }
 
 [features]
-default = []
+default = ["json"]
+# JSON reports, bundles and the serde derives on their types.
+json = ["dep:serde", "dep:serde_json", "eidos-core/serde"]
 labels = ["eidos-core/labels"]
 # PNG decode and encode (`decode_png`, `encode_png`, ...).
 png = ["dep:png"]

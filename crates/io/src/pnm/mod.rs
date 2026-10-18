@@ -3,6 +3,7 @@ use super::*;
 mod codec;
 pub use codec::*;
 
+#[cfg(feature = "json")]
 pub(super) fn write_debug_preview(
     frame: &FrameLease,
     directory: &Path,
@@ -187,6 +188,7 @@ pub fn write_ppm_roi_with_report<P: AsRef<Path>>(
     Ok(report)
 }
 
+#[cfg(feature = "json")]
 pub fn write_debug_image_report(
     path: impl AsRef<Path>,
     report: &DebugImageWriteReport,

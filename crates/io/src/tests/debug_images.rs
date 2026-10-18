@@ -1,6 +1,7 @@
 use super::*;
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn fixture_bundle_saves_manifest_and_round_trips_padding() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 2,
@@ -50,6 +51,7 @@ pub(super) fn fixture_bundle_saves_manifest_and_round_trips_padding() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn fixture_bundle_can_load_visible_bytes_and_reconstruct_padding() {
     let base = std::env::temp_dir().join(format!("eidos-fixture-visible-{}", std::process::id()));
     fs::create_dir_all(base.join("planes")).expect("dir");
@@ -84,6 +86,7 @@ pub(super) fn fixture_bundle_can_load_visible_bytes_and_reconstruct_padding() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn fixture_bundle_rejects_unsupported_schema() {
     let base = std::env::temp_dir().join(format!("eidos-fixture-bad-{}", std::process::id()));
     fs::create_dir_all(&base).expect("dir");
@@ -118,6 +121,7 @@ pub(super) fn fixture_bundle_rejects_unsupported_schema() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn fixture_bundle_rejects_empty_planes_non_contiguous_indices_and_bad_lengths() {
     let base = std::env::temp_dir().join(format!("eidos-fixture-invalid-{}", std::process::id()));
     fs::create_dir_all(base.join("planes")).expect("dir");
@@ -356,6 +360,7 @@ pub(super) fn ppm_writer_reports_no_conversion_for_rgb_source() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn ppm_writer_reports_bgra_reorder_and_alpha_drop() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 1,

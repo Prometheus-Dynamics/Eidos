@@ -56,6 +56,7 @@ pub(super) fn frame_metadata_report_keeps_json_ready_shape() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn writes_pretty_json_metadata_report() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
@@ -106,6 +107,7 @@ pub(super) fn markdown_and_text_reports_are_explicit_debug_outputs() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn operation_diagnostic_reports_use_core_operation_context() {
     let context = OperationContext::new("eidos-filter", "kernel").with_stage("validate");
     let report = operation_diagnostic_report(context, "ok", ["checked R8 support"]);
@@ -126,6 +128,7 @@ pub(super) fn operation_diagnostic_reports_use_core_operation_context() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn operation_metrics_reports_render_markdown_and_compact_json() {
     let metrics = CvOperationMetrics {
         operation_id: CvOperationId::MaskThresholdLuma,
@@ -274,6 +277,7 @@ pub(super) fn raw_plane_dump_can_preserve_or_strip_padding() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn raw_planes_can_stream_and_emit_sidecar_metadata() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
@@ -311,6 +315,7 @@ pub(super) fn raw_planes_can_stream_and_emit_sidecar_metadata() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn debug_bundle_writes_metadata_planes_and_luma_preview() {
     let frame = FrameFixture::new(FixtureSize {
         width: 2,
@@ -349,6 +354,7 @@ pub(super) fn debug_bundle_writes_metadata_planes_and_luma_preview() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn debug_bundle_can_include_padding_and_rgb_preview() {
     let mut frame = FrameFixture::new(FixtureSize {
         width: 1,
@@ -686,6 +692,7 @@ pub(super) fn raw_frame_load_rejects_zero_dimensions_and_too_small_stride() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn raw_frame_spec_sidecar_round_trips_json() {
     let path = std::env::temp_dir().join(format!("eidos-raw-spec-{}.json", std::process::id()));
     let spec = RawFrameSpec {
@@ -706,6 +713,7 @@ pub(super) fn raw_frame_spec_sidecar_round_trips_json() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn raw_frame_load_uses_metadata_sidecar() {
     let base = std::env::temp_dir().join(format!("eidos-raw-sidecar-{}", std::process::id()));
     fs::create_dir_all(&base).expect("dir");
@@ -737,6 +745,7 @@ pub(super) fn raw_frame_load_uses_metadata_sidecar() {
 }
 
 #[test]
+#[cfg(feature = "json")]
 pub(super) fn raw_frame_sidecar_load_rejects_invalid_json() {
     let base = std::env::temp_dir().join(format!("eidos-raw-bad-sidecar-{}", std::process::id()));
     fs::create_dir_all(&base).expect("dir");

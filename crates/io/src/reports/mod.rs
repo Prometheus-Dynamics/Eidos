@@ -106,6 +106,7 @@ pub fn write_markdown_metadata_report(
     Ok(())
 }
 
+#[cfg(feature = "json")]
 pub fn write_json_metadata_report(
     path: impl AsRef<Path>,
     report: &FrameMetadataReport,
@@ -115,6 +116,7 @@ pub fn write_json_metadata_report(
     Ok(())
 }
 
+#[cfg(feature = "json")]
 pub fn write_frame_metadata_json(
     path: impl AsRef<Path>,
     frame: &FrameLease,
@@ -137,6 +139,7 @@ pub fn operation_diagnostic_report(
     }
 }
 
+#[cfg(feature = "json")]
 pub fn write_operation_diagnostic_json(
     path: impl AsRef<Path>,
     report: &OperationDiagnosticReport,
@@ -354,6 +357,7 @@ pub fn operation_diagnostics_bundle(
     })
 }
 
+#[cfg(feature = "json")]
 pub fn write_operation_metrics_json(
     path: impl AsRef<Path>,
     metrics: &CvOperationMetrics,
@@ -371,6 +375,7 @@ pub fn write_operation_metrics_markdown(
     Ok(())
 }
 
+#[cfg(feature = "json")]
 pub fn write_operation_diagnostics_bundle_json(
     path: impl AsRef<Path>,
     bundle: &OperationDiagnosticsBundle,
