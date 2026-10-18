@@ -970,7 +970,7 @@ fn tracked_template_takes_the_pose_tails() {
 }
 
 /// A real frame of 16h5 tags on a wall (`testing/apriltag16h5_wall`): the
-/// tracked template, with the tracking ports a camera host sets, reports
+/// tracked template, with example tracking settings, reports
 /// on a full search and the tracked frames after it exactly what the
 /// tracked detector built from its default parameters reports, the three
 /// tags of the frame included. With the 36h11 family the same graph reports

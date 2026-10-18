@@ -188,7 +188,7 @@ fn scene(index: usize) -> FrameLease {
 }
 
 /// The tracked 16h5 template as one node, or as the group, with the
-/// tracking ports a camera host sets.
+/// example tracking settings.
 fn graph(single_node: bool) -> HostGraph<HandlerRegistry> {
     let registry = registry();
     let template = TrackedDetectorTemplate {
