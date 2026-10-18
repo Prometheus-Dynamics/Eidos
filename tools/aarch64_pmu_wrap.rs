@@ -201,7 +201,7 @@ fn run() -> Result<u8, String> {
     let mut child = Command::new("/bin/sh")
         .arg("-c")
         .arg("kill -STOP $$; exec \"$@\"")
-        .arg("cm5-pmu-child")
+        .arg("aarch64-pmu-child")
         .args(&command)
         .spawn()
         .map_err(|err| format!("failed to spawn child: {err}"))?;
@@ -275,7 +275,7 @@ fn run() -> Result<u8, String> {
 }
 
 fn usage() -> String {
-    "usage: cm5_pmu_wrap [--output counters.csv] -- command [args...]".into()
+    "usage: aarch64_pmu_wrap [--output counters.csv] -- command [args...]".into()
 }
 
 fn open_event(pid: c_int, def: EventDef) -> Result<RawFd, String> {

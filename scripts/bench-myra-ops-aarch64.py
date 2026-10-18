@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-build and run the reproducible Myra operation matrix on a CM5.
+"""Cross-build and run the reproducible Myra operation matrix on a aarch64 board.
 
 The benchmark payload is published atomically only after local and remote
 SHA-256 verification. The remote runner requires the performance governor,
@@ -34,7 +34,7 @@ from typing import Iterable, Sequence
 TARGET = "aarch64-unknown-linux-gnu"
 TARGET_CPU = "cortex-a76"
 RUSTFLAGS = f"-C target-cpu={TARGET_CPU}"
-DEFAULT_REMOTE_ROOT = "/tmp/eidos-myra-ops-cm5"
+DEFAULT_REMOTE_ROOT = "/tmp/eidos-myra-ops-aarch64"
 FULL_MATRIX_NAMED_OPERATION_VARIANTS = 130
 FULL_MATRIX_CELL_COUNT = 1_482
 IN_PLACE_RESET_BANK_CAPACITY = 4
@@ -476,9 +476,9 @@ def full_expected_cells() -> frozenset[CellKey]:
     for format_name in PACKED_FORMATS:
         cells.add(("color_apply_mask", "apply_mask_luma128", format_name, format_name))
     if len(EXPECTED_OPERATIONS) != FULL_MATRIX_NAMED_OPERATION_VARIANTS:
-        raise AssertionError("CM5 operation manifest count is stale")
+        raise AssertionError("aarch64 board operation manifest count is stale")
     if len(cells) != FULL_MATRIX_CELL_COUNT:
-        raise AssertionError("CM5 operation/format manifest count is stale")
+        raise AssertionError("aarch64 board operation/format manifest count is stale")
     return frozenset(cells)
 
 
@@ -543,7 +543,7 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             "Cross-build eight exact AArch64 profiles of the 130-variant/1482-cell "
-            "Myra operation matrix, publish them atomically to a CM5, run the "
+            "Myra operation matrix, publish them atomically to a aarch64 board, run the "
             "calibrated suite, and archive all evidence."
         )
     )
@@ -555,7 +555,7 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
             bench_output_root()
             / "eidos-bench"
             / "myra-ops-bench"
-            / f"cm5-{timestamp}"
+            / f"aarch64-{timestamp}"
         ),
         help=(
             "exact output directory (default: EIDOS_BENCH_OUTPUT_ROOT/eidos-bench/"
@@ -569,7 +569,7 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
     )
     parser.add_argument(
         "--remote-root",
-        default=os.environ.get("CM5_MYRA_REMOTE_ROOT", DEFAULT_REMOTE_ROOT),
+        default=os.environ.get("EIDOS_AARCH64_MYRA_REMOTE_ROOT", DEFAULT_REMOTE_ROOT),
         help=f"remote staging root (default: {DEFAULT_REMOTE_ROOT})",
     )
     parser.add_argument("--rayon-threads", type=positive_int, default=4)
@@ -602,21 +602,21 @@ def parse_args(repo_root: Path) -> argparse.Namespace:
     parser.add_argument("--connect-timeout", type=positive_int, default=10)
     parser.add_argument(
         "--build-cpus",
-        default=os.environ.get("CM5_BUILD_CPUSET", ""),
+        default=os.environ.get("EIDOS_AARCH64_BUILD_CPUSET", ""),
         help=(
             "optional Linux CPU-list for the local Cross launcher and container "
-            "(for example 0-9,11-23; default: CM5_BUILD_CPUSET or unrestricted)"
+            "(for example 0-9,11-23; default: EIDOS_AARCH64_BUILD_CPUSET or unrestricted)"
         ),
     )
     parser.add_argument(
         "--plain-ssh",
         action="store_true",
-        help="ignore CM5_PASS and use plain SSH authentication",
+        help="ignore EIDOS_AARCH64_PASS and use plain SSH authentication",
     )
     parser.add_argument(
         "--keep-remote",
         action="store_true",
-        help="retain the verified payload and result archive on the CM5",
+        help="retain the verified payload and result archive on the aarch64 board",
     )
     parser.add_argument(
         "--keep-build-dir",
@@ -840,7 +840,7 @@ def build_profiles(
         if re.search(r"(?:^|\s)--cpuset-cpus(?:=|\s)", container_opts):
             raise RuntimeError(
                 "CROSS_CONTAINER_OPTS already supplies --cpuset-cpus; use only "
-                "--build-cpus/CM5_BUILD_CPUSET so the recorded build plan is unambiguous"
+                "--build-cpus/EIDOS_AARCH64_BUILD_CPUSET so the recorded build plan is unambiguous"
             )
         environment["CROSS_CONTAINER_OPTS"] = (
             f"{container_opts} --cpuset-cpus={args.build_cpus}"
@@ -989,11 +989,11 @@ def remote_runner_source() -> str:
 
         machine="$(uname -m)"
         if [[ "$machine" != aarch64 && "$machine" != arm64 ]]; then
-          echo "expected an AArch64 CM5, found machine=$machine" >&2
+          echo "expected an AArch64 aarch64 board, found machine=$machine" >&2
           exit 1
         fi
         if [[ -z "$device_model" ]]; then
-          echo "cannot verify CM5 identity from device-tree or /proc/cpuinfo" >&2
+          echo "cannot verify aarch64 board identity from device-tree or /proc/cpuinfo" >&2
           exit 1
         fi
         if [[ "$device_model" != *"Compute Module 5"* ]]; then
@@ -1205,7 +1205,7 @@ def normalize_remote_root(value: str) -> str:
 class Remote:
     def __init__(self, args: argparse.Namespace) -> None:
         validate_remote_host(args.host)
-        password = "" if args.plain_ssh else os.environ.get("CM5_PASS", "root")
+        password = "" if args.plain_ssh else os.environ.get("EIDOS_AARCH64_PASS", "root")
         self.host = args.host
         self.remote_root = normalize_remote_root(args.remote_root)
         self.password = password
@@ -1357,15 +1357,15 @@ def pull_remote_results(
     result = remote.run(make_archive)
     match = re.findall(r"\b[0-9a-f]{64}\b", result.stdout)
     if not match:
-        raise RuntimeError("CM5 did not return a result-archive SHA-256")
+        raise RuntimeError("aarch64 board did not return a result-archive SHA-256")
     expected = match[-1]
-    partial = output_dir / "cm5_results.tar.partial"
-    final = output_dir / "cm5_results.tar"
+    partial = output_dir / "aarch64_results.tar.partial"
+    final = output_dir / "aarch64_results.tar"
     remote.download(archive, partial)
     actual = sha256_file(partial)
     if actual != expected:
         raise RuntimeError(
-            f"CM5 result archive hash mismatch (remote={expected}, local={actual})"
+            f"aarch64 board result archive hash mismatch (remote={expected}, local={actual})"
         )
     partial.replace(final)
     return final, expected
@@ -1615,7 +1615,7 @@ def validate_rows(
 
     expected_cells = selected_expected_cells(args.operations)
     if not expected_cells:
-        raise RuntimeError("planned CM5 operation selection contains no cells")
+        raise RuntimeError("planned aarch64 board operation selection contains no cells")
     planned_operations = sorted(selected_operations(args.operations))
     scalar_cells = {
         tuple(row[field] for field in CELL_KEY_FIELDS)
@@ -1623,14 +1623,14 @@ def validate_rows(
     }
     if scalar_cells != expected_cells:
         raise RuntimeError(
-            "scalar CM5 output does not contain the exact planned operation/format cells: "
+            "scalar aarch64 board output does not contain the exact planned operation/format cells: "
             f"missing={sorted(expected_cells - scalar_cells)}, "
             f"unexpected={sorted(scalar_cells - expected_cells)}"
         )
     scalar_operations = sorted({cell[1] for cell in scalar_cells})
     if scalar_operations != planned_operations:
         raise RuntimeError(
-            "CM5 output does not contain the exact planned operation set: "
+            "aarch64 board output does not contain the exact planned operation set: "
             f"planned={planned_operations}, actual={scalar_operations}"
         )
     expected_samples = {str(index) for index in range(args.samples)}
@@ -1885,7 +1885,7 @@ def write_report(
         remote_artifacts / "state" / "governor_after_restore.tsv"
     )
     with path.open("w", encoding="utf-8") as output:
-        output.write("# Myra operations CM5 feature matrix\n\n")
+        output.write("# Myra operations aarch64 board feature matrix\n\n")
         output.write(f"- Result: {'PASS' if checksums_valid else 'FAIL'}\n")
         output.write(f"- Input SHA-256: `{input_sha256}`\n")
         output.write(f"- Source aggregate SHA-256: `{source_sha256}`\n")
@@ -1893,7 +1893,7 @@ def write_report(
         output.write(
             "- Release optimization: `opt-level=3`, fat LTO, one codegen unit\n"
         )
-        output.write(f"- CM5 host: `{args.host}`\n")
+        output.write(f"- aarch64 board host: `{args.host}`\n")
         output.write(
             "- Device identity: remotely verified Compute Module 5 / AArch64\n"
         )
@@ -1979,7 +1979,7 @@ def write_provenance(
 ) -> None:
     git_status = git_output(repo_root, "status", "--porcelain")
     with path.open("w", encoding="utf-8") as output:
-        output.write("# format=eidos-myra-ops-cm5-v2\n")
+        output.write("# format=eidos-myra-ops-aarch64-v2\n")
         output.write("# raw_csv_schema_version=2\n")
         output.write(
             f"# reference_kind_vocabulary={REFERENCE_KIND_VOCABULARY}\n"
@@ -2037,8 +2037,8 @@ def write_provenance(
         output.write("# remote_payload_verified_before_and_after=true\n")
         output.write(f"# source_manifest_sha256={source.aggregate_sha256}\n")
         output.write("# source_manifest=source_manifest.sha256\n")
-        output.write(f"# cm5_result_archive_sha256={result_archive_sha256}\n")
-        output.write(f"# cm5_payload_archive_sha256={payload_sha256}\n")
+        output.write(f"# aarch64_result_archive_sha256={result_archive_sha256}\n")
+        output.write(f"# aarch64_payload_archive_sha256={payload_sha256}\n")
         output.write(f"# checksums_valid={str(checksums_valid).lower()}\n")
         output.write(f"# git_commit={git_output(repo_root, 'rev-parse', 'HEAD')}\n")
         output.write(f"# git_dirty={str(git_status not in ('', 'unknown')).lower()}\n")
@@ -2199,7 +2199,7 @@ def real_main(args: argparse.Namespace, repo_root: Path) -> int:
     if args.build_cpus:
         required += ("taskset",)
     missing = [name for name in required if shutil.which(name) is None]
-    password = "" if args.plain_ssh else os.environ.get("CM5_PASS", "root")
+    password = "" if args.plain_ssh else os.environ.get("EIDOS_AARCH64_PASS", "root")
     if password and shutil.which("sshpass") is None:
         missing.append("sshpass")
     if missing:
@@ -2230,7 +2230,7 @@ def real_main(args: argparse.Namespace, repo_root: Path) -> int:
     require_input_hash(args.input, input_sha256, "during the pre-build quiet interval")
 
     run_id = planned_run_id(repo_root)
-    build_dir = repo_root / "target" / "myra-ops-cm5-build" / run_id
+    build_dir = repo_root / "target" / "myra-ops-aarch64-build" / run_id
     records: list[BinaryRecord] = []
     remote: Remote | None = None
     remote_dir = f"{args.remote_root.rstrip('/')}/{run_id}"
@@ -2255,15 +2255,15 @@ def real_main(args: argparse.Namespace, repo_root: Path) -> int:
         runner.write_text(remote_runner_source(), encoding="utf-8")
         runner.chmod(0o755)
         write_payload_manifest(payload_dir)
-        payload_tar = args.output_dir / "cm5_payload.tar"
+        payload_tar = args.output_dir / "aarch64_payload.tar"
         create_deterministic_tar(payload_dir, payload_tar)
         payload_sha256 = sha256_file(payload_tar)
 
         remote = Remote(args)
         print(f"Publishing verified payload atomically to {args.host}:{remote_dir}")
         remote_dir = publish_payload(remote, run_id, payload_tar, payload_sha256)
-        remote_log = args.output_dir / "cm5_remote_stdout.log"
-        print("Running CM5 profile matrix...", flush=True)
+        remote_log = args.output_dir / "aarch64_remote_stdout.log"
+        print("Running aarch64 board profile matrix...", flush=True)
         return_code = run_remote_suite(remote, remote_dir, args, remote_log)
         try:
             result_archive, result_archive_sha256 = pull_remote_results(
@@ -2273,19 +2273,19 @@ def real_main(args: argparse.Namespace, repo_root: Path) -> int:
             if return_code == 0:
                 raise
             raise RuntimeError(
-                f"CM5 suite failed with exit code {return_code}; result retrieval also failed; "
+                f"aarch64 board suite failed with exit code {return_code}; result retrieval also failed; "
                 f"see {remote_log}"
             )
         remote_artifacts = args.output_dir / "remote"
         extract_tar_safely(result_archive, remote_artifacts)
         if return_code != 0:
             raise RuntimeError(
-                f"CM5 suite failed with exit code {return_code}; partial evidence was archived"
+                f"aarch64 board suite failed with exit code {return_code}; partial evidence was archived"
             )
         if not (remote_artifacts / "suite_complete").is_file():
-            raise RuntimeError("CM5 suite did not emit its completion marker")
-        require_stable_source(repo_root, initial_source, "during the CM5 benchmark run")
-        require_input_hash(args.input, input_sha256, "during the CM5 benchmark run")
+            raise RuntimeError("aarch64 board suite did not emit its completion marker")
+        require_stable_source(repo_root, initial_source, "during the aarch64 board benchmark run")
+        require_input_hash(args.input, input_sha256, "during the aarch64 board benchmark run")
 
         raw_dir = args.output_dir / "raw"
         raw_dir.mkdir()
@@ -2363,10 +2363,10 @@ def real_main(args: argparse.Namespace, repo_root: Path) -> int:
             args.output_dir,
         )
         require_stable_source(
-            repo_root, initial_source, "while finalizing the CM5 evidence"
+            repo_root, initial_source, "while finalizing the aarch64 board evidence"
         )
         require_input_hash(
-            args.input, input_sha256, "while finalizing the CM5 evidence"
+            args.input, input_sha256, "while finalizing the aarch64 board evidence"
         )
         hashes_path = write_hash_manifest(args.output_dir)
         print(f"Raw CSVs:            {raw_dir}")

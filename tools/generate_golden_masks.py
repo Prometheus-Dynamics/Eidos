@@ -363,7 +363,7 @@ def main():
     ap.add_argument("--images", default="testing/aruco16h5_webcam_cases")
     ap.add_argument(
         "--detections",
-        default="metrics/cm5-fastedge-runs-codegen1/20260625T165410Z_17ce868f7e47_c8c738f8b109_80edff3db1e0/remote/results/current_r01/detections_all.csv",
+        default="metrics/aarch64-fastedge-runs-codegen1/20260625T165410Z_17ce868f7e47_c8c738f8b109_80edff3db1e0/remote/results/current_r01/detections_all.csv",
     )
     ap.add_argument(
         "--dictionary",

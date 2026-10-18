@@ -1,7 +1,7 @@
 """Multi-size and multi-thread-mode Myra/OpenCV 5 matrix passes.
 
 Shared by `bench-myra-opencv5-matrix.py` (host, `--sizes`/`--parallel-threads`)
-and `bench-myra-opencv5-cm5.py` (the CM5 board). One *pass* is one (thread mode,
+and `bench-myra-opencv5-aarch64.py` (the aarch64 board board). One *pass* is one (thread mode,
 input size) pair: both runners measure the same selected cells on the same
 precomputed PPM/PGM input, then the pass is validated and summarized with the
 single-size orchestrator's functions. Passes never share a process, so a

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Run the Eidos vs OpenCV 5.0.0 Myra matrix on the CM5 board.
+"""Run the Eidos vs OpenCV 5.0.0 Myra matrix on the aarch64 board board.
 
-The CM5 sibling of `bench-myra-opencv5-matrix.py --sizes ...`: the same passes
+The aarch64 board sibling of `bench-myra-opencv5-matrix.py --sizes ...`: the same passes
 (sizes × thread modes, optional heap pass), the same runner CSVs and the same
 summaries, but every runner process executes on the board over ssh.
 
-    scripts/bench-myra-opencv5-cm5.py --inputs-from HOST_RUN/inputs \\
+    scripts/bench-myra-opencv5-aarch64.py --inputs-from HOST_RUN/inputs \\
         --sizes canonical,640x480,1280x720,1920x1080,3840x2160 \\
         --parallel-threads 4 --heap --output-dir OUT
 
@@ -58,7 +58,7 @@ _SPEC.loader.exec_module(matrix)
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4"]
 MUSL = "aarch64-unknown-linux-musl"
 GNU = "aarch64-unknown-linux-gnu"
-PLATFORM = "cm5-aarch64"
+PLATFORM = "aarch64"
 RSS_LINE = re.compile(r"Maximum resident set size \(kbytes\): (\d+)")
 SIGNAL_LINE = re.compile(r"Command terminated by signal (\d+)")
 

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Merge host and CM5 matrix runs and the coverage ledger into one data set.
+"""Merge host and aarch64 board matrix runs and the coverage ledger into one data set.
 
-    scripts/benchmark-bundle.py --run HOST_RUN --run CM5_RUN --output-dir BUNDLE
+    scripts/benchmark-bundle.py --run HOST_RUN --run EIDOS_AARCH64_RUN --output-dir BUNDLE
 
 Each `--run` is a multi-pass output directory written by
-`bench-myra-opencv5-matrix.py --sizes ...` or `bench-myra-opencv5-cm5.py`.
+`bench-myra-opencv5-matrix.py --sizes ...` or `bench-myra-opencv5-aarch64.py`.
 The bundle is `bench-bundle.json` plus `bench-rows.csv`, `bench-coverage.csv`
 and `bench-platforms.csv`. The schema is documented, and versioned, in
 `docs/benchmark-bundle-schema.md`; change both together.

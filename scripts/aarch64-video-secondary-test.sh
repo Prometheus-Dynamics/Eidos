@@ -5,12 +5,12 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 host="${EIDOS_AARCH64_HOST:-}"
-password="${CM5_PASS:-root}"
-raw_input="${CM5_VIDEO_RAW:?set CM5_VIDEO_RAW to the recorded test video (raw gray) on this host}"
-remote_bin="${CM5_VIDEO_BIN:-/tmp/eidos_detect_raw_stream_current}"
+password="${EIDOS_AARCH64_PASS:-root}"
+raw_input="${EIDOS_AARCH64_VIDEO_RAW:?set EIDOS_AARCH64_VIDEO_RAW to the recorded test video (raw gray) on this host}"
+remote_bin="${EIDOS_AARCH64_VIDEO_BIN:-/tmp/eidos_detect_raw_stream_current}"
 threads="${RAYON_NUM_THREADS:-2}"
-features="${CM5_FEATURES:-rayon,neon}"
-out_root="${CM5_VIDEO_OUT:-metrics/cm5-video-secondary-runs}"
+features="${EIDOS_AARCH64_FEATURES:-rayon,neon}"
+out_root="${EIDOS_AARCH64_VIDEO_OUT:-metrics/aarch64-video-secondary-runs}"
 build=1
 allow_fail=0
 repeats=3

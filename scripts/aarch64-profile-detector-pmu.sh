@@ -3,18 +3,18 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-usage: scripts/cm5-profile-detector-pmu.sh [options] [-- detector args...]
+usage: scripts/aarch64-profile-detector-pmu.sh [options] [-- detector args...]
 
 Build and upload the production-parity eidos_detect_image binary, then run the
-CM5 still suite with PMU counters enabled only around each loaded-image detector
+aarch64 board still suite with PMU counters enabled only around each loaded-image detector
 call. Input loading and result writing are excluded from both timing and PMU.
 
 Options:
   --host USER@HOST       board ssh target. Default: $EIDOS_AARCH64_HOST (required)
   --pass PASS            sshpass password. Default: root. Empty uses plain ssh.
-  --remote-root DIR      CM5 still-suite dir with manifest.csv.
+  --remote-root DIR      aarch64 board still-suite dir with manifest.csv.
   --threads N            RAYON_NUM_THREADS for detector. Default: 2
-  --out DIR              Local output dir. Default: metrics/cm5-pmu-runs/<run_id>
+  --out DIR              Local output dir. Default: metrics/aarch64-pmu-runs/<run_id>
   --case-env ENV         Extra detector env string, e.g. 'FASTEDGE_FOO=1 BAR=2'
   --events CSV           PMU event names to collect. Use at most five to avoid
                          hardware multiplexing on Cortex-A76.
@@ -29,12 +29,12 @@ repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
 host="${EIDOS_AARCH64_HOST:-}"
-pass="${CM5_PASS:-root}"
-remote_root="${CM5_ROOT:?set CM5_ROOT to the stills directory on the board}"
+pass="${EIDOS_AARCH64_PASS:-root}"
+remote_root="${EIDOS_AARCH64_ROOT:?set EIDOS_AARCH64_ROOT to the stills directory on the board}"
 threads="${RAYON_NUM_THREADS:-2}"
-case_env="${CM5_CASE_ENV:-}"
-events="${CM5_PMU_EVENTS:-}"
-out_root="${CM5_PMU_OUT_ROOT:-metrics/cm5-pmu-runs}"
+case_env="${EIDOS_AARCH64_CASE_ENV:-}"
+events="${EIDOS_AARCH64_PMU_EVENTS:-}"
+out_root="${EIDOS_AARCH64_PMU_OUT_ROOT:-metrics/aarch64-pmu-runs}"
 detector_args=()
 build=1
 
@@ -92,11 +92,11 @@ fi
 
 run_id="$(date -u +%Y%m%dT%H%M%SZ)_$(git rev-parse --short=12 HEAD 2>/dev/null || echo nogit)"
 out_dir="$out_root/$run_id"
-remote_dir="/tmp/eidos_cm5_pmu_$run_id"
+remote_dir="/tmp/eidos_aarch64_pmu_$run_id"
 mkdir -p "$out_dir"
 
 target="aarch64-unknown-linux-gnu"
-features="${CM5_FEATURES:-csv,neon,rayon}"
+features="${EIDOS_AARCH64_FEATURES:-csv,neon,rayon}"
 rustflags="${RUSTFLAGS:--C target-cpu=cortex-a76}"
 detector_bin="target/$target/release/eidos_detect_image"
 

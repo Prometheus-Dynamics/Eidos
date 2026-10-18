@@ -8,7 +8,7 @@
 # EIDOS_AARCH64_HOST (required, e.g. root@<board>) is the ssh destination and
 # EIDOS_AARCH64_DIR (default /tmp/eidos-dev) its scratch directory. The
 # binary runs from that directory, so relative output paths land there.
-# Tests run two threads at a time (EIDOS_AARCH64_TEST_THREADS): the CM5 has
+# Tests run two threads at a time (EIDOS_AARCH64_TEST_THREADS): the aarch64 board has
 # 2 GB of RAM. Available memory is logged locally every 5 s under
 # target/aarch64-remote-logs so evidence survives a board reset.
 set -euo pipefail

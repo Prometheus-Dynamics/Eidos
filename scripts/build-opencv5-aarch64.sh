@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Cross-build the OpenCV 5.0.0 reference for the CM5 (the board: aarch64,
+# Cross-build the OpenCV 5.0.0 reference for the aarch64 board (the board: aarch64,
 # Buildroot glibc 2.41, libstdc++.so.6.0.33) on a Fedora x86_64 host.
 #
 # Route (the host has no aarch64 C++ runtime of its own):

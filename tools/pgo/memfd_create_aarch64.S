@@ -1,4 +1,4 @@
-// Compatibility wrapper for old AArch64 glibc sysroots used by CM5 cross builds.
+// Compatibility wrapper for old AArch64 glibc sysroots used by aarch64 board cross builds.
 // Linux AArch64 __NR_memfd_create is 279; libc syscall() preserves errno behavior.
 .text
 .global memfd_create

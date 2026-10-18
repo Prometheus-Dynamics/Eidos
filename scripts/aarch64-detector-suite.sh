@@ -2,7 +2,7 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-"$repo_root/scripts/cm5-one-pass-detector-test.sh" "$@"
+"$repo_root/scripts/aarch64-one-pass-detector-test.sh" "$@"
 
 video_args=()
 args=("$@")
@@ -17,4 +17,4 @@ for ((index = 0; index < ${#args[@]}; index++)); do
       ;;
   esac
 done
-"$repo_root/scripts/cm5-video-secondary-test.sh" "${video_args[@]}"
+"$repo_root/scripts/aarch64-video-secondary-test.sh" "${video_args[@]}"

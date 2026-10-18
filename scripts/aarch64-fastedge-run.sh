@@ -3,25 +3,25 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-usage: scripts/cm5-fastedge-run.sh [options]
+usage: scripts/aarch64-fastedge-run.sh [options]
 
-Build, upload, run, and archive CM5 fastedge detector timing cases.
+Build, upload, run, and archive aarch64 board fastedge detector timing cases.
 
 Options:
   --case NAME:ENV...       Run only the provided case. May be repeated.
   --extra-case NAME:ENV... Add a case after the defaults. May be repeated.
   --preset NAME            Built-in case set: current, speed, legacy, none (default: current).
-  --out DIR                Local archive root (default: metrics/cm5-fastedge-runs).
+  --out DIR                Local archive root (default: metrics/aarch64-fastedge-runs).
   --host USER@HOST         board ssh target (default: $EIDOS_AARCH64_HOST, required).
   --pass PASS              sshpass password (default: root). Empty uses plain ssh.
-  --remote-root DIR        CM5 corpus root containing manifest.csv.
-  --remote-bin PATH        CM5 binary install path (default: /tmp/eidos_detect_image_current).
+  --remote-root DIR        aarch64 board corpus root containing manifest.csv.
+  --remote-bin PATH        aarch64 board binary install path (default: /tmp/eidos_detect_image_current).
   --mask-dir DIR           Upload local masks and pass them to detector --mask-dir.
   --build-timeout DURATION Local timeout for the cross build command
-                           (default: env CM5_BUILD_TIMEOUT or 20m).
+                           (default: env EIDOS_AARCH64_BUILD_TIMEOUT or 20m).
   --remote-timeout DURATION
-                           Local timeout for the CM5 detector run command
-                           (default: env CM5_REMOTE_TIMEOUT or 15m).
+                           Local timeout for the aarch64 board detector run command
+                           (default: env EIDOS_AARCH64_REMOTE_TIMEOUT or 15m).
   --baseline-csv PATH      Local detections_all.csv to compare every case against.
                            Use "none" to disable. If omitted, only cases in this
                            run are compared against the first case.
@@ -53,14 +53,14 @@ Presets:
   none     Run no defaults; useful with --case/--extra-case only.
 
 Useful examples:
-  scripts/cm5-fastedge-run.sh
-  scripts/cm5-fastedge-run.sh --preset speed --sheet
-  scripts/cm5-fastedge-run.sh --preset speed --repeats 3
-  scripts/cm5-fastedge-run.sh --case base:
-  scripts/cm5-fastedge-run.sh --case 'roi_mode:FASTEDGE_LIVE_ROI_FRONTEND=countgrid-hyst'
-  scripts/cm5-fastedge-run.sh --case 'ab:FLAG_A=1,FLAG_B=0'
+  scripts/aarch64-fastedge-run.sh
+  scripts/aarch64-fastedge-run.sh --preset speed --sheet
+  scripts/aarch64-fastedge-run.sh --preset speed --repeats 3
+  scripts/aarch64-fastedge-run.sh --case base:
+  scripts/aarch64-fastedge-run.sh --case 'roi_mode:FASTEDGE_LIVE_ROI_FRONTEND=countgrid-hyst'
+  scripts/aarch64-fastedge-run.sh --case 'ab:FLAG_A=1,FLAG_B=0'
 
-Every run is archived under metrics/cm5-fastedge-runs/<run_id> with binary hashes,
+Every run is archived under metrics/aarch64-fastedge-runs/<run_id> with binary hashes,
 source hashes, dataset hashes, archive hashes, git diffs, device info, remote logs,
 timing CSVs, detection CSVs, and a rerun.sh file.
 USAGE
@@ -107,25 +107,25 @@ abort_cleanup() {
 trap cleanup_tmp_files EXIT
 trap abort_cleanup INT TERM
 
-cm5_host="${EIDOS_AARCH64_HOST:-}"
-cm5_pass="${CM5_PASS:-root}"
-cm5_root="${CM5_ROOT:?set CM5_ROOT to the stills directory on the board}"
-cm5_bin="${CM5_BIN:-/tmp/eidos_detect_image_current}"
-mask_dir="${CM5_MASK_DIR:-}"
-cm5_build_timeout="${CM5_BUILD_TIMEOUT:-20m}"
-cm5_remote_timeout="${CM5_REMOTE_TIMEOUT:-15m}"
-cm5_transfer_timeout="${CM5_TRANSFER_TIMEOUT:-5m}"
-cm5_ssh_connect_timeout="${CM5_SSH_CONNECT_TIMEOUT:-10}"
-cm5_ssh_alive_interval="${CM5_SSH_ALIVE_INTERVAL:-15}"
-cm5_ssh_alive_count="${CM5_SSH_ALIVE_COUNT:-3}"
-baseline_csv="${CM5_BASELINE_CSV:-auto}"
-reference_fixture="${CM5_REFERENCE_FIXTURE:-fixtures/benchmarks/v651-stills.json}"
-out_root="${CM5_OUT_ROOT:-metrics/cm5-fastedge-runs}"
-target="${CM5_TARGET:-aarch64-unknown-linux-gnu}"
-features="${CM5_FEATURES:-csv,neon,rayon}"
+aarch64_host="${EIDOS_AARCH64_HOST:-}"
+aarch64_pass="${EIDOS_AARCH64_PASS:-root}"
+aarch64_root="${EIDOS_AARCH64_ROOT:?set EIDOS_AARCH64_ROOT to the stills directory on the board}"
+aarch64_bin="${EIDOS_AARCH64_BIN:-/tmp/eidos_detect_image_current}"
+mask_dir="${EIDOS_AARCH64_MASK_DIR:-}"
+aarch64_build_timeout="${EIDOS_AARCH64_BUILD_TIMEOUT:-20m}"
+aarch64_remote_timeout="${EIDOS_AARCH64_REMOTE_TIMEOUT:-15m}"
+aarch64_transfer_timeout="${EIDOS_AARCH64_TRANSFER_TIMEOUT:-5m}"
+aarch64_ssh_connect_timeout="${EIDOS_AARCH64_SSH_CONNECT_TIMEOUT:-10}"
+aarch64_ssh_alive_interval="${EIDOS_AARCH64_SSH_ALIVE_INTERVAL:-15}"
+aarch64_ssh_alive_count="${EIDOS_AARCH64_SSH_ALIVE_COUNT:-3}"
+baseline_csv="${EIDOS_AARCH64_BASELINE_CSV:-auto}"
+reference_fixture="${EIDOS_AARCH64_REFERENCE_FIXTURE:-fixtures/benchmarks/v651-stills.json}"
+out_root="${EIDOS_AARCH64_OUT_ROOT:-metrics/aarch64-fastedge-runs}"
+target="${EIDOS_AARCH64_TARGET:-aarch64-unknown-linux-gnu}"
+features="${EIDOS_AARCH64_FEATURES:-csv,neon,rayon}"
 threads="${RAYON_NUM_THREADS:-2}"
-preset="${CM5_PRESET:-current}"
-repeats="${CM5_REPEATS:-1}"
+preset="${EIDOS_AARCH64_PRESET:-current}"
+repeats="${EIDOS_AARCH64_REPEATS:-1}"
 rustflags="${RUSTFLAGS:--C target-cpu=cortex-a76}"
 cargo_encoded_rustflags="${CARGO_ENCODED_RUSTFLAGS:-}"
 build=1
@@ -216,22 +216,22 @@ while [[ $# -gt 0 ]]; do
       ;;
     --host)
       [[ $# -ge 2 ]] || { echo "missing value for --host" >&2; exit 2; }
-      cm5_host="$2"
+      aarch64_host="$2"
       shift 2
       ;;
     --pass)
       [[ $# -ge 2 ]] || { echo "missing value for --pass" >&2; exit 2; }
-      cm5_pass="$2"
+      aarch64_pass="$2"
       shift 2
       ;;
     --remote-root)
       [[ $# -ge 2 ]] || { echo "missing value for --remote-root" >&2; exit 2; }
-      cm5_root="$2"
+      aarch64_root="$2"
       shift 2
       ;;
     --remote-bin)
       [[ $# -ge 2 ]] || { echo "missing value for --remote-bin" >&2; exit 2; }
-      cm5_bin="$2"
+      aarch64_bin="$2"
       shift 2
       ;;
     --mask-dir)
@@ -241,12 +241,12 @@ while [[ $# -gt 0 ]]; do
       ;;
     --build-timeout)
       [[ $# -ge 2 ]] || { echo "missing value for --build-timeout" >&2; exit 2; }
-      cm5_build_timeout="$2"
+      aarch64_build_timeout="$2"
       shift 2
       ;;
     --remote-timeout)
       [[ $# -ge 2 ]] || { echo "missing value for --remote-timeout" >&2; exit 2; }
-      cm5_remote_timeout="$2"
+      aarch64_remote_timeout="$2"
       shift 2
       ;;
     --baseline-csv)
@@ -410,7 +410,7 @@ need_cmd timeout
 if [[ "$build" -eq 1 ]]; then
   need_cmd cross
 fi
-if [[ -n "$cm5_pass" ]]; then
+if [[ -n "$aarch64_pass" ]]; then
   need_cmd sshpass
 fi
 
@@ -418,24 +418,24 @@ ssh_opts=(
   -o StrictHostKeyChecking=no
   -o UserKnownHostsFile=/dev/null
   -o LogLevel=ERROR
-  -o ConnectTimeout="$cm5_ssh_connect_timeout"
-  -o ServerAliveInterval="$cm5_ssh_alive_interval"
-  -o ServerAliveCountMax="$cm5_ssh_alive_count"
+  -o ConnectTimeout="$aarch64_ssh_connect_timeout"
+  -o ServerAliveInterval="$aarch64_ssh_alive_interval"
+  -o ServerAliveCountMax="$aarch64_ssh_alive_count"
 )
-[[ -n "${cm5_host}" ]] || { echo "error: no board: pass --host USER@HOST or set EIDOS_AARCH64_HOST" >&2; exit 2; }
-ssh_base=(ssh "${ssh_opts[@]}" "$cm5_host")
+[[ -n "${aarch64_host}" ]] || { echo "error: no board: pass --host USER@HOST or set EIDOS_AARCH64_HOST" >&2; exit 2; }
+ssh_base=(ssh "${ssh_opts[@]}" "$aarch64_host")
 scp_base=(scp -O "${ssh_opts[@]}")
-if [[ -n "$cm5_pass" ]]; then
-  ssh_base=(sshpass -p "$cm5_pass" ssh "${ssh_opts[@]}" "$cm5_host")
-  scp_base=(sshpass -p "$cm5_pass" scp -O "${ssh_opts[@]}")
+if [[ -n "$aarch64_pass" ]]; then
+  ssh_base=(sshpass -p "$aarch64_pass" ssh "${ssh_opts[@]}" "$aarch64_host")
+  scp_base=(sshpass -p "$aarch64_pass" scp -O "${ssh_opts[@]}")
 fi
 
 ssh_transfer() {
-  timeout --foreground --kill-after=10s "$cm5_transfer_timeout" "${ssh_base[@]}" "$@"
+  timeout --foreground --kill-after=10s "$aarch64_transfer_timeout" "${ssh_base[@]}" "$@"
 }
 
 ssh_remote_run() {
-  timeout --foreground --kill-after=10s "$cm5_remote_timeout" "${ssh_base[@]}" "$@"
+  timeout --foreground --kill-after=10s "$aarch64_remote_timeout" "${ssh_base[@]}" "$@"
 }
 
 target_dir="${CARGO_TARGET_DIR:-target}"
@@ -459,12 +459,12 @@ if [[ "$build" -eq 1 ]]; then
     if [[ -n "$cargo_encoded_rustflags" ]]; then
       printf 'CARGO_ENCODED_RUSTFLAGS=%q ' "$cargo_encoded_rustflags"
     fi
-    printf '%q ' timeout --foreground --kill-after=10s "$cm5_build_timeout" cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
+    printf '%q ' timeout --foreground --kill-after=10s "$aarch64_build_timeout" cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
     echo
     if [[ "${#build_env[@]}" -gt 0 ]]; then
-      timeout --foreground --kill-after=10s "$cm5_build_timeout" env "${build_env[@]}" cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
+      timeout --foreground --kill-after=10s "$aarch64_build_timeout" env "${build_env[@]}" cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
     else
-      timeout --foreground --kill-after=10s "$cm5_build_timeout" cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
+      timeout --foreground --kill-after=10s "$aarch64_build_timeout" cross build -p eidos-examples --bin eidos_detect_image --release --target "$target" --features "$features"
     fi
   } 2>&1 | tee "$build_log_tmp"
 else
@@ -503,7 +503,7 @@ source_short="${source_tree_sha:0:12}"
 
 run_id="${stamp}_${git_short}_${source_short}_${bin_short}"
 local_dir="$out_root/$run_id"
-remote_dir="/tmp/eidos_cm5_fastedge_${run_id}"
+remote_dir="/tmp/eidos_aarch64_fastedge_${run_id}"
 active_remote_dir="$remote_dir"
 active_remote_dir_q="$(printf '%q' "$remote_dir")"
 mkdir -p "$local_dir"
@@ -565,16 +565,16 @@ done
   echo "bin_sha256=$bin_sha"
   echo "source_tree_sha256=$source_tree_sha"
   echo "bin_size_bytes=$(wc -c < "$bin_path" | tr -d ' ')"
-  echo "cm5_host=$cm5_host"
-  echo "cm5_root=$cm5_root"
-  echo "cm5_bin=$cm5_bin"
+  echo "aarch64_host=$aarch64_host"
+  echo "aarch64_root=$aarch64_root"
+  echo "aarch64_bin=$aarch64_bin"
   echo "mask_dir=$mask_dir"
-  echo "cm5_build_timeout=$cm5_build_timeout"
-  echo "cm5_remote_timeout=$cm5_remote_timeout"
-  echo "cm5_transfer_timeout=$cm5_transfer_timeout"
-  echo "cm5_ssh_connect_timeout=$cm5_ssh_connect_timeout"
-  echo "cm5_ssh_alive_interval=$cm5_ssh_alive_interval"
-  echo "cm5_ssh_alive_count=$cm5_ssh_alive_count"
+  echo "aarch64_build_timeout=$aarch64_build_timeout"
+  echo "aarch64_remote_timeout=$aarch64_remote_timeout"
+  echo "aarch64_transfer_timeout=$aarch64_transfer_timeout"
+  echo "aarch64_ssh_connect_timeout=$aarch64_ssh_connect_timeout"
+  echo "aarch64_ssh_alive_interval=$aarch64_ssh_alive_interval"
+  echo "aarch64_ssh_alive_count=$aarch64_ssh_alive_count"
   echo "baseline_csv=$baseline_csv"
   echo "remote_dir=$remote_dir"
   echo "threads=$threads"
@@ -635,13 +635,13 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   printf '  "features": "%s",\n' "$features"
   printf '  "rustflags": "%s",\n' "$rustflags"
   printf '  "cargo_encoded_rustflags": "%s",\n' "$cargo_encoded_rustflags"
-  printf '  "cm5_host": "%s",\n' "$cm5_host"
-  printf '  "cm5_root": "%s",\n' "$cm5_root"
-  printf '  "cm5_bin": "%s",\n' "$cm5_bin"
+  printf '  "aarch64_host": "%s",\n' "$aarch64_host"
+  printf '  "aarch64_root": "%s",\n' "$aarch64_root"
+  printf '  "aarch64_bin": "%s",\n' "$aarch64_bin"
   printf '  "mask_dir": "%s",\n' "$mask_dir"
-  printf '  "cm5_build_timeout": "%s",\n' "$cm5_build_timeout"
-  printf '  "cm5_remote_timeout": "%s",\n' "$cm5_remote_timeout"
-  printf '  "cm5_transfer_timeout": "%s",\n' "$cm5_transfer_timeout"
+  printf '  "aarch64_build_timeout": "%s",\n' "$aarch64_build_timeout"
+  printf '  "aarch64_remote_timeout": "%s",\n' "$aarch64_remote_timeout"
+  printf '  "aarch64_transfer_timeout": "%s",\n' "$aarch64_transfer_timeout"
   printf '  "baseline_csv": "%s",\n' "$baseline_csv"
   printf '  "threads": "%s",\n' "$threads"
   printf '  "repeats": "%s",\n' "$repeats"
@@ -662,7 +662,7 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
 } > "$local_dir/provenance.json"
 
 {
-  echo "CM5 fastedge test run"
+  echo "aarch64 board fastedge test run"
   echo
   echo "run_id: $run_id"
   echo "git_head: $git_head"
@@ -672,12 +672,12 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   echo "features: $features"
   echo "RUSTFLAGS: $rustflags"
   echo "CARGO_ENCODED_RUSTFLAGS: $cargo_encoded_rustflags"
-  echo "cm5_host: $cm5_host"
-  echo "cm5_root: $cm5_root"
+  echo "aarch64_host: $aarch64_host"
+  echo "aarch64_root: $aarch64_root"
   echo "mask_dir: $mask_dir"
-  echo "cm5_build_timeout: $cm5_build_timeout"
-  echo "cm5_remote_timeout: $cm5_remote_timeout"
-  echo "cm5_transfer_timeout: $cm5_transfer_timeout"
+  echo "aarch64_build_timeout: $aarch64_build_timeout"
+  echo "aarch64_remote_timeout: $aarch64_remote_timeout"
+  echo "aarch64_transfer_timeout: $aarch64_transfer_timeout"
   echo "rayon_threads: $threads"
   echo "repeats: $repeats"
   echo "preset: $preset"
@@ -708,8 +708,8 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   echo "  git_diff_cached.patch        staged tracked-file diff at run time"
   echo "  git_untracked_files.txt      untracked files present at run time"
   echo "  git_head.txt                 HEAD commit metadata"
-  echo "  remote/device_info.txt       CM5 host, CPU, disk, and remote binary metadata"
-  echo "  remote/dataset_info.txt      CM5 manifest/input image count and hashes"
+  echo "  remote/device_info.txt       aarch64 board host, CPU, disk, and remote binary metadata"
+  echo "  remote/dataset_info.txt      aarch64 board manifest/input image count and hashes"
   echo "  remote/dataset_files.sha256  sha256 list for manifest.csv and input images"
   echo "  remote/stage_summary.csv     all case timing_stats.csv rows prefixed with case"
   echo "  remote/results/<case>/case_info.txt exact remote command/env for the case"
@@ -729,8 +729,8 @@ sha256sum "$local_dir/eidos_detect_image" > "$local_dir/archived_binary.sha256"
   echo "#!/usr/bin/env bash"
   echo "set -euo pipefail"
   printf 'cd %q\n' "$repo_root"
-  printf 'CM5_HOST=%q CM5_ROOT=%q CM5_BIN=%q CM5_BUILD_TIMEOUT=%q CM5_REMOTE_TIMEOUT=%q CM5_TRANSFER_TIMEOUT=%q CM5_TARGET=%q CM5_FEATURES=%q CM5_BASELINE_CSV=%q RAYON_NUM_THREADS=%q RUSTFLAGS=%q CARGO_ENCODED_RUSTFLAGS=%q %q' \
-    "$cm5_host" "$cm5_root" "$cm5_bin" "$cm5_build_timeout" "$cm5_remote_timeout" "$cm5_transfer_timeout" "$target" "$features" "$baseline_csv" "$threads" "$rustflags" "$cargo_encoded_rustflags" "scripts/cm5-fastedge-run.sh"
+  printf 'EIDOS_AARCH64_HOST=%q EIDOS_AARCH64_ROOT=%q EIDOS_AARCH64_BIN=%q EIDOS_AARCH64_BUILD_TIMEOUT=%q EIDOS_AARCH64_REMOTE_TIMEOUT=%q EIDOS_AARCH64_TRANSFER_TIMEOUT=%q EIDOS_AARCH64_TARGET=%q EIDOS_AARCH64_FEATURES=%q EIDOS_AARCH64_BASELINE_CSV=%q RAYON_NUM_THREADS=%q RUSTFLAGS=%q CARGO_ENCODED_RUSTFLAGS=%q %q' \
+    "$aarch64_host" "$aarch64_root" "$aarch64_bin" "$aarch64_build_timeout" "$aarch64_remote_timeout" "$aarch64_transfer_timeout" "$target" "$features" "$baseline_csv" "$threads" "$rustflags" "$cargo_encoded_rustflags" "scripts/aarch64-fastedge-run.sh"
   for arg in "${original_args[@]}"; do
     printf ' %q' "$arg"
   done
@@ -741,9 +741,9 @@ chmod +x "$local_dir/rerun.sh"
 echo "run_dir=$local_dir"
 echo "bin_sha256=$bin_sha"
 
-remote_bin_q="$(printf '%q' "$cm5_bin")"
+remote_bin_q="$(printf '%q' "$aarch64_bin")"
 remote_dir_q="$(printf '%q' "$remote_dir")"
-remote_root_q="$(printf '%q' "$cm5_root")"
+remote_root_q="$(printf '%q' "$aarch64_root")"
 
 ssh_transfer "rm -rf $remote_dir_q && mkdir -p $remote_dir_q/results $remote_dir_q/logs"
 ssh_transfer "cat > $remote_dir_q/cases.tsv" < "$cases_tsv"
@@ -758,18 +758,18 @@ else
 fi
 
 if [[ "$upload" -eq 1 ]]; then
-  timeout --foreground --kill-after=10s "$cm5_transfer_timeout" \
-    "${scp_base[@]}" "$bin_path" "$cm5_host:${cm5_bin}.new"
+  timeout --foreground --kill-after=10s "$aarch64_transfer_timeout" \
+    "${scp_base[@]}" "$bin_path" "$aarch64_host:${aarch64_bin}.new"
   ssh_transfer "chmod +x ${remote_bin_q}.new && mv ${remote_bin_q}.new $remote_bin_q"
 fi
 
 remote_bin_sha="$(ssh_transfer "sha256sum $remote_bin_q" | awk '{print $1}')"
-printf '%s  %s\n' "$remote_bin_sha" "$cm5_host:$cm5_bin" > "$local_dir/remote_binary.sha256"
+printf '%s  %s\n' "$remote_bin_sha" "$aarch64_host:$aarch64_bin" > "$local_dir/remote_binary.sha256"
 if [[ "$remote_bin_sha" != "$bin_sha" ]]; then
   {
     echo "remote binary hash mismatch"
     echo "local:  $bin_sha  $bin_path"
-    echo "remote: $remote_bin_sha  $cm5_host:$cm5_bin"
+    echo "remote: $remote_bin_sha  $aarch64_host:$aarch64_bin"
     echo "Refusing to run because timing would not correspond to this build."
   } >&2
   exit 1
@@ -816,19 +816,19 @@ cat > "$remote_script" <<'REMOTE_SCRIPT'
 set -euo pipefail
 
 remote_dir="$1"
-cm5_root="$2"
-cm5_bin="$3"
+aarch64_root="$2"
+aarch64_bin="$3"
 threads="$4"
 trace_profile="$5"
 shift 5
 runner_flags=("$@")
 
-if [[ ! -x "$cm5_bin" ]]; then
-  echo "remote binary is missing or not executable: $cm5_bin" >&2
+if [[ ! -x "$aarch64_bin" ]]; then
+  echo "remote binary is missing or not executable: $aarch64_bin" >&2
   exit 1
 fi
-if [[ ! -f "$cm5_root/manifest.csv" ]]; then
-  echo "remote manifest is missing: $cm5_root/manifest.csv" >&2
+if [[ ! -f "$aarch64_root/manifest.csv" ]]; then
+  echo "remote manifest is missing: $aarch64_root/manifest.csv" >&2
   exit 1
 fi
 
@@ -837,33 +837,33 @@ fi
   echo "hostname=$(hostname 2>/dev/null || true)"
   echo "uname=$(uname -a 2>/dev/null || true)"
   echo "arch=$(uname -m 2>/dev/null || true)"
-  echo "cm5_root=$cm5_root"
-  echo "cm5_bin=$cm5_bin"
+  echo "aarch64_root=$aarch64_root"
+  echo "aarch64_bin=$aarch64_bin"
   echo "threads=$threads"
   echo
   echo "[df]"
   df -h / /tmp 2>/dev/null || true
   echo
   echo "[binary]"
-  sha256sum "$cm5_bin" 2>/dev/null || true
-  ls -l "$cm5_bin" 2>/dev/null || true
-  command -v file >/dev/null 2>&1 && file "$cm5_bin" || true
+  sha256sum "$aarch64_bin" 2>/dev/null || true
+  ls -l "$aarch64_bin" 2>/dev/null || true
+  command -v file >/dev/null 2>&1 && file "$aarch64_bin" || true
   echo
   echo "[cpu]"
   command -v lscpu >/dev/null 2>&1 && lscpu || sed -n '1,120p' /proc/cpuinfo 2>/dev/null || true
 } > "$remote_dir/device_info.txt"
 
 {
-  echo "cm5_root=$cm5_root"
-  echo "manifest=$cm5_root/manifest.csv"
-  echo "manifest_sha256=$(sha256sum "$cm5_root/manifest.csv" 2>/dev/null | awk '{print $1}')"
-  echo "manifest_rows=$(awk 'END { print NR + 0 }' "$cm5_root/manifest.csv" 2>/dev/null)"
-  echo "input_file_count=$(find "$cm5_root" -maxdepth 1 -type f \
+  echo "aarch64_root=$aarch64_root"
+  echo "manifest=$aarch64_root/manifest.csv"
+  echo "manifest_sha256=$(sha256sum "$aarch64_root/manifest.csv" 2>/dev/null | awk '{print $1}')"
+  echo "manifest_rows=$(awk 'END { print NR + 0 }' "$aarch64_root/manifest.csv" 2>/dev/null)"
+  echo "input_file_count=$(find "$aarch64_root" -maxdepth 1 -type f \
     \( -name 'manifest.csv' -o -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' -o -name '*.bmp' -o -name '*.pgm' -o -name '*.ppm' \) \
     | wc -l | tr -d ' ')"
 } > "$remote_dir/dataset_info.txt"
 
-find "$cm5_root" -maxdepth 1 -type f \
+find "$aarch64_root" -maxdepth 1 -type f \
   \( -name 'manifest.csv' -o -name '*.png' -o -name '*.jpg' -o -name '*.jpeg' -o -name '*.bmp' -o -name '*.pgm' -o -name '*.ppm' \) \
   -print0 \
   | sort -z \
@@ -898,14 +898,14 @@ while IFS=$'\t' read -r name envs; do
   {
     echo "case=$name"
     echo "env=$envs"
-    echo "cm5_bin=$cm5_bin"
-    echo "cm5_root=$cm5_root"
+    echo "aarch64_bin=$aarch64_bin"
+    echo "aarch64_root=$aarch64_root"
     echo "threads=$threads"
     echo "runner_flags=${runner_flags[*]}"
     printf 'command='
-    printf '%q ' env "RAYON_NUM_THREADS=$threads" "${env_args[@]}" "$cm5_bin" \
-      --manifest "$cm5_root/manifest.csv" \
-      --input-dir "$cm5_root" \
+    printf '%q ' env "RAYON_NUM_THREADS=$threads" "${env_args[@]}" "$aarch64_bin" \
+      --manifest "$aarch64_root/manifest.csv" \
+      --input-dir "$aarch64_root" \
       --output-dir "$out" \
       "${runner_flags[@]}"
     echo
@@ -915,9 +915,9 @@ while IFS=$'\t' read -r name envs; do
     echo "case=$name"
     echo "env=$envs"
     echo "start_utc=$(date -u +%Y%m%dT%H%M%SZ)"
-    env RAYON_NUM_THREADS="$threads" "${env_args[@]}" "$cm5_bin" \
-      --manifest "$cm5_root/manifest.csv" \
-      --input-dir "$cm5_root" \
+    env RAYON_NUM_THREADS="$threads" "${env_args[@]}" "$aarch64_bin" \
+      --manifest "$aarch64_root/manifest.csv" \
+      --input-dir "$aarch64_root" \
       --output-dir "$out" \
       "${runner_flags[@]}"
     status=$?
@@ -964,7 +964,7 @@ while IFS=$'\t' read -r name envs; do
 done < "$remote_dir/cases.tsv"
 REMOTE_SCRIPT
 
-remote_run_args=("$remote_dir" "$cm5_root" "$cm5_bin" "$threads" "$trace_profile")
+remote_run_args=("$remote_dir" "$aarch64_root" "$aarch64_bin" "$threads" "$trace_profile")
 remote_run_args+=("${runner_flags[@]}")
 remote_run_command="bash -s --"
 for remote_run_arg in "${remote_run_args[@]}"; do
@@ -976,7 +976,7 @@ ssh_remote_run "$remote_run_command" < "$remote_script" | tee "$local_dir/remote
 remote_run_status="${PIPESTATUS[0]}"
 set -e
 if [[ "$remote_run_status" -ne 0 ]]; then
-  echo "remote CM5 run failed or timed out after $cm5_remote_timeout (status=$remote_run_status)" | tee -a "$local_dir/remote_stdout.log" >&2
+  echo "remote aarch64 board run failed or timed out after $aarch64_remote_timeout (status=$remote_run_status)" | tee -a "$local_dir/remote_stdout.log" >&2
 fi
 
 mkdir -p "$local_dir/remote"
@@ -1127,7 +1127,7 @@ if [[ -n "$reference_fixture" ]]; then
 fi
 
 {
-  echo "CM5 fastedge test run"
+  echo "aarch64 board fastedge test run"
   echo
   echo "saved=$local_dir"
   echo "latest=$out_root/latest"
@@ -1136,8 +1136,8 @@ fi
   echo "source_tree_sha256=$source_tree_sha"
   echo "binary_sha256=$bin_sha"
   echo "remote_binary_sha256=$remote_bin_sha"
-  echo "cm5_host=$cm5_host"
-  echo "cm5_root=$cm5_root"
+  echo "aarch64_host=$aarch64_host"
+  echo "aarch64_root=$aarch64_root"
   echo "threads=$threads"
   echo "repeats=$repeats"
   echo "failed_case_count=$failed_case_count"

@@ -3,26 +3,26 @@ set -euo pipefail
 
 usage() {
   cat <<'USAGE'
-usage: scripts/cm5-one-pass-detector-test.sh [options] [-- harness-options...]
+usage: scripts/aarch64-one-pass-detector-test.sh [options] [-- harness-options...]
 
-One command for trusted CM5 detector testing.
+One command for trusted aarch64 board detector testing.
 
 This script:
   1. cross-builds the current aarch64/neon eidos_detect_image binary
-  2. uploads that exact binary to the CM5
+  2. uploads that exact binary to the aarch64 board
   3. verifies the remote binary sha256 matches the local binary sha256
-  4. runs the selected detector cases over the CM5 still-image manifest
+  4. runs the selected detector cases over the aarch64 board still-image manifest
   5. pulls all timing, detection, hash, binary, source, git, device, and log
-     artifacts back into a local metrics/cm5-fastedge-runs/<run_id> folder
+     artifacts back into a local metrics/aarch64-fastedge-runs/<run_id> folder
 
 Defaults:
   host:        required: --host USER@HOST or $EIDOS_AARCH64_HOST
   password:    root
-  remote data: $CM5_ROOT (required, the stills directory on the board)
+  remote data: $EIDOS_AARCH64_ROOT (required, the stills directory on the board)
   threads:     2
   preset:      current
   repeats:     3
-  output:      metrics/cm5-fastedge-runs/<run_id>
+  output:      metrics/aarch64-fastedge-runs/<run_id>
 
 Common options:
   --current             Run the current detector path. Default.
@@ -40,7 +40,7 @@ Common options:
   --component-features  Save component/root feature CSV for gate analysis.
   --baseline PATH       Compare detections to a local detections_all.csv.
   --no-baseline         Disable baseline comparison.
-  --host USER@HOST      Override CM5 ssh target.
+  --host USER@HOST      Override aarch64 board ssh target.
   --pass PASS           Override sshpass password. Empty uses plain ssh.
   --remote-root DIR     Override remote still-suite folder containing manifest.csv.
   --remote-bin PATH     Override remote binary install path.
@@ -49,19 +49,19 @@ Common options:
   --no-build            Reuse the existing local cross-built binary.
   --no-upload           Do not upload; still verify the remote binary hash.
   --allow-fail          Archive failed cases instead of returning a failing exit.
-  --keep-remote         Leave the remote temp directory on the CM5.
+  --keep-remote         Leave the remote temp directory on the aarch64 board.
   --preset NAME         Pass harness preset: current, speed, legacy, none.
   --help                Show this help.
 
-Everything after "--" is passed through to scripts/cm5-fastedge-run.sh.
+Everything after "--" is passed through to scripts/aarch64-fastedge-run.sh.
 
 Examples:
-  scripts/cm5-one-pass-detector-test.sh
-  scripts/cm5-one-pass-detector-test.sh --sheet --overlays
-  scripts/cm5-one-pass-detector-test.sh --speed --repeats 3
-  scripts/cm5-one-pass-detector-test.sh --case 'trial:FASTEDGE_LIVE_TRACE_DYNAMIC_WORK_ORDER=1'
-  scripts/cm5-one-pass-detector-test.sh --sheet --overlays --trace-profile --repeats 3
-  scripts/cm5-one-pass-detector-test.sh -- --extra-case 'trial2:FASTEDGE_LIVE_PARALLEL_TRACE_TASKS=4'
+  scripts/aarch64-one-pass-detector-test.sh
+  scripts/aarch64-one-pass-detector-test.sh --sheet --overlays
+  scripts/aarch64-one-pass-detector-test.sh --speed --repeats 3
+  scripts/aarch64-one-pass-detector-test.sh --case 'trial:FASTEDGE_LIVE_TRACE_DYNAMIC_WORK_ORDER=1'
+  scripts/aarch64-one-pass-detector-test.sh --sheet --overlays --trace-profile --repeats 3
+  scripts/aarch64-one-pass-detector-test.sh -- --extra-case 'trial2:FASTEDGE_LIVE_PARALLEL_TRACE_TASKS=4'
 
 The saved run folder contains SUMMARY.txt, MANIFEST.txt, build.log,
 provenance.json, binary_info.txt, binary.sha256, remote_binary.sha256,
@@ -75,7 +75,7 @@ USAGE
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-harness="scripts/cm5-fastedge-run.sh"
+harness="scripts/aarch64-fastedge-run.sh"
 if [[ ! -x "$harness" ]]; then
   echo "missing executable harness: $harness" >&2
   exit 1
