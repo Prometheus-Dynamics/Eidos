@@ -8,6 +8,7 @@ pub(crate) fn difference_rows(
     prev: LumaRows<'_>,
     current: LumaRows<'_>,
     dst: &mut eidos_core::FrameLease,
+    cleanup_scratch: &mut Vec<u8>,
 ) -> EidosResult<eidos_frame::row_execution::ExecutionSummary> {
     let width = prev.width();
     let height = prev.len();
@@ -20,7 +21,10 @@ pub(crate) fn difference_rows(
     )?;
     if let Some(cleanup_config) = config.cleanup {
         let rows = dst.visible_rows(0)?;
-        let mut cleanup = Vec::with_capacity(width.saturating_mul(height));
+        // The unmasked copy of the mask, kept by the caller between frames.
+        let cleanup = cleanup_scratch;
+        cleanup.clear();
+        cleanup.reserve(width.saturating_mul(height));
         for y in 0..height {
             let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "motion cleanup source row is outside frame data",
@@ -33,7 +37,7 @@ pub(crate) fn difference_rows(
             eidos_core::CvBackendKind::ScalarSpecialized,
             width.saturating_mul(height),
         );
-        return cleanup_motion_rows(cleanup_config, width, height, &cleanup, dst)
+        return cleanup_motion_rows(cleanup_config, width, height, cleanup.as_slice(), dst)
             .map(eidos_frame::row_execution::ExecutionSummary::from_rows);
     }
     Ok(execution)

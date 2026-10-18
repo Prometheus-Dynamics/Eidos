@@ -10,6 +10,7 @@ impl FrameDifference {
         Self {
             config,
             metrics: eidos_core::CvMetricsState::new(CvOperationId::MotionFrameDifference),
+            cleanup_scratch: Vec::new(),
         }
     }
 
@@ -57,12 +58,15 @@ impl FrameDifference {
         self.metrics.select_path(path);
         let prev_rows = prev.rows()?;
         let current_rows = current.rows()?;
+        let config = self.config;
+        let cleanup_scratch = &mut self.cleanup_scratch;
         let (result, backend) = tally(CvBackendKind::ScalarSpecialized, || {
             difference_rows(
-                self.config,
+                config,
                 prev_rows,
                 current_rows,
                 args.dst.as_frame_mut(),
+                cleanup_scratch,
             )
         });
         if let Ok(execution) = &result {

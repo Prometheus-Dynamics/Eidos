@@ -53,6 +53,8 @@ pub struct FrameDifferenceRoiArgs<'a> {
 pub struct FrameDifference {
     pub(crate) config: FrameDifferenceConfig,
     pub(crate) metrics: CvMetricsState,
+    /// The cleanup pass's copy of the mask, reused across frames.
+    pub(crate) cleanup_scratch: Vec<u8>,
 }
 
 pub struct AbsoluteDifferenceArgs<'a> {
