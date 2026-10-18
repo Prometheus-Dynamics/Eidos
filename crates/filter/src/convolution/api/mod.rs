@@ -46,6 +46,16 @@ impl ConvolveLuma {
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
+        if crate::border_pad::uses_padded_source(self.config.border) {
+            let border = self.config.border;
+            let pad = self.config.width.max(self.config.height);
+            return crate::border_pad::apply_padded(border, pad, args, |args| {
+                let saved = core::mem::replace(&mut self.config.border, crate::BorderMode::Clamp);
+                let result = self.apply(args);
+                self.config.border = saved;
+                result
+            });
+        }
         let descriptor = args.src.descriptor();
         let output_format = args.dst.as_frame().descriptor().fourcc;
         let dimensions = CvDimensions::from(&descriptor);
@@ -186,6 +196,17 @@ impl ConvolveLumaF32 {
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
+        if crate::border_pad::uses_padded_source(self.plan.config.border) {
+            let border = self.plan.config.border;
+            let pad = self.plan.config.width.max(self.plan.config.height);
+            return crate::border_pad::apply_padded(border, pad, args, |args| {
+                let saved =
+                    core::mem::replace(&mut self.plan.config.border, crate::BorderMode::Clamp);
+                let result = self.apply(args);
+                self.plan.config.border = saved;
+                result
+            });
+        }
         let descriptor = args.src.descriptor();
         let output_format = args.dst.as_frame().descriptor().fourcc;
         let dimensions = CvDimensions::from(&descriptor);

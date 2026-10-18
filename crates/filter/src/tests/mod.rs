@@ -7,6 +7,7 @@ use eidos_frame::{LumaPolicy, luma_source};
 use eidos_test_fixtures::{FixtureFormat, FixturePattern, FixtureSize, FrameFixture};
 mod adjustments_pyramid;
 mod bilateral_routes;
+mod border_padding;
 mod box_blur;
 mod clahe;
 mod contrast_affine;

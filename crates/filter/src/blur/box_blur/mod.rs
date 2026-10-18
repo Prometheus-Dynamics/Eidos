@@ -47,6 +47,15 @@ impl BoxBlur {
     }
 
     pub fn apply(&mut self, args: FrameToFrameArgs<'_>) -> EidosResult<()> {
+        if crate::border_pad::uses_padded_source(self.config.border) {
+            let (border, pad) = (self.config.border, self.config.radius as usize);
+            return crate::border_pad::apply_padded(border, pad, args, |args| {
+                let saved = core::mem::replace(&mut self.config.border, BorderMode::Clamp);
+                let result = self.apply(args);
+                self.config.border = saved;
+                result
+            });
+        }
         let descriptor = args.src.descriptor();
         let dimensions = CvDimensions::from(&descriptor);
         let timer = self.metrics.begin(
