@@ -1,6 +1,6 @@
 //! Replay harness for the staged ArUco pipeline.
 //!
-//! The pyramid pattern of `video_aruco_pyramid_pipeline`: `ArucoMaskPrep` and
+//! The pyramid pattern of the staged video path: `ArucoMaskPrep` and
 //! `CandidateQuadFinder` run on a 2x box-downsized plane (what a camera ISP
 //! can provide), the quads are rescaled with `scale_coord_between_levels`, and
 //! `QuadDetectionDecoder::apply_into` decodes them on the full frame. Scratch

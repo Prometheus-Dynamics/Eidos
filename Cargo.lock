@@ -466,7 +466,6 @@ dependencies = [
  "eidos-daedalus",
  "eidos-detectors",
  "eidos-draw",
- "eidos-fastedge-env",
  "eidos-filter",
  "eidos-frame",
  "eidos-geometry",
@@ -480,7 +479,6 @@ dependencies = [
  "rayon",
  "serde_json",
  "sha2",
- "styx",
  "styx-core-rs",
 ]
 
@@ -971,15 +969,6 @@ name = "itoa"
 version = "1.0.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f42a60cbdf9a97f5d2305f08a87dc4e09308d1276d28c869c684d7777685682"
-
-[[package]]
-name = "jpeg-decoder"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00810f1d8b74be64b13dbf3db89ac67740615d6c891f0e7b6179326533011a07"
-dependencies = [
- "rayon",
-]
 
 [[package]]
 name = "js-sys"
@@ -1506,47 +1495,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "styx"
-version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
-dependencies = [
- "futures-core",
- "libc",
- "minifb",
- "parking_lot",
- "smallvec",
- "styx-capture",
- "styx-codec",
- "styx-core-rs",
- "styx-graph",
- "styx-kernel",
- "styx-v4l2",
- "thiserror",
-]
-
-[[package]]
-name = "styx-capture"
-version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
-dependencies = [
- "smallvec",
- "styx-core-rs",
-]
-
-[[package]]
-name = "styx-codec"
-version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
-dependencies = [
- "jpeg-decoder",
- "parking_lot",
- "smallvec",
- "styx-capture",
- "styx-core-rs",
- "thiserror",
-]
-
-[[package]]
 name = "styx-core-rs"
 version = "2.0.0"
 source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
@@ -1563,36 +1511,6 @@ dependencies = [
  "smallvec",
  "spin",
  "thiserror",
-]
-
-[[package]]
-name = "styx-graph"
-version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
-dependencies = [
- "futures-core",
- "libc",
- "thiserror",
-]
-
-[[package]]
-name = "styx-kernel"
-version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
-dependencies = [
- "libc",
-]
-
-[[package]]
-name = "styx-v4l2"
-version = "2.0.0"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#34af433d4238f96b1f27ffe6b85d545029f57a96"
-dependencies = [
- "libc",
- "smallvec",
- "styx-capture",
- "styx-core-rs",
- "styx-kernel",
 ]
 
 [[package]]

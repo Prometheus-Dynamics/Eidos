@@ -11,42 +11,6 @@ publish = false
 autobins = false
 
 [[bin]]
-name = "approx_quality"
-path = "src/bin/approx_quality.rs"
-
-[[bin]]
-name = "aruco_stage_report_compare"
-path = "src/bin/aruco_stage_report_compare.rs"
-
-[[bin]]
-name = "contour_dump_compare"
-path = "src/bin/contour_dump_compare.rs"
-
-[[bin]]
-name = "debug_apriltag36h11_decode_quads"
-path = "src/bin/debug_apriltag36h11_decode_quads.rs"
-
-[[bin]]
-name = "debug_apriltag36h11_eidos_stages"
-path = "src/bin/debug_apriltag36h11_eidos_stages.rs"
-
-[[bin]]
-name = "debug_aruco_frame_failures"
-path = "src/bin/debug_aruco_frame_failures.rs"
-
-[[bin]]
-name = "decode_opencv_quads_from_csv"
-path = "src/bin/decode_opencv_quads_from_csv.rs"
-
-[[bin]]
-name = "decode_candidate_quads_from_csv"
-path = "src/bin/decode_candidate_quads_from_csv.rs"
-
-[[bin]]
-name = "detector_manager"
-path = "src/bin/detector_manager.rs"
-
-[[bin]]
 name = "aruco_replay_staged"
 path = "src/bin/aruco_replay_staged.rs"
 
@@ -72,73 +36,12 @@ path = "src/bin/aruco_graph_overhead.rs"
 required-features = ["graph"]
 
 [[bin]]
-name = "eidos_contour_dump"
-path = "src/bin/eidos_contour_dump.rs"
-
-[[bin]]
 name = "aruco_quad_stage"
 path = "src/bin/aruco_quad_stage.rs"
 
 [[bin]]
-name = "mask_dump_compare"
-path = "src/bin/mask_dump_compare.rs"
-
-[[bin]]
-name = "signedoff_mask_evidence_parity"
-path = "src/bin/signedoff_mask_evidence_parity.rs"
-
-[[bin]]
-name = "signedoff_mask_dump_all78"
-path = "src/bin/signedoff_mask_dump_all78.rs"
-
-[[bin]]
-name = "bradley_roth_mask_timing"
-path = "src/bin/bradley_roth_mask_timing.rs"
-
-[[bin]]
 name = "color_space_mask_timing"
 path = "src/bin/color_space_mask_timing.rs"
-
-[[bin]]
-name = "local_stats_mask_timing"
-path = "src/bin/local_stats_mask_timing.rs"
-
-[[bin]]
-name = "morph_contrast_mask_timing"
-path = "src/bin/morph_contrast_mask_timing.rs"
-
-[[bin]]
-name = "golden_mask_cc_timing"
-path = "src/bin/golden_mask_cc_timing.rs"
-
-[[bin]]
-name = "golden_mask_full_timing"
-path = "src/bin/golden_mask_full_timing.rs"
-
-[[bin]]
-name = "sparse_emit_mask_timing"
-path = "src/bin/sparse_emit_mask_timing.rs"
-
-[[bin]]
-name = "mask_candidate_suite"
-path = "src/bin/mask_candidate_suite.rs"
-
-[[bin]]
-name = "v1_mask_bitpack"
-path = "src/bin/v1_mask_bitpack.rs"
-
-[[bin]]
-name = "tilemean_variant_probe"
-path = "src/bin/tilemean_variant_probe.rs"
-
-[[bin]]
-name = "operation_chains"
-path = "src/bin/operation_chains.rs"
-
-[[bin]]
-name = "styx_aruco16h5_realtime"
-path = "src/bin/styx_aruco16h5_realtime.rs"
-required-features = ["styx-realtime"]
 
 [[bin]]
 name = "support_matrix"
@@ -152,40 +55,6 @@ path = "src/bin/myra_ops_bench.rs"
 name = "myra_ops_matrix"
 path = "src/bin/myra_ops_matrix.rs"
 
-[[bin]]
-name = "video_aruco_component_prefilter"
-path = "src/bin/video_aruco_component_prefilter.rs"
-required-features = ["experimental-video-prefilter"]
-
-[[bin]]
-name = "video_aruco_component_prefilter_overlay"
-path = "src/bin/video_aruco_component_prefilter_overlay.rs"
-required-features = ["experimental-video-prefilter"]
-
-[[bin]]
-name = "video_aruco_component_prefilter_visualize"
-path = "src/bin/video_aruco_component_prefilter_visualize.rs"
-
-[[bin]]
-name = "video_aruco_pyramid_pipeline"
-path = "src/bin/video_aruco_pyramid_pipeline.rs"
-
-[[bin]]
-name = "video_aruco_stage_breakdown"
-path = "src/bin/video_aruco_stage_breakdown.rs"
-
-[[bin]]
-name = "video_contour_real_masks"
-path = "src/bin/video_contour_real_masks.rs"
-
-[[bin]]
-name = "video_detector_pipeline"
-path = "src/bin/video_detector_pipeline.rs"
-
-[[bin]]
-name = "video_pipeline_compare"
-path = "src/bin/video_pipeline_compare.rs"
-
 [dependencies]
 eidos-core = { workspace = true, features = ["std"] }
 eidos-aruco.workspace = true
@@ -196,7 +65,6 @@ eidos-contour = { workspace = true, features = ["std", "metrics"] }
 eidos-detectors.workspace = true
 eidos-draw = { workspace = true, features = ["std", "aruco"] }
 eidos-filter = { workspace = true, features = ["std", "metrics"] }
-eidos-fastedge-env.workspace = true
 eidos-geometry = { workspace = true, features = ["std", "metrics"] }
 eidos-mask = { workspace = true, features = ["std", "metrics"] }
 eidos-motion = { workspace = true, features = ["std", "metrics"] }
@@ -214,12 +82,9 @@ styx-core = { workspace = true, features = ["std"] }
 # executor metrics (`MetricsLevel::Detailed`).
 daedalus = { workspace = true, features = ["engine", "plugins", "metrics"], optional = true }
 eidos-daedalus = { workspace = true, optional = true }
-styx = { workspace = true, features = ["v4l2", "preview-window", "codec-jpeg-decoder"], optional = true }
 
 [features]
 default = []
-experimental-video-prefilter = ["rayon"]
-styx-realtime = ["dep:styx", "rayon"]
 # `aruco_graph_overhead`: the ArUco stages in a Daedalus host graph.
 graph = ["dep:daedalus", "dep:eidos-daedalus"]
 # `aruco_graph_overhead` with Daedalus's counting allocator installed: per

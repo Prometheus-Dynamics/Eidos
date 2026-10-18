@@ -1,3 +1,2 @@
 # Known oversized generated/experimental files. The size check still reports
 # these, but they are not treated as newly introduced over-limit files.
-crates/benches/src/bin/video_aruco_component_prefilter.rs
