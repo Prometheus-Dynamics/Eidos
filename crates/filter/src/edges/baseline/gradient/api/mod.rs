@@ -20,13 +20,15 @@ pub(crate) fn edge_luma_row(
                     roberts_clamp_strided_row::<1>(src, y, dst)
                 }
                 LumaSourceKind::Yuyv => roberts_clamp_strided_row::<2>(src, y, dst),
-                LumaSourceKind::PackedColor(_) => edge_luma_scalar_row(config, src, y, dst),
+                LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
+                    edge_luma_scalar_row(config, src, y, dst)
+                }
             };
         }
         let stride = match src.kind() {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => Some(1),
             LumaSourceKind::Yuyv => Some(2),
-            LumaSourceKind::PackedColor(_) => None,
+            LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => None,
         };
         if let Some(stride) = stride {
             return match config.kernel {

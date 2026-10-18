@@ -568,6 +568,11 @@ pub(crate) fn gradient_samples_clamp(
             gradient_samples_strided(rows, left, center_x, right, 1)
         }
         LumaSourceKind::Yuyv => gradient_samples_strided(rows, left, center_x, right, 2),
+        LumaSourceKind::Uyvy => rows
+            .map(|row| [left, center_x, right].map(|x| i16::from(fast_luma(row, x))))
+            .as_flattened()
+            .try_into()
+            .expect("three rows of three samples"),
         LumaSourceKind::PackedColor(channels) => {
             let stride = channels.bytes_per_pixel();
             match channels {
@@ -681,6 +686,7 @@ pub(crate) fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => row.data()[x],
         LumaSourceKind::Yuyv => row.data()[x * 2],
+        LumaSourceKind::Uyvy => row.data()[x * 2 + 1],
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
             let start = x * bpp;

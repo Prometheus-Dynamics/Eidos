@@ -39,7 +39,7 @@ fn rank_bytes(width: usize) -> usize {
 fn cached_row_bytes(width: usize, source: LumaSourceKind) -> usize {
     if matches!(
         source,
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
     ) {
         width.saturating_mul(PAIR_SOURCE_ROWS)
     } else {
@@ -56,6 +56,7 @@ pub(crate) fn median_5x5_pair_route_applies(config: BlurConfig, source: LumaSour
             LumaSourceKind::Native
                 | LumaSourceKind::Nv12
                 | LumaSourceKind::Yuyv
+                | LumaSourceKind::Uyvy
                 | LumaSourceKind::PackedColor(_)
         )
 }
@@ -100,7 +101,7 @@ pub(crate) fn median_adjacent_rows_5x5(
             ];
             native.each_ref().map(|row| row.data())
         }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             for &yy in &ys[..row_count] {
                 ensure_packed_luma_cache_row(src, width, yy, &mut scratch.rows, &mut scratch.tags)?;
             }

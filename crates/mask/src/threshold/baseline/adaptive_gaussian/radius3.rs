@@ -144,7 +144,7 @@ pub(crate) fn ensure_luma_ring_row(
     let row = src.row(y)?;
     let out = &mut luma_row_ring[slot * width..(slot + 1) * width];
     match row.kind() {
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             row.copy_luma_to(out)?;
         }
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
@@ -168,6 +168,7 @@ pub(crate) fn radius3_luma_value(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => row.data()[x],
         LumaSourceKind::Yuyv => row.data()[x * 2],
+        LumaSourceKind::Uyvy => row.data()[x * 2 + 1],
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
             let start = x * bpp;
@@ -195,6 +196,11 @@ pub(crate) fn materialize_luma(
             LumaSourceKind::Yuyv => {
                 for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
                     *dst = pixel[0];
+                }
+            }
+            LumaSourceKind::Uyvy => {
+                for (dst, pixel) in out.iter_mut().zip(row.data().chunks_exact(2)) {
+                    *dst = pixel[1];
                 }
             }
             LumaSourceKind::PackedColor(channels) => {

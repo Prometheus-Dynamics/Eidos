@@ -83,7 +83,7 @@ pub(crate) fn gaussian_blur_rows(
         horizontal_sums_u16.resize(src.width().saturating_mul(3), 0);
         if matches!(
             src.kind(),
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
         ) {
             let ring_rows = if scalar_blocks { 4 } else { 3 };
             luma_ring.resize(src.width().saturating_mul(ring_rows), 0);
@@ -358,7 +358,7 @@ pub(crate) fn separable_clamp_ring_rows<T: Copy + Default, const N: usize>(
     horizontal_tags.resize(N, usize::MAX);
     if matches!(
         src.kind(),
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
     ) {
         luma_ring.resize(width.saturating_mul(N), 0);
         luma_tags.clear();
@@ -433,7 +433,7 @@ fn ensure_ring_horizontal_row<T, const N: usize>(
             let row = src.row(y)?;
             horizontal(row.data(), width, out)?;
         }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             ensure_derived_luma_ring_row(src, width, y, luma_ring, luma_tags)?;
             let luma = derived_luma_ring_row(luma_ring, width, y, N);
             horizontal(luma, width, out)?;
@@ -776,7 +776,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_contiguous(
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             gaussian_blur_rows_3x3_clamp_scalar_native_contiguous(src, dst, width, height, timings)
         }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             gaussian_blur_rows_3x3_clamp_scalar_derived_contiguous(
                 src, dst, width, height, luma_ring, luma_tags, timings,
             )
@@ -908,7 +908,7 @@ fn gaussian_blur_rows_3x3_clamp_scalar_blocks(
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             gaussian_blur_rows_3x3_clamp_scalar_native(src, dst, width, height, timings)
         }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             gaussian_blur_rows_3x3_clamp_scalar_derived(
                 src, dst, width, height, luma_ring, luma_tags, timings,
             )
@@ -1365,6 +1365,9 @@ pub(crate) fn ensure_gaussian_3tap_row_u16(
                 return Ok(());
             }
             horizontal_3tap_strided_row::<2>(row.data(), width, out);
+        }
+        LumaSourceKind::Uyvy => {
+            horizontal_3tap_strided_row::<2>(&row.data()[1..], width, out);
         }
         LumaSourceKind::PackedColor(channels) => {
             if let Some(luma) = ensure_gaussian_packed_luma_ring_row(

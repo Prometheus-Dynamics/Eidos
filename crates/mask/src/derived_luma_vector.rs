@@ -32,6 +32,18 @@ impl DerivedLuma for Yuyv {
     }
 }
 
+/// UYVY: luma is every odd byte.
+pub(crate) struct Uyvy;
+
+impl DerivedLuma for Uyvy {
+    const BYTES: usize = 2;
+
+    #[inline(always)]
+    fn luma<V: U8x>(src: &[u8], x: usize) -> V {
+        V::load2(&src[2 * x..2 * (x + V::LANES)])[1]
+    }
+}
+
 /// Packed color with `N` bytes per pixel, red at byte `R`, green at byte 1
 /// and blue at byte `B`.
 pub(crate) struct Packed<const N: usize, const R: usize, const B: usize>;
@@ -78,6 +90,7 @@ pub(crate) fn for_layout<J: LayoutJob>(kind: LumaSourceKind, job: J) -> Option<J
     Some(match kind {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => return None,
         LumaSourceKind::Yuyv => job.run::<Yuyv>(),
+        LumaSourceKind::Uyvy => job.run::<Uyvy>(),
         LumaSourceKind::PackedColor(PackedChannels::Rgb) => job.run::<Packed<3, 0, 2>>(),
         LumaSourceKind::PackedColor(PackedChannels::Bgr) => job.run::<Packed<3, 2, 0>>(),
         LumaSourceKind::PackedColor(PackedChannels::Rgba) => job.run::<Packed<4, 0, 2>>(),
@@ -95,6 +108,8 @@ pub(crate) fn threshold_route(kind: LumaSourceKind) -> bool {
         && match kind {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => false,
             LumaSourceKind::Yuyv => cfg!(target_arch = "aarch64"),
+            // No eidos-frame UYVY rows to keep: the vector kernel is it.
+            LumaSourceKind::Uyvy => true,
             LumaSourceKind::PackedColor(_) => !cfg!(target_arch = "aarch64"),
         }
 }
@@ -116,6 +131,7 @@ pub(crate) fn arithmetic_route(kind: LumaSourceKind) -> bool {
                 CvBackendKind::X86Avx2 | CvBackendKind::PortableSimd
             )
         }
+        LumaSourceKind::Uyvy => true,
         LumaSourceKind::PackedColor(_) => {
             backend == CvBackendKind::X86Avx2
                 || (backend == CvBackendKind::PortableSimd && !cfg!(target_arch = "aarch64"))
@@ -127,7 +143,7 @@ pub(crate) fn arithmetic_route(kind: LumaSourceKind) -> bool {
 pub(crate) fn derived_bytes(kind: LumaSourceKind) -> usize {
     match kind {
         LumaSourceKind::PackedColor(channels) => channels.bytes_per_pixel(),
-        LumaSourceKind::Yuyv => 2,
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => 2,
         LumaSourceKind::Native | LumaSourceKind::Nv12 => 1,
     }
 }

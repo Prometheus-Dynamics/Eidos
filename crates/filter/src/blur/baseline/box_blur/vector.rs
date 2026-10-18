@@ -27,7 +27,7 @@ pub(crate) fn box_3x3_vector_route_applies(source: LumaSourceKind) -> bool {
     cfg!(any(feature = "simd", feature = "x86", feature = "neon"))
         && matches!(
             source,
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
         )
 }
 

@@ -10,9 +10,13 @@ impl FilterFormatPolicy {
     pub fn for_method(method: FilterMethod, fourcc: FourCc) -> Self {
         let support = match FrameFormatClass::from_fourcc(fourcc) {
             FrameFormatClass::Luma8 => FilterFormatSupport::NativeLuma8,
-            FrameFormatClass::PackedColor(_) | FrameFormatClass::Nv12 | FrameFormatClass::Yuyv => {
-                FilterFormatSupport::DerivedLuma8
-            }
+            FrameFormatClass::PackedColor(_)
+            | FrameFormatClass::Nv12
+            | FrameFormatClass::Nv21
+            | FrameFormatClass::I420
+            | FrameFormatClass::Yv12
+            | FrameFormatClass::Yuyv
+            | FrameFormatClass::Uyvy => FilterFormatSupport::DerivedLuma8,
             FrameFormatClass::HighBitDepth(_) => FilterFormatSupport::UnsupportedHighBitDepth,
             FrameFormatClass::Bayer(_) => FilterFormatSupport::UnsupportedBayer,
             FrameFormatClass::Compressed => FilterFormatSupport::UnsupportedCompressed,

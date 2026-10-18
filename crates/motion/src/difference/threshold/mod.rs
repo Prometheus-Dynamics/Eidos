@@ -183,8 +183,15 @@ fn threshold_difference_kind(prev: LumaSourceKind, current: LumaSourceKind) -> C
 
 fn threshold_input_bytes(format: FourCc, width: u32, height: u32) -> u64 {
     let format = match format {
-        FourCc::R8 | FourCc::GREY | FourCc::NV12 => FrameFormatClass::Luma8,
+        FourCc::R8
+        | FourCc::GREY
+        | FourCc::NV12
+        | FourCc::NV21
+        | FourCc::I420
+        | FourCc::YU12
+        | FourCc::YV12 => FrameFormatClass::Luma8,
         FourCc::YUYV => FrameFormatClass::Yuyv,
+        FourCc::UYVY => FrameFormatClass::Uyvy,
         FourCc::RG24 | FourCc::RGB3 => FrameFormatClass::PackedColor(PackedChannels::Rgb),
         FourCc::BG24 | FourCc::BGR3 => FrameFormatClass::PackedColor(PackedChannels::Bgr),
         FourCc::RGBA => FrameFormatClass::PackedColor(PackedChannels::Rgba),

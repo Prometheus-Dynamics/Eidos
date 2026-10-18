@@ -32,7 +32,7 @@ pub(crate) fn gradient_output_rows_clamp(
                     2,
                 );
             }
-            LumaSourceKind::PackedColor(_) => {}
+            LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {}
         }
     }
     let mut result = Ok(());

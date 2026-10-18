@@ -103,7 +103,16 @@ impl FastGuidedFilter {
         }
 
         let kernel = luma_filter_kernel(descriptor.fourcc, output_format)?;
-        if !matches!(descriptor.fourcc, FourCc::R8 | FourCc::GREY | FourCc::NV12) {
+        if !matches!(
+            descriptor.fourcc,
+            FourCc::R8
+                | FourCc::GREY
+                | FourCc::NV12
+                | FourCc::NV21
+                | FourCc::I420
+                | FourCc::YU12
+                | FourCc::YV12
+        ) {
             self.metrics.finish(timer);
             return Err(EidosError::UnsupportedFormat {
                 fourcc: descriptor.fourcc,

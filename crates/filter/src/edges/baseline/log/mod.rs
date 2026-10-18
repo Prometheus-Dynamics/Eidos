@@ -24,7 +24,7 @@ pub(crate) fn log_radius1_clamp_rows(
     scratch.sums.resize(width, 0);
     let derived = matches!(
         src.kind(),
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
     );
     if derived {
         let reusable = scratch

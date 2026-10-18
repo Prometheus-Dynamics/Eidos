@@ -148,6 +148,13 @@ fn threshold_luma_span(
             let src = src.get(..pixels.saturating_mul(2))?;
             eidos_frame::threshold_luma_strided_row_with_backend(level, 2, pixels, src, dst)
         }
+        LumaSourceKind::Uyvy => {
+            let src = src.get(..pixels.saturating_mul(2))?;
+            for (dst, pixel) in dst.iter_mut().zip(src.chunks_exact(2)) {
+                *dst = if pixel[1] >= level { 255 } else { 0 };
+            }
+            CvBackendKind::Scalar
+        }
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
             let src = src.get(..pixels.saturating_mul(bpp))?;

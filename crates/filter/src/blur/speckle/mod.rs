@@ -97,6 +97,7 @@ impl SpeckleDenoise {
                 LumaSourceKind::Native
                     | LumaSourceKind::Nv12
                     | LumaSourceKind::Yuyv
+                    | LumaSourceKind::Uyvy
                     | LumaSourceKind::PackedColor(_)
             );
         #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]

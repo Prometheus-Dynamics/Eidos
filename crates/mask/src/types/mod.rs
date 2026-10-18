@@ -519,7 +519,11 @@ impl MaskLumaFormatPolicy {
             eidos_frame::FrameFormatClass::Luma8
             | eidos_frame::FrameFormatClass::PackedColor(_)
             | eidos_frame::FrameFormatClass::Nv12
-            | eidos_frame::FrameFormatClass::Yuyv => Self::SupportedLumaAccess,
+            | eidos_frame::FrameFormatClass::Nv21
+            | eidos_frame::FrameFormatClass::I420
+            | eidos_frame::FrameFormatClass::Yv12
+            | eidos_frame::FrameFormatClass::Yuyv
+            | eidos_frame::FrameFormatClass::Uyvy => Self::SupportedLumaAccess,
             eidos_frame::FrameFormatClass::Bayer(_) => Self::UnsupportedBayer,
             eidos_frame::FrameFormatClass::HighBitDepth(_) => Self::UnsupportedHighBitDepth,
             _ => Self::UnsupportedFormat,

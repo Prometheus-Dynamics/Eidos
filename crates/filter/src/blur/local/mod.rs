@@ -262,6 +262,7 @@ fn local_filter_backend(
             LumaSourceKind::Native
                 | LumaSourceKind::Nv12
                 | LumaSourceKind::Yuyv
+                | LumaSourceKind::Uyvy
                 | LumaSourceKind::PackedColor(_)
         )
     {

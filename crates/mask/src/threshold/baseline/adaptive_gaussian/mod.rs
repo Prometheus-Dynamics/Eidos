@@ -54,7 +54,7 @@ pub(crate) fn adaptive_gaussian_threshold_rows(
         }
         if matches!(
             src.kind(),
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
         ) {
             return adaptive_gaussian_radius3_luma_ring_threshold_rows(
                 config,

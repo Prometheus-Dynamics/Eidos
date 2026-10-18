@@ -265,9 +265,9 @@ where
 /// Bytes of one worker's [`for_each_clamped_row_triple`] ring for `src`.
 pub(crate) fn clamped_triple_ring_bytes(src: eidos_frame::LumaRows<'_>) -> usize {
     match src.kind() {
-        eidos_frame::LumaSourceKind::Yuyv | eidos_frame::LumaSourceKind::PackedColor(_) => {
-            LumaRing::<3>::bytes(src.width())
-        }
+        eidos_frame::LumaSourceKind::Yuyv
+        | eidos_frame::LumaSourceKind::Uyvy
+        | eidos_frame::LumaSourceKind::PackedColor(_) => LumaRing::<3>::bytes(src.width()),
         eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12 => 0,
     }
 }

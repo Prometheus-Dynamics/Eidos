@@ -117,7 +117,7 @@ impl Local5x5RowScratch {
         let needs_max = matches!(mode, LocalFilterMode::Max | LocalFilterMode::Range);
         let derived = matches!(
             source,
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
         );
         Self {
             horizontal_min: AlignedRowRing::new(width, LOCAL_5X5_RING_ROWS, needs_min),
@@ -156,7 +156,7 @@ impl Local5x5RowScratch {
         };
         let derived = usize::from(matches!(
             source,
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
         ));
         AlignedRowRing::required_capacity_bytes(width, LOCAL_5X5_RING_ROWS, horizontal_planes >= 1)
             .saturating_add(AlignedRowRing::required_capacity_bytes(
@@ -469,7 +469,7 @@ fn populate_local_5x5_scratch_horizontal_row(
             }
             row.data()
         }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             ensure_derived_luma_ring_row(
                 src,
                 width,
@@ -1215,7 +1215,7 @@ impl crate::scratch_pool::Reusable for Local5x5RowScratch {
         let needs_max = matches!(mode, LocalFilterMode::Max | LocalFilterMode::Range);
         let derived = usize::from(matches!(
             source,
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
         ));
         self.next_pair_y = None;
         self.prepared_last_y = 0;

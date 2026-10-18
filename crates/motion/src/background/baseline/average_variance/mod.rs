@@ -61,8 +61,8 @@ impl ModelRoute {
     }
 }
 
-/// The luma of `source_row`: native and YUYV rows in place, packed color
-/// copied into `dst`.
+/// The luma of `source_row`: native and YUYV rows in place, UYVY and packed
+/// color copied into `dst`.
 fn row_luma<'a>(
     source_row: eidos_frame::LumaRow<'a>,
     dst: &mut [u8],
@@ -70,7 +70,7 @@ fn row_luma<'a>(
     let (bytes, wrap): (usize, fn(&'a [u8]) -> vector::RowLuma<'a>) = match source_row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => (dst.len(), vector::RowLuma::Source),
         LumaSourceKind::Yuyv => (2 * dst.len(), vector::RowLuma::Yuyv),
-        LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             source_row.copy_luma_to(dst)?;
             return Ok(vector::RowLuma::InDestination);
         }

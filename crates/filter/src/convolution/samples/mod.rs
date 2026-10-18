@@ -382,7 +382,7 @@ pub(crate) fn write_integral_f32_emboss_row(rows: [LumaRow<'_>; 3], dst: &mut [u
             write_integral_f32_emboss_luma_row(a, b, c, dst, offset);
         }
         LumaSourceKind::Yuyv => write_integral_f32_emboss_strided_row(rows, dst, 2, offset),
-        LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             let width = dst.len();
             if width == 0 {
                 return;
@@ -454,6 +454,13 @@ pub(crate) fn cross_sharpen_samples_clamp(
             cross_sharpen_samples_strided(rows, left, center_x, right, 1)
         }
         LumaSourceKind::Yuyv => cross_sharpen_samples_strided(rows, left, center_x, right, 2),
+        LumaSourceKind::Uyvy => [
+            fast_luma(rows[0], center_x),
+            fast_luma(rows[1], left),
+            fast_luma(rows[1], center_x),
+            fast_luma(rows[1], right),
+            fast_luma(rows[2], center_x),
+        ],
         LumaSourceKind::PackedColor(channels) => {
             let stride = channels.bytes_per_pixel();
             match channels {

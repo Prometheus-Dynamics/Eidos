@@ -180,7 +180,9 @@ pub fn write_pnm<W: Write + ?Sized>(
         FrameFormatClass::Luma8 => PnmSource::Luma8,
         FrameFormatClass::PackedColor(channels) => PnmSource::Color8(channels),
         FrameFormatClass::HighBitDepth(HighBitDepthKind::Luma16) => PnmSource::Luma16,
-        FrameFormatClass::HighBitDepth(HighBitDepthKind::Rgb16) => PnmSource::Color16 { bgr: false },
+        FrameFormatClass::HighBitDepth(HighBitDepthKind::Rgb16) => {
+            PnmSource::Color16 { bgr: false }
+        }
         FrameFormatClass::HighBitDepth(HighBitDepthKind::Bgr16) => PnmSource::Color16 { bgr: true },
         _ => return Err(EidosError::UnsupportedFormat { fourcc }),
     };
@@ -372,9 +374,7 @@ impl<R: Read + ?Sized> ByteInput<'_, R> {
             match self.next_byte()? {
                 None => return Ok(None),
                 Some(byte) if byte.is_ascii_whitespace() => {}
-                Some(b'#') => {
-                    while !matches!(self.next_byte()?, None | Some(b'\n' | b'\r')) {}
-                }
+                Some(b'#') => while !matches!(self.next_byte()?, None | Some(b'\n' | b'\r')) {},
                 Some(byte) => break byte,
             }
         };

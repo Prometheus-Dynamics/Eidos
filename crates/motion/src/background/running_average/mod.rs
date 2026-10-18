@@ -194,7 +194,9 @@ eidos_core::impl_cv_instrumented_op!(
 pub(crate) fn background_luma_path(kind: LumaSourceKind) -> CvPathKind {
     match kind {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => CvPathKind::Native,
-        LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv => CvPathKind::DerivedLuma,
+        LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => {
+            CvPathKind::DerivedLuma
+        }
     }
 }
 
@@ -345,8 +347,7 @@ pub(crate) fn background_input_bytes(fourcc: eidos_core::FourCc, width: u32, hei
         | eidos_core::FourCc::BG24
         | eidos_core::FourCc::BGR3 => 3,
         eidos_core::FourCc::RGBA | eidos_core::FourCc::BGRA => 4,
-        eidos_core::FourCc::YUYV => 2,
-        eidos_core::FourCc::NV12 => 1,
+        eidos_core::FourCc::YUYV | eidos_core::FourCc::UYVY => 2,
         _ => 1,
     };
     u64::from(width)

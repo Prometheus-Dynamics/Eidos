@@ -15,11 +15,13 @@ mod markers;
 mod patterns;
 mod storage;
 mod types;
+mod yuv;
 
 pub use builder::*;
 pub use clock::install_test_clock;
 pub use storage::*;
 pub use types::*;
+pub use yuv::yuv_frame_with_luma;
 
 #[cfg(test)]
 mod tests;

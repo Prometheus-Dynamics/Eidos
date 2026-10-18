@@ -149,7 +149,7 @@ fn build_global_threshold_histogram_with<Counter: HistogramCounter>(
             split.finish(histogram);
             Ok(GlobalThresholdLumaLocation::Destination)
         }
-        LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             materialize_packed_rows_then_histogram(rows, dst, &mut split)?;
             split.finish(histogram);
             Ok(GlobalThresholdLumaLocation::Destination)

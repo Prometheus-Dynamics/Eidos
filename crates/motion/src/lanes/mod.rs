@@ -65,6 +65,7 @@ impl LumaLayout {
             LumaSourceKind::Yuyv => (WIDE_YUYV
                 && selected_backend() == CvBackendKind::PortableSimd)
                 .then_some(Self::Yuyv),
+            LumaSourceKind::Uyvy => None,
         }
     }
 

@@ -24,6 +24,7 @@ mod row_misc;
 mod sum_morph;
 mod vector;
 mod vector_bench;
+mod yuv_formats;
 
 struct GpuOnlyBacking;
 

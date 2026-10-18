@@ -245,7 +245,7 @@ fn frame_difference_input_kernel(
 ) -> EidosResult<&'static FrameDifferenceKernel> {
     FRAME_DIFFERENCE_KERNELS
         .iter()
-        .find(|kernel| kernel.input_format == input_format)
+        .find(|kernel| kernel.input_format == eidos_frame::luma_layout_twin(input_format))
         .ok_or(EidosError::UnsupportedFormat {
             fourcc: input_format,
         })
@@ -253,8 +253,15 @@ fn frame_difference_input_kernel(
 
 fn frame_difference_input_bytes(input_format: FourCc, width: u32, height: u32) -> u64 {
     let format = match input_format {
-        FourCc::R8 | FourCc::GREY | FourCc::NV12 => FrameFormatClass::Luma8,
+        FourCc::R8
+        | FourCc::GREY
+        | FourCc::NV12
+        | FourCc::NV21
+        | FourCc::I420
+        | FourCc::YU12
+        | FourCc::YV12 => FrameFormatClass::Luma8,
         FourCc::YUYV => FrameFormatClass::Yuyv,
+        FourCc::UYVY => FrameFormatClass::Uyvy,
         FourCc::RG24 | FourCc::RGB3 | FourCc::BG24 | FourCc::BGR3 => {
             FrameFormatClass::PackedColor(PackedChannels::Rgb)
         }

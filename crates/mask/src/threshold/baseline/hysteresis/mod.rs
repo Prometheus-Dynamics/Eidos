@@ -233,6 +233,9 @@ pub(crate) fn classify_hysteresis_row(
                 &mut state[start..],
             );
         }
+        LumaSourceKind::Uyvy => {
+            classify_hysteresis_strided_row::<2>(&row.data()[1..], low, high, state);
+        }
         LumaSourceKind::PackedColor(channels) => {
             classify_hysteresis_packed_row(
                 row.data(),

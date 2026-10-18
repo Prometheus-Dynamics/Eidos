@@ -27,6 +27,7 @@ mod rayon_routes;
 mod sharpen;
 mod tile_maps;
 mod window_normalize;
+mod yuv_sources;
 
 /// The backend `vector::dispatch` selects here and its register width.
 fn dispatched_vector_backend() -> (CvBackendKind, usize) {

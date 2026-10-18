@@ -222,7 +222,7 @@ impl LumaRemapper {
         measure_luma_sampling(&mut self.metrics, src, |rows, size| {
             let decoded = if matches!(
                 rows.kind(),
-                LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+                LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
             ) {
                 derived_luma.copy(rows)?;
                 Some(derived_luma.rows_or(rows)?)
@@ -314,7 +314,9 @@ fn measure_luma_sampling(
             let rows = src.rows()?;
             let path = match rows.kind() {
                 LumaSourceKind::Native | LumaSourceKind::Nv12 => CvPathKind::Native,
-                LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv => CvPathKind::DerivedLuma,
+                LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => {
+                    CvPathKind::DerivedLuma
+                }
             };
             let size = SampleSize {
                 width: rows.width(),

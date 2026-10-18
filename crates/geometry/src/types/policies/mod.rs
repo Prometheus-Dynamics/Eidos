@@ -57,9 +57,12 @@ impl GeometryFormatPolicy {
         let support = match FrameFormatClass::from_fourcc(fourcc) {
             FrameFormatClass::Luma8 => GeometryFormatSupport::SinglePlane8,
             FrameFormatClass::PackedColor(_) => GeometryFormatSupport::PackedColor8,
-            FrameFormatClass::Nv12 | FrameFormatClass::Yuyv => {
-                GeometryFormatSupport::MultiPlaneReadOnly
-            }
+            FrameFormatClass::Nv12
+            | FrameFormatClass::Nv21
+            | FrameFormatClass::I420
+            | FrameFormatClass::Yv12
+            | FrameFormatClass::Yuyv
+            | FrameFormatClass::Uyvy => GeometryFormatSupport::MultiPlaneReadOnly,
             FrameFormatClass::HighBitDepth(_) | FrameFormatClass::Bayer(_) => {
                 GeometryFormatSupport::UnsupportedHighBitDepth
             }

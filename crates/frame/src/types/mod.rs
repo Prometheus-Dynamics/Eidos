@@ -143,7 +143,15 @@ pub enum FrameFormatClass {
     Luma8,
     PackedColor(PackedChannels),
     Nv12,
+    /// NV12 with the chroma plane interleaved V before U.
+    Nv21,
+    /// Planar 4:2:0: Y, then a U plane, then a V plane (`I420`, `YU12`).
+    I420,
+    /// Planar 4:2:0 with the V plane before the U plane.
+    Yv12,
     Yuyv,
+    /// YUYV with the luma in the odd bytes: `U Y0 V Y1` per macropixel.
+    Uyvy,
     Compressed,
     Bayer(BayerPattern),
     HighBitDepth(HighBitDepthKind),
@@ -249,6 +257,11 @@ impl FrameFormatClass {
                 .map(Self::Bayer)
                 .unwrap_or(Self::Unsupported),
             FrameStorageKind::SemiPlanar if info.fourcc == FourCc::NV12 => Self::Nv12,
+            FrameStorageKind::SemiPlanar if info.fourcc == FourCc::NV21 => Self::Nv21,
+            FrameStorageKind::Planar if matches!(info.fourcc, FourCc::I420 | FourCc::YU12) => {
+                Self::I420
+            }
+            FrameStorageKind::Planar if info.fourcc == FourCc::YV12 => Self::Yv12,
             FrameStorageKind::Packed => match info.packed.map(|packed| packed.order) {
                 Some(PackedChannelOrder::Luma) if info.bit_depth == BitDepth::U8 => Self::Luma8,
                 Some(PackedChannelOrder::Rgb) if info.bit_depth == BitDepth::U8x3 => {
@@ -264,6 +277,7 @@ impl FrameFormatClass {
                     Self::PackedColor(PackedChannels::Bgra)
                 }
                 Some(PackedChannelOrder::Yuyv) => Self::Yuyv,
+                Some(PackedChannelOrder::Uyvy) => Self::Uyvy,
                 Some(PackedChannelOrder::Luma) if info.bit_depth == BitDepth::U16 => {
                     Self::HighBitDepth(HighBitDepthKind::Luma16)
                 }
@@ -285,8 +299,20 @@ impl FrameFormatClass {
     pub fn is_supported_first_cut(self) -> bool {
         matches!(
             self,
-            Self::Luma8 | Self::PackedColor(_) | Self::Nv12 | Self::Yuyv
+            Self::Luma8
+                | Self::PackedColor(_)
+                | Self::Nv12
+                | Self::Nv21
+                | Self::I420
+                | Self::Yv12
+                | Self::Yuyv
+                | Self::Uyvy
         )
+    }
+
+    /// A YUV 4:2:0 format whose plane 0 is the full-resolution Y plane.
+    pub fn is_yuv420(self) -> bool {
+        matches!(self, Self::Nv12 | Self::Nv21 | Self::I420 | Self::Yv12)
     }
 }
 
@@ -341,8 +367,13 @@ pub enum LumaPolicy {
 pub enum LumaSourceKind {
     Native,
     PackedColor(PackedChannels),
+    /// The Y plane (plane 0) of any YUV 4:2:0 frame: NV12, NV21, I420 or
+    /// YV12. Its rows read as a native luma frame's do.
     Nv12,
+    /// Luma in the even bytes of `Y0 U Y1 V` macropixels.
     Yuyv,
+    /// Luma in the odd bytes of `U Y0 V Y1` macropixels.
+    Uyvy,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

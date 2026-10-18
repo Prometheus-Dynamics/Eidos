@@ -253,7 +253,7 @@ fn log_kernel(
     }
     LOG_KERNELS
         .iter()
-        .find(|kernel| kernel.input_format == input_format)
+        .find(|kernel| kernel.input_format == eidos_frame::luma_layout_twin(input_format))
         .ok_or(EidosError::UnsupportedFormat {
             fourcc: input_format,
         })

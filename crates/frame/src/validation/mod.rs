@@ -92,11 +92,27 @@ pub fn validate_writable_with_context<'a>(
     validate_writable(frame).map_err(|err| map_frame_format_error(context, err))
 }
 
+/// The format whose luma reads as `fourcc`'s does, among those the ops
+/// declare paths for: the Y plane of NV21, I420, YU12 and YV12 frames
+/// reads as NV12's, UYVY's odd bytes on YUYV's routes. Other formats map to
+/// themselves.
+pub fn luma_layout_twin(fourcc: FourCc) -> FourCc {
+    match fourcc {
+        FourCc::NV21 | FourCc::I420 | FourCc::YU12 | FourCc::YV12 => FourCc::NV12,
+        FourCc::UYVY => FourCc::YUYV,
+        fourcc => fourcc,
+    }
+}
+
 pub fn visible_row_bytes(width: u32, format_class: FrameFormatClass) -> Option<usize> {
     let width = width as usize;
     match format_class {
-        FrameFormatClass::Luma8 | FrameFormatClass::Nv12 => Some(width),
-        FrameFormatClass::Yuyv => width.checked_mul(2),
+        FrameFormatClass::Luma8
+        | FrameFormatClass::Nv12
+        | FrameFormatClass::Nv21
+        | FrameFormatClass::I420
+        | FrameFormatClass::Yv12 => Some(width),
+        FrameFormatClass::Yuyv | FrameFormatClass::Uyvy => width.checked_mul(2),
         FrameFormatClass::PackedColor(channels) => width.checked_mul(channels.bytes_per_pixel()),
         FrameFormatClass::Bayer(_) => Some(width),
         FrameFormatClass::HighBitDepth(kind) => width.checked_mul(kind.bytes_per_pixel()),
@@ -155,14 +171,21 @@ pub fn visible_frame_bytes(
     let height = height as usize;
     match format_class {
         FrameFormatClass::Luma8 | FrameFormatClass::Bayer(_) => width.checked_mul(height),
-        FrameFormatClass::Nv12 => {
+        FrameFormatClass::Nv12
+        | FrameFormatClass::Nv21
+        | FrameFormatClass::I420
+        | FrameFormatClass::Yv12 => {
+            // Interleaved or as two planes, the chroma is two samples per
+            // 2x2 block.
             let y_bytes = width.checked_mul(height)?;
             let chroma_width_bytes = width.checked_add(1)? / 2 * 2;
             let chroma_height = height.checked_add(1)? / 2;
             let chroma_bytes = chroma_width_bytes.checked_mul(chroma_height)?;
             y_bytes.checked_add(chroma_bytes)
         }
-        FrameFormatClass::Yuyv => width.checked_mul(2)?.checked_mul(height),
+        FrameFormatClass::Yuyv | FrameFormatClass::Uyvy => {
+            width.checked_mul(2)?.checked_mul(height)
+        }
         FrameFormatClass::PackedColor(channels) => width
             .checked_mul(channels.bytes_per_pixel())?
             .checked_mul(height),
@@ -238,8 +261,11 @@ pub fn format_policy(frame: &FrameLease) -> FormatPolicy {
 
 pub fn chroma_policy(format_class: FrameFormatClass) -> ChromaPolicy {
     match format_class {
-        FrameFormatClass::Nv12 => ChromaPolicy::NV12_420,
-        FrameFormatClass::Yuyv => ChromaPolicy::YUYV_422,
+        FrameFormatClass::Nv12
+        | FrameFormatClass::Nv21
+        | FrameFormatClass::I420
+        | FrameFormatClass::Yv12 => ChromaPolicy::NV12_420,
+        FrameFormatClass::Yuyv | FrameFormatClass::Uyvy => ChromaPolicy::YUYV_422,
         _ => ChromaPolicy::NONE,
     }
 }
@@ -292,33 +318,52 @@ pub fn is_tightly_packed(frame: &FrameLease) -> EidosResult<bool> {
 
 fn validate_eidos_semantic_layout(frame: &FrameLease) -> EidosResult<()> {
     let descriptor = frame.descriptor();
-    if matches!(descriptor.fourcc, FourCc::NV12) {
-        if !descriptor.width.is_multiple_of(2) || !descriptor.height.is_multiple_of(2) {
-            return Err(EidosError::InvalidFrameLayout {
-                reason: "NV12 dimensions must be even".to_string(),
-            });
+    let format_class = FrameFormatClass::from_fourcc(descriptor.fourcc);
+    if !format_class.is_yuv420() {
+        return Ok(());
+    }
+    let name = match format_class {
+        FrameFormatClass::Nv12 => "NV12",
+        FrameFormatClass::Nv21 => "NV21",
+        FrameFormatClass::I420 => "I420",
+        _ => "YV12",
+    };
+    let layout_error = |what: &str| {
+        Err(EidosError::InvalidFrameLayout {
+            reason: format!("{name} {what}"),
+        })
+    };
+    if !descriptor.width.is_multiple_of(2) || !descriptor.height.is_multiple_of(2) {
+        return layout_error("dimensions must be even");
+    }
+    let width = descriptor.width as usize;
+    let chroma_height = (descriptor.height / 2) as usize;
+    // Semi-planar: one interleaved chroma plane as wide as Y in bytes;
+    // planar: two half-width chroma planes.
+    let (planes, chroma_width) = if matches!(
+        format_class,
+        FrameFormatClass::Nv12 | FrameFormatClass::Nv21
+    ) {
+        (2, width)
+    } else {
+        (3, width / 2)
+    };
+    if descriptor.planes.len() != planes {
+        return layout_error(if planes == 2 {
+            "requires exactly two planes"
+        } else {
+            "requires exactly three planes"
+        });
+    }
+    if descriptor.planes[0].stride < width {
+        return layout_error("Y plane stride is smaller than width");
+    }
+    for chroma in &descriptor.planes[1..] {
+        if chroma.stride < chroma_width {
+            return layout_error("chroma plane stride is smaller than its width");
         }
-        if descriptor.planes.len() != 2 {
-            return Err(EidosError::InvalidFrameLayout {
-                reason: "NV12 requires exactly two planes".to_string(),
-            });
-        }
-        let y = descriptor.planes[0];
-        let uv = descriptor.planes[1];
-        if y.stride < descriptor.width as usize {
-            return Err(EidosError::InvalidFrameLayout {
-                reason: "NV12 Y plane stride is smaller than width".to_string(),
-            });
-        }
-        if uv.stride < descriptor.width as usize {
-            return Err(EidosError::InvalidFrameLayout {
-                reason: "NV12 UV plane stride is smaller than width".to_string(),
-            });
-        }
-        if uv.len < uv.stride.saturating_mul((descriptor.height / 2) as usize) {
-            return Err(EidosError::InvalidFrameLayout {
-                reason: "NV12 UV plane length is smaller than stride * chroma height".to_string(),
-            });
+        if chroma.len < chroma.stride.saturating_mul(chroma_height) {
+            return layout_error("chroma plane length is smaller than stride * chroma height");
         }
     }
     Ok(())

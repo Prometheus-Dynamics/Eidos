@@ -116,7 +116,7 @@ impl MedianBlur {
             && self.config.border == BorderMode::Clamp
             && matches!(
                 src_rows.kind(),
-                LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+                LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
             );
         #[cfg(not(any(feature = "rayon", feature = "simd", feature = "x86", feature = "neon")))]
         let retained_scalar_3x3 =
@@ -336,6 +336,7 @@ fn median_blur_backend(config: BlurConfig, source: LumaSourceKind, width: usize)
             LumaSourceKind::Native
                 | LumaSourceKind::Nv12
                 | LumaSourceKind::Yuyv
+                | LumaSourceKind::Uyvy
                 | LumaSourceKind::PackedColor(_)
         )
     {

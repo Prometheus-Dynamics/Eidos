@@ -10,6 +10,7 @@ mod highlight;
 mod rayon_routes;
 mod scene;
 mod summary;
+mod yuv_sources;
 
 fn motion_mask(width: u32, height: u32, stride_padding: usize) -> MotionMask {
     MotionMask::from_frame_unchecked(

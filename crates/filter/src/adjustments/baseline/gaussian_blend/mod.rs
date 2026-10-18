@@ -514,6 +514,9 @@ pub(crate) fn ensure_horizontal_3tap_row(
         LumaSourceKind::Yuyv => {
             horizontal_3tap_strided_row::<2>(row.data(), width, out);
         }
+        LumaSourceKind::Uyvy => {
+            horizontal_3tap_strided_row::<2>(&row.data()[1..], width, out);
+        }
         LumaSourceKind::PackedColor(channels) => {
             horizontal_3tap_packed_row(row.data(), width, channels, out);
         }

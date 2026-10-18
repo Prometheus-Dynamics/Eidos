@@ -12,8 +12,12 @@ pub fn luma_source<'a>(frame: &'a FrameLease, _policy: LumaPolicy) -> EidosResul
     let kind = match readable.format_class {
         FrameFormatClass::Luma8 => LumaSourceKind::Native,
         FrameFormatClass::PackedColor(channels) => LumaSourceKind::PackedColor(channels),
-        FrameFormatClass::Nv12 => LumaSourceKind::Nv12,
+        FrameFormatClass::Nv12
+        | FrameFormatClass::Nv21
+        | FrameFormatClass::I420
+        | FrameFormatClass::Yv12 => LumaSourceKind::Nv12,
         FrameFormatClass::Yuyv => LumaSourceKind::Yuyv,
+        FrameFormatClass::Uyvy => LumaSourceKind::Uyvy,
         _ => {
             return Err(EidosError::UnsupportedFormat {
                 fourcc: frame.meta().format.code,
@@ -97,12 +101,19 @@ fn visible_plane_row_bytes(frame: &FrameLease, plane_index: usize) -> EidosResul
         return Ok(shape.width);
     }
     match FrameFormatClass::from_fourcc(frame.meta().format.code) {
-        FrameFormatClass::Luma8 | FrameFormatClass::Bayer(_) | FrameFormatClass::Nv12 => Ok(width),
-        FrameFormatClass::Yuyv => width
-            .checked_mul(2)
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "visible plane row byte count overflowed",
-            }),
+        FrameFormatClass::Luma8
+        | FrameFormatClass::Bayer(_)
+        | FrameFormatClass::Nv12
+        | FrameFormatClass::Nv21
+        | FrameFormatClass::I420
+        | FrameFormatClass::Yv12 => Ok(width),
+        FrameFormatClass::Yuyv | FrameFormatClass::Uyvy => {
+            width
+                .checked_mul(2)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "visible plane row byte count overflowed",
+                })
+        }
         FrameFormatClass::PackedColor(channels) => width
             .checked_mul(channels.bytes_per_pixel())
             .ok_or(EidosError::InvalidFrameDescriptor {
@@ -123,11 +134,103 @@ pub fn sample_yuv_chroma(frame: &FrameLease, x: usize, y: usize) -> EidosResult<
     let readable = validate_readable(frame)?;
     match readable.format_class() {
         FrameFormatClass::Nv12 => sample_nv12_chroma(frame, x, y),
+        FrameFormatClass::Nv21 => sample_interleaved_chroma(frame, x, y, 1, 0),
+        FrameFormatClass::I420 => sample_planar_chroma(frame, x, y, 1, 2),
+        FrameFormatClass::Yv12 => sample_planar_chroma(frame, x, y, 2, 1),
         FrameFormatClass::Yuyv => sample_yuyv_chroma(frame, x, y),
+        FrameFormatClass::Uyvy => sample_macropixel_chroma(frame, x, y, 0, 2),
         _ => Err(EidosError::UnsupportedFormat {
             fourcc: frame.meta().format.code,
         }),
     }
+}
+
+fn check_chroma_coordinate(frame: &FrameLease, x: usize, y: usize) -> EidosResult<()> {
+    let descriptor = frame.descriptor();
+    if x >= descriptor.width as usize || y >= descriptor.height as usize {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "chroma sample coordinate is outside frame bounds",
+        });
+    }
+    Ok(())
+}
+
+/// The chroma of a semi-planar 4:2:0 frame; `u_offset` and `v_offset` are
+/// the bytes of each interleaved pair that hold U and V.
+fn sample_interleaved_chroma(
+    frame: &FrameLease,
+    x: usize,
+    y: usize,
+    u_offset: usize,
+    v_offset: usize,
+) -> EidosResult<YuvChroma> {
+    check_chroma_coordinate(frame, x, y)?;
+    let uv_rows = frame.visible_rows(1)?;
+    let uv_row = uv_rows
+        .row(y / 2)
+        .ok_or(EidosError::InvalidFrameDescriptor {
+            reason: "chroma row is outside plane data",
+        })?;
+    let uv_start = (x / 2).saturating_mul(2);
+    let uv =
+        uv_row
+            .data()
+            .get(uv_start..uv_start + 2)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "chroma sample is outside row data",
+            })?;
+    Ok(YuvChroma {
+        u: uv[u_offset],
+        v: uv[v_offset],
+    })
+}
+
+fn sample_planar_chroma(
+    frame: &FrameLease,
+    x: usize,
+    y: usize,
+    u_plane: usize,
+    v_plane: usize,
+) -> EidosResult<YuvChroma> {
+    check_chroma_coordinate(frame, x, y)?;
+    let sample = |plane: usize| -> EidosResult<u8> {
+        frame
+            .visible_rows(plane)?
+            .row(y / 2)
+            .and_then(|row| row.data().get(x / 2).copied())
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "planar chroma sample is outside plane data",
+            })
+    };
+    Ok(YuvChroma {
+        u: sample(u_plane)?,
+        v: sample(v_plane)?,
+    })
+}
+
+fn sample_macropixel_chroma(
+    frame: &FrameLease,
+    x: usize,
+    y: usize,
+    u_offset: usize,
+    v_offset: usize,
+) -> EidosResult<YuvChroma> {
+    check_chroma_coordinate(frame, x, y)?;
+    let rows = frame.visible_rows(0)?;
+    let row = rows.row(y).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "packed YUV chroma row is outside plane data",
+    })?;
+    let start = (x & !1).saturating_mul(2);
+    let macropixel =
+        row.data()
+            .get(start..start + 4)
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "packed YUV chroma sample is outside row data",
+            })?;
+    Ok(YuvChroma {
+        u: macropixel[u_offset],
+        v: macropixel[v_offset],
+    })
 }
 
 pub fn sample_nv12_chroma(frame: &FrameLease, x: usize, y: usize) -> EidosResult<YuvChroma> {
@@ -230,7 +333,7 @@ pub fn aligned_roi_view(frame: &FrameLease, roi: FrameRoi) -> EidosResult<FrameR
 pub fn multi_plane_roi(frame: &FrameLease, roi: FrameRoi) -> EidosResult<MultiPlaneRoi> {
     let view = aligned_roi_view(frame, roi)?;
     let planes = match view.format_class() {
-        FrameFormatClass::Nv12 => vec![
+        FrameFormatClass::Nv12 | FrameFormatClass::Nv21 => vec![
             PlaneRoi {
                 plane_index: 0,
                 x: roi.x,
@@ -246,6 +349,26 @@ pub fn multi_plane_roi(frame: &FrameLease, roi: FrameRoi) -> EidosResult<MultiPl
                 height: roi.height / 2,
             },
         ],
+        FrameFormatClass::I420 | FrameFormatClass::Yv12 => {
+            let chroma = |plane_index| PlaneRoi {
+                plane_index,
+                x: roi.x / 2,
+                y: roi.y / 2,
+                width: roi.width / 2,
+                height: roi.height / 2,
+            };
+            vec![
+                PlaneRoi {
+                    plane_index: 0,
+                    x: roi.x,
+                    y: roi.y,
+                    width: roi.width,
+                    height: roi.height,
+                },
+                chroma(1),
+                chroma(2),
+            ]
+        }
         _ => vec![PlaneRoi {
             plane_index: 0,
             x: roi.x,

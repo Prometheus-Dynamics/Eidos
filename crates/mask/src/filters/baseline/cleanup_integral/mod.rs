@@ -511,6 +511,7 @@ pub(crate) fn luma_row_value(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
     match row.kind() {
         eidos_frame::LumaSourceKind::Native | eidos_frame::LumaSourceKind::Nv12 => data[x],
         eidos_frame::LumaSourceKind::Yuyv => data[x * 2],
+        eidos_frame::LumaSourceKind::Uyvy => data[x * 2 + 1],
         eidos_frame::LumaSourceKind::PackedColor(channels) => packed_luma_at(data, x, channels),
     }
 }

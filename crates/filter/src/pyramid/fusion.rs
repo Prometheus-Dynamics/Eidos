@@ -70,7 +70,7 @@ pub(super) fn try_build_first_two_levels(
             parallel,
             fuse_yuyv_pair,
         )?,
-        LumaSourceKind::PackedColor(_) => fuse_row_pairs(
+        LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => fuse_row_pairs(
             src,
             level_zero_data,
             level_one_data,
@@ -362,11 +362,11 @@ fn copy_luma_row(src: LumaRow<'_>, dst: &mut [u8]) -> EidosResult<()> {
                 })?;
             copy_yuyv_luma_row(src, dst);
         }
-        LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             let copied = src.copy_luma_to(dst)?;
             if copied != dst.len() {
                 return Err(EidosError::InvalidFrameDescriptor {
-                    reason: "packed color row is shorter than pyramid level width",
+                    reason: "derived luma row is shorter than pyramid level width",
                 });
             }
         }

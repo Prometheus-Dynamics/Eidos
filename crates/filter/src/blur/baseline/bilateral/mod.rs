@@ -113,7 +113,7 @@ pub(crate) fn try_bilateral_rows_parallel(
                     })?;
                 (report, 0)
             }
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
                 let report = eidos_frame::row_execution::for_each_visible_row_mut_with_state(
                     dst,
                     0,
@@ -521,7 +521,7 @@ pub(crate) fn bilateral_rows_3x3_clamp(
     }
     if matches!(
         src.kind(),
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
     ) {
         return bilateral_rows_3x3_clamp_cached_luma(
             config,
@@ -856,6 +856,9 @@ pub(crate) fn ensure_bilateral_luma_ring_row(
     match row.kind() {
         LumaSourceKind::Yuyv => {
             eidos_frame::luma_strided_row(2, width, row.data(), out);
+        }
+        LumaSourceKind::Uyvy => {
+            row.copy_luma_to(out)?;
         }
         LumaSourceKind::PackedColor(channels) => {
             eidos_frame::packed_luma_row(channels, width, row.data(), out);

@@ -485,7 +485,7 @@ impl<'a> RoiLumaRow<'a> {
     pub fn as_luma_row(&self) -> EidosResult<LumaRow<'a>> {
         let bytes_per_pixel = match self.row.kind {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => 1usize,
-            LumaSourceKind::Yuyv => 2usize,
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => 2usize,
             LumaSourceKind::PackedColor(channels) => channels.bytes_per_pixel(),
         };
         let start =
@@ -628,7 +628,7 @@ impl<'a> LumaRows<'a> {
     fn source_bytes_per_pixel(&self) -> usize {
         match self.kind {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => 1,
-            LumaSourceKind::Yuyv => 2,
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => 2,
             LumaSourceKind::PackedColor(channels) => channels.bytes_per_pixel(),
         }
     }
@@ -696,7 +696,7 @@ impl<'a> LumaRows<'a> {
     pub fn contiguous_source_data(&self) -> Option<&'a [u8]> {
         let bytes_per_pixel = match self.kind {
             LumaSourceKind::Native | LumaSourceKind::Nv12 => 1usize,
-            LumaSourceKind::Yuyv => 2usize,
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => 2usize,
             LumaSourceKind::PackedColor(channels) => channels.bytes_per_pixel(),
         };
         let row_bytes = self.width.checked_mul(bytes_per_pixel)?;
@@ -757,6 +757,25 @@ impl<'a> LumaRow<'a> {
                     })?;
                 luma_strided_row(2, len, src, &mut dst[..len]);
             }
+            LumaSourceKind::Uyvy => {
+                let required = len
+                    .checked_mul(2)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "UYVY luma row byte count overflowed",
+                    })?;
+                let src = self
+                    .data
+                    .get(..required)
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "UYVY row is shorter than visible width",
+                    })?;
+                if len > 0 {
+                    // Luma is the odd bytes: the even bytes of `src[1..]`,
+                    // which is one byte short of a whole last pixel.
+                    luma_strided_row(2, len - 1, &src[1..], &mut dst[..len - 1]);
+                    dst[len - 1] = src[required - 1];
+                }
+            }
             LumaSourceKind::PackedColor(channels) => {
                 let bpp = channels.bytes_per_pixel();
                 let required = len
@@ -797,6 +816,14 @@ impl<'a> LumaRow<'a> {
                     .copied()
                     .ok_or(EidosError::InvalidFrameDescriptor {
                         reason: "YUYV luma byte is outside row data",
+                    })
+            }
+            LumaSourceKind::Uyvy => {
+                self.data
+                    .get(x * 2 + 1)
+                    .copied()
+                    .ok_or(EidosError::InvalidFrameDescriptor {
+                        reason: "UYVY luma byte is outside row data",
                     })
             }
             LumaSourceKind::PackedColor(channels) => {

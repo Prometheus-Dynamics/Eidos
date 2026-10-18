@@ -22,6 +22,9 @@ pub(crate) fn ensure_derived_luma_ring_row(
     let out = &mut ring[slot * width..(slot + 1) * width];
     match row.kind() {
         LumaSourceKind::Yuyv => eidos_frame::luma_strided_row(2, width, row.data(), out),
+        LumaSourceKind::Uyvy => {
+            row.copy_luma_to(out)?;
+        }
         LumaSourceKind::PackedColor(channels) => {
             eidos_frame::packed_luma_row(channels, width, row.data(), out)
         }
@@ -140,6 +143,7 @@ pub(crate) fn horizontal_box_sums_3_clamp(
             horizontal_box_sums_3_stride(row.data(), width, 1, sums)
         }
         LumaSourceKind::Yuyv => horizontal_box_sums_3_stride(row.data(), width, 2, sums),
+        LumaSourceKind::Uyvy => horizontal_box_sums_3_stride(&row.data()[1..], width, 2, sums),
         LumaSourceKind::PackedColor(eidos_frame::PackedChannels::Rgb)
         | LumaSourceKind::PackedColor(eidos_frame::PackedChannels::Rgba) => {
             horizontal_box_sums_3_rgb(row.data(), width, row.kind(), sums)
@@ -216,14 +220,17 @@ pub(crate) fn horizontal_box_sums_3_bgr(
 pub(crate) fn packed_stride(kind: LumaSourceKind) -> usize {
     match kind {
         LumaSourceKind::PackedColor(channels) => channels.bytes_per_pixel(),
-        LumaSourceKind::Native | LumaSourceKind::Nv12 | LumaSourceKind::Yuyv => 1,
+        LumaSourceKind::Native
+        | LumaSourceKind::Nv12
+        | LumaSourceKind::Yuyv
+        | LumaSourceKind::Uyvy => 1,
     }
 }
 
 pub(crate) fn luma_row_required_bytes(kind: LumaSourceKind, width: usize) -> usize {
     match kind {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => width,
-        LumaSourceKind::Yuyv => width.saturating_mul(2),
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => width.saturating_mul(2),
         LumaSourceKind::PackedColor(channels) => width.saturating_mul(channels.bytes_per_pixel()),
     }
 }
@@ -233,6 +240,7 @@ pub(crate) fn fast_luma(row: eidos_frame::LumaRow<'_>, x: usize) -> u8 {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => data[x],
         LumaSourceKind::Yuyv => data[x * 2],
+        LumaSourceKind::Uyvy => data[x * 2 + 1],
         LumaSourceKind::PackedColor(channels) => {
             let start = x * channels.bytes_per_pixel();
             match channels {

@@ -72,6 +72,7 @@ pub(crate) fn fast_luma(row: LumaRow<'_>, x: usize) -> u8 {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => row.data()[x],
         LumaSourceKind::Yuyv => row.data()[x * 2],
+        LumaSourceKind::Uyvy => row.data()[x * 2 + 1],
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
             let start = x * bpp;

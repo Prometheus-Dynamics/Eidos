@@ -238,7 +238,7 @@ pub(crate) fn convolve_f32_rows_clamp(
         }
         if matches!(
             src.kind(),
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
         ) {
             if is_f32_cross_sharpen(config) {
                 return convolve_f32_cross_sharpen_rows_3x3_clamp_luma_ring(

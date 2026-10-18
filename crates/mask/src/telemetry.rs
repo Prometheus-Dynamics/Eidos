@@ -72,6 +72,7 @@ pub(crate) const fn luma_to_mask_paths(
 
 /// The accepted luma input for `format`, if any.
 pub(crate) fn find_luma_input(format: FourCc) -> Option<&'static LumaInput> {
+    let format = eidos_frame::luma_layout_twin(format);
     LUMA_INPUTS.iter().find(|input| input.format == format)
 }
 
@@ -84,8 +85,15 @@ pub(crate) fn luma_path_kind(format: FourCc) -> CvPathKind {
 /// Bytes one call reads from a `width` x `height` region of `format`.
 pub(crate) fn luma_input_bytes(format: FourCc, width: u32, height: u32) -> u64 {
     let class = match format {
-        FourCc::R8 | FourCc::GREY | FourCc::NV12 => FrameFormatClass::Luma8,
+        FourCc::R8
+        | FourCc::GREY
+        | FourCc::NV12
+        | FourCc::NV21
+        | FourCc::I420
+        | FourCc::YU12
+        | FourCc::YV12 => FrameFormatClass::Luma8,
         FourCc::YUYV => FrameFormatClass::Yuyv,
+        FourCc::UYVY => FrameFormatClass::Uyvy,
         FourCc::RG24 | FourCc::RGB3 | FourCc::BG24 | FourCc::BGR3 => {
             FrameFormatClass::PackedColor(PackedChannels::Rgb)
         }

@@ -58,7 +58,7 @@ pub(crate) fn gradient_output_rows_clamp_direct(
         ),
         // Derived luma is decoded once per row into a three-row ring, so the
         // magnitude runs on the contiguous-luma vector kernels.
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             luma_ring.resize(width.saturating_mul(3), 0);
             let mut tags = [usize::MAX; 3];
             let mut backend = CvBackendKind::ScalarSpecialized;

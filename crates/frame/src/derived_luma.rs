@@ -43,7 +43,7 @@ impl DerivedLumaPlane {
     pub fn applies(src: LumaRows<'_>, hint: RowExecutionWorkHint) -> bool {
         matches!(
             src.kind(),
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
         ) && row_execution::auto_prefers_rayon_with_hint(
             src.len(),
             src.width().saturating_mul(src.len()),

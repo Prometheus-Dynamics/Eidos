@@ -81,8 +81,15 @@ pub(crate) struct LumaFilterKernel {
 
 pub(crate) fn luma_filter_input_bytes(input_format: FourCc, width: u32, height: u32) -> u64 {
     let format = match input_format {
-        FourCc::R8 | FourCc::GREY | FourCc::NV12 => FrameFormatClass::Luma8,
+        FourCc::R8
+        | FourCc::GREY
+        | FourCc::NV12
+        | FourCc::NV21
+        | FourCc::I420
+        | FourCc::YU12
+        | FourCc::YV12 => FrameFormatClass::Luma8,
         FourCc::YUYV => FrameFormatClass::Yuyv,
+        FourCc::UYVY => FrameFormatClass::Uyvy,
         FourCc::RG24 | FourCc::RGB3 | FourCc::BG24 | FourCc::BGR3 => {
             FrameFormatClass::PackedColor(PackedChannels::Rgb)
         }
@@ -119,7 +126,9 @@ pub(crate) const fn luma_filter_path(
 pub(crate) const fn luma_source_path(kind: LumaSourceKind) -> CvPathKind {
     match kind {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => CvPathKind::Native,
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => CvPathKind::DerivedLuma,
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
+            CvPathKind::DerivedLuma
+        }
     }
 }
 
@@ -133,8 +142,14 @@ pub(crate) fn luma_filter_kernel(
         });
     }
     let (path_kind, input_reads_per_pixel) = match input_format {
-        FourCc::R8 | FourCc::GREY | FourCc::NV12 => (CvPathKind::Native, 1),
-        FourCc::YUYV => (CvPathKind::DerivedLuma, 2),
+        FourCc::R8
+        | FourCc::GREY
+        | FourCc::NV12
+        | FourCc::NV21
+        | FourCc::I420
+        | FourCc::YU12
+        | FourCc::YV12 => (CvPathKind::Native, 1),
+        FourCc::YUYV | FourCc::UYVY => (CvPathKind::DerivedLuma, 2),
         FourCc::RG24 | FourCc::RGB3 | FourCc::BGR3 | FourCc::BG24 => (CvPathKind::DerivedLuma, 3),
         FourCc::RGBA | FourCc::BGRA => (CvPathKind::DerivedLuma, 4),
         _ => {

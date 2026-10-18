@@ -133,7 +133,13 @@ impl ImagePyramid {
             .metrics
             .begin(descriptor.fourcc, FourCc::R8, dimensions, None);
         let path = match descriptor.fourcc {
-            FourCc::R8 | FourCc::GREY | FourCc::NV12 => CvPathKind::Native,
+            FourCc::R8
+            | FourCc::GREY
+            | FourCc::NV12
+            | FourCc::NV21
+            | FourCc::I420
+            | FourCc::YU12
+            | FourCc::YV12 => CvPathKind::Native,
             _ => CvPathKind::DerivedLuma,
         };
         self.metrics.select_path(path);
@@ -426,7 +432,7 @@ fn copy_luma_to_frame(
                 }
                 copy_yuyv_luma_row(src_row.data(), dst);
             }
-            LumaSourceKind::PackedColor(_) => {
+            LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
                 src_row.copy_luma_to(dst)?;
             }
         }

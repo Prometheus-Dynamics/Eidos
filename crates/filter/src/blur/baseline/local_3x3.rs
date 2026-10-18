@@ -28,13 +28,14 @@ pub(crate) fn luma_3x3(
                 a[x0], a[x1], a[x2], b[x0], b[x1], b[x2], c[x0], c[x1], c[x2],
             ])
         }
-        LumaSourceKind::Yuyv => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => {
             let a = row0.data();
             let b = row1.data();
             let c = row2.data();
-            let x0 = x0 * 2;
-            let x1 = x1 * 2;
-            let x2 = x2 * 2;
+            let odd = usize::from(row0.kind() == LumaSourceKind::Uyvy);
+            let x0 = x0 * 2 + odd;
+            let x1 = x1 * 2 + odd;
+            let x2 = x2 * 2 + odd;
             Ok([
                 a[x0], a[x1], a[x2], b[x0], b[x1], b[x2], c[x0], c[x1], c[x2],
             ])

@@ -191,7 +191,7 @@ fn blur_rows_3x3_clamp_scalar_contiguous(
             luma_tags.clear();
             box_blur_rows_3x3_clamp_scalar_native_contiguous(src, dst, width, height)
         }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             luma_ring.resize(width.saturating_mul(4), 0);
             luma_tags.clear();
             luma_tags.resize(4, usize::MAX);
@@ -339,7 +339,7 @@ fn blur_rows_3x3_clamp_scalar(
             luma_tags.clear();
             box_blur_rows_3x3_clamp_scalar_native(src, dst, width, height, luma_ring)
         }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             luma_ring.resize(width.saturating_mul(5), 0);
             luma_tags.clear();
             luma_tags.resize(4, usize::MAX);
@@ -526,7 +526,7 @@ fn blur_rows_5x5_clamp_contiguous(
     horizontal_tags.resize(RING_ROWS, usize::MAX);
     if matches!(
         src.kind(),
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
     ) {
         luma_ring.resize(width.saturating_mul(RING_ROWS), 0);
         luma_tags.clear();
@@ -636,7 +636,7 @@ fn blur_rows_5x5_clamp(
     horizontal_tags.resize(RING_ROWS, usize::MAX);
     if matches!(
         src.kind(),
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
     ) {
         luma_ring.resize(width.saturating_mul(RING_ROWS), 0);
         luma_tags.clear();
@@ -716,7 +716,7 @@ fn ensure_box_5tap_horizontal_row<const RING_ROWS: usize>(
             let row = src.row(y)?;
             horizontal_box_5tap_clamp_row(row.data(), width, out)?;
         }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             ensure_derived_luma_ring_row(src, width, y, luma_ring, luma_tags)?;
             let luma = derived_luma_ring_row(luma_ring, width, y, RING_ROWS);
             horizontal_box_5tap_clamp_row(luma, width, out)?;

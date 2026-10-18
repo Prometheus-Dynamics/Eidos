@@ -155,7 +155,7 @@ pub fn sum_abs_diff_luma_rows_backend(
             {
                 CvBackendKind::X86Avx2
             }
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
                 if features.supports(X86Feature::Ssse3) =>
             {
                 CvBackendKind::X86Ssse3
@@ -268,6 +268,26 @@ pub fn build_luma_histogram_rows(
                 );
             }
         }
+        LumaSourceKind::Uyvy => {
+            let required = width
+                .checked_mul(2)
+                .ok_or(EidosError::InvalidFrameDescriptor {
+                    reason: "UYVY luma histogram row byte count overflowed",
+                })?;
+            for y in 0..rows.len() {
+                let row = rows.row(y)?;
+                let data =
+                    row.data()
+                        .get(..required)
+                        .ok_or(EidosError::InvalidFrameDescriptor {
+                            reason: "UYVY luma histogram row is shorter than visible width",
+                        })?;
+                accumulate_luma_histogram_slice(
+                    data.chunks_exact(2).map(|pixel| pixel[1]),
+                    histogram,
+                );
+            }
+        }
         LumaSourceKind::PackedColor(channels) => {
             let bpp = channels.bytes_per_pixel();
             let required = width
@@ -313,6 +333,19 @@ pub fn min_max_luma_rows(rows: LumaRows<'_>) -> EidosResult<(u8, u8)> {
                 if let Some((row_min, row_max)) = min_max_strided_u8_row(2, width, row.data())? {
                     min_value = min_value.min(row_min);
                     max_value = max_value.max(row_max);
+                }
+                if min_value == u8::MIN && max_value == u8::MAX {
+                    return Ok((min_value, max_value));
+                }
+            }
+        }
+        LumaSourceKind::Uyvy => {
+            for y in 0..rows.len() {
+                let row = rows.row(y)?;
+                for x in 0..width {
+                    let value = row.value(x)?;
+                    min_value = min_value.min(value);
+                    max_value = max_value.max(value);
                 }
                 if min_value == u8::MIN && max_value == u8::MAX {
                     return Ok((min_value, max_value));

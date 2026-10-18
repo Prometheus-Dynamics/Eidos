@@ -51,7 +51,7 @@ impl Speckle3x3PairScratch {
 fn source_needs_luma_cache(source: LumaSourceKind) -> bool {
     matches!(
         source,
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
     )
 }
 
@@ -394,7 +394,7 @@ pub(crate) fn speckle_adjacent_rows_3x3(
                 );
             }
         }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             let row_count = if second_dst.is_some() { 4 } else { 3 };
             for &yy in &ys[..row_count] {
                 ensure_packed_luma_cache_row(src, width, yy, &mut scratch.rows, &mut scratch.tags)?;
@@ -571,7 +571,7 @@ pub(crate) fn median_blur_rows(
         }
         if matches!(
             src.kind(),
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
         ) {
             return median_blur_rows_5x5_clamp_scalar_columns_derived(
                 src, dst, window, luma_ring, luma_tags,
@@ -600,7 +600,7 @@ pub(crate) fn median_blur_rows(
         && config.border == BorderMode::Clamp
         && matches!(
             src.kind(),
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
         )
     {
         return match config.radius {
@@ -1400,7 +1400,7 @@ pub(crate) fn median_filter_rows_3x3_clamp(
     }
     if matches!(
         src.kind(),
-        LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv
+        LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv | LumaSourceKind::Uyvy
     ) {
         return median_filter_packed_rows_3x3_cached(src, dst, scratch);
     }
@@ -1431,7 +1431,9 @@ pub(crate) fn median_filter_rows_3x3_clamp(
                     dst_row.data(),
                 );
             }
-            LumaSourceKind::Yuyv => unreachable!("YUYV median rows use the luma row cache"),
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => {
+                unreachable!("YUYV and UYVY median rows use the luma row cache")
+            }
             LumaSourceKind::PackedColor(channels) => {
                 median_filter_packed_rows_3x3(
                     rows.0.data(),
@@ -1662,6 +1664,9 @@ pub(crate) fn ensure_packed_luma_cache_row(
         LumaSourceKind::Yuyv => {
             eidos_frame::luma_strided_row(2, width, row.data(), out);
         }
+        LumaSourceKind::Uyvy => {
+            row.copy_luma_to(out)?;
+        }
         LumaSourceKind::PackedColor(channels) => {
             eidos_frame::packed_luma_row(channels, width, row.data(), out);
         }
@@ -1722,7 +1727,7 @@ pub(crate) fn speckle_rows_3x3_clamp(
     let height = src.len();
     if matches!(
         src.kind(),
-        LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv
+        LumaSourceKind::PackedColor(_) | LumaSourceKind::Yuyv | LumaSourceKind::Uyvy
     ) {
         return speckle_packed_rows_3x3_cached(config, src, dst, scratch);
     }
@@ -1754,7 +1759,7 @@ pub(crate) fn speckle_rows_3x3_clamp(
                     dst_row.data(),
                 );
             }
-            LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+            LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
                 unreachable!("derived-luma speckle rows use the luma row cache")
             }
         }

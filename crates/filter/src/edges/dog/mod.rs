@@ -354,7 +354,7 @@ fn dog_kernel(
     }
     DOG_KERNELS
         .iter()
-        .find(|kernel| kernel.input_format == input_format)
+        .find(|kernel| kernel.input_format == eidos_frame::luma_layout_twin(input_format))
         .ok_or(EidosError::UnsupportedFormat {
             fourcc: input_format,
         })
@@ -448,7 +448,7 @@ fn dog_1_2_clamp_ring(
     large_tags.resize(LARGE_WEIGHTS.len(), usize::MAX);
     if matches!(
         rows.kind(),
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_)
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_)
     ) {
         packed_luma_ring.resize(width.saturating_mul(LARGE_WEIGHTS.len()), 0);
         packed_luma_tags.clear();
@@ -679,9 +679,8 @@ fn ensure_horizontal_rows_1_2(
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             horizontal_rows_u8_radius1_radius2(row.data(), width, small_out, large_out);
         }
-        LumaSourceKind::Yuyv => {
-            let luma_row =
-                ensure_yuyv_luma_row(row.data(), width, y, packed_luma_ring, packed_luma_tags);
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => {
+            let luma_row = ensure_yuyv_luma_row(row, width, y, packed_luma_ring, packed_luma_tags)?;
             horizontal_rows_u8_radius1_radius2(luma_row, width, small_out, large_out);
         }
         LumaSourceKind::PackedColor(channels) => {
@@ -721,9 +720,8 @@ fn ensure_horizontal_row(
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             horizontal_row_u8(row.data(), width, radius, out);
         }
-        LumaSourceKind::Yuyv => {
-            let luma_row =
-                ensure_yuyv_luma_row(row.data(), width, y, packed_luma_ring, packed_luma_tags);
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy => {
+            let luma_row = ensure_yuyv_luma_row(row, width, y, packed_luma_ring, packed_luma_tags)?;
             horizontal_row_u8(luma_row, width, radius, out);
         }
         LumaSourceKind::PackedColor(channels) => {
@@ -759,20 +757,21 @@ fn ensure_packed_luma_row<'a>(
     out
 }
 
+/// The decoded luma of a YUYV or UYVY row, cached in the ring.
 fn ensure_yuyv_luma_row<'a>(
-    row: &[u8],
+    row: eidos_frame::LumaRow<'_>,
     width: usize,
     y: usize,
     luma_ring: &'a mut [u8],
     luma_tags: &mut [usize],
-) -> &'a [u8] {
+) -> EidosResult<&'a [u8]> {
     let slot = y % luma_tags.len();
     let out = &mut luma_ring[slot * width..(slot + 1) * width];
     if luma_tags[slot] != y {
-        eidos_frame::luma_strided_row(2, width, row, out);
+        row.copy_luma_to(out)?;
         luma_tags[slot] = y;
     }
-    out
+    Ok(out)
 }
 
 fn horizontal_row_u8(row: &[u8], width: usize, radius: usize, out: &mut [DogSum]) {
@@ -989,6 +988,9 @@ fn materialize_luma(
             LumaSourceKind::Yuyv => {
                 eidos_frame::luma_strided_row(2, width, row.data(), out);
             }
+            LumaSourceKind::Uyvy => {
+                row.copy_luma_to(out)?;
+            }
             LumaSourceKind::PackedColor(channels) => {
                 eidos_frame::packed_luma_row(channels, width, row.data(), out);
             }
@@ -1007,7 +1009,7 @@ pub(crate) const fn dog_work_hint(
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
             eidos_frame::row_execution::RowExecutionWorkHint::Balanced
         }
-        LumaSourceKind::Yuyv | LumaSourceKind::PackedColor(_) => {
+        LumaSourceKind::Yuyv | LumaSourceKind::Uyvy | LumaSourceKind::PackedColor(_) => {
             eidos_frame::row_execution::RowExecutionWorkHint::LightNative
         }
     }

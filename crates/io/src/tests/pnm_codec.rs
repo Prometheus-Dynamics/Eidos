@@ -53,10 +53,7 @@ pub(super) fn round_trips_every_encoding_and_depth() {
         (b"P5\n2 2\n255\n\x01\x02\x03\x04", FourCc::R8),
         (b"P6\n2 1\n255\n\x01\x02\x03\x04\x05\x06", FourCc::RGB3),
         (b"P5\n2 1\n65535\n\x12\x34\xab\xcd", FourCc::R16),
-        (
-            b"P6\n1 1\n65535\n\x00\x01\x02\x03\x04\x05",
-            FourCc::RG48,
-        ),
+        (b"P6\n1 1\n65535\n\x00\x01\x02\x03\x04\x05", FourCc::RG48),
     ];
     for (bytes, fourcc) in cases {
         let decoded = decode_pnm(bytes).expect("decode");
@@ -85,8 +82,7 @@ pub(super) fn encodes_bgra_as_rgb_and_skips_stride_padding() {
     .stride_padding(3)
     .build()
     .expect("frame");
-    frame.planes_mut().pop().expect("plane").data()[..8]
-        .copy_from_slice(&[3, 2, 1, 9, 6, 5, 4, 9]);
+    frame.planes_mut().pop().expect("plane").data()[..8].copy_from_slice(&[3, 2, 1, 9, 6, 5, 4, 9]);
 
     let encoded = encode_pnm(&frame, PnmEncoding::Binary).expect("encode");
     assert_eq!(encoded, b"P6\n2 1\n255\n\x01\x02\x03\x04\x05\x06");

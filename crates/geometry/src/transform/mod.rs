@@ -96,7 +96,11 @@ fn writable_transform_bytes_per_pixel(
         FrameFormatClass::Luma8 => Ok(1),
         FrameFormatClass::PackedColor(channels) => Ok(channels.bytes_per_pixel()),
         FrameFormatClass::Nv12
+        | FrameFormatClass::Nv21
+        | FrameFormatClass::I420
+        | FrameFormatClass::Yv12
         | FrameFormatClass::Yuyv
+        | FrameFormatClass::Uyvy
         | FrameFormatClass::Compressed
         | FrameFormatClass::Bayer(_)
         | FrameFormatClass::HighBitDepth(_)
