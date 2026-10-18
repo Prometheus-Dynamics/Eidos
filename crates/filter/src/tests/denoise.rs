@@ -1113,14 +1113,31 @@ fn median_and_speckle_parallel_rows_match_serial_for_luma_formats_radii_and_bord
                 CvParallelismKind::Rayon
             );
             assert_eq!(parallel.metrics().worker_threads, 2);
-            assert_eq!(
-                parallel.metrics().selected_backend,
-                if config.radius == 1 {
-                    expected_median_3x3_backend()
-                } else {
-                    CvBackendKind::ScalarSpecialized
-                }
-            );
+            // A non-Clamp border runs the Clamp route on a padded copy
+            // (`border_pad`), so it reports that route's backend.
+            let expected_backend = if config.radius == 1 {
+                expected_median_3x3_backend()
+            } else {
+                let pad = config.radius as usize;
+                let padded = luma_dst((WIDTH + 2 * pad) as u32, (HEIGHT + 2 * pad) as u32, 13);
+                let mut padded_dst =
+                    luma_dst((WIDTH + 2 * pad) as u32, (HEIGHT + 2 * pad) as u32, 13);
+                let mut clamp = MedianBlur::new(BlurConfig {
+                    border: BorderMode::Clamp,
+                    ..config
+                })
+                .with_metrics_level(CvMetricsLevel::Summary);
+                parallel_pool
+                    .install(|| {
+                        clamp.apply(FrameToFrameArgs {
+                            src: padded.as_frame(),
+                            dst: &mut padded_dst,
+                        })
+                    })
+                    .expect("padded clamp median blur");
+                clamp.metrics().selected_backend
+            };
+            assert_eq!(parallel.metrics().selected_backend, expected_backend);
             if format == FixtureFormat::Yuyv && config.radius == 1 {
                 assert_eq!(
                     parallel.metrics().counters.scratch_high_water_bytes,
