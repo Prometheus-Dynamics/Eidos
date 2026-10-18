@@ -3,6 +3,8 @@ use eidos_frame::FrameRoi;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 use std::sync::Arc;
 mod debug_images;
+#[cfg(any(feature = "png", feature = "jpeg"))]
+mod png_jpeg;
 mod pnm_codec;
 
 #[test]

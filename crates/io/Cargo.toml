@@ -14,6 +14,8 @@ eidos-frame = { workspace = true, features = ["std"] }
 serde.workspace = true
 serde_json.workspace = true
 smallvec.workspace = true
+png = { workspace = true, optional = true }
+zune-jpeg = { workspace = true, optional = true }
 
 [dev-dependencies]
 eidos-test-fixtures = { workspace = true, features = ["std"] }
@@ -21,6 +23,13 @@ eidos-test-fixtures = { workspace = true, features = ["std"] }
 [features]
 default = []
 labels = ["eidos-core/labels"]
+# PNG decode and encode (`decode_png`, `encode_png`, ...).
+png = ["dep:png"]
+# JPEG decode (`decode_jpeg`, `read_jpeg`); no encoder.
+jpeg = ["dep:zune-jpeg"]
+# The JPEG decoder's own x86 and NEON kernels, opt-in like the workspace's.
+x86 = ["zune-jpeg?/x86"]
+neon = ["zune-jpeg?/neon"]
 
 [lints]
 workspace = true

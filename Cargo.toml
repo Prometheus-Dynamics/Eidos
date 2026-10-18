@@ -70,6 +70,8 @@ daedalus = { package = "daedalus-rs", version = "3.0.0", git = "https://github.c
 font8x8 = "0.3.1"
 image = { version = "0.25.10", default-features = false }
 minifb = "0.29.0"
+# PNG and JPEG for `eidos-io`'s optional `png` and `jpeg` features only.
+png = { version = "0.18.1", default-features = false }
 rayon = "1.12.0"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
@@ -78,6 +80,7 @@ spin = { version = "0.12", default-features = false, features = ["spin_mutex", "
 sha2 = "0.11.0"
 smallvec = "1.16.2"
 styx = { version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "dev", default-features = false }
+zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 # The frame types (`FrameLease` and friends) live in styx-core-rs; the op
 # crates depend on it alone, and only the realtime bench pulls in all of Styx.
 styx-core = { package = "styx-core-rs", version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "dev", default-features = false }

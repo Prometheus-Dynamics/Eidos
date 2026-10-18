@@ -653,9 +653,11 @@ dependencies = [
  "eidos-core",
  "eidos-frame",
  "eidos-test-fixtures",
+ "png",
  "serde",
  "serde_json",
  "smallvec",
+ "zune-jpeg",
 ]
 
 [[package]]

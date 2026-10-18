@@ -23,6 +23,14 @@ mod bundles;
 pub use bundles::*;
 mod pnm;
 pub use pnm::*;
+#[cfg(feature = "png")]
+mod png;
+#[cfg(feature = "png")]
+pub use png::{decode_png, encode_png, read_png, write_png};
+#[cfg(feature = "jpeg")]
+mod jpeg;
+#[cfg(feature = "jpeg")]
+pub use jpeg::{decode_jpeg, read_jpeg};
 
 #[cfg(test)]
 mod tests;
