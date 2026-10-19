@@ -7,6 +7,9 @@ use crate::integrate::walk_blocks_for_test;
 use crate::mc_table::{EDGE_CORNERS, TABLE};
 use crate::{ExtractionConfig, MeshExtractor, TriangleMesh, TsdfConfig, TsdfVolume};
 
+mod reference_mesh;
+mod surface;
+
 struct Rng(u64);
 
 impl Rng {
