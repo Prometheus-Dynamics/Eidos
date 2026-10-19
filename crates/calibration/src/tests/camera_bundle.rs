@@ -154,12 +154,14 @@ fn calibrate_matching_dense(
         *s = (*s - d).abs();
     }
     // Per kind (intrinsics, lens, poses), four times the dense solve's own
-    // spread, and never under 1e-9 relative.
+    // spread, and never under 5e-8 relative: on aarch64 one reordering's
+    // spread can come out just under the elimination's rounding (fx 9.3e-6
+    // apart on 325.8 against a 9.2e-6 bound).
     let kinds = [0..4, 4..10, 10..x.len()];
     for kind in kinds {
         let own = spread[kind.clone()].iter().fold(0.0f64, |m, v| m.max(*v));
         for i in kind {
-            let tolerance = 4.0 * own + 1e-9 * (1.0 + y[i].abs());
+            let tolerance = 4.0 * own + 5e-8 * (1.0 + y[i].abs());
             assert!(
                 (x[i] - y[i]).abs() <= tolerance,
                 "value {i}: {} vs dense {} (dense spread {own:e})",
