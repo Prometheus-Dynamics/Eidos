@@ -645,6 +645,41 @@ So:
 `docs/stage-timing.md` has the measurements against full search on the
 36h11 test recording (`aruco_video_staged --track`).
 
+## Calibration, tracking and pose graph nodes
+
+Hand-written nodes for the stable estimation APIs. Their ids, ports and
+types are the public contract; the catalog nodes above are generated from
+the op crates' descriptors.
+
+| Node id | Inputs | Outputs | Config |
+| --- | --- | --- | --- |
+| `eidos:calibration.pnp_square` | `corners`: `eidos:image_points` (4, in marker corner order), `camera`: `eidos:camera_calibration` (optional) | `pose`: `eidos:pnp_pose` | `side` (0.1 m), `refine_iterations` (20) |
+| `eidos:calibration.pnp` | `object_points`: `eidos:object_points`, `image_points`: `eidos:image_points`, `camera` (optional) | `pose`: `eidos:pnp_pose` | `algorithm` (`sqpnp` of sqpnp/epnp/p3p), `refine_iterations` (20) |
+| `eidos:calibration.pnp_ransac` | `object_points`, `image_points`, `camera` (optional) | `pose`: `eidos:pnp_pose` (inliers are the consensus set) | `threshold_px` (8), `confidence` (0.99), `max_iterations` (100), `seed` (0), `sample` (`p3p` of p3p/epnp), `sample_points` (5), `refine_iterations` (20) |
+| `eidos:calibration.pnp_refine` | `pose`: `eidos:pnp_pose`, `object_points`, `image_points`, `camera` (optional) | `pose`: `eidos:pnp_pose` | `refine_iterations` (20) |
+| `eidos:motion.track_points` | `frame`: `styx:framelease`, `points`: `eidos:image_points` | `tracked`: `eidos:tracked_points` | `window_radius` (7), `pyramid_levels` (3), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.0001) |
+| `eidos:estimation.sim3_pose_graph` | `graph`: `eidos:sim3_graph` | `solution`: `eidos:sim3_solution` | `max_iterations` (100), `function_tolerance`, `gradient_tolerance`, `parameter_tolerance` (1e-10), `initial_lambda` (1e-4) |
+
+PnP poses are `camera_from_object`. Without a `camera` the PnP nodes solve
+nothing and output `valid: false`. `calibration.pnp_square` gives the
+ambiguity of its two IPPE poses. `calibration.pnp_refine` passes its input
+pose through unchanged when there is nothing to refine or the refinement finds
+no solution.
+
+`motion.track_points` keeps the previous frame's luma in its state and tracks
+with the previous frame's pyramid reused. The first frame (and a frame of
+another size) gives every point `pending`. A point that is not finite is
+`invalid`, and one outside the frame is `out_of_bounds`; neither is tracked and
+neither fails the tick. The output has one point per input point, in order.
+
+The Sim(3) graph takes its nodes, edges and anchors as one value. Edge
+`measurement` is node `to` seen from node `from` (`S_from^-1 S_to`); every
+constraint is isotropic (one sigma each for translation, rotation and
+log-scale) and plain least squares.
+
+Types in the table above are in `crates/daedalus/src/types.rs`; `Pose3`
+(`{translation, rotation}`) is the pose shape of `eidos:pnp_pose`.
+
 ## Catalog nodes
 
 Every other operation is a node generated from the op crates' catalogs. Each

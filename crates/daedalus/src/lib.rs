@@ -17,6 +17,7 @@
 //!   camera pose), which add
 //!   pyramid levels and full-frame coordinates, and the detector groups
 //!   `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
+//! - [`pnp`]: calibration PnP nodes (square, general, RANSAC, refinement).
 //! - [`types`]: the hand-off types and their type keys (`eidos:mask`,
 //!   `eidos:runs`, `eidos:quads`, `eidos:detections`, ...).
 //! - [`templates`]: ready-made graphs and graph documents.
@@ -30,6 +31,7 @@
 pub mod aruco;
 pub mod catalog;
 pub mod palette;
+pub mod pnp;
 mod support;
 pub mod templates;
 pub mod types;
@@ -37,6 +39,10 @@ pub mod types;
 use daedalus::plugin;
 use daedalus::registry::capability::PluginManifest;
 use daedalus::runtime::plugins::{Plugin, PluginInstallContext, PluginRegistry, PluginResult};
+use pnp::{
+    PnpAlgorithm, PnpNode, PnpNodeHandle, PnpRansacNode, PnpRansacNodeHandle, PnpRefineNode,
+    PnpRefineNodeHandle, PnpSquareNode, PnpSquareNodeHandle, RansacSample,
+};
 use styx_core::daedalus::StyxFramesPlugin;
 
 use aruco::{
@@ -128,7 +134,9 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         Lens,
         LossSearch,
         TrackState,
-        TrackWindows
+        TrackWindows,
+        PnpAlgorithm,
+        RansacSample
     ),
     values(
         Quads,
@@ -165,7 +173,11 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         track_coarse,
         track_fine_windows,
         track_fine_band,
-        track_update
+        track_update,
+        pnp_square,
+        pnp,
+        pnp_ransac,
+        pnp_refine
     )
 )]
 pub struct EidosNodes;
