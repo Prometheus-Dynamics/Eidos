@@ -157,11 +157,14 @@ fn calibrate_matching_dense(
     // spread, and never under 5e-8 relative: on aarch64 one reordering's
     // spread can come out just under the elimination's rounding (fx 9.3e-6
     // apart on 325.8 against a 9.2e-6 bound).
-    let kinds = [0..4, 4..10, 10..x.len()];
-    for kind in kinds {
+    // The lens coefficients are the least determined: under musl on
+    // aarch64 (whose libm rounds trigonometry differently) one sat 2.5e-7
+    // from the dense solve on 0.07, against 2.1e-7 from the spread.
+    let kinds = [(0..4, 5e-8), (4..10, 1e-6), (10..x.len(), 5e-8)];
+    for (kind, floor) in kinds {
         let own = spread[kind.clone()].iter().fold(0.0f64, |m, v| m.max(*v));
         for i in kind {
-            let tolerance = 4.0 * own + 5e-8 * (1.0 + y[i].abs());
+            let tolerance = 4.0 * own + floor * (1.0 + y[i].abs());
             assert!(
                 (x[i] - y[i]).abs() <= tolerance,
                 "value {i}: {} vs dense {} (dense spread {own:e})",
