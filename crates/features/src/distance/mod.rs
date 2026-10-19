@@ -62,12 +62,17 @@ pub(crate) fn hamming_to_all(
     }
 }
 
-/// The set bits of four words (one ORB descriptor's difference), counted
-/// together: each word's bit pairs and nibbles as in a SWAR popcount, the
-/// four words' nibble counts summed before the bytes (no field overflows),
-/// and the bytes summed in 16-bit lanes (the total can be 256).
+/// The set bits of four words (one ORB descriptor's difference). Where the
+/// target has a popcount instruction (AArch64's `cnt`, x86's `popcnt`) that
+/// is `count_ones` per word; elsewhere the four are counted together: each
+/// word's bit pairs and nibbles as in a SWAR popcount, the four words'
+/// nibble counts summed before the bytes (no field overflows), and the
+/// bytes summed in 16-bit lanes (the total can be 256).
 #[inline(always)]
 pub(crate) fn popcount4(x: [u64; 4]) -> u32 {
+    if cfg!(any(target_arch = "aarch64", target_feature = "popcnt")) {
+        return x[0].count_ones() + x[1].count_ones() + x[2].count_ones() + x[3].count_ones();
+    }
     const M1: u64 = 0x5555_5555_5555_5555;
     const M2: u64 = 0x3333_3333_3333_3333;
     const M4: u64 = 0x0f0f_0f0f_0f0f_0f0f;
