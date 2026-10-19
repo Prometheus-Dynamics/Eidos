@@ -267,6 +267,7 @@ pub struct PlaneSweep {
     box_scratch: BoxScratch,
     best: Vec<u16>,
     counts: Vec<u8>,
+    mean: Vec<u32>,
     planar: Vec<u8>,
     volume: Vec<u8>,
     sums: Vec<i16>,
@@ -537,7 +538,19 @@ impl PlaneSweep {
             for (v, neighbour) in neighbours.iter().enumerate() {
                 self.view_cost(neighbour.image, v, grid_len, t, config, k);
             }
-            // The mean of each pixel's best views (the kept ones are first).
+            // The mean of each pixel's best views (the kept ones are first):
+            // each best-list slot is summed over the pixels in turn, so the
+            // reads run along the rows.
+            self.mean.clear();
+            self.mean.resize(pixels, 0);
+            for j in 0..k {
+                let row = &self.best[j * pixels..(j + 1) * pixels];
+                for ((sum, &b), &count) in self.mean.iter_mut().zip(row).zip(&self.counts) {
+                    if j < usize::from(count) {
+                        *sum += u32::from(b);
+                    }
+                }
+            }
             let out = &mut self.planar[plane * pixels..(plane + 1) * pixels];
             let min_views = config.min_views.max(1);
             for (i, (cost, &count)) in out.iter_mut().zip(&self.counts).enumerate() {
@@ -545,10 +558,7 @@ impl PlaneSweep {
                     continue;
                 }
                 let kept = usize::from(count).min(k);
-                let sum: u32 = (0..kept)
-                    .map(|j| u32::from(self.best[j * pixels + i]))
-                    .sum();
-                let mean = (sum + kept as u32 / 2) / kept as u32;
+                let mean = (self.mean[i] + kept as u32 / 2) / kept as u32;
                 *cost = mean.min(u32::from(UNSEEN_COST)) as u8;
             }
         }
