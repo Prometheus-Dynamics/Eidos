@@ -1,12 +1,19 @@
 //! Surface extraction: marching cubes over the allocated blocks, and the
 //! surface voxels as a point cloud.
+//!
+//! Both work block by block and keep each block's output between calls, so
+//! an extractor used again rebuilds only the blocks integration changed
+//! since its last call and their neighbours (see [`crate::blocks::plan`]).
+//! A mesh vertex belongs to the block holding its edge's lower voxel, and a
+//! triangle names its vertices by owner block and rank within the owner;
+//! the flat arrays are assembled from the blocks on each call.
 
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use crate::hash::{KeyMap, pack};
+use crate::blocks::{PAD, PAD_AREA, Pad, STEPS, Synced, gradient, owner_slot, pad_index, plan};
 use crate::mc_table::{EDGE_AXIS, EDGE_CORNERS, TABLE};
-use crate::volume::{BLOCK_SIDE, BLOCK_VOXELS, TsdfVolume, VoxelLookup};
+use crate::volume::{BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume};
 
 /// An indexed triangle mesh in the volume's reference frame. Triangles
 /// wind counter-clockwise seen from outside (the side the camera saw),
@@ -79,17 +86,63 @@ impl Default for ExtractionConfig {
     }
 }
 
-/// Marching cubes over a [`TsdfVolume`], keeping its edge-to-vertex table
-/// between calls so a repeated extraction into the same mesh allocates
-/// only when the surface grows.
+/// Edge slots per block: three axes of the block's 512 lower voxels.
+const EDGE_SLOTS: usize = 3 * BLOCK_VOXELS;
+const SLOT_WORDS: usize = EDGE_SLOTS / 64;
+/// A triangle corner is the owner's offset bits above this many bits and
+/// the edge slot below them.
+const SLOT_BITS: u32 = 11;
+const SLOT_MASK: u16 = (1 << SLOT_BITS) - 1;
+/// The padded x bits a block owns: x `1..=8` (local `0..=7`).
+const OWN: u16 = 0x1FE;
+
+/// One block's mesh: the vertices it owns and its triangles.
+#[derive(Clone, Debug, Default)]
+struct BlockMesh {
+    /// Bit `axis * 512 + lower voxel` is set where the block owns a vertex.
+    mask: [u64; SLOT_WORDS],
+    /// Owned vertices before each mask word.
+    rank: [u16; SLOT_WORDS],
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    grey: Vec<u8>,
+    /// Triangles, each corner `(owner offset bits << 11) | edge slot`.
+    triangles: Vec<[u16; 3]>,
+}
+
+impl BlockMesh {
+    /// The rank of the vertex on edge `slot`, which the block owns.
+    #[inline]
+    fn vertex(&self, slot: usize) -> u32 {
+        let (word, bit) = (slot >> 6, slot & 63);
+        debug_assert!(self.mask[word] >> bit & 1 == 1, "edge {slot} has no vertex");
+        u32::from(self.rank[word]) + (self.mask[word] & ((1u64 << bit) - 1)).count_ones()
+    }
+}
+
+/// Marching cubes over a [`TsdfVolume`], keeping each block's mesh between
+/// calls: a repeated extraction of the same volume rebuilds only the blocks
+/// integration changed since (and their neighbours), and allocates only
+/// when the surface grows. Use one extractor per volume.
 #[derive(Clone, Debug, Default)]
 pub struct MeshExtractor {
-    edges: KeyMap,
+    synced: Option<Synced>,
+    blocks: Vec<BlockMesh>,
+    marks: Vec<bool>,
+    list: Vec<u32>,
+    bases: Vec<u32>,
+    pad: Pad,
+    rebuilt: usize,
 }
 
 impl MeshExtractor {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Blocks rebuilt by the last call (every block after a full extraction).
+    pub fn rebuilt_blocks(&self) -> usize {
+        self.rebuilt
     }
 
     /// Replaces `mesh` with the zero level set of `volume`.
@@ -107,113 +160,228 @@ impl MeshExtractor {
         config: &ExtractionConfig,
         mesh: &mut TriangleMesh,
     ) {
-        mesh.clear();
-        self.edges.clear();
-        let min_weight = config.min_weight.max(f32::MIN_POSITIVE);
+        let now = Synced {
+            uid: volume.uid(),
+            pass: volume.pass,
+            min_weight: config.min_weight.max(f32::MIN_POSITIVE),
+            has_grey: volume.config().store_grey,
+        };
+        plan(
+            volume,
+            self.synced,
+            now,
+            self.blocks.len(),
+            &mut self.marks,
+            &mut self.list,
+        );
+        self.blocks
+            .resize_with(volume.block_count(), BlockMesh::default);
+        self.rebuilt = self.list.len();
+        let list = core::mem::take(&mut self.list);
         let voxel = volume.voxel_size();
-        let has_grey = volume.config().store_grey;
-        let mut lookup = VoxelLookup::new(volume);
-        let mut gradients = VoxelLookup::new(volume);
-        for (block, &coords) in volume.block_coords().iter().enumerate() {
-            let base = block * BLOCK_VOXELS;
-            let origin = coords.map(|c| c * BLOCK_SIDE as i32);
-            for local in 0..BLOCK_VOXELS {
-                let (x, y, z) = (local & 7, (local >> 3) & 7, local >> 6);
-                let cell = [
-                    origin[0] + x as i32,
-                    origin[1] + y as i32,
-                    origin[2] + z as i32,
-                ];
-                let interior = x < 7 && y < 7 && z < 7;
-                let mut values = [0f32; 8];
-                let mut indices = [0usize; 8];
-                let mut observed = true;
-                for corner in 0..8 {
-                    let (dx, dy, dz) = (corner & 1, (corner >> 1) & 1, corner >> 2);
-                    let index = if interior {
-                        base + local + dx + (dy << 3) + (dz << 6)
-                    } else {
-                        match lookup.index([
-                            cell[0] + dx as i32,
-                            cell[1] + dy as i32,
-                            cell[2] + dz as i32,
-                        ]) {
-                            Some(index) => index,
-                            None => {
-                                observed = false;
-                                break;
-                            }
-                        }
-                    };
-                    let weight = volume.weight[index];
-                    if weight < min_weight {
-                        observed = false;
-                        break;
-                    }
-                    values[corner] = volume.tsdf[index];
-                    indices[corner] = index;
-                }
-                if !observed {
-                    continue;
-                }
-                let mut case = 0usize;
-                for (corner, &value) in values.iter().enumerate() {
-                    if value < 0.0 {
-                        case |= 1 << corner;
-                    }
-                }
-                let count = TABLE.len[case] as usize;
-                if count == 0 {
-                    continue;
-                }
-                for triangle in TABLE.edges[case][..count].chunks_exact(3) {
-                    let mut ids = [0u32; 3];
-                    for (id, &edge) in ids.iter_mut().zip(triangle) {
-                        let edge = edge as usize;
-                        let [a, b] = EDGE_CORNERS[edge];
-                        let lower = [
-                            cell[0] + (a & 1) as i32,
-                            cell[1] + ((a >> 1) & 1) as i32,
-                            cell[2] + (a >> 2) as i32,
-                        ];
-                        // Inside the block range, so always packs.
-                        let key = pack(lower, EDGE_AXIS[edge] as u32).unwrap_or(0);
-                        let next = mesh.positions.len() as u32;
-                        let (vertex, new) = self.edges.get_or_insert_with(key, || next);
-                        *id = vertex;
-                        if !new {
-                            continue;
-                        }
-                        let (va, vb) = (values[a], values[b]);
-                        let t = if va == vb {
-                            0.5
-                        } else {
-                            (va / (va - vb)).clamp(0.0, 1.0)
-                        };
-                        let axis = EDGE_AXIS[edge];
-                        let mut position = lower.map(|c| (c as f32 + 0.5) * voxel);
-                        position[axis] += t * voxel;
-                        let mut upper = lower;
-                        upper[axis] += 1;
-                        let ga = gradients.gradient(lower, min_weight);
-                        let gb = gradients.gradient(upper, min_weight);
-                        let normal = normalize([
-                            ga[0] + (gb[0] - ga[0]) * t,
-                            ga[1] + (gb[1] - ga[1]) * t,
-                            ga[2] + (gb[2] - ga[2]) * t,
-                        ]);
-                        mesh.positions.push(position);
-                        mesh.normals.push(normal);
-                        if has_grey {
-                            let (ia, ib) = (indices[a], indices[b]);
-                            let g = volume.grey[ia] + (volume.grey[ib] - volume.grey[ia]) * t;
-                            mesh.grey.push(g.round().clamp(0.0, 255.0) as u8);
-                        }
-                    }
-                    mesh.triangles.push(ids);
-                }
+        let coords = volume.block_coords();
+        for &block in &list {
+            let block = block as usize;
+            self.pad.gather(volume, block, now.min_weight, now.has_grey);
+            let origin = coords[block].map(|c| c * BLOCK_SIDE as i32);
+            build_mesh_block(
+                &self.pad,
+                &mut self.blocks[block],
+                origin,
+                voxel,
+                now.has_grey,
+            );
+        }
+        self.list = list;
+        self.synced = Some(now);
+        self.assemble(volume, mesh, now.has_grey);
+    }
+
+    /// Writes the flat mesh from the block caches.
+    fn assemble(&mut self, volume: &TsdfVolume, mesh: &mut TriangleMesh, has_grey: bool) {
+        mesh.clear();
+        self.bases.clear();
+        let mut total = 0u32;
+        for block in &self.blocks {
+            self.bases.push(total);
+            total += block.positions.len() as u32;
+        }
+        for block in &self.blocks {
+            mesh.positions.extend_from_slice(&block.positions);
+            mesh.normals.extend_from_slice(&block.normals);
+            if has_grey {
+                mesh.grey.extend_from_slice(&block.grey);
             }
         }
+        for (index, block) in self.blocks.iter().enumerate() {
+            let neighbours = &volume.neighbours[index];
+            // The block owning each offset-bits code (only blocks that
+            // exist are ever named).
+            let mut owners = [index; 8];
+            for (code, owner) in owners.iter_mut().enumerate() {
+                let n = neighbours[owner_slot(code)];
+                if n != NO_BLOCK {
+                    *owner = n as usize;
+                }
+            }
+            let bases = owners.map(|o| self.bases[o]);
+            for corners in &block.triangles {
+                let mut ids = [0u32; 3];
+                for (id, &corner) in ids.iter_mut().zip(corners) {
+                    let code = usize::from(corner >> SLOT_BITS);
+                    let slot = usize::from(corner & SLOT_MASK);
+                    *id = bases[code] + self.blocks[owners[code]].vertex(slot);
+                }
+                mesh.triangles.push(ids);
+            }
+        }
+    }
+}
+
+/// Rebuilds one block's mesh from its padded neighbourhood. The row masks
+/// of [`Pad`] say which cubes have observed corners, which have a negative
+/// corner and which have only negative ones, and which edges change sign;
+/// the vertices and triangles are made only for those.
+fn build_mesh_block(
+    pad: &Pad,
+    block: &mut BlockMesh,
+    origin: [i32; 3],
+    voxel: f32,
+    has_grey: bool,
+) {
+    block.positions.clear();
+    block.normals.clear();
+    block.grey.clear();
+    block.triangles.clear();
+    let (obs, neg) = (&pad.obs, &pad.neg);
+    // Per cube origin row `r = py + PAD pz`, bit `px` set where the cube at
+    // `(px, py, pz)` has all eight corners observed (`ok`), has a negative
+    // corner (`any`), and has no positive corner (`all` negative).
+    let mut ok = [0u16; PAD_AREA];
+    let mut any = [0u16; PAD_AREA];
+    let mut all = [0u16; PAD_AREA];
+    let pairs = |q: u16| q & (q >> 1);
+    for pz in 0..PAD - 1 {
+        for py in 0..PAD - 1 {
+            let r = py + PAD * pz;
+            let rows = [r, r + 1, r + PAD, r + PAD + 1];
+            ok[r] = rows.iter().fold(!0u16, |m, &q| m & pairs(obs[q]));
+            any[r] = rows.iter().fold(0u16, |m, &q| m | (neg[q] | (neg[q] >> 1)));
+            all[r] = rows.iter().fold(!0u16, |m, &q| m & pairs(neg[q]));
+        }
+    }
+    // The edges that change sign and belong to a cube with observed corners,
+    // one bit per owned lower voxel: mask word `axis * 8 + z`, bit `y * 8 + x`.
+    let mut mask = [0u64; SLOT_WORDS];
+    for pz in 1..=8 {
+        for py in 1..=8 {
+            let r = py + PAD * pz;
+            let shift = 8 * (py - 1);
+            let take = |bits: u16| u64::from((bits >> 1) & 0xFF) << shift;
+            // Along x, the cubes at `(px, py - i, pz - j)` contain the edge.
+            let x_change = (neg[r] ^ (neg[r] >> 1)) & pairs(obs[r]);
+            let x_used = ok[r] | ok[r - 1] | ok[r - PAD] | ok[r - PAD - 1];
+            mask[pz - 1] |= take(x_change & x_used & OWN);
+            // Along y, the cubes at `(px - i, py, pz - j)`.
+            let y_change = (neg[r] ^ neg[r + 1]) & obs[r] & obs[r + 1];
+            let c = ok[r] | ok[r - PAD];
+            mask[8 + pz - 1] |= take(y_change & (c | (c << 1)) & OWN);
+            // Along z, the cubes at `(px - i, py - j, pz)`.
+            let z_change = (neg[r] ^ neg[r + PAD]) & obs[r] & obs[r + PAD];
+            let c = ok[r] | ok[r - 1];
+            mask[16 + pz - 1] |= take(z_change & (c | (c << 1)) & OWN);
+        }
+    }
+    block.mask = mask;
+    let mut rank = 0u32;
+    for (word, bits) in block.mask.iter().enumerate() {
+        block.rank[word] = rank as u16;
+        rank += bits.count_ones();
+    }
+    // The vertices, in slot order.
+    for (word, &word_bits) in mask.iter().enumerate() {
+        let (axis, z) = (word / 8, word % 8);
+        let step = STEPS[axis];
+        let mut bits = word_bits;
+        while bits != 0 {
+            let b = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let at = [b & 7, (b >> 3) & 7, z];
+            let p0 = pad_index(at);
+            let p1 = p0 + step;
+            let (v0, v1) = (pad.tsdf[p0], pad.tsdf[p1]);
+            let t = if v0 == v1 {
+                0.5
+            } else {
+                (v0 / (v0 - v1)).clamp(0.0, 1.0)
+            };
+            let lower = [0, 1, 2].map(|i| origin[i] + at[i] as i32);
+            let mut position = lower.map(|c| (c as f32 + 0.5) * voxel);
+            position[axis] += t * voxel;
+            let (ga, gb) = (gradient(pad, p0), gradient(pad, p1));
+            let normal = normalize([0, 1, 2].map(|i| ga[i] + (gb[i] - ga[i]) * t));
+            block.positions.push(position);
+            block.normals.push(normal);
+            if has_grey {
+                let (ia, ib) = (pad.grey[p0], pad.grey[p1]);
+                let g = ia + (ib - ia) * t;
+                block.grey.push(g.round().clamp(0.0, 255.0) as u8);
+            }
+        }
+    }
+    // The triangles of every cube with a sign change inside it.
+    for pz in 1..=8 {
+        for py in 1..=8 {
+            let r = py + PAD * pz;
+            let mut cubes = ok[r] & any[r] & !all[r] & OWN;
+            while cubes != 0 {
+                let px = cubes.trailing_zeros() as usize;
+                cubes &= cubes - 1;
+                emit_cube(pad, block, [px - 1, py - 1, pz - 1]);
+            }
+        }
+    }
+}
+
+/// The triangles of the cube at block-local `at` (all its corners observed),
+/// each corner naming the owner and slot of its edge.
+fn emit_cube(pad: &Pad, block: &mut BlockMesh, at: [usize; 3]) {
+    // Corner `c` at `(c & 1, c >> 1 & 1, c >> 2)`, as padded offsets.
+    let offsets = [
+        0,
+        STEPS[0],
+        STEPS[1],
+        STEPS[0] + STEPS[1],
+        STEPS[2],
+        STEPS[0] + STEPS[2],
+        STEPS[1] + STEPS[2],
+        STEPS[0] + STEPS[1] + STEPS[2],
+    ];
+    let p0 = pad_index(at);
+    let mut case = 0usize;
+    for (corner, &offset) in offsets.iter().enumerate() {
+        if pad.tsdf[p0 + offset] < 0.0 {
+            case |= 1 << corner;
+        }
+    }
+    let count = TABLE.len[case] as usize;
+    for triangle in TABLE.edges[case][..count].chunks_exact(3) {
+        let mut corners = [0u16; 3];
+        for (corner, &edge) in corners.iter_mut().zip(triangle) {
+            let edge = edge as usize;
+            let a = EDGE_CORNERS[edge][0];
+            let mut code = 0usize;
+            let mut owned = [0usize; 3];
+            for k in 0..3 {
+                let c = at[k] + ((a >> k) & 1);
+                code |= (c >> 3) << k;
+                owned[k] = c & 7;
+            }
+            let lower = owned[0] + BLOCK_SIDE * owned[1] + 64 * owned[2];
+            let slot = EDGE_AXIS[edge] * BLOCK_VOXELS + lower;
+            *corner = ((code as u16) << SLOT_BITS) | slot as u16;
+        }
+        block.triangles.push(corners);
     }
 }
 
@@ -231,6 +399,73 @@ impl Default for CloudConfig {
     }
 }
 
+/// The surface voxels of a [`TsdfVolume`] as a point cloud (see
+/// [`extract_surface_points`]), keeping each block's points between calls
+/// like [`MeshExtractor`] does.
+#[derive(Clone, Debug, Default)]
+pub struct CloudExtractor {
+    synced: Option<Synced>,
+    blocks: Vec<PointCloud>,
+    marks: Vec<bool>,
+    list: Vec<u32>,
+    pad: Pad,
+    rebuilt: usize,
+}
+
+impl CloudExtractor {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Blocks rebuilt by the last call (every block after a full extraction).
+    pub fn rebuilt_blocks(&self) -> usize {
+        self.rebuilt
+    }
+
+    /// Replaces `cloud` with the volume's surface voxels, as
+    /// [`extract_surface_points`] describes.
+    pub fn extract(&mut self, volume: &TsdfVolume, config: &CloudConfig, cloud: &mut PointCloud) {
+        let now = Synced {
+            uid: volume.uid(),
+            pass: volume.pass,
+            min_weight: config.min_weight.max(f32::MIN_POSITIVE),
+            has_grey: volume.config().store_grey,
+        };
+        plan(
+            volume,
+            self.synced,
+            now,
+            self.blocks.len(),
+            &mut self.marks,
+            &mut self.list,
+        );
+        self.blocks
+            .resize_with(volume.block_count(), PointCloud::default);
+        self.rebuilt = self.list.len();
+        let list = core::mem::take(&mut self.list);
+        let voxel = volume.voxel_size();
+        let coords = volume.block_coords();
+        for &block in &list {
+            let block = block as usize;
+            self.pad.gather(volume, block, now.min_weight, now.has_grey);
+            let origin = coords[block].map(|c| c * BLOCK_SIDE as i32);
+            let out = &mut self.blocks[block];
+            out.clear();
+            build_cloud_block(&self.pad, out, origin, voxel, now.has_grey);
+        }
+        self.list = list;
+        self.synced = Some(now);
+        cloud.clear();
+        for block in &self.blocks {
+            cloud.positions.extend_from_slice(&block.positions);
+            cloud.normals.extend_from_slice(&block.normals);
+            if now.has_grey {
+                cloud.grey.extend_from_slice(&block.grey);
+            }
+        }
+    }
+}
+
 /// Replaces `cloud` with the volume's surface voxels: every observed voxel
 /// with a face neighbour of the other sign whose value is no nearer zero
 /// (so each crossing of the zero level between two voxels yields the
@@ -239,72 +474,106 @@ impl Default for CloudConfig {
 /// crossing towards the neighbour on the axis nearest the gradient puts
 /// it, and takes the gradient's direction as its normal.
 pub fn extract_surface_points(volume: &TsdfVolume, config: &CloudConfig, cloud: &mut PointCloud) {
-    cloud.clear();
+    // One block at a time into `cloud` itself, so a call allocates nothing
+    // once `cloud` has the capacity.
     let min_weight = config.min_weight.max(f32::MIN_POSITIVE);
-    let voxel = volume.voxel_size();
     let has_grey = volume.config().store_grey;
-    let mut lookup = VoxelLookup::new(volume);
-    for (block, &coords) in volume.block_coords().iter().enumerate() {
-        let base = block * BLOCK_VOXELS;
-        for local in 0..BLOCK_VOXELS {
-            let index = base + local;
-            let weight = volume.weight[index];
-            if weight <= 0.0 || weight < min_weight {
-                continue;
-            }
-            let value = volume.tsdf[index];
-            let global = [
-                coords[0] * 8 + (local & 7) as i32,
-                coords[1] * 8 + ((local >> 3) & 7) as i32,
-                coords[2] * 8 + (local >> 6) as i32,
-            ];
-            // The opposite-signed neighbours no nearer zero; for each, the
-            // fraction of the way to it where the TSDF crosses zero.
-            let mut crossings = [None::<f32>; 3];
-            for axis in 0..3 {
-                for step in [-1, 1] {
-                    let mut neighbour = global;
-                    neighbour[axis] += step;
-                    if let Some(other) = lookup.tsdf(neighbour, min_weight) {
-                        // Ties go to the negative side.
-                        let nearer = value.abs() < other.abs()
-                            || (value.abs() == other.abs() && value < 0.0);
-                        if (value < 0.0) != (other < 0.0) && nearer {
-                            let t = value / (value - other);
-                            crossings[axis] = Some(crossings[axis].map_or(t, |c: f32| c.min(t)));
-                        }
-                    }
-                }
-            }
-            if crossings.iter().all(Option::is_none) {
-                continue;
-            }
-            let gradient = lookup.gradient(global, min_weight);
-            let normal = normalize(gradient);
-            if normal == [0.0; 3] {
-                continue;
-            }
-            // Distance to the zero level along the normal, from the crossing
-            // on the axis the normal is closest to: for a planar surface, the
-            // crossing at `t` voxels along axis `a` is `t |n_a|` voxels away.
-            let (axis, t) = (0..3)
-                .filter_map(|a| crossings[a].map(|t| (a, t)))
-                .max_by(|x, y| normal[x.0].abs().total_cmp(&normal[y.0].abs()))
-                .unwrap_or((0, 0.0));
-            let distance = t * normal[axis].abs() * voxel * if value < 0.0 { -1.0 } else { 1.0 };
-            let centre = global.map(|c| (c as f32 + 0.5) * voxel);
-            cloud.positions.push([
-                centre[0] - normal[0] * distance,
-                centre[1] - normal[1] * distance,
-                centre[2] - normal[2] * distance,
-            ]);
-            cloud.normals.push(normal);
-            if has_grey {
-                cloud
-                    .grey
-                    .push(volume.grey[index].round().clamp(0.0, 255.0) as u8);
+    let voxel = volume.voxel_size();
+    let mut pad = Pad::default();
+    cloud.clear();
+    for (block, &coord) in volume.block_coords().iter().enumerate() {
+        pad.gather(volume, block, min_weight, has_grey);
+        let origin = coord.map(|c| c * BLOCK_SIDE as i32);
+        build_cloud_block(&pad, cloud, origin, voxel, has_grey);
+    }
+}
+
+/// Rebuilds one block's surface points from its padded neighbourhood. Only
+/// voxels with an observed face neighbour of the other sign can yield a
+/// point; the row masks find them, in the old (local) order.
+fn build_cloud_block(
+    pad: &Pad,
+    out: &mut PointCloud,
+    origin: [i32; 3],
+    voxel: f32,
+    has_grey: bool,
+) {
+    let (obs, neg) = (&pad.obs, &pad.neg);
+    let pad_rows = PAD;
+    for pz in 1..=8 {
+        for py in 1..=8 {
+            let r = py + pad_rows * pz;
+            // Sign changes between a voxel (bit `px`) and its +x neighbour
+            // (bit `px + 1`), and then likewise for +y, -y, +z and -z.
+            let x = (neg[r] ^ (neg[r] >> 1)) & obs[r] & (obs[r] >> 1);
+            let y_up = (neg[r] ^ neg[r + 1]) & obs[r] & obs[r + 1];
+            let y_down = (neg[r - 1] ^ neg[r]) & obs[r - 1] & obs[r];
+            let z_up = (neg[r] ^ neg[r + pad_rows]) & obs[r] & obs[r + pad_rows];
+            let z_down = (neg[r - pad_rows] ^ neg[r]) & obs[r - pad_rows] & obs[r];
+            let mut candidates = (x | (x << 1) | y_up | y_down | z_up | z_down) & obs[r] & OWN;
+            while candidates != 0 {
+                let px = candidates.trailing_zeros() as usize;
+                candidates &= candidates - 1;
+                cloud_point(pad, out, origin, voxel, has_grey, [px - 1, py - 1, pz - 1]);
             }
         }
+    }
+}
+
+/// The surface point of the observed voxel at block-local `at`, if it has one.
+fn cloud_point(
+    pad: &Pad,
+    out: &mut PointCloud,
+    origin: [i32; 3],
+    voxel: f32,
+    has_grey: bool,
+    at: [usize; 3],
+) {
+    let p = pad_index(at);
+    let value = pad.tsdf[p];
+    // The opposite-signed neighbours no nearer zero; for each axis, the
+    // fraction of the way to the nearest such neighbour where the TSDF
+    // crosses zero.
+    let mut crossings = [None::<f32>; 3];
+    for axis in 0..3 {
+        for q in [p - STEPS[axis], p + STEPS[axis]] {
+            let other = pad.tsdf[q];
+            if other.is_nan() {
+                continue;
+            }
+            // Ties go to the negative side.
+            let nearer = value.abs() < other.abs() || (value.abs() == other.abs() && value < 0.0);
+            if (value < 0.0) != (other < 0.0) && nearer {
+                let t = value / (value - other);
+                crossings[axis] = Some(crossings[axis].map_or(t, |c: f32| c.min(t)));
+            }
+        }
+    }
+    if crossings.iter().all(Option::is_none) {
+        return;
+    }
+    let normal = normalize(gradient(pad, p));
+    if normal == [0.0; 3] {
+        return;
+    }
+    // Distance to the zero level along the normal, from the crossing on the
+    // axis the normal is closest to: for a planar surface, the crossing at
+    // `t` voxels along axis `a` is `t |n_a|` voxels away.
+    let (axis, t) = (0..3)
+        .filter_map(|a| crossings[a].map(|t| (a, t)))
+        .max_by(|x, y| normal[x.0].abs().total_cmp(&normal[y.0].abs()))
+        .unwrap_or((0, 0.0));
+    let distance = t * normal[axis].abs() * voxel * if value < 0.0 { -1.0 } else { 1.0 };
+    let global = [0, 1, 2].map(|i| origin[i] + at[i] as i32);
+    let centre = global.map(|c| (c as f32 + 0.5) * voxel);
+    out.positions.push([
+        centre[0] - normal[0] * distance,
+        centre[1] - normal[1] * distance,
+        centre[2] - normal[2] * distance,
+    ]);
+    out.normals.push(normal);
+    if has_grey {
+        out.grey.push(pad.grey[p].round().clamp(0.0, 255.0) as u8);
     }
 }
 

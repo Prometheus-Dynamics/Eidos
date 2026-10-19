@@ -3,10 +3,39 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+use core::sync::atomic::{AtomicU32, Ordering};
+
 use eidos_calibration::Se3Transform;
 
 use crate::depth::{ReconstructionError, ReconstructionResult};
 use crate::hash::{COORD_LIMIT, KeyMap, pack};
+
+/// The neighbour-table entry of a block with no block there.
+pub(crate) const NO_BLOCK: u32 = u32::MAX;
+
+/// A fresh identity for a volume (or for a volume's contents after
+/// [`TsdfVolume::clear`]), so an extractor's cache can tell volumes apart.
+fn next_uid() -> u32 {
+    static NEXT: AtomicU32 = AtomicU32::new(1);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+/// Offset `(dx, dy, dz)` in `-1..=1` of neighbour slot `slot` (its index
+/// in a block's 27-entry neighbour table, centre at 13).
+#[inline]
+pub(crate) fn slot_offset(slot: usize) -> [i32; 3] {
+    [
+        (slot % 3) as i32 - 1,
+        ((slot / 3) % 3) as i32 - 1,
+        (slot / 9) as i32 - 1,
+    ]
+}
+
+/// The neighbour-table slot of block offset `offset` in `-1..=1`.
+#[inline]
+pub(crate) fn neighbour_slot(offset: [i32; 3]) -> usize {
+    (offset[0] + 1 + 3 * (offset[1] + 1) + 9 * (offset[2] + 1)) as usize
+}
 
 /// Voxels along each side of a block.
 pub const BLOCK_SIDE: usize = 8;
@@ -100,29 +129,58 @@ pub struct Voxel {
 /// on each axis. Blocks are allocated as surfaces are observed and kept
 /// until [`TsdfVolume::clear`]. The voxel data is stored one array per
 /// quantity (structure of arrays), block after block.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TsdfVolume {
+    /// Identity for extraction caches; new on clone and on `clear`.
+    uid: u32,
     config: TsdfConfig,
     map: KeyMap,
     coords: Vec<[i32; 3]>,
+    /// Per block, the index of the block at each offset in `-1..=1`
+    /// (slot [`neighbour_slot`]; the centre is the block itself), or
+    /// [`NO_BLOCK`]. Kept as blocks are allocated, so extraction reads
+    /// neighbours without a hash lookup.
+    pub(crate) neighbours: Vec<[u32; 27]>,
     pub(crate) tsdf: Vec<f32>,
     pub(crate) weight: Vec<f32>,
     pub(crate) grey: Vec<f32>,
     pub(crate) grey_weight: Vec<f32>,
-    /// The integration pass that last listed each block.
+    /// The integration pass that last listed each block: a block whose
+    /// stamp is above an extraction's pass has changed since it.
     pub(crate) stamp: Vec<u32>,
     pub(crate) pass: u32,
     /// The smallest and largest block coordinates allocated.
     bounds: Option<([i32; 3], [i32; 3])>,
 }
 
+impl Clone for TsdfVolume {
+    fn clone(&self) -> Self {
+        Self {
+            uid: next_uid(),
+            config: self.config,
+            map: self.map.clone(),
+            coords: self.coords.clone(),
+            neighbours: self.neighbours.clone(),
+            tsdf: self.tsdf.clone(),
+            weight: self.weight.clone(),
+            grey: self.grey.clone(),
+            grey_weight: self.grey_weight.clone(),
+            stamp: self.stamp.clone(),
+            pass: self.pass,
+            bounds: self.bounds,
+        }
+    }
+}
+
 impl TsdfVolume {
     pub fn new(config: TsdfConfig) -> ReconstructionResult<Self> {
         config.validate()?;
         Ok(Self {
+            uid: next_uid(),
             config,
             map: KeyMap::default(),
             coords: Vec::new(),
+            neighbours: Vec::new(),
             tsdf: Vec::new(),
             weight: Vec::new(),
             grey: Vec::new(),
@@ -159,6 +217,7 @@ impl TsdfVolume {
     pub fn memory_bytes(&self) -> usize {
         self.map.capacity_bytes()
             + self.coords.capacity() * 12
+            + self.neighbours.capacity() * 108
             + (self.tsdf.capacity()
                 + self.weight.capacity()
                 + self.grey.capacity()
@@ -169,8 +228,10 @@ impl TsdfVolume {
 
     /// Drops every block and keeps the memory for reuse.
     pub fn clear(&mut self) {
+        self.uid = next_uid();
         self.map.clear();
         self.coords.clear();
+        self.neighbours.clear();
         self.tsdf.clear();
         self.weight.clear();
         self.grey.clear();
@@ -199,6 +260,11 @@ impl TsdfVolume {
             .map(|i| i as usize)
     }
 
+    /// The identity extraction caches check.
+    pub(crate) fn uid(&self) -> u32 {
+        self.uid
+    }
+
     /// The block at `coords`, allocated when missing; `None` outside the
     /// coordinate range or past the block limit.
     pub(crate) fn allocate(&mut self, coords: [i32; 3]) -> Option<usize> {
@@ -217,6 +283,21 @@ impl TsdfVolume {
         }
         let index = self.coords.len() as u32;
         self.map.get_or_insert_with(key, || index);
+        // Link the new block and the neighbours already allocated, both ways.
+        let mut table = [NO_BLOCK; 27];
+        table[13] = index;
+        for slot in (0..27).filter(|&s| s != 13) {
+            let offset = slot_offset(slot);
+            let other = [0, 1, 2].map(|i| coords[i] + offset[i]);
+            let Some(other_key) = pack(other, 0) else {
+                continue;
+            };
+            if let Some(n) = self.map.get(other_key) {
+                table[slot] = n;
+                self.neighbours[n as usize][26 - slot] = index;
+            }
+        }
+        self.neighbours.push(table);
         self.coords.push(coords);
         self.tsdf.resize(self.tsdf.len() + BLOCK_VOXELS, 1.0);
         self.weight.resize(self.weight.len() + BLOCK_VOXELS, 0.0);
@@ -276,7 +357,11 @@ impl TsdfVolume {
 #[inline]
 pub(crate) fn floor_i32(v: f64) -> i32 {
     let t = v as i32;
-    if f64::from(t) > v { t - 1 } else { t }
+    if f64::from(t) > v {
+        t.saturating_sub(1)
+    } else {
+        t
+    }
 }
 
 /// The block holding global voxel `coords`.
@@ -333,6 +418,8 @@ impl<'a> VoxelLookup<'a> {
     }
 
     /// The stored tsdf of a voxel observed with at least `min_weight`.
+    /// (Used by the reference kernels in the tests only.)
+    #[cfg(test)]
     #[inline]
     pub fn tsdf(&mut self, coords: [i32; 3], min_weight: f32) -> Option<f32> {
         let index = self.index(coords)?;
@@ -342,6 +429,8 @@ impl<'a> VoxelLookup<'a> {
 
     /// The TSDF's gradient at a voxel centre by central differences (one
     /// sided where a neighbour is unobserved), in tsdf units per voxel.
+    /// (Used by the reference kernels in the tests only.)
+    #[cfg(test)]
     pub fn gradient(&mut self, coords: [i32; 3], min_weight: f32) -> [f32; 3] {
         let centre = self.tsdf(coords, min_weight).unwrap_or(0.0);
         let mut gradient = [0.0f32; 3];

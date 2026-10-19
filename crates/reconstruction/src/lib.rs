@@ -21,8 +21,10 @@
 //! - [`MeshExtractor`]: marching cubes over the allocated blocks into a
 //!   [`TriangleMesh`] with shared vertices, gradient normals and grey; the
 //!   case table is derived at compile time from one face rule, so meshes
-//!   of closed surfaces are closed. [`extract_surface_points`] gives the
-//!   surface voxels as a [`PointCloud`].
+//!   of closed surfaces are closed. [`extract_surface_points`] (or
+//!   [`CloudExtractor`]) gives the surface voxels as a [`PointCloud`].
+//!   An extractor kept for a volume rebuilds only the blocks integration
+//!   changed since its last call.
 //! - [`Raycaster`]: renders depth, normal and grey images of the volume
 //!   from any pose ([`RenderedView`]), for checks and for tracking against
 //!   the model.
@@ -40,6 +42,7 @@
 
 extern crate alloc;
 
+mod blocks;
 mod depth;
 mod export;
 mod hash;
@@ -57,7 +60,8 @@ pub use export::{
 };
 pub use integrate::{IntegrationConfig, IntegrationReport, TsdfIntegrator};
 pub use mesh::{
-    CloudConfig, ExtractionConfig, MeshExtractor, PointCloud, TriangleMesh, extract_surface_points,
+    CloudConfig, CloudExtractor, ExtractionConfig, MeshExtractor, PointCloud, TriangleMesh,
+    extract_surface_points,
 };
 pub use raycast::{RaycastConfig, Raycaster, RenderedView};
 pub use volume::{BLOCK_COORD_LIMIT, BLOCK_SIDE, BLOCK_VOXELS, TsdfConfig, TsdfVolume, Voxel};
