@@ -1320,12 +1320,14 @@ fn main() -> Result<(), BoxError> {
             })
         })
         .collect();
+    let floor = if floor_strong { "strong" } else { "weak" };
     let scene_json = serde_json::json!({
         "name": args.scene,
+        "floor_variant": floor,
         "description": if args.scene == "room" {
-            "Room 6 x 5 x 2.6 m: strong floor texture, low-texture walls and ceiling, four boxes, a table, four thin poles, 14 tags on walls, boxes, table and floor, with a no-tag stretch, a loop revisit and four yaw jerks."
+            format!("Room 6 x 5 x 2.6 m: {floor} floor texture, low-texture walls and ceiling, four boxes, a table, four thin poles, 14 tags on walls, boxes, table and floor, with a no-tag stretch, a loop revisit and four yaw jerks.")
         } else {
-            "Same room as 'room' with a weak (concrete-like) floor, twelve 1-3 cm poles 0.5-1.0 m from the walking path and the table edge within 1 m of the loop; shorter trajectory."
+            format!("Same room with a {floor} floor, twelve 1-3 cm poles 0.5-1.0 m from the walking path and the table edge within 1 m of the loop; shorter trajectory.")
         },
         "seed": args.seed,
         "frames": frames,
