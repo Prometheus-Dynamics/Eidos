@@ -291,13 +291,12 @@ fn row_candidates_for<const P: usize>(
     let mut x = start;
     if P == 16 {
         while x + 8 <= end {
-            let mut lanes = quick_lanes_16(rows, x, threshold);
-            while lanes != 0 {
-                let column = x + lanes.trailing_zeros() as usize;
-                if is_corner::<P>(&circle, rows[3][column], column - 3, threshold) {
-                    out.push(column as u32);
+            if quick_lanes_16(rows, x, threshold) != 0 {
+                let mut lanes = corner_lanes_16(rows, x, threshold);
+                while lanes != 0 {
+                    out.push((x + lanes.trailing_zeros() as usize) as u32);
+                    lanes &= lanes - 1;
                 }
-                lanes &= lanes - 1;
             }
             x += 8;
         }
@@ -359,6 +358,57 @@ fn is_corner<const P: usize>(circle: &[&[u8]; 16], v: u8, i: usize, threshold: u
         }
     }
     false
+}
+
+/// The 9/16 corners among columns `x..x + 8` of the centre row, as bits
+/// `0..8`, eight pixels at a time (SWAR, as [`quick_lanes_16`]): each 16-bit
+/// lane gathers its pixel's 16 circle comparisons into a mask (bit `k` for
+/// circle point `k`), and a circular run of nine set bits, found by
+/// rotating within the lanes, is a corner. On the 16-point circle a 9-arc
+/// passes OpenCV's pair test too, so these are exactly the corners of
+/// [`is_corner`]. (Both sides and both halves are always computed: skipping
+/// the ones the quick test rules out costs more in branches than it saves.)
+#[inline(always)]
+fn corner_lanes_16(rows: &[&[u8]; 7], x: usize, threshold: u8) -> u32 {
+    const BYTES: u64 = 0x00ff_00ff_00ff_00ff;
+    const BIAS: u64 = 0x0400_0400_0400_0400;
+    const LANE_BIT: u64 = 0x0001_0001_0001_0001;
+    let t1 = (u64::from(threshold) + 1) * LANE_BIT;
+    let centre = word8(rows[3], x);
+    let points: [u64; 16] = core::array::from_fn(|k| {
+        let (dx, dy) = OFFSETS_16[k];
+        word8(rows[(3 + dy) as usize], (x as isize + dx as isize) as usize)
+    });
+    // Rotates every 16-bit lane right by `s` (bit `i + s` to bit `i`).
+    let rotate = |m: u64, s: u32| {
+        let low = (0xffff_u64 >> s) * LANE_BIT;
+        ((m >> s) & low) | ((m << (16 - s)) & !low)
+    };
+    // A lane with nine circularly consecutive set bits.
+    let run9 = |m: u64| {
+        let a = m & rotate(m, 1);
+        let b = a & rotate(a, 2);
+        let c = b & rotate(b, 4);
+        c & rotate(m, 8)
+    };
+    let mut lanes = 0u32;
+    for shift in [0, 8] {
+        let v = (centre >> shift) & BYTES;
+        let (v_bias, v_t1) = (v + BIAS, v + t1);
+        let (mut bright, mut dark) = (0u64, 0u64);
+        for (k, &w) in points.iter().enumerate() {
+            let c = (w >> shift) & BYTES;
+            bright |= ((((c + BIAS) - v_t1) >> 10) & LANE_BIT) << k;
+            dark |= (((v_bias - (c + t1)) >> 10) & LANE_BIT) << k;
+        }
+        let corner = run9(bright) | run9(dark);
+        for lane in 0..4 {
+            if (corner >> (16 * lane)) & 0xffff != 0 {
+                lanes |= 1 << (2 * lane + shift / 8);
+            }
+        }
+    }
+    lanes
 }
 
 /// Eight pixels of a row as one word, pixel `j` in byte `j`.
@@ -605,4 +655,56 @@ fn row_candidates(
     };
     row_candidates_scalar(rows, width, next, threshold, kind, out);
     (next - 3, backend, scored)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The eight-at-a-time 9/16 row test finds exactly the pixels the
+    /// per-pixel test does, at every threshold, on noise and on images of
+    /// only 0 and 255 (where the biased differences reach their extremes).
+    #[test]
+    fn swar_row_test_matches_the_pixel_test() {
+        let (width, height) = (61, 23);
+        let mut state = 0x1234_5678_9abc_def0u64;
+        let mut next = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for image_kind in 0..3 {
+            let pixels: Vec<u8> = (0..width * height)
+                .map(|_| match image_kind {
+                    0 => next() as u8,
+                    1 => {
+                        if next() & 1 == 0 {
+                            0
+                        } else {
+                            255
+                        }
+                    }
+                    _ => (next() % 48) as u8 + 100,
+                })
+                .collect();
+            let image = GreyImage::tight(&pixels, width, height).expect("image");
+            for threshold in [0u8, 1, 2, 7, 20, 64, 127, 128, 200, 254, 255] {
+                for y in 3..height - 3 {
+                    let rows = window_rows(image, y);
+                    let mut got = Vec::new();
+                    row_candidates_scalar(&rows, width, 3, threshold, FastType::Type9_16, &mut got);
+                    let circle = circle_slices(&rows, FastType::Type9_16);
+                    let want: Vec<u32> = (3..width - 3)
+                        .filter(|&x| is_corner::<16>(&circle, rows[3][x], x - 3, threshold))
+                        .map(|x| x as u32)
+                        .collect();
+                    assert_eq!(
+                        got, want,
+                        "image {image_kind} threshold {threshold} row {y}"
+                    );
+                }
+            }
+        }
+    }
 }

@@ -3,8 +3,9 @@
 //! 4-lane partials for L2 (separate multiplies and adds).
 
 use core::arch::aarch64::{
-    vaddq_f32, vaddq_u8, vaddvq_u16, vcntq_u8, vdupq_n_f32, vdupq_n_u8, veorq_u8, vld1q_f32,
-    vld1q_u8, vmulq_f32, vpaddlq_u8, vst1q_f32, vsubq_f32,
+    uint8x16_t, vaddq_f32, vaddq_u8, vaddvq_u16, vcntq_u8, vdupq_n_f32, vdupq_n_u8, veorq_u8,
+    vld1q_f32, vld1q_u8, vmulq_f32, vpaddlq_u8, vpaddlq_u16, vpaddq_u8, vst1q_f32, vst1q_u32,
+    vsubq_f32,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -15,9 +16,48 @@ pub(crate) fn hamming_to_all(query: &[u64], train: &[u64], out: &mut [u32]) -> u
     if !query.len().is_multiple_of(2) {
         return 0;
     }
+    if query.len() == 4 {
+        // SAFETY: NEON is part of the AArch64 baseline.
+        return unsafe { hamming4_neon(query, train, out) };
+    }
     // SAFETY: NEON is part of the AArch64 baseline.
     unsafe { hamming_neon(query, train, out) };
     out.len()
+}
+
+/// 32-byte descriptors (ORB), four train rows a step: each row's 32 byte
+/// popcounts (`vcnt`, two vectors added: at most 16 a byte) are folded by
+/// pairwise adds across the four rows (at most 64 a byte), then widened
+/// twice to one `u32` lane per row. Returns the rows it counted (a multiple
+/// of four).
+#[target_feature(enable = "neon")]
+unsafe fn hamming4_neon(query: &[u64], train: &[u64], out: &mut [u32]) -> usize {
+    let load = |words: &[u64]| -> uint8x16_t {
+        debug_assert!(words.len() >= 2);
+        // SAFETY: two words are 16 bytes, and AArch64 is little-endian, so
+        // the bytes are each word's in order.
+        unsafe { vld1q_u8(words.as_ptr() as *const u8) }
+    };
+    let (q0, q1) = (load(&query[..2]), load(&query[2..4]));
+    let rows = out.len() / 4 * 4;
+    let count = |row: usize| {
+        let t = &train[row * 4..row * 4 + 4];
+        vaddq_u8(
+            vcntq_u8(veorq_u8(q0, load(&t[..2]))),
+            vcntq_u8(veorq_u8(q1, load(&t[2..]))),
+        )
+    };
+    for (block, distances) in out[..rows].chunks_exact_mut(4).enumerate() {
+        let row = block * 4;
+        let pairs = vpaddq_u8(
+            vpaddq_u8(count(row), count(row + 1)),
+            vpaddq_u8(count(row + 2), count(row + 3)),
+        );
+        let sums = vpaddlq_u16(vpaddlq_u8(pairs));
+        // SAFETY: `distances` holds 4 `u32`.
+        unsafe { vst1q_u32(distances.as_mut_ptr(), sums) };
+    }
+    rows
 }
 
 /// 16 bytes of `words` (two words) as a byte vector.

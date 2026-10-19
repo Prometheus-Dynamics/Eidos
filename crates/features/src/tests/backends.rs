@@ -195,11 +195,27 @@ fn distance_routes_agree_with_scalar() {
         let query: Vec<u64> = (0..words)
             .map(|_| (rng.next() as u64) << 40 ^ rng.next() as u64)
             .collect();
-        let train: Vec<u64> = (0..words * 13)
+        let mut train: Vec<u64> = (0..words * 13)
             .map(|_| (rng.next() as u64) << 33 ^ rng.next() as u64)
             .collect();
+        // Row 0 equals the query (distance 0), row 1 is its complement
+        // (every bit differs: 256 for ORB's four words).
+        train[..words].copy_from_slice(&query);
+        for (t, q) in train[words..2 * words].iter_mut().zip(&query) {
+            *t = !q;
+        }
         let mut want = alloc::vec![0u32; 13];
         hamming_to_all(&query, &train, &mut want, Route::Scalar);
+        let naive: Vec<u32> = train
+            .chunks_exact(words)
+            .map(|t| {
+                t.iter()
+                    .zip(&query)
+                    .map(|(t, q)| (t ^ q).count_ones())
+                    .sum()
+            })
+            .collect();
+        assert_eq!(want, naive, "{words} words");
         for route in Route::all() {
             let mut got = alloc::vec![0u32; 13];
             hamming_to_all(&query, &train, &mut got, route);

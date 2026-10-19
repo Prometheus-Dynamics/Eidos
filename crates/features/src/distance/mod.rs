@@ -40,8 +40,16 @@ pub(crate) fn hamming_to_all(
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => (neon::hamming_to_all(query, train, out), CvBackendKind::Neon),
     };
-    for (row, distance) in out.iter_mut().enumerate().skip(done) {
-        *distance = hamming_scalar(query, &train[row * words..(row + 1) * words]);
+    if words == 4 {
+        let q: [u64; 4] = query.try_into().expect("4 words");
+        for (row, distance) in out.iter_mut().enumerate().skip(done) {
+            let t = &train[row * 4..row * 4 + 4];
+            *distance = popcount4([q[0] ^ t[0], q[1] ^ t[1], q[2] ^ t[2], q[3] ^ t[3]]);
+        }
+    } else {
+        for (row, distance) in out.iter_mut().enumerate().skip(done) {
+            *distance = hamming_scalar(query, &train[row * words..(row + 1) * words]);
+        }
     }
     if done > 0 {
         route::note(backend, done);
@@ -52,6 +60,27 @@ pub(crate) fn hamming_to_all(
     } else {
         CvBackendKind::Scalar
     }
+}
+
+/// The set bits of four words (one ORB descriptor's difference), counted
+/// together: each word's bit pairs and nibbles as in a SWAR popcount, the
+/// four words' nibble counts summed before the bytes (no field overflows),
+/// and the bytes summed in 16-bit lanes (the total can be 256).
+#[inline(always)]
+pub(crate) fn popcount4(x: [u64; 4]) -> u32 {
+    const M1: u64 = 0x5555_5555_5555_5555;
+    const M2: u64 = 0x3333_3333_3333_3333;
+    const M4: u64 = 0x0f0f_0f0f_0f0f_0f0f;
+    const M8: u64 = 0x00ff_00ff_00ff_00ff;
+    let nibbles = x.map(|w| {
+        let w = w - ((w >> 1) & M1);
+        (w & M2) + ((w >> 2) & M2)
+    });
+    // Nibbles of at most 4 each: two words' sums stay under 16.
+    let (a, b) = (nibbles[0] + nibbles[1], nibbles[2] + nibbles[3]);
+    let bytes = ((a & M4) + ((a >> 4) & M4)) + ((b & M4) + ((b >> 4) & M4));
+    let halves = (bytes & M8) + ((bytes >> 8) & M8);
+    (halves.wrapping_mul(0x0001_0001_0001_0001) >> 48) as u32
 }
 
 #[inline]
