@@ -624,7 +624,7 @@ struct Track {
 /// and the rest keep their order, so the adjustment is unchanged.
 fn prune_tracks(tracks: &mut Vec<Track>, frame: usize) {
     let horizon = 2 * KEYFRAME_EVERY * WINDOW_KEYFRAMES;
-    tracks.retain(|t| t.alive || t.obs.last().is_some_and(|o| o.0 + horizon > frame));
+    tracks.retain(|t| t.alive || t.obs.last().is_some_and(|o| o.frame as usize + horizon > frame));
 }
 
 /// One triangulated map point.
