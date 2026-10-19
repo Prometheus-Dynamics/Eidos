@@ -275,7 +275,9 @@ pub(crate) fn row_candidates_scalar(
     }
 }
 
-/// [`row_candidates_scalar`] with the circle size `P` a constant.
+/// [`row_candidates_scalar`] with the circle size `P` a constant. On the
+/// 16-point circle, blocks of eight pixels whose four compass points rule
+/// out a 9-arc ([`quick_rejects_16`]) are skipped before the exact test.
 fn row_candidates_for<const P: usize>(
     rows: &[&[u8]; 7],
     width: usize,
@@ -284,56 +286,136 @@ fn row_candidates_for<const P: usize>(
     kind: FastType,
     out: &mut Vec<u32>,
 ) {
+    let circle = circle_slices(rows, kind);
+    let end = width.saturating_sub(3);
+    let mut x = start;
+    if P == 16 {
+        while x + 8 <= end {
+            let mut lanes = quick_lanes_16(rows, x, threshold);
+            while lanes != 0 {
+                let column = x + lanes.trailing_zeros() as usize;
+                if is_corner::<P>(&circle, rows[3][column], column - 3, threshold) {
+                    out.push(column as u32);
+                }
+                lanes &= lanes - 1;
+            }
+            x += 8;
+        }
+    }
+    for x in x..end {
+        if is_corner::<P>(&circle, rows[3][x], x - 3, threshold) {
+            out.push(x as u32);
+        }
+    }
+}
+
+/// Whether the pixel `v` at `circle[k][i]`'s centre is a corner: OpenCV's
+/// quick test, then a run of more than `P / 2` circle points all darker
+/// than `v - threshold` or all brighter than `v + threshold`.
+#[inline(always)]
+fn is_corner<const P: usize>(circle: &[&[u8]; 16], v: u8, i: usize, threshold: u8) -> bool {
     let pattern = P;
     let k_arc = pattern / 2;
     let n = pattern + k_arc + 1;
-    let circle = circle_slices(rows, kind);
-    let centre = &rows[3][3..];
     let t = i32::from(threshold);
-    for x in start..width.saturating_sub(3) {
-        let i = x - 3;
-        let v = i32::from(centre[i]);
-        let (lo, hi) = (v - t, v + t);
-        // OpenCV's `threshold_tab`: 1 darker by more than the threshold, 2
-        // brighter by more.
-        let class = |k: usize| {
-            let c = i32::from(circle[k][i]);
-            u8::from(c < lo) | (u8::from(c > hi) << 1)
-        };
-        // OpenCV's order, with its early exits after the first and fourth
-        // pairs (exits only: the result is the same without them).
-        let mut d = class(0) | class(8);
-        if d == 0 {
+    let v = i32::from(v);
+    let (lo, hi) = (v - t, v + t);
+    // OpenCV's `threshold_tab`: 1 darker by more than the threshold, 2
+    // brighter by more.
+    let class = |k: usize| {
+        let c = i32::from(circle[k][i]);
+        u8::from(c < lo) | (u8::from(c > hi) << 1)
+    };
+    // OpenCV's order, with its early exits after the first and fourth
+    // pairs (exits only: the result is the same without them).
+    let mut d = class(0) | class(8);
+    if d == 0 {
+        return false;
+    }
+    for &(a, b) in &PREFILTER_PAIRS[1..4] {
+        d &= class(a) | class(b);
+    }
+    if d == 0 {
+        return false;
+    }
+    for &(a, b) in &PREFILTER_PAIRS[4..] {
+        d &= class(a) | class(b);
+    }
+    for (bit, darker) in [(1u8, true), (2u8, false)] {
+        if d & bit == 0 {
             continue;
         }
-        for &(a, b) in &PREFILTER_PAIRS[1..4] {
-            d &= class(a) | class(b);
-        }
-        if d == 0 {
-            continue;
-        }
-        for &(a, b) in &PREFILTER_PAIRS[4..] {
-            d &= class(a) | class(b);
-        }
-        for (bit, darker) in [(1u8, true), (2u8, false)] {
-            if d & bit == 0 {
-                continue;
-            }
-            let mut count = 0;
-            for k in 0..n {
-                let c = i32::from(circle[k % pattern][i]);
-                if (darker && c < lo) || (!darker && c > hi) {
-                    count += 1;
-                    if count > k_arc {
-                        out.push(x as u32);
-                        break;
-                    }
-                } else {
-                    count = 0;
+        let mut count = 0;
+        for k in 0..n {
+            let c = i32::from(circle[k % pattern][i]);
+            if (darker && c < lo) || (!darker && c > hi) {
+                count += 1;
+                if count > k_arc {
+                    return true;
                 }
+            } else {
+                count = 0;
             }
         }
     }
+    false
+}
+
+/// Eight pixels of a row as one word, pixel `j` in byte `j`.
+#[inline(always)]
+fn word8(row: &[u8], at: usize) -> u64 {
+    let mut bytes = [0u8; 8];
+    bytes.copy_from_slice(&row[at..at + 8]);
+    u64::from_le_bytes(bytes)
+}
+
+/// The pixels of columns `x..x + 8` of the centre row that can be 9/16
+/// corners, as bits `0..8`: a 9-arc of the 16-point circle holds two
+/// neighbouring compass points (0 and 4, 4 and 8, 8 and 12, or 12 and 0)
+/// on its side, so the other pixels are not corners. Computed eight at a
+/// time in one word (SWAR): the bytes spread to two words of four 16-bit
+/// lanes, where `c > v + t` is bit 10 of `(c + 0x400) - (v + t + 1)` and
+/// `c < v - t` is bit 10 of `(v + 0x400) - (c + t + 1)`, both exact (no
+/// lane borrows from its neighbour).
+#[inline(always)]
+fn quick_lanes_16(rows: &[&[u8]; 7], x: usize, threshold: u8) -> u32 {
+    const BYTES: u64 = 0x00ff_00ff_00ff_00ff;
+    const BIAS: u64 = 0x0400_0400_0400_0400;
+    let t1 = (u64::from(threshold) + 1) * 0x0001_0001_0001_0001;
+    let centre = word8(rows[3], x);
+    // Compass points 0, 4, 8, 12: (0, 3), (3, 0), (0, -3), (-3, 0).
+    let points = [
+        word8(rows[6], x),
+        word8(rows[3], x + 3),
+        word8(rows[0], x),
+        word8(rows[3], x - 3),
+    ];
+    let mut any = 0u64;
+    for shift in [0, 8] {
+        let v = (centre >> shift) & BYTES;
+        let (v_bias, v_t1) = (v + BIAS, v + t1);
+        let side = |w: u64| {
+            let c = (w >> shift) & BYTES;
+            (((c + BIAS) - v_t1) & BIAS, (v_bias - (c + t1)) & BIAS)
+        };
+        let q = points.map(side);
+        let mut pass = 0;
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            pass |= (q[i].0 & q[j].0) | (q[i].1 & q[j].1);
+        }
+        // Lane bit 10 of 16-bit lane `l` is pixel `2 l + shift / 8`.
+        any |= pass >> (10 - shift / 8);
+    }
+    // Pixel `j`'s flag is now bit `16 (j / 2) + (j % 2)`.
+    if any == 0 {
+        return 0;
+    }
+    let mut lanes = 0u32;
+    for j in 0..8 {
+        lanes |= (((any >> (16 * (j / 2) + j % 2)) & 1) as u32) << j;
+    }
+    lanes
 }
 
 /// OpenCV's `cornerScore`: the largest threshold for which `(x, rows[3])`
