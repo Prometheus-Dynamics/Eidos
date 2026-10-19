@@ -309,3 +309,62 @@ accuracy numbers:
 4. **Extrinsics.** For the rig pose, the camera's position and
    orientation on its rig, measured from a reference point on the rig,
    plus one capture of a tag at a measured rig pose.
+
+## Similarity pose graph for loop correction
+
+A monocular camera drifts in scale as well as in pose, so a loop closure
+has to correct a similarity, not a rigid pose. `eidos-estimation` does this
+with a graph of keyframe similarities (`Sim3PoseGraph`, `correct_loops`),
+after the essential-graph correction of ORB-SLAM (a method, implemented
+natively).
+
+**Types and conventions.** `eidos_calibration::Sim3Transform` is
+`{ rotation, translation, scale }`: `a_from_b` maps `p` to `scale R p + t`,
+composing as the 4x4 matrices do. Its tangent is `[rho, phi, sigma]`
+(translation, axis-angle, log-scale), with `sim3_exp` and `sim3_log` in
+closed form (`W(phi, sigma) = alpha I + B hat(phi) + C hat(phi)^2`, from
+`e^z` with `z = sigma + i|phi|`), and `sim3_adjoint` for right steps. The
+right-perturbation rule is the SE(3) one: `S exp(d)`.
+
+**Residual.** A relative similarity `Z` between nodes `i` and `j` has the
+residual `(t, phi, ln s)` of `D = Z^-1 S_i^-1 S_j`: the translation, the
+rotation's axis-angle and the log-scale of `D`. This is the Sim(3) logarithm
+to first order, but not exactly: its translation is `t_D`, not
+`J_l^-1(phi) ...`, so a noisy rigid measurement gives a slightly different
+optimum than `PoseGraph`. The Jacobians are closed form: a right step of
+`S_j` moves the residual by `blockdiag(s_D R_D, J_r^-1(phi_D), 1)`, and of
+`S_i` by its negative times `Ad(S_j^-1 S_i)`. The tests check both against
+central differences, and the prior's Jacobian likewise.
+
+**Solver.** Levenberg-Marquardt (Nielsen's rule) on the block-sparse normal
+equations with 7x7 blocks, the same `BlockCholesky` as the other solvers,
+minimum-degree ordering. Robust losses are IRLS weights on the residual's
+squared norm; a Cauchy loss at 3 sigma rejects a loop 3 m and 30 degrees
+off. Nodes hold whole (`set_fixed`) or only their scale (`set_scale_fixed`);
+with nothing fixed and no prior, the first node is held (the gauge). The
+analysis is kept while the structure is unchanged, so a warm solve allocates
+nothing (`tests/sim3_steady_state_allocations.rs`).
+
+**Loop correction.** `correct_loops(keyframes, chain, chain_noise, loops,
+config)` takes the keyframe SE(3) poses as the mapper has them, the
+relative similarity of each consecutive pair with the scale the mapper
+measured (`chain_from_keyframes` gives the rigid chain, scale 1), a noise
+model for the chain, and the loops (`LoopConstraint::sim3` for a measured
+scale, `LoopConstraint::se3` for a rigid loop with the scale held). The first
+keyframe is held. It returns each keyframe's corrected SE(3) pose and
+scale. A point `p` in keyframe `k`'s frame moves to
+`poses[k] (scales[k] p)` (`LoopCorrection::moved_point`), which is the
+mapper's point update for points tied to a keyframe.
+
+The chain's scale noise is what lets a loop spread its scale error back
+along the chain: a per-step scale change within `scale_sigma` absorbs the
+loop's scale. A chain whose relative similarities carry no scale (rigid
+keyframes) cannot represent a scale drift, so the loop's scale then pulls on
+the translations only.
+
+**Results** (synthetic, one x86 core, `crates/estimation/examples/sim3_timing.rs`).
+A 120-keyframe loop with a 20 % scale drift and three exact loops returns to the
+truth to 1e-10 m with the scale recovered to 1e-6. A 500-keyframe chain with
+three loops takes about 11 ms per warm solve on a host loaded by other jobs
+(factoring about 40 %, linearising about 35 %); a 2000-keyframe chain about
+61 ms. The first solve adds the analysis of the structure.
