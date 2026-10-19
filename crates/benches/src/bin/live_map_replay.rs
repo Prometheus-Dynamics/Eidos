@@ -5,8 +5,12 @@
 //! ```text
 //! live_map_replay RAW[,RAW...] WIDTH HEIGHT --tag-size METRES
 //!     [--dict 16h5|36h11] [--lens pinhole|fisheye] [--calib-frames N]
-//!     [--frames N] [--out live.json]
+//!     [--frames N] [--intrinsics FILE] [--out live.json]
 //! ```
+//!
+//! `--intrinsics FILE` holds a fixed camera (`fx`, `fy`, `cx`, `cy`, `k`:
+//! four distortion terms, as a live output's `camera` object) and skips the
+//! self-calibration, so no opening frames are read for it.
 //!
 //! - **Calibration.** The camera is calibrated once from the tags of the
 //!   first `--calib-frames` frames (600 by default), then held fixed, the
@@ -38,13 +42,14 @@ use std::time::Instant;
 
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_calibration::{
-    CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig, KnownTag,
-    KnownTagPoses, LensModel, PixelCoordinate, PnpRansacConfig, PnpRefineConfig, Point2, Point3,
-    ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCamera, RigPoseConfig, RigPoseEstimate,
-    RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RobustLoss, Se3Transform,
-    TagCorners, Translation3, calibrate_camera, calibrate_rig, refine_pose_lm, se3_compose,
-    se3_identity, se3_inverse, solve_pnp_ransac, solve_square_pnp, square_object_corners,
-    triangulate_point, unproject_pixel,
+    CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
+    CameraIntrinsics, DistortionCoefficients, KnownTag, KnownTagPoses, LensModel, PixelCoordinate,
+    PnpRansacConfig, PnpRefineConfig, Point2, Point3, ProjectionMatrix3x4, Rig,
+    RigCalibrationConfig, RigCamera, RigPoseConfig, RigPoseEstimate, RigPoseSolver,
+    RigTagObservation, RigTarget, RigTargetView, RobustLoss, Se3Transform, TagCorners,
+    Translation3, calibrate_camera, calibrate_rig, refine_pose_lm, se3_compose, se3_identity,
+    se3_inverse, solve_pnp_ransac, solve_square_pnp, square_object_corners, triangulate_point,
+    unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
@@ -84,6 +89,8 @@ struct Args {
     dictionary: ArucoDictionaryKind,
     lens: LensModel,
     calib_frames: usize,
+    /// A fixed camera from a JSON file, instead of calibrating from the tags.
+    intrinsics: Option<String>,
     frames: usize,
     out: String,
     /// Lucas-Kanade window size (OpenCV's `winSize`), pyramid levels, the
@@ -118,6 +125,7 @@ fn parse() -> Result<Args, BoxError> {
         dictionary: ArucoDictionaryKind::AprilTag36h11,
         lens: LensModel::Fisheye,
         calib_frames: 600,
+        intrinsics: None,
         frames: usize::MAX,
         out: "live_map.json".into(),
         // 11x11 windows and 250 tracks pose as many frames as 21x21 and 350
@@ -135,6 +143,7 @@ fn parse() -> Result<Args, BoxError> {
             "--tag-size" => args.tag_size = value.parse()?,
             "--frames" => args.frames = value.parse()?,
             "--calib-frames" => args.calib_frames = value.parse()?,
+            "--intrinsics" => args.intrinsics = Some(value),
             "--out" => args.out = value,
             "--lk-window" => args.lk_window = value.parse()?,
             "--lk-levels" => args.lk_levels = value.parse()?,
@@ -239,6 +248,34 @@ fn side_px(corners: &[PixelCoordinate; 4]) -> f64 {
         })
         .sum::<f64>()
         / 4.0
+}
+
+/// A fixed camera from `path`: its `camera` object if it has one, else the
+/// file's own `fx`, `fy`, `cx`, `cy` and `k` (four distortion terms).
+fn load_intrinsics(path: &str, lens: LensModel) -> Result<CameraCalibration, BoxError> {
+    let json: serde_json::Value =
+        serde_json::from_reader(std::io::BufReader::new(File::open(path)?))?;
+    let camera = json.get("camera").unwrap_or(&json);
+    let number = |v: &serde_json::Value| v.as_f64().ok_or("intrinsics value");
+    let k = camera["k"].as_array().ok_or("intrinsics k")?;
+    Ok(CameraCalibration {
+        intrinsics: CameraIntrinsics {
+            fx: number(&camera["fx"])?,
+            fy: number(&camera["fy"])?,
+            cx: number(&camera["cx"])?,
+            cy: number(&camera["cy"])?,
+            skew: 0.0,
+        },
+        distortion: DistortionCoefficients {
+            k1: number(&k[0])?,
+            k2: number(&k[1])?,
+            k3: number(&k[2])?,
+            k4: number(&k[3])?,
+            ..Default::default()
+        },
+        undistort_iters: 20,
+        lens_model: lens,
+    })
 }
 
 /// Intrinsics from the tag sightings of the opening frames.
@@ -439,7 +476,12 @@ fn main() -> Result<(), BoxError> {
             .collect())
     };
     let mut opening = Vec::new();
-    for frame in 0..args.calib_frames {
+    let opening_frames = if args.intrinsics.is_some() {
+        0
+    } else {
+        args.calib_frames
+    };
+    for frame in 0..opening_frames {
         if !reader.next(&mut pixels) {
             break;
         }
@@ -448,12 +490,21 @@ fn main() -> Result<(), BoxError> {
             opening.push((frame, s));
         }
     }
-    let (calibration, calib_rms, views) = calibrate(&args, &opening)?;
+    let (calibration, calib_rms, views) = match &args.intrinsics {
+        Some(path) => (load_intrinsics(path, args.lens)?, 0.0, 0),
+        None => calibrate(&args, &opening)?,
+    };
     let k = calibration.intrinsics;
-    eprintln!(
-        "calibrated ({:?}) from {views} tag views of the first {} frames: fx {:.1} fy {:.1} cx {:.1} cy {:.1}, rms {calib_rms:.3} px",
-        args.lens, args.calib_frames, k.fx, k.fy, k.cx, k.cy
-    );
+    match &args.intrinsics {
+        Some(path) => eprintln!(
+            "fixed intrinsics from {path} ({:?}): fx {:.1} fy {:.1} cx {:.1} cy {:.1}",
+            args.lens, k.fx, k.fy, k.cx, k.cy
+        ),
+        None => eprintln!(
+            "calibrated ({:?}) from {views} tag views of the first {} frames: fx {:.1} fy {:.1} cx {:.1} cy {:.1}, rms {calib_rms:.3} px",
+            args.lens, args.calib_frames, k.fx, k.fy, k.cx, k.cy
+        ),
+    }
 
     // The live run, from the first frame again.
     let mut reader = FrameReader::open(&args)?;
@@ -1534,7 +1585,7 @@ fn main() -> Result<(), BoxError> {
             "fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy,
             "k": [calibration.distortion.k1, calibration.distortion.k2, calibration.distortion.k3, calibration.distortion.k4],
             "calibration_rms_px": calib_rms,
-            "calib_frames": args.calib_frames,
+            "calib_frames": opening_frames,
         },
         "tags": tags.iter().map(|(id, (pose, placed))| serde_json::json!({
             "id": id,
