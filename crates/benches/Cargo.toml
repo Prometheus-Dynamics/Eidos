@@ -35,6 +35,10 @@ name = "tag_map_replay"
 path = "src/bin/tag_map_replay.rs"
 
 [[bin]]
+name = "live_map_replay"
+path = "src/bin/live_map_replay.rs"
+
+[[bin]]
 name = "aruco_graph_overhead"
 path = "src/bin/aruco_graph_overhead.rs"
 required-features = ["graph"]
