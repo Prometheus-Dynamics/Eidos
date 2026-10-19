@@ -340,26 +340,41 @@ struct GradientRow<'a> {
 impl GradientRow<'_> {
     #[inline(always)]
     fn step<I: I16x>(&mut self, x: usize) {
+        // Straight-line loads and arithmetic, no closures: AVX2 intrinsics
+        // only inline into the dispatch entry when nothing wraps them
+        // (`scripts/check-inlined-intrinsics.sh`).
         let lanes = x..x + I::LANES;
-        let load = |row: &[i16], dx: usize| I::load(&row[x + dx..]);
         let [top, middle, bottom] = self.rows;
         let side = I::splat(self.side);
         let center = I::splat(self.center);
-        let diff = |row: &[i16]| load(row, 2).wrapping_sub(load(row, 0));
-        let sum = |row: &[i16]| {
-            load(row, 0)
-                .wrapping_add(load(row, 2))
-                .wrapping_mul(side)
-                .wrapping_add(load(row, 1).wrapping_mul(center))
-        };
-        diff(top)
-            .wrapping_add(diff(bottom))
+        let (top0, top1, top2) = (
+            I::load(&top[x..]),
+            I::load(&top[x + 1..]),
+            I::load(&top[x + 2..]),
+        );
+        let (middle0, middle2) = (I::load(&middle[x..]), I::load(&middle[x + 2..]));
+        let (bottom0, bottom1, bottom2) = (
+            I::load(&bottom[x..]),
+            I::load(&bottom[x + 1..]),
+            I::load(&bottom[x + 2..]),
+        );
+        let diff_top = top2.wrapping_sub(top0);
+        let diff_middle = middle2.wrapping_sub(middle0);
+        let diff_bottom = bottom2.wrapping_sub(bottom0);
+        diff_top
+            .wrapping_add(diff_bottom)
             .wrapping_mul(side)
-            .wrapping_add(diff(middle).wrapping_mul(center))
+            .wrapping_add(diff_middle.wrapping_mul(center))
             .store(&mut self.dx[lanes.clone()]);
-        sum(bottom)
-            .wrapping_sub(sum(top))
-            .store(&mut self.dy[lanes]);
+        let sum_top = top0
+            .wrapping_add(top2)
+            .wrapping_mul(side)
+            .wrapping_add(top1.wrapping_mul(center));
+        let sum_bottom = bottom0
+            .wrapping_add(bottom2)
+            .wrapping_mul(side)
+            .wrapping_add(bottom1.wrapping_mul(center));
+        sum_bottom.wrapping_sub(sum_top).store(&mut self.dy[lanes]);
     }
 }
 
@@ -401,12 +416,45 @@ impl SuppressRow<'_> {
     fn step<I: I16x>(&mut self, x: usize) {
         let lanes = x..x + I::LANES;
         // `taps[row][column]`: the derivatives of the 3x3 neighbourhood,
-        // widened to two `i32` halves.
-        let taps = |rows: &[&[i16]; 3]| {
-            [0, 1, 2].map(|row| [0, 1, 2].map(|column| I::load(&rows[row][x + column..]).widen()))
-        };
-        let dx = taps(&self.dx);
-        let dy = taps(&self.dy);
+        // widened to two `i32` halves. Loaded one by one, not through a
+        // closure or `array::map`, so the AVX2 intrinsics inline into the
+        // dispatch entry (`scripts/check-inlined-intrinsics.sh`).
+        let [dx0, dx1, dx2] = self.dx;
+        let [dy0, dy1, dy2] = self.dy;
+        let dx = [
+            [
+                I::load(&dx0[x..]).widen(),
+                I::load(&dx0[x + 1..]).widen(),
+                I::load(&dx0[x + 2..]).widen(),
+            ],
+            [
+                I::load(&dx1[x..]).widen(),
+                I::load(&dx1[x + 1..]).widen(),
+                I::load(&dx1[x + 2..]).widen(),
+            ],
+            [
+                I::load(&dx2[x..]).widen(),
+                I::load(&dx2[x + 1..]).widen(),
+                I::load(&dx2[x + 2..]).widen(),
+            ],
+        ];
+        let dy = [
+            [
+                I::load(&dy0[x..]).widen(),
+                I::load(&dy0[x + 1..]).widen(),
+                I::load(&dy0[x + 2..]).widen(),
+            ],
+            [
+                I::load(&dy1[x..]).widen(),
+                I::load(&dy1[x + 1..]).widen(),
+                I::load(&dy1[x + 2..]).widen(),
+            ],
+            [
+                I::load(&dy2[x..]).widen(),
+                I::load(&dy2[x + 1..]).widen(),
+                I::load(&dy2[x + 2..]).widen(),
+            ],
+        ];
         let halves = [0, 1].map(|half| {
             suppress_half(
                 [0, 1, 2].map(|row| [0, 1, 2].map(|column| dx[row][column][half])),
