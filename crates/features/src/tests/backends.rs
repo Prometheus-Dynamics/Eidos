@@ -125,15 +125,51 @@ fn response_routes_agree_with_scalar() {
 }
 
 #[test]
+fn pyramid_resize_routes_agree_with_scalar() {
+    let mut sizes: Vec<(usize, usize, Vec<u8>)> = images().collect();
+    // Wide rows, so the resize kernels run whole blocks at several scales.
+    for (w, h) in [(1280, 9), (333, 20), (97, 41)] {
+        sizes.push((w, h, noise(w, h, (w + h) as u32, false)));
+    }
+    for (w, h, img) in sizes {
+        let image = GreyImage::tight(&img, w, h).unwrap();
+        for scale in [1.2, 1.5, 2.0] {
+            let mut want = Pyramid::default();
+            want.build(image, 4, scale, 5, Route::Scalar);
+            for route in Route::all() {
+                let mut got = Pyramid::default();
+                got.build(image, 4, scale, 5, route);
+                for level in 0..4 {
+                    let info = want.levels[level];
+                    if info.width == 0 || info.height == 0 {
+                        continue;
+                    }
+                    let (a, b) = (got.padded(level), want.padded(level));
+                    for y in -5..info.height as isize + 5 {
+                        for x in -5..info.width as isize + 5 {
+                            assert_eq!(
+                                a.at(x, y),
+                                b.at(x, y),
+                                "{w}x{h} scale {scale} level {level} ({x}, {y}) {route:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn pyramid_smoothing_routes_agree_with_scalar() {
     for (w, h, img) in images() {
         let image = GreyImage::tight(&img, w, h).unwrap();
         let mut want = Pyramid::default();
-        want.build(image, 3, 1.2, 32);
+        want.build(image, 3, 1.2, 32, Route::Scalar);
         want.smooth(Route::Scalar);
         for route in Route::all() {
             let mut got = Pyramid::default();
-            got.build(image, 3, 1.2, 32);
+            got.build(image, 3, 1.2, 32, route);
             got.smooth(route);
             for level in 0..3 {
                 let (a, b) = (got.smoothed_padded(level), want.smoothed_padded(level));
@@ -184,6 +220,47 @@ fn distance_routes_agree_with_scalar() {
                 .zip(&want)
                 .all(|(a, b)| a.to_bits() == b.to_bits());
             assert!(same, "{dims} dims {route:?}");
+        }
+    }
+}
+
+#[test]
+fn orb_and_brief_routes_agree_with_scalar() {
+    use crate::{BinaryDescriptors, Brief, BriefConfig, Orb, OrbConfig};
+    for (w, h, seed) in [(320, 240, 1), (97, 83, 2), (640, 480, 21), (320, 240, 0)] {
+        // Seed 0: smoothed noise, corners everywhere.
+        let img = if seed == 0 {
+            noise(w, h, 7, true)
+        } else {
+            super::scene::scene(w, h, seed)
+        };
+        let image = GreyImage::tight(&img, w, h).unwrap();
+        let run = |route| {
+            let (mut kp, mut desc) = (Vec::new(), BinaryDescriptors::default());
+            Orb::new(OrbConfig::default())
+                .run(
+                    image,
+                    eidos_core::FourCc::R8,
+                    &mut kp,
+                    Some(&mut desc),
+                    route,
+                )
+                .unwrap();
+            let (mut points, mut brief) = (kp.clone(), BinaryDescriptors::default());
+            Brief::new(BriefConfig::default())
+                .compute_routed(
+                    image,
+                    eidos_core::FourCc::R8,
+                    &mut points,
+                    &mut brief,
+                    route,
+                )
+                .unwrap();
+            (kp, desc, points, brief)
+        };
+        let want = run(Route::Scalar);
+        for route in Route::all() {
+            assert!(run(route) == want, "{w}x{h} {route:?}");
         }
     }
 }

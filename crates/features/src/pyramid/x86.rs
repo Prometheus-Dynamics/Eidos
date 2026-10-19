@@ -1,24 +1,35 @@
 #![allow(unsafe_code)]
 //! The 7-tap Gaussian passes on AVX2 (8 lanes) and SSE2 (4 lanes), with
-//! the scalar pass's operation order.
+//! the scalar pass's operation order, and the bilinear resize passes on
+//! AVX2 (integer, so exact).
 
 #[cfg(target_arch = "x86")]
 use core::arch::x86::{
-    __m128, __m128i, __m256, _mm_add_ps, _mm_cvtepi32_ps, _mm_cvtps_epi32, _mm_cvtsi32_si128,
-    _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_ps, _mm_mul_ps, _mm_packs_epi32,
-    _mm_packus_epi16, _mm_set1_ps, _mm_setzero_si128, _mm_storel_epi64, _mm_storeu_ps,
-    _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm256_add_ps, _mm256_castsi256_si128,
-    _mm256_cvtepi32_ps, _mm256_cvtepu8_epi32, _mm256_cvtps_epi32, _mm256_extracti128_si256,
-    _mm256_loadu_ps, _mm256_mul_ps, _mm256_set1_ps, _mm256_storeu_ps,
+    __m128, __m128i, __m256, __m256i, _mm_add_ps, _mm_cvtepi32_ps, _mm_cvtps_epi32,
+    _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_ps, _mm_loadu_si128,
+    _mm_mul_ps, _mm_packs_epi32, _mm_packus_epi16, _mm_set1_ps, _mm_setzero_si128,
+    _mm_storel_epi64, _mm_storeu_ps, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm256_add_epi16,
+    _mm256_add_epi32, _mm256_add_ps, _mm256_castsi256_si128, _mm256_cvtepi32_ps,
+    _mm256_cvtepu8_epi16, _mm256_cvtepu8_epi32, _mm256_cvtps_epi32, _mm256_extracti128_si256,
+    _mm256_i32gather_epi32, _mm256_loadu_ps, _mm256_loadu_si256, _mm256_madd_epi16,
+    _mm256_min_epu32, _mm256_mul_ps, _mm256_mullo_epi16, _mm256_permutevar8x32_epi32,
+    _mm256_set1_epi16, _mm256_set1_epi32, _mm256_set1_ps, _mm256_setr_epi8, _mm256_setr_epi32,
+    _mm256_shuffle_epi8, _mm256_srli_epi32, _mm256_storeu_ps, _mm256_storeu_si256,
+    _mm256_xor_si256,
 };
 #[cfg(target_arch = "x86_64")]
 use core::arch::x86_64::{
-    __m128, __m128i, __m256, _mm_add_ps, _mm_cvtepi32_ps, _mm_cvtps_epi32, _mm_cvtsi32_si128,
-    _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_ps, _mm_mul_ps, _mm_packs_epi32,
-    _mm_packus_epi16, _mm_set1_ps, _mm_setzero_si128, _mm_storel_epi64, _mm_storeu_ps,
-    _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm256_add_ps, _mm256_castsi256_si128,
-    _mm256_cvtepi32_ps, _mm256_cvtepu8_epi32, _mm256_cvtps_epi32, _mm256_extracti128_si256,
-    _mm256_loadu_ps, _mm256_mul_ps, _mm256_set1_ps, _mm256_storeu_ps,
+    __m128, __m128i, __m256, __m256i, _mm_add_ps, _mm_cvtepi32_ps, _mm_cvtps_epi32,
+    _mm_cvtsi32_si128, _mm_cvtsi128_si32, _mm_loadl_epi64, _mm_loadu_ps, _mm_loadu_si128,
+    _mm_mul_ps, _mm_packs_epi32, _mm_packus_epi16, _mm_set1_ps, _mm_setzero_si128,
+    _mm_storel_epi64, _mm_storeu_ps, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm256_add_epi16,
+    _mm256_add_epi32, _mm256_add_ps, _mm256_castsi256_si128, _mm256_cvtepi32_ps,
+    _mm256_cvtepu8_epi16, _mm256_cvtepu8_epi32, _mm256_cvtps_epi32, _mm256_extracti128_si256,
+    _mm256_i32gather_epi32, _mm256_loadu_ps, _mm256_loadu_si256, _mm256_madd_epi16,
+    _mm256_min_epu32, _mm256_mul_ps, _mm256_mullo_epi16, _mm256_permutevar8x32_epi32,
+    _mm256_set1_epi16, _mm256_set1_epi32, _mm256_set1_ps, _mm256_setr_epi8, _mm256_setr_epi32,
+    _mm256_shuffle_epi8, _mm256_srli_epi32, _mm256_storeu_ps, _mm256_storeu_si256,
+    _mm256_xor_si256,
 };
 
 use super::GAUSSIAN_7;
@@ -68,19 +79,51 @@ fn widen8(bytes: &[u8]) -> __m256 {
     _mm256_cvtepi32_ps(_mm256_cvtepu8_epi32(v))
 }
 
+/// The row taps over chunks of up to 64 outputs: the chunk's bytes are
+/// widened to `f32` once, then each tap is a load and a multiply.
 #[target_feature(enable = "avx2")]
 unsafe fn blur_row_avx2(src: &[u8], dst: &mut [f32]) -> usize {
+    const CHUNK: usize = 64;
     let k = GAUSSIAN_7.map(|v| _mm256_set1_ps(v));
+    let n = dst.len() / 8 * 8;
+    let mut wide = [0.0f32; CHUNK + 8];
     let mut x = 0;
-    while x + 8 <= dst.len() {
-        let mut sum = _mm256_mul_ps(k[0], widen8(&src[x..]));
-        for i in 1..7 {
-            sum = _mm256_add_ps(sum, _mm256_mul_ps(k[i], widen8(&src[x + i..])));
+    while x < n {
+        let len = CHUNK.min(n - x);
+        // `len + 6` source bytes, widened 8 at a time (the last block may
+        // widen up to 2 bytes past them, which no tap reads).
+        let mut i = 0;
+        while i < len + 6 {
+            let bytes = &src[x + i..];
+            let v = if bytes.len() >= 8 {
+                widen8(bytes)
+            } else {
+                let mut tail = [0u8; 8];
+                tail[..bytes.len()].copy_from_slice(bytes);
+                widen8(&tail)
+            };
+            let lanes = &mut wide[i..i + 8];
+            // SAFETY: `lanes` holds 8 floats.
+            unsafe { _mm256_storeu_ps(lanes.as_mut_ptr(), v) };
+            i += 8;
         }
-        let out = &mut dst[x..x + 8];
-        // SAFETY: `out` holds 8 floats.
-        unsafe { _mm256_storeu_ps(out.as_mut_ptr(), sum) };
-        x += 8;
+        let load = |at: usize| {
+            let lanes = &wide[at..at + 8];
+            // SAFETY: `lanes` holds 8 floats.
+            unsafe { _mm256_loadu_ps(lanes.as_ptr()) }
+        };
+        let mut j = 0;
+        while j < len {
+            let mut sum = _mm256_mul_ps(k[0], load(j));
+            for t in 1..7 {
+                sum = _mm256_add_ps(sum, _mm256_mul_ps(k[t], load(j + t)));
+            }
+            let out = &mut dst[x + j..x + j + 8];
+            // SAFETY: `out` holds 8 floats.
+            unsafe { _mm256_storeu_ps(out.as_mut_ptr(), sum) };
+            j += 8;
+        }
+        x += len;
     }
     x
 }
@@ -166,6 +209,106 @@ unsafe fn blur_column_sse2(rows: &[&[f32]; 7], dst: &mut [u8], start: usize) -> 
         let bytes = _mm_packus_epi16(_mm_packs_epi32(ints, ints), _mm_setzero_si128());
         dst[x..x + 4].copy_from_slice(&_mm_cvtsi128_si32(bytes).to_le_bytes());
         x += 4;
+    }
+    x
+}
+
+/// `column[i] = c0 a[i] + c1 b[i]` (no overflow: `c0 + c1 = 256`) for the
+/// first whole blocks of 16; returns how many it wrote.
+pub(crate) fn resize_column(a: &[u8], b: &[u8], c0: u16, c1: u16, column: &mut [u16]) -> usize {
+    if has(eidos_core::X86Feature::Avx2) {
+        // SAFETY: AVX2 is available (checked above).
+        unsafe { resize_column_avx2(a, b, c0, c1, column) }
+    } else {
+        0
+    }
+}
+
+#[target_feature(enable = "avx2")]
+fn resize_column_avx2(a: &[u8], b: &[u8], c0: u16, c1: u16, column: &mut [u16]) -> usize {
+    let (w0, w1) = (_mm256_set1_epi16(c0 as i16), _mm256_set1_epi16(c1 as i16));
+    let n = column.len().min(a.len()).min(b.len());
+    let mut x = 0;
+    while x + 16 <= n {
+        let (a, b) = (&a[x..x + 16], &b[x..x + 16]);
+        // SAFETY: `a` and `b` hold 16 bytes.
+        let (a, b) = unsafe {
+            (
+                _mm256_cvtepu8_epi16(_mm_loadu_si128(a.as_ptr() as *const __m128i)),
+                _mm256_cvtepu8_epi16(_mm_loadu_si128(b.as_ptr() as *const __m128i)),
+            )
+        };
+        let t = _mm256_add_epi16(_mm256_mullo_epi16(a, w0), _mm256_mullo_epi16(b, w1));
+        let out = &mut column[x..x + 16];
+        // SAFETY: `out` holds 16 words.
+        unsafe { _mm256_storeu_si256(out.as_mut_ptr() as *mut __m256i, t) };
+        x += 16;
+    }
+    x
+}
+
+/// `out[x] = (w0 column[o] + w1 column[o + 1] + 2^15) >> 16` with
+/// `o = offsets[x]` and `[w0, w1] = weights[x]` (`w0 + w1 = 256`) for the
+/// first whole blocks of 8; returns how many it wrote.
+pub(crate) fn resize_row(
+    column: &[u16],
+    offsets: &[u32],
+    weights: &[[u16; 2]],
+    out: &mut [u8],
+) -> usize {
+    if has(eidos_core::X86Feature::Avx2) && column.len() >= 2 {
+        // SAFETY: AVX2 is available (checked above).
+        unsafe { resize_row_avx2(column, offsets, weights, out) }
+    } else {
+        0
+    }
+}
+
+/// Each lane gathers the word pair `column[o], column[o + 1]` as one `u32`
+/// and `madd` multiplies it by the weight pair. `madd` is signed, so the
+/// words are offset by `-2^15` (their top bit flipped), which takes
+/// `2^15 (w0 + w1) = 2^23` off every sum; it is added back with the
+/// rounding term.
+#[target_feature(enable = "avx2")]
+fn resize_row_avx2(column: &[u16], offsets: &[u32], weights: &[[u16; 2]], out: &mut [u8]) -> usize {
+    let n = out.len().min(offsets.len()).min(weights.len());
+    // The largest offset whose pair lies in `column`: clamping keeps every
+    // gather in bounds whatever the offsets (valid ones are below it).
+    let last = _mm256_set1_epi32((column.len() - 2) as i32);
+    let flip = _mm256_set1_epi32(0x8000_8000_u32 as i32);
+    let bias = _mm256_set1_epi32((1 << 23) + (1 << 15));
+    // The low byte of each 32-bit lane, then the two 128-bit halves' words.
+    let bytes = _mm256_setr_epi8(
+        0, 4, 8, 12, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, 0, 4, 8, 12, -1, -1, -1, -1,
+        -1, -1, -1, -1, -1, -1, -1, -1,
+    );
+    let halves = _mm256_setr_epi32(0, 4, 1, 1, 1, 1, 1, 1);
+    let base = column.as_ptr() as *const i32;
+    let mut x = 0;
+    while x + 8 <= n {
+        let (o, w) = (&offsets[x..x + 8], &weights[x..x + 8]);
+        // SAFETY: `o` holds 8 words and `w` 8 word pairs.
+        let (o, w) = unsafe {
+            (
+                _mm256_loadu_si256(o.as_ptr() as *const __m256i),
+                _mm256_loadu_si256(w.as_ptr() as *const __m256i),
+            )
+        };
+        let o = _mm256_min_epu32(o, last);
+        // SAFETY: every lane reads the 4 bytes at word `o <= len - 2`.
+        let pairs = unsafe { _mm256_i32gather_epi32::<2>(base, o) };
+        let sum = _mm256_madd_epi16(_mm256_xor_si256(pairs, flip), w);
+        let v = _mm256_srli_epi32::<16>(_mm256_add_epi32(sum, bias));
+        let packed = _mm256_permutevar8x32_epi32(_mm256_shuffle_epi8(v, bytes), halves);
+        let dst = &mut out[x..x + 8];
+        // SAFETY: `dst` holds 8 bytes.
+        unsafe {
+            _mm_storel_epi64(
+                dst.as_mut_ptr() as *mut __m128i,
+                _mm256_castsi256_si128(packed),
+            )
+        };
+        x += 8;
     }
     x
 }

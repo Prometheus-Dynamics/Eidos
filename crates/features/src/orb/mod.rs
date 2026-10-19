@@ -31,7 +31,7 @@ use alloc::vec::Vec;
 use crate::fast::{FastScratch, detect_fast};
 use crate::image::round_even;
 use crate::pattern::ORB_PATTERN_31;
-use crate::pyramid::{PaddedView, Pyramid};
+use crate::pyramid::{PaddedView, Pyramid, level_centre};
 use crate::route::Route;
 use crate::{BinaryDescriptors, EidosResult, FastConfig, FastType, GreyImage, KeyPoint};
 #[allow(unused_imports)]
@@ -136,6 +136,9 @@ pub(crate) const ORB_PATHS: &[CvPathDeclaration] = &[
         0,
     ),
 ];
+
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+mod x86;
 
 eidos_core::impl_cv_instrumented_op!(Orb, CvOperationId::FeaturesOrb, paths = ORB_PATHS);
 
@@ -248,16 +251,26 @@ impl Orb {
                 }
                 keypoints.clear();
                 keypoints.extend_from_slice(&self.grouped);
-                self.pyramid
-                    .build(image, levels, config.scale_factor, pyramid_border(config));
+                self.pyramid.build(
+                    image,
+                    levels,
+                    config.scale_factor,
+                    pyramid_border(config),
+                    Route::best(),
+                );
                 let pyramid = &self.pyramid;
                 keypoints.retain(|k| {
                     let level = pyramid.levels[k.octave as usize];
                     level.width > 0 && level.height > 0
                 });
-                let backend = self.pyramid.smooth(Route::best());
+                let backend = self.pyramid.smooth_around(
+                    Route::best(),
+                    keypoints,
+                    true,
+                    self.sampler.reach(true),
+                );
                 self.sampler
-                    .describe(&self.pyramid, keypoints, descriptors, true);
+                    .describe(&self.pyramid, keypoints, descriptors, true, Route::best());
                 let mut run = CvRun::new(CvPathKind::Native, backend);
                 run.input_pixels = (image.width() * image.height()) as u64;
                 run.output_pixels = keypoints.len() as u64;
@@ -292,6 +305,7 @@ impl Orb {
                 config.n_levels as usize,
                 config.scale_factor,
                 pyramid_border(config),
+                route,
             );
             let mut backend = detect_keypoints(
                 pyramid,
@@ -305,8 +319,8 @@ impl Orb {
                 keypoints,
             );
             if let Some(descriptors) = descriptors {
-                backend = pyramid.smooth(route);
-                sampler.describe(pyramid, keypoints, descriptors, true);
+                backend = pyramid.smooth_around(route, keypoints, true, sampler.reach(true));
+                sampler.describe(pyramid, keypoints, descriptors, true, route);
             }
             let mut run = CvRun::new(CvPathKind::Native, backend);
             run.input_pixels = (image.width() * image.height()) as u64;
@@ -442,7 +456,7 @@ fn detect_keypoints(
         retain_best(level_points, keep, responses);
         if config.score == OrbScore::Harris {
             for point in level_points.iter_mut() {
-                point.response = harris_response(view, point.x as isize, point.y as isize);
+                point.response = harris_response(view, point.x as isize, point.y as isize, route);
             }
             retain_best(level_points, wanted, responses);
         }
@@ -454,7 +468,14 @@ fn detect_keypoints(
                 .then(a.x.total_cmp(&b.x))
         });
         for point in level_points.iter_mut() {
-            point.angle = ic_angle(view, point.x as isize, point.y as isize, umax, half_patch);
+            point.angle = ic_angle(
+                view,
+                point.x as isize,
+                point.y as isize,
+                umax,
+                half_patch,
+                route,
+            );
             point.octave = level as i32;
             point.size = config.patch_size as f32 * info.scale;
             point.x *= info.scale;
@@ -467,10 +488,24 @@ fn detect_keypoints(
 
 /// ORB's `HarrisResponses` at one point: Sobel sums over the 7x7 block in
 /// integers, then the Harris measure in `f32` at OpenCV's scale.
-fn harris_response(image: PaddedView<'_>, x0: isize, y0: isize) -> f32 {
-    let r = (HARRIS_RESPONSE_BLOCK / 2) as isize;
+/// The integer sums are exact on every route.
+fn harris_response(image: PaddedView<'_>, x0: isize, y0: isize, route: Route) -> f32 {
+    let sums = match route {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        Route::X86 => x86::harris_sums(image, x0, y0),
+        _ => None,
+    };
+    let (a, b, c) = sums.unwrap_or_else(|| harris_sums(image, x0, y0));
     let scale = 1.0 / ((1 << 2) as f32 * HARRIS_RESPONSE_BLOCK as f32 * 255.0);
     let scale_sq_sq = scale * scale * scale * scale;
+    let (a, b, c) = (a as f32, b as f32, c as f32);
+    ((a * b - c * c) - HARRIS_K * (a + b) * (a + b)) * scale_sq_sq
+}
+
+/// `sum ix^2`, `sum iy^2` and `sum ix iy` of the Sobel derivatives over
+/// the 7x7 block around `(x0, y0)`.
+fn harris_sums(image: PaddedView<'_>, x0: isize, y0: isize) -> (i32, i32, i32) {
+    let r = (HARRIS_RESPONSE_BLOCK / 2) as isize;
     let (mut a, mut b, mut c) = (0i32, 0i32, 0i32);
     let p = |x: isize, y: isize| i32::from(image.at(x, y));
     for y in y0 - r..=y0 + r {
@@ -486,8 +521,7 @@ fn harris_response(image: PaddedView<'_>, x0: isize, y0: isize) -> f32 {
             c += ix * iy;
         }
     }
-    let (a, b, c) = (a as f32, b as f32, c as f32);
-    ((a * b - c * c) - HARRIS_K * (a + b) * (a + b)) * scale_sq_sq
+    (a, b, c)
 }
 
 /// The half-widths of the circular patch's rows (OpenCV's `umax`).
@@ -513,8 +547,33 @@ fn circle_rows(half_patch: usize) -> Vec<i32> {
     umax
 }
 
-/// ORB's `ICAngles`: the direction of the intensity centroid, in degrees.
-fn ic_angle(image: PaddedView<'_>, x: isize, y: isize, umax: &[i32], half_patch: usize) -> f32 {
+/// ORB's `ICAngles`: the direction of the intensity centroid, in degrees
+/// (the integer moments are exact on every route).
+fn ic_angle(
+    image: PaddedView<'_>,
+    x: isize,
+    y: isize,
+    umax: &[i32],
+    half_patch: usize,
+    route: Route,
+) -> f32 {
+    let moments = match route {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        Route::X86 => x86::ic_moments(image, x, y, umax, half_patch),
+        _ => None,
+    };
+    let (m01, m10) = moments.unwrap_or_else(|| ic_moments(image, x, y, umax, half_patch));
+    fast_atan2(m01 as f32, m10 as f32)
+}
+
+/// The patch's moments `m01` and `m10` around `(x, y)`.
+fn ic_moments(
+    image: PaddedView<'_>,
+    x: isize,
+    y: isize,
+    umax: &[i32],
+    half_patch: usize,
+) -> (i32, i32) {
     let half = half_patch as isize;
     let (mut m01, mut m10) = (0i32, 0i32);
     for u in -half..=half {
@@ -533,7 +592,7 @@ fn ic_angle(image: PaddedView<'_>, x: isize, y: isize, umax: &[i32], half_patch:
         }
         m01 += v as i32 * v_sum;
     }
-    fast_atan2(m01 as f32, m10 as f32)
+    (m01, m10)
 }
 
 /// OpenCV `fastAtan2`: degrees in `[0, 360)` from a degree-7 polynomial.
@@ -573,6 +632,9 @@ pub(crate) struct Sampler {
     /// Point coordinates relative to the keypoint, as `f32`.
     xs: Vec<f32>,
     ys: Vec<f32>,
+    /// The same split by side of the test: `[first x, first y, second x,
+    /// second y]`, test by test (the vector kernels' layout).
+    sides: [Vec<f32>; 4],
     /// Rotated, rounded offsets of the points from the keypoint's pixel.
     offsets: Vec<i32>,
 }
@@ -587,39 +649,74 @@ impl Sampler {
         let points = pattern
             .iter()
             .flat_map(|&[x0, y0, x1, y1]| [(x0, y0), (x1, y1)]);
-        let (xs, ys) = points.map(|(x, y)| (f32::from(x), f32::from(y))).unzip();
+        let (xs, ys): (Vec<f32>, Vec<f32>) =
+            points.map(|(x, y)| (f32::from(x), f32::from(y))).unzip();
+        let side = |values: &[f32], second: usize| -> Vec<f32> {
+            values.iter().skip(second).step_by(2).copied().collect()
+        };
+        let sides = [side(&xs, 0), side(&ys, 0), side(&xs, 1), side(&ys, 1)];
         Self {
             xs,
             ys,
+            sides,
             offsets: alloc::vec![0; TEST_POINTS],
         }
     }
 
+    /// A bound on how far (in either coordinate) a test point lands from
+    /// the described pixel: the point's distance from the keypoint, rounded
+    /// up, plus one for the rotation's rounding (`steered`); otherwise the
+    /// largest coordinate.
+    pub(crate) fn reach(&self, steered: bool) -> usize {
+        let points = self.xs.iter().zip(&self.ys);
+        let reach = points.map(|(&x, &y)| {
+            if steered {
+                (f64::from(x).hypot(f64::from(y))).ceil() + 1.0
+            } else {
+                f64::from(x.abs().max(y.abs()))
+            }
+        });
+        reach.fold(0.0, f64::max) as usize
+    }
+
     /// Descriptors of `keypoints` (full-size coordinates) on the smoothed
     /// pyramid: `steered`, on each point's octave and rotated by its angle
-    /// (ORB); otherwise upright on level 0 (BRIEF).
+    /// (ORB); otherwise upright on level 0 (BRIEF). `route`'s kernel
+    /// describes the keypoints whose tests it can reach in bounds.
     pub(crate) fn describe(
         &mut self,
         pyramid: &Pyramid,
         keypoints: &[KeyPoint],
         descriptors: &mut BinaryDescriptors,
         steered: bool,
+        route: Route,
     ) {
         descriptors.reset(ORB_DESCRIPTOR_BYTES);
-        let Self { xs, ys, offsets } = self;
+        let reach = self.reach(steered);
+        let Self {
+            xs,
+            ys,
+            sides,
+            offsets,
+        } = self;
+        let _ = (&sides, reach);
         for keypoint in keypoints {
             let level = if steered { keypoint.octave as usize } else { 0 };
             let info = pyramid.levels[level];
             let image = pyramid.smoothed_padded(level);
-            let scale = 1.0 / info.scale;
-            let cx = (keypoint.x * scale).round_ties_even() as isize;
-            let cy = (keypoint.y * scale).round_ties_even() as isize;
+            let (cx, cy) = level_centre(keypoint, info);
             let (a, b) = if steered {
                 let angle = keypoint.angle * (core::f64::consts::PI / 180.0) as f32;
                 (f64::from(angle).cos() as f32, f64::from(angle).sin() as f32)
             } else {
                 (1.0, 0.0)
             };
+            let words = descriptors.push_zeroed();
+            #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+            if route == Route::X86 && x86::describe(image, cx, cy, a, b, sides, reach, words) {
+                continue;
+            }
+            let _ = route;
             let stride = image.stride();
             // OpenCV's `GET_VALUE`: `x = px a - py b`, `y = px b + py a`,
             // each rounded half to even; one pass over all points.
@@ -630,7 +727,6 @@ impl Sampler {
                 *offset = round_even(y) as i32 * row + round_even(x) as i32;
             }
             let centre = cy * stride + cx;
-            let words = descriptors.push_zeroed();
             for (test, pair) in offsets.chunks_exact(2).enumerate() {
                 let first = image.at_offset(centre + pair[0] as isize);
                 let second = image.at_offset(centre + pair[1] as isize);

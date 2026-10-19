@@ -133,9 +133,9 @@ impl Brief {
         } = self;
         metrics.measure(format, FourCc::R8, image.dimensions(), || {
             run_by_image_border(keypoints, image.width(), image.height(), border);
-            pyramid.build(image, 1, 2.0, 3);
-            let backend = pyramid.smooth(route);
-            sampler.describe(pyramid, keypoints, descriptors, false);
+            pyramid.build(image, 1, 2.0, 3, route);
+            let backend = pyramid.smooth_around(route, keypoints, false, sampler.reach(false));
+            sampler.describe(pyramid, keypoints, descriptors, false, route);
             let mut run = CvRun::new(CvPathKind::Native, backend);
             run.input_pixels = (image.width() * image.height()) as u64;
             run.output_pixels = keypoints.len() as u64;

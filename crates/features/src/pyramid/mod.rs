@@ -11,13 +11,17 @@
 //!   sigma 2 in `f32` (OpenCV's `GaussianBlur` on a pyramid ROI, which takes
 //!   the floating-point separable filter): row taps summed left to right,
 //!   then the column as `k0 c + k1 (u1 + d1) + ...`, rounded half to even.
-//!   The padding stays unsmoothed, as in OpenCV.
+//!   The padding stays unsmoothed, as in OpenCV. Each smoothed pixel
+//!   depends on its 7x7 neighbourhood only, so the descriptors' smoothing
+//!   computes just the pixels around the keypoints (in runs of 8 columns),
+//!   with the same bytes there.
 
 use alloc::vec::Vec;
+use core::ops::Range;
 
-use crate::GreyImage;
 use crate::image::{reflect101, round_even};
 use crate::route::{self, Route};
+use crate::{GreyImage, KeyPoint};
 use eidos_core::CvBackendKind;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -62,6 +66,67 @@ pub(crate) struct Pyramid {
     smoothed: Vec<u8>,
     resize: ResizeScratch,
     blur_rows: Vec<f32>,
+    /// The interior columns each left and right padding column copies.
+    pad_columns: Vec<u32>,
+    /// Which 8-column runs of each row to smooth (`output`) and to filter
+    /// horizontally (`filter`, rows `-3..height + 3`), one bit per run.
+    output_mask: Vec<u64>,
+    filter_mask: Vec<u64>,
+}
+
+/// Columns per bit of the smoothing masks.
+const RUN: usize = 8;
+
+/// The words of one mask row of a `width`-pixel level.
+fn mask_words(width: usize) -> usize {
+    width.div_ceil(RUN).div_ceil(64)
+}
+
+/// Sets bits `lo..=hi` of a mask row.
+fn set_bits(row: &mut [u64], lo: usize, hi: usize) {
+    for (w, word) in row.iter_mut().enumerate().take(hi / 64 + 1).skip(lo / 64) {
+        let first = if w == lo / 64 { lo % 64 } else { 0 };
+        let last = if w == hi / 64 { hi % 64 } else { 63 };
+        *word |= (u64::MAX >> (63 - last)) & (u64::MAX << first);
+    }
+}
+
+/// The first set bit at or after `from` (`None` past the row), or with
+/// `set` false the first clear bit (`bits` past the row).
+fn next_bit(row: &[u64], from: usize, bits: usize, set: bool) -> Option<usize> {
+    let mut i = from;
+    while i < bits {
+        let word = if set { row[i / 64] } else { !row[i / 64] } >> (i % 64);
+        if word != 0 {
+            let found = i + word.trailing_zeros() as usize;
+            return (found < bits).then_some(found);
+        }
+        i = (i / 64 + 1) * 64;
+    }
+    None
+}
+
+/// The masked runs of a mask row of `bits` bits, as column ranges of a
+/// `width`-pixel row.
+fn mask_runs(row: &[u64], bits: usize, width: usize) -> impl Iterator<Item = Range<usize>> + '_ {
+    let mut at = 0;
+    core::iter::from_fn(move || {
+        let first = next_bit(row, at, bits, true)?;
+        let end = next_bit(row, first, bits, false).unwrap_or(bits);
+        at = end;
+        Some(first * RUN..(end * RUN).min(width))
+    })
+}
+
+/// The pixel `keypoint` is described around on `level` (the descriptor's
+/// rounding of the scaled coordinates).
+#[inline]
+pub(crate) fn level_centre(keypoint: &KeyPoint, level: Level) -> (isize, isize) {
+    let scale = 1.0 / level.scale;
+    (
+        (keypoint.x * scale).round_ties_even() as isize,
+        (keypoint.y * scale).round_ties_even() as isize,
+    )
 }
 
 #[derive(Debug, Default)]
@@ -75,13 +140,15 @@ struct ResizeScratch {
 }
 
 impl Pyramid {
-    /// Builds `levels` levels of `image` with `border` padding.
+    /// Builds `levels` levels of `image` with `border` padding, resizing
+    /// with `route`'s kernels.
     pub(crate) fn build(
         &mut self,
         image: GreyImage<'_>,
         levels: usize,
         scale_factor: f32,
         border: usize,
+        route: Route,
     ) {
         self.border = border;
         self.levels.clear();
@@ -101,11 +168,14 @@ impl Pyramid {
             });
             offset += stride * (height + 2 * border);
         }
-        self.data.clear();
+        // Every byte of a non-empty level is written below, so only the
+        // blocks of empty levels are cleared.
         self.data.resize(offset, 0);
         for level in 0..levels {
             let info = self.levels[level];
             if info.width == 0 || info.height == 0 {
+                let block = info.offset..info.offset + info.stride * (info.height + 2 * border);
+                self.data[block].fill(0);
                 continue;
             }
             if level == 0 {
@@ -124,9 +194,15 @@ impl Pyramid {
                     border * info.stride + border,
                     info,
                     &mut self.resize,
+                    route,
                 );
             }
-            pad_reflect(&mut self.data[info.offset..], info, border);
+            pad_reflect(
+                &mut self.data[info.offset..],
+                info,
+                border,
+                &mut self.pad_columns,
+            );
         }
     }
 
@@ -147,8 +223,88 @@ impl Pyramid {
 
     /// Smooths every level into the descriptor copy; returns the backend
     /// that wrote most smoothed pixels.
+    #[cfg(test)]
     pub(crate) fn smooth(&mut self, route: Route) -> CvBackendKind {
-        // The smoothing writes every interior pixel; only the padding (which
+        self.clear_masks();
+        let (output, filter) = (&mut self.output_mask, &mut self.filter_mask);
+        let mut at = 0;
+        for level in &self.levels {
+            let words = mask_words(level.width);
+            let rows = 2 * level.height + 6;
+            if level.width > 0 {
+                for row in 0..rows {
+                    let mask = if row < level.height {
+                        &mut output[at + row * words..]
+                    } else {
+                        &mut filter[at + (row - level.height) * words..]
+                    };
+                    set_bits(mask, 0, (level.width - 1) / RUN);
+                }
+            }
+            at += words * (level.height + 6);
+        }
+        self.smooth_masked(route)
+    }
+
+    /// Smooths, on each keypoint's level (level 0 when not `steered`), the
+    /// pixels within `reach` (Chebyshev distance) of its described pixel
+    /// (see [`level_centre`]); the descriptor reads no other smoothed pixel.
+    /// Returns the backend that wrote most smoothed pixels.
+    pub(crate) fn smooth_around(
+        &mut self,
+        route: Route,
+        keypoints: &[KeyPoint],
+        steered: bool,
+        reach: usize,
+    ) -> CvBackendKind {
+        self.clear_masks();
+        // Mask rows start at these words: the output rows, then the filter
+        // rows, per level.
+        let (output, filter) = (&mut self.output_mask, &mut self.filter_mask);
+        let r = reach as isize;
+        for keypoint in keypoints {
+            let index = if steered { keypoint.octave as usize } else { 0 };
+            let level = self.levels[index];
+            let (width, height) = (level.width as isize, level.height as isize);
+            let (cx, cy) = level_centre(keypoint, level);
+            let (x0, x1) = ((cx - r).max(0), (cx + r).min(width - 1));
+            if x0 > x1 || width == 0 {
+                continue;
+            }
+            let words = mask_words(level.width);
+            let at = self.levels[..index]
+                .iter()
+                .map(|l| mask_words(l.width) * (l.height + 6))
+                .sum::<usize>();
+            let (lo, hi) = (x0 as usize / RUN, x1 as usize / RUN);
+            for y in (cy - r).max(0)..=(cy + r).min(height - 1) {
+                let row = at + y as usize * words;
+                set_bits(&mut output[row..row + words], lo, hi);
+            }
+            for y in (cy - r - 3).max(-3)..=(cy + r + 3).min(height + 2) {
+                let row = at + (y + 3) as usize * words;
+                set_bits(&mut filter[row..row + words], lo, hi);
+            }
+        }
+        self.smooth_masked(route)
+    }
+
+    /// Clears (and sizes) both masks for the current levels.
+    fn clear_masks(&mut self) {
+        let words = self
+            .levels
+            .iter()
+            .map(|l| mask_words(l.width) * (l.height + 6))
+            .sum::<usize>();
+        for mask in [&mut self.output_mask, &mut self.filter_mask] {
+            mask.clear();
+            mask.resize(words, 0);
+        }
+    }
+
+    /// Smooths the masked runs of every level into the descriptor copy.
+    fn smooth_masked(&mut self, route: Route) -> CvBackendKind {
+        // The smoothing writes the masked interior pixels; the padding (which
         // stays unsmoothed, as in OpenCV) is copied.
         self.smoothed.resize(self.data.len(), 0);
         let border = self.border;
@@ -173,16 +329,24 @@ impl Pyramid {
         let mut vector = 0usize;
         let mut total = 0usize;
         let mut backend = CvBackendKind::Scalar;
+        let mut at = 0;
         for index in 0..self.levels.len() {
             let level = self.levels[index];
+            let words = mask_words(level.width);
+            let masks = (
+                &self.output_mask[at..at + words * level.height],
+                &self.filter_mask[at..at + words * (level.height + 6)],
+            );
+            at += words * (level.height + 6);
             if level.width == 0 || level.height == 0 {
                 continue;
             }
-            let (done, kind) = gaussian_7(
+            let (done, written, kind) = gaussian_7(
                 &self.data[level.offset..],
                 &mut self.smoothed[level.offset..],
                 level,
                 self.border,
+                masks,
                 &mut self.blur_rows,
                 route,
             );
@@ -190,7 +354,7 @@ impl Pyramid {
                 backend = kind;
             }
             vector += done;
-            total += level.width * level.height;
+            total += written;
         }
         route::note(backend, vector);
         route::note(CvBackendKind::Scalar, total - vector);
@@ -223,6 +387,13 @@ impl PaddedView<'_> {
         self.stride as isize
     }
 
+    /// The padded block, the index of `(0, 0)` in it and the row stride.
+    #[allow(dead_code)]
+    #[inline]
+    pub(crate) fn raw(&self) -> (&[u8], usize, usize) {
+        (self.data, self.origin, self.stride)
+    }
+
     /// The pixel `offset` bytes from `(0, 0)`.
     #[inline]
     pub(crate) fn at_offset(&self, offset: isize) -> u8 {
@@ -252,14 +423,23 @@ fn interior(data: &[u8], level: Level, border: usize) -> GreyImage<'_> {
 
 /// Fills the `border` padding of a level whose interior is written
 /// (`copyMakeBorder(..., BORDER_REFLECT_101)`).
-fn pad_reflect(block: &mut [u8], level: Level, border: usize) {
+fn pad_reflect(block: &mut [u8], level: Level, border: usize, columns: &mut Vec<u32>) {
     let (width, height, stride) = (level.width, level.height, level.stride);
+    // Padding column `border - i` copies interior column `left[i - 1]`,
+    // and `border + width - 1 + i` copies `right[i - 1]`.
+    columns.clear();
+    columns.extend((1..=border).map(|i| reflect101(-(i as isize), width) as u32));
+    columns.extend((1..=border).map(|i| reflect101((width - 1 + i) as isize, width) as u32));
+    let (left, right) = columns.split_at(border);
     for y in 0..height {
-        let row = (y + border) * stride;
-        for i in 1..=border {
-            block[row + border - i] = block[row + border + reflect101(-(i as isize), width)];
-            block[row + border + width - 1 + i] =
-                block[row + border + reflect101((width - 1 + i) as isize, width)];
+        let row = &mut block[(y + border) * stride..(y + border + 1) * stride];
+        let (pad_left, rest) = row.split_at_mut(border);
+        let (interior, pad_right) = rest.split_at_mut(width);
+        for (p, &c) in pad_left.iter_mut().rev().zip(left) {
+            *p = interior[c as usize];
+        }
+        for (p, &c) in pad_right.iter_mut().zip(right) {
+            *p = interior[c as usize];
         }
     }
     for i in 1..=border {
@@ -323,7 +503,14 @@ pub(crate) fn resize_exact(src: GreyImage<'_>, width: usize, height: usize) -> V
         stride: width,
         scale: 1.0,
     };
-    resize_linear_exact(src, &mut out, 0, level, &mut ResizeScratch::default());
+    resize_linear_exact(
+        src,
+        &mut out,
+        0,
+        level,
+        &mut ResizeScratch::default(),
+        Route::Scalar,
+    );
     out
 }
 
@@ -338,12 +525,14 @@ pub(crate) fn resize_exact(src: GreyImage<'_>, width: usize, height: usize) -> V
 /// (`(w0 t[o] + w1 t[o + 1] + 2^15) >> 16`), and gets OpenCV's bytes. Rows
 /// and columns outside the interpolated range use OpenCV's edge rows and
 /// columns with weights 256 and 0, which is OpenCV's `(h + 128) >> 8`.
+/// Both passes are integer, so `route`'s kernels give the same bytes.
 fn resize_linear_exact(
     src: GreyImage<'_>,
     dst: &mut [u8],
     start: usize,
     level: Level,
     scratch: &mut ResizeScratch,
+    route: Route,
 ) {
     let (dst_w, dst_h) = (level.width, level.height);
     let (src_w, src_h) = (src.width(), src.height());
@@ -371,7 +560,9 @@ fn resize_linear_exact(
             let row = y_offsets[y] as usize;
             (row, row + 1, y_weights[y])
         };
-        for ((t, &a), &b) in column.iter_mut().zip(src.row(r0)).zip(src.row(r1)) {
+        let (a, b) = (src.row(r0), src.row(r1));
+        let done = resize_column(a, b, c0, c1, column, route);
+        for ((t, &a), &b) in column[done..].iter_mut().zip(&a[done..]).zip(&b[done..]) {
             *t = c0 * u16::from(a) + c1 * u16::from(b);
         }
         let out = &mut dst[start + y * level.stride..start + y * level.stride + dst_w];
@@ -380,7 +571,15 @@ fn resize_linear_exact(
         for o in &mut out[..x_first] {
             *o = left;
         }
-        for x in x_first..x_end {
+        let done = x_first
+            + resize_row(
+                column,
+                &x_offsets[x_first..x_end],
+                &x_weights[x_first..x_end],
+                &mut out[x_first..x_end],
+                route,
+            );
+        for x in done..x_end {
             let i = x_offsets[x] as usize;
             let [w0, w1] = x_weights[x];
             let value =
@@ -396,51 +595,59 @@ fn resize_linear_exact(
     }
 }
 
-/// Smooths the interior of one padded level block from `src` into `dst`;
-/// returns the pixels a vector kernel wrote and its backend.
+/// Smooths the masked runs of one padded level block from `src` into
+/// `dst` (`masks`: the output rows' and the filter rows' bits); returns the
+/// pixels a vector kernel wrote, all pixels written and the backend.
 fn gaussian_7(
     src: &[u8],
     dst: &mut [u8],
     level: Level,
     border: usize,
+    (output, filter): (&[u64], &[u64]),
     rows: &mut Vec<f32>,
     route: Route,
-) -> (usize, CvBackendKind) {
+) -> (usize, usize, CvBackendKind) {
     let (width, height, stride) = (level.width, level.height, level.stride);
+    let (words, bits) = (mask_words(width), width.div_ceil(RUN));
+    let runs = |row| mask_runs(row, bits, width);
     // A ring of the 7 row-filtered rows y - 3 ..= y + 3.
     rows.clear();
     rows.resize(7 * width, 0.0);
-    let filter_row = |rows: &mut [f32], y: isize| -> usize {
-        let padded = (y + border as isize) as usize;
-        let start = padded * stride + border - 3;
-        let slot = (y + 3).rem_euclid(7) as usize;
-        let out = &mut rows[slot * width..(slot + 1) * width];
-        let src = &src[start..start + width + 6];
-        let done = blur_row(src, out, route);
-        blur_row_scalar(src, out, done);
-        done
-    };
-    for y in -3..3 {
-        filter_row(rows, y);
-    }
     let mut vector = 0usize;
+    let mut written = 0usize;
     let mut backend = CvBackendKind::Scalar;
-    for y in 0..height {
-        filter_row(rows, y as isize + 3);
-        let ring: [&[f32]; 7] = core::array::from_fn(|k| {
-            let slot = (y + k).rem_euclid(7);
-            &rows[slot * width..(slot + 1) * width]
-        });
-        let start = (y + border) * stride + border;
-        let out = &mut dst[start..start + width];
-        let (done, kind) = blur_column(&ring, out, route);
-        blur_column_scalar(&ring, out, done);
-        if done > 0 {
-            vector += done;
-            backend = kind;
+    for y in -3..height as isize + 3 {
+        let padded = (y + border as isize) as usize;
+        let slot = (y + 3).rem_euclid(7) as usize;
+        let mask = (y + 3) as usize * words;
+        for span in runs(&filter[mask..mask + words]) {
+            let start = padded * stride + border - 3 + span.start;
+            let out = &mut rows[slot * width + span.start..slot * width + span.end];
+            let src = &src[start..start + span.len() + 6];
+            let done = blur_row(src, out, route);
+            blur_row_scalar(src, out, done);
+        }
+        let Ok(y) = usize::try_from(y - 3) else {
+            continue;
+        };
+        let mask = y * words;
+        for span in runs(&output[mask..mask + words]) {
+            let ring: [&[f32]; 7] = core::array::from_fn(|k| {
+                let slot = (y + k).rem_euclid(7);
+                &rows[slot * width + span.start..slot * width + span.end]
+            });
+            let start = (y + border) * stride + border;
+            let out = &mut dst[start + span.start..start + span.end];
+            let (done, kind) = blur_column(&ring, out, route);
+            blur_column_scalar(&ring, out, done);
+            written += out.len();
+            if done > 0 {
+                vector += done;
+                backend = kind;
+            }
         }
     }
-    (vector, backend)
+    (vector, written, backend)
 }
 
 /// Row taps of `src[x..x + 7]` into `dst[x]` from `start` on: each output
@@ -484,6 +691,34 @@ pub(crate) fn blur_column_scalar(rows: &[&[f32]; 7], dst: &mut [u8], start: usiz
             *o = round_even(s).clamp(0.0, 255.0) as u8;
         }
         x += n;
+    }
+}
+
+/// The vertical resize pass through `route`'s kernel; returns the columns
+/// it wrote.
+fn resize_column(a: &[u8], b: &[u8], c0: u16, c1: u16, column: &mut [u16], route: Route) -> usize {
+    let _ = (&a, &b, c0, c1, &column);
+    match route {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        Route::X86 => x86::resize_column(a, b, c0, c1, column),
+        _ => 0,
+    }
+}
+
+/// The horizontal resize pass through `route`'s kernel over the
+/// interpolated columns; returns the outputs it wrote.
+fn resize_row(
+    column: &[u16],
+    offsets: &[u32],
+    weights: &[[u16; 2]],
+    out: &mut [u8],
+    route: Route,
+) -> usize {
+    let _ = (&column, &offsets, &weights, &out);
+    match route {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        Route::X86 => x86::resize_row(column, offsets, weights, out),
+        _ => 0,
     }
 }
 

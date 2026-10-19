@@ -233,3 +233,76 @@ fn pyramid_resize_matches_opencv_linear_exact() {
         assert_eq!(format!("{digest:016x}"), f[2], "{w}x{h}");
     }
 }
+
+/// The descriptors smooth only the pixels around the keypoints, so a reused
+/// operation's buffers hold the previous frame elsewhere: the results must
+/// still be a fresh operation's, on every route.
+#[test]
+fn descriptors_do_not_depend_on_earlier_frames() {
+    let frames: Vec<Vec<u8>> = (1..4).map(|seed| scene(320, 240, seed)).collect();
+    let images: Vec<GreyImage<'_>> = frames
+        .iter()
+        .map(|f| GreyImage::tight(f, 320, 240).unwrap())
+        .collect();
+    let routes = core::iter::once(Route::Scalar).chain(Route::all());
+    for route in routes {
+        let mut reused = Orb::new(OrbConfig::default());
+        let mut brief = crate::Brief::new(crate::BriefConfig::default());
+        for (i, &image) in images.iter().enumerate() {
+            let (mut kp, mut desc) = (Vec::new(), BinaryDescriptors::default());
+            reused
+                .run(
+                    image,
+                    eidos_core::FourCc::R8,
+                    &mut kp,
+                    Some(&mut desc),
+                    route,
+                )
+                .unwrap();
+            let (mut want_kp, mut want) = (Vec::new(), BinaryDescriptors::default());
+            Orb::new(OrbConfig::default())
+                .run(
+                    image,
+                    eidos_core::FourCc::R8,
+                    &mut want_kp,
+                    Some(&mut want),
+                    route,
+                )
+                .unwrap();
+            assert_eq!((&kp, &desc), (&want_kp, &want), "orb frame {i} {route:?}");
+            // The previous frame's keypoints, described on this one.
+            let mut given = want_kp.clone();
+            if i > 0 {
+                let other = images[i - 1];
+                reused
+                    .run(other, eidos_core::FourCc::R8, &mut given, None, route)
+                    .unwrap();
+            }
+            let mut fresh_given = given.clone();
+            reused.compute(image, &mut given, &mut desc).unwrap();
+            Orb::new(OrbConfig::default())
+                .compute(image, &mut fresh_given, &mut want)
+                .unwrap();
+            assert_eq!((&given, &desc), (&fresh_given, &want), "compute frame {i}");
+            let mut points = want_kp.clone();
+            brief
+                .compute_routed(image, eidos_core::FourCc::R8, &mut points, &mut desc, route)
+                .unwrap();
+            let mut fresh_points = want_kp.clone();
+            crate::Brief::new(crate::BriefConfig::default())
+                .compute_routed(
+                    image,
+                    eidos_core::FourCc::R8,
+                    &mut fresh_points,
+                    &mut want,
+                    route,
+                )
+                .unwrap();
+            assert_eq!(
+                (&points, &desc),
+                (&fresh_points, &want),
+                "brief frame {i} {route:?}"
+            );
+        }
+    }
+}

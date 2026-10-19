@@ -67,7 +67,7 @@ impl FastType {
     }
 }
 
-const OFFSETS_16: [(i8, i8); 16] = [
+pub(crate) const OFFSETS_16: [(i8, i8); 16] = [
     (0, 3),
     (1, 3),
     (2, 2),
@@ -86,7 +86,7 @@ const OFFSETS_16: [(i8, i8); 16] = [
     (-1, 3),
 ];
 
-const OFFSETS_12: [(i8, i8); 12] = [
+pub(crate) const OFFSETS_12: [(i8, i8); 12] = [
     (0, 2),
     (1, 2),
     (2, 1),
@@ -101,7 +101,7 @@ const OFFSETS_12: [(i8, i8); 12] = [
     (-1, 2),
 ];
 
-const OFFSETS_8: [(i8, i8); 8] = [
+pub(crate) const OFFSETS_8: [(i8, i8); 8] = [
     (0, 1),
     (1, 1),
     (1, 0),
@@ -417,12 +417,14 @@ pub(crate) fn detect_fast(
         scratch.corners[slot].clear();
         if y < height - 3 {
             let rows = window_rows(image, y);
-            let (done, kind) = row_candidates(
+            let (corners, scores) = (&mut scratch.corners[slot], &mut scratch.scores[slot]);
+            let (done, kind, scored) = row_candidates(
                 &rows,
                 width,
                 config.threshold,
                 config.kind,
-                &mut scratch.corners[slot],
+                corners,
+                config.nonmax_suppression.then_some(&mut scores[..]),
                 route,
             );
             if done > 0 {
@@ -431,8 +433,9 @@ pub(crate) fn detect_fast(
             }
             if config.nonmax_suppression {
                 let circle = circle_slices(&rows, config.kind);
-                let (corners, scores) = (&scratch.corners[slot], &mut scratch.scores[slot]);
-                for &x in corners {
+                // The kernel scored the corners before column `scored`.
+                let first = corners.partition_point(|&x| (x as usize) < scored);
+                for &x in &corners[first..] {
                     let x = x as usize;
                     scores[x] =
                         corner_score(&circle, rows[3][x], x - 3, config.threshold, config.kind);
@@ -452,15 +455,17 @@ pub(crate) fn detect_fast(
         for &x in &scratch.corners[prev] {
             let x = x as usize;
             let score = prev_scores[x];
+            // `&` rather than `&&`: the outcome is unpredictable, the
+            // loads are not.
             let keep = !config.nonmax_suppression
-                || (score > prev_scores[x + 1]
-                    && score > prev_scores[x - 1]
-                    && score > pprev_scores[x - 1]
-                    && score > pprev_scores[x]
-                    && score > pprev_scores[x + 1]
-                    && score > curr[x - 1]
-                    && score > curr[x]
-                    && score > curr[x + 1]);
+                || ((score > prev_scores[x + 1])
+                    & (score > prev_scores[x - 1])
+                    & (score > pprev_scores[x - 1])
+                    & (score > pprev_scores[x])
+                    & (score > pprev_scores[x + 1])
+                    & (score > curr[x - 1])
+                    & (score > curr[x])
+                    & (score > curr[x + 1]));
             if keep {
                 let mut keypoint = KeyPoint::new(x as f32, (y - 1) as f32, 7.0);
                 keypoint.response = f32::from(score);
@@ -482,15 +487,20 @@ pub(crate) fn detect_fast(
 
 /// The corner columns of the centre row through `route`'s kernel: the
 /// vector kernels test whole lanes, then the scalar kernel finishes the
-/// row. Returns the pixels the vector kernel tested and its backend.
+/// row. Returns the pixels the vector kernel tested, its backend and the
+/// column before which the kernel wrote the corners' scores into `scores`.
 fn row_candidates(
     rows: &[&[u8]; 7],
     width: usize,
     threshold: u8,
     kind: FastType,
     out: &mut Vec<u32>,
+    scores: Option<&mut [u8]>,
     route: Route,
-) -> (usize, CvBackendKind) {
+) -> (usize, CvBackendKind, usize) {
+    let _ = &scores;
+    #[allow(unused_mut)] // Written by the x86 route only.
+    let mut scored = 3;
     let (next, backend) = match route {
         Route::Scalar => (3, CvBackendKind::Scalar),
         #[cfg(feature = "simd")]
@@ -499,7 +509,12 @@ fn row_candidates(
             route::portable_simd_backend(),
         ),
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-        Route::X86 => x86::row_candidates(rows, width, threshold, kind, out),
+        Route::X86 => {
+            let (next, backend, done) =
+                x86::row_candidates(rows, width, threshold, kind, out, scores);
+            scored = done;
+            (next, backend)
+        }
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => (
             neon::row_candidates(rows, width, threshold, kind, out),
@@ -507,5 +522,5 @@ fn row_candidates(
         ),
     };
     row_candidates_scalar(rows, width, next, threshold, kind, out);
-    (next - 3, backend)
+    (next - 3, backend, scored)
 }
