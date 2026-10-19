@@ -156,7 +156,7 @@ impl MeshExtractor {
                         observed = false;
                         break;
                     }
-                    values[corner] = volume.tsdf[index];
+                    values[corner] = crate::volume::decode_tsdf(volume.tsdf[index]);
                     indices[corner] = index;
                 }
                 if !observed {
@@ -212,7 +212,8 @@ impl MeshExtractor {
                         mesh.normals.push(normal);
                         if has_grey {
                             let (ia, ib) = (indices[a], indices[b]);
-                            let g = volume.grey[ia] + (volume.grey[ib] - volume.grey[ia]) * t;
+                            let (ga, gb) = (volume.grey[ia], volume.grey[ib]);
+                            let g = ga + (gb - ga) * t;
                             mesh.grey.push(g.round().clamp(0.0, 255.0) as u8);
                         }
                     }
@@ -258,7 +259,7 @@ pub fn extract_surface_points(volume: &TsdfVolume, config: &CloudConfig, cloud: 
             if weight <= 0.0 || weight < min_weight {
                 continue;
             }
-            let value = volume.tsdf[index];
+            let value = crate::volume::decode_tsdf(volume.tsdf[index]);
             let global = [
                 coords[0] * 8 + (local & 7) as i32,
                 coords[1] * 8 + ((local >> 3) & 7) as i32,

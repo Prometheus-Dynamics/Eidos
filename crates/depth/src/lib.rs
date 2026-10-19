@@ -32,6 +32,7 @@ mod census;
 mod consistency;
 mod depth_map;
 mod image;
+mod prior;
 mod sgm;
 mod stereo;
 mod sweep;
@@ -41,6 +42,7 @@ pub use census::MAX_CENSUS_RADIUS;
 pub use consistency::{ConsistencyConfig, ConsistencyFilter, PosedDepth};
 pub use depth_map::DepthMap;
 pub use image::{GreyImage, downsample_half, half_calibration, remap_bilinear};
+pub use prior::{Plane, PlanePrior, PlanePriorConfig, RansacConfig, fit_planes};
 pub use sgm::SgmPaths;
 pub use stereo::{
     BmPreFilter, DISP_SCALE, DISP_SHIFT, RectifiedStereo, SgbmMode, StereoBm, StereoBmConfig,

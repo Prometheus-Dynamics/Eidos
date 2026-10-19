@@ -6,7 +6,7 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use crate::volume::{BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, neighbour_slot};
+use crate::volume::{BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, decode_tsdf, neighbour_slot};
 
 /// Padded side of a block: its voxels plus one on each side (local
 /// `-1..=9`), so every cube and every central difference of the block's
@@ -106,7 +106,7 @@ impl Pad {
                         .enumerate()
                     {
                         let v = if weight > 0.0 && weight >= min_weight {
-                            value
+                            decode_tsdf(value)
                         } else {
                             f32::NAN
                         };

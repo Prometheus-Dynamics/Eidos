@@ -30,10 +30,23 @@ pub struct DepthFilterConfig {
     /// Nearest and farthest depth of the uniform outlier model.
     pub min_depth: f64,
     pub max_depth: f64,
-    /// Standard deviation of a measurement, relative to its depth.
+    /// Standard deviation of a measurement, relative to its depth (used
+    /// when `inverse_step` is 0).
     pub measurement_rel: f64,
-    /// Standard deviation of a new seed, relative to its depth.
+    /// Standard deviation of a new seed, relative to its depth (used when
+    /// `inverse_step` is 0).
     pub init_rel: f64,
+    /// The sweep's step in inverse depth (metres^-1 per plane). When above
+    /// zero, a seed's deviation is `inverse_step * depth` times
+    /// `init_scale`, and a measurement's is `inverse_step * depth` times
+    /// `measurement_scale`: the plane spacing sets the sweep's resolution.
+    pub inverse_step: f64,
+    pub init_scale: f64,
+    pub measurement_scale: f64,
+    /// A seed with at least `reset_after` measurements whose inlier ratio
+    /// falls below `reset_inlier` restarts from the new measurement.
+    pub reset_after: u8,
+    pub reset_inlier: f32,
     /// Beta prior of the inlier ratio (both shapes).
     pub prior_shape: f32,
     /// A seed converges when its deviation is below this share of its depth.
@@ -49,6 +62,11 @@ impl Default for DepthFilterConfig {
             max_depth: 8.0,
             measurement_rel: 0.03,
             init_rel: 0.15,
+            inverse_step: 0.0,
+            init_scale: 1.0,
+            measurement_scale: 0.3,
+            reset_after: 4,
+            reset_inlier: 0.25,
             prior_shape: 10.0,
             converged_rel: 0.02,
             min_inlier: 0.7,
@@ -129,11 +147,23 @@ impl DepthFilter {
                 continue;
             }
             let x = d;
-            let tau2 = (config.measurement_rel as f32 * x).powi(2);
+            let (meas_rel, init_rel) = if config.inverse_step > 0.0 {
+                let spacing = (config.inverse_step as f32) * x;
+                (
+                    spacing * config.measurement_scale as f32,
+                    spacing * config.init_scale as f32,
+                )
+            } else {
+                (
+                    config.measurement_rel as f32 * x,
+                    config.init_rel as f32 * x,
+                )
+            };
+            let tau2 = meas_rel * meas_rel;
             if seed.mu <= 0.0 {
                 *seed = Seed {
                     mu: x,
-                    s2: (config.init_rel as f32 * x).powi(2),
+                    s2: init_rel * init_rel,
                     a: config.prior_shape,
                     b: config.prior_shape,
                     n: 1,
@@ -165,6 +195,15 @@ impl DepthFilter {
             seed.a += c1 as f32;
             seed.b += (1.0 - c1) as f32;
             seed.n = seed.n.saturating_add(1);
+            if seed.n >= config.reset_after && seed.a / (seed.a + seed.b) < config.reset_inlier {
+                *seed = Seed {
+                    mu: x,
+                    s2: init_rel * init_rel,
+                    a: config.prior_shape,
+                    b: config.prior_shape,
+                    n: 1,
+                };
+            }
         }
         Ok(())
     }
@@ -185,6 +224,20 @@ impl DepthFilter {
                 out.depth[i] = seed.mu;
                 out.confidence[i] = ratio;
                 out.views[i] = seed.n;
+            }
+        }
+    }
+
+    /// Writes into `out` the depth to fuse: the converged seeds' depth at
+    /// weight 1 (the weight is the depth map's confidence), and every other
+    /// pixel's raw depth from `raw` at `low_weight`, so unconverged depth is
+    /// fused lighter but never dropped.
+    pub fn fused(&self, raw: &DepthMap, low_weight: f32, out: &mut DepthMap) {
+        self.converged(out);
+        for (i, &d) in raw.depth.iter().enumerate() {
+            if out.depth[i] <= 0.0 && d > 0.0 {
+                out.depth[i] = d;
+                out.confidence[i] = low_weight;
             }
         }
     }
