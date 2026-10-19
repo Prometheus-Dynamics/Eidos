@@ -84,14 +84,6 @@ name = "mask_dump_compare"
 path = "src/bin/mask_dump_compare.rs"
 
 [[bin]]
-name = "signedoff_mask_evidence_parity"
-path = "src/bin/signedoff_mask_evidence_parity.rs"
-
-[[bin]]
-name = "signedoff_mask_dump_all78"
-path = "src/bin/signedoff_mask_dump_all78.rs"
-
-[[bin]]
 name = "bradley_roth_mask_timing"
 path = "src/bin/bradley_roth_mask_timing.rs"
 
@@ -118,10 +110,6 @@ path = "src/bin/golden_mask_full_timing.rs"
 [[bin]]
 name = "sparse_emit_mask_timing"
 path = "src/bin/sparse_emit_mask_timing.rs"
-
-[[bin]]
-name = "mask_candidate_suite"
-path = "src/bin/mask_candidate_suite.rs"
 
 [[bin]]
 name = "v1_mask_bitpack"
