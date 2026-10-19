@@ -17,6 +17,8 @@ use core::arch::x86_64::{
 
 use super::combine8;
 use eidos_core::CvBackendKind;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 pub(crate) fn hamming_to_all(
     query: &[u64],

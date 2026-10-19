@@ -6,6 +6,8 @@ use core::arch::aarch64::{
     vaddq_f32, vaddq_u8, vaddvq_u16, vcntq_u8, vdupq_n_f32, vdupq_n_u8, veorq_u8, vld1q_f32,
     vld1q_u8, vmulq_f32, vpaddlq_u8, vst1q_f32, vsubq_f32,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 use super::combine8;
 

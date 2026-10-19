@@ -2,6 +2,8 @@
 //! 4-word groups and 8-lane `f32` L2 sums.
 
 use super::combine8;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 use wide::{f32x8, u64x4};
 
 fn popcount(x: u64x4) -> u64x4 {
