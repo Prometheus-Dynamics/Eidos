@@ -130,7 +130,7 @@ impl PlaneFill {
         let config = self.config;
         if !(1..=8).contains(&config.band)
             || config.min_points < 3
-            || !(config.tolerance > 0.0)
+            || (config.tolerance.is_nan() || config.tolerance <= 0.0)
             || config.min_region == 0
         {
             return Err(EidosError::InvalidFrameDescriptor {
@@ -313,7 +313,7 @@ impl PlaneFill {
             ];
             let length =
                 (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
-            if !(length > 1e-12) {
+            if length.is_nan() || length <= 1e-12 {
                 continue;
             }
             normal = normal.map(|x| x / length);
@@ -340,7 +340,7 @@ impl PlaneFill {
             normal = normal.map(|x| -x);
             d = -d;
         }
-        if !(d > 0.0) {
+        if d.is_nan() || d <= 0.0 {
             return None;
         }
 
@@ -355,7 +355,7 @@ impl PlaneFill {
                 continue;
             }
             let dot = normal[0] * r[0] + normal[1] * r[1] + normal[2];
-            if !(dot > 0.0) {
+            if dot.is_nan() || dot <= 0.0 {
                 continue;
             }
             let z = d / dot;
