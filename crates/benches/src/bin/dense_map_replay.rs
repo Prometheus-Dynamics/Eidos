@@ -6,8 +6,19 @@
 //! dense_map_replay MAP_JSON RAW[,RAW] WIDTH HEIGHT [--out dense.json]
 //!     [--key-every 6] [--window 45] [--voxel 0.04] [--min-depth 0.3]
 //!     [--max-depth 6] [--planes 64] [--causal] [--snap-every 5]
+//!     [--halvings 1] [--sweep-dirs up,x,z] [--sweep-combine cost|margin]
+//!     [--fill-planes] [--depth-dir DIR]
 //!     [--start N] [--end N]   (frames read but not used outside N..N)
 //! ```
+//!
+//! `--halvings N` sweeps frames at `1/2^N` size. `--sweep-dirs` adds plane
+//! families along scene directions in the map frame (`up`, `down`, `x`,
+//! `z`), each swept in both orientations besides the fronto-parallel one;
+//! `--sweep-combine` picks a pixel's plane across the families by least
+//! aggregated cost (`cost`, the default) or by the largest margin
+//! (`margin`). `--fill-planes` fills textureless regions from a plane
+//! (`PlaneFill`) where the neighbour views agree. `--depth-dir DIR` writes
+//! each keyframe's depth as 16-bit PGM (mm, 0 for none) at sweep size.
 //!
 //! `MAP_JSON` is the output of `live_map_replay` (its `live` poses) or of
 //! `tag_map_replay` (its `smoothed` poses), with the camera it calibrated.
@@ -39,8 +50,9 @@ use eidos_calibration::{
 };
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
 use eidos_depth::{
-    ConsistencyConfig, ConsistencyFilter, DepthMap, GreyImage, PlaneSweep, PlaneSweepConfig,
-    PosedDepth, SweepView, downsample_half, half_calibration,
+    ConsistencyConfig, ConsistencyFilter, DepthMap, FamilyCombine, FillReport, GreyImage,
+    MAX_SWEEP_DIRECTIONS, PlaneFill, PlaneFillConfig, PlaneSweep, PlaneSweepConfig, PosedDepth,
+    SweepView, downsample_half, half_calibration,
 };
 use eidos_reconstruction::{
     CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlyFormat,
@@ -79,6 +91,21 @@ struct Args {
     carve_every: usize,
     /// Halvings of the frame before the sweep: 1 is half size, 2 quarter.
     halvings: usize,
+    sweep_dirs: Vec<[f64; 3]>,
+    sweep_combine: FamilyCombine,
+    fill_planes: bool,
+    depth_dir: String,
+}
+
+/// A scene direction of the map frame by its name.
+fn direction(name: &str) -> Result<[f64; 3], BoxError> {
+    Ok(match name {
+        "up" | "y" => [0.0, 1.0, 0.0],
+        "down" => [0.0, -1.0, 0.0],
+        "x" => [1.0, 0.0, 0.0],
+        "z" => [0.0, 0.0, 1.0],
+        _ => return Err(format!("unknown sweep direction {name}").into()),
+    })
 }
 
 fn parse_args() -> Result<Args, BoxError> {
@@ -122,6 +149,10 @@ fn parse_args() -> Result<Args, BoxError> {
         // Quarter size: on the test video it keeps the surface of half-size
         // depth (census 3, 96 planes) at a sixteenth of the sweep time.
         halvings: 2,
+        sweep_dirs: Vec::new(),
+        sweep_combine: FamilyCombine::Cost,
+        fill_planes: false,
+        depth_dir: String::new(),
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
@@ -136,8 +167,31 @@ fn parse_args() -> Result<Args, BoxError> {
             args.confidence_weight = true;
             continue;
         }
+        if flag == "--fill-planes" {
+            args.fill_planes = true;
+            continue;
+        }
         let value = it.next().ok_or("flag value")?;
         match flag.as_str() {
+            "--halvings" => args.halvings = value.parse()?,
+            "--sweep-dirs" => {
+                args.sweep_dirs = value
+                    .split(',')
+                    .filter(|s| !s.is_empty())
+                    .map(direction)
+                    .collect::<Result<_, _>>()?;
+                if args.sweep_dirs.len() > MAX_SWEEP_DIRECTIONS {
+                    return Err(format!("at most {MAX_SWEEP_DIRECTIONS} sweep directions").into());
+                }
+            }
+            "--sweep-combine" => {
+                args.sweep_combine = match value.as_str() {
+                    "cost" => FamilyCombine::Cost,
+                    "margin" => FamilyCombine::Margin,
+                    _ => return Err("--sweep-combine is cost or margin".into()),
+                }
+            }
+            "--depth-dir" => args.depth_dir = value,
             "--out" => args.out = value,
             "--key-every" => args.key_every = value.parse()?,
             "--window" => args.window = value.parse()?,
@@ -156,7 +210,6 @@ fn parse_args() -> Result<Args, BoxError> {
             "--start" => args.start = value.parse()?,
             "--max-weight" => args.max_weight = value.parse()?,
             "--carve-every" => args.carve_every = value.parse()?,
-            "--halvings" => args.halvings = value.parse()?,
             "--end" => args.end = value.parse()?,
             _ => return Err(format!("unknown flag {flag}").into()),
         }
@@ -319,14 +372,48 @@ struct Kept {
     grey: Vec<u8>,
 }
 
+/// `pixels` (`width` x `height`) halved `halvings` times, tight.
+fn halve(pixels: &[u8], width: usize, height: usize, halvings: usize) -> Result<Vec<u8>, BoxError> {
+    let mut current = pixels[..width * height].to_vec();
+    let (mut w, mut h) = (width, height);
+    for _ in 0..halvings {
+        let mut next = Vec::new();
+        let (nw, nh) = downsample_half(GreyImage::tight(&current, w, h)?, &mut next)?;
+        current = next;
+        (w, h) = (nw, nh);
+    }
+    Ok(current)
+}
+
+/// A depth map as a 16-bit PGM in millimetres (0 for no depth).
+fn write_depth_pgm(path: &str, map: &DepthMap) -> Result<(), BoxError> {
+    let mut out = format!("P5\n{} {}\n65535\n", map.width(), map.height()).into_bytes();
+    for &d in &map.depth {
+        let mm = if d > 0.0 {
+            (f64::from(d) * 1000.0).round().min(65535.0) as u16
+        } else {
+            0
+        };
+        out.extend_from_slice(&mm.to_be_bytes());
+    }
+    std::fs::write(path, out)?;
+    Ok(())
+}
+
 fn main() -> Result<(), BoxError> {
     let args = parse_args()?;
     let (calibration, poses) = load_map(&args.map)?;
     let mut half = calibration;
-    let (mut hw, mut hh) = (args.width, args.height);
-    for _ in 0..args.halvings.max(1) {
+    for _ in 0..args.halvings {
         half = half_calibration(&half);
-        (hw, hh) = (hw / 2, hh / 2);
+    }
+    let (hw, hh) = (args.width >> args.halvings, args.height >> args.halvings);
+    if !args.depth_dir.is_empty() {
+        std::fs::create_dir_all(&args.depth_dir)?;
+    }
+    let mut directions = [None; MAX_SWEEP_DIRECTIONS];
+    for (slot, dir) in directions.iter_mut().zip(&args.sweep_dirs) {
+        *slot = Some(*dir);
     }
 
     let mut sweep = PlaneSweep::new(PlaneSweepConfig {
@@ -337,8 +424,11 @@ fn main() -> Result<(), BoxError> {
         cost_radius: args.cost_radius,
         p2: args.p2,
         min_margin: args.min_margin,
+        directions,
+        combine: args.sweep_combine,
         ..PlaneSweepConfig::default()
     });
+    let mut filler = PlaneFill::new(PlaneFillConfig::default());
     // A low weight cap keeps every surface open to revision: new views can
     // overturn what earlier ones put there.
     let mut volume = TsdfVolume::new(TsdfConfig {
@@ -406,17 +496,7 @@ fn main() -> Result<(), BoxError> {
             continue;
         }
         if more {
-            let mut grey = Vec::new();
-            let (mut w, mut h) = downsample_half(
-                GreyImage::tight(&pixels, args.width, args.height)?,
-                &mut grey,
-            )?;
-            for _ in 1..args.halvings.max(1) {
-                let mut smaller = Vec::new();
-                (w, h) = downsample_half(GreyImage::tight(&grey, w, h)?, &mut smaller)?;
-                grey = smaller;
-            }
-            debug_assert_eq!((w, h), (hw, hh));
+            let grey = halve(&pixels, args.width, args.height, args.halvings)?;
             kept.push_back(Kept { frame, grey });
             while kept
                 .front()
@@ -470,15 +550,22 @@ fn main() -> Result<(), BoxError> {
                 })
                 .collect::<Result<Vec<_>, BoxError>>()?;
             let tick = Instant::now();
-            let report = sweep.compute(
-                &half,
-                SweepView {
-                    image: image(key)?,
-                    reference_from_camera: key_pose,
-                },
-                &neighbours,
-                &mut map,
-            )?;
+            let key_view = SweepView {
+                image: image(key)?,
+                reference_from_camera: key_pose,
+            };
+            let report = sweep.compute(&half, key_view, &neighbours, &mut map)?;
+            let filled = if args.fill_planes {
+                filler.fill(
+                    &half,
+                    key_view,
+                    &neighbours,
+                    (args.min_depth, args.max_depth),
+                    &mut map,
+                )?
+            } else {
+                FillReport::default()
+            };
             let raw_map = map.clone();
             if args.consistency > 0.0 && !previous.is_empty() {
                 let others: Vec<PosedDepth<'_>> = previous
@@ -493,6 +580,9 @@ fn main() -> Result<(), BoxError> {
             previous.push_back((raw_map, key_pose));
             if previous.len() > 2 {
                 previous.pop_front();
+            }
+            if !args.depth_dir.is_empty() {
+                write_depth_pgm(&format!("{}/depth_{key:05}.pgm", args.depth_dir), &map)?;
             }
             sweep_ms.push(tick.elapsed().as_secs_f64() * 1e3);
             let key_grey = &kept.iter().find(|k| k.frame == key).ok_or("key")?.grey;
@@ -522,6 +612,9 @@ fn main() -> Result<(), BoxError> {
                 "neighbours": chosen,
                 "valid": report.valid as f64 / report.pixels.max(1) as f64,
                 "consistent": map.depth.iter().filter(|d| **d > 0.0).count() as f64 / report.pixels.max(1) as f64,
+                "filled": filled.filled,
+                "fill_planes": filled.planes,
+                "textureless": filled.textureless as f64 / report.pixels.max(1) as f64,
                 "sweep_ms": sweep_ms.last(),
                 "integrate_ms": integrate_ms.last(),
                 "depth_png": base64(&png),
@@ -599,6 +692,18 @@ fn main() -> Result<(), BoxError> {
         "platform": std::env::consts::ARCH,
         "voxel": args.voxel,
         "causal": args.causal,
+        "halvings": args.halvings,
+        "sweep": {
+            "directions": args.sweep_dirs,
+            "combine": format!("{:?}", args.sweep_combine),
+            "fill_planes": args.fill_planes,
+            "planes": args.planes,
+            "min_depth": args.min_depth,
+            "max_depth": args.max_depth,
+            "min_margin": args.min_margin,
+            "p2": args.p2,
+            "census_radius": args.census_radius,
+        },
         "depth_size": [hw / 2, hh / 2],
         "keyframes": keyframes,
         "surface": surface,
