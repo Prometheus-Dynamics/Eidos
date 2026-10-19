@@ -110,9 +110,18 @@ pub const HAND_WRITTEN: &[&str] = &[
 /// Hand-written nodes with no catalog operation behind them: the
 /// multi-tag pose node, whose known-tag input and camera pose output are no
 /// catalog port kind, and the tracked group's tracking stages, which carry
-/// the tracker between them as a shared value.
+/// the tracker between them as a shared value; and the calibration PnP
+/// nodes, the point tracker and the Sim(3) pose graph, whose structured
+/// hand-off types (`eidos:pnp_pose`, `eidos:sim3_graph`, ...) are no catalog
+/// port kind (see `crate::pnp`, `crate::tracking` and `crate::sim3`).
 pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "aruco.multi_tag_pose",
+    "calibration.pnp_square",
+    "calibration.pnp",
+    "calibration.pnp_ransac",
+    "calibration.pnp_refine",
+    "motion.track_points",
+    "estimation.sim3_pose_graph",
     "detectors.track_plan",
     "detectors.track_windows",
     "detectors.track_loss",

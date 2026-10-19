@@ -17,6 +17,9 @@
 //!   camera pose), which add
 //!   pyramid levels and full-frame coordinates, and the detector groups
 //!   `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
+//! - [`pnp`]: calibration PnP nodes (square, general, RANSAC, refinement).
+//! - [`tracking`]: pyramidal Lucas-Kanade point tracking (`motion.track_points`).
+//! - [`sim3`]: the Sim(3) keyframe pose graph (`estimation.sim3_pose_graph`).
 //! - [`types`]: the hand-off types and their type keys (`eidos:mask`,
 //!   `eidos:runs`, `eidos:quads`, `eidos:detections`, ...).
 //! - [`templates`]: ready-made graphs and graph documents.
@@ -30,14 +33,23 @@
 pub mod aruco;
 pub mod catalog;
 pub mod palette;
+pub mod pnp;
+pub mod sim3;
 mod support;
 pub mod templates;
+pub mod tracking;
 pub mod types;
 
 use daedalus::plugin;
 use daedalus::registry::capability::PluginManifest;
 use daedalus::runtime::plugins::{Plugin, PluginInstallContext, PluginRegistry, PluginResult};
+use pnp::{
+    PnpAlgorithm, PnpNode, PnpNodeHandle, PnpRansacNode, PnpRansacNodeHandle, PnpRefineNode,
+    PnpRefineNodeHandle, PnpSquareNode, PnpSquareNodeHandle, RansacSample,
+};
+use sim3::{Sim3PoseGraphNode, Sim3PoseGraphNodeHandle};
 use styx_core::daedalus::StyxFramesPlugin;
+use tracking::{TrackPointsNode, TrackPointsNodeHandle};
 
 use aruco::{
     DecodeNode, DecodeNodeHandle, Dictionary, Lens, LossSearch, MaskPrepNode, MaskPrepNodeHandle,
@@ -50,9 +62,9 @@ use aruco::{
     TrackedDetectNode, TrackedDetectNodeHandle, ValidateNode, ValidateNodeHandle,
 };
 use types::{
-    Bytes, CameraCalibration, CameraExtrinsics, Detections, DrawPrimitives, KnownTagPoses,
-    LookupTable, Mask, MultiTagPose, Quads, RefinedCorners, RejectedMarkers, Runs,
-    TagPoseSolutions, TagPoses,
+    Bytes, CameraCalibration, CameraExtrinsics, Detections, DrawPrimitives, ImagePoints,
+    KnownTagPoses, LookupTable, Mask, MultiTagPose, ObjectPoints, PnpPose, Quads, RefinedCorners,
+    RejectedMarkers, Runs, Sim3Graph, Sim3Solution, TagPoseSolutions, TagPoses, TrackedPoints,
 };
 
 /// Re-exports [`export_eidos_plugin!`] expands to.
@@ -128,7 +140,9 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         Lens,
         LossSearch,
         TrackState,
-        TrackWindows
+        TrackWindows,
+        PnpAlgorithm,
+        RansacSample
     ),
     values(
         Quads,
@@ -140,7 +154,13 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         KnownTagPoses,
         CameraCalibration,
         CameraExtrinsics,
-        MultiTagPose
+        MultiTagPose,
+        ImagePoints,
+        ObjectPoints,
+        PnpPose,
+        TrackedPoints,
+        Sim3Graph,
+        Sim3Solution
     ),
     nodes(
         mask_prep,
@@ -159,7 +179,13 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         track_coarse,
         track_fine_windows,
         track_fine_band,
-        track_update
+        track_update,
+        pnp_square,
+        pnp,
+        pnp_ransac,
+        pnp_refine,
+        track_points,
+        sim3_pose_graph
     )
 )]
 pub struct EidosNodes;

@@ -163,22 +163,23 @@ impl BlockFlowParams {
     }
 }
 
-/// The previous frame's luma, kept for the next difference.
+/// The previous frame's luma, kept for the next difference. A copy, so the
+/// caller's frame buffer is free to be reused once the call returns.
 #[derive(Default)]
-struct PreviousLuma {
+pub struct PreviousLuma {
     luma: Option<FrameLease>,
 }
 
 impl PreviousLuma {
     /// The stored luma when it has `frame`'s size.
-    fn of_size(&self, frame: &FrameLease) -> Option<&FrameLease> {
+    pub fn of_size(&self, frame: &FrameLease) -> Option<&FrameLease> {
         self.luma
             .as_ref()
             .filter(|luma| frame_size(luma) == frame_size(frame))
     }
 
     /// Stores the luma of `frame` for the next call.
-    fn store(&mut self, frame: &FrameLease) -> EidosResult<()> {
+    pub fn store(&mut self, frame: &FrameLease) -> EidosResult<()> {
         let (width, height) = frame_size(frame);
         let luma = match &mut self.luma {
             Some(luma) => luma,

@@ -21,6 +21,7 @@ pub const CATEGORIES: &[&str] = &[
     "color",
     "contour",
     "draw",
+    "estimation",
     "features",
     "filter",
     "geometry",
@@ -109,6 +110,20 @@ const ENTRIES: &[Entry] = &[
         "calibration.reprojection_residuals",
         "Reprojection residuals",
         "calibration",
+    ),
+    node("calibration.pnp_square", "Square pose", "calibration"),
+    node("calibration.pnp", "Pose from points", "calibration"),
+    node(
+        "calibration.pnp_ransac",
+        "Pose from points (RANSAC)",
+        "calibration",
+    ),
+    node("calibration.pnp_refine", "Refine pose", "calibration"),
+    // Estimation.
+    node(
+        "estimation.sim3_pose_graph",
+        "Sim(3) pose graph",
+        "estimation",
     ),
     // Colour.
     node("color.adjust", "Colour adjust", "color"),
@@ -369,6 +384,7 @@ const ENTRIES: &[Entry] = &[
     ),
     node("motion.scene_change", "Scene change", "motion"),
     node("motion.sparse_flow", "Sparse optical flow (LK)", "motion"),
+    node("motion.track_points", "Track points (LK)", "motion"),
     node(
         "motion.threshold_difference",
         "Threshold difference",

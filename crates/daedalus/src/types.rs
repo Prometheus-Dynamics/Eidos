@@ -21,6 +21,12 @@
 //! | `eidos:bytes` | [`Bytes`] | opaque; inspected as its length |
 //! | `eidos:lut` | [`LookupTable`] | opaque; inspected as its table |
 //! | `eidos:draw_primitives` | [`DrawPrimitives`] | opaque; inspected as its count |
+//! | `eidos:image_points` | [`ImagePoints`] | structured; a list of `{x, y}` pixels |
+//! | `eidos:object_points` | [`ObjectPoints`] | structured; a list of `{x, y, z}` |
+//! | `eidos:pnp_pose` | [`PnpPose`] | structured; `valid`, the pose, its error, ambiguity and inliers |
+//! | `eidos:tracked_points` | [`TrackedPoints`] | structured; a list of `{x, y, status, error}` |
+//! | `eidos:sim3_graph` | [`Sim3Graph`] | structured; keyframe similarities, edges and anchors |
+//! | `eidos:sim3_solution` | [`Sim3Solution`] | structured; the corrected similarities and the solve's report |
 //!
 //! Structured types describe their fields in their `TypeExpr`, and their
 //! `ToValue` matches it; host inspection (`HostGraph::inspect_payload`)
@@ -1040,6 +1046,516 @@ impl ToValue for MultiTagPose {
                         })
                         .collect(),
                 ),
+            ),
+        ])
+    }
+}
+
+// ---------------------------------------------------------------- PnP, tracking, pose graphs
+
+pub const IMAGE_POINTS_TYPE_KEY: &str = "eidos:image_points";
+pub const OBJECT_POINTS_TYPE_KEY: &str = "eidos:object_points";
+pub const PNP_POSE_TYPE_KEY: &str = "eidos:pnp_pose";
+pub const TRACKED_POINTS_TYPE_KEY: &str = "eidos:tracked_points";
+pub const SIM3_GRAPH_TYPE_KEY: &str = "eidos:sim3_graph";
+pub const SIM3_SOLUTION_TYPE_KEY: &str = "eidos:sim3_solution";
+
+/// A point in image pixels (`x` right, `y` down).
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ImagePoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Points in an image (`eidos:image_points`): detected corners, features,
+/// or the points a tracker follows. A graph constant is a list of `{x, y}`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct ImagePoints {
+    pub points: Vec<ImagePoint>,
+}
+
+/// A point in the caller's reference frame, or in a camera's frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct ObjectPoint {
+    pub x: f64,
+    pub y: f64,
+    pub z: f64,
+}
+
+/// Points of an object (`eidos:object_points`), parallel to an
+/// [`ImagePoints`] of the same length. A graph constant is a list of
+/// `{x, y, z}`.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct ObjectPoints {
+    pub points: Vec<ObjectPoint>,
+}
+
+/// A pose a PnP stage solved (`eidos:pnp_pose`): `pose` maps object
+/// coordinates to the camera frame (`camera_from_object`). `valid` is false
+/// when the solver found no pose. `inliers` are the indices of the points the
+/// pose explains (every point for the non-robust solvers, the consensus set
+/// for RANSAC). `ambiguity` is 0 unless the square solver has a second pose
+/// (see `SquarePoseSolution::ambiguity`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct PnpPose {
+    pub valid: bool,
+    pub pose: Pose3,
+    pub rms_px: f64,
+    pub ambiguity: f64,
+    pub inliers: Vec<u32>,
+}
+
+/// The state of a tracked point (`eidos:tracked_points`), as the tracker
+/// reports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackStatus {
+    /// No previous frame yet, so nothing was tracked.
+    Pending,
+    /// The input is not a finite position (NaN or infinite).
+    Invalid,
+    Tracked,
+    /// Moved outside the frame.
+    OutOfBounds,
+    /// Its window has too little texture to follow.
+    LowTexture,
+    /// Did not converge within the iteration limit.
+    NotConverged,
+}
+
+impl TrackStatus {
+    /// `pending`, `invalid`, `tracked`, `out_of_bounds`, `low_texture` or
+    /// `not_converged`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Invalid => "invalid",
+            Self::Tracked => "tracked",
+            Self::OutOfBounds => "out_of_bounds",
+            Self::LowTexture => "low_texture",
+            Self::NotConverged => "not_converged",
+        }
+    }
+}
+
+/// One tracked point: where it is in this frame (`x`, `y`), its status and
+/// the tracker's residual error (of the last window comparison).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrackedPoint {
+    pub x: f64,
+    pub y: f64,
+    pub status: TrackStatus,
+    pub error: f64,
+}
+
+/// Points tracked into this frame (`eidos:tracked_points`), one per input
+/// point, in input order.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrackedPoints {
+    pub points: Vec<TrackedPoint>,
+}
+
+/// An isotropic standard deviation per Sim(3) component: translation
+/// (length unit), rotation (radians) and log-scale (dimensionless).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Sigma3 {
+    pub translation: f64,
+    pub rotation: f64,
+    pub scale: f64,
+}
+
+impl Default for Sigma3 {
+    /// One unit, one radian, one log-scale unit.
+    fn default() -> Self {
+        Self {
+            translation: 1.0,
+            rotation: 1.0,
+            scale: 1.0,
+        }
+    }
+}
+
+/// A similarity: a point `p` of the node's frame is `scale * R * p + t` in
+/// the reference frame. The identity by default.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Sim3Pose {
+    pub scale: f64,
+    pub rotation: UnitQuaternion,
+    pub translation: Vector3,
+}
+
+impl Default for Sim3Pose {
+    fn default() -> Self {
+        Self {
+            scale: 1.0,
+            rotation: UnitQuaternion::default(),
+            translation: Vector3::default(),
+        }
+    }
+}
+
+impl Sim3Pose {
+    pub fn to_transform(&self) -> eidos_calibration::Sim3Transform {
+        let q = self.rotation;
+        eidos_calibration::Sim3Transform {
+            rotation: eidos_calibration::rotation_matrix_from_quaternion(
+                eidos_calibration::Quaternion {
+                    w: q.w,
+                    x: q.x,
+                    y: q.y,
+                    z: q.z,
+                },
+            ),
+            translation: eidos_calibration::Translation3 {
+                x: self.translation.x,
+                y: self.translation.y,
+                z: self.translation.z,
+            },
+            scale: self.scale,
+        }
+    }
+
+    pub fn from_transform(transform: &eidos_calibration::Sim3Transform) -> Self {
+        let q = eidos_calibration::quaternion_from_rotation_matrix(transform.rotation);
+        let t = transform.translation;
+        Self {
+            scale: transform.scale,
+            rotation: UnitQuaternion {
+                w: q.w,
+                x: q.x,
+                y: q.y,
+                z: q.z,
+            },
+            translation: Vector3 {
+                x: t.x,
+                y: t.y,
+                z: t.z,
+            },
+        }
+    }
+}
+
+/// A relative similarity between two nodes of a [`Sim3Graph`]: node `to`
+/// seen from node `from`, with its isotropic uncertainty.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Sim3Edge {
+    pub from: u32,
+    pub to: u32,
+    pub measurement: Sim3Pose,
+    pub sigma: Sigma3,
+}
+
+/// A node held near a known similarity in the reference frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Sim3Anchor {
+    pub node: u32,
+    pub pose: Sim3Pose,
+    pub sigma: Sigma3,
+}
+
+/// A keyframe similarity pose graph (`eidos:sim3_graph`). `nodes` are the
+/// initial similarities in node order (node `i` is `nodes[i]`); `edges` and
+/// `anchors` refer to them by index. Constraints are isotropic.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Sim3Graph {
+    pub nodes: Vec<Sim3Pose>,
+    pub edges: Vec<Sim3Edge>,
+    pub anchors: Vec<Sim3Anchor>,
+}
+
+/// The result of a Sim(3) pose graph solve (`eidos:sim3_solution`): the
+/// corrected node poses in node order and how the solve ended.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sim3Solution {
+    pub converged: bool,
+    pub iterations: u32,
+    pub accepted_steps: u32,
+    pub initial_cost: f64,
+    pub final_cost: f64,
+    pub poses: Vec<Sim3Pose>,
+}
+
+fn sigma_type() -> TypeExpr {
+    struct_type(&[
+        ("translation", float()),
+        ("rotation", float()),
+        ("scale", float()),
+    ])
+}
+
+fn sim3_pose_type() -> TypeExpr {
+    struct_type(&[
+        ("scale", float()),
+        (
+            "rotation",
+            struct_type(&[
+                ("w", float()),
+                ("x", float()),
+                ("y", float()),
+                ("z", float()),
+            ]),
+        ),
+        (
+            "translation",
+            struct_type(&[("x", float()), ("y", float()), ("z", float())]),
+        ),
+    ])
+}
+
+fn sim3_pose_value(pose: &Sim3Pose) -> Value {
+    let q = pose.rotation;
+    let t = pose.translation;
+    Value::Struct(vec![
+        field("scale", Value::Float(pose.scale)),
+        field(
+            "rotation",
+            Value::Struct(vec![
+                field("w", Value::Float(q.w)),
+                field("x", Value::Float(q.x)),
+                field("y", Value::Float(q.y)),
+                field("z", Value::Float(q.z)),
+            ]),
+        ),
+        field(
+            "translation",
+            Value::Struct(vec![
+                field("x", Value::Float(t.x)),
+                field("y", Value::Float(t.y)),
+                field("z", Value::Float(t.z)),
+            ]),
+        ),
+    ])
+}
+
+fn sigma_value(sigma: &Sigma3) -> Value {
+    Value::Struct(vec![
+        field("translation", Value::Float(sigma.translation)),
+        field("rotation", Value::Float(sigma.rotation)),
+        field("scale", Value::Float(sigma.scale)),
+    ])
+}
+
+impl DaedalusTypeExpr for ImagePoints {
+    const TYPE_KEY: &'static str = IMAGE_POINTS_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        list(point_type(float()))
+    }
+}
+
+impl ToValue for ImagePoints {
+    fn to_value(&self) -> Value {
+        Value::List(
+            self.points
+                .iter()
+                .map(|p| {
+                    Value::Struct(vec![
+                        field("x", Value::Float(p.x)),
+                        field("y", Value::Float(p.y)),
+                    ])
+                })
+                .collect(),
+        )
+    }
+}
+
+impl DaedalusTypeExpr for ObjectPoints {
+    const TYPE_KEY: &'static str = OBJECT_POINTS_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        list(struct_type(&[
+            ("x", float()),
+            ("y", float()),
+            ("z", float()),
+        ]))
+    }
+}
+
+impl ToValue for ObjectPoints {
+    fn to_value(&self) -> Value {
+        Value::List(
+            self.points
+                .iter()
+                .map(|p| {
+                    Value::Struct(vec![
+                        field("x", Value::Float(p.x)),
+                        field("y", Value::Float(p.y)),
+                        field("z", Value::Float(p.z)),
+                    ])
+                })
+                .collect(),
+        )
+    }
+}
+
+impl DaedalusTypeExpr for PnpPose {
+    const TYPE_KEY: &'static str = PNP_POSE_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("valid", bool_type()),
+            ("pose", pose_type()),
+            ("rms_px", float()),
+            ("ambiguity", float()),
+            ("inliers", list(int())),
+        ])
+    }
+}
+
+impl ToValue for PnpPose {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            field("valid", Value::Bool(self.valid)),
+            field("pose", pose3_value(&self.pose)),
+            field("rms_px", Value::Float(self.rms_px)),
+            field("ambiguity", Value::Float(self.ambiguity)),
+            field(
+                "inliers",
+                Value::List(
+                    self.inliers
+                        .iter()
+                        .map(|i| Value::Int(i64::from(*i)))
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+}
+
+impl DaedalusTypeExpr for TrackedPoints {
+    const TYPE_KEY: &'static str = TRACKED_POINTS_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        list(struct_type(&[
+            ("x", float()),
+            ("y", float()),
+            ("status", string_type()),
+            ("error", float()),
+        ]))
+    }
+}
+
+impl ToValue for TrackedPoints {
+    fn to_value(&self) -> Value {
+        Value::List(
+            self.points
+                .iter()
+                .map(|p| {
+                    Value::Struct(vec![
+                        field("x", Value::Float(p.x)),
+                        field("y", Value::Float(p.y)),
+                        field("status", Value::String(Cow::Borrowed(p.status.name()))),
+                        field("error", Value::Float(p.error)),
+                    ])
+                })
+                .collect(),
+        )
+    }
+}
+
+impl DaedalusTypeExpr for Sim3Graph {
+    const TYPE_KEY: &'static str = SIM3_GRAPH_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("nodes", list(sim3_pose_type())),
+            (
+                "edges",
+                list(struct_type(&[
+                    ("from", int()),
+                    ("to", int()),
+                    ("measurement", sim3_pose_type()),
+                    ("sigma", sigma_type()),
+                ])),
+            ),
+            (
+                "anchors",
+                list(struct_type(&[
+                    ("node", int()),
+                    ("pose", sim3_pose_type()),
+                    ("sigma", sigma_type()),
+                ])),
+            ),
+        ])
+    }
+}
+
+impl ToValue for Sim3Graph {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            field(
+                "nodes",
+                Value::List(self.nodes.iter().map(sim3_pose_value).collect()),
+            ),
+            field(
+                "edges",
+                Value::List(
+                    self.edges
+                        .iter()
+                        .map(|e| {
+                            Value::Struct(vec![
+                                field("from", Value::Int(i64::from(e.from))),
+                                field("to", Value::Int(i64::from(e.to))),
+                                field("measurement", sim3_pose_value(&e.measurement)),
+                                field("sigma", sigma_value(&e.sigma)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            field(
+                "anchors",
+                Value::List(
+                    self.anchors
+                        .iter()
+                        .map(|a| {
+                            Value::Struct(vec![
+                                field("node", Value::Int(i64::from(a.node))),
+                                field("pose", sim3_pose_value(&a.pose)),
+                                field("sigma", sigma_value(&a.sigma)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+}
+
+impl DaedalusTypeExpr for Sim3Solution {
+    const TYPE_KEY: &'static str = SIM3_SOLUTION_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("converged", bool_type()),
+            ("iterations", int()),
+            ("accepted_steps", int()),
+            ("initial_cost", float()),
+            ("final_cost", float()),
+            ("poses", list(sim3_pose_type())),
+        ])
+    }
+}
+
+impl ToValue for Sim3Solution {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            field("converged", Value::Bool(self.converged)),
+            field("iterations", Value::Int(i64::from(self.iterations))),
+            field("accepted_steps", Value::Int(i64::from(self.accepted_steps))),
+            field("initial_cost", Value::Float(self.initial_cost)),
+            field("final_cost", Value::Float(self.final_cost)),
+            field(
+                "poses",
+                Value::List(self.poses.iter().map(sim3_pose_value).collect()),
             ),
         ])
     }
