@@ -227,6 +227,7 @@ frames and the proven targets.
 
 - [Image operations competitive parity work board](docs/image-ops-roadmap.md): authoritative OpenCV 5/image-rs scope, remaining counts, execution order, and benchmark evidence
 - [docs/daedalus.md](docs/daedalus.md): Eidos as Daedalus graph nodes (optional `daedalus` feature): node catalog, type keys, parameters, templates
+- [docs/scope.md](docs/scope.md): what belongs in Eidos and what does not, with examples
 - [docs/README.md](docs/README.md): repository documentation index
 - [docs/development.md](docs/development.md): repo layout, commands, and validation conventions
 - [docs/testing.md](docs/testing.md): default and extended validation surfaces
