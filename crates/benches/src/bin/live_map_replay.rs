@@ -633,6 +633,15 @@ fn odds_text(lead: f64) -> String {
     }
 }
 
+/// Whether two poses are the same to within 1 cm and half a degree: an
+/// alternate that close to the committed pose is not evidence against it.
+fn same_pose(a: &Se3Transform, b: &Se3Transform) -> bool {
+    let (p, q) = (a.translation, b.translation);
+    let d = ((p.x - q.x).powi(2) + (p.y - q.y).powi(2) + (p.z - q.z).powi(2)).sqrt();
+    d < 0.01
+        && eidos_calibration::rotation_angle_between(&a.rotation, &b.rotation) < 0.5f64.to_radians()
+}
+
 /// Whether a pose agrees with the motion prediction, for the viewer.
 fn motion_text(pose: &Se3Transform, predicted: Option<Se3Transform>) -> &'static str {
     match predicted {
@@ -1479,8 +1488,15 @@ fn main() -> Result<(), BoxError> {
                     }
                     if records.len() >= 2 {
                         frame_hyps = records;
-                        if let Some(a) = carried.iter().max_by(|x, y| x.lead.total_cmp(&y.lead)) {
-                            frame_why = if a.lead > 0.0 {
+                        let mapped_in_view = sightings.iter().any(|s| tags.contains_key(&s.id));
+                        if mapped_in_view {
+                            frame_why = "tags in view: committed pose kept".to_string();
+                        } else if let Some(a) =
+                            carried.iter().max_by(|x, y| x.lead.total_cmp(&y.lead))
+                        {
+                            frame_why = if same_pose(&a.pose, &cands[bi].pose) {
+                                "agrees with committed pose".to_string()
+                            } else if a.lead > 0.0 {
                                 format!(
                                     "{} {} likelier over {} frames; {}",
                                     a.source,
