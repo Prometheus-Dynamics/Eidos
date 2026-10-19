@@ -689,22 +689,7 @@ impl RigPoseSolver {
 }
 
 /// `rho(e^2)` of a residual of squared length `squared`, matching
-/// [`robust_loss_weight`] as its derivative.
+/// [`robust_loss_weight`] as its derivative ([`RobustLoss::evaluate`]).
 pub(crate) fn rho(squared: f64, loss: RobustLoss) -> f64 {
-    match loss {
-        RobustLoss::L2 => squared,
-        RobustLoss::Huber { delta } => {
-            let delta = delta.abs().max(1e-12);
-            let e = squared.sqrt();
-            if e <= delta {
-                squared
-            } else {
-                2.0 * delta * e - delta * delta
-            }
-        }
-        RobustLoss::Cauchy { c } => {
-            let c2 = (c * c).max(1e-24);
-            c2 * (squared / c2).ln_1p()
-        }
-    }
+    loss.evaluate(squared)[0]
 }
