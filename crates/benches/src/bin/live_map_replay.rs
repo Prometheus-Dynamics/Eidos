@@ -619,6 +619,14 @@ struct Track {
     alive: bool,
 }
 
+/// Drops the tracks that are dead and whose last sighting has left the
+/// window bundle adjustment looks at: they can no longer change anything,
+/// and the rest keep their order, so the adjustment is unchanged.
+fn prune_tracks(tracks: &mut Vec<Track>, frame: usize) {
+    let horizon = 2 * KEYFRAME_EVERY * WINDOW_KEYFRAMES;
+    tracks.retain(|t| t.alive || t.obs.last().is_some_and(|o| o.0 + horizon > frame));
+}
+
 /// One triangulated map point.
 struct MapPoint {
     p: Point3,
@@ -1709,6 +1717,9 @@ fn main() -> Result<(), BoxError> {
             }
         }
 
+        if frame.is_multiple_of(10) {
+            prune_tracks(&mut tracks, frame);
+        }
         // Top up the tracks where the image has few.
         taken.clear();
         taken.extend(
