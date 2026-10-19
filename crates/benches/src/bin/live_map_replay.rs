@@ -56,15 +56,14 @@ use eidos_estimation::{
 
 use eidos_features::{GoodFeatures, GoodFeaturesConfig, KeyPoint};
 use eidos_motion::{
-    MotionPoint, SparseFlowObservation, SparseFlowStatus, SparseLucasKanade, SparseLucasKanadeArgs,
-    SparseLucasKanadeConfig,
+    FrameGeneration, MotionPoint, SparseFlowObservation, SparseFlowStatus, SparseLucasKanade,
+    SparseLucasKanadeArgs, SparseLucasKanadeConfig,
 };
 
 type BoxError = Box<dyn std::error::Error>;
 
 const KEYFRAME_EVERY: usize = 5;
 const WINDOW_KEYFRAMES: usize = 8;
-const TARGET_TRACKS: usize = 350;
 const MIN_TRACK_SPACING: f32 = 14.0;
 const INLIER_PX: f64 = 4.0;
 
@@ -78,6 +77,12 @@ struct Args {
     calib_frames: usize,
     frames: usize,
     out: String,
+    /// Lucas-Kanade window size (OpenCV's `winSize`), pyramid levels, the
+    /// number of tracks kept alive and the corners detected to top them up.
+    lk_window: u32,
+    lk_levels: u8,
+    target_tracks: usize,
+    max_corners: u32,
 }
 
 fn parse() -> Result<Args, BoxError> {
@@ -100,6 +105,12 @@ fn parse() -> Result<Args, BoxError> {
         calib_frames: 600,
         frames: usize::MAX,
         out: "live_map.json".into(),
+        // 11x11 windows and 250 tracks pose as many frames as 21x21 and 350
+        // on the test video, as close to the offline path, in half the time.
+        lk_window: 11,
+        lk_levels: 4,
+        target_tracks: 250,
+        max_corners: 450,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -108,6 +119,10 @@ fn parse() -> Result<Args, BoxError> {
             "--frames" => args.frames = value.parse()?,
             "--calib-frames" => args.calib_frames = value.parse()?,
             "--out" => args.out = value,
+            "--lk-window" => args.lk_window = value.parse()?,
+            "--lk-levels" => args.lk_levels = value.parse()?,
+            "--tracks" => args.target_tracks = value.parse()?,
+            "--corners" => args.max_corners = value.parse()?,
             "--lens" => {
                 args.lens = match value.as_str() {
                     "pinhole" => LensModel::Pinhole,
@@ -408,14 +423,14 @@ fn main() -> Result<(), BoxError> {
     let mut tag_solver = RigPoseSolver::new(RigPoseConfig::default());
     let mut estimate = RigPoseEstimate::default();
     let mut good = GoodFeatures::new(GoodFeaturesConfig {
-        max_corners: 600,
+        max_corners: args.max_corners,
         quality_level: 0.01,
         min_distance: f64::from(MIN_TRACK_SPACING),
         ..GoodFeaturesConfig::default()
     });
     let mut flow = SparseLucasKanade::new(SparseLucasKanadeConfig {
-        window_radius: 10,
-        pyramid_levels: 4,
+        window_radius: args.lk_window / 2,
+        pyramid_levels: args.lk_levels,
         ..SparseLucasKanadeConfig::default()
     });
     let refine = PnpRefineConfig {
@@ -467,12 +482,16 @@ fn main() -> Result<(), BoxError> {
                 })
                 .collect();
             if !starts.is_empty() {
-                flow.track_into(
+                // The previous frame's pyramid is reused when it was this
+                // tracker's last current frame.
+                flow.track_chained_into(
                     SparseLucasKanadeArgs {
                         prev,
                         current: &current,
                         points: &starts,
                     },
+                    FrameGeneration(frame as u64 - 1),
+                    FrameGeneration(frame as u64),
                     &mut flow_out,
                 )?;
                 for (&i, o) in alive.iter().zip(&flow_out) {
@@ -1065,12 +1084,12 @@ fn main() -> Result<(), BoxError> {
             .map(|t| t.obs.last().expect("observed").1)
             .collect();
         let t_new = Instant::now();
-        if alive.len() < TARGET_TRACKS {
+        if alive.len() < args.target_tracks {
             good.detect_frame(&current, &mut corners_buf)?;
             let spacing = f64::from(MIN_TRACK_SPACING);
             let mut taken = alive.clone();
             for kp in &corners_buf {
-                if taken.len() >= TARGET_TRACKS + 100 {
+                if taken.len() >= args.target_tracks + 100 {
                     break;
                 }
                 let p = PixelCoordinate {
