@@ -5,81 +5,128 @@ use alloc::vec::Vec;
 /// Largest census radius: a 7x7 window, 48 bits.
 pub const MAX_CENSUS_RADIUS: usize = 3;
 
-/// The census transform of a tight `width x height` image into `out`: per
-/// pixel, one bit per other pixel of the `(2 radius + 1)^2` window, set
-/// where that pixel is darker than the centre, rows and columns clamped at
-/// the border. `radius` is 1 to [`MAX_CENSUS_RADIUS`].
-///
-/// The bits go in window order (rows, then columns, the centre skipped).
-/// Each row is built one window offset at a time across its interior
-/// columns, a loop the compiler vectorizes; the `radius` columns at each
-/// end take the clamped path.
-pub(crate) fn census<W: CensusWord>(
-    src: &[u8],
+/// `src` (tight, `width x height`) copied into `out` with `radius` replicated
+/// rows and columns on every side: `(width + 2 radius)` pixels per row, so
+/// window reads need no clamping. `radius` is 1 to [`MAX_CENSUS_RADIUS`].
+pub(crate) fn pad_into(src: &[u8], width: usize, height: usize, radius: usize, out: &mut Vec<u8>) {
+    let stride = width + 2 * radius;
+    out.clear();
+    out.resize(stride * (height + 2 * radius), 0);
+    for (py, dst) in out
+        .chunks_exact_mut(stride)
+        .skip(radius)
+        .take(height)
+        .enumerate()
+    {
+        dst[radius..radius + width].copy_from_slice(&src[py * width..(py + 1) * width]);
+    }
+    replicate_border(out, width, height, radius);
+}
+
+/// Fills the `radius` border rows and columns of a padded image (see
+/// [`pad_into`]) from its interior, which is `width x height` at offset
+/// `(radius, radius)`.
+pub(crate) fn replicate_border(padded: &mut [u8], width: usize, height: usize, radius: usize) {
+    let stride = width + 2 * radius;
+    for row in padded.chunks_exact_mut(stride).skip(radius).take(height) {
+        let (left, right) = (row[radius], row[radius + width - 1]);
+        row[..radius].fill(left);
+        row[radius + width..].fill(right);
+    }
+    let first = radius * stride;
+    let last = (radius + height - 1) * stride;
+    for py in 0..radius {
+        padded.copy_within(first..first + stride, py * stride);
+        padded.copy_within(last..last + stride, (radius + height + py) * stride);
+    }
+}
+
+/// The census window offsets of `radius` in window order (rows, then
+/// columns, the centre skipped): `(2 radius + 1)^2 - 1` of them.
+fn window_offsets(radius: usize) -> impl Iterator<Item = (isize, isize)> {
+    let r = radius as isize;
+    (-r..=r)
+        .flat_map(move |dy| (-r..=r).map(move |dx| (dy, dx)))
+        .filter(|&(dy, dx)| dy != 0 || dx != 0)
+}
+
+/// The census bit planes of a padded image (see [`pad_into`]): one plane of
+/// `width * height` bytes per window offset, in window order, each byte 1
+/// where that neighbour is darker than the centre and 0 otherwise.
+pub(crate) fn census_planes(
+    padded: &[u8],
     width: usize,
     height: usize,
     radius: usize,
-    out: &mut Vec<W>,
+    out: &mut Vec<u8>,
 ) {
+    let stride = width + 2 * radius;
     out.clear();
-    out.resize(width * height, W::default());
-    let r = radius as isize;
-    let (w, h) = (width as isize, height as isize);
-    let interior = if width > 2 * radius {
-        radius..width - radius
-    } else {
-        0..0
-    };
-    for y in 0..h {
-        let centre = &src[(y * w) as usize..((y + 1) * w) as usize];
-        let bits = &mut out[(y * w) as usize..((y + 1) * w) as usize];
-        for dy in -r..=r {
-            let row = &src[((y + dy).clamp(0, h - 1) * w) as usize..][..width];
-            for dx in -r..=r {
-                if dx == 0 && dy == 0 {
-                    continue;
-                }
-                let start = (interior.start as isize + dx) as usize;
-                let shifted = &row[start..start + interior.len()];
-                for ((b, &c), &n) in bits[interior.clone()]
-                    .iter_mut()
-                    .zip(&centre[interior.clone()])
-                    .zip(shifted)
-                {
-                    *b = (*b << 1) | W::from(n < c);
-                }
-                for x in (0..interior.start).chain(interior.end..width) {
-                    let n = row[(x as isize + dx).clamp(0, w - 1) as usize];
-                    bits[x] = (bits[x] << 1) | W::from(n < centre[x]);
-                }
+    out.resize(census_bits(radius) as usize * width * height, 0);
+    for (plane, (dy, dx)) in window_offsets(radius).enumerate() {
+        for y in 0..height {
+            let centre = &padded[(y + radius) * stride + radius..][..width];
+            let at = (y as isize + radius as isize + dy) as usize * stride;
+            let neighbour = &padded[(at as isize + radius as isize + dx) as usize..][..width];
+            let dst = &mut out[(plane * height + y) * width..][..width];
+            for ((d, &n), &c) in dst.iter_mut().zip(neighbour).zip(centre) {
+                *d = u8::from(n < c);
             }
         }
     }
 }
 
-/// A census bit string: `u32` holds windows up to 5x5, `u64` up to 7x7.
-pub(crate) trait CensusWord:
-    Copy
-    + Default
-    + From<bool>
-    + core::ops::Shl<u32, Output = Self>
-    + core::ops::BitOr<Output = Self>
-    + core::ops::BitXor<Output = Self>
-{
-    fn ones(self) -> u32;
-}
-
-impl CensusWord for u32 {
-    #[inline]
-    fn ones(self) -> u32 {
-        self.count_ones()
-    }
-}
-
-impl CensusWord for u64 {
-    #[inline]
-    fn ones(self) -> u32 {
-        self.count_ones()
+/// The census Hamming distance per pixel of a padded warped image against
+/// the reference's census planes ([`census_planes`]), into `out`: the number
+/// of differing bits, `bits` where `seen` is false. Only the pixels of the
+/// `tile`-pixel tiles marked in `tile_on` (`tiles_x` across) are computed;
+/// the rest of `out` is left as it was.
+pub(crate) fn census_distances(
+    reference: &[u8],
+    padded: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    seen: &[bool],
+    bits: u16,
+    tile: usize,
+    tile_on: &[bool],
+    acc: &mut Vec<u8>,
+    out: &mut Vec<u16>,
+) {
+    let stride = width + 2 * radius;
+    out.resize(width * height, 0);
+    // The census has at most 48 bits, so a byte per row sum is exact.
+    acc.resize(width, 0);
+    let tiles_x = width.div_ceil(tile);
+    for y in 0..height {
+        for tx in 0..tiles_x {
+            if !tile_on[(y / tile) * tiles_x + tx] {
+                continue;
+            }
+            let (x0, x1) = (tx * tile, ((tx + 1) * tile).min(width));
+            let len = x1 - x0;
+            let acc = &mut acc[..len];
+            acc.fill(0);
+            let centre = &padded[(y + radius) * stride + radius + x0..][..len];
+            for (plane, (dy, dx)) in window_offsets(radius).enumerate() {
+                let at = (y as isize + radius as isize + dy) as usize * stride;
+                let from = (at as isize + radius as isize + dx) as usize + x0;
+                let neighbour = &padded[from..][..len];
+                let refs = &reference[(plane * height + y) * width + x0..][..len];
+                for (((d, &r), &n), &c) in acc.iter_mut().zip(refs).zip(neighbour).zip(centre) {
+                    *d += r ^ u8::from(n < c);
+                }
+            }
+            let dst = &mut out[y * width + x0..][..len];
+            for ((d, &a), &s) in dst
+                .iter_mut()
+                .zip(acc.iter())
+                .zip(&seen[y * width + x0..][..len])
+            {
+                *d = if s { u16::from(a) } else { bits };
+            }
+        }
     }
 }
 

@@ -61,6 +61,12 @@ impl<'a> GreyImage<'a> {
         self.stride
     }
 
+    /// The bytes the image is read from: row `y` starts at `y * stride`.
+    #[inline]
+    pub(crate) fn raw(&self) -> &'a [u8] {
+        self.data
+    }
+
     /// Row `y`, `width` pixels.
     #[inline]
     pub fn row(&self, y: usize) -> &'a [u8] {

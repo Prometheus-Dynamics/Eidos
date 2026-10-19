@@ -31,9 +31,13 @@ use eidos_core::EidosError;
 use eidos_core::prelude::*;
 
 use crate::EidosResult;
-use crate::census::{BoxScratch, CensusWord, MAX_CENSUS_RADIUS, box_sum, census, census_bits};
+use crate::census::{
+    BoxScratch, MAX_CENSUS_RADIUS, box_sum, census_bits, census_distances, census_planes, pad_into,
+    replicate_border,
+};
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::GreyImage;
+use crate::image::{downsample_half, half_calibration};
 use crate::sgm::{PathRows, SgmPaths, aggregate};
 
 mod fill;
@@ -49,6 +53,9 @@ pub const MAX_SWEEP_DIRECTIONS: usize = 4;
 /// The most plane families of one sweep: fronto-parallel and two per
 /// direction.
 const FAMILY_SLOTS: usize = 1 + 2 * MAX_SWEEP_DIRECTIONS;
+
+/// Side of the tiles a coarse-to-fine sweep searches on its own band.
+const TILE: usize = 16;
 
 /// The cost of a plane no neighbour sees (the highest cost).
 const UNSEEN_COST: u8 = u8::MAX;
@@ -186,6 +193,9 @@ pub struct SweepReport {
     pub planes: usize,
     /// Neighbour views used.
     pub views: usize,
+    /// Cost evaluations, pixels times planes, summed over the plane
+    /// families: `pixels * planes * families` for a full search.
+    pub plane_pairs: usize,
 }
 
 /// The pixel-to-grid-cell tables of one axis: per pixel, the cell's first
@@ -244,10 +254,15 @@ pub struct PlaneSweep {
     row_nodes: Vec<[f32; 2]>,
     warped: Vec<u8>,
     seen: Vec<bool>,
-    /// Census words: `u32` for windows up to 5x5, `u64` beyond.
-    census32: [Vec<u32>; 2],
-    census64: [Vec<u64>; 2],
+    /// The warped image with its border replicated (see `pad_into`).
+    padded: Vec<u8>,
+    /// The reference's census bit planes (see `census_planes`).
+    ref_planes: Vec<u8>,
     distances: Vec<u16>,
+    row_sums: Vec<u8>,
+    /// Per box sum, its cost on the 0..255 scale.
+    scale: Vec<u16>,
+    carry: Vec<u16>,
     boxed: Vec<u16>,
     box_scratch: BoxScratch,
     best: Vec<u16>,
@@ -260,6 +275,23 @@ pub struct PlaneSweep {
     dots: Vec<f64>,
     /// Per pixel, the best plane over the families swept so far.
     candidates: Vec<Candidate>,
+    /// The planes either side of the coarse depth a coarse-to-fine sweep
+    /// searches (`None`: every plane).
+    band: Option<usize>,
+    /// The half-resolution sweep that gives the coarse depth, and its depth.
+    coarse: Option<Box<PlaneSweep>>,
+    coarse_out: DepthMap,
+    coarse_grey: Vec<Vec<u8>>,
+    /// Per tile, the first and the last plane of the current family that
+    /// its pixels search, and the tiles searched at the current plane (and
+    /// those whose warps the census needs: one tile around them).
+    tile_lo: Vec<usize>,
+    tile_hi: Vec<usize>,
+    tile_on: Vec<bool>,
+    warp_on: Vec<bool>,
+    /// Cost evaluations so far in this call (see [`SweepReport::plane_pairs`]).
+    evaluated: usize,
+    coarse_tmp: Vec<u8>,
 }
 
 /// A pixel's best plane so far: its score (lower is better), depth and
@@ -338,6 +370,7 @@ impl PlaneSweep {
                 reason: "plane sweep cost volume overflows",
             })?;
 
+        self.evaluated = 0;
         self.rays.update(calibration, width, height);
         self.xs.build(width, config.grid_step);
         self.ys.build(height, config.grid_step);
@@ -353,26 +386,32 @@ impl PlaneSweep {
         }));
 
         compact_into(reference.image, &mut self.warped);
-        if config.census_radius <= 2 {
-            census(
-                &self.warped,
-                width,
-                height,
-                config.census_radius,
-                &mut self.census32[0],
-            );
-        } else {
-            census(
-                &self.warped,
-                width,
-                height,
-                config.census_radius,
-                &mut self.census64[0],
-            );
-        }
+        pad_into(
+            &self.warped,
+            width,
+            height,
+            config.census_radius,
+            &mut self.padded,
+        );
+        census_planes(
+            &self.padded,
+            width,
+            height,
+            config.census_radius,
+            &mut self.ref_planes,
+        );
         let bits = census_bits(config.census_radius);
         let box_side = 2 * config.cost_radius as u32 + 1;
         let max_sum = bits * box_side * box_side;
+        // The box sums scaled to 0..255 (when they exceed it), per sum.
+        self.scale.clear();
+        self.scale.extend((0..=max_sum).map(|sum| {
+            if max_sum > 255 {
+                ((sum * 255 + max_sum / 2) / max_sum) as u16
+            } else {
+                sum as u16
+            }
+        }));
 
         let k = config.best_views.min(views);
         // Every plane family (the fronto-parallel one first) is swept and
@@ -389,7 +428,6 @@ impl PlaneSweep {
                 neighbours,
                 (width, height),
                 volume_len,
-                max_sum,
                 k,
             );
         }
@@ -433,6 +471,7 @@ impl PlaneSweep {
             valid,
             planes,
             views,
+            plane_pairs: self.evaluated,
         })
     }
 
@@ -448,7 +487,6 @@ impl PlaneSweep {
         neighbours: &[SweepView<'_>],
         (width, height): (usize, usize),
         volume_len: usize,
-        max_sum: u32,
         k: usize,
     ) {
         let pixels = width * height;
@@ -464,6 +502,7 @@ impl PlaneSweep {
                 .iter()
                 .map(|r| normal[0] * r[0] + normal[1] * r[1] + normal[2]),
         );
+        self.plane_ranges(width, height, planes, config);
         self.planar.clear();
         self.planar.resize(volume_len, UNSEEN_COST);
         self.lower.clear();
@@ -494,8 +533,9 @@ impl PlaneSweep {
             self.best.resize(k * pixels, u16::MAX);
             self.counts.clear();
             self.counts.resize(pixels, 0);
+            self.tile_masks(plane, width, height);
             for (v, neighbour) in neighbours.iter().enumerate() {
-                self.view_cost(neighbour.image, v, grid_len, t, config, max_sum, k);
+                self.view_cost(neighbour.image, v, grid_len, t, config, k);
             }
             // The mean of each pixel's best views (the kept ones are first).
             let out = &mut self.planar[plane * pixels..(plane + 1) * pixels];
@@ -618,6 +658,155 @@ impl PlaneSweep {
         }
     }
 
+    /// A coarse-to-fine sweep: the sweep at half the resolution (the images
+    /// and the calibration halved again) gives each pixel a depth, and this
+    /// sweep then searches each tile of the family's planes only within
+    /// `band` planes of the coarse depth of its pixels. A pixel with no
+    /// coarse depth, or a tile with one, searches every plane. The depth
+    /// output is that of [`compute`](Self::compute) where the band holds the
+    /// true plane.
+    pub fn compute_coarse_to_fine(
+        &mut self,
+        calibration: &CameraCalibration,
+        reference: SweepView<'_>,
+        neighbours: &[SweepView<'_>],
+        out: &mut DepthMap,
+        band: usize,
+        coarse_halvings: usize,
+        coarse_planes: usize,
+    ) -> EidosResult<SweepReport> {
+        let (width, height) = (reference.image.width(), reference.image.height());
+        if width < 4 || height < 4 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "coarse-to-fine plane sweep image too small",
+            });
+        }
+        let config = self.config;
+        // The coarse depth needs no finer planes than half as many.
+        let coarse_config = PlaneSweepConfig {
+            planes: if coarse_planes == 0 {
+                (config.planes / 2).max(3)
+            } else {
+                coarse_planes
+            },
+            ..config
+        };
+        let coarse = self
+            .coarse
+            .get_or_insert_with(|| Box::new(PlaneSweep::new(coarse_config)));
+        coarse.set_config(coarse_config);
+        let mut coarse_calibration = *calibration;
+        for _ in 0..coarse_halvings {
+            coarse_calibration = half_calibration(&coarse_calibration);
+        }
+        self.coarse_grey.resize_with(neighbours.len() + 1, Vec::new);
+        let (cw, ch) = halve(
+            reference.image,
+            coarse_halvings,
+            &mut self.coarse_tmp,
+            &mut self.coarse_grey[0],
+        )?;
+        for (n, grey) in neighbours.iter().zip(&mut self.coarse_grey[1..]) {
+            halve(n.image, coarse_halvings, &mut self.coarse_tmp, grey)?;
+        }
+        let coarse_reference = SweepView {
+            image: GreyImage::tight(&self.coarse_grey[0], cw, ch)?,
+            reference_from_camera: reference.reference_from_camera,
+        };
+        let coarse_neighbours = neighbours
+            .iter()
+            .zip(&self.coarse_grey[1..])
+            .map(|(n, grey)| {
+                Ok(SweepView {
+                    image: GreyImage::tight(grey, cw, ch)?,
+                    reference_from_camera: n.reference_from_camera,
+                })
+            })
+            .collect::<EidosResult<Vec<_>>>()?;
+        coarse.compute(
+            &coarse_calibration,
+            coarse_reference,
+            &coarse_neighbours,
+            &mut self.coarse_out,
+        )?;
+        self.band = Some(band);
+        let report = self.compute(calibration, reference, neighbours, out);
+        self.band = None;
+        report
+    }
+
+    /// Per tile, the planes of the current family its pixels search: the
+    /// band around each pixel's coarse depth, or every plane where there is
+    /// no coarse depth (or no band).
+    fn plane_ranges(
+        &mut self,
+        width: usize,
+        height: usize,
+        planes: usize,
+        config: &PlaneSweepConfig,
+    ) {
+        let tiles_x = width.div_ceil(TILE);
+        let tiles = tiles_x * height.div_ceil(TILE);
+        self.tile_lo.clear();
+        self.tile_lo.resize(tiles, 0);
+        self.tile_hi.clear();
+        self.tile_hi.resize(tiles, planes - 1);
+        let Some(band) = self.band else {
+            return;
+        };
+        self.tile_lo.fill(planes);
+        self.tile_hi.fill(0);
+        let (cw, ch) = (self.coarse_out.width(), self.coarse_out.height());
+        let (far, near) = (1.0 / config.max_depth, 1.0 / config.min_depth);
+        let scale = (planes - 1) as f64 / (near - far);
+        let last = planes - 1;
+        for y in 0..height {
+            for x in 0..width {
+                let i = y * width + x;
+                let dot = self.dots[i];
+                if !(dot > 0.0 && self.rays.rays[i][0].is_finite()) {
+                    continue;
+                }
+                let t = (y / TILE) * tiles_x + x / TILE;
+                let z = f64::from(self.coarse_out.depth[(y * ch / height) * cw + x * cw / width]);
+                let pos = (1.0 / (z * dot) - far) * scale;
+                let (lo, hi) = if z > 0.0 && pos.is_finite() {
+                    let below = (pos.floor() - band as f64).max(0.0) as usize;
+                    let above = (pos.ceil() + band as f64).max(0.0) as usize;
+                    (below.min(last), above.min(last))
+                } else {
+                    continue;
+                };
+                self.tile_lo[t] = self.tile_lo[t].min(lo);
+                self.tile_hi[t] = self.tile_hi[t].max(hi);
+            }
+        }
+    }
+
+    /// The tiles searched at `plane` (`tile_on`), and the tiles whose warps
+    /// the census of a searched tile needs: those and their neighbours
+    /// (`warp_on`). Counts the searched pixels into `evaluated`.
+    fn tile_masks(&mut self, plane: usize, width: usize, height: usize) {
+        let (tiles_x, tiles_y) = (width.div_ceil(TILE), height.div_ceil(TILE));
+        self.tile_on.clear();
+        self.tile_on.extend(
+            (0..tiles_x * tiles_y).map(|t| self.tile_lo[t] <= plane && plane <= self.tile_hi[t]),
+        );
+        self.warp_on.clear();
+        self.warp_on.resize(tiles_x * tiles_y, false);
+        for (t, _) in self.tile_on.iter().enumerate().filter(|(_, on)| **on) {
+            let (ty, tx) = (t / tiles_x, t % tiles_x);
+            let rows = (height - ty * TILE).min(TILE);
+            let cols = (width - tx * TILE).min(TILE);
+            self.evaluated += rows * cols;
+            for ny in ty.saturating_sub(1)..=(ty + 1).min(tiles_y - 1) {
+                for nx in tx.saturating_sub(1)..=(tx + 1).min(tiles_x - 1) {
+                    self.warp_on[ny * tiles_x + nx] = true;
+                }
+            }
+        }
+    }
+
     /// The cost of every reference pixel against view `v` at the plane
     /// `t` of the way from the lower to the upper control plane, into
     /// each pixel's `k` best costs (`best`, ascending) and its count of
@@ -629,7 +818,6 @@ impl PlaneSweep {
         grid_len: usize,
         t: f32,
         config: &PlaneSweepConfig,
-        max_sum: u32,
         k: usize,
     ) {
         let (width, height) = (image.width(), image.height());
@@ -644,11 +832,16 @@ impl PlaneSweep {
                 .zip(upper)
                 .map(|(a, b)| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]),
         );
-        self.warped.clear();
-        self.warped.resize(pixels, 0);
+        let radius = config.census_radius;
+        let stride = width + 2 * radius;
+        // The warp lands in the padded image the census reads (zero where
+        // no ray lands, as the census of the zeroed image had it).
+        self.padded.clear();
+        self.padded.resize(stride * (height + 2 * radius), 0);
         self.seen.clear();
         self.seen.resize(pixels, false);
         let (max_x, max_y) = ((width - 1) as f32, (height - 1) as f32);
+        let (data, image_stride) = (image.raw(), image.stride());
         for y in 0..height {
             let (j, ty) = self.ys.cell[y];
             // The grid nodes interpolated to this row; along the row the
@@ -660,10 +853,16 @@ impl PlaneSweep {
                     .zip(&self.blended[(j + 1) * gw..(j + 2) * gw])
                     .map(|(a, b)| [a[0] + (b[0] - a[0]) * ty, a[1] + (b[1] - a[1]) * ty]),
             );
-            let warped = &mut self.warped[y * width..(y + 1) * width];
+            let warped = &mut self.padded[(y + radius) * stride + radius..][..width];
             let seen = &mut self.seen[y * width..(y + 1) * width];
+            let tile_row = (y / TILE) * width.div_ceil(TILE);
             for i in 0..gw - 1 {
                 let (x0, x1) = (self.xs.nodes[i], self.xs.nodes[i + 1]);
+                // A grid cell lies within one tile (cells and tiles both start at
+                // multiples of the grid step, the tiles of 16 pixels).
+                if !self.warp_on[tile_row + x0 / TILE] {
+                    continue;
+                }
                 let last = if i + 2 == gw { x1 + 1 } else { x1 };
                 let (a, b) = (self.row_nodes[i], self.row_nodes[i + 1]);
                 let span = (x1 - x0).max(1) as f32;
@@ -673,22 +872,27 @@ impl PlaneSweep {
                     let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
                     // NaN fails every comparison.
                     if px >= 0.0 && py >= 0.0 && px <= max_x && py <= max_y {
-                        warped[x] = sample_fixed(image, px, py);
+                        warped[x] = sample_raw(data, image_stride, (width, height), px, py);
                         seen[x] = true;
                     }
                 }
             }
         }
         let bits = census_bits(config.census_radius) as u16;
-        if config.census_radius <= 2 {
-            let [reference, warped] = &mut self.census32;
-            census(&self.warped, width, height, config.census_radius, warped);
-            distances(reference, warped, &self.seen, bits, &mut self.distances);
-        } else {
-            let [reference, warped] = &mut self.census64;
-            census(&self.warped, width, height, config.census_radius, warped);
-            distances(reference, warped, &self.seen, bits, &mut self.distances);
-        }
+        replicate_border(&mut self.padded, width, height, config.census_radius);
+        census_distances(
+            &self.ref_planes,
+            &self.padded,
+            width,
+            height,
+            config.census_radius,
+            &self.seen,
+            bits,
+            TILE,
+            &self.warp_on,
+            &mut self.row_sums,
+            &mut self.distances,
+        );
         box_sum(
             &self.distances,
             width,
@@ -698,21 +902,39 @@ impl PlaneSweep {
             &mut self.boxed,
         );
         // Merge into each pixel's ascending list of its `k` best costs.
-        for (i, (&sum, &seen)) in self.boxed.iter().zip(&self.seen).enumerate() {
-            if !seen {
-                continue;
-            }
-            self.counts[i] = self.counts[i].saturating_add(1);
-            let mut cost = if max_sum > 255 {
-                ((u32::from(sum) * 255 + max_sum / 2) / max_sum) as u16
+        // An unseen pixel offers the largest cost, which leaves its list as
+        // it is. The costs go in `carry`, then each list slot takes the
+        // smaller of its value and the carry, and keeps the larger.
+        self.carry.resize(pixels, 0);
+        for (((c, &sum), &seen), n) in self
+            .carry
+            .iter_mut()
+            .zip(&self.boxed)
+            .zip(&self.seen)
+            .zip(&mut self.counts)
+        {
+            *n += u8::from(seen);
+            *c = if seen {
+                self.scale[usize::from(sum)]
             } else {
-                sum
+                u16::MAX
             };
-            for j in 0..k {
-                let best = &mut self.best[j * pixels + i];
-                let low = cost.min(*best);
-                cost = cost.max(*best);
-                *best = low;
+        }
+        // Pixels outside the searched tiles offer the largest cost as well.
+        let tiles_x = width.div_ceil(TILE);
+        for (t, _) in self.tile_on.iter().enumerate().filter(|(_, on)| !**on) {
+            let (ty, tx) = (t / tiles_x, t % tiles_x);
+            for y in ty * TILE..((ty + 1) * TILE).min(height) {
+                let (x0, x1) = (tx * TILE, ((tx + 1) * TILE).min(width));
+                self.carry[y * width + x0..y * width + x1].fill(u16::MAX);
+            }
+        }
+        for j in 0..k {
+            let best = &mut self.best[j * pixels..(j + 1) * pixels];
+            for (b, c) in best.iter_mut().zip(self.carry.iter_mut()) {
+                let low = (*c).min(*b);
+                *c = (*c).max(*b);
+                *b = low;
             }
         }
     }
@@ -744,41 +966,55 @@ fn family_normals(
 /// 8-bit weights, rounded.
 #[inline]
 pub(super) fn sample_fixed(image: GreyImage<'_>, x: f32, y: f32) -> u8 {
+    sample_raw(
+        image.raw(),
+        image.stride(),
+        (image.width(), image.height()),
+        x,
+        y,
+    )
+}
+
+/// [`sample_fixed`] on the image's raw rows: `data` with `stride` bytes per
+/// row, `size` = `(width, height)`.
+#[inline(always)]
+fn sample_raw(data: &[u8], stride: usize, (width, height): (usize, usize), x: f32, y: f32) -> u8 {
     let (xi, yi) = ((x * 256.0) as u32, (y * 256.0) as u32);
     let (mut x0, mut fx) = ((xi >> 8) as usize, xi & 255);
     let (mut y0, mut fy) = ((yi >> 8) as usize, yi & 255);
     // The last column or row: sample from the one before at weight 1.
-    if x0 + 1 >= image.width() {
-        x0 = image.width() - 2;
+    if x0 + 1 >= width {
+        x0 = width - 2;
         fx = 256;
     }
-    if y0 + 1 >= image.height() {
-        y0 = image.height() - 2;
+    if y0 + 1 >= height {
+        y0 = height - 2;
         fy = 256;
     }
-    let (r0, r1) = (image.row(y0), image.row(y0 + 1));
-    let top = u32::from(r0[x0]) * (256 - fx) + u32::from(r0[x0 + 1]) * fx;
-    let bottom = u32::from(r1[x0]) * (256 - fx) + u32::from(r1[x0 + 1]) * fx;
+    let at = y0 * stride + x0;
+    let top = u32::from(data[at]) * (256 - fx) + u32::from(data[at + 1]) * fx;
+    let bottom = u32::from(data[at + stride]) * (256 - fx) + u32::from(data[at + stride + 1]) * fx;
     ((top * (256 - fy) + bottom * fy + (1 << 15)) >> 16) as u8
 }
 
-/// The census distance per pixel, `bits` (the most) where the view does
-/// not see it.
-fn distances<W: CensusWord>(
-    reference: &[W],
-    warped: &[W],
-    seen: &[bool],
-    bits: u16,
-    out: &mut Vec<u16>,
-) {
-    out.clear();
-    out.extend(
-        reference
-            .iter()
-            .zip(warped)
-            .zip(seen)
-            .map(|((&a, &b), &seen)| if seen { (a ^ b).ones() as u16 } else { bits }),
-    );
+/// The image halved `halvings` times (1 or 2), into `out` (`tmp` holds the
+/// first halving when there are two). Returns its size.
+fn halve(
+    image: GreyImage<'_>,
+    halvings: usize,
+    tmp: &mut Vec<u8>,
+    out: &mut Vec<u8>,
+) -> EidosResult<(usize, usize)> {
+    match halvings {
+        1 => downsample_half(image, out),
+        2 => {
+            let (w, h) = downsample_half(image, tmp)?;
+            downsample_half(GreyImage::tight(tmp, w, h)?, out)
+        }
+        _ => Err(EidosError::InvalidFrameDescriptor {
+            reason: "coarse-to-fine sweep takes 1 or 2 halvings",
+        }),
+    }
 }
 
 /// `planar` (`planes` rows of `pixels`) transposed into `out` (`pixels`
