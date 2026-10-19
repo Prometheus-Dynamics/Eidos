@@ -137,6 +137,10 @@ struct ResizeScratch {
     y_weights: Vec<[u16; 2]>,
     /// One source-width row of the vertical pass (8.8 fixed point).
     column: Vec<u16>,
+    /// The NEON horizontal pass's table lookups per block of 8 outputs
+    /// (the same for every row of a level).
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    row_plan: Vec<neon::RowBlock>,
 }
 
 impl Pyramid {
@@ -540,12 +544,18 @@ fn resize_linear_exact(
         linear_weights(src_w, dst_w, &mut scratch.x_offsets, &mut scratch.x_weights);
     let (y_first, y_end) =
         linear_weights(src_h, dst_h, &mut scratch.y_offsets, &mut scratch.y_weights);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if route == Route::Neon {
+        let (first, end) = (x_first.min(dst_w), x_end.max(x_first.min(dst_w)));
+        neon::plan_row(&scratch.x_offsets[first..end], &mut scratch.row_plan);
+    }
     let ResizeScratch {
         x_offsets,
         x_weights,
         y_offsets,
         y_weights,
         column,
+        ..
     } = scratch;
     column.clear();
     column.resize(src_w, 0);
@@ -571,14 +581,20 @@ fn resize_linear_exact(
         for o in &mut out[..x_first] {
             *o = left;
         }
+        let (offsets, weights, row_out) = (
+            &x_offsets[x_first..x_end],
+            &x_weights[x_first..x_end],
+            &mut out[x_first..x_end],
+        );
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         let done = x_first
-            + resize_row(
-                column,
-                &x_offsets[x_first..x_end],
-                &x_weights[x_first..x_end],
-                &mut out[x_first..x_end],
-                route,
-            );
+            + if route == Route::Neon {
+                neon::resize_row(column, weights, &scratch.row_plan, row_out)
+            } else {
+                resize_row(column, offsets, weights, row_out, route)
+            };
+        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        let done = x_first + resize_row(column, offsets, weights, row_out, route);
         for x in done..x_end {
             let i = x_offsets[x] as usize;
             let [w0, w1] = x_weights[x];

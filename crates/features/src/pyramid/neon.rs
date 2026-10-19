@@ -4,10 +4,11 @@
 //! and adds, never `vfma`), and the vertical resize pass (integer, exact).
 
 use core::arch::aarch64::{
-    float32x4_t, uint8x16_t, vaddq_f32, vaddq_u16, vcombine_u16, vcvtnq_s32_f32, vcvtq_f32_u32,
-    vdupq_n_f32, vdupq_n_u16, vextq_f32, vget_high_u8, vget_high_u16, vget_low_u8, vget_low_u16,
-    vld1q_f32, vld1q_u8, vmovl_u8, vmovl_u16, vmulq_f32, vmulq_u16, vqmovn_u16, vqmovun_s32,
-    vst1_u8, vst1q_f32, vst1q_u16,
+    float32x4_t, uint8x16_t, uint8x16x2_t, vaddq_f32, vaddq_u16, vaddq_u32, vcombine_u16,
+    vcvtnq_s32_f32, vcvtq_f32_u32, vdupq_n_f32, vdupq_n_u16, vdupq_n_u32, vextq_f32, vget_high_u8,
+    vget_high_u16, vget_low_u8, vget_low_u16, vld1q_f32, vld1q_u8, vld2q_u16, vmlal_u16, vmovl_u8,
+    vmovl_u16, vmull_u16, vmulq_f32, vmulq_u16, vqmovn_u16, vqmovn_u32, vqmovun_s32, vqtbl2q_u8,
+    vreinterpretq_u16_u8, vshrq_n_u32, vst1_u8, vst1q_f32, vst1q_u16,
 };
 
 use super::GAUSSIAN_7;
@@ -143,6 +144,120 @@ fn resize_column_neon(a: &[u8], b: &[u8], c0: u16, c1: u16, column: &mut [u16]) 
             vst1q_u16(out.as_mut_ptr().add(8), hi);
         }
         x += 16;
+    }
+    x
+}
+
+/// The horizontal pass of 8 outputs of a level: `base`, the first source
+/// column, and per output lane the byte indices (into the 16 source
+/// columns from `base`, as 32 bytes) of its two columns' halfwords;
+/// `base == u32::MAX` when the block spans more than 16 columns.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct RowBlock {
+    base: u32,
+    left: [u8; 16],
+    right: [u8; 16],
+}
+
+/// The blocks of 8 outputs over `offsets` (each output's left source
+/// column); a partial last block is left to the scalar pass.
+pub(crate) fn plan_row(offsets: &[u32], plan: &mut alloc::vec::Vec<RowBlock>) {
+    plan.clear();
+    for block in offsets.chunks_exact(8) {
+        let base = block[0];
+        let span = block
+            .iter()
+            .map(|&o| o.wrapping_sub(base))
+            .max()
+            .unwrap_or(0);
+        if block.iter().any(|&o| o < base) || span > 14 {
+            plan.push(RowBlock {
+                base: u32::MAX,
+                left: [0; 16],
+                right: [0; 16],
+            });
+            continue;
+        }
+        let mut left = [0u8; 16];
+        let mut right = [0u8; 16];
+        for (j, &o) in block.iter().enumerate() {
+            let i = (o - base) as u8;
+            left[2 * j] = 2 * i;
+            left[2 * j + 1] = 2 * i + 1;
+            right[2 * j] = 2 * i + 2;
+            right[2 * j + 1] = 2 * i + 3;
+        }
+        plan.push(RowBlock { base, left, right });
+    }
+}
+
+/// `out[x] = (w0 column[o] + w1 column[o + 1] + 2^15) >> 16`, saturated to
+/// u8 (`[w0, w1] = weights[x]`, `o` the planned offsets) for the planned
+/// blocks; returns the outputs it wrote (the first unplanned block ends
+/// the run).
+pub(crate) fn resize_row(
+    column: &[u16],
+    weights: &[[u16; 2]],
+    plan: &[RowBlock],
+    out: &mut [u8],
+) -> usize {
+    // SAFETY: NEON is part of the AArch64 baseline.
+    unsafe { resize_row_neon(column, weights, plan, out) }
+}
+
+#[target_feature(enable = "neon")]
+fn resize_row_neon(
+    column: &[u16],
+    weights: &[[u16; 2]],
+    plan: &[RowBlock],
+    out: &mut [u8],
+) -> usize {
+    let round = vdupq_n_u32(1 << 15);
+    let mut x = 0;
+    for block in plan {
+        let base = block.base as usize;
+        if block.base == u32::MAX
+            || base + 16 > column.len()
+            || x + 8 > out.len()
+            || x + 8 > weights.len()
+        {
+            break;
+        }
+        let window = &column[base..base + 16];
+        let w = &weights[x..x + 8];
+        // SAFETY: `window` holds 16 halfwords (32 bytes), `w` 8 weight pairs
+        // and the plan's indices are below 32.
+        let (left, right, w) = unsafe {
+            let bytes = window.as_ptr() as *const u8;
+            let table = uint8x16x2_t(vld1q_u8(bytes), vld1q_u8(bytes.add(16)));
+            (
+                vreinterpretq_u16_u8(vqtbl2q_u8(table, vld1q_u8(block.left.as_ptr()))),
+                vreinterpretq_u16_u8(vqtbl2q_u8(table, vld1q_u8(block.right.as_ptr()))),
+                vld2q_u16(w.as_ptr() as *const u16),
+            )
+        };
+        // `w.0` the left weights, `w.1` the right ones (de-interleaved).
+        let lo = vshrq_n_u32::<16>(vaddq_u32(
+            vmlal_u16(
+                vmull_u16(vget_low_u16(w.0), vget_low_u16(left)),
+                vget_low_u16(w.1),
+                vget_low_u16(right),
+            ),
+            round,
+        ));
+        let hi = vshrq_n_u32::<16>(vaddq_u32(
+            vmlal_u16(
+                vmull_u16(vget_high_u16(w.0), vget_high_u16(left)),
+                vget_high_u16(w.1),
+                vget_high_u16(right),
+            ),
+            round,
+        ));
+        let bytes = vqmovn_u16(vcombine_u16(vqmovn_u32(lo), vqmovn_u32(hi)));
+        let dst = &mut out[x..x + 8];
+        // SAFETY: `dst` holds 8 bytes.
+        unsafe { vst1_u8(dst.as_mut_ptr(), bytes) };
+        x += 8;
     }
     x
 }
