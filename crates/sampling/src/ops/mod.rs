@@ -80,7 +80,7 @@ impl LumaGridSampler {
         })
     }
 
-    /// Runs [`sample_grid_luma_centers_into`] over the whole source.
+    /// Runs `sample_grid_luma_centers_into` over the whole source.
     pub fn sample_centers(
         &mut self,
         border: BorderMode,
@@ -100,7 +100,7 @@ impl LumaGridSampler {
         })
     }
 
-    /// Runs [`sample_homography_grid_luma_centers_into`] over the whole source.
+    /// Runs `sample_homography_grid_luma_centers_into` over the whole source.
     pub fn sample_homography_centers(
         &mut self,
         border: BorderMode,
@@ -128,7 +128,7 @@ impl LumaGridSampler {
         })
     }
 
-    /// Runs [`sample_cell_grid_luma_into`] over the whole source.
+    /// Runs `sample_cell_grid_luma_into` over the whole source.
     pub fn sample_cells(
         &mut self,
         mode: CellSamplerMode,

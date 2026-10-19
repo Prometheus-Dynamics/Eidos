@@ -46,7 +46,7 @@ const RAYON_TASKS_PER_WORKER: usize = 4;
 const LIGHT_KERNEL_MIN_BYTES: usize = 512 * 1024;
 
 /// The shared total-byte gate for light kernels: [`auto_policy_with_min_bytes`]
-/// at [`LIGHT_KERNEL_MIN_BYTES`]. Operations whose rows measured a
+/// at 512 KiB (`LIGHT_KERNEL_MIN_BYTES`). Operations whose rows measured a
 /// different break-even pass their own total. On AArch64 the Auto policy's
 /// per-worker gates still apply above it.
 #[must_use]
