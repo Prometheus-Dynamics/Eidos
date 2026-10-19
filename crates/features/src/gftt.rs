@@ -73,8 +73,11 @@ pub struct GoodFeatures {
 struct GoodFeaturesScratch {
     response: ResponseScratch,
     map: Vec<f32>,
-    /// Candidate pixel indices.
-    candidates: Vec<u32>,
+    /// Candidates as sort keys: the response's order-preserving bits, then
+    /// the pixel index.
+    candidates: Vec<u64>,
+    /// Three rows' horizontal 3-maxima, ring-indexed, for the 3x3 peak test.
+    row_max: Vec<f32>,
     /// The minimum-distance grid: first taken corner per cell, then a link
     /// per taken corner.
     cell_heads: Vec<u32>,
@@ -115,6 +118,18 @@ eidos_core::impl_cv_instrumented_op!(
 );
 
 const NO_LINK: u32 = u32::MAX;
+
+/// A candidate's sort key: `value`'s bits mapped so that unsigned order is
+/// `f32::total_cmp` order, above the pixel index.
+fn sort_key(value: f32, index: u32) -> u64 {
+    let bits = value.to_bits();
+    let ordered = if bits >> 31 == 1 {
+        !bits
+    } else {
+        bits | 1 << 31
+    };
+    (u64::from(ordered) << 32) | u64::from(index)
+}
 
 impl GoodFeatures {
     pub fn new(config: GoodFeaturesConfig) -> Self {
@@ -204,6 +219,7 @@ fn good_features(
         response,
         map,
         candidates,
+        row_max,
         cell_heads,
         links,
     } = scratch;
@@ -212,48 +228,49 @@ fn good_features(
 
     let max_value = map.iter().copied().fold(f32::MIN, f32::max);
     let threshold = (f64::from(max_value) * config.quality_level) as f32;
+    // `<= threshold` or NaN become 0 (a select, so it vectorizes).
     for value in map.iter_mut() {
-        // `THRESH_TOZERO`: at most the threshold becomes zero.
-        if *value <= threshold || value.is_nan() {
-            *value = 0.0;
-        }
+        *value = if *value > threshold { *value } else { 0.0 };
     }
 
+    // Local maxima: non-zero pixels equal to the maximum of their 3x3
+    // neighbourhood (exact whatever the order of the `max`es), from each
+    // row's horizontal 3-maxima, three rows kept in a ring.
     candidates.clear();
-    for y in 1..height.saturating_sub(1) {
-        let (above, row, below) = (
-            &map[(y - 1) * width..y * width],
-            &map[y * width..(y + 1) * width],
-            &map[(y + 1) * width..(y + 2) * width],
-        );
-        for x in 1..width - 1 {
-            let value = row[x];
-            if value == 0.0 {
-                continue;
+    if width >= 3 && height >= 3 {
+        row_max.clear();
+        row_max.resize(3 * width, 0.0);
+        let horizontal = |row: &[f32], out: &mut [f32]| {
+            for x in 1..width - 1 {
+                out[x] = row[x - 1].max(row[x]).max(row[x + 1]);
             }
-            let mut peak = value;
-            for neighbour in [
-                above[x - 1],
-                above[x],
-                above[x + 1],
-                row[x - 1],
-                row[x + 1],
-                below[x - 1],
-                below[x],
-                below[x + 1],
-            ] {
-                peak = peak.max(neighbour);
-            }
-            if value == peak {
-                candidates.push((y * width + x) as u32);
+        };
+        for y in 0..2 {
+            horizontal(
+                &map[y * width..(y + 1) * width],
+                &mut row_max[y * width..(y + 1) * width],
+            );
+        }
+        for y in 1..height - 1 {
+            let next = (y + 1) % 3;
+            horizontal(
+                &map[(y + 1) * width..(y + 2) * width],
+                &mut row_max[next * width..(next + 1) * width],
+            );
+            let ring = |k: usize| &row_max[(k % 3) * width..(k % 3 + 1) * width];
+            let (above, centre, below) = (ring(y - 1), ring(y), ring(y + 1));
+            let row = &map[y * width..(y + 1) * width];
+            for x in 1..width - 1 {
+                let value = row[x];
+                if value != 0.0 && value == above[x].max(centre[x]).max(below[x]) {
+                    candidates.push(sort_key(value, (y * width + x) as u32));
+                }
             }
         }
     }
-    candidates.sort_unstable_by(|&a, &b| {
-        map[b as usize]
-            .total_cmp(&map[a as usize])
-            .then_with(|| b.cmp(&a))
-    });
+    // Strongest first, then the higher index first (`total_cmp` descending
+    // on the value, descending on the index): the keys sorted descending.
+    candidates.sort_unstable_by(|a, b| b.cmp(a));
 
     let max_corners = config.max_corners as usize;
     let push = |out: &mut Vec<KeyPoint>, index: u32| {
@@ -270,7 +287,8 @@ fn good_features(
         cell_heads.clear();
         cell_heads.resize(grid_width * grid_height, NO_LINK);
         links.clear();
-        for &index in candidates.iter() {
+        for &key in candidates.iter() {
+            let index = key as u32;
             let (x, y) = (index as usize % width, index as usize / width);
             let (cell_x, cell_y) = (x / cell, y / cell);
             let near = |cx: usize, cy: usize, out: &Vec<KeyPoint>| {
@@ -306,11 +324,11 @@ fn good_features(
             }
         }
     } else {
-        for &index in candidates.iter() {
+        for &key in candidates.iter() {
             if max_corners > 0 && out.len() == max_corners {
                 break;
             }
-            push(out, index);
+            push(out, key as u32);
         }
     }
     Ok(backend)

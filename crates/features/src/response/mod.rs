@@ -234,14 +234,20 @@ fn sum_cov_row(
         );
     }
     let bs = 2 * radius + 1;
-    for channel in 0..3 {
-        reflect_borders(&mut cov[channel], width, radius);
-        row_sum(
-            &cov[channel],
-            bs,
-            &mut row_sums[channel][slot * width..(slot + 1) * width],
-        );
+    for row in cov.iter_mut() {
+        reflect_borders(row, width, radius);
     }
+    let [sxx, sxy, syy] = row_sums;
+    let range = slot * width..(slot + 1) * width;
+    row_sums3(
+        [&cov[0], &cov[1], &cov[2]],
+        bs,
+        [
+            &mut sxx[range.clone()],
+            &mut sxy[range.clone()],
+            &mut syy[range],
+        ],
+    );
 }
 
 /// Fills the `radius` reflected columns on both sides of a cov row whose
@@ -253,16 +259,30 @@ fn reflect_borders(row: &mut [f32], width: usize, radius: usize) {
     }
 }
 
-/// OpenCV's `RowSum<float, double>`: a running sum along the row.
-fn row_sum(ext: &[f32], bs: usize, dst: &mut [f64]) {
-    let mut s = 0.0f64;
-    for &value in &ext[..bs] {
-        s += f64::from(value);
+/// OpenCV's `RowSum<float, double>` of the three product rows: a running
+/// sum along each row. Each sum is one dependent chain of `f64` adds, kept
+/// in OpenCV's order; the three run in one loop so their chains overlap.
+fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) {
+    let [d0, d1, d2] = dst;
+    let n = d0.len().min(d1.len()).min(d2.len());
+    let [e0, e1, e2] = ext;
+    let mut s = [0.0f64; 3];
+    for i in 0..bs {
+        s[0] += f64::from(e0[i]);
+        s[1] += f64::from(e1[i]);
+        s[2] += f64::from(e2[i]);
     }
-    dst[0] = s;
-    for x in 0..dst.len() - 1 {
-        s += f64::from(ext[x + bs]) - f64::from(ext[x]);
-        dst[x + 1] = s;
+    d0[0] = s[0];
+    d1[0] = s[1];
+    d2[0] = s[2];
+    let (e0, e1, e2) = (&e0[..n - 1 + bs], &e1[..n - 1 + bs], &e2[..n - 1 + bs]);
+    for x in 0..n - 1 {
+        s[0] += f64::from(e0[x + bs]) - f64::from(e0[x]);
+        s[1] += f64::from(e1[x + bs]) - f64::from(e1[x]);
+        s[2] += f64::from(e2[x + bs]) - f64::from(e2[x]);
+        d0[x + 1] = s[0];
+        d1[x + 1] = s[1];
+        d2[x + 1] = s[2];
     }
 }
 
@@ -295,7 +315,36 @@ pub(crate) fn cov_row_scalar(
     let s1 = scale;
     let s2 = scale * 2.0;
     let [cxx, cxy, cyy] = outputs;
-    for x in columns {
+    // The interior columns (both neighbours inside the row) as one
+    // straight-line loop the compiler can vectorize; the same arithmetic.
+    let (lo, hi) = (
+        columns.start.max(1),
+        columns.end.min(width.saturating_sub(1)),
+    );
+    if lo < hi {
+        let n = hi - lo;
+        fn window(row: &[u8], lo: usize, hi: usize) -> (&[u8], &[u8], &[u8]) {
+            (&row[lo - 1..hi - 1], &row[lo..hi], &row[lo + 1..hi + 1])
+        }
+        let (above, centre, below) = (
+            window(rows[0], lo, hi),
+            window(rows[1], lo, hi),
+            window(rows[2], lo, hi),
+        );
+        let (cxx, cxy, cyy) = (&mut cxx[lo..hi], &mut cxy[lo..hi], &mut cyy[lo..hi]);
+        for i in 0..n {
+            let diff = |row: (&[u8], &[u8], &[u8])| i32::from(row.2[i]) - i32::from(row.0[i]);
+            let scaled = |row: (&[u8], &[u8], &[u8])| {
+                (f32::from(row.0[i]) * s1 + f32::from(row.1[i]) * s2) + f32::from(row.2[i]) * s1
+            };
+            let dx = (diff(above) + diff(below)) as f32 * s1 + diff(centre) as f32 * s2;
+            let dy = scaled(below) - scaled(above);
+            cxx[i] = dx * dx;
+            cxy[i] = dx * dy;
+            cyy[i] = dy * dy;
+        }
+    }
+    for x in columns.filter(|&x| x < lo || x >= hi) {
         let (l, r) = if x > 0 && x + 1 < width {
             (x - 1, x + 1)
         } else {
