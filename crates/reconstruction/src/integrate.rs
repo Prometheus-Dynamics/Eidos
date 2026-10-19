@@ -7,7 +7,10 @@ use eidos_calibration::{CameraCalibration, Point3, Se3Transform, project_camera_
 
 use crate::depth::{DepthImage, ReconstructionError, ReconstructionResult};
 use crate::rays::RayTable;
-use crate::volume::{BLOCK_SIDE, BLOCK_VOXELS, Rigid, TsdfVolume, floor_i32};
+use crate::volume::{
+    BLOCK_SIDE, BLOCK_VOXELS, GREY_WEIGHT_SCALE, Rigid, TsdfVolume, decode_tsdf, encode_tsdf,
+    floor_i32,
+};
 
 /// How a depth image is integrated.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -443,17 +446,19 @@ impl TsdfIntegrator {
                 let index = base + local;
                 let old_weight = volume.weight[index];
                 let total = old_weight + weight;
-                volume.tsdf[index] = (volume.tsdf[index] * old_weight + observed * weight) / total;
+                let stored = decode_tsdf(volume.tsdf[index]);
+                volume.tsdf[index] = encode_tsdf((stored * old_weight + observed * weight) / total);
                 volume.weight[index] = total.min(max_weight);
                 if store_grey
                     && sdf.abs() <= grey_band
                     && let Some(grey) = image.grey(u, v)
                 {
-                    let old = volume.grey_weight[index];
-                    let total = old + weight;
+                    let old = f32::from(volume.grey_weight[index]) / GREY_WEIGHT_SCALE;
+                    let grey_total = old + weight;
                     volume.grey[index] =
-                        (volume.grey[index] * old + f32::from(grey) * weight) / total;
-                    volume.grey_weight[index] = total.min(max_weight);
+                        (volume.grey[index] * old + f32::from(grey) * weight) / grey_total;
+                    volume.grey_weight[index] =
+                        (grey_total.min(max_weight) * GREY_WEIGHT_SCALE).round() as u16;
                 }
                 report.updated_voxels += 1;
             }

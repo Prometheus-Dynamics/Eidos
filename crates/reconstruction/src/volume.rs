@@ -5,6 +5,8 @@ use eidos_core::prelude::*;
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use crate::paged::Paged;
+
 use eidos_calibration::Se3Transform;
 
 use crate::depth::{ReconstructionError, ReconstructionResult};
@@ -95,6 +97,11 @@ impl TsdfConfig {
                 "max_weight must be positive",
             ));
         }
+        if self.max_weight > 255.0 {
+            return Err(ReconstructionError::InvalidConfig(
+                "max_weight must be at most 255 (the grey weight is 16-bit)",
+            ));
+        }
         Ok(())
     }
 }
@@ -141,10 +148,15 @@ pub struct TsdfVolume {
     /// [`NO_BLOCK`]. Kept as blocks are allocated, so extraction reads
     /// neighbours without a hash lookup.
     pub(crate) neighbours: Vec<[u32; 27]>,
-    pub(crate) tsdf: Vec<f32>,
-    pub(crate) weight: Vec<f32>,
-    pub(crate) grey: Vec<f32>,
-    pub(crate) grey_weight: Vec<f32>,
+    /// Signed distance per voxel, `TSDF_SCALE` times the stored value in
+    /// `[-1, 1]` (see [`encode_tsdf`]).
+    pub(crate) tsdf: Paged<i16>,
+    pub(crate) weight: Paged<f32>,
+    /// Running grey average per voxel (0-255). A `u8` would stop moving
+    /// once a new view's share of the average is under half a level.
+    pub(crate) grey: Paged<f32>,
+    /// Accumulated weight of the grey average, in `1 / GREY_WEIGHT_SCALE`.
+    pub(crate) grey_weight: Paged<u16>,
     /// The integration pass that last listed each block: a block whose
     /// stamp is above an extraction's pass has changed since it.
     pub(crate) stamp: Vec<u32>,
@@ -181,10 +193,10 @@ impl TsdfVolume {
             map: KeyMap::default(),
             coords: Vec::new(),
             neighbours: Vec::new(),
-            tsdf: Vec::new(),
-            weight: Vec::new(),
-            grey: Vec::new(),
-            grey_weight: Vec::new(),
+            tsdf: Paged::new(),
+            weight: Paged::new(),
+            grey: Paged::new(),
+            grey_weight: Paged::new(),
             stamp: Vec::new(),
             pass: 0,
             bounds: None,
@@ -218,12 +230,11 @@ impl TsdfVolume {
         self.map.capacity_bytes()
             + self.coords.capacity() * 12
             + self.neighbours.capacity() * 108
-            + (self.tsdf.capacity()
-                + self.weight.capacity()
-                + self.grey.capacity()
-                + self.grey_weight.capacity()
-                + self.stamp.capacity())
-                * 4
+            + self.tsdf.capacity_bytes()
+            + self.weight.capacity_bytes()
+            + self.grey.capacity_bytes()
+            + self.grey_weight.capacity_bytes()
+            + self.stamp.capacity() * 4
     }
 
     /// Drops every block and keeps the memory for reuse.
@@ -238,6 +249,20 @@ impl TsdfVolume {
         self.grey_weight.clear();
         self.stamp.clear();
         self.bounds = None;
+    }
+
+    /// Drops every block and gives the memory back (for a volume that is
+    /// done with, once its surface is extracted).
+    pub fn release(&mut self) {
+        self.clear();
+        self.map = KeyMap::default();
+        self.coords = Vec::new();
+        self.neighbours = Vec::new();
+        self.tsdf = Paged::new();
+        self.weight = Paged::new();
+        self.grey = Paged::new();
+        self.grey_weight = Paged::new();
+        self.stamp = Vec::new();
     }
 
     /// The reference-frame box the allocated blocks span, `(min, max)`
@@ -299,12 +324,11 @@ impl TsdfVolume {
         }
         self.neighbours.push(table);
         self.coords.push(coords);
-        self.tsdf.resize(self.tsdf.len() + BLOCK_VOXELS, 1.0);
-        self.weight.resize(self.weight.len() + BLOCK_VOXELS, 0.0);
+        self.tsdf.push_block(TSDF_UNOBSERVED);
+        self.weight.push_block(0.0);
         if self.config.store_grey {
-            self.grey.resize(self.grey.len() + BLOCK_VOXELS, 0.0);
-            self.grey_weight
-                .resize(self.grey_weight.len() + BLOCK_VOXELS, 0.0);
+            self.grey.push_block(0.0);
+            self.grey_weight.push_block(0);
         }
         self.stamp.push(0);
         self.bounds = Some(match self.bounds {
@@ -325,11 +349,14 @@ impl TsdfVolume {
 
     #[inline]
     pub(crate) fn voxel_at(&self, index: usize) -> Voxel {
+        let weight = self.weight[index];
         Voxel {
-            tsdf: self.tsdf[index],
-            weight: self.weight[index],
+            tsdf: decode_tsdf(self.tsdf[index]),
+            weight,
             grey: self.grey.get(index).copied().unwrap_or(0.0),
-            grey_weight: self.grey_weight.get(index).copied().unwrap_or(0.0),
+            // The grey average is weighted like the surface (see integrate).
+            grey_weight: f32::from(self.grey_weight.get(index).copied().unwrap_or(0))
+                / GREY_WEIGHT_SCALE,
         }
     }
 
@@ -363,6 +390,27 @@ pub(crate) fn floor_i32(v: f64) -> i32 {
         t
     }
 }
+
+/// The stored signed distance of an unobserved voxel (1: in front, far).
+const TSDF_UNOBSERVED: i16 = i16::MAX;
+/// Stored signed distances: `[-1, 1]` in steps of `1 / TSDF_SCALE`. Voxels
+/// take two bytes instead of four.
+const TSDF_SCALE: f32 = 32767.0;
+
+/// The stored form of a signed distance in `[-1, 1]`.
+#[inline]
+pub(crate) fn encode_tsdf(value: f32) -> i16 {
+    (value.clamp(-1.0, 1.0) * TSDF_SCALE).round() as i16
+}
+
+/// The signed distance a stored value stands for.
+#[inline]
+pub(crate) fn decode_tsdf(stored: i16) -> f32 {
+    f32::from(stored) / TSDF_SCALE
+}
+
+/// Scale of the stored grey weight (`u16`): steps of `1 / GREY_WEIGHT_SCALE`.
+pub(crate) const GREY_WEIGHT_SCALE: f32 = 256.0;
 
 /// The block holding global voxel `coords`.
 #[inline]
@@ -424,7 +472,7 @@ impl<'a> VoxelLookup<'a> {
     pub fn tsdf(&mut self, coords: [i32; 3], min_weight: f32) -> Option<f32> {
         let index = self.index(coords)?;
         let weight = self.volume.weight[index];
-        (weight > 0.0 && weight >= min_weight).then(|| self.volume.tsdf[index])
+        (weight > 0.0 && weight >= min_weight).then(|| decode_tsdf(self.volume.tsdf[index]))
     }
 
     /// The TSDF's gradient at a voxel centre by central differences (one
@@ -484,7 +532,7 @@ impl<'a> VoxelLookup<'a> {
             if weight <= 0.0 || weight < min_weight {
                 return None;
             }
-            *value = self.volume.tsdf[index];
+            *value = decode_tsdf(self.volume.tsdf[index]);
         }
         let [fx, fy, fz] = frac;
         let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
@@ -538,7 +586,7 @@ impl<'a> VoxelLookup<'a> {
             if weight <= 0.0 || weight < min_weight {
                 return None;
             }
-            *value = self.volume.tsdf[index];
+            *value = decode_tsdf(self.volume.tsdf[index]);
             if has_grey {
                 greys[corner] = self.volume.grey[index];
             }

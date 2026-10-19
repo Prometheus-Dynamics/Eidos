@@ -34,7 +34,7 @@
 //! px and `REL` relative depth) are kept. The depth, weighted by its
 //! confidence with `--confidence-weight` (else each depth counts once) and
 //! with the frame's grey, is integrated into the volume. Surfaces are taken where the accumulated
-//! weight is at least `--min-weight` (3: seen by three keyframes). Every `--snap-every` keyframes the surface
+//! weight is at least `--min-weight` (2: seen by two keyframes; 3 before). Every `--snap-every` keyframes the surface
 //! is sampled (`extract_surface_points`) and each new surface voxel is kept
 //! with the frame it first appeared at, so a viewer can show the space fill
 //! in. At the end the surface is meshed (marching cubes) and written as
@@ -53,14 +53,15 @@ use eidos_calibration::{
 };
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
 use eidos_depth::{
-    ConsistencyConfig, ConsistencyFilter, DepthMap, FamilyCombine, FillReport, GreyImage,
-    MAX_SWEEP_DIRECTIONS, PlaneFill, PlaneFillConfig, PlaneSweep, PlaneSweepConfig, PosedDepth,
-    SweepView, downsample_half, half_calibration,
+    ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap, FamilyCombine,
+    FillReport, GreyImage, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig, PlanePrior,
+    PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SweepView,
+    downsample_half, fit_planes, half_calibration,
 };
 use eidos_reconstruction::{
     CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlyFormat,
     PointCloud, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume, extract_surface_points,
-    write_mesh_ply,
+    remove_small_components, write_mesh_ply,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -114,6 +115,20 @@ struct Args {
     coarse_planes: usize,
     /// Neighbour views per keyframe (half before, half after; all before with `--causal`). Two by default.
     views: usize,
+    /// `--min-component N`: connected mesh pieces of fewer triangles go (0: keep all; default 30).
+    min_component: usize,
+    /// `--plane-prior`: fills the depth still empty after the sweep and fill
+    /// from planes fitted to the map's sparse points, where photo-consistent.
+    plane_prior: bool,
+    /// `--plane-tol`: largest mean grey difference a filled plane pixel may show.
+    plane_tol: f64,
+    /// `--temporal`: the per-pixel depth filter (`DepthFilter`) fuses only
+    /// converged seeds instead of each keyframe's raw sweep.
+    temporal: Option<DepthFilterConfig>,
+    /// Weight of unconverged raw depth under `--temporal`.
+    temporal_low: f32,
+    /// `--temporal-fixed`: seeds use the fixed relative noise, not the plane spacing.
+    temporal_fixed: bool,
 }
 
 /// A scene direction of the map frame by its name.
@@ -152,7 +167,7 @@ fn parse_args() -> Result<Args, BoxError> {
         planes: 48,
         causal: false,
         snap_every: 5,
-        min_weight: 3.0,
+        min_weight: 2.0,
         consistency: 0.0,
         confidence_weight: false,
         census_radius: 2,
@@ -183,6 +198,12 @@ fn parse_args() -> Result<Args, BoxError> {
         coarse_band: 4,
         coarse_halvings: 1,
         coarse_planes: 12,
+        temporal: None,
+        temporal_low: 0.25,
+        temporal_fixed: false,
+        min_component: 30,
+        plane_prior: false,
+        plane_tol: 12.0,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
@@ -203,6 +224,18 @@ fn parse_args() -> Result<Args, BoxError> {
         }
         if flag == "--fill-planes" {
             args.fill_planes = true;
+            continue;
+        }
+        if flag == "--plane-prior" {
+            args.plane_prior = true;
+            continue;
+        }
+        if flag == "--temporal-fixed" {
+            args.temporal_fixed = true;
+            continue;
+        }
+        if flag == "--temporal" {
+            args.temporal.get_or_insert_with(DepthFilterConfig::default);
             continue;
         }
         let value = it.next().ok_or("flag value")?;
@@ -251,6 +284,17 @@ fn parse_args() -> Result<Args, BoxError> {
             "--max-weight" => args.max_weight = value.parse()?,
             "--carve-every" => args.carve_every = value.parse()?,
             "--end" => args.end = value.parse()?,
+            "--min-component" => args.min_component = value.parse()?,
+            "--temporal-low" => args.temporal_low = value.parse()?,
+            "--plane-tol" => args.plane_tol = value.parse()?,
+            "--temporal-rel" => {
+                let config = args.temporal.get_or_insert_with(DepthFilterConfig::default);
+                config.converged_rel = value.parse()?;
+            }
+            "--temporal-meas" => {
+                let config = args.temporal.get_or_insert_with(DepthFilterConfig::default);
+                config.measurement_rel = value.parse()?;
+            }
             _ => return Err(format!("unknown flag {flag}").into()),
         }
     }
@@ -258,6 +302,23 @@ fn parse_args() -> Result<Args, BoxError> {
 }
 
 /// The camera and the posed frames of a mapper's JSON.
+fn load_points(path: &str) -> Result<Vec<[f64; 3]>, BoxError> {
+    let json: serde_json::Value = serde_json::from_reader(BufReader::new(File::open(path)?))?;
+    let list = json
+        .get("points")
+        .and_then(serde_json::Value::as_array)
+        .ok_or("no points")?;
+    list.iter()
+        .map(|p| {
+            Ok([
+                p[0].as_f64().ok_or("point")?,
+                p[1].as_f64().ok_or("point")?,
+                p[2].as_f64().ok_or("point")?,
+            ])
+        })
+        .collect()
+}
+
 fn load_map(path: &str) -> Result<(CameraCalibration, HashMap<usize, Se3Transform>), BoxError> {
     let json: serde_json::Value = serde_json::from_reader(BufReader::new(File::open(path)?))?;
     let camera = &json["camera"];
@@ -562,6 +623,42 @@ fn main() -> Result<(), BoxError> {
         ..PlaneSweepConfig::default()
     });
     let mut filler = PlaneFill::new(PlaneFillConfig::default());
+    let mut prior = PlanePrior::new(PlanePriorConfig {
+        min_depth: args.min_depth,
+        max_depth: args.max_depth,
+        photo_tolerance: args.plane_tol,
+    });
+    let planes: Vec<Plane> = if args.plane_prior {
+        let points = load_points(&args.map)?;
+        let planes = fit_planes(&points, [0.0, 1.0, 0.0], &RansacConfig::default());
+        for p in &planes {
+            eprintln!(
+                "plane n=({:.3},{:.3},{:.3}) offset {:.3} inliers {} of {} points",
+                p.normal[0],
+                p.normal[1],
+                p.normal[2],
+                p.offset,
+                p.inliers,
+                points.len()
+            );
+        }
+        planes
+    } else {
+        Vec::new()
+    };
+    // The sweep's planes are uniform in inverse depth: one plane spacing.
+    let inverse_step = (1.0 / args.min_depth - 1.0 / args.max_depth) / args.planes as f64;
+    let mut depth_filter = DepthFilter::new(DepthFilterConfig {
+        min_depth: args.min_depth,
+        max_depth: args.max_depth,
+        inverse_step: if args.temporal_fixed {
+            0.0
+        } else {
+            inverse_step
+        },
+        ..args.temporal.unwrap_or_default()
+    });
+    let mut converged = DepthMap::new();
     // A low weight cap keeps every surface open to revision: new views can
     // overturn what earlier ones put there.
     let mut volume = TsdfVolume::new(TsdfConfig {
@@ -754,6 +851,16 @@ fn main() -> Result<(), BoxError> {
             };
             plane_pairs += report.plane_pairs;
             swept_pixels += report.pixels;
+            if args.temporal.is_some() {
+                depth_filter.update(&half, key_pose, &map)?;
+                depth_filter.fused(&map, args.temporal_low, &mut converged);
+                core::mem::swap(&mut map, &mut converged);
+            }
+            let prior_filled = if args.plane_prior && !planes.is_empty() {
+                prior.fill(&half, key_view, &neighbours, &planes, &mut map)?
+            } else {
+                0
+            };
             let raw_map = map.clone();
             if args.consistency > 0.0 && !previous.is_empty() {
                 let others: Vec<PosedDepth<'_>> = previous
@@ -779,7 +886,7 @@ fn main() -> Result<(), BoxError> {
             let tick = Instant::now();
             let depth = DepthImage::tight(&map.depth, hw, hh)
                 .and_then(|d| {
-                    if args.confidence_weight {
+                    if args.confidence_weight || args.temporal.is_some() {
                         d.with_weight(&map.confidence)
                     } else {
                         Ok(d)
@@ -804,6 +911,7 @@ fn main() -> Result<(), BoxError> {
                 "valid": report.valid as f64 / report.pixels.max(1) as f64,
                 "consistent": map.depth.iter().filter(|d| **d > 0.0).count() as f64 / report.pixels.max(1) as f64,
                 "filled": filled.filled,
+                "plane_prior": prior_filled,
                 "fill_planes": filled.planes,
                 "textureless": filled.textureless as f64 / report.pixels.max(1) as f64,
                 "sweep_ms": sweep_ms.last(),
@@ -851,7 +959,8 @@ fn main() -> Result<(), BoxError> {
                     &mut piece,
                 );
                 append_mesh(&mut frozen, &piece);
-                volume.clear();
+                // The submap's volume is done: give its memory back.
+                volume.release();
                 seen.clear();
                 submaps += 1;
             }
@@ -881,6 +990,13 @@ fn main() -> Result<(), BoxError> {
         &mut mesh,
     );
     append_mesh(&mut mesh, &frozen);
+    if args.min_component > 0 {
+        let removed = remove_small_components(&mut mesh, args.min_component);
+        eprintln!(
+            "removed {removed} triangles in components under {} triangles",
+            args.min_component
+        );
+    }
     if submaps > 0 {
         eprintln!(
             "{} submaps of {} keyframes",

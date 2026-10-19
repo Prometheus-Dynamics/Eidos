@@ -251,7 +251,7 @@ fn random_grids_give_closed_consistently_wound_meshes() {
                     rng.next() as f32 + 0.01
                 };
                 let index = block * 512 + local;
-                volume.tsdf[index] = value;
+                volume.tsdf[index] = crate::volume::encode_tsdf(value);
                 volume.weight[index] = 1.0;
             }
         }

@@ -84,7 +84,7 @@ fn random_volume(rng: &mut Rng, config: TsdfConfig) -> TsdfVolume {
             let noise = 0.6 * (rng.next() - 0.5);
             let value = ((d / f64::from(config.truncation)) + noise).clamp(-1.0, 1.0) as f32;
             let index = block * 512 + local;
-            volume.tsdf[index] = value;
+            volume.tsdf[index] = crate::volume::encode_tsdf(value);
             volume.weight[index] = match rng.next() {
                 r if r < 0.08 => 0.0,
                 r if r < 0.2 => 0.5,
