@@ -14,8 +14,8 @@
 //! Without `--input` the frame is a synthetic scene (filled rectangles,
 //! triangles and disks over a striped background, with noise). An input
 //! image is converted to grey and resized to the frame size. The matching
-//! rows match the frame's ORB descriptors against those of the frame
-//! shifted by (5, 3) pixels.
+//! rows match the frame's ORB descriptors (500, and 1500 for the last
+//! row) against those of the frame shifted by (5, 3) pixels.
 
 #![allow(clippy::print_stdout, clippy::print_stderr)] // the table is the output
 
@@ -286,6 +286,23 @@ fn main() -> BenchResult<()> {
             .knn_match_hamming(&query, &train, 2, &mut knn)
             .expect("knn");
         ratio_test(&knn, 0.8, &mut matches);
+        matches.len()
+    }));
+
+    // The point-cloud case: 1500 ORB features a frame.
+    let mut orb1500 = Orb::new(OrbConfig {
+        n_features: 1500,
+        ..OrbConfig::default()
+    });
+    let (mut query1500, mut train1500) =
+        (BinaryDescriptors::default(), BinaryDescriptors::default());
+    orb1500.detect_and_compute(image, &mut keypoints, &mut query1500)?;
+    orb1500.detect_and_compute(shifted_image, &mut train_points, &mut train1500)?;
+    rows.push(time("knn2 1500x1500 + ratio 0.75", &args, || {
+        matcher
+            .knn_match_hamming(&query1500, &train1500, 2, &mut knn)
+            .expect("knn");
+        ratio_test(&knn, 0.75, &mut matches);
         matches.len()
     }));
 
