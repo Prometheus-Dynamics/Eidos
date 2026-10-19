@@ -9,6 +9,7 @@ members = [
     "crates/core",
     "crates/daedalus",
     "crates/daedalus-plugin",
+    "crates/depth",
     "crates/detectors",
     "crates/draw",
     "crates/estimation",
@@ -48,6 +49,7 @@ eidos-color = { path = "crates/color", version = "1.0.0", default-features = fal
 eidos-contour = { path = "crates/contour", version = "1.0.0", default-features = false }
 eidos-core = { path = "crates/core", version = "1.0.0", default-features = false }
 eidos-daedalus = { path = "crates/daedalus", version = "1.0.0" }
+eidos-depth = { path = "crates/depth", version = "1.0.0", default-features = false }
 eidos-detectors = { path = "crates/detectors", version = "1.0.0" }
 eidos-draw = { path = "crates/draw", version = "1.0.0", default-features = false }
 eidos-estimation = { path = "crates/estimation", version = "1.0.0", default-features = false }

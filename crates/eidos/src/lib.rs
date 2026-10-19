@@ -22,6 +22,8 @@
 //! - `detectors`: composed detector pipelines built from primitive crates.
 //! - `calibration`: camera, projection, pose, homography, stereo, and calibration math.
 //! - `estimation`: sparse least squares, bundle adjustment, and pose graphs.
+//! - `depth`: multi-view plane-sweep depth with semi-global matching, depth
+//!   consistency, and rectified two-view stereo (OpenCV's SGBM and BM).
 //! - `motion`: frame difference, motion masks, background models, flow reports, and regions.
 //! - `temporal`: smoothing, prediction, confidence, and observation lifecycle helpers.
 //! - `io`: debug reports, raw planes, deterministic fixture IO, and PGM/PPM inspection.
@@ -31,7 +33,8 @@
 //! The default features keep every namespace. Without `std` the facade is
 //! `no_std` + `alloc` and re-exports only the crates that build without std:
 //! `core`, `frame`, `sampling`, `filter`, `color`, `geometry`, `mask`,
-//! `contour`, `draw`, `features`, `motion`, `calibration` and `estimation`.
+//! `contour`, `draw`, `features`, `motion`, `calibration`, `estimation` and
+//! `depth`.
 //! `aruco`, `detectors`, `temporal`, `io` and `daedalus` are features of their own
 //! (all but `daedalus` in `default`), and each implies `std`.
 //!
@@ -151,6 +154,7 @@ pub use eidos_core::{
 /// `eidos-daedalus` crate and `docs/daedalus.md`.
 #[cfg(feature = "daedalus")]
 pub use eidos_daedalus as daedalus;
+pub use eidos_depth as depth;
 #[cfg(feature = "detectors")]
 pub use eidos_detectors as detectors;
 pub use eidos_draw as draw;

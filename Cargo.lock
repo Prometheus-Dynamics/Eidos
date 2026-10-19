@@ -421,6 +421,7 @@ dependencies = [
  "eidos-contour",
  "eidos-core",
  "eidos-daedalus",
+ "eidos-depth",
  "eidos-detectors",
  "eidos-draw",
  "eidos-estimation",
@@ -466,6 +467,7 @@ dependencies = [
  "eidos-contour",
  "eidos-core",
  "eidos-daedalus",
+ "eidos-depth",
  "eidos-detectors",
  "eidos-draw",
  "eidos-estimation",
@@ -565,6 +567,14 @@ version = "1.0.0"
 dependencies = [
  "daedalus-rs",
  "eidos-daedalus",
+]
+
+[[package]]
+name = "eidos-depth"
+version = "1.0.0"
+dependencies = [
+ "eidos-calibration",
+ "eidos-core",
 ]
 
 [[package]]

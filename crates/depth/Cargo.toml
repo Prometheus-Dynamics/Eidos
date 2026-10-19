@@ -1,0 +1,44 @@
+[package]
+name = "eidos-depth"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Dense depth for Eidos: multi-view plane-sweep stereo, semi-global matching and rectified two-view stereo."
+
+[dependencies]
+eidos-calibration.workspace = true
+eidos-core.workspace = true
+
+[dev-dependencies]
+eidos-calibration = { workspace = true, features = ["std"] }
+
+[features]
+default = ["std"]
+std = ["eidos-calibration/std", "eidos-core/std"]
+
+# The workspace lints, with `unsafe_code` at deny rather than forbid: the
+# steady-state allocation test installs a counting global allocator.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_lifetimes = "deny"
+unused_attributes = "deny"
+
+[lints.clippy]
+# Row kernels pass explicit plane/stride operands and use indexed loops
+# whose linked code is audited; keep those shapes.
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+# Zero-guarded divisions read more clearly than `checked_div` chains.
+manual_checked_ops = "allow"
+# Pixel and lane loops walk `chunks_exact` slices whose codegen is audited;
+# `as_chunks` arrays (the clippy 1.99 suggestion) would change those shapes.
+chunks_exact_to_as_chunks = "allow"
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"

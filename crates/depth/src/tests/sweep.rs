@@ -1,0 +1,251 @@
+//! Plane-sweep depth on rendered scenes of known geometry.
+
+use super::scene::{Rect, Scene, fisheye, pinhole, pose};
+use crate::{DepthMap, GreyImage, PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView};
+use eidos_calibration::{CameraCalibration, Se3Transform};
+
+pub(super) type Camera = (CameraCalibration, usize, usize);
+
+/// A wall at 4 m, a floor below the camera and a box in front of the wall.
+pub(super) fn planes_and_box() -> Scene {
+    let mut rects = vec![
+        Scene::wall(4.0, 1),
+        Rect {
+            origin: [-3.0, 0.8, 1.0],
+            u: [1.0, 0.0, 0.0],
+            v: [0.0, 0.0, 1.0],
+            width: 6.0,
+            height: 3.0,
+            seed: 2,
+        },
+    ];
+    rects.extend(Scene::boxed([-0.5, -0.4, 2.2], [0.3, 0.4, 2.8], 10));
+    Scene { rects }
+}
+
+/// Five camera poses: the reference at the origin and four around it.
+pub(super) fn poses() -> Vec<Se3Transform> {
+    vec![
+        pose([0.0, 0.0, 0.0], 0.0, 0.0),
+        pose([0.15, 0.0, 0.0], -0.02, 0.0),
+        pose([-0.15, 0.0, 0.0], 0.02, 0.0),
+        pose([0.0, 0.1, 0.05], 0.0, 0.02),
+        pose([0.0, -0.1, -0.05], 0.0, -0.02),
+    ]
+}
+
+/// Every pose's image and true depth.
+pub(super) fn render(camera: &Camera, scene: &Scene) -> Vec<(Vec<u8>, Vec<f32>)> {
+    let (calibration, width, height) = camera;
+    poses()
+        .iter()
+        .map(|p| scene.render(calibration, p, *width, *height))
+        .collect()
+}
+
+#[derive(Debug)]
+pub(super) struct Stats {
+    /// Share of pixels with a true depth that got a depth.
+    pub(super) coverage: f64,
+    /// Share of the depths within 3 % of the truth.
+    pub(super) within_3: f64,
+    /// Median relative error.
+    pub(super) median: f64,
+}
+
+pub(super) fn stats(map: &DepthMap, truth: &[f32]) -> Stats {
+    let mut errors = Vec::new();
+    let mut total = 0;
+    for (&d, &t) in map.depth.iter().zip(truth) {
+        if t <= 0.0 {
+            continue;
+        }
+        total += 1;
+        if d > 0.0 {
+            errors.push(f64::from((d - t).abs() / t));
+        }
+    }
+    errors.sort_by(f64::total_cmp);
+    Stats {
+        coverage: errors.len() as f64 / total as f64,
+        within_3: errors.iter().filter(|&&e| e < 0.03).count() as f64 / errors.len().max(1) as f64,
+        median: errors.get(errors.len() / 2).copied().unwrap_or(1.0),
+    }
+}
+
+/// The depth of view `reference` from all the others.
+pub(super) fn sweep_view(
+    camera: &Camera,
+    rendered: &[(Vec<u8>, Vec<f32>)],
+    reference: usize,
+    config: PlaneSweepConfig,
+) -> DepthMap {
+    let (calibration, width, height) = camera;
+    let poses = poses();
+    let view = |i: usize| SweepView {
+        image: GreyImage::tight(&rendered[i].0, *width, *height).unwrap(),
+        reference_from_camera: poses[i],
+    };
+    let neighbours: Vec<SweepView<'_>> = (0..rendered.len())
+        .filter(|&i| i != reference)
+        .map(view)
+        .collect();
+    let mut map = DepthMap::new();
+    let report = PlaneSweep::new(config)
+        .compute(calibration, view(reference), &neighbours, &mut map)
+        .unwrap();
+    assert_eq!(report.valid, map.valid_count());
+    map
+}
+
+pub(super) fn config() -> PlaneSweepConfig {
+    PlaneSweepConfig {
+        min_depth: 1.0,
+        max_depth: 8.0,
+        planes: 96,
+        ..PlaneSweepConfig::default()
+    }
+}
+
+#[test]
+fn pinhole_depth_of_planes_and_a_box() {
+    let camera = pinhole();
+    let rendered = render(&camera, &planes_and_box());
+    for paths in [Some(SgmPaths::Eight), Some(SgmPaths::Four)] {
+        let map = sweep_view(
+            &camera,
+            &rendered,
+            0,
+            PlaneSweepConfig { paths, ..config() },
+        );
+        let s = stats(&map, &rendered[0].1);
+        assert!(
+            s.coverage > 0.99 && s.within_3 > 0.98 && s.median < 0.006,
+            "{paths:?}: {s:?}"
+        );
+        // Views: every neighbour sees most of the reference image.
+        let seen = map.views.iter().filter(|&&v| v == 4).count();
+        assert!(seen as f64 > 0.8 * map.valid_count() as f64);
+    }
+    // Without aggregation the raw census costs still find most depths.
+    let raw = sweep_view(
+        &camera,
+        &rendered,
+        0,
+        PlaneSweepConfig {
+            paths: None,
+            ..config()
+        },
+    );
+    let s = stats(&raw, &rendered[0].1);
+    assert!(s.within_3 > 0.95, "{s:?}");
+}
+
+#[test]
+fn fisheye_depth_of_planes_and_a_box() {
+    // The recorded camera at half resolution, about 130 degrees across: no
+    // rectification, the warps go through the equidistant model.
+    let camera = fisheye();
+    let rendered = render(&camera, &planes_and_box());
+    let map = sweep_view(&camera, &rendered, 0, config());
+    let s = stats(&map, &rendered[0].1);
+    assert!(
+        s.coverage > 0.99 && s.within_3 > 0.95 && s.median < 0.008,
+        "{s:?}"
+    );
+}
+
+#[test]
+fn interpolated_warps_match_exact_warps() {
+    // The grid and plane interpolation of the warps against projecting
+    // every pixel at every plane.
+    let camera = pinhole();
+    let rendered = render(&camera, &planes_and_box());
+    let base = PlaneSweepConfig {
+        planes: 48,
+        ..config()
+    };
+    let fast = sweep_view(&camera, &rendered, 0, base);
+    let exact = sweep_view(
+        &camera,
+        &rendered,
+        0,
+        PlaneSweepConfig {
+            grid_step: 1,
+            plane_step: 1,
+            ..base
+        },
+    );
+    let mut close = 0;
+    for (&a, &b) in fast.depth.iter().zip(&exact.depth) {
+        if a > 0.0 && b > 0.0 && (a - b).abs() <= 0.005 * b {
+            close += 1;
+        }
+    }
+    assert!(close as f64 > 0.99 * exact.valid_count() as f64, "{close}");
+}
+
+#[test]
+fn margin_threshold_removes_the_weak_depths() {
+    let camera = pinhole();
+    let rendered = render(&camera, &planes_and_box());
+    let all = sweep_view(&camera, &rendered, 0, config());
+    let strict = sweep_view(
+        &camera,
+        &rendered,
+        0,
+        PlaneSweepConfig {
+            min_margin: 0.3,
+            ..config()
+        },
+    );
+    assert!(strict.valid_count() < all.valid_count());
+    assert!(strict.confidence.iter().all(|&c| c == 0.0 || c >= 0.3));
+    let (a, b) = (stats(&all, &rendered[0].1), stats(&strict, &rendered[0].1));
+    assert!(b.within_3 >= a.within_3, "{a:?} {b:?}");
+}
+
+#[test]
+fn rejects_bad_input() {
+    let (calibration, width, height) = pinhole();
+    let image = vec![0u8; width * height];
+    let view = SweepView {
+        image: GreyImage::tight(&image, width, height).unwrap(),
+        reference_from_camera: poses()[0],
+    };
+    let mut map = DepthMap::new();
+    let mut sweep = PlaneSweep::new(config());
+    assert!(sweep.compute(&calibration, view, &[], &mut map).is_err());
+    for bad in [
+        PlaneSweepConfig {
+            min_depth: 0.0,
+            ..config()
+        },
+        PlaneSweepConfig {
+            planes: 2,
+            ..config()
+        },
+        PlaneSweepConfig {
+            census_radius: 4,
+            ..config()
+        },
+    ] {
+        sweep.set_config(bad);
+        assert!(
+            sweep
+                .compute(&calibration, view, &[view], &mut map)
+                .is_err()
+        );
+    }
+    let small = vec![0u8; 16];
+    let other = SweepView {
+        image: GreyImage::tight(&small, 4, 4).unwrap(),
+        reference_from_camera: poses()[1],
+    };
+    sweep.set_config(config());
+    assert!(
+        sweep
+            .compute(&calibration, view, &[other], &mut map)
+            .is_err()
+    );
+}

@@ -167,7 +167,7 @@ cargo doc --workspace --no-deps
 ### Without `std`
 
 The op crates (core, frame, scratch, sampling, filter, color, geometry,
-mask, contour, draw, features, motion, calibration) and the `eidos` facade build as
+mask, contour, draw, features, motion, calibration, depth) and the `eidos` facade build as
 `no_std` + `alloc` with their default features off. The application
 provides a `#[global_allocator]` and a `#[panic_handler]`, nothing else. A
 platform clock for stage timings (`eidos::core::time::set_platform_clock`)
@@ -228,6 +228,7 @@ frames and the proven targets.
 - [Image operations competitive parity work board](docs/image-ops-roadmap.md): authoritative OpenCV 5/image-rs scope, remaining counts, execution order, and benchmark evidence
 - [docs/daedalus.md](docs/daedalus.md): Eidos as Daedalus graph nodes (optional `daedalus` feature): node catalog, type keys, parameters, templates
 - [docs/scope.md](docs/scope.md): what belongs in Eidos and what does not, with examples
+- [docs/depth.md](docs/depth.md): dense depth: plane-sweep stereo with SGM for a moving camera, depth consistency, and rectified SGBM and BM with OpenCV's semantics
 - [docs/README.md](docs/README.md): repository documentation index
 - [docs/development.md](docs/development.md): repo layout, commands, and validation conventions
 - [docs/testing.md](docs/testing.md): default and extended validation surfaces

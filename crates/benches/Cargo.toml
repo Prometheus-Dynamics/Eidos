@@ -11,6 +11,14 @@ publish = false
 autobins = false
 
 [[bin]]
+name = "depth_replay"
+path = "src/bin/depth_replay.rs"
+
+[[bin]]
+name = "depth_stereo"
+path = "src/bin/depth_stereo.rs"
+
+[[bin]]
 name = "aruco_replay_staged"
 path = "src/bin/aruco_replay_staged.rs"
 
@@ -78,6 +86,7 @@ eidos-calibration = { workspace = true, features = ["std"] }
 eidos-frame = { workspace = true, features = ["std"] }
 eidos-color = { workspace = true, features = ["std", "metrics"] }
 eidos-contour = { workspace = true, features = ["std", "metrics"] }
+eidos-depth = { workspace = true, features = ["std"] }
 eidos-detectors.workspace = true
 eidos-estimation = { workspace = true, features = ["std"] }
 eidos-io = { workspace = true, features = ["png"] }

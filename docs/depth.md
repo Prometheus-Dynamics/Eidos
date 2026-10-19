@@ -1,0 +1,175 @@
+# Dense depth
+
+`eidos-depth` (`eidos::depth`) turns images of known geometry into dense
+per-pixel depth: the first step of dense reconstruction, before fusing depth
+maps into a volume. It is `no_std` + `alloc`, native throughout, and every
+operation keeps its scratch between calls and writes caller-owned outputs
+(`tests/steady_state_allocations.rs` checks that warm calls allocate
+nothing).
+
+| Type | What it does |
+|---|---|
+| `PlaneSweep` | depth of one image from neighbouring images of the same moving camera with known poses (pinhole or fisheye, no rectification) |
+| `ConsistencyFilter` | keeps the depths that other views' depth maps agree with |
+| `StereoSgbm` | OpenCV's `StereoSGBM` on a rectified pair (`MODE_SGBM`, `MODE_HH`) |
+| `StereoBm` | OpenCV's `StereoBM` on a rectified pair |
+| `RectifiedStereo` | rectifies a calibrated pair with `eidos-calibration`'s Bouguet rectification; `disparity_to_depth_map` takes the disparities back to depth |
+| `downsample_half`, `half_calibration`, `remap_bilinear` | the image steps around them |
+
+A `DepthMap` holds, per pixel, the depth along the optical axis (the camera
+`z`, in the poses' length unit; `0` for none), a confidence in `[0, 1]` and
+the number of views behind it.
+
+## Plane sweep
+
+`PlaneSweep::compute(calibration, reference, neighbours, out)` takes a
+`SweepView` (a `GreyImage` and its `reference_from_camera` pose) for the
+reference and for each neighbour (1 to 16).
+
+1. **Planes.** `planes` fronto-parallel planes of the reference camera,
+   evenly spaced in inverse depth from `max_depth` (plane 0) to
+   `min_depth`, so neighbouring planes are about equally far apart in
+   disparity at every depth.
+2. **Warps.** For each plane and neighbour, each reference pixel's ray
+   (`unproject_pixel`) is cut by the plane and projected into the neighbour
+   (`project_camera_point_checked`): the lens model is applied exactly, so
+   fisheye frames need no rectification. Projecting every pixel at every
+   plane would cost more than the matching, so the projection is exact on a
+   grid of every `grid_step`-th pixel at every `plane_step`-th plane
+   (default 4 and 4) and interpolated in between, bilinearly across the
+   image and linearly in inverse depth. The test
+   `interpolated_warps_match_exact_warps` holds the result to the exact
+   warps (99 % of depths within 0.5 %).
+3. **Cost.** The neighbour, sampled bilinearly at the warped positions, is
+   census-transformed (`census_radius` 2 is 5x5, 24 bits, the default; 3 is
+   7x7); the Hamming distance to the reference's census is summed over a
+   `(2 cost_radius + 1)^2` box and scaled to 0..255.
+4. **Best views.** Per pixel and plane, the costs of the `best_views` lowest
+   neighbours (default 2) are averaged: a point hidden from some
+   neighbours still matches in the others. Pixels seen by fewer than
+   `min_views` neighbours get the highest cost.
+5. **Aggregation.** Semi-global matching over the planes (`SgmPaths::Eight`
+   by default, or `Four`, or `None` for the raw costs), penalties `p1` for a
+   one-plane step and `p2` for more, in cost units.
+6. **Depth.** Each pixel takes the plane of least aggregated cost, refined
+   by the parabola through the raw costs around it when they bracket it
+   (the aggregated costs flatten towards their minimum and would pull the
+   estimate onto whole planes). The confidence is the cost margin
+   `(S2 - S1) / S2` against the best cost more than one plane away;
+   `min_margin` drops weak depths. Winners on the first or last plane are
+   dropped (outside the range), as are pixels that fewer than `min_views`
+   neighbours see at the chosen depth. `views` counts the neighbours that see
+   the point at its depth.
+
+## Semi-global aggregation
+
+`sgm.rs` is the one SGM kernel the sweep and `StereoSgbm` share. Along each
+direction,
+
+```text
+L(p, d) = C(p, d) + min(L(p-r, d), L(p-r, d±1) + P1, min_k L(p-r, k) + P2)
+          - min_k L(p-r, k) - P2
+```
+
+the paper's recurrence minus `P2`, as OpenCV keeps it, so values stay below
+the largest cost and fit `i16`. A pass computes four directions at once (along
+the row and from the previous row's columns `x - 1`, `x`, `x + 1`); the
+forward pass covers left, up-left, up and up-right, the backward pass the
+mirror four. The test `aggregation_matches_the_recurrence` holds both path
+sets to the paper's recurrence computed path by path.
+
+## Multi-view consistency
+
+`ConsistencyFilter::apply` checks a depth map against other views' maps: each
+pixel's point goes into the other view, that view's depth at the nearest
+pixel comes back, and the pair agrees when the reprojection lands within
+`max_reprojection_px` and its depth within `max_relative_depth` (COLMAP's
+geometric consistency). Depths agreed with by fewer than `min_views` maps are
+removed, and the count per pixel is written out. It is the multi-view
+counterpart of the left-right check.
+
+## Rectified two-view stereo
+
+`StereoSgbm` and `StereoBm` follow OpenCV 4.13's `StereoSGBM` and `StereoBM`
+on grey images, parameters under OpenCV's names with OpenCV's defaults and
+substitutions (`P1 = 0` means 2, `disp12MaxDiff <= 0` means 1 for SGBM, and
+so on), and write OpenCV's `CV_16S` disparities: 16 times the disparity,
+`(min_disparity - 1) * 16` where there is none.
+
+- **SGBM.** Sampling-insensitive BT costs (`calcPixelCostBT`) on the
+  clipped x-Sobel image and on the raw image (divided by 4), block sums
+  with the border replicated, SGM over 5 directions in one pass
+  (`SgbmMode::Sgbm`) or 8 in two (`SgbmMode::Hh`),
+  the uniqueness test, the parabolic 1/16 pixel step, the left-right check
+  against the right view's best disparities, a 3x3 median, and the speckle
+  filter. OpenCV's uniqueness test compares the paper's sums (the offset
+  form plus `P2` per path); so does this one. `MODE_HH4` and
+  `MODE_SGBM_3WAY` are not implemented.
+- **BM.** The x-Sobel or normalized-response pre-filter, sums of absolute
+  differences over the block, the texture and uniqueness tests, OpenCV's
+  sub-pixel formula, the valid region of `getValidDisparityROI`, then the
+  left-right check of `validateDisparity` (with `disp12_max_diff >= 0`)
+  and the speckle filter. `min_disparity` must not be negative.
+
+`RectifiedStereo::new(&model, size, config)` runs `stereo_rectify` and
+builds both maps (`stereo_rectify_maps`); `rectify` remaps a pair (bilinear,
+black outside), and `disparity_to_depth_map` reprojects the disparities
+through `Q` into depth in the rectified left camera.
+
+### Against OpenCV
+
+A script outside the repository (`compare_stereo.py`) runs both on a
+synthetic pair (a recorded frame shifted by a smooth disparity map, with
+noise) and on two real recorded frames, at 640x400 and 1280x800, for five
+SGBM parameter sets (defaults; block 5 with uniqueness, speckles and the
+left-right check; `MODE_HH` with block 7; negative `minDisparity`; block 1)
+and four BM sets (defaults; block 15 with texture and uniqueness; the
+normalized pre-filter; speckles, left-right check and `minDisparity` 4).
+35 of the 36 runs are bit-identical to `cv2` 4.13. The last (BM with
+speckles, left-right check and `minDisparity` 4 on the real 640x400 pair)
+differs in 4 of 256,000 pixels, all within a pixel. OpenCV also leaves
+stray values in the columns left of `minDisparity` where this code reports
+none.
+
+Speed, one core of a loaded Ryzen 9 5900X (release, default portable build;
+OpenCV single-threaded with its AVX2 dispatch), on the real pair with 64
+disparities: SGBM block 5 93 ms at 640x400 and 396 ms at 1280x800 (OpenCV
+29 and 124 ms), `MODE_HH` 130 and 573 ms (44 and 186), BM block 21 34 and
+139 ms (9 and 35). The kernels are scalar; vector backends are the next
+step.
+
+## Accuracy and speed
+
+Synthetic scenes ray-traced with known geometry (`src/tests/scene.rs`: a
+wall at 4 m, a floor and a box, smooth random texture, 4 samples per
+pixel), the reference camera and four neighbours 10 to 15 cm away with small
+rotations, 96 planes from 1 to 8 m:
+
+| Camera | Coverage | Within 3 % | Median error |
+|---|---|---|---|
+| 320x240 pinhole with radial distortion | > 99 % | > 98 % | < 0.6 % |
+| 640x400 fisheye (the recorded camera at half size, about 130 degrees) | > 99 % | > 95 % | < 0.8 % |
+
+(the test thresholds). The consistency check on the pinhole scene leaves
+more than 99.5 % of the depths within 3 %. SGBM on a rendered pinhole pair
+(12 cm baseline) puts more than 90 % of its depths within 3 %, and a
+rectified fisheye pair has no depth bias.
+
+`depth_replay` (bench crate) runs the sweep on keyframes of the recorded
+1280x800 fisheye video with the smoothed poses of `tag_map_replay`:
+
+```text
+depth_replay video_map_v2.json a.raw,b.raw --keyframes 6 --out DIR
+```
+
+It picks four neighbours per keyframe (baselines 3 to 40 cm, within 60
+frames, optical axes within 25 degrees), takes the depth range from the
+sparse cloud, matches at half resolution (640x400) with 96 planes and
+8-path SGM, checks the keyframe's map against two neighbours' maps (2 px,
+5 %), and writes 16-bit PGM depth (mm) and confidence maps. On six
+keyframes: 89-95 % of pixels get a depth, 25-37 % (30 % on average) pass the
+consistency check, and a sweep takes about 1.9 s on one loaded desktop core
+(8.3 s at full resolution; 1.1 s at half resolution with 64 planes and 3
+neighbours). The surviving depths follow the scene's surfaces; the large
+blank walls and floor of the recording, with poses from a few tags, stay
+noisy at the few-percent level, so the check removes most of them.
