@@ -19,6 +19,7 @@
 //!   `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
 //! - [`pnp`]: calibration PnP nodes (square, general, RANSAC, refinement).
 //! - [`tracking`]: pyramidal Lucas-Kanade point tracking (`motion.track_points`).
+//! - [`sim3`]: the Sim(3) keyframe pose graph (`estimation.sim3_pose_graph`).
 //! - [`types`]: the hand-off types and their type keys (`eidos:mask`,
 //!   `eidos:runs`, `eidos:quads`, `eidos:detections`, ...).
 //! - [`templates`]: ready-made graphs and graph documents.
@@ -33,6 +34,7 @@ pub mod aruco;
 pub mod catalog;
 pub mod palette;
 pub mod pnp;
+pub mod sim3;
 mod support;
 pub mod templates;
 pub mod tracking;
@@ -45,6 +47,7 @@ use pnp::{
     PnpAlgorithm, PnpNode, PnpNodeHandle, PnpRansacNode, PnpRansacNodeHandle, PnpRefineNode,
     PnpRefineNodeHandle, PnpSquareNode, PnpSquareNodeHandle, RansacSample,
 };
+use sim3::{Sim3PoseGraphNode, Sim3PoseGraphNodeHandle};
 use styx_core::daedalus::StyxFramesPlugin;
 use tracking::{TrackPointsNode, TrackPointsNodeHandle};
 
@@ -181,7 +184,8 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         pnp,
         pnp_ransac,
         pnp_refine,
-        track_points
+        track_points,
+        sim3_pose_graph
     )
 )]
 pub struct EidosNodes;

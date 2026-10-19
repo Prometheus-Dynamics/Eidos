@@ -547,6 +547,7 @@ dependencies = [
  "eidos-core",
  "eidos-detectors",
  "eidos-draw",
+ "eidos-estimation",
  "eidos-features",
  "eidos-filter",
  "eidos-frame",
