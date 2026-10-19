@@ -23,6 +23,8 @@ rayon.workspace = true
 default = ["std"]
 std = ["eidos-core/std", "eidos-filter/std", "eidos-frame/std", "eidos-mask/std", "eidos-geometry/std", "eidos-test-fixtures/std"]
 metrics = ["eidos-core/metrics", "eidos-filter/metrics"]
+# Real stage clocks for the sparse Lucas-Kanade tracker (see SparseLucasKanadeStages).
+stage-timing = ["std"]
 rayon = ["std", "eidos-filter/rayon", "eidos-frame/rayon", "eidos-mask/rayon"]
 simd = ["eidos-filter/simd", "eidos-frame/simd", "eidos-mask/simd"]
 neon = ["eidos-filter/neon", "eidos-frame/neon", "eidos-mask/neon"]

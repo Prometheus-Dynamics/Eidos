@@ -2,46 +2,88 @@
 //! the NEON kernels match exactly. Every operation is integer, so sums are
 //! order-independent and the vector kernels reproduce these results bit for
 //! bit.
+//!
+//! A window is a `size` x `size` block of output pixels whose taps are read
+//! from `src` at `origin + wy * stride + wx` (the bilinear taps reach one
+//! pixel right and one row down), so `src` must hold `size + 1` columns and
+//! rows from `origin`.
 
 #![cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
 
-use super::{Bilinear, round_values};
+use super::{Bilinear, round_values, round_weights};
 
-/// One window row of bilinear pixel values: `out[x]` interpolates the taps
-/// `r0[x]`, `r0[x + 1]`, `r1[x]`, `r1[x + 1]`, in [`super::VALUE_ONE`] units.
+/// Bilinear pixel values of a window, in [`super::VALUE_ONE`] units.
 #[inline]
-pub(super) fn interp_pixels(r0: &[u8], r1: &[u8], w: Bilinear, out: &mut [i16]) {
-    for (x, o) in out.iter_mut().enumerate() {
-        let acc = r0[x] as i32 * w.w00
-            + r0[x + 1] as i32 * w.w01
-            + r1[x] as i32 * w.w10
-            + r1[x + 1] as i32 * w.w11;
-        *o = round_values(acc) as i16;
+pub(super) fn interp_window_pixels(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    out: &mut [i16],
+) {
+    for wy in 0..size {
+        let top = origin + wy * stride;
+        let r0 = &src[top..top + size + 1];
+        let r1 = &src[top + stride..top + stride + size + 1];
+        for (x, o) in out[wy * size..][..size].iter_mut().enumerate() {
+            let acc = r0[x] as i32 * w.w00
+                + r0[x + 1] as i32 * w.w01
+                + r1[x] as i32 * w.w10
+                + r1[x + 1] as i32 * w.w11;
+            *o = round_values(acc) as i16;
+        }
     }
 }
 
-/// One window row of bilinear derivatives, at the Scharr scale.
+/// Bilinear derivatives of a window, at the Scharr scale.
 #[inline]
-pub(super) fn interp_planes(r0: &[i16], r1: &[i16], w: Bilinear, out: &mut [i16]) {
-    for (x, o) in out.iter_mut().enumerate() {
-        let acc = r0[x] as i32 * w.w00
-            + r0[x + 1] as i32 * w.w01
-            + r1[x] as i32 * w.w10
-            + r1[x + 1] as i32 * w.w11;
-        *o = super::round_weights(acc) as i16;
+pub(super) fn interp_window_planes(
+    src: &[i16],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    out: &mut [i16],
+) {
+    for wy in 0..size {
+        let top = origin + wy * stride;
+        let r0 = &src[top..top + size + 1];
+        let r1 = &src[top + stride..top + stride + size + 1];
+        for (x, o) in out[wy * size..][..size].iter_mut().enumerate() {
+            let acc = r0[x] as i32 * w.w00
+                + r0[x + 1] as i32 * w.w01
+                + r1[x] as i32 * w.w10
+                + r1[x + 1] as i32 * w.w11;
+            *o = round_weights(acc) as i16;
+        }
     }
 }
 
-/// One window row of the residual: the bilinear pixel values minus the
-/// previous patch's values, in [`super::VALUE_ONE`] units.
+/// The residual of a window: its bilinear pixel values minus the previous
+/// patch's `values`, in [`super::VALUE_ONE`] units.
 #[inline]
-pub(super) fn difference_row(r0: &[u8], r1: &[u8], w: Bilinear, values: &[i16], out: &mut [i16]) {
-    for (x, (o, &v)) in out.iter_mut().zip(values).enumerate() {
-        let acc = r0[x] as i32 * w.w00
-            + r0[x + 1] as i32 * w.w01
-            + r1[x] as i32 * w.w10
-            + r1[x + 1] as i32 * w.w11;
-        *o = (round_values(acc) - v as i32) as i16;
+pub(super) fn difference_window(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    out: &mut [i16],
+) {
+    for wy in 0..size {
+        let top = origin + wy * stride;
+        let r0 = &src[top..top + size + 1];
+        let r1 = &src[top + stride..top + stride + size + 1];
+        let row = wy * size..(wy + 1) * size;
+        for ((o, &v), x) in out[row.clone()].iter_mut().zip(&values[row]).zip(0..size) {
+            let acc = r0[x] as i32 * w.w00
+                + r0[x + 1] as i32 * w.w01
+                + r1[x] as i32 * w.w10
+                + r1[x + 1] as i32 * w.w11;
+            *o = (round_values(acc) - v as i32) as i16;
+        }
     }
 }
 

@@ -591,6 +591,37 @@ pub struct SparseLucasKanade {
     pub(crate) workspace: crate::flow::LucasKanadeWorkspace,
 }
 
+/// The caller's name for a frame's pixels, for
+/// [`SparseLucasKanade::track_chained_into`]: give the same generation to
+/// the same pixels every time they are passed, and a different one to any
+/// other pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FrameGeneration(pub u64);
+
+/// Where a [`SparseLucasKanade`] tracker's work and time went, summed over its
+/// calls since [`SparseLucasKanade::reset_stage_stats`]. The counts are always
+/// kept; the nanoseconds need the `stage-timing` feature and are zero without
+/// it. Pyramid level `0` is the full-size level; deeper levels past the
+/// sixteenth share the last slot.
+///
+/// `build_ns` is the pyramid build of each call; `prep_ns` the previous
+/// window's sampling and gradient matrix per point and level; `iterate_ns`
+/// the Newton iterations; `error_ns` the final error of each point.
+/// `full_iterations` counts the point-levels that used every iteration of
+/// the limit.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SparseLucasKanadeStages {
+    pub calls: u64,
+    pub points: u64,
+    pub build_ns: u64,
+    pub prep_ns: u64,
+    pub iterate_ns: u64,
+    pub error_ns: u64,
+    pub point_levels: [u64; 16],
+    pub iterations: [u64; 16],
+    pub full_iterations: [u64; 16],
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DenseBlockMatchingConfig {
     pub block_radius: u32,

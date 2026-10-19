@@ -2,16 +2,16 @@
 //! NEON window kernels of the sparse Lucas-Kanade tracker. The arithmetic is
 //! the scalar kernels' (`scalar.rs`) lane for lane: 14-bit weights in 16-bit
 //! lanes, widening multiply-accumulates, and rounding narrowing shifts, so
-//! the results are bit-identical. Windows whose row is not a multiple of
-//! eight lanes end in a chunk that overlaps the previous one (interpolations
-//! store the same values twice); sums run over the whole flat buffer and
-//! take a scalar tail.
+//! the results are bit-identical. A window row is covered by eight-lane
+//! chunks; the last chunk of a row overlaps the one before (interpolations
+//! store the same values twice), and sums run over the flat buffers with
+//! their own tail.
 
 use core::arch::aarch64::{
     int16x4_t, int16x8_t, int32x4_t, int64x2_t, uint32x4_t, vabsq_s16, vaddl_u8, vaddq_s16,
     vaddq_u16, vaddq_u32, vaddvq_s64, vaddvq_u32, vcombine_s16, vcombine_u8, vdup_n_s16,
-    vdupq_n_s16, vdupq_n_s64, vdupq_n_u16, vdupq_n_u32, vget_high_s16, vget_high_u8, vget_low_s16,
-    vget_low_u8, vld1_u8, vld1q_s16, vld2q_u8, vmlal_s16, vmovl_u8, vmull_high_s16, vmull_s16,
+    vdupq_n_s16, vdupq_n_s32, vdupq_n_s64, vdupq_n_u16, vdupq_n_u32, vget_high_s16, vget_high_u8,
+    vget_low_s16, vget_low_u8, vld1_u8, vld1q_s16, vld2q_u8, vmlal_s16, vmovl_u8, vmull_s16,
     vmulq_s16, vpadalq_s32, vpaddlq_u16, vreinterpretq_s16_u16, vreinterpretq_u16_s16,
     vrshrn_n_s32, vshrn_n_u16, vst1q_s16, vst1q_u8, vsubq_s16,
 };
@@ -20,6 +20,10 @@ use super::{Bilinear, VALUE_SHIFT, WEIGHT_BITS, scalar};
 
 /// Lanes of one vector of 16-bit values.
 const LANES: usize = 8;
+
+/// Chunks whose products a 32-bit lane may sum before it is flushed to 64
+/// bits: 32 products of at most `8160 * 8160` stay below `2^31`.
+const DOT_FLUSH_CHUNKS: usize = 32;
 
 // The rounding shifts below are spelled as constants: the intrinsics take
 // them as const generics.
@@ -81,6 +85,10 @@ fn weighted(
 
 /// Eight bilinear pixel values from the taps at `p0` and `p1` (and one
 /// byte on), in [`super::VALUE_ONE`] units. Reads nine bytes from each.
+///
+/// # Safety
+///
+/// `p0` and `p1` must each be readable for nine bytes.
 #[target_feature(enable = "neon")]
 #[inline]
 unsafe fn pixel_lanes(p0: *const u8, p1: *const u8, t: &Taps) -> int16x8_t {
@@ -99,6 +107,10 @@ unsafe fn pixel_lanes(p0: *const u8, p1: *const u8, t: &Taps) -> int16x8_t {
 
 /// Eight bilinear derivatives from the taps at `p0` and `p1` (and one
 /// element on), at the Scharr scale. Reads nine elements from each.
+///
+/// # Safety
+///
+/// `p0` and `p1` must each be readable for nine elements.
 #[target_feature(enable = "neon")]
 #[inline]
 unsafe fn plane_lanes(p0: *const i16, p1: *const i16, t: &Taps) -> int16x8_t {
@@ -115,106 +127,165 @@ unsafe fn plane_lanes(p0: *const i16, p1: *const i16, t: &Taps) -> int16x8_t {
     vcombine_s16(vrshrn_n_s32::<14>(lo), vrshrn_n_s32::<14>(hi))
 }
 
-/// One window row of bilinear pixel values, in [`super::VALUE_ONE`] units.
-pub(super) fn interp_pixels(r0: &[u8], r1: &[u8], w: Bilinear, out: &mut [i16]) {
-    let size = out.len();
-    if size < LANES {
-        return scalar::interp_pixels(r0, r1, w, out);
-    }
+/// The starts of the eight-lane chunks covering a row of `size >= LANES`:
+/// the last chunk ends at `size`, overlapping its predecessor when `size` is
+/// not a multiple of [`LANES`].
+fn chunk_starts(size: usize) -> impl Iterator<Item = usize> {
+    let last = size - LANES;
+    let tail = (!last.is_multiple_of(LANES)).then_some(last);
+    (0..=last).step_by(LANES).chain(tail)
+}
+
+/// Checks that a window's taps lie inside `src`: rows `stride` apart from
+/// `origin`, `size + 1` taps each.
+#[inline]
+fn check_window(src_len: usize, stride: usize, origin: usize, size: usize) {
     assert!(
-        r0.len() > size && r1.len() > size,
-        "window rows are one tap longer"
+        origin + size * stride + size < src_len,
+        "window taps lie inside the source"
     );
-    // SAFETY: NEON is part of the AArch64 baseline; the chunks read up to
-    // `size + 1` elements of each row and write `size` of `out`.
-    unsafe { interp_pixels_neon(r0, r1, w, out) }
+}
+
+/// The bilinear pixel values of a window, in [`super::VALUE_ONE`] units.
+pub(super) fn interp_window_pixels(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    out: &mut [i16],
+) {
+    if size < LANES {
+        return scalar::interp_window_pixels(src, stride, origin, size, w, out);
+    }
+    check_window(src.len(), stride, origin, size);
+    assert!(out.len() >= size * size, "one value per window pixel");
+    // SAFETY: NEON is part of the AArch64 baseline; `check_window` covers
+    // every chunk's reads and `out` holds the `size * size` values.
+    unsafe { interp_window_pixels_neon(src, stride, origin, size, w, out) }
 }
 
 #[target_feature(enable = "neon")]
-unsafe fn interp_pixels_neon(r0: &[u8], r1: &[u8], w: Bilinear, out: &mut [i16]) {
-    let size = out.len();
+unsafe fn interp_window_pixels_neon(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    out: &mut [i16],
+) {
     let taps = Taps::new(w);
-    let mut start = 0;
-    loop {
-        let x = start.min(size - LANES);
-        // SAFETY: `x + LANES + 1 <= size + 1`, the rows' length; `x + LANES <= size`.
-        unsafe {
-            let value = pixel_lanes(r0.as_ptr().add(x), r1.as_ptr().add(x), &taps);
-            vst1q_s16(out.as_mut_ptr().add(x), value);
+    for wy in 0..size {
+        let top = origin + wy * stride;
+        let row = &mut out[wy * size..][..size];
+        for x in chunk_starts(size) {
+            // SAFETY: the chunk reads nine taps from each of two rows that
+            // `check_window` keeps inside `src`, and writes `LANES` values.
+            unsafe {
+                let value = pixel_lanes(
+                    src.as_ptr().add(top + x),
+                    src.as_ptr().add(top + stride + x),
+                    &taps,
+                );
+                vst1q_s16(row.as_mut_ptr().add(x), value);
+            }
         }
-        if x + LANES >= size {
-            break;
-        }
-        start += LANES;
     }
 }
 
-/// One window row of bilinear derivatives, at the Scharr scale.
-pub(super) fn interp_planes(r0: &[i16], r1: &[i16], w: Bilinear, out: &mut [i16]) {
-    let size = out.len();
+/// The bilinear derivatives of a window, at the Scharr scale.
+pub(super) fn interp_window_planes(
+    src: &[i16],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    out: &mut [i16],
+) {
     if size < LANES {
-        return scalar::interp_planes(r0, r1, w, out);
+        return scalar::interp_window_planes(src, stride, origin, size, w, out);
     }
-    assert!(
-        r0.len() > size && r1.len() > size,
-        "window rows are one tap longer"
-    );
-    // SAFETY: as for `interp_pixels`.
-    unsafe { interp_planes_neon(r0, r1, w, out) }
+    check_window(src.len(), stride, origin, size);
+    assert!(out.len() >= size * size, "one derivative per window pixel");
+    // SAFETY: as for `interp_window_pixels`.
+    unsafe { interp_window_planes_neon(src, stride, origin, size, w, out) }
 }
 
 #[target_feature(enable = "neon")]
-unsafe fn interp_planes_neon(r0: &[i16], r1: &[i16], w: Bilinear, out: &mut [i16]) {
-    let size = out.len();
+unsafe fn interp_window_planes_neon(
+    src: &[i16],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    out: &mut [i16],
+) {
     let taps = Taps::new(w);
-    let mut start = 0;
-    loop {
-        let x = start.min(size - LANES);
-        // SAFETY: as for `interp_pixels_neon`.
-        unsafe {
-            let value = plane_lanes(r0.as_ptr().add(x), r1.as_ptr().add(x), &taps);
-            vst1q_s16(out.as_mut_ptr().add(x), value);
+    for wy in 0..size {
+        let top = origin + wy * stride;
+        let row = &mut out[wy * size..][..size];
+        for x in chunk_starts(size) {
+            // SAFETY: as for `interp_window_pixels_neon`.
+            unsafe {
+                let value = plane_lanes(
+                    src.as_ptr().add(top + x),
+                    src.as_ptr().add(top + stride + x),
+                    &taps,
+                );
+                vst1q_s16(row.as_mut_ptr().add(x), value);
+            }
         }
-        if x + LANES >= size {
-            break;
-        }
-        start += LANES;
     }
 }
 
-/// One window row of the residual: the bilinear pixel values minus the
-/// previous patch's values, in [`super::VALUE_ONE`] units.
-pub(super) fn difference_row(r0: &[u8], r1: &[u8], w: Bilinear, values: &[i16], out: &mut [i16]) {
-    let size = out.len();
+/// The residual of a window: its bilinear pixel values minus the previous
+/// patch's `values`, in [`super::VALUE_ONE`] units.
+pub(super) fn difference_window(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    out: &mut [i16],
+) {
     if size < LANES {
-        return scalar::difference_row(r0, r1, w, values, out);
+        return scalar::difference_window(src, stride, origin, size, w, values, out);
     }
-    assert!(
-        r0.len() > size && r1.len() > size,
-        "window rows are one tap longer"
-    );
-    assert!(values.len() >= size, "one patch value per window pixel");
-    // SAFETY: as for `interp_pixels`; `values` holds `size` elements.
-    unsafe { difference_row_neon(r0, r1, w, values, out) }
+    check_window(src.len(), stride, origin, size);
+    assert!(values.len() >= size * size && out.len() >= size * size);
+    // SAFETY: as for `interp_window_pixels`; `values` and `out` hold the
+    // `size * size` window pixels.
+    unsafe { difference_window_neon(src, stride, origin, size, w, values, out) }
 }
 
 #[target_feature(enable = "neon")]
-unsafe fn difference_row_neon(r0: &[u8], r1: &[u8], w: Bilinear, values: &[i16], out: &mut [i16]) {
-    let size = out.len();
+unsafe fn difference_window_neon(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    out: &mut [i16],
+) {
     let taps = Taps::new(w);
-    let mut start = 0;
-    loop {
-        let x = start.min(size - LANES);
-        // SAFETY: as for `interp_pixels_neon`, and `x + LANES <= values.len()`.
-        unsafe {
-            let value = pixel_lanes(r0.as_ptr().add(x), r1.as_ptr().add(x), &taps);
-            let patch = vld1q_s16(values.as_ptr().add(x));
-            vst1q_s16(out.as_mut_ptr().add(x), vsubq_s16(value, patch));
+    for wy in 0..size {
+        let top = origin + wy * stride;
+        for x in chunk_starts(size) {
+            let index = wy * size + x;
+            // SAFETY: as for `interp_window_pixels_neon`; `index + LANES`
+            // stays inside the `size * size` window.
+            unsafe {
+                let value = pixel_lanes(
+                    src.as_ptr().add(top + x),
+                    src.as_ptr().add(top + stride + x),
+                    &taps,
+                );
+                let patch = vld1q_s16(values.as_ptr().add(index));
+                vst1q_s16(out.as_mut_ptr().add(index), vsubq_s16(value, patch));
+            }
         }
-        if x + LANES >= size {
-            break;
-        }
-        start += LANES;
     }
 }
 
@@ -228,20 +299,29 @@ pub(super) fn dot(a: &[i16], b: &[i16]) -> i64 {
     head + scalar::dot(&a[full..n], &b[full..n])
 }
 
-/// Products widened to 32 bits (each at most 2^26 in magnitude) and summed
-/// into 64-bit lanes.
+/// Products accumulate in 32-bit lanes, flushed to 64 bits every
+/// [`DOT_FLUSH_CHUNKS`] chunks, so the sums are exact.
 #[target_feature(enable = "neon")]
 unsafe fn dot_neon(a: &[i16], b: &[i16]) -> i64 {
-    let mut acc: int64x2_t = vdupq_n_s64(0);
+    let chunks = a.len() / LANES;
+    let mut total: int64x2_t = vdupq_n_s64(0);
     let mut i = 0;
-    while i < a.len() {
-        // SAFETY: `i + LANES <= a.len() == b.len()`.
-        let (x, y) = unsafe { (vld1q_s16(a.as_ptr().add(i)), vld1q_s16(b.as_ptr().add(i))) };
-        acc = vpadalq_s32(acc, vmull_s16(vget_low_s16(x), vget_low_s16(y)));
-        acc = vpadalq_s32(acc, vmull_high_s16(x, y));
-        i += LANES;
+    let mut done = 0;
+    while done < chunks {
+        let block = (chunks - done).min(DOT_FLUSH_CHUNKS);
+        let (mut lo, mut hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
+        for _ in 0..block {
+            // SAFETY: `i + LANES <= a.len() == b.len()`.
+            let (x, y) = unsafe { (vld1q_s16(a.as_ptr().add(i)), vld1q_s16(b.as_ptr().add(i))) };
+            lo = vmlal_s16(lo, vget_low_s16(x), vget_low_s16(y));
+            hi = vmlal_s16(hi, vget_high_s16(x), vget_high_s16(y));
+            i += LANES;
+        }
+        total = vpadalq_s32(total, lo);
+        total = vpadalq_s32(total, hi);
+        done += block;
     }
-    vaddvq_s64(acc)
+    vaddvq_s64(total)
 }
 
 /// The exact sum of absolute values.
@@ -274,7 +354,7 @@ pub(super) fn reduce_row(top: &[u8], bottom: &[u8], out: &mut [u8]) {
         return scalar::reduce_row(top, bottom, out);
     }
     assert!(top.len() >= 2 * width && bottom.len() >= 2 * width);
-    // SAFETY: as for `interp_pixels`: 2x + 32 <= 2 * width for every step.
+    // SAFETY: as for `interp_window_pixels`: 2x + 32 <= 2 * width for every step.
     unsafe { reduce_row_neon(top, bottom, out) }
 }
 
@@ -326,7 +406,7 @@ pub(super) fn scharr_vertical(
     }
     assert!(above.len() >= width && row.len() >= width && below.len() >= width);
     assert!(diff.len() >= width);
-    // SAFETY: as for `interp_pixels`, with eight-wide chunks inside `width`.
+    // SAFETY: as for `interp_window_pixels`, with eight-wide chunks inside `width`.
     unsafe { scharr_vertical_neon(above, row, below, smooth, diff) }
 }
 
@@ -340,9 +420,7 @@ unsafe fn scharr_vertical_neon(
 ) {
     let width = smooth.len();
     let (three, ten) = (vdupq_n_s16(3), vdupq_n_s16(10));
-    let mut start = 0;
-    loop {
-        let x = start.min(width - LANES);
+    for x in chunk_starts(width) {
         // SAFETY: `x + LANES <= width`, inside every row and the outputs.
         unsafe {
             let load = |p: *const u8| vreinterpretq_s16_u16(vmovl_u8(vld1_u8(p)));
@@ -353,10 +431,6 @@ unsafe fn scharr_vertical_neon(
             vst1q_s16(smooth.as_mut_ptr().add(x), sum);
             vst1q_s16(diff.as_mut_ptr().add(x), vsubq_s16(b, a));
         }
-        if x + LANES >= width {
-            break;
-        }
-        start += LANES;
     }
 }
 
@@ -373,7 +447,7 @@ pub(super) fn scharr_horizontal(
         return scalar::scharr_horizontal(smooth, diff, out_x, out_y);
     }
     assert!(diff.len() >= width && out_x.len() >= width && out_y.len() >= width);
-    // SAFETY: as for `interp_pixels`; the steps cover columns `1..width - 1`.
+    // SAFETY: as for `interp_window_pixels`; the steps cover columns `1..width - 1`.
     unsafe { scharr_horizontal_neon(smooth, diff, out_x, out_y) }
 }
 
@@ -444,6 +518,56 @@ mod tests {
     }
 
     #[test]
+    fn window_kernels_match_scalar_exactly() {
+        let mut rng = Lcg(7);
+        for size in (1..=30).chain([41, 64]) {
+            for _ in 0..40 {
+                let w = Bilinear::new(rng.fraction(), rng.fraction());
+                // A window inside a source with a row of slack on each side.
+                let stride = size + 1 + (rng.next() % 5) as usize;
+                let origin = (rng.next() % 4) as usize;
+                let len = origin + size * stride + size + 1 + stride;
+                let pixels: Vec<u8> = (0..len).map(|_| rng.pixel()).collect();
+                let derivs_x: Vec<i16> = (0..len).map(|_| rng.derivative()).collect();
+                let derivs_y: Vec<i16> = (0..len).map(|_| rng.derivative()).collect();
+                let values: Vec<i16> = (0..size * size).map(|_| rng.pixel() as i16 * 32).collect();
+
+                let (mut want, mut got) = (vec![0i16; size * size], vec![0i16; size * size]);
+                scalar::interp_window_pixels(&pixels, stride, origin, size, w, &mut want);
+                interp_window_pixels(&pixels, stride, origin, size, w, &mut got);
+                assert_eq!(got, want, "interp_window_pixels size {size}");
+
+                scalar::interp_window_planes(&derivs_x, stride, origin, size, w, &mut want);
+                interp_window_planes(&derivs_x, stride, origin, size, w, &mut got);
+                assert_eq!(got, want, "interp_window_planes size {size}");
+
+                scalar::difference_window(&pixels, stride, origin, size, w, &values, &mut want);
+                difference_window(&pixels, stride, origin, size, w, &values, &mut got);
+                assert_eq!(got, want, "difference_window size {size}");
+
+                let (x, y) = (&derivs_x[..size * size], &derivs_y[..size * size]);
+                assert_eq!(dot(x, y), scalar::dot(x, y), "dot size {size}");
+                assert_eq!(dot(x, x), scalar::dot(x, x), "dot size {size}");
+                assert_eq!(
+                    abs_sum(&want),
+                    scalar::abs_sum(&want),
+                    "abs_sum size {size}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn dot_stays_exact_at_the_flush_bound() {
+        // Every product at the extreme 8160 * 8160, over several flush blocks.
+        for len in [8, 255, 256, 257, 441, 1000] {
+            let a = vec![8160i16; len];
+            let b = vec![-8160i16; len];
+            assert_eq!(dot(&a, &b), scalar::dot(&a, &b), "len {len}");
+        }
+    }
+
+    #[test]
     fn build_kernels_match_scalar_exactly() {
         let mut rng = Lcg(11);
         for width in (1..=40).chain([63, 64, 65, 1280]) {
@@ -475,44 +599,6 @@ mod tests {
             scalar::reduce_row(&top, &bottom, &mut want);
             reduce_row(&top, &bottom, &mut got);
             assert_eq!(got, want, "reduce width {width}");
-        }
-    }
-
-    #[test]
-    fn window_kernels_match_scalar_exactly() {
-        let mut rng = Lcg(7);
-        for size in (1..=30).chain([41, 64]) {
-            for _ in 0..40 {
-                let w = Bilinear::new(rng.fraction(), rng.fraction());
-                let row = size + 1;
-                let p0: Vec<u8> = (0..row).map(|_| rng.pixel()).collect();
-                let p1: Vec<u8> = (0..row).map(|_| rng.pixel()).collect();
-                let g0: Vec<i16> = (0..row).map(|_| rng.derivative()).collect();
-                let g1: Vec<i16> = (0..row).map(|_| rng.derivative()).collect();
-                let values: Vec<i16> = (0..size).map(|_| rng.pixel() as i16 * 32).collect();
-
-                let (mut want, mut got) = (vec![0i16; size], vec![0i16; size]);
-                scalar::interp_pixels(&p0, &p1, w, &mut want);
-                interp_pixels(&p0, &p1, w, &mut got);
-                assert_eq!(got, want, "interp_pixels size {size}");
-
-                scalar::interp_planes(&g0, &g1, w, &mut want);
-                interp_planes(&g0, &g1, w, &mut got);
-                assert_eq!(got, want, "interp_planes size {size}");
-
-                scalar::difference_row(&p0, &p1, w, &values, &mut want);
-                difference_row(&p0, &p1, w, &values, &mut got);
-                assert_eq!(got, want, "difference_row size {size}");
-
-                let (x, y) = (&g0[..size], &g1[..size]);
-                assert_eq!(dot(x, y), scalar::dot(x, y), "dot size {size}");
-                assert_eq!(dot(x, x), scalar::dot(x, x), "dot size {size}");
-                assert_eq!(
-                    abs_sum(&want),
-                    scalar::abs_sum(&want),
-                    "abs_sum size {size}"
-                );
-            }
         }
     }
 }

@@ -48,8 +48,8 @@
 //! integer, so the two compute identical results.
 
 use crate::{
-    EidosResult, FlowVector, MotionPoint, SparseFlowObservation, SparseFlowStatus,
-    SparseLucasKanade, SparseLucasKanadeArgs, SparseLucasKanadeConfig,
+    EidosResult, FlowVector, FrameGeneration, MotionPoint, SparseFlowObservation, SparseFlowStatus,
+    SparseLucasKanade, SparseLucasKanadeArgs, SparseLucasKanadeConfig, SparseLucasKanadeStages,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -125,13 +125,50 @@ impl SparseLucasKanade {
         self.config
     }
 
+    /// The work and time of the calls so far (see [`SparseLucasKanadeStages`]).
+    pub fn stage_stats(&self) -> SparseLucasKanadeStages {
+        self.workspace.stages
+    }
+
+    /// Clears the stage counters and timings.
+    pub fn reset_stage_stats(&mut self) {
+        self.workspace.stages = SparseLucasKanadeStages::default();
+    }
+
     /// Tracks `args.points`, replacing `out` with one observation per point.
     pub fn track_into(
         &mut self,
         args: SparseLucasKanadeArgs<'_>,
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
-        self.track_impl(args, None, out)
+        self.track_impl(args, None, Chain::Untracked, out)
+    }
+
+    /// [`track_into`](Self::track_into) for a sequence of frames. The frame
+    /// passed as `args.current` with `current_generation` stays packed: a
+    /// later call that passes it as `args.prev` with the same
+    /// `prev_generation` reuses that pyramid instead of packing the frame
+    /// again. The caller guarantees the identity: a generation names one set
+    /// of pixels. Then `args.prev`'s pixels are not read. A `prev_generation`
+    /// that is not the last call's `current_generation` (or a different size
+    /// or pyramid) packs `args.prev` as `track_into` does, so an unknown
+    /// generation is safe, only a wrong one is not.
+    pub fn track_chained_into(
+        &mut self,
+        args: SparseLucasKanadeArgs<'_>,
+        prev_generation: FrameGeneration,
+        current_generation: FrameGeneration,
+        out: &mut Vec<SparseFlowObservation>,
+    ) -> EidosResult<()> {
+        self.track_impl(
+            args,
+            None,
+            Chain::Chained {
+                prev: prev_generation,
+                current: current_generation,
+            },
+            out,
+        )
     }
 
     /// [`track_into`](Self::track_into) starting each point from a guess of
@@ -153,13 +190,14 @@ impl SparseLucasKanade {
                 reason: "sparse Lucas-Kanade guesses must be finite",
             });
         }
-        self.track_impl(args, Some(guesses), out)
+        self.track_impl(args, Some(guesses), Chain::Untracked, out)
     }
 
     fn track_impl(
         &mut self,
         args: SparseLucasKanadeArgs<'_>,
         guesses: Option<&[MotionPoint]>,
+        chain: Chain,
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
         let config = self.config;
@@ -181,12 +219,43 @@ impl SparseLucasKanade {
                 validate_flow_points(args.points, width, height)?;
                 let path = luma_pair_path(prev_rows.kind(), current_rows.kind());
                 let levels = pyramid_level_count(config, width, height);
-                workspace.build(args.prev, args.current, levels)?;
+                let reuse = match chain {
+                    Chain::Chained { prev, .. } => matches!(
+                        workspace.chain,
+                        Some(key) if key.generation == prev
+                            && key.width == width
+                            && key.height == height
+                            && key.levels == levels
+                    ),
+                    Chain::Untracked => false,
+                };
+                workspace.chain = None;
+                let mark = clock::mark();
+                let prev_for_build = if reuse { None } else { Some(args.prev) };
+                workspace.build(prev_for_build, args.current, levels)?;
+                workspace.chain = match chain {
+                    Chain::Chained { current, .. } => Some(ChainKey {
+                        generation: current,
+                        width,
+                        height,
+                        levels,
+                    }),
+                    Chain::Untracked => None,
+                };
+                workspace.stages.build_ns += clock::elapsed_ns(mark);
+                workspace.stages.calls += 1;
+                workspace.stages.points += args.points.len() as u64;
                 let window = Window::new(config.window_radius as usize);
                 workspace.patch.resize(window.area());
                 out.clear();
                 out.reserve(args.points.len());
+                if let Some(&first) = args.points.first() {
+                    prefetch_point(&workspace.levels, &window, first);
+                }
                 for (index, &point) in args.points.iter().enumerate() {
+                    if let Some(&next) = args.points.get(index + 1) {
+                        prefetch_point(&workspace.levels, &window, next);
+                    }
                     let guess = guesses.map(|guesses| guesses[index]);
                     out.push(track_point(workspace, &window, config, point, guess));
                 }
@@ -197,6 +266,36 @@ impl SparseLucasKanade {
                 Ok(((), run))
             },
         )
+    }
+}
+
+/// Stage clocks: real under the `stage-timing` feature, zero otherwise.
+#[cfg(feature = "stage-timing")]
+mod clock {
+    pub(super) type Mark = std::time::Instant;
+
+    #[inline]
+    pub(super) fn mark() -> Mark {
+        std::time::Instant::now()
+    }
+
+    #[inline]
+    pub(super) fn elapsed_ns(mark: Mark) -> u64 {
+        mark.elapsed().as_nanos() as u64
+    }
+}
+
+/// Stage clocks: real under the `stage-timing` feature, zero otherwise.
+#[cfg(not(feature = "stage-timing"))]
+mod clock {
+    pub(super) type Mark = ();
+
+    #[inline]
+    pub(super) fn mark() -> Mark {}
+
+    #[inline]
+    pub(super) fn elapsed_ns(_mark: Mark) -> u64 {
+        0
     }
 }
 
@@ -213,6 +312,26 @@ fn pyramid_level_count(config: SparseLucasKanadeConfig, width: usize, height: us
     levels
 }
 
+/// What a tracking call knows about its frames' pixels.
+#[derive(Clone, Copy)]
+enum Chain {
+    Untracked,
+    Chained {
+        prev: FrameGeneration,
+        current: FrameGeneration,
+    },
+}
+
+/// The frame whose packed pyramid a workspace keeps as its current levels,
+/// and the shape of that pyramid.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ChainKey {
+    generation: FrameGeneration,
+    width: usize,
+    height: usize,
+    levels: usize,
+}
+
 /// The packed pyramids of the previous and current frame and the previous
 /// frame's Scharr derivatives, kept between calls.
 #[derive(Default)]
@@ -220,6 +339,10 @@ pub struct LucasKanadeWorkspace {
     levels: Vec<Level>,
     scharr: ScharrRows,
     patch: Patch,
+    gather: Gather,
+    stages: SparseLucasKanadeStages,
+    /// The frame whose pyramid the current levels hold, when the caller named it.
+    chain: Option<ChainKey>,
 }
 
 /// One pyramid level, packed without row padding.
@@ -260,8 +383,19 @@ impl LucasKanadeWorkspace {
     /// `(a + b + c + d + 2) / 4` of [`eidos_filter::ImagePyramid`], odd
     /// remainders dropped), and every level's previous-frame Scharr
     /// derivatives follow it.
-    fn build(&mut self, prev: &FrameLease, current: &FrameLease, levels: usize) -> EidosResult<()> {
+    fn build(
+        &mut self,
+        prev: Option<&FrameLease>,
+        current: &FrameLease,
+        levels: usize,
+    ) -> EidosResult<()> {
         self.levels.resize_with(levels, Level::default);
+        if prev.is_none() {
+            // The last build's current levels are the previous frame.
+            for level in &mut self.levels {
+                core::mem::swap(&mut level.prev, &mut level.current);
+            }
+        }
         let LucasKanadeWorkspace {
             levels: packed,
             scharr,
@@ -270,26 +404,36 @@ impl LucasKanadeWorkspace {
         for index in 0..levels {
             let (done, rest) = packed.split_at_mut(index);
             let level = &mut rest[0];
-            if let Some(parent) = done.last() {
-                level.width = parent.width / 2;
-                level.height = parent.height / 2;
-                reduce_2x2(
-                    &parent.prev,
-                    parent.width,
-                    &mut level.prev,
-                    level.width,
-                    level.height,
-                );
-                reduce_2x2(
-                    &parent.current,
-                    parent.width,
-                    &mut level.current,
-                    level.width,
-                    level.height,
-                );
-            } else {
-                (level.width, level.height) = pack_luma(prev, &mut level.prev)?;
-                pack_luma(current, &mut level.current)?;
+            let parent = done.last();
+            match parent {
+                Some(parent) => {
+                    level.width = parent.width / 2;
+                    level.height = parent.height / 2;
+                    reduce_2x2(
+                        &parent.current,
+                        parent.width,
+                        &mut level.current,
+                        level.width,
+                        level.height,
+                    );
+                }
+                None => {
+                    (level.width, level.height) = pack_luma(current, &mut level.current)?;
+                }
+            }
+            if let Some(prev) = prev {
+                match parent {
+                    Some(parent) => reduce_2x2(
+                        &parent.prev,
+                        parent.width,
+                        &mut level.prev,
+                        level.width,
+                        level.height,
+                    ),
+                    None => {
+                        pack_luma(prev, &mut level.prev)?;
+                    }
+                }
             }
             scharr_gradient(
                 &level.prev,
@@ -489,6 +633,80 @@ fn round_values(acc: i32) -> i32 {
     (acc + (1 << (VALUE_SHIFT - 1))) >> VALUE_SHIFT
 }
 
+/// Index of a derivative tap outside its level: it reads zero.
+const OUTSIDE: usize = usize::MAX;
+
+/// Scratch for windows that reach outside their level. Their taps are
+/// gathered once into contiguous rows (pixels reflected at the border,
+/// derivatives zero outside, as OpenCV pads its pyramids), so the window
+/// kernels read them exactly as they read windows inside the level.
+#[derive(Default)]
+struct Gather {
+    pixel_cols: Vec<usize>,
+    pixel_rows: Vec<usize>,
+    deriv_cols: Vec<usize>,
+    deriv_rows: Vec<usize>,
+    prev_values: Vec<u8>,
+    prev_dx: Vec<i16>,
+    prev_dy: Vec<i16>,
+    current_values: Vec<u8>,
+}
+
+/// The reflect-101 source index of each of `count` taps from `start`.
+fn pixel_axis(start: isize, count: usize, len: usize, out: &mut Vec<usize>) {
+    out.clear();
+    out.extend((0..count).map(|i| reflect101(start + i as isize, len)));
+}
+
+/// The source index of each of `count` derivative taps from `start`, or
+/// [`OUTSIDE`].
+fn derivative_axis(start: isize, count: usize, len: usize, out: &mut Vec<usize>) {
+    out.clear();
+    out.extend((0..count).map(|i| {
+        let p = start + i as isize;
+        if p < 0 || p as usize >= len {
+            OUTSIDE
+        } else {
+            p as usize
+        }
+    }));
+}
+
+/// Gathers the pixel taps `rows` x `cols` of a `width`-wide image.
+fn gather_pixels(src: &[u8], width: usize, cols: &[usize], rows: &[usize], dst: &mut Vec<u8>) {
+    let n = cols.len();
+    dst.resize(n * rows.len(), 0);
+    for (r, &y) in rows.iter().enumerate() {
+        let line = &src[y * width..][..width];
+        for (o, &x) in dst[r * n..][..n].iter_mut().zip(cols) {
+            *o = line[x];
+        }
+    }
+}
+
+/// Gathers the derivative taps `rows` x `cols`, zero where [`OUTSIDE`].
+fn gather_derivatives(
+    src: &[i16],
+    width: usize,
+    cols: &[usize],
+    rows: &[usize],
+    dst: &mut Vec<i16>,
+) {
+    let n = cols.len();
+    dst.resize(n * rows.len(), 0);
+    for (r, &y) in rows.iter().enumerate() {
+        let out = &mut dst[r * n..][..n];
+        if y == OUTSIDE {
+            out.fill(0);
+            continue;
+        }
+        let line = &src[y * width..][..width];
+        for (o, &x) in out.iter_mut().zip(cols) {
+            *o = if x == OUTSIDE { 0 } else { line[x] };
+        }
+    }
+}
+
 /// Samples the previous window and its derivatives with top-left at `x0`
 /// (sub-pixel), returning the spatial gradient matrix `(a11, a12, a22)` at
 /// OpenCV's scale.
@@ -498,92 +716,60 @@ fn sample_prev_patch(
     x0: isize,
     y0: isize,
     weights: Bilinear,
+    gather: &mut Gather,
     patch: &mut Patch,
 ) -> (f32, f32, f32) {
     let (width, height, size) = (level.width, level.height, window.size);
-    if window_inside(x0, y0, size, width, height) {
-        let (x0, y0) = (x0 as usize, y0 as usize);
-        for wy in 0..size {
-            let top = (y0 + wy) * width + x0;
-            let bottom = top + width;
-            let out = wy * size..(wy + 1) * size;
-            kernel::interp_pixels(
-                &level.prev[top..top + size + 1],
-                &level.prev[bottom..bottom + size + 1],
-                weights,
-                &mut patch.values[out.clone()],
-            );
-            kernel::interp_planes(
-                &level.grad_x[top..top + size + 1],
-                &level.grad_x[bottom..bottom + size + 1],
-                weights,
-                &mut patch.dx[out.clone()],
-            );
-            kernel::interp_planes(
-                &level.grad_y[top..top + size + 1],
-                &level.grad_y[bottom..bottom + size + 1],
-                weights,
-                &mut patch.dy[out],
-            );
-        }
+    let taps = size + 1;
+    let (values, dx, dy, stride, origin) = if window_inside(x0, y0, size, width, height) {
+        (
+            &level.prev[..],
+            &level.grad_x[..],
+            &level.grad_y[..],
+            width,
+            y0 as usize * width + x0 as usize,
+        )
     } else {
-        for wy in 0..size {
-            for wx in 0..size {
-                let (x, y) = (x0 + wx as isize, y0 + wy as isize);
-                let i = wy * size + wx;
-                patch.values[i] = bordered_value(&level.prev, width, height, x, y, weights);
-                patch.dx[i] = bordered_plane(&level.grad_x, width, height, x, y, weights);
-                patch.dy[i] = bordered_plane(&level.grad_y, width, height, x, y, weights);
-            }
-        }
-    }
+        pixel_axis(x0, taps, width, &mut gather.pixel_cols);
+        pixel_axis(y0, taps, height, &mut gather.pixel_rows);
+        derivative_axis(x0, taps, width, &mut gather.deriv_cols);
+        derivative_axis(y0, taps, height, &mut gather.deriv_rows);
+        gather_pixels(
+            &level.prev,
+            width,
+            &gather.pixel_cols,
+            &gather.pixel_rows,
+            &mut gather.prev_values,
+        );
+        gather_derivatives(
+            &level.grad_x,
+            width,
+            &gather.deriv_cols,
+            &gather.deriv_rows,
+            &mut gather.prev_dx,
+        );
+        gather_derivatives(
+            &level.grad_y,
+            width,
+            &gather.deriv_cols,
+            &gather.deriv_rows,
+            &mut gather.prev_dy,
+        );
+        (
+            &gather.prev_values[..],
+            &gather.prev_dx[..],
+            &gather.prev_dy[..],
+            taps,
+            0,
+        )
+    };
+    kernel::interp_window_pixels(values, stride, origin, size, weights, &mut patch.values);
+    kernel::interp_window_planes(dx, stride, origin, size, weights, &mut patch.dx);
+    kernel::interp_window_planes(dy, stride, origin, size, weights, &mut patch.dy);
     let a11 = kernel::dot(&patch.dx, &patch.dx) as f32 * GRADIENT_SCALE;
     let a12 = kernel::dot(&patch.dx, &patch.dy) as f32 * GRADIENT_SCALE;
     let a22 = kernel::dot(&patch.dy, &patch.dy) as f32 * GRADIENT_SCALE;
     (a11, a12, a22)
-}
-
-/// One bilinear value of a reflect-101 bordered image, in [`VALUE_ONE`]
-/// units.
-#[inline]
-fn bordered_value(
-    image: &[u8],
-    width: usize,
-    height: usize,
-    x: isize,
-    y: isize,
-    w: Bilinear,
-) -> i16 {
-    let (x0, x1) = (reflect101(x, width), reflect101(x + 1, width));
-    let (y0, y1) = (reflect101(y, height), reflect101(y + 1, height));
-    let acc = image[y0 * width + x0] as i32 * w.w00
-        + image[y0 * width + x1] as i32 * w.w01
-        + image[y1 * width + x0] as i32 * w.w10
-        + image[y1 * width + x1] as i32 * w.w11;
-    round_values(acc) as i16
-}
-
-/// One bilinear derivative of a bordered plane at `(x, y)`: zero outside
-/// the level, as OpenCV pads its derivative images.
-#[inline]
-fn bordered_plane(
-    plane: &[i16],
-    width: usize,
-    height: usize,
-    x: isize,
-    y: isize,
-    w: Bilinear,
-) -> i16 {
-    let at = |x: isize, y: isize| -> i32 {
-        if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
-            0
-        } else {
-            plane[y as usize * width + x as usize] as i32
-        }
-    };
-    let acc =
-        at(x, y) * w.w00 + at(x + 1, y) * w.w01 + at(x, y + 1) * w.w10 + at(x + 1, y + 1) * w.w11;
-    round_weights(acc) as i16
 }
 
 /// Fills `patch.diff` with the residual of the current window with top-left
@@ -594,31 +780,83 @@ fn fill_difference(
     x0: isize,
     y0: isize,
     weights: Bilinear,
+    gather: &mut Gather,
     patch: &mut Patch,
 ) {
     let (width, height, size) = (level.width, level.height, window.size);
-    let image = &level.current;
-    if window_inside(x0, y0, size, width, height) {
-        let (x0, y0) = (x0 as usize, y0 as usize);
-        for wy in 0..size {
-            let top = (y0 + wy) * width + x0;
-            let bottom = top + width;
-            let row = wy * size..(wy + 1) * size;
-            kernel::difference_row(
-                &image[top..top + size + 1],
-                &image[bottom..bottom + size + 1],
-                weights,
-                &patch.values[row.clone()],
-                &mut patch.diff[row],
-            );
-        }
+    let taps = size + 1;
+    let (image, stride, origin) = if window_inside(x0, y0, size, width, height) {
+        (&level.current[..], width, y0 as usize * width + x0 as usize)
     } else {
-        for wy in 0..size {
-            for wx in 0..size {
-                let (x, y) = (x0 + wx as isize, y0 + wy as isize);
-                let index = wy * size + wx;
-                let value = bordered_value(image, width, height, x, y, weights);
-                patch.diff[index] = value - patch.values[index];
+        pixel_axis(x0, taps, width, &mut gather.pixel_cols);
+        pixel_axis(y0, taps, height, &mut gather.pixel_rows);
+        gather_pixels(
+            &level.current,
+            width,
+            &gather.pixel_cols,
+            &gather.pixel_rows,
+            &mut gather.current_values,
+        );
+        (&gather.current_values[..], taps, 0)
+    };
+    kernel::difference_window(
+        image,
+        stride,
+        origin,
+        size,
+        weights,
+        &patch.values,
+        &mut patch.diff,
+    );
+}
+
+/// Starts loading the cache line at `p`. A hint only: it never faults and
+/// changes no result. On AArch64 it is a `prfm`, which does not hold up the
+/// pipeline, so a point's window rows miss in parallel.
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[inline(always)]
+#[allow(unsafe_code)]
+fn prefetch(p: *const u8) {
+    // SAFETY: `prfm` only hints the cache; it reads and writes no memory
+    // architecturally and cannot fault.
+    unsafe {
+        core::arch::asm!(
+            "prfm pldl1keep, [{0}]",
+            in(reg) p,
+            options(nostack, preserves_flags, readonly)
+        );
+    }
+}
+
+/// No prefetch on this build.
+#[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+#[inline(always)]
+fn prefetch(_p: *const u8) {}
+
+/// Starts loading the windows of `point` on every level: each level's
+/// previous and current taps, row by row (the first and last byte of each
+/// row, so two cache lines per row and array), so that the point finds them
+/// cached. The windows start where the point starts without a guess; a
+/// prefetch that misses its window only costs a load.
+fn prefetch_point(levels: &[Level], window: &Window, point: MotionPoint) {
+    let (size, half) = (window.size, window.half);
+    for (level_index, level) in levels.iter().enumerate() {
+        if level.width == 0 || level.height == 0 {
+            continue;
+        }
+        let scale = 1.0 / (1u32 << level_index) as f32;
+        let x0 = (point.x * scale - half).floor() as isize;
+        let y0 = (point.y * scale - half).floor() as isize;
+        let x_first = x0.clamp(0, level.width as isize - 1) as usize;
+        let x_last = (x0 + size as isize).clamp(0, level.width as isize - 1) as usize;
+        for row in 0..=size {
+            let y = (y0 + row as isize).clamp(0, level.height as isize - 1) as usize;
+            let i = y * level.width;
+            for index in [i + x_first, i + x_last] {
+                prefetch(level.prev[index..].as_ptr());
+                prefetch(level.current[index..].as_ptr());
+                prefetch(level.grad_x[index..].as_ptr().cast());
+                prefetch(level.grad_y[index..].as_ptr().cast());
             }
         }
     }
@@ -640,6 +878,8 @@ fn track_point(
 ) -> SparseFlowObservation {
     let levels = &workspace.levels;
     let patch = &mut workspace.patch;
+    let gather = &mut workspace.gather;
+    let stages = &mut workspace.stages;
     let half = window.half;
     let area = window.area() as f32;
     let epsilon_squared = config.epsilon * config.epsilon;
@@ -665,7 +905,9 @@ fn track_point(
             }
             continue;
         }
-        let (a11, a12, a22) = sample_prev_patch(level, window, px, py, prev_weights, patch);
+        let mark = clock::mark();
+        let (a11, a12, a22) = sample_prev_patch(level, window, px, py, prev_weights, gather, patch);
+        stages.prep_ns += clock::elapsed_ns(mark);
         let determinant = a11 * a22 - a12 * a12;
         let min_eigenvalue =
             (a22 + a11 - ((a11 - a22) * (a11 - a22) + 4.0 * a12 * a12).sqrt()) / (2.0 * area);
@@ -678,7 +920,10 @@ fn track_point(
         let inverse = 1.0 / determinant;
         let (mut x, mut y) = (next_x - half, next_y - half);
         let mut previous_step = (0.0f32, 0.0f32);
+        let iterate_mark = clock::mark();
+        let mut used = 0u64;
         for iteration in 0..config.max_iterations {
+            used += 1;
             let (nx, ny, weights) = split_point(x, y);
             if window_lost(nx, ny, window.size, level.width, level.height) {
                 if level_index == 0 {
@@ -686,7 +931,7 @@ fn track_point(
                 }
                 break;
             }
-            fill_difference(level, window, nx, ny, weights, patch);
+            fill_difference(level, window, nx, ny, weights, gather, patch);
             let b1 = kernel::dot(&patch.diff, &patch.dx) as f32 * GRADIENT_SCALE;
             let b2 = kernel::dot(&patch.diff, &patch.dy) as f32 * GRADIENT_SCALE;
             let step = (
@@ -708,6 +953,13 @@ fn track_point(
             }
             previous_step = step;
         }
+        stages.iterate_ns += clock::elapsed_ns(iterate_mark);
+        let slot = level_index.min(15);
+        stages.point_levels[slot] += 1;
+        stages.iterations[slot] += used;
+        if used == u64::from(config.max_iterations) {
+            stages.full_iterations[slot] += 1;
+        }
         next_x = x + half;
         next_y = y + half;
         if level_index == 0 && status == SparseFlowStatus::Tracked {
@@ -715,8 +967,10 @@ fn track_point(
             if window_lost(nx, ny, window.size, level.width, level.height) {
                 status = SparseFlowStatus::OutOfBounds;
             } else {
-                fill_difference(level, window, nx, ny, weights, patch);
+                let mark = clock::mark();
+                fill_difference(level, window, nx, ny, weights, gather, patch);
                 error = kernel::abs_sum(&patch.diff) as f32 / VALUE_ONE / area;
+                stages.error_ns += clock::elapsed_ns(mark);
             }
         }
     }

@@ -374,3 +374,59 @@ fn block_matching_reports_no_motion_on_flat_frames() {
     assert!(field.vectors.iter().all(|v| v.dx == 0.0 && v.dy == 0.0));
     assert!(field.costs.iter().all(|&c| c == 0));
 }
+
+#[test]
+fn chained_tracking_reuses_the_pyramid_and_matches_track_into() {
+    let a = rendered(96, 96, |x, y| (x, y));
+    let b = rendered(96, 96, |x, y| (x - 1.5, y + 0.5));
+    let c = rendered(96, 96, |x, y| (x - 3.0, y + 1.0));
+    let points = grid(20.0, 76.0, 8.0);
+    let config = SparseLucasKanadeConfig::default();
+    let mut chained = SparseLucasKanade::new(config);
+    let mut out = Vec::new();
+    let generation = |n| crate::FrameGeneration(n);
+
+    // The first call packs both frames; the second reuses `b`'s pyramid.
+    chained
+        .track_chained_into(
+            SparseLucasKanadeArgs {
+                prev: &a,
+                current: &b,
+                points: &points,
+            },
+            generation(1),
+            generation(2),
+            &mut out,
+        )
+        .expect("first");
+    assert_eq!(out, track(&a, &b, &points, config));
+    chained
+        .track_chained_into(
+            SparseLucasKanadeArgs {
+                prev: &b,
+                current: &c,
+                points: &points,
+            },
+            generation(2),
+            generation(3),
+            &mut out,
+        )
+        .expect("second");
+    assert_eq!(out, track(&b, &c, &points, config));
+
+    // A generation the tracker did not keep packs `prev` again, with the
+    // same answer as `track_into`.
+    chained
+        .track_chained_into(
+            SparseLucasKanadeArgs {
+                prev: &a,
+                current: &b,
+                points: &points,
+            },
+            generation(7),
+            generation(8),
+            &mut out,
+        )
+        .expect("unknown");
+    assert_eq!(out, track(&a, &b, &points, config));
+}
