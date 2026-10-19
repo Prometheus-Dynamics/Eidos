@@ -50,6 +50,7 @@ mod hash;
 mod integrate;
 mod mc_table;
 mod mesh;
+mod paged;
 mod raycast;
 mod rays;
 mod volume;

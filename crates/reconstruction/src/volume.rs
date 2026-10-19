@@ -5,6 +5,8 @@ use eidos_core::prelude::*;
 
 use core::sync::atomic::{AtomicU32, Ordering};
 
+use crate::paged::Paged;
+
 use eidos_calibration::Se3Transform;
 
 use crate::depth::{ReconstructionError, ReconstructionResult};
@@ -148,13 +150,13 @@ pub struct TsdfVolume {
     pub(crate) neighbours: Vec<[u32; 27]>,
     /// Signed distance per voxel, `TSDF_SCALE` times the stored value in
     /// `[-1, 1]` (see [`encode_tsdf`]).
-    pub(crate) tsdf: Vec<i16>,
-    pub(crate) weight: Vec<f32>,
+    pub(crate) tsdf: Paged<i16>,
+    pub(crate) weight: Paged<f32>,
     /// Running grey average per voxel (0-255). A `u8` would stop moving
     /// once a new view's share of the average is under half a level.
-    pub(crate) grey: Vec<f32>,
+    pub(crate) grey: Paged<f32>,
     /// Accumulated weight of the grey average, in `1 / GREY_WEIGHT_SCALE`.
-    pub(crate) grey_weight: Vec<u16>,
+    pub(crate) grey_weight: Paged<u16>,
     /// The integration pass that last listed each block: a block whose
     /// stamp is above an extraction's pass has changed since it.
     pub(crate) stamp: Vec<u32>,
@@ -191,10 +193,10 @@ impl TsdfVolume {
             map: KeyMap::default(),
             coords: Vec::new(),
             neighbours: Vec::new(),
-            tsdf: Vec::new(),
-            weight: Vec::new(),
-            grey: Vec::new(),
-            grey_weight: Vec::new(),
+            tsdf: Paged::new(),
+            weight: Paged::new(),
+            grey: Paged::new(),
+            grey_weight: Paged::new(),
             stamp: Vec::new(),
             pass: 0,
             bounds: None,
@@ -228,10 +230,10 @@ impl TsdfVolume {
         self.map.capacity_bytes()
             + self.coords.capacity() * 12
             + self.neighbours.capacity() * 108
-            + self.tsdf.capacity() * 2
-            + self.weight.capacity() * 4
-            + self.grey.capacity() * 4
-            + self.grey_weight.capacity() * 2
+            + self.tsdf.capacity_bytes()
+            + self.weight.capacity_bytes()
+            + self.grey.capacity_bytes()
+            + self.grey_weight.capacity_bytes()
             + self.stamp.capacity() * 4
     }
 
@@ -256,10 +258,10 @@ impl TsdfVolume {
         self.map = KeyMap::default();
         self.coords = Vec::new();
         self.neighbours = Vec::new();
-        self.tsdf = Vec::new();
-        self.weight = Vec::new();
-        self.grey = Vec::new();
-        self.grey_weight = Vec::new();
+        self.tsdf = Paged::new();
+        self.weight = Paged::new();
+        self.grey = Paged::new();
+        self.grey_weight = Paged::new();
         self.stamp = Vec::new();
     }
 
@@ -322,11 +324,11 @@ impl TsdfVolume {
         }
         self.neighbours.push(table);
         self.coords.push(coords);
-        grow(&mut self.tsdf, TSDF_UNOBSERVED);
-        grow(&mut self.weight, 0.0);
+        self.tsdf.push_block(TSDF_UNOBSERVED);
+        self.weight.push_block(0.0);
         if self.config.store_grey {
-            grow(&mut self.grey, 0.0);
-            grow(&mut self.grey_weight, 0);
+            self.grey.push_block(0.0);
+            self.grey_weight.push_block(0);
         }
         self.stamp.push(0);
         self.bounds = Some(match self.bounds {
@@ -407,21 +409,8 @@ pub(crate) fn decode_tsdf(stored: i16) -> f32 {
     f32::from(stored) / TSDF_SCALE
 }
 
-/// Appends `count` copies of `value` to `values`. The vector grows by a
-/// block's worth of slack at a time, so it never holds much more than the
-/// blocks it stores (a doubling vector can hold twice that).
-fn grow<T: Copy>(values: &mut Vec<T>, value: T) {
-    if values.len() == values.capacity() {
-        values.reserve_exact(BLOCK_VOXELS * GROW_BLOCKS);
-    }
-    values.extend(core::iter::repeat_n(value, BLOCK_VOXELS));
-}
-
 /// Scale of the stored grey weight (`u16`): steps of `1 / GREY_WEIGHT_SCALE`.
 pub(crate) const GREY_WEIGHT_SCALE: f32 = 256.0;
-
-/// Blocks of room added at once when a volume's arrays are full.
-const GROW_BLOCKS: usize = 64;
 
 /// The block holding global voxel `coords`.
 #[inline]

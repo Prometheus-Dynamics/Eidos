@@ -18,12 +18,24 @@ use crate::EidosResult;
 use crate::depth_map::{DepthMap, Rays};
 use crate::sweep::{SweepView, transform};
 
+/// What a plane is, from the up direction (see [`fit_planes`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlaneKind {
+    /// The lowest horizontal plane with support.
+    Floor,
+    /// A horizontal plane above the floor.
+    Other,
+    /// A vertical plane.
+    Wall,
+}
+
 /// A plane `normal . x = offset` in the reference frame (unit normal).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plane {
     pub normal: [f64; 3],
     pub offset: f64,
     pub inliers: usize,
+    pub kind: PlaneKind,
 }
 
 /// Settings of [`fit_planes`].
@@ -35,6 +47,12 @@ pub struct RansacConfig {
     pub iterations: usize,
     /// Fewest inliers a plane needs to be kept.
     pub min_inliers: usize,
+    /// Fewest inliers, as a share of the points, a plane needs to be kept.
+    pub min_support: f64,
+    /// Planes whose normals agree within this angle (degrees) and whose
+    /// offsets within `merge_offset` metres are one plane.
+    pub merge_angle_deg: f64,
+    pub merge_offset: f64,
     /// Most planes kept.
     pub max_planes: usize,
     /// Seed of the triple sampler (the fit is deterministic).
@@ -46,7 +64,10 @@ impl Default for RansacConfig {
         Self {
             threshold: 0.02,
             iterations: 400,
-            min_inliers: 60,
+            min_inliers: 30,
+            min_support: 0.02,
+            merge_angle_deg: 3.0,
+            merge_offset: 0.03,
             max_planes: 6,
             seed: 0x9e37_79b9,
         }
@@ -54,13 +75,19 @@ impl Default for RansacConfig {
 }
 
 /// Sequential RANSAC: the plane with the most inliers among random triples,
-/// its inliers removed, again, until no plane has `min_inliers`.
-pub fn fit_planes(points: &[[f64; 3]], config: &RansacConfig) -> Vec<Plane> {
+/// its inliers removed, again, until no plane has enough support. Planes
+/// that nearly coincide are merged, and each is labelled from `up` (the
+/// map's up direction).
+pub fn fit_planes(points: &[[f64; 3]], up: [f64; 3], config: &RansacConfig) -> Vec<Plane> {
     let mut left: Vec<[f64; 3]> = points
         .iter()
         .copied()
         .filter(|p| p.iter().all(|v| v.is_finite()))
         .collect();
+    let total = left.len();
+    let min_inliers = config
+        .min_inliers
+        .max((config.min_support * total as f64).ceil() as usize);
     let mut planes = Vec::new();
     let mut state = config.seed | 1;
     let mut next = move |n: usize| -> usize {
@@ -69,7 +96,7 @@ pub fn fit_planes(points: &[[f64; 3]], config: &RansacConfig) -> Vec<Plane> {
         state ^= state << 17;
         (state % n as u64) as usize
     };
-    while planes.len() < config.max_planes && left.len() >= 3 {
+    while planes.len() < 4 * config.max_planes && left.len() >= 3 {
         let mut best: Option<([f64; 3], f64, usize)> = None;
         for _ in 0..config.iterations {
             let (a, b, c) = (
@@ -91,17 +118,84 @@ pub fn fit_planes(points: &[[f64; 3]], config: &RansacConfig) -> Vec<Plane> {
         let Some((normal, offset, count)) = best else {
             break;
         };
-        if count < config.min_inliers {
+        if count < min_inliers {
             break;
         }
         planes.push(Plane {
             normal,
             offset,
             inliers: count,
+            kind: PlaneKind::Other,
         });
         left.retain(|p| (dot(normal, *p) - offset).abs() > config.threshold);
     }
+    merge_planes(&mut planes, config);
+    label_planes(&mut planes, up);
+    planes.retain(|p| p.inliers >= min_inliers);
+    planes.sort_by_key(|p| core::cmp::Reverse(p.inliers));
+    planes.truncate(config.max_planes);
     planes
+}
+
+/// Joins planes whose normals agree within `merge_angle_deg` and whose
+/// offsets within `merge_offset` (either normal sign), keeping the larger
+/// plane's fit with both inlier counts summed.
+fn merge_planes(planes: &mut Vec<Plane>, config: &RansacConfig) {
+    let cos = config.merge_angle_deg.to_radians().cos();
+    let mut merged: Vec<Plane> = Vec::new();
+    for p in planes.drain(..) {
+        let twin = merged.iter_mut().find(|q| {
+            let n = dot(q.normal, p.normal);
+            let same = n >= cos && (q.offset - p.offset).abs() <= config.merge_offset;
+            let flipped = n <= -cos && (q.offset + p.offset).abs() <= config.merge_offset;
+            same || flipped
+        });
+        match twin {
+            Some(q) => {
+                let sum = q.inliers + p.inliers;
+                if p.inliers > q.inliers {
+                    let flip = dot(q.normal, p.normal) < 0.0;
+                    *q = Plane {
+                        normal: if flip { p.normal.map(|v| -v) } else { p.normal },
+                        offset: if flip { -p.offset } else { p.offset },
+                        ..p
+                    };
+                }
+                q.inliers = sum;
+            }
+            None => merged.push(p),
+        }
+    }
+    *planes = merged;
+}
+
+/// Labels each plane from `up`: a plane whose normal is within 20 degrees
+/// of up or down is horizontal (its normal is turned to point up); the
+/// lowest horizontal plane is the floor, other horizontal ones are
+/// `Other`; the rest are walls.
+fn label_planes(planes: &mut [Plane], up: [f64; 3]) {
+    let cos = 20f64.to_radians().cos();
+    for p in planes.iter_mut() {
+        let c = dot(p.normal, up);
+        if c.abs() >= cos {
+            if c < 0.0 {
+                p.normal = p.normal.map(|v| -v);
+                p.offset = -p.offset;
+            }
+            p.kind = PlaneKind::Other;
+        } else {
+            p.kind = PlaneKind::Wall;
+        }
+    }
+    let floor = planes
+        .iter()
+        .enumerate()
+        .filter(|(_, p)| p.kind == PlaneKind::Other)
+        .min_by(|a, b| a.1.offset.total_cmp(&b.1.offset))
+        .map(|(i, _)| i);
+    if let Some(i) = floor {
+        planes[i].kind = PlaneKind::Floor;
+    }
 }
 
 fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
@@ -162,9 +256,13 @@ impl PlanePrior {
         }
     }
 
-    /// Fills every pixel of `out` without depth where a plane (tried in
-    /// order of inliers) gives a depth in range that every neighbour view
-    /// which sees the point agrees with. Returns the pixels filled.
+    /// Fills empty pixels of `out` from `planes` (in order: the first plane
+    /// that fills a pixel wins). A plane fills only the pixels it reaches
+    /// from existing confident depth on that plane: a seed is an empty pixel
+    /// next to a depth that the plane explains (within 5 %), and the fill
+    /// spreads through empty pixels whose plane depth is in range and
+    /// photo-consistent with every neighbour view that sees it. Returns the
+    /// pixels filled.
     pub fn fill(
         &mut self,
         calibration: &CameraCalibration,
@@ -182,71 +280,130 @@ impl PlanePrior {
         }
         self.rays.update(calibration, width, height);
         let config = self.config;
-        // Each plane in the reference camera's frame: n . X = offset.
         let key = reference.reference_from_camera;
-        let camera_planes: Vec<([f64; 3], f64)> = planes
-            .iter()
-            .map(|p| {
-                let r = key.rotation.m;
-                let n = [
-                    r[0][0] * p.normal[0] + r[1][0] * p.normal[1] + r[2][0] * p.normal[2],
-                    r[0][1] * p.normal[0] + r[1][1] * p.normal[1] + r[2][1] * p.normal[2],
-                    r[0][2] * p.normal[0] + r[1][2] * p.normal[1] + r[2][2] * p.normal[2],
-                ];
-                let t = key.translation;
-                let shift = p.normal[0] * t.x + p.normal[1] * t.y + p.normal[2] * t.z;
-                (n, p.offset - shift)
-            })
-            .collect();
         let neighbour_from_key: Vec<Se3Transform> = neighbours
             .iter()
             .map(|n| se3_compose(se3_inverse(n.reference_from_camera), key))
             .collect();
+        let pixels = width * height;
         let mut filled = 0;
-        for y in 0..height {
-            for x in 0..width {
-                let i = y * width + x;
-                if out.depth[i] > 0.0 {
-                    continue;
-                }
+        let mut plane_depth = vec![0f64; pixels];
+        let mut candidate = vec![false; pixels];
+        let mut queue: Vec<usize> = Vec::new();
+        for plane in planes {
+            // The plane in the reference camera's frame: n . X = offset.
+            let r = key.rotation.m;
+            let t = key.translation;
+            let n = [
+                r[0][0] * plane.normal[0] + r[1][0] * plane.normal[1] + r[2][0] * plane.normal[2],
+                r[0][1] * plane.normal[0] + r[1][1] * plane.normal[1] + r[2][1] * plane.normal[2],
+                r[0][2] * plane.normal[0] + r[1][2] * plane.normal[1] + r[2][2] * plane.normal[2],
+            ];
+            let d = plane.offset
+                - (plane.normal[0] * t.x + plane.normal[1] * t.y + plane.normal[2] * t.z);
+            for i in 0..pixels {
                 let ray = self.rays.rays[i];
+                plane_depth[i] = 0.0;
                 if !ray[0].is_finite() {
                     continue;
                 }
-                for &(n, d) in &camera_planes {
-                    let denom = n[0] * ray[0] + n[1] * ray[1] + n[2];
-                    if denom.abs() < 1e-9 {
-                        continue;
-                    }
-                    let z = d / denom;
-                    if !(z >= config.min_depth && z <= config.max_depth) {
-                        continue;
-                    }
-                    let point = Point3 {
-                        x: ray[0] * z,
-                        y: ray[1] * z,
-                        z,
-                    };
-                    if photo_consistent(
+                let denom = n[0] * ray[0] + n[1] * ray[1] + n[2];
+                if denom.abs() < 1e-9 {
+                    continue;
+                }
+                let z = d / denom;
+                if z >= config.min_depth && z <= config.max_depth {
+                    plane_depth[i] = z;
+                }
+            }
+            // Seeds: empty pixels beside depth the plane explains.
+            queue.clear();
+            candidate.iter_mut().for_each(|c| *c = false);
+            for i in 0..pixels {
+                if out.depth[i] > 0.0 || plane_depth[i] <= 0.0 {
+                    continue;
+                }
+                let (x, y) = (i % width, i / width);
+                let near = [
+                    (x > 0).then(|| i - 1),
+                    (x + 1 < width).then(|| i + 1),
+                    (y > 0).then(|| i - width),
+                    (y + 1 < height).then(|| i + width),
+                ];
+                let seed = near.iter().flatten().any(|&j| {
+                    let z = plane_depth[j];
+                    out.depth[j] > 0.0 && z > 0.0 && (f64::from(out.depth[j]) - z).abs() <= 0.05 * z
+                });
+                if seed
+                    && photo_consistent(
                         calibration,
                         &image,
                         x,
                         y,
-                        point,
+                        point_on_ray(self.rays.rays[i], plane_depth[i]),
+                        neighbours,
+                        &neighbour_from_key,
+                        config.photo_tolerance,
+                    )
+                {
+                    candidate[i] = true;
+                    queue.push(i);
+                }
+            }
+            // Spread through the candidates, 4-connected.
+            let mut head = 0;
+            while head < queue.len() {
+                let i = queue[head];
+                head += 1;
+                let (x, y) = (i % width, i / width);
+                let mut visit = |j: usize, queue: &mut Vec<usize>| {
+                    if candidate[j] || out.depth[j] > 0.0 || plane_depth[j] <= 0.0 {
+                        return;
+                    }
+                    if photo_consistent(
+                        calibration,
+                        &image,
+                        j % width,
+                        j / width,
+                        point_on_ray(self.rays.rays[j], plane_depth[j]),
                         neighbours,
                         &neighbour_from_key,
                         config.photo_tolerance,
                     ) {
-                        out.depth[i] = z as f32;
-                        out.confidence[i] = 0.5;
-                        out.views[i] = neighbours.len() as u8;
-                        filled += 1;
-                        break;
+                        candidate[j] = true;
+                        queue.push(j);
                     }
+                };
+                if x > 0 {
+                    visit(i - 1, &mut queue);
                 }
+                if x + 1 < width {
+                    visit(i + 1, &mut queue);
+                }
+                if y > 0 {
+                    visit(i - width, &mut queue);
+                }
+                if y + 1 < height {
+                    visit(i + width, &mut queue);
+                }
+            }
+            for &i in &queue {
+                out.depth[i] = plane_depth[i] as f32;
+                out.confidence[i] = 0.5;
+                out.views[i] = neighbours.len() as u8;
+                filled += 1;
             }
         }
         Ok(filled)
+    }
+}
+
+/// The camera-frame point at ray `ray` and depth `z`.
+fn point_on_ray(ray: [f64; 2], z: f64) -> Point3 {
+    Point3 {
+        x: ray[0] * z,
+        y: ray[1] * z,
+        z,
     }
 }
 

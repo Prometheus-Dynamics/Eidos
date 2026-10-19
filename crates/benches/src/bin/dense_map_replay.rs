@@ -514,7 +514,7 @@ fn main() -> Result<(), BoxError> {
     });
     let planes: Vec<Plane> = if args.plane_prior {
         let points = load_points(&args.map)?;
-        let planes = fit_planes(&points, &RansacConfig::default());
+        let planes = fit_planes(&points, [0.0, 1.0, 0.0], &RansacConfig::default());
         for p in &planes {
             eprintln!(
                 "plane n=({:.3},{:.3},{:.3}) offset {:.3} inliers {} of {} points",
