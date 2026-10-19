@@ -291,6 +291,7 @@ pub struct PlaneSweep {
     warp_on: Vec<bool>,
     /// Cost evaluations so far in this call (see [`SweepReport::plane_pairs`]).
     evaluated: usize,
+    coarse_tmp: Vec<u8>,
 }
 
 /// A pixel's best plane so far: its score (lower is better), depth and
@@ -671,6 +672,8 @@ impl PlaneSweep {
         neighbours: &[SweepView<'_>],
         out: &mut DepthMap,
         band: usize,
+        coarse_halvings: usize,
+        coarse_planes: usize,
     ) -> EidosResult<SweepReport> {
         let (width, height) = (reference.image.width(), reference.image.height());
         if width < 4 || height < 4 {
@@ -681,18 +684,30 @@ impl PlaneSweep {
         let config = self.config;
         // The coarse depth needs no finer planes than half as many.
         let coarse_config = PlaneSweepConfig {
-            planes: (config.planes / 2).max(3),
+            planes: if coarse_planes == 0 {
+                (config.planes / 2).max(3)
+            } else {
+                coarse_planes
+            },
             ..config
         };
         let coarse = self
             .coarse
             .get_or_insert_with(|| Box::new(PlaneSweep::new(coarse_config)));
         coarse.set_config(coarse_config);
-        let coarse_calibration = half_calibration(calibration);
+        let mut coarse_calibration = *calibration;
+        for _ in 0..coarse_halvings {
+            coarse_calibration = half_calibration(&coarse_calibration);
+        }
         self.coarse_grey.resize_with(neighbours.len() + 1, Vec::new);
-        let (cw, ch) = downsample_half(reference.image, &mut self.coarse_grey[0])?;
+        let (cw, ch) = halve(
+            reference.image,
+            coarse_halvings,
+            &mut self.coarse_tmp,
+            &mut self.coarse_grey[0],
+        )?;
         for (n, grey) in neighbours.iter().zip(&mut self.coarse_grey[1..]) {
-            downsample_half(n.image, grey)?;
+            halve(n.image, coarse_halvings, &mut self.coarse_tmp, grey)?;
         }
         let coarse_reference = SweepView {
             image: GreyImage::tight(&self.coarse_grey[0], cw, ch)?,
@@ -980,6 +995,26 @@ fn sample_raw(data: &[u8], stride: usize, (width, height): (usize, usize), x: f3
     let top = u32::from(data[at]) * (256 - fx) + u32::from(data[at + 1]) * fx;
     let bottom = u32::from(data[at + stride]) * (256 - fx) + u32::from(data[at + stride + 1]) * fx;
     ((top * (256 - fy) + bottom * fy + (1 << 15)) >> 16) as u8
+}
+
+/// The image halved `halvings` times (1 or 2), into `out` (`tmp` holds the
+/// first halving when there are two). Returns its size.
+fn halve(
+    image: GreyImage<'_>,
+    halvings: usize,
+    tmp: &mut Vec<u8>,
+    out: &mut Vec<u8>,
+) -> EidosResult<(usize, usize)> {
+    match halvings {
+        1 => downsample_half(image, out),
+        2 => {
+            let (w, h) = downsample_half(image, tmp)?;
+            downsample_half(GreyImage::tight(tmp, w, h)?, out)
+        }
+        _ => Err(EidosError::InvalidFrameDescriptor {
+            reason: "coarse-to-fine sweep takes 1 or 2 halvings",
+        }),
+    }
 }
 
 /// `planar` (`planes` rows of `pixels`) transposed into `out` (`pixels`

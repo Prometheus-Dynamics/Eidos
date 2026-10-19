@@ -107,6 +107,10 @@ struct Args {
     sweep_repeat: usize,
     /// Coarse-to-fine band in planes (`--coarse-band N`, 0: a full search; 4 by default).
     coarse_band: usize,
+    /// Halvings of the coarse level (1: half the sweep size, 2: quarter).
+    coarse_halvings: usize,
+    /// Planes of the coarse sweep (0: half the sweep's; 12 by default).
+    coarse_planes: usize,
     /// Neighbour views per keyframe (half before, half after; all before with `--causal`). Two by default.
     views: usize,
 }
@@ -176,6 +180,8 @@ fn parse_args() -> Result<Args, BoxError> {
         sweep_repeat: 1,
         views: 2,
         coarse_band: 4,
+        coarse_halvings: 1,
+        coarse_planes: 12,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
@@ -222,6 +228,8 @@ fn parse_args() -> Result<Args, BoxError> {
             "--depth-dir" => args.depth_dir = value,
             "--sweep-repeat" => args.sweep_repeat = value.parse::<usize>()?.max(1),
             "--coarse-band" => args.coarse_band = value.parse()?,
+            "--coarse-halvings" => args.coarse_halvings = value.parse()?,
+            "--coarse-planes" => args.coarse_planes = value.parse()?,
             "--views" => args.views = value.parse::<usize>()?.clamp(1, 16),
             "--out" => args.out = value,
             "--key-every" => args.key_every = value.parse()?,
@@ -602,6 +610,8 @@ fn main() -> Result<(), BoxError> {
                         &neighbours,
                         &mut map,
                         args.coarse_band,
+                        args.coarse_halvings,
+                        args.coarse_planes,
                     )?
                 } else {
                     sweep.compute(&half, key_view, &neighbours, &mut map)?
