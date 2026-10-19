@@ -43,6 +43,7 @@
 extern crate alloc;
 
 mod blocks;
+mod cleanup;
 mod depth;
 mod export;
 mod hash;
@@ -53,6 +54,7 @@ mod raycast;
 mod rays;
 mod volume;
 
+pub use cleanup::remove_small_components;
 pub use depth::{DepthImage, ReconstructionError, ReconstructionResult};
 pub use export::{
     PlyFormat, WEB_FLAG_GREY, WEB_FLAG_NORMALS, WEB_HEADER_BYTES, WEB_MESH_MAGIC, WEB_POINTS_MAGIC,

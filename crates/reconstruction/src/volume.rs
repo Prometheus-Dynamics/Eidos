@@ -240,6 +240,20 @@ impl TsdfVolume {
         self.bounds = None;
     }
 
+    /// Drops every block and gives the memory back (for a volume that is
+    /// done with, once its surface is extracted).
+    pub fn release(&mut self) {
+        self.clear();
+        self.map = KeyMap::default();
+        self.coords = Vec::new();
+        self.neighbours = Vec::new();
+        self.tsdf = Vec::new();
+        self.weight = Vec::new();
+        self.grey = Vec::new();
+        self.grey_weight = Vec::new();
+        self.stamp = Vec::new();
+    }
+
     /// The reference-frame box the allocated blocks span, `(min, max)`
     /// corners in metres; `None` for an empty volume.
     pub fn bounds(&self) -> Option<([f64; 3], [f64; 3])> {

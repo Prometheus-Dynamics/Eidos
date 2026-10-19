@@ -35,6 +35,7 @@ mod image;
 mod sgm;
 mod stereo;
 mod sweep;
+mod temporal;
 
 pub use census::MAX_CENSUS_RADIUS;
 pub use consistency::{ConsistencyConfig, ConsistencyFilter, PosedDepth};
@@ -49,6 +50,7 @@ pub use sweep::{
     FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, MAX_SWEEP_VIEWS, PlaneFill, PlaneFillConfig,
     PlaneSweep, PlaneSweepConfig, SweepReport, SweepView,
 };
+pub use temporal::{DepthFilter, DepthFilterConfig};
 
 #[cfg(test)]
 mod tests;

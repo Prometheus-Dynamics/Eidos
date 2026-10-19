@@ -50,14 +50,14 @@ use eidos_calibration::{
 };
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
 use eidos_depth::{
-    ConsistencyConfig, ConsistencyFilter, DepthMap, FamilyCombine, FillReport, GreyImage,
-    MAX_SWEEP_DIRECTIONS, PlaneFill, PlaneFillConfig, PlaneSweep, PlaneSweepConfig, PosedDepth,
-    SweepView, downsample_half, half_calibration,
+    ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap, FamilyCombine,
+    FillReport, GreyImage, MAX_SWEEP_DIRECTIONS, PlaneFill, PlaneFillConfig, PlaneSweep,
+    PlaneSweepConfig, PosedDepth, SweepView, downsample_half, half_calibration,
 };
 use eidos_reconstruction::{
     CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlyFormat,
     PointCloud, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume, extract_surface_points,
-    write_mesh_ply,
+    remove_small_components, write_mesh_ply,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -101,6 +101,11 @@ struct Args {
     sweep_combine: FamilyCombine,
     fill_planes: bool,
     depth_dir: String,
+    /// `--min-component N`: connected mesh pieces of fewer triangles go (0: keep all).
+    min_component: usize,
+    /// `--temporal`: the per-pixel depth filter (`DepthFilter`) fuses only
+    /// converged seeds instead of each keyframe's raw sweep.
+    temporal: Option<DepthFilterConfig>,
 }
 
 /// A scene direction of the map frame by its name.
@@ -165,6 +170,8 @@ fn parse_args() -> Result<Args, BoxError> {
         sweep_combine: FamilyCombine::Cost,
         fill_planes: false,
         depth_dir: String::new(),
+        temporal: None,
+        min_component: 0,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
@@ -185,6 +192,10 @@ fn parse_args() -> Result<Args, BoxError> {
         }
         if flag == "--fill-planes" {
             args.fill_planes = true;
+            continue;
+        }
+        if flag == "--temporal" {
+            args.temporal.get_or_insert_with(DepthFilterConfig::default);
             continue;
         }
         let value = it.next().ok_or("flag value")?;
@@ -228,6 +239,15 @@ fn parse_args() -> Result<Args, BoxError> {
             "--max-weight" => args.max_weight = value.parse()?,
             "--carve-every" => args.carve_every = value.parse()?,
             "--end" => args.end = value.parse()?,
+            "--min-component" => args.min_component = value.parse()?,
+            "--temporal-rel" => {
+                let config = args.temporal.get_or_insert_with(DepthFilterConfig::default);
+                config.converged_rel = value.parse()?;
+            }
+            "--temporal-meas" => {
+                let config = args.temporal.get_or_insert_with(DepthFilterConfig::default);
+                config.measurement_rel = value.parse()?;
+            }
             _ => return Err(format!("unknown flag {flag}").into()),
         }
     }
@@ -446,6 +466,12 @@ fn main() -> Result<(), BoxError> {
         ..PlaneSweepConfig::default()
     });
     let mut filler = PlaneFill::new(PlaneFillConfig::default());
+    let mut depth_filter = DepthFilter::new(DepthFilterConfig {
+        min_depth: args.min_depth,
+        max_depth: args.max_depth,
+        ..args.temporal.unwrap_or_default()
+    });
+    let mut converged = DepthMap::new();
     // A low weight cap keeps every surface open to revision: new views can
     // overturn what earlier ones put there.
     let mut volume = TsdfVolume::new(TsdfConfig {
@@ -586,6 +612,11 @@ fn main() -> Result<(), BoxError> {
             } else {
                 FillReport::default()
             };
+            if args.temporal.is_some() {
+                depth_filter.update(&half, key_pose, &map)?;
+                depth_filter.converged(&mut converged);
+                core::mem::swap(&mut map, &mut converged);
+            }
             let raw_map = map.clone();
             if args.consistency > 0.0 && !previous.is_empty() {
                 let others: Vec<PosedDepth<'_>> = previous
@@ -672,7 +703,8 @@ fn main() -> Result<(), BoxError> {
                     &mut piece,
                 );
                 append_mesh(&mut frozen, &piece);
-                volume.clear();
+                // The submap's volume is done: give its memory back.
+                volume.release();
                 seen.clear();
                 submaps += 1;
             }
@@ -701,6 +733,13 @@ fn main() -> Result<(), BoxError> {
         &mut mesh,
     );
     append_mesh(&mut mesh, &frozen);
+    if args.min_component > 0 {
+        let removed = remove_small_components(&mut mesh, args.min_component);
+        eprintln!(
+            "removed {removed} triangles in components under {} triangles",
+            args.min_component
+        );
+    }
     if submaps > 0 {
         eprintln!(
             "{} submaps of {} keyframes",
