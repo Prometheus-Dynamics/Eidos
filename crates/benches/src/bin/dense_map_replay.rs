@@ -105,7 +105,7 @@ struct Args {
     depth_dir: String,
     /// Runs of each keyframe's sweep (the fastest is reported).
     sweep_repeat: usize,
-    /// Coarse-to-fine band in planes (`--coarse-band N`, 0: a full search).
+    /// Coarse-to-fine band in planes (`--coarse-band N`, 0: a full search; 4 by default).
     coarse_band: usize,
     /// Neighbour views per keyframe (half before, half after; all before with `--causal`). Two by default.
     views: usize,
@@ -175,7 +175,7 @@ fn parse_args() -> Result<Args, BoxError> {
         depth_dir: String::new(),
         sweep_repeat: 1,
         views: 2,
-        coarse_band: 0,
+        coarse_band: 4,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
