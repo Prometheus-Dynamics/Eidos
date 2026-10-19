@@ -3,17 +3,21 @@
 //! 2-lane `f64` column sums, in the scalar order (no fused multiply-add).
 
 use core::arch::aarch64::{
-    float32x4_t, float64x2_t, vaddq_f32, vaddq_f64, vcombine_f32, vcvt_f32_f64, vcvtq_f32_s32,
-    vdupq_n_f32, vld1q_f64, vld1q_s32, vmulq_f32, vsqrtq_f32, vst1q_f32, vst1q_f64, vsubq_f32,
-    vsubq_f64,
+    float32x4_t, int16x8_t, vaddq_f32, vaddq_f64, vaddq_s16, vcombine_f32, vcvt_f32_f64,
+    vcvtq_f32_s32, vdupq_n_f32, vget_high_s16, vget_low_s16, vld1_u8, vld1q_f64, vmovl_s16,
+    vmovl_u8, vmulq_f32, vreinterpretq_s16_u16, vsqrtq_f32, vst1q_f32, vst1q_f64, vsubq_f32,
+    vsubq_f64, vsubq_s16,
 };
 
 use super::CornerMeasure;
 
+/// The two halves of 8 `i16` lanes as `f32` vectors.
 #[target_feature(enable = "neon")]
-fn lanes_i32(v: [i32; 4]) -> float32x4_t {
-    // SAFETY: `v` holds 4 words.
-    vcvtq_f32_s32(unsafe { vld1q_s32(v.as_ptr()) })
+fn to_f32(v: int16x8_t) -> [float32x4_t; 2] {
+    [
+        vcvtq_f32_s32(vmovl_s16(vget_low_s16(v))),
+        vcvtq_f32_s32(vmovl_s16(vget_high_s16(v))),
+    ]
 }
 
 pub(crate) fn cov_row(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -> usize {
@@ -32,43 +36,57 @@ pub(crate) fn column_response(
     unsafe { column_response_neon(sums, added, removed, measure, dst) }
 }
 
+/// Eight pixels a step: the bytes widened to `i16` once (the differences
+/// and their sums are exact there), then each lane's `f32` operations in
+/// the scalar order.
 #[target_feature(enable = "neon")]
 unsafe fn cov_row_neon(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -> usize {
     let width = rows[1].len();
     let [cxx, cxy, cyy] = outputs;
     let (s1, s2) = (vdupq_n_f32(scale), vdupq_n_f32(scale * 2.0));
-    let px = |row: &[u8], x: usize| core::array::from_fn::<i32, 4, _>(|i| i32::from(row[x + i]));
-    let diff = |row: &[u8], x: usize| {
-        core::array::from_fn::<i32, 4, _>(|i| i32::from(row[x + 1 + i]) - i32::from(row[x - 1 + i]))
+    let load = |row: &[u8], at: usize| -> int16x8_t {
+        let bytes = &row[at..at + 8];
+        // SAFETY: `bytes` holds 8 bytes.
+        vreinterpretq_s16_u16(vmovl_u8(unsafe { vld1_u8(bytes.as_ptr()) }))
     };
-    let store = |out: &mut [f32], x: usize, v: float32x4_t| {
-        let lanes = &mut out[x..x + 4];
-        // SAFETY: `lanes` holds 4 floats.
-        unsafe { vst1q_f32(lanes.as_mut_ptr(), v) }
+    let store = |out: &mut [f32], x: usize, v: [float32x4_t; 2]| {
+        let lanes = &mut out[x..x + 8];
+        // SAFETY: `lanes` holds 8 floats.
+        unsafe {
+            vst1q_f32(lanes.as_mut_ptr(), v[0]);
+            vst1q_f32(lanes.as_mut_ptr().add(4), v[1]);
+        }
     };
     let mut x = 1;
-    while x + 4 < width {
-        let (d0, d1, d2) = (diff(rows[0], x), diff(rows[1], x), diff(rows[2], x));
-        let outer = lanes_i32(core::array::from_fn(|i| d0[i] + d2[i]));
-        let dx = vaddq_f32(vmulq_f32(outer, s1), vmulq_f32(lanes_i32(d1), s2));
-        let scaled = |row: &[u8]| {
-            vaddq_f32(
+    while x + 8 < width {
+        // (left, centre, right) of a row.
+        let three = |row: &[u8]| (load(row, x - 1), load(row, x), load(row, x + 1));
+        let (r0, r1, r2) = (three(rows[0]), three(rows[1]), three(rows[2]));
+        let outer = to_f32(vaddq_s16(vsubq_s16(r0.2, r0.0), vsubq_s16(r2.2, r2.0)));
+        let inner = to_f32(vsubq_s16(r1.2, r1.0));
+        let scaled = |row: (int16x8_t, int16x8_t, int16x8_t)| {
+            let (l, c, r) = (to_f32(row.0), to_f32(row.1), to_f32(row.2));
+            [0, 1].map(|h| {
                 vaddq_f32(
-                    vmulq_f32(lanes_i32(px(row, x - 1)), s1),
-                    vmulq_f32(lanes_i32(px(row, x)), s2),
-                ),
-                vmulq_f32(lanes_i32(px(row, x + 1)), s1),
-            )
+                    vaddq_f32(vmulq_f32(l[h], s1), vmulq_f32(c[h], s2)),
+                    vmulq_f32(r[h], s1),
+                )
+            })
         };
-        let dy = vsubq_f32(scaled(rows[2]), scaled(rows[0]));
-        store(cxx, x, vmulq_f32(dx, dx));
-        store(cxy, x, vmulq_f32(dx, dy));
-        store(cyy, x, vmulq_f32(dy, dy));
-        x += 4;
+        let (below, above) = (scaled(r2), scaled(r0));
+        let dx = [0, 1].map(|h| vaddq_f32(vmulq_f32(outer[h], s1), vmulq_f32(inner[h], s2)));
+        let dy = [0, 1].map(|h| vsubq_f32(below[h], above[h]));
+        store(cxx, x, [0, 1].map(|h| vmulq_f32(dx[h], dx[h])));
+        store(cxy, x, [0, 1].map(|h| vmulq_f32(dx[h], dy[h])));
+        store(cyy, x, [0, 1].map(|h| vmulq_f32(dy[h], dy[h])));
+        x += 8;
     }
     x
 }
 
+/// Four outputs a step: per product, two 2-lane `f64` column sums gain the
+/// new row sums, narrow to `f32` for the response, and lose the oldest row
+/// sums (the scalar order); the response in 4 `f32` lanes.
 #[target_feature(enable = "neon")]
 unsafe fn column_response_neon(
     sums: [&mut [f64]; 3],
@@ -77,33 +95,39 @@ unsafe fn column_response_neon(
     measure: CornerMeasure,
     dst: &mut [f32],
 ) -> usize {
-    let load = |v: &[f64], x: usize| -> float64x2_t {
-        let lanes = &v[x..x + 2];
-        // SAFETY: `lanes` holds 2 doubles.
-        unsafe { vld1q_f64(lanes.as_ptr()) }
-    };
-    let store = |v: &mut [f64], x: usize, value: float64x2_t| {
-        let lanes = &mut v[x..x + 2];
-        // SAFETY: `lanes` holds 2 doubles.
-        unsafe { vst1q_f64(lanes.as_mut_ptr(), value) }
-    };
     let [sxx, sxy, syy] = sums;
+    let n = dst.len().min(sxx.len()).min(sxy.len()).min(syy.len()).min(
+        added
+            .iter()
+            .chain(&removed)
+            .map(|v| v.len())
+            .min()
+            .unwrap_or(0),
+    );
     let half = vdupq_n_f32(0.5);
-    let mut x = 0;
-    while x + 4 <= dst.len() {
-        let mut narrow = [vdupq_n_f32(0.0); 3];
-        for (channel, (sums, (add, rem))) in [&mut *sxx, &mut *sxy, &mut *syy]
-            .into_iter()
-            .zip(added.iter().zip(removed.iter()))
-            .enumerate()
-        {
-            let lo = vaddq_f64(load(sums, x), load(add, x));
-            let hi = vaddq_f64(load(sums, x + 2), load(add, x + 2));
-            narrow[channel] = vcombine_f32(vcvt_f32_f64(lo), vcvt_f32_f64(hi));
-            store(sums, x, vsubq_f64(lo, load(rem, x)));
-            store(sums, x + 2, vsubq_f64(hi, load(rem, x + 2)));
+    // One product's 4 outputs: its column sums updated, the new sums as f32.
+    #[inline(always)]
+    fn channel(sums: &mut [f64], add: &[f64], rem: &[f64], x: usize) -> float32x4_t {
+        let (s, a, r) = (&mut sums[x..x + 4], &add[x..x + 4], &rem[x..x + 4]);
+        // SAFETY: each slice holds 4 doubles; NEON is the AArch64 baseline.
+        unsafe {
+            let lo = vaddq_f64(vld1q_f64(s.as_ptr()), vld1q_f64(a.as_ptr()));
+            let hi = vaddq_f64(vld1q_f64(s.as_ptr().add(2)), vld1q_f64(a.as_ptr().add(2)));
+            vst1q_f64(s.as_mut_ptr(), vsubq_f64(lo, vld1q_f64(r.as_ptr())));
+            vst1q_f64(
+                s.as_mut_ptr().add(2),
+                vsubq_f64(hi, vld1q_f64(r.as_ptr().add(2))),
+            );
+            vcombine_f32(vcvt_f32_f64(lo), vcvt_f32_f64(hi))
         }
-        let [a, b, c] = narrow;
+    }
+    let mut x = 0;
+    while x + 4 <= n {
+        let (a, b, c) = (
+            channel(sxx, added[0], removed[0], x),
+            channel(sxy, added[1], removed[1], x),
+            channel(syy, added[2], removed[2], x),
+        );
         let response = match measure {
             CornerMeasure::MinEigenValue => {
                 let (a, c) = (vmulq_f32(a, half), vmulq_f32(c, half));
