@@ -31,7 +31,10 @@ use eidos_core::EidosError;
 use eidos_core::prelude::*;
 
 use crate::EidosResult;
-use crate::census::{BoxScratch, CensusWord, MAX_CENSUS_RADIUS, box_sum, census, census_bits};
+use crate::census::{
+    BoxScratch, MAX_CENSUS_RADIUS, box_sum, census_bits, census_distances, census_planes, pad_into,
+    replicate_border,
+};
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::GreyImage;
 use crate::sgm::{PathRows, SgmPaths, aggregate};
@@ -244,10 +247,15 @@ pub struct PlaneSweep {
     row_nodes: Vec<[f32; 2]>,
     warped: Vec<u8>,
     seen: Vec<bool>,
-    /// Census words: `u32` for windows up to 5x5, `u64` beyond.
-    census32: [Vec<u32>; 2],
-    census64: [Vec<u64>; 2],
+    /// The warped image with its border replicated (see `pad_into`).
+    padded: Vec<u8>,
+    /// The reference's census bit planes (see `census_planes`).
+    ref_planes: Vec<u8>,
     distances: Vec<u16>,
+    row_sums: Vec<u8>,
+    /// Per box sum, its cost on the 0..255 scale.
+    scale: Vec<u16>,
+    carry: Vec<u16>,
     boxed: Vec<u16>,
     box_scratch: BoxScratch,
     best: Vec<u16>,
@@ -353,26 +361,32 @@ impl PlaneSweep {
         }));
 
         compact_into(reference.image, &mut self.warped);
-        if config.census_radius <= 2 {
-            census(
-                &self.warped,
-                width,
-                height,
-                config.census_radius,
-                &mut self.census32[0],
-            );
-        } else {
-            census(
-                &self.warped,
-                width,
-                height,
-                config.census_radius,
-                &mut self.census64[0],
-            );
-        }
+        pad_into(
+            &self.warped,
+            width,
+            height,
+            config.census_radius,
+            &mut self.padded,
+        );
+        census_planes(
+            &self.padded,
+            width,
+            height,
+            config.census_radius,
+            &mut self.ref_planes,
+        );
         let bits = census_bits(config.census_radius);
         let box_side = 2 * config.cost_radius as u32 + 1;
         let max_sum = bits * box_side * box_side;
+        // The box sums scaled to 0..255 (when they exceed it), per sum.
+        self.scale.clear();
+        self.scale.extend((0..=max_sum).map(|sum| {
+            if max_sum > 255 {
+                ((sum * 255 + max_sum / 2) / max_sum) as u16
+            } else {
+                sum as u16
+            }
+        }));
 
         let k = config.best_views.min(views);
         // Every plane family (the fronto-parallel one first) is swept and
@@ -389,7 +403,6 @@ impl PlaneSweep {
                 neighbours,
                 (width, height),
                 volume_len,
-                max_sum,
                 k,
             );
         }
@@ -448,7 +461,6 @@ impl PlaneSweep {
         neighbours: &[SweepView<'_>],
         (width, height): (usize, usize),
         volume_len: usize,
-        max_sum: u32,
         k: usize,
     ) {
         let pixels = width * height;
@@ -495,7 +507,7 @@ impl PlaneSweep {
             self.counts.clear();
             self.counts.resize(pixels, 0);
             for (v, neighbour) in neighbours.iter().enumerate() {
-                self.view_cost(neighbour.image, v, grid_len, t, config, max_sum, k);
+                self.view_cost(neighbour.image, v, grid_len, t, config, k);
             }
             // The mean of each pixel's best views (the kept ones are first).
             let out = &mut self.planar[plane * pixels..(plane + 1) * pixels];
@@ -629,7 +641,6 @@ impl PlaneSweep {
         grid_len: usize,
         t: f32,
         config: &PlaneSweepConfig,
-        max_sum: u32,
         k: usize,
     ) {
         let (width, height) = (image.width(), image.height());
@@ -644,11 +655,16 @@ impl PlaneSweep {
                 .zip(upper)
                 .map(|(a, b)| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]),
         );
-        self.warped.clear();
-        self.warped.resize(pixels, 0);
+        let radius = config.census_radius;
+        let stride = width + 2 * radius;
+        // The warp lands in the padded image the census reads (zero where
+        // no ray lands, as the census of the zeroed image had it).
+        self.padded.clear();
+        self.padded.resize(stride * (height + 2 * radius), 0);
         self.seen.clear();
         self.seen.resize(pixels, false);
         let (max_x, max_y) = ((width - 1) as f32, (height - 1) as f32);
+        let (data, image_stride) = (image.raw(), image.stride());
         for y in 0..height {
             let (j, ty) = self.ys.cell[y];
             // The grid nodes interpolated to this row; along the row the
@@ -660,7 +676,7 @@ impl PlaneSweep {
                     .zip(&self.blended[(j + 1) * gw..(j + 2) * gw])
                     .map(|(a, b)| [a[0] + (b[0] - a[0]) * ty, a[1] + (b[1] - a[1]) * ty]),
             );
-            let warped = &mut self.warped[y * width..(y + 1) * width];
+            let warped = &mut self.padded[(y + radius) * stride + radius..][..width];
             let seen = &mut self.seen[y * width..(y + 1) * width];
             for i in 0..gw - 1 {
                 let (x0, x1) = (self.xs.nodes[i], self.xs.nodes[i + 1]);
@@ -673,22 +689,25 @@ impl PlaneSweep {
                     let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
                     // NaN fails every comparison.
                     if px >= 0.0 && py >= 0.0 && px <= max_x && py <= max_y {
-                        warped[x] = sample_fixed(image, px, py);
+                        warped[x] = sample_raw(data, image_stride, (width, height), px, py);
                         seen[x] = true;
                     }
                 }
             }
         }
         let bits = census_bits(config.census_radius) as u16;
-        if config.census_radius <= 2 {
-            let [reference, warped] = &mut self.census32;
-            census(&self.warped, width, height, config.census_radius, warped);
-            distances(reference, warped, &self.seen, bits, &mut self.distances);
-        } else {
-            let [reference, warped] = &mut self.census64;
-            census(&self.warped, width, height, config.census_radius, warped);
-            distances(reference, warped, &self.seen, bits, &mut self.distances);
-        }
+        replicate_border(&mut self.padded, width, height, config.census_radius);
+        census_distances(
+            &self.ref_planes,
+            &self.padded,
+            width,
+            height,
+            config.census_radius,
+            &self.seen,
+            bits,
+            &mut self.row_sums,
+            &mut self.distances,
+        );
         box_sum(
             &self.distances,
             width,
@@ -698,21 +717,30 @@ impl PlaneSweep {
             &mut self.boxed,
         );
         // Merge into each pixel's ascending list of its `k` best costs.
-        for (i, (&sum, &seen)) in self.boxed.iter().zip(&self.seen).enumerate() {
-            if !seen {
-                continue;
-            }
-            self.counts[i] = self.counts[i].saturating_add(1);
-            let mut cost = if max_sum > 255 {
-                ((u32::from(sum) * 255 + max_sum / 2) / max_sum) as u16
+        // An unseen pixel offers the largest cost, which leaves its list as
+        // it is. The costs go in `carry`, then each list slot takes the
+        // smaller of its value and the carry, and keeps the larger.
+        self.carry.resize(pixels, 0);
+        for (((c, &sum), &seen), n) in self
+            .carry
+            .iter_mut()
+            .zip(&self.boxed)
+            .zip(&self.seen)
+            .zip(&mut self.counts)
+        {
+            *n += u8::from(seen);
+            *c = if seen {
+                self.scale[usize::from(sum)]
             } else {
-                sum
+                u16::MAX
             };
-            for j in 0..k {
-                let best = &mut self.best[j * pixels + i];
-                let low = cost.min(*best);
-                cost = cost.max(*best);
-                *best = low;
+        }
+        for j in 0..k {
+            let best = &mut self.best[j * pixels..(j + 1) * pixels];
+            for (b, c) in best.iter_mut().zip(self.carry.iter_mut()) {
+                let low = (*c).min(*b);
+                *c = (*c).max(*b);
+                *b = low;
             }
         }
     }
@@ -744,41 +772,35 @@ fn family_normals(
 /// 8-bit weights, rounded.
 #[inline]
 pub(super) fn sample_fixed(image: GreyImage<'_>, x: f32, y: f32) -> u8 {
+    sample_raw(
+        image.raw(),
+        image.stride(),
+        (image.width(), image.height()),
+        x,
+        y,
+    )
+}
+
+/// [`sample_fixed`] on the image's raw rows: `data` with `stride` bytes per
+/// row, `size` = `(width, height)`.
+#[inline(always)]
+fn sample_raw(data: &[u8], stride: usize, (width, height): (usize, usize), x: f32, y: f32) -> u8 {
     let (xi, yi) = ((x * 256.0) as u32, (y * 256.0) as u32);
     let (mut x0, mut fx) = ((xi >> 8) as usize, xi & 255);
     let (mut y0, mut fy) = ((yi >> 8) as usize, yi & 255);
     // The last column or row: sample from the one before at weight 1.
-    if x0 + 1 >= image.width() {
-        x0 = image.width() - 2;
+    if x0 + 1 >= width {
+        x0 = width - 2;
         fx = 256;
     }
-    if y0 + 1 >= image.height() {
-        y0 = image.height() - 2;
+    if y0 + 1 >= height {
+        y0 = height - 2;
         fy = 256;
     }
-    let (r0, r1) = (image.row(y0), image.row(y0 + 1));
-    let top = u32::from(r0[x0]) * (256 - fx) + u32::from(r0[x0 + 1]) * fx;
-    let bottom = u32::from(r1[x0]) * (256 - fx) + u32::from(r1[x0 + 1]) * fx;
+    let at = y0 * stride + x0;
+    let top = u32::from(data[at]) * (256 - fx) + u32::from(data[at + 1]) * fx;
+    let bottom = u32::from(data[at + stride]) * (256 - fx) + u32::from(data[at + stride + 1]) * fx;
     ((top * (256 - fy) + bottom * fy + (1 << 15)) >> 16) as u8
-}
-
-/// The census distance per pixel, `bits` (the most) where the view does
-/// not see it.
-fn distances<W: CensusWord>(
-    reference: &[W],
-    warped: &[W],
-    seen: &[bool],
-    bits: u16,
-    out: &mut Vec<u16>,
-) {
-    out.clear();
-    out.extend(
-        reference
-            .iter()
-            .zip(warped)
-            .zip(seen)
-            .map(|((&a, &b), &seen)| if seen { (a ^ b).ones() as u16 } else { bits }),
-    );
 }
 
 /// `planar` (`planes` rows of `pixels`) transposed into `out` (`pixels`

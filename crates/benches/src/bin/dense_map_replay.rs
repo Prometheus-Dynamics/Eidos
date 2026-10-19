@@ -7,7 +7,7 @@
 //!     [--key-every 6] [--window 45] [--voxel 0.04] [--min-depth 0.3]
 //!     [--max-depth 6] [--planes 64] [--causal] [--snap-every 5]
 //!     [--halvings 1] [--sweep-dirs up,x,z] [--sweep-combine cost|margin]
-//!     [--fill-planes] [--depth-dir DIR]
+//!     [--fill-planes] [--depth-dir DIR] [--sweep-repeat N]
 //!     [--start N] [--end N]   (frames read but not used outside N..N)
 //! ```
 //!
@@ -19,6 +19,8 @@
 //! (`margin`). `--fill-planes` fills textureless regions from a plane
 //! (`PlaneFill`) where the neighbour views agree. `--depth-dir DIR` writes
 //! each keyframe's depth as 16-bit PGM (mm, 0 for none) at sweep size.
+//! `--sweep-repeat N` runs each keyframe's sweep N times and reports the
+//! fastest (timing only; the depth is the same every run).
 //!
 //! `MAP_JSON` is the output of `live_map_replay` (its `live` poses) or of
 //! `tag_map_replay` (its `smoothed` poses), with the camera it calibrated.
@@ -101,6 +103,8 @@ struct Args {
     sweep_combine: FamilyCombine,
     fill_planes: bool,
     depth_dir: String,
+    /// Runs of each keyframe's sweep (the fastest is reported).
+    sweep_repeat: usize,
 }
 
 /// A scene direction of the map frame by its name.
@@ -165,6 +169,7 @@ fn parse_args() -> Result<Args, BoxError> {
         sweep_combine: FamilyCombine::Cost,
         fill_planes: false,
         depth_dir: String::new(),
+        sweep_repeat: 1,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
@@ -209,6 +214,7 @@ fn parse_args() -> Result<Args, BoxError> {
                 }
             }
             "--depth-dir" => args.depth_dir = value,
+            "--sweep-repeat" => args.sweep_repeat = value.parse::<usize>()?.max(1),
             "--out" => args.out = value,
             "--key-every" => args.key_every = value.parse()?,
             "--window" => args.window = value.parse()?,
@@ -569,22 +575,32 @@ fn main() -> Result<(), BoxError> {
                     })
                 })
                 .collect::<Result<Vec<_>, BoxError>>()?;
-            let tick = Instant::now();
             let key_view = SweepView {
                 image: image(key)?,
                 reference_from_camera: key_pose,
             };
-            let report = sweep.compute(&half, key_view, &neighbours, &mut map)?;
-            let filled = if args.fill_planes {
-                filler.fill(
-                    &half,
-                    key_view,
-                    &neighbours,
-                    (args.min_depth, args.max_depth),
-                    &mut map,
-                )?
-            } else {
-                FillReport::default()
+            // The fastest of `--sweep-repeat` runs (the same inputs each time).
+            let mut best_ms = f64::INFINITY;
+            let mut runs = 0;
+            let (report, filled) = loop {
+                let tick = Instant::now();
+                let report = sweep.compute(&half, key_view, &neighbours, &mut map)?;
+                let filled = if args.fill_planes {
+                    filler.fill(
+                        &half,
+                        key_view,
+                        &neighbours,
+                        (args.min_depth, args.max_depth),
+                        &mut map,
+                    )?
+                } else {
+                    FillReport::default()
+                };
+                best_ms = best_ms.min(tick.elapsed().as_secs_f64() * 1e3);
+                runs += 1;
+                if runs == args.sweep_repeat {
+                    break (report, filled);
+                }
             };
             let raw_map = map.clone();
             if args.consistency > 0.0 && !previous.is_empty() {
@@ -604,7 +620,7 @@ fn main() -> Result<(), BoxError> {
             if !args.depth_dir.is_empty() {
                 write_depth_pgm(&format!("{}/depth_{key:05}.pgm", args.depth_dir), &map)?;
             }
-            sweep_ms.push(tick.elapsed().as_secs_f64() * 1e3);
+            sweep_ms.push(best_ms);
             let key_grey = &kept.iter().find(|k| k.frame == key).ok_or("key")?.grey;
             let tick = Instant::now();
             let depth = DepthImage::tight(&map.depth, hw, hh)
