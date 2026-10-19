@@ -1,7 +1,9 @@
 //! Synthetic ground truth for the solver: scenes, noise and error measures.
 
 mod bundle;
+mod covariance;
 mod degenerate;
+mod hypothesis;
 mod jacobians;
 mod linalg;
 mod pose_graph;

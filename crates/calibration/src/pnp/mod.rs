@@ -415,6 +415,62 @@ pub fn refine_pose_lm(
     })
 }
 
+/// How well a refined pose is known: the covariance of its six increments
+/// (rotation first, then translation, as [`refine_pose_lm`] steps them) at
+/// the solution.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PoseCovariance {
+    /// `sigma^2 (J^T W J)^-1`: the normal matrix inverted and scaled by the
+    /// robust residual variance.
+    pub covariance: [[f64; 6]; 6],
+    /// The residual variance per pixel the scale is taken from.
+    pub residual_variance_px2: f64,
+}
+
+/// The covariance of the pose `pose` (camera from object) that
+/// [`refine_pose_lm`] would return for these correspondences: the inverse of
+/// the Gauss-Newton normal matrix `J^T W J` (the robust weights `W` as the
+/// solver uses them), scaled by the weighted residual variance
+/// `sum(w |r|^2) / (2n - 6)`. `None` below four points or when the normal
+/// matrix is singular.
+pub fn refine_pose_covariance(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: Se3Transform,
+    loss: RobustLoss,
+) -> Option<PoseCovariance> {
+    let n = object.len();
+    if n < 4 || n != image.len() {
+        return None;
+    }
+    let (normal, _) = normal_equations(object, image, calibration, &pose, loss)?;
+    let mut weighted_sq = 0.0;
+    for (o, i) in object.iter().zip(image) {
+        let projected = project_camera_point_checked(transform_point(&pose, *o), calibration)?;
+        let squared = (projected.u - i.u).powi(2) + (projected.v - i.v).powi(2);
+        weighted_sq += robust_weight(squared.sqrt(), loss) * squared;
+    }
+    let residual_variance_px2 = weighted_sq / (2 * n - 6).max(1) as f64;
+    // The inverse, one unit right-hand side at a time.
+    let mut covariance = [[0.0f64; 6]; 6];
+    for k in 0..6 {
+        let mut m = [[0.0f64; 7]; 6];
+        for r in 0..6 {
+            m[r][..6].copy_from_slice(&normal[r]);
+            m[r][6] = f64::from(u8::from(r == k));
+        }
+        let column = solve_6x6(m)?;
+        for r in 0..6 {
+            covariance[r][k] = residual_variance_px2 * column[r];
+        }
+    }
+    Some(PoseCovariance {
+        covariance,
+        residual_variance_px2,
+    })
+}
+
 /// `rho(|r|)` summed over the points (`|r|^2` inside the loss's inlier
 /// band, its robust growth outside), and the plain sum of `|r|^2`, both
 /// from one pass through the lens model.
