@@ -61,6 +61,54 @@ reference and for each neighbour (1 to 16).
    neighbours see at the chosen depth. `views` counts the neighbours that see
    the point at its depth.
 
+### Plane families
+
+`PlaneSweepConfig::directions` adds plane families along scene directions
+(unit normals in the reference frame, normalized by the sweep; the bench's
+`--sweep-dirs up,x,z` gives the map's up and the two horizontal axes). A
+direction is swept in both orientations, so a floor and a ceiling are both
+covered, and the fronto-parallel family stays. The planes of a family have
+normal `n` in the reference camera's frame (`R^T` of the reference pose) and
+offsets `d` from the camera's centre, evenly spaced in `1/d` between
+`min_depth` and `max_depth` as the fronto-parallel planes are in depth. A ray
+meets the plane at depth `d / (n . r)`, so the inverse depth along each ray
+is `(1/d) * (n . r)`: the warps, census costs and the aggregation are the
+fronto-parallel ones, with each ray's dot product `n . r` scaling the plane
+index's inverse depth. A ray that cannot meet a plane in front (`n . r <= 0`)
+is unseen for that plane.
+
+Every family is warped, costed and semi-global aggregated on its own, and
+each pixel's plane is chosen across the families by `FamilyCombine`:
+
+- `Cost` (the default): the plane of least aggregated cost over all
+  families. The families share the penalties and cost scale, so their costs
+  compare directly.
+- `Margin`: each family picks its own plane, and the winner is the family
+  with the largest cost margin.
+
+With `directions` empty (the default) the sweep is the fronto-parallel one,
+bit for bit. A direction equal to the reference's optical axis duplicates
+the fronto-parallel family, whose costs win every tie
+(`a_fronto_parallel_direction_changes_nothing`). The cost is one full sweep
+per family: three directions are seven families.
+
+### Textureless fill
+
+`PlaneFill::fill` (opt-in, after a sweep) fills low-texture regions where the
+sweep finds nothing. A pixel is textureless where the mean grey gradient
+`(|dx| + |dy|) / 2` over its 5x5 window is below `max_gradient`; connected
+textureless pixels form a region. The sweep's depths on a band around the
+region (`band` pixels, past the 2-pixel rim the 5x5 window leaves out) are
+fitted with a plane by RANSAC (128 deterministic three-point samples, inliers
+within `tolerance` of the depth, the median offset of the inliers). The
+region's unfilled pixels take the plane's depth where the plane meets the ray
+in front and inside the sweep's range, but only if the plane passes the
+photometric check through its homography: for each neighbour, the reference
+grey at each filled pixel must match the neighbour's grey where the plane
+sends it (mean absolute difference within `max_photometric` levels, over at
+least half the region), in at least `min_views` neighbours. Filled depths get
+`confidence`. The fill never overwrites a sweep depth.
+
 ## Semi-global aggregation
 
 `sgm.rs` is the one SGM kernel the sweep and `StereoSgbm` share. Along each
@@ -173,3 +221,25 @@ consistency check, and a sweep takes about 1.9 s on one loaded desktop core
 neighbours). The surviving depths follow the scene's surfaces; the large
 blank walls and floor of the recording, with poses from a few tags, stay
 noisy at the few-percent level, so the check removes most of them.
+
+### Plane families and the textureless fill on the recorded video
+
+`dense_map_replay` on the first 560 frames (86 keyframes, quarter size,
+48 planes from 0.3 to 12 m, the census 2, 4 cm voxels), with the live poses,
+each run against the same posed neighbours:
+
+| Run | Depth, median (mean) | Bottom third | Tag pixels with depth | Tag error median / p90 | Consecutive keyframes within 5 % | Median difference | Surface voxels alive | Triangles | Floor |
+|---|---|---|---|---|---|---|---|---|---|
+| baseline (fronto-parallel) | 46 % (45 %) | 24 % | 89 % | 1.9 % / 6.7 % | 40 % | 7.1 % | 13,381 | 28,590 | 1.46 m^2 |
+| up, x, z, cost | 59 % (58 %) | 38 % | 97 % | 1.5 % / 5.4 % | 36 % | 8.2 % | 13,954 | 32,325 | 1.66 m^2 |
+| up, x, z, margin | 59 % (58 %) | 38 % | 97 % | 1.5 % / 5.5 % | 36 % | 8.3 % | 13,320 | 31,242 | 1.45 m^2 |
+| baseline + fill | 48 % (49 %) | 27 % | 89 % | 1.9 % / 6.7 % | 43 % | 6.4 % | 13,816 | 30,453 | 1.62 m^2 |
+| up, x, z, cost + fill | 62 % (62 %) | 42 % | 97 % | 1.5 % / 5.4 % | 38 % | 7.8 % | 14,103 | 32,936 | 1.69 m^2 |
+
+The sweep takes 230 ms per keyframe for the baseline and 1,274 ms with the
+three directions (seven families), the minimum of three runs of 120 frames
+on a loaded x86 host; the fill is a few milliseconds more. The table's
+bottom-third and tag columns come from the depth maps written by
+`--depth-dir`; agreement is over all 85 consecutive keyframe pairs, with
+the depth decoded at the sweep's 12 m range and the live poses. The floor is
+the dominant horizontal plane below the cameras, its voxels at 4 cm.
