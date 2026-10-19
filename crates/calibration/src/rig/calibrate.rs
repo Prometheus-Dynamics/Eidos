@@ -1,0 +1,1295 @@
+//! Rig extrinsic calibration from synchronised views of rigid targets.
+//!
+//! A *target* is any rigid set of known points: a chessboard or ChArUco
+//! board ([`RigTargetView::from_calibration_view`], the detectors'
+//! [`CalibrationView`] output), or the corners of tags with known poses in
+//! a reference frame ([`RigTargetView::from_tags`], whose target frame is
+//! that reference frame). A *frame* is one synchronised capture. Each target
+//! is one of three kinds ([`RigTarget`]):
+//!
+//! - **moving** (a board carried around): an unknown pose relative to the
+//!   rig in every frame it is seen;
+//! - **static** (a board fixed in the scene): one unknown pose in the
+//!   reference frame for all frames, and the rig has a pose per frame;
+//! - **known** (a tag map with surveyed poses): a static target whose pose
+//!   in the reference frame is given and stays fixed.
+//!
+//! [`calibrate_rig`] solves every camera's `camera_from_rig` together with
+//! those poses, minimising the pixel residual of every point in every view
+//! through each camera's lens model (robust loss per point), optionally
+//! refining each camera's intrinsics and lens coefficients too. Cameras need
+//! not overlap: a moving target ties cameras that see it in the same frame,
+//! and a static or known target ties cameras that see it in different
+//! frames through the rig's motion, as long as the views connect every
+//! camera to the reference camera.
+//!
+//! Gauge: the reference camera's `camera_from_rig` stays at
+//! [`RigCalibrationConfig::reference_camera_from_rig`] (the identity by
+//! default, so the rig frame is that camera's optical frame). The reference
+//! frame is the known targets' frame, or, without one, the frame of the
+//! lowest-numbered static target seen.
+//!
+//! Initialisation: each view's target pose in its camera (homography for a
+//! planar target, DLT otherwise, refined by Levenberg-Marquardt), then a
+//! breadth-first walk from the fixed poses over the views, taking for each
+//! unknown pose the candidate that best explains every view it can be
+//! checked against. The joint problem is then solved by Levenberg-Marquardt
+//! over a left-step increment of every pose (and the intrinsics), from
+//! per-point residual blocks with analytic pose Jacobians, assembled into
+//! dense normal equations: rig calibration problems are small.
+
+use super::{Rig, RigCamera, left_step, orthonormalize, pose::rho, solve_hand_eye};
+use super::{cholesky_factor_dense, cholesky_solve_dense, cholesky_substitute_dense};
+use crate::camera::bundle::{distortion_from, dlt_homography, initial_pose, smallest_eigenvector};
+use crate::{
+    CalibrationSolveError, CalibrationView, CameraCalibration, KnownTagPoses, LensModel,
+    PixelCoordinate, PnpRefineConfig, Point3, RobustLoss, Se3Transform, TagCorners, Translation3,
+    distort_norm, project_camera_point_checked, project_camera_point_with_jacobian, refine_pose_lm,
+    robust_loss_weight, rodrigues_to_matrix, se3_compose, se3_identity, se3_inverse,
+    transform_point, unproject_pixel,
+};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
+use alloc::vec;
+use alloc::vec::Vec;
+
+/// One camera's view of one target in one synchronised frame.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RigTargetView {
+    /// Index of the synchronised capture (all cameras' images taken at one
+    /// time share it).
+    pub frame: usize,
+    /// Index of the camera in the rig.
+    pub camera: usize,
+    /// Index of the target (into the `targets` of [`calibrate_rig`]).
+    pub target: usize,
+    /// The target's points, in the target frame.
+    pub object: Vec<Point3>,
+    /// The pixels they were seen at, in the distorted image, parallel to
+    /// `object`.
+    pub image: Vec<PixelCoordinate>,
+}
+
+impl RigTargetView {
+    /// A planar board view (the chessboard and ChArUco detectors' output):
+    /// the board's `(x, y)` with `z = 0`.
+    pub fn from_calibration_view(
+        frame: usize,
+        camera: usize,
+        target: usize,
+        view: &CalibrationView,
+    ) -> Self {
+        Self {
+            frame,
+            camera,
+            target,
+            object: view
+                .points
+                .iter()
+                .map(|pair| Point3 {
+                    x: pair.object.x,
+                    y: pair.object.y,
+                    z: 0.0,
+                })
+                .collect(),
+            image: view
+                .points
+                .iter()
+                .map(|pair| PixelCoordinate {
+                    u: pair.image.x,
+                    v: pair.image.y,
+                })
+                .collect(),
+        }
+    }
+
+    /// The corners of the tags of `map` a camera sees, in the map's
+    /// reference frame (pair the target with [`RigTarget::Known`] at the
+    /// identity). Tags not in the map are skipped.
+    pub fn from_tags(
+        frame: usize,
+        camera: usize,
+        target: usize,
+        map: &KnownTagPoses,
+        tags: &[TagCorners],
+    ) -> Self {
+        let mut view = Self {
+            frame,
+            camera,
+            target,
+            ..Self::default()
+        };
+        for seen in tags {
+            if let Some(tag) = map.tag(seen.id) {
+                view.object.extend_from_slice(&tag.reference_corners());
+                view.image.extend_from_slice(&seen.corners);
+            }
+        }
+        view
+    }
+}
+
+/// How a target moves (see the module docs).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum RigTarget {
+    /// An unknown pose relative to the rig in every frame.
+    #[default]
+    Moving,
+    /// Fixed in the scene at an unknown pose.
+    Static,
+    /// Fixed in the scene at this `reference_from_target`.
+    Known(Se3Transform),
+}
+
+/// Settings of [`calibrate_rig`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigCalibrationConfig {
+    /// The camera that fixes the rig frame.
+    pub reference_camera: usize,
+    /// The reference camera's fixed `camera_from_rig`.
+    pub reference_camera_from_rig: Se3Transform,
+    /// Refine each camera's `fx`, `fy`, `cx`, `cy` and lens coefficients
+    /// (pinhole `k1`, `k2`, `p1`, `p2`, `k3`; fisheye `k1` to `k4`) with the
+    /// poses; otherwise they stay as given.
+    pub refine_intrinsics: bool,
+    /// Loss on each point's pixel residual.
+    pub loss: RobustLoss,
+    /// Upper bound on Levenberg-Marquardt iterations.
+    pub max_iterations: u32,
+    /// Views with fewer points are ignored.
+    pub min_points_per_view: usize,
+    /// After a solve, points still off by more than this, in pixels, are
+    /// dropped and the problem solved again (until none is dropped, at most
+    /// three times); 0 keeps every point.
+    pub outlier_threshold_px: f64,
+}
+
+impl Default for RigCalibrationConfig {
+    fn default() -> Self {
+        Self {
+            reference_camera: 0,
+            reference_camera_from_rig: se3_identity(),
+            refine_intrinsics: false,
+            loss: RobustLoss::Huber { delta: 2.0 },
+            max_iterations: 100,
+            min_points_per_view: 4,
+            outlier_threshold_px: 5.0,
+        }
+    }
+}
+
+/// A moving target's solved pose relative to the rig in one frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigTargetPose {
+    pub frame: usize,
+    pub target: usize,
+    /// A target-frame point is `rig_from_target * point` in the rig frame.
+    pub rig_from_target: Se3Transform,
+}
+
+/// The rig's solved pose in the reference frame in one frame (frames with
+/// views of static or known targets).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigFramePose {
+    pub frame: usize,
+    pub reference_from_rig: Se3Transform,
+}
+
+/// A static or known target's pose in the reference frame.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RigStaticTargetPose {
+    pub target: usize,
+    pub reference_from_target: Se3Transform,
+}
+
+/// The result of [`calibrate_rig`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct RigCalibrationFit {
+    /// Every camera's calibration (the inputs unless refined) and solved
+    /// extrinsics.
+    pub rig: Rig,
+    /// Moving targets' poses, ordered by frame then target.
+    pub target_poses: Vec<RigTargetPose>,
+    /// The rig's pose per frame with static or known targets, by frame.
+    pub frame_poses: Vec<RigFramePose>,
+    /// Static and known targets' poses, by target.
+    pub static_targets: Vec<RigStaticTargetPose>,
+    /// Root mean square pixel error per camera over all its kept points
+    /// (the Euclidean length of each residual); 0 for a camera with no
+    /// views.
+    pub camera_rms: Vec<f64>,
+    /// Each camera's extrinsic covariance, row-major 6x6 over a
+    /// perturbation `[w, v]` in the camera frame, rotation (radians) first:
+    /// the true pose is `rig_from_camera * (R(w), v)`. The inverse of the
+    /// normal matrix's block, scaled by the residual variance per axis;
+    /// zero for the reference camera, which fixes the rig frame.
+    pub camera_covariance: Vec<[[f64; 6]; 6]>,
+    /// Root mean square pixel error per input view over its kept points;
+    /// 0 for views that were not used.
+    pub view_rms: Vec<f64>,
+    /// Over every point of every used view.
+    pub rms: f64,
+    /// Views used: enough points, a solvable pose, and connected to the
+    /// reference camera.
+    pub used_views: usize,
+    /// Points of the used views dropped as outliers (left off by more than
+    /// [`RigCalibrationConfig::outlier_threshold_px`]); the error figures
+    /// above leave them out.
+    pub rejected_points: usize,
+    pub iterations: u32,
+    pub converged: bool,
+}
+
+/// What a pose variable of the joint problem is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Variable {
+    /// `camera_from_rig`.
+    Camera(usize),
+    /// `reference_from_target` of a static or known target.
+    Static(usize),
+    /// `rig_from_reference` in a frame.
+    Frame(usize),
+    /// `rig_from_target` of a moving target in a frame.
+    Moving(usize, usize),
+}
+
+/// Solves the rig's extrinsics from `views`, given each camera's starting
+/// calibration and each target's kind (`targets[t]`; targets past its end
+/// are [`RigTarget::Moving`]). See the module docs.
+pub fn calibrate_rig(
+    cameras: &[CameraCalibration],
+    targets: &[RigTarget],
+    views: &[RigTargetView],
+    config: RigCalibrationConfig,
+) -> Result<RigCalibrationFit, CalibrationSolveError> {
+    let camera_count = cameras.len();
+    if config.reference_camera >= camera_count {
+        return Err(CalibrationSolveError::CameraOutOfRange {
+            camera: config.reference_camera,
+            cameras: camera_count,
+        });
+    }
+    for view in views {
+        if view.camera >= camera_count {
+            return Err(CalibrationSolveError::CameraOutOfRange {
+                camera: view.camera,
+                cameras: camera_count,
+            });
+        }
+        if view.object.len() != view.image.len() {
+            return Err(CalibrationSolveError::MismatchedPointCounts {
+                object_points: view.object.len(),
+                image_points: view.image.len(),
+            });
+        }
+    }
+    let kind = |target: usize| targets.get(target).copied().unwrap_or_default();
+
+    // Each usable view's target pose in its camera.
+    let refine = PnpRefineConfig {
+        max_iterations: 30,
+        loss: RobustLoss::Huber { delta: 2.0 },
+    };
+    let mut used: Vec<UsedView> = Vec::new();
+    for (index, view) in views.iter().enumerate() {
+        if view.object.len() < config.min_points_per_view.max(4) {
+            continue;
+        }
+        let calibration = &cameras[view.camera];
+        let Some(initial) = initial_view_poses(&view.object, &view.image, calibration) else {
+            continue;
+        };
+        let Some(camera_from_target) = initial
+            .into_iter()
+            .flatten()
+            .filter_map(|initial| {
+                refine_pose_lm(&view.object, &view.image, calibration, initial, refine)
+            })
+            .min_by(|a, b| a.rms_px.total_cmp(&b.rms_px))
+            .map(|result| result.camera_from_object)
+        else {
+            continue;
+        };
+        used.push(UsedView {
+            index,
+            first_point: 0,
+            chain: [0; 3],
+            links: 0,
+            camera_from_target,
+        });
+    }
+    if used.is_empty() {
+        return Err(CalibrationSolveError::InsufficientViews {
+            required: 1,
+            provided: 0,
+        });
+    }
+
+    // The pose variables, and each view's chain of them:
+    // camera_from_target = camera_from_rig * rig_from_target (moving), or
+    // camera_from_rig * rig_from_reference * reference_from_target.
+    let mut variables: Vec<Variable> = (0..camera_count).map(Variable::Camera).collect();
+    for view in &used {
+        let v = &views[view.index];
+        match kind(v.target) {
+            RigTarget::Moving => variables.push(Variable::Moving(v.frame, v.target)),
+            RigTarget::Static | RigTarget::Known(_) => {
+                variables.push(Variable::Static(v.target));
+                variables.push(Variable::Frame(v.frame));
+            }
+        }
+    }
+    variables.sort_unstable();
+    variables.dedup();
+    let find = |variable: Variable| variables.binary_search(&variable).unwrap_or(0);
+    for view in &mut used {
+        let v = &views[view.index];
+        let camera = find(Variable::Camera(v.camera));
+        match kind(v.target) {
+            RigTarget::Moving => {
+                view.chain = [camera, find(Variable::Moving(v.frame, v.target)), 0];
+                view.links = 2;
+            }
+            RigTarget::Static | RigTarget::Known(_) => {
+                view.chain = [
+                    camera,
+                    find(Variable::Frame(v.frame)),
+                    find(Variable::Static(v.target)),
+                ];
+                view.links = 3;
+            }
+        }
+    }
+
+    // Fixed poses: the reference camera, the known targets, and without a
+    // known target the lowest static one.
+    let mut poses: Vec<Option<Se3Transform>> = vec![None; variables.len()];
+    let mut fixed = vec![false; variables.len()];
+    poses[find(Variable::Camera(config.reference_camera))] = Some(config.reference_camera_from_rig);
+    fixed[find(Variable::Camera(config.reference_camera))] = true;
+    let mut anchored = false;
+    for (index, variable) in variables.iter().enumerate() {
+        if let Variable::Static(target) = *variable
+            && let RigTarget::Known(reference_from_target) = kind(target)
+        {
+            poses[index] = Some(reference_from_target);
+            fixed[index] = true;
+            anchored = true;
+        }
+    }
+    if !anchored
+        && let Some(index) = variables
+            .iter()
+            .position(|variable| matches!(variable, Variable::Static(_)))
+    {
+        poses[index] = Some(se3_identity());
+        fixed[index] = true;
+    }
+
+    // Breadth-first initialisation: each unknown pose from the views whose
+    // other poses are known, choosing the candidate that explains them best.
+    // When that stalls with a camera unknown, a hand-eye solve over the
+    // rig's motion places it.
+    loop {
+        let mut progressed = false;
+        for variable in 0..variables.len() {
+            if poses[variable].is_some() {
+                continue;
+            }
+            let candidates = used
+                .iter()
+                .filter_map(|view| candidate_pose(view, variable, &poses));
+            let best = best_candidate(candidates, |candidate| {
+                used.iter()
+                    .filter_map(|view| {
+                        let camera_from_target =
+                            chain_pose(view, &poses, Some((variable, candidate)))?;
+                        let v = &views[view.index];
+                        Some(view_cost(v, &cameras[v.camera], &camera_from_target))
+                    })
+                    .sum()
+            });
+            if let Some(best) = best {
+                poses[variable] = Some(best);
+                progressed = true;
+            }
+        }
+        if !progressed && !hand_eye_step(&used, &variables, &mut poses) {
+            break;
+        }
+    }
+    for camera in 0..camera_count {
+        if poses[find(Variable::Camera(camera))].is_none() {
+            return Err(CalibrationSolveError::UnconnectedCamera { camera });
+        }
+    }
+    // Views of poses the walk never reached cannot be solved.
+    used.retain(|view| chain_pose(view, &poses, None).is_some());
+    let base: Vec<Se3Transform> = poses
+        .iter()
+        .map(|pose| pose.unwrap_or_else(se3_identity))
+        .collect();
+
+    // The joint problem: a left step of every free pose (6 columns each),
+    // then each camera's intrinsics and lens coefficients.
+    let mut slots = vec![usize::MAX; variables.len()];
+    let mut columns = 0;
+    for (variable, slot) in slots.iter_mut().enumerate() {
+        if !fixed[variable] && poses[variable].is_some() {
+            *slot = columns;
+            columns += 6;
+        }
+    }
+    let mut intrinsic_columns = vec![usize::MAX; camera_count];
+    if config.refine_intrinsics {
+        for (camera, calibration) in cameras.iter().enumerate() {
+            intrinsic_columns[camera] = columns;
+            columns += 4 + lens_count(calibration.lens_model);
+        }
+    }
+    let mut first_point = 0;
+    for view in &mut used {
+        view.first_point = first_point;
+        first_point += views[view.index].object.len();
+    }
+    let mut rejected = vec![false; first_point];
+    let mut state = RigState {
+        poses: base,
+        calibrations: cameras.to_vec(),
+    };
+    let mut iterations = 0;
+    let mut converged = false;
+    // Solve, drop the points left beyond the outlier threshold, and solve
+    // again until none is dropped.
+    for _ in 0..4 {
+        let problem = RigProblem {
+            views,
+            used: &used,
+            rejected: &rejected,
+            slots: &slots,
+            intrinsic_columns: &intrinsic_columns,
+            columns,
+            loss: config.loss,
+        };
+        let (steps, done) = problem.solve(&mut state, config.max_iterations);
+        iterations += steps;
+        converged = done;
+        if config.outlier_threshold_px.is_nan() || config.outlier_threshold_px <= 0.0 {
+            break;
+        }
+        let threshold = config.outlier_threshold_px * config.outlier_threshold_px;
+        let mut dropped = false;
+        for view in &used {
+            let v = &views[view.index];
+            let camera_from_target = state.chain(view);
+            let calibration = &state.calibrations[v.camera];
+            for (k, (object, pixel)) in v.object.iter().zip(&v.image).enumerate() {
+                let slot = &mut rejected[view.first_point + k];
+                if *slot {
+                    continue;
+                }
+                let far = project_camera_point_checked(
+                    transform_point(&camera_from_target, *object),
+                    calibration,
+                )
+                .is_none_or(|projected| {
+                    let du = projected.u - pixel.u;
+                    let dv = projected.v - pixel.v;
+                    du * du + dv * dv > threshold
+                });
+                if far {
+                    *slot = true;
+                    dropped = true;
+                }
+            }
+        }
+        if !dropped {
+            break;
+        }
+    }
+
+    // The solution.
+    let rig_cameras: Vec<RigCamera> = (0..camera_count)
+        .map(|camera| {
+            RigCamera::new(
+                state.calibrations[camera],
+                state.poses[find(Variable::Camera(camera))],
+            )
+        })
+        .collect();
+    let mut target_poses = Vec::new();
+    let mut frame_poses = Vec::new();
+    let mut static_targets = Vec::new();
+    for (variable, pose) in variables.iter().zip(&state.poses) {
+        match *variable {
+            Variable::Camera(_) => {}
+            Variable::Moving(frame, target) => target_poses.push(RigTargetPose {
+                frame,
+                target,
+                rig_from_target: *pose,
+            }),
+            Variable::Frame(frame) => frame_poses.push(RigFramePose {
+                frame,
+                reference_from_rig: se3_inverse(*pose),
+            }),
+            Variable::Static(target) => static_targets.push(RigStaticTargetPose {
+                target,
+                reference_from_target: *pose,
+            }),
+        }
+    }
+    let mut view_rms = vec![0.0; views.len()];
+    let mut camera_sums = vec![(0.0, 0usize); camera_count];
+    let mut total = (0.0, 0usize);
+    for view in &used {
+        let v = &views[view.index];
+        let camera_from_target = state.chain(view);
+        let (sum, count) = squared_error_sum(
+            v,
+            &rig_cameras[v.camera].calibration,
+            &camera_from_target,
+            &rejected[view.first_point..view.first_point + v.object.len()],
+        );
+        view_rms[view.index] = (sum / count.max(1) as f64).sqrt();
+        camera_sums[v.camera].0 += sum;
+        camera_sums[v.camera].1 += count;
+        total.0 += sum;
+        total.1 += count;
+    }
+    // Each camera's extrinsic covariance: its block of the inverse normal
+    // matrix, scaled by the residual variance per axis.
+    let degrees_of_freedom = (2 * total.1).saturating_sub(columns).max(1);
+    let variance = total.0 / degrees_of_freedom as f64;
+    let mut camera_covariance = vec![[[0.0; 6]; 6]; camera_count];
+    let problem = RigProblem {
+        views,
+        used: &used,
+        rejected: &rejected,
+        slots: &slots,
+        intrinsic_columns: &intrinsic_columns,
+        columns,
+        loss: config.loss,
+    };
+    let mut normal = vec![0.0; columns * columns];
+    let mut gradient = vec![0.0; columns];
+    problem.normal_equations(&state, &mut normal, &mut gradient);
+    if columns > 0 && cholesky_factor_dense(&mut normal, columns) {
+        let mut column = vec![0.0; columns];
+        for (camera, covariance) in camera_covariance.iter_mut().enumerate() {
+            let first = slots[find(Variable::Camera(camera))];
+            if first == usize::MAX {
+                continue;
+            }
+            for k in 0..6 {
+                column.fill(0.0);
+                column[first + k] = 1.0;
+                if !cholesky_substitute_dense(&normal, columns, &mut column) {
+                    break;
+                }
+                for (row, value) in covariance.iter_mut().zip(&column[first..first + 6]) {
+                    row[k] = variance * value;
+                }
+            }
+        }
+    }
+    let camera_rms = camera_sums
+        .iter()
+        .map(|&(sum, count)| {
+            if count == 0 {
+                0.0
+            } else {
+                (sum / count as f64).sqrt()
+            }
+        })
+        .collect();
+    Ok(RigCalibrationFit {
+        rig: Rig::new(rig_cameras),
+        target_poses,
+        frame_poses,
+        static_targets,
+        camera_rms,
+        camera_covariance,
+        view_rms,
+        rms: (total.0 / total.1.max(1) as f64).sqrt(),
+        used_views: used.len(),
+        rejected_points: rejected.iter().filter(|rejected| **rejected).count(),
+        iterations,
+        converged,
+    })
+}
+
+#[derive(Clone, Copy, Debug)]
+struct UsedView {
+    /// Index into the input views.
+    index: usize,
+    /// Index of its first point among every used view's points.
+    first_point: usize,
+    /// The pose variables whose product is `camera_from_target`.
+    chain: [usize; 3],
+    links: usize,
+    /// The view's own target pose in its camera, from its points alone.
+    camera_from_target: Se3Transform,
+}
+
+/// Places one unknown camera by hand-eye calibration: the views in which it
+/// sees one unknown static target in frames whose rig pose is known give
+/// `A X = X B` with `X` its `camera_from_rig`, `A` the target's motion in
+/// the camera and `B` the rig's motion. Returns whether a camera was
+/// placed.
+fn hand_eye_step(
+    used: &[UsedView],
+    variables: &[Variable],
+    poses: &mut [Option<Se3Transform>],
+) -> bool {
+    for (camera, variable) in variables.iter().enumerate() {
+        if !matches!(variable, Variable::Camera(_)) || poses[camera].is_some() {
+            continue;
+        }
+        for (target, variable) in variables.iter().enumerate() {
+            if !matches!(variable, Variable::Static(_)) || poses[target].is_some() {
+                continue;
+            }
+            // (camera_from_target, rig_from_reference) per usable view.
+            let motions: Vec<(Se3Transform, Se3Transform)> = used
+                .iter()
+                .filter(|view| {
+                    view.links == 3 && view.chain[0] == camera && view.chain[2] == target
+                })
+                .filter_map(|view| Some((view.camera_from_target, poses[view.chain[1]]?)))
+                .collect();
+            if motions.len() < 3 {
+                continue;
+            }
+            let mut pairs = Vec::with_capacity(motions.len() * (motions.len() - 1) / 2);
+            for (i, first) in motions.iter().enumerate() {
+                for second in &motions[i + 1..] {
+                    pairs.push((
+                        se3_compose(second.0, se3_inverse(first.0)),
+                        se3_compose(second.1, se3_inverse(first.1)),
+                    ));
+                }
+            }
+            if let Some(camera_from_rig) = solve_hand_eye(&pairs) {
+                poses[camera] = Some(camera_from_rig);
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// The product of a view's chain, with `replace` standing in for one
+/// variable; `None` while a pose in it is unknown.
+fn chain_pose(
+    view: &UsedView,
+    poses: &[Option<Se3Transform>],
+    replace: Option<(usize, &Se3Transform)>,
+) -> Option<Se3Transform> {
+    let mut product = se3_identity();
+    let mut replaced = replace.is_none();
+    for &variable in &view.chain[..view.links] {
+        let pose = match replace {
+            Some((index, pose)) if index == variable => {
+                replaced = true;
+                *pose
+            }
+            _ => poses[variable]?,
+        };
+        product = se3_compose(product, pose);
+    }
+    replaced.then_some(product)
+}
+
+/// The pose of `variable` that makes the view's chain equal its own target
+/// pose, when every other pose of the chain is known.
+fn candidate_pose(
+    view: &UsedView,
+    variable: usize,
+    poses: &[Option<Se3Transform>],
+) -> Option<Se3Transform> {
+    let chain = &view.chain[..view.links];
+    let position = chain.iter().position(|&other| other == variable)?;
+    let mut left = se3_identity();
+    for &other in &chain[..position] {
+        left = se3_compose(left, poses[other]?);
+    }
+    let mut right = se3_identity();
+    for &other in &chain[position + 1..] {
+        right = se3_compose(right, poses[other]?);
+    }
+    Some(se3_compose(
+        se3_compose(se3_inverse(left), view.camera_from_target),
+        se3_inverse(right),
+    ))
+}
+
+/// The candidate with the lowest cost.
+fn best_candidate(
+    candidates: impl Iterator<Item = Se3Transform>,
+    cost: impl Fn(&Se3Transform) -> f64,
+) -> Option<Se3Transform> {
+    let mut best: Option<(Se3Transform, f64)> = None;
+    for candidate in candidates {
+        let value = cost(&candidate);
+        if best.is_none_or(|(_, best_value)| value < best_value) {
+            best = Some((candidate, value));
+        }
+    }
+    best.map(|(pose, _)| pose)
+}
+
+/// Mean truncated squared pixel error of a view under `camera_from_target`.
+fn view_cost(
+    view: &RigTargetView,
+    calibration: &CameraCalibration,
+    camera_from_target: &Se3Transform,
+) -> f64 {
+    const TRUNCATION: f64 = 100.0;
+    let mut sum = 0.0;
+    for (object, pixel) in view.object.iter().zip(&view.image) {
+        sum +=
+            project_camera_point_checked(transform_point(camera_from_target, *object), calibration)
+                .map_or(TRUNCATION, |projected| {
+                    let du = projected.u - pixel.u;
+                    let dv = projected.v - pixel.v;
+                    (du * du + dv * dv).min(TRUNCATION)
+                });
+    }
+    sum / view.object.len().max(1) as f64
+}
+
+/// The summed squared pixel error and count of a view's kept points.
+fn squared_error_sum(
+    view: &RigTargetView,
+    calibration: &CameraCalibration,
+    camera_from_target: &Se3Transform,
+    rejected: &[bool],
+) -> (f64, usize) {
+    let mut sum = 0.0;
+    let mut count = 0;
+    for ((object, pixel), rejected) in view.object.iter().zip(&view.image).zip(rejected) {
+        if *rejected {
+            continue;
+        }
+        if let Some(projected) =
+            project_camera_point_checked(transform_point(camera_from_target, *object), calibration)
+        {
+            let du = projected.u - pixel.u;
+            let dv = projected.v - pixel.v;
+            sum += du * du + dv * dv;
+            count += 1;
+        }
+    }
+    (sum, count)
+}
+
+/// The lens coefficients [`distortion_from`] reads back, in its order.
+fn distortion_values(calibration: &CameraCalibration) -> [f64; 5] {
+    let d = calibration.distortion;
+    match calibration.lens_model {
+        LensModel::Pinhole => [d.k1, d.k2, d.p1, d.p2, d.k3],
+        LensModel::Fisheye => [d.k1, d.k2, d.k3, d.k4, 0.0],
+    }
+}
+
+/// The poses and calibrations the joint problem moves.
+#[derive(Clone, Debug)]
+struct RigState {
+    /// Every pose variable's pose.
+    poses: Vec<Se3Transform>,
+    calibrations: Vec<CameraCalibration>,
+}
+
+impl RigState {
+    /// `camera_from_target` of a view.
+    fn chain(&self, view: &UsedView) -> Se3Transform {
+        let mut product = se3_identity();
+        for &variable in &view.chain[..view.links] {
+            product = se3_compose(product, self.poses[variable]);
+        }
+        product
+    }
+}
+
+/// The pixel error a point behind its camera counts as.
+const BEHIND_CAMERA_PX: f64 = 1000.0;
+
+/// Damping past which the solve stops.
+const MAX_LAMBDA: f64 = 1e10;
+
+/// Most columns one point's residual touches: three poses and a camera's
+/// intrinsics.
+const BLOCK_COLUMNS: usize = 3 * 6 + 9;
+
+/// The joint problem as residual blocks: each point of each view is a
+/// 2-vector residual that depends on the (up to three) poses of its view's
+/// chain and on its camera's intrinsics. The normal equations are dense;
+/// the blocks carry what a sparse solver needs.
+struct RigProblem<'a> {
+    views: &'a [RigTargetView],
+    used: &'a [UsedView],
+    /// Per point of the used views: dropped as an outlier.
+    rejected: &'a [bool],
+    /// Each pose variable's first column (`usize::MAX` when fixed).
+    slots: &'a [usize],
+    /// Each camera's first intrinsic column (`usize::MAX` when fixed).
+    intrinsic_columns: &'a [usize],
+    columns: usize,
+    loss: RobustLoss,
+}
+
+impl RigProblem<'_> {
+    /// The robust cost of every point.
+    fn cost(&self, state: &RigState) -> f64 {
+        let behind = rho(BEHIND_CAMERA_PX * BEHIND_CAMERA_PX, self.loss);
+        let mut sum = 0.0;
+        for view in self.used {
+            let v = &self.views[view.index];
+            let calibration = &state.calibrations[v.camera];
+            let camera_from_target = state.chain(view);
+            let rejected = &self.rejected[view.first_point..view.first_point + v.object.len()];
+            for ((object, pixel), rejected) in v.object.iter().zip(&v.image).zip(rejected) {
+                if *rejected {
+                    continue;
+                }
+                sum += project_camera_point_checked(
+                    transform_point(&camera_from_target, *object),
+                    calibration,
+                )
+                .map_or(behind, |projected| {
+                    let du = projected.u - pixel.u;
+                    let dv = projected.v - pixel.v;
+                    rho(du * du + dv * dv, self.loss)
+                });
+            }
+        }
+        sum
+    }
+
+    /// One point's residual (observed minus projected pixel) and the
+    /// projection's derivatives: `(columns, d_u, d_v)` over its first
+    /// `count` entries. `None` behind the camera.
+    fn block(
+        &self,
+        state: &RigState,
+        view: &UsedView,
+        object: Point3,
+        pixel: PixelCoordinate,
+        out: &mut ([usize; BLOCK_COLUMNS], [[f64; BLOCK_COLUMNS]; 2]),
+    ) -> Option<([f64; 2], usize)> {
+        let camera = self.views[view.index].camera;
+        let calibration = &state.calibrations[camera];
+        // x[k] = P_k ... P_last * object, x[0] the camera-frame point.
+        let links = view.links;
+        let mut x = [object; 4];
+        for k in (0..links).rev() {
+            x[k] = transform_point(&state.poses[view.chain[k]], x[k + 1]);
+        }
+        let (projected, jp) = project_camera_point_with_jacobian(x[0], calibration)?;
+        let residual = [pixel.u - projected.u, pixel.v - projected.v];
+        let mut count = 0;
+        // A left step (w, v) of P_k moves x[k] by w x x[k] + v, and the
+        // camera point by R_0 ... R_(k-1) of that.
+        let mut prefix = se3_identity().rotation.m;
+        for k in 0..links {
+            let variable = view.chain[k];
+            let column = self.slots[variable];
+            if column != usize::MAX {
+                let mut a = [[0.0; 3]; 2];
+                for row in 0..2 {
+                    for col in 0..3 {
+                        a[row][col] = jp[row][0] * prefix[0][col]
+                            + jp[row][1] * prefix[1][col]
+                            + jp[row][2] * prefix[2][col];
+                    }
+                }
+                let q = [x[k].x, x[k].y, x[k].z];
+                let skew = [[0.0, q[2], -q[1]], [-q[2], 0.0, q[0]], [q[1], -q[0], 0.0]];
+                for j in 0..3 {
+                    out.0[count + j] = column + j;
+                    out.0[count + 3 + j] = column + 3 + j;
+                    for row in 0..2 {
+                        out.1[row][count + j] = a[row][0] * skew[0][j]
+                            + a[row][1] * skew[1][j]
+                            + a[row][2] * skew[2][j];
+                        out.1[row][count + 3 + j] = a[row][j];
+                    }
+                }
+                count += 6;
+            }
+            prefix = crate::types::mat3_mul(prefix, state.poses[variable].rotation.m);
+        }
+        let column = self.intrinsic_columns[camera];
+        if column != usize::MAX {
+            let k = calibration.intrinsics;
+            let normalized = crate::Point2 {
+                x: x[0].x / x[0].z,
+                y: x[0].y / x[0].z,
+            };
+            let distorted =
+                distort_norm(normalized, calibration.distortion, calibration.lens_model);
+            let entries = [
+                (distorted.x, 0.0),
+                (0.0, distorted.y),
+                (1.0, 0.0),
+                (0.0, 1.0),
+            ];
+            for (j, (du, dv)) in entries.into_iter().enumerate() {
+                out.0[count + j] = column + j;
+                out.1[0][count + j] = du;
+                out.1[1][count + j] = dv;
+            }
+            count += 4;
+            // The lens coefficients by forward differences.
+            let lens = lens_count(calibration.lens_model);
+            let mut values = distortion_values(calibration);
+            for j in 0..lens {
+                let step = 1e-7;
+                let saved = values[j];
+                values[j] = saved + step;
+                let moved = distort_norm(
+                    normalized,
+                    distortion_from(&values[..lens], calibration.lens_model),
+                    calibration.lens_model,
+                );
+                values[j] = saved;
+                let dx = (moved.x - distorted.x) / step;
+                let dy = (moved.y - distorted.y) / step;
+                out.0[count + j] = column + 4 + j;
+                out.1[0][count + j] = k.fx * dx + k.skew * dy;
+                out.1[1][count + j] = k.fy * dy;
+            }
+            count += lens;
+        }
+        Some((residual, count))
+    }
+
+    /// `J^T W J` (row-major, `columns` square) and `J^T W r`.
+    fn normal_equations(&self, state: &RigState, normal: &mut [f64], gradient: &mut [f64]) {
+        let n = self.columns;
+        normal.fill(0.0);
+        gradient.fill(0.0);
+        let mut block = ([0usize; BLOCK_COLUMNS], [[0.0; BLOCK_COLUMNS]; 2]);
+        for view in self.used {
+            let v = &self.views[view.index];
+            let rejected = &self.rejected[view.first_point..view.first_point + v.object.len()];
+            for ((object, pixel), rejected) in v.object.iter().zip(&v.image).zip(rejected) {
+                if *rejected {
+                    continue;
+                }
+                let Some((r, count)) = self.block(state, view, *object, *pixel, &mut block) else {
+                    continue;
+                };
+                let w = robust_loss_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), self.loss);
+                let (cols, j) = (&block.0, &block.1);
+                for a in 0..count {
+                    gradient[cols[a]] += w * (j[0][a] * r[0] + j[1][a] * r[1]);
+                    for b in 0..count {
+                        normal[cols[a] * n + cols[b]] +=
+                            w * (j[0][a] * j[0][b] + j[1][a] * j[1][b]);
+                    }
+                }
+            }
+        }
+    }
+
+    /// `state` moved by `step`.
+    fn apply(&self, state: &RigState, step: &[f64]) -> RigState {
+        let mut next = state.clone();
+        for (pose, &column) in next.poses.iter_mut().zip(self.slots) {
+            if column != usize::MAX {
+                *pose = left_step(pose, &step[column..column + 6]);
+            }
+        }
+        for (calibration, &column) in next.calibrations.iter_mut().zip(self.intrinsic_columns) {
+            if column == usize::MAX {
+                continue;
+            }
+            let k = &mut calibration.intrinsics;
+            k.fx += step[column];
+            k.fy += step[column + 1];
+            k.cx += step[column + 2];
+            k.cy += step[column + 3];
+            let lens = lens_count(calibration.lens_model);
+            let mut values = distortion_values(calibration);
+            for (j, value) in values.iter_mut().take(lens).enumerate() {
+                *value += step[column + 4 + j];
+            }
+            calibration.distortion = distortion_from(&values[..lens], calibration.lens_model);
+        }
+        next
+    }
+
+    /// Levenberg-Marquardt from `state`; returns the accepted steps and
+    /// whether it converged.
+    fn solve(&self, state: &mut RigState, max_iterations: u32) -> (u32, bool) {
+        let n = self.columns;
+        if n == 0 {
+            return (0, true);
+        }
+        let mut normal = vec![0.0; n * n];
+        let mut gradient = vec![0.0; n];
+        let mut damped = vec![0.0; n * n];
+        let mut step = vec![0.0; n];
+        let mut cost = self.cost(state);
+        let mut lambda = 1e-4;
+        let mut iterations = 0;
+        while iterations < max_iterations {
+            self.normal_equations(state, &mut normal, &mut gradient);
+            loop {
+                damped.copy_from_slice(&normal);
+                for a in 0..n {
+                    damped[a * n + a] += lambda * normal[a * n + a].max(1e-9);
+                }
+                step.copy_from_slice(&gradient);
+                if !cholesky_solve_dense(&mut damped, n, &mut step) {
+                    lambda *= 10.0;
+                    if lambda > MAX_LAMBDA {
+                        return (iterations, true);
+                    }
+                    continue;
+                }
+                let candidate = self.apply(state, &step);
+                let candidate_cost = self.cost(&candidate);
+                if candidate_cost < cost {
+                    let improvement = cost - candidate_cost;
+                    *state = candidate;
+                    cost = candidate_cost;
+                    iterations += 1;
+                    lambda = (lambda * 0.2).max(1e-12);
+                    let step_norm = step.iter().map(|value| value * value).sum::<f64>().sqrt();
+                    if improvement <= 1e-12 * cost || step_norm <= 1e-12 || cost <= 1e-20 {
+                        return (iterations, true);
+                    }
+                    break;
+                }
+                lambda *= 10.0;
+                // No step lowers the cost: a minimum to working precision.
+                if lambda > MAX_LAMBDA {
+                    return (iterations, true);
+                }
+            }
+        }
+        (iterations, false)
+    }
+}
+
+fn lens_count(lens_model: LensModel) -> usize {
+    match lens_model {
+        LensModel::Pinhole => 5,
+        LensModel::Fisheye => 4,
+    }
+}
+
+/// Starting target poses in the camera from one view: a homography of the
+/// points' best plane, and the DLT for a non-planar target, on the
+/// undistorted normalised points.
+fn initial_view_poses(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+) -> Option<[Option<Se3Transform>; 2]> {
+    let mut normalized = Vec::with_capacity(image.len());
+    for pixel in image {
+        let point = unproject_pixel(*pixel, calibration)?;
+        normalized.push([point.x, point.y]);
+    }
+    // Centroid and scatter of the object points.
+    let n = object.len() as f64;
+    let mut centroid = [0.0; 3];
+    for point in object {
+        centroid[0] += point.x / n;
+        centroid[1] += point.y / n;
+        centroid[2] += point.z / n;
+    }
+    let mut scatter = [[0.0; 3]; 3];
+    for point in object {
+        let d = [
+            point.x - centroid[0],
+            point.y - centroid[1],
+            point.z - centroid[2],
+        ];
+        for a in 0..3 {
+            for b in 0..3 {
+                scatter[a][b] += d[a] * d[b];
+            }
+        }
+    }
+    let spread = scatter[0][0] + scatter[1][1] + scatter[2][2];
+    if spread.is_nan() || spread <= 0.0 {
+        return None;
+    }
+    let normal = smallest_eigenvector(scatter);
+    let mut flatness = 0.0;
+    for a in 0..3 {
+        for b in 0..3 {
+            flatness += normal[a] * scatter[a][b] * normal[b];
+        }
+    }
+    // A plane through the points always; the DLT too when they are not
+    // coplanar (near-planar sets, such as tags on one wall, can fit either
+    // better).
+    let dlt = (flatness > 1e-8 * spread && object.len() >= 6)
+        .then(|| dlt_pose(object, &normalized, centroid, spread / n))
+        .flatten();
+    Some([planar_pose(object, &normalized, centroid, normal), dlt])
+}
+
+/// The pose of a planar target: a homography from the plane's own 2D frame.
+fn planar_pose(
+    object: &[Point3],
+    normalized: &[[f64; 2]],
+    centroid: [f64; 3],
+    normal: [f64; 3],
+) -> Option<Se3Transform> {
+    // Plane frame: z along the normal, x along the axis least aligned with it.
+    let mut axis = [0.0; 3];
+    let least = (0..3)
+        .min_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs()))
+        .unwrap_or(0);
+    axis[least] = 1.0;
+    let dot = axis[0] * normal[0] + axis[1] * normal[1] + axis[2] * normal[2];
+    let mut ex = [
+        axis[0] - dot * normal[0],
+        axis[1] - dot * normal[1],
+        axis[2] - dot * normal[2],
+    ];
+    let length = (ex[0] * ex[0] + ex[1] * ex[1] + ex[2] * ex[2]).sqrt();
+    for value in &mut ex {
+        *value /= length;
+    }
+    let ey = [
+        normal[1] * ex[2] - normal[2] * ex[1],
+        normal[2] * ex[0] - normal[0] * ex[2],
+        normal[0] * ex[1] - normal[1] * ex[0],
+    ];
+    // target_from_plane: columns ex, ey, normal, origin at the centroid.
+    let target_from_plane = Se3Transform {
+        rotation: crate::RotationMatrix3 {
+            m: [
+                [ex[0], ey[0], normal[0]],
+                [ex[1], ey[1], normal[1]],
+                [ex[2], ey[2], normal[2]],
+            ],
+        },
+        translation: Translation3 {
+            x: centroid[0],
+            y: centroid[1],
+            z: centroid[2],
+        },
+    };
+    let pairs: Vec<([f64; 2], [f64; 2])> = object
+        .iter()
+        .zip(normalized)
+        .map(|(point, image)| {
+            let d = [
+                point.x - centroid[0],
+                point.y - centroid[1],
+                point.z - centroid[2],
+            ];
+            (
+                [
+                    d[0] * ex[0] + d[1] * ex[1] + d[2] * ex[2],
+                    d[0] * ey[0] + d[1] * ey[1] + d[2] * ey[2],
+                ],
+                *image,
+            )
+        })
+        .collect();
+    let h = dlt_homography(&pairs)?;
+    let pose = initial_pose(&h, &[1.0, 1.0, 0.0, 0.0]).ok()?;
+    let camera_from_plane = Se3Transform {
+        rotation: rodrigues_to_matrix(pose.rotation),
+        translation: pose.translation,
+    };
+    Some(se3_compose(
+        camera_from_plane,
+        se3_inverse(target_from_plane),
+    ))
+}
+
+/// The pose of a non-planar target: the direct linear transform of the
+/// projection matrix, with Hartley normalisation of the object points.
+fn dlt_pose(
+    object: &[Point3],
+    normalized: &[[f64; 2]],
+    centroid: [f64; 3],
+    mean_square: f64,
+) -> Option<Se3Transform> {
+    let scale = (3.0 / mean_square).sqrt();
+    let mut normal = [[0.0; 12]; 12];
+    for (point, image) in object.iter().zip(normalized) {
+        let x = [
+            (point.x - centroid[0]) * scale,
+            (point.y - centroid[1]) * scale,
+            (point.z - centroid[2]) * scale,
+            1.0,
+        ];
+        let (u, v) = (image[0], image[1]);
+        let mut rows = [[0.0; 12]; 2];
+        for k in 0..4 {
+            rows[0][k] = x[k];
+            rows[0][8 + k] = -u * x[k];
+            rows[1][4 + k] = x[k];
+            rows[1][8 + k] = -v * x[k];
+        }
+        for row in rows {
+            for a in 0..12 {
+                for b in 0..12 {
+                    normal[a][b] += row[a] * row[b];
+                }
+            }
+        }
+    }
+    let p = smallest_eigenvector(normal);
+    // P = [M | p4] maps normalised object points; M = s R.
+    let m = [[p[0], p[1], p[2]], [p[4], p[5], p[6]], [p[8], p[9], p[10]]];
+    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+        - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+        + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0]);
+    if !det.is_finite() || det.abs() < 1e-300 {
+        return None;
+    }
+    let s = det.cbrt();
+    let mut r = m;
+    for row in &mut r {
+        for value in row.iter_mut() {
+            *value /= s;
+        }
+    }
+    let rotation = orthonormalize(r);
+    // The object-normalised frame: X_n = scale (X - centroid), so
+    // camera = R X_n + t_n with t_n = p4 / s; in object units
+    // camera = scale (R (X - centroid)) + t_n, then divide by scale.
+    let t_n = [p[3] / s, p[7] / s, p[11] / s];
+    let rc = transform_point(
+        &Se3Transform {
+            rotation,
+            translation: Translation3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        },
+        Point3 {
+            x: centroid[0],
+            y: centroid[1],
+            z: centroid[2],
+        },
+    );
+    let pose = Se3Transform {
+        rotation,
+        translation: Translation3 {
+            x: t_n[0] / scale - rc.x,
+            y: t_n[1] / scale - rc.y,
+            z: t_n[2] / scale - rc.z,
+        },
+    };
+    // The DLT's sign is free: a target behind the camera is the other one.
+    let in_front = object
+        .iter()
+        .filter(|point| transform_point(&pose, **point).z > 0.0)
+        .count();
+    (2 * in_front >= object.len()).then_some(pose)
+}

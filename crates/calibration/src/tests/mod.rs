@@ -3,6 +3,7 @@ mod camera_bundle;
 mod lie;
 mod pnp_synthetic;
 mod pose_camera;
+mod rig;
 mod stereo;
 mod undistort_remap;
 

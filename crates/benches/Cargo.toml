@@ -44,6 +44,10 @@ name = "color_space_mask_timing"
 path = "src/bin/color_space_mask_timing.rs"
 
 [[bin]]
+name = "rig_pose_timing"
+path = "src/bin/rig_pose_timing.rs"
+
+[[bin]]
 name = "support_matrix"
 path = "src/bin/support_matrix.rs"
 

@@ -302,6 +302,16 @@ pub enum CalibrationSolveError {
         view_index: usize,
     },
     DegenerateGeometry,
+    /// A view or setting names a camera the problem does not have.
+    CameraOutOfRange {
+        camera: usize,
+        cameras: usize,
+    },
+    /// No chain of shared target views links this camera to the reference
+    /// camera, so its pose on the rig is unknown.
+    UnconnectedCamera {
+        camera: usize,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

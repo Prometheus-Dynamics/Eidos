@@ -47,8 +47,12 @@ use crate::{
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Serialize};
+
 /// One tag of a [`KnownTagPoses`].
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct KnownTag {
     pub id: u32,
     /// Edge length of the tag's square (the black border's outer edge for
@@ -73,6 +77,7 @@ impl KnownTag {
 /// The known tags: each id's edge length and pose in the caller's
 /// reference frame.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct KnownTagPoses {
     pub tags: Vec<KnownTag>,
 }
@@ -91,6 +96,7 @@ impl KnownTagPoses {
 /// The camera's known pose on the rig (the body it is fixed to), in a
 /// frame the caller defines.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct CameraExtrinsics {
     /// The camera's optical frame (`x` right, `y` down, `z` forward) in the
     /// rig frame: a camera-frame point is `rig_from_camera * point` in the
@@ -157,6 +163,7 @@ pub fn optical_pose_from_flu(reference_from_camera_flu: Se3Transform) -> Se3Tran
 /// The corners of one tag the camera sees, in pixels of the distorted
 /// image and marker corner order.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct TagCorners {
     pub id: u32,
     pub corners: [PixelCoordinate; 4],

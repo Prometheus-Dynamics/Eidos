@@ -19,6 +19,7 @@ mod lie;
 mod pnp;
 mod pose;
 mod residuals;
+mod rig;
 mod stereo;
 mod tag_map;
 mod triangulation;
@@ -61,6 +62,11 @@ pub use pose::{
 pub use residuals::{
     reprojection_error, reprojection_residuals, reprojection_residuals_into,
     residual_solver_diagnostics, robust_loss_weight,
+};
+pub use rig::{
+    Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera, RigFramePose, RigPose, RigPoseConfig,
+    RigPoseEstimate, RigPoseSolver, RigStaticTargetPose, RigTagObservation, RigTagResidual,
+    RigTarget, RigTargetPose, RigTargetView, calibrate_rig,
 };
 pub use stereo::calibrate::{
     StereoCalibrationConfig, StereoCalibrationFit, stereo_calibrate,
