@@ -7,10 +7,35 @@
 //! from `src` at `origin + wy * stride + wx` (the bilinear taps reach one
 //! pixel right and one row down), so `src` must hold `size + 1` columns and
 //! rows from `origin`.
+//!
+//! The row loops take their taps as equal-length slices, so the compiler
+//! sees every access in bounds and vectorizes the zip.
 
-#![cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
+#![cfg_attr(
+    any(
+        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "x86", target_arch = "x86_64")
+    ),
+    allow(dead_code)
+)]
 
 use super::{Bilinear, round_values, round_weights};
+
+/// The bilinear taps of one window row: the row's top pair and bottom pair,
+/// each a left and a right slice of `size` taps.
+#[inline(always)]
+fn taps<T>(
+    src: &[T],
+    stride: usize,
+    origin: usize,
+    wy: usize,
+    size: usize,
+) -> (&[T], &[T], &[T], &[T]) {
+    let top = origin + wy * stride;
+    let r0 = &src[top..top + size + 1];
+    let r1 = &src[top + stride..top + stride + size + 1];
+    (&r0[..size], &r0[1..], &r1[..size], &r1[1..])
+}
 
 /// Bilinear pixel values of a window, in [`super::VALUE_ONE`] units.
 #[inline]
@@ -23,14 +48,10 @@ pub(super) fn interp_window_pixels(
     out: &mut [i16],
 ) {
     for wy in 0..size {
-        let top = origin + wy * stride;
-        let r0 = &src[top..top + size + 1];
-        let r1 = &src[top + stride..top + stride + size + 1];
-        for (x, o) in out[wy * size..][..size].iter_mut().enumerate() {
-            let acc = r0[x] as i32 * w.w00
-                + r0[x + 1] as i32 * w.w01
-                + r1[x] as i32 * w.w10
-                + r1[x + 1] as i32 * w.w11;
+        let (a, b, c, d) = taps(src, stride, origin, wy, size);
+        let row = &mut out[wy * size..][..size];
+        for ((((o, &a), &b), &c), &d) in row.iter_mut().zip(a).zip(b).zip(c).zip(d) {
+            let acc = a as i32 * w.w00 + b as i32 * w.w01 + c as i32 * w.w10 + d as i32 * w.w11;
             *o = round_values(acc) as i16;
         }
     }
@@ -47,14 +68,10 @@ pub(super) fn interp_window_planes(
     out: &mut [i16],
 ) {
     for wy in 0..size {
-        let top = origin + wy * stride;
-        let r0 = &src[top..top + size + 1];
-        let r1 = &src[top + stride..top + stride + size + 1];
-        for (x, o) in out[wy * size..][..size].iter_mut().enumerate() {
-            let acc = r0[x] as i32 * w.w00
-                + r0[x + 1] as i32 * w.w01
-                + r1[x] as i32 * w.w10
-                + r1[x + 1] as i32 * w.w11;
+        let (a, b, c, d) = taps(src, stride, origin, wy, size);
+        let row = &mut out[wy * size..][..size];
+        for ((((o, &a), &b), &c), &d) in row.iter_mut().zip(a).zip(b).zip(c).zip(d) {
+            let acc = a as i32 * w.w00 + b as i32 * w.w01 + c as i32 * w.w10 + d as i32 * w.w11;
             *o = round_weights(acc) as i16;
         }
     }
@@ -73,30 +90,64 @@ pub(super) fn difference_window(
     out: &mut [i16],
 ) {
     for wy in 0..size {
-        let top = origin + wy * stride;
-        let r0 = &src[top..top + size + 1];
-        let r1 = &src[top + stride..top + stride + size + 1];
+        let (a, b, c, d) = taps(src, stride, origin, wy, size);
         let row = wy * size..(wy + 1) * size;
-        for ((o, &v), x) in out[row.clone()].iter_mut().zip(&values[row]).zip(0..size) {
-            let acc = r0[x] as i32 * w.w00
-                + r0[x + 1] as i32 * w.w01
-                + r1[x] as i32 * w.w10
-                + r1[x + 1] as i32 * w.w11;
+        for (((((o, &v), &a), &b), &c), &d) in out[row.clone()]
+            .iter_mut()
+            .zip(&values[row])
+            .zip(a)
+            .zip(b)
+            .zip(c)
+            .zip(d)
+        {
+            let acc = a as i32 * w.w00 + b as i32 * w.w01 + c as i32 * w.w10 + d as i32 * w.w11;
             *o = (round_values(acc) - v as i32) as i16;
         }
     }
 }
 
-/// The exact sum of products `a[i] * b[i]`.
+/// Products of at most this many pairs of `i16` values are summed in 32
+/// bits: eight products of magnitude at most `8192 * 8192` stay below `2^31`.
+const DOT_BLOCK: usize = 8;
+
+/// The exact sum of products `a[i] * b[i]`, for values of magnitude at most
+/// 8192 (the kernels' scale: Scharr derivatives and window values reach
+/// 8160). Blocks of [`DOT_BLOCK`] products sum in 32 bits, which the
+/// compiler vectorizes; the blocks add up in 64 bits.
 #[inline]
 pub(super) fn dot(a: &[i16], b: &[i16]) -> i64 {
-    a.iter().zip(b).map(|(&x, &y)| x as i64 * y as i64).sum()
+    debug_assert!(a.iter().chain(b).all(|v| v.unsigned_abs() <= 8192));
+    let mut total = 0i64;
+    let (a_blocks, b_blocks) = (a.chunks_exact(DOT_BLOCK), b.chunks_exact(DOT_BLOCK));
+    let (a_tail, b_tail) = (a_blocks.remainder(), b_blocks.remainder());
+    for (x, y) in a_blocks.zip(b_blocks) {
+        let mut block = 0i32;
+        for (&p, &q) in x.iter().zip(y) {
+            block += p as i32 * q as i32;
+        }
+        total += block as i64;
+    }
+    for (&p, &q) in a_tail.iter().zip(b_tail) {
+        total += p as i64 * q as i64;
+    }
+    total
 }
 
-/// The exact sum of absolute values.
+/// The exact sum of absolute values, in blocks of [`DOT_BLOCK`] as in
+/// [`dot`].
 #[inline]
 pub(super) fn abs_sum(a: &[i16]) -> i64 {
-    a.iter().map(|&x| x.unsigned_abs() as i64).sum()
+    let blocks = a.chunks_exact(DOT_BLOCK);
+    let tail = blocks.remainder();
+    let mut total = 0i64;
+    for x in blocks {
+        let mut block = 0i32;
+        for &p in x {
+            block += p.unsigned_abs() as i32;
+        }
+        total += block as i64;
+    }
+    total + tail.iter().map(|&x| x.unsigned_abs() as i64).sum::<i64>()
 }
 
 /// One output row of the 2x2 area reduction: `out[x]` is the mean of
