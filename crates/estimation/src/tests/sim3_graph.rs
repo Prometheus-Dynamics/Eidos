@@ -404,3 +404,82 @@ fn se3_loops_with_known_scale_reduce_to_the_pose_graph() {
     }
     assert!(worst < 5e-3, "{worst}");
 }
+
+/// A straight chain of `n` nodes one decimetre apart along x, each step
+/// measured exactly, and a start that stretches it by 4 per cent.
+fn stretched_line(n: usize) -> (Sim3PoseGraph, Vec<Sim3NodeId>, Vec<Sim3Transform>) {
+    let truth: Vec<Sim3Transform> = (0..n)
+        .map(|i| sim3_exp([0.1 * i as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]))
+        .collect();
+    let mut graph = Sim3PoseGraph::new();
+    let ids: Vec<Sim3NodeId> = (0..n)
+        .map(|i| graph.add_node(sim3_exp([0.104 * i as f64, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0])))
+        .collect();
+    for i in 0..n - 1 {
+        let step = sim3_compose(sim3_inverse(truth[i]), truth[i + 1]);
+        graph
+            .add_constraint(
+                ids[i],
+                ids[i + 1],
+                Sim3Constraint::isotropic(step, 0.01, 0.01, 0.01),
+                RobustLoss::L2,
+            )
+            .unwrap();
+    }
+    graph.set_fixed(ids[0], true).unwrap();
+    (graph, ids, truth)
+}
+
+#[test]
+fn a_wrong_mixture_loop_is_ignored_and_a_right_one_kept() {
+    let n = 30;
+    let config = Sim3Config::default();
+    // The right loop: last node to first, as measured.
+    let (mut graph, ids, truth) = stretched_line(n);
+    let right = sim3_compose(sim3_inverse(truth[0]), truth[n - 1]);
+    let loop_sigma = |m| Sim3Constraint::isotropic(m, 0.01, 0.005, 0.01);
+    graph
+        .add_mixture_constraint(
+            ids[0],
+            ids[n - 1],
+            loop_sigma(right),
+            RobustLoss::L2,
+            1e-4,
+            0.5,
+        )
+        .unwrap();
+    // A wrong loop from the middle: 3 m off, the sort of match a repeated
+    // view makes.
+    let wrong = Sim3Transform {
+        translation: Translation3 {
+            x: 3.0,
+            y: -2.0,
+            z: 0.5,
+        },
+        ..sim3_identity()
+    };
+    graph
+        .add_mixture_constraint(
+            ids[5],
+            ids[25],
+            loop_sigma(wrong),
+            RobustLoss::L2,
+            1e-4,
+            0.5,
+        )
+        .unwrap();
+    let choices = graph.optimize_max_mixture(&config, 10);
+    assert!(
+        choices[0].accepted,
+        "the right loop was rejected: {choices:?}"
+    );
+    assert!(choices[0].probability > 0.99, "{choices:?}");
+    assert!(!choices[1].accepted, "the wrong loop was kept: {choices:?}");
+    assert!(choices[1].probability < 0.01, "{choices:?}");
+    let worst = ids
+        .iter()
+        .zip(&truth)
+        .map(|(id, t)| sim_error(graph.node(*id).unwrap(), *t))
+        .fold(0.0, f64::max);
+    assert!(worst < 0.02, "chain off the truth by {worst}");
+}

@@ -158,7 +158,34 @@ pub struct Sim3PoseGraph {
     poses: Vec<Sim3Transform>,
     fixed: Vec<u8>,
     factors: Vec<Factor>,
+    mixtures: Vec<Mixture>,
     scratch: Scratch,
+}
+
+/// A relative constraint that may be wrong: its own Gaussian (the real
+/// component) mixed with a broad null one, of the same mean and a much
+/// smaller information. See [`Sim3PoseGraph::optimize_max_mixture`].
+#[derive(Clone, Debug, PartialEq)]
+struct Mixture {
+    factor: usize,
+    /// Upper-triangular square roots of the two components' information.
+    real: Matrix7,
+    null: Matrix7,
+    /// Log prior of each component (real, null).
+    log_prior: [f64; 2],
+    /// Whether the real component is the one in the graph now.
+    real_in_graph: bool,
+}
+
+/// What [`Sim3PoseGraph::optimize_max_mixture`] decided about one mixture
+/// constraint.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MixtureChoice {
+    /// The constraint's real component won the last selection.
+    pub accepted: bool,
+    /// Posterior probability of the real component, from the two
+    /// component likelihoods at the final values.
+    pub probability: f64,
 }
 
 /// Solver buffers, kept between calls.
@@ -184,6 +211,7 @@ impl Sim3PoseGraph {
         self.poses.clear();
         self.fixed.clear();
         self.factors.clear();
+        self.mixtures.clear();
         self.scratch.analysis_key = None;
     }
 
@@ -284,6 +312,121 @@ impl Sim3PoseGraph {
             sqrt_information: w,
         });
         Ok(())
+    }
+
+    /// Adds a relative constraint that may be wrong (a loop closure). It is a
+    /// mixture of `constraint` (the real component, weight `prior_real`) and
+    /// a null component: the same mean with the information scaled by
+    /// `null_scale` (broad, say `1e-4`), weight `1 - prior_real`. Returns the
+    /// mixture's index for [`Sim3PoseGraph::optimize_max_mixture`].
+    pub fn add_mixture_constraint(
+        &mut self,
+        from: Sim3NodeId,
+        to: Sim3NodeId,
+        constraint: Sim3Constraint,
+        loss: RobustLoss,
+        null_scale: f64,
+        prior_real: f64,
+    ) -> Result<usize, Sim3Error> {
+        let factor = self.factors.len();
+        self.add_constraint(from, to, constraint, loss)?;
+        let real = self.factors[factor].sqrt_information;
+        let mut null = real;
+        let scale = null_scale.max(f64::MIN_POSITIVE).sqrt();
+        for row in null.iter_mut() {
+            for v in row.iter_mut() {
+                *v *= scale;
+            }
+        }
+        let prior_real = prior_real.clamp(1e-6, 1.0 - 1e-6);
+        self.mixtures.push(Mixture {
+            factor,
+            real,
+            null,
+            log_prior: [prior_real.ln(), (1.0 - prior_real).ln()],
+            real_in_graph: true,
+        });
+        Ok(self.mixtures.len() - 1)
+    }
+
+    /// Optimises with the mixture constraints in the max-mixture manner
+    /// (Olson and Agarwal): each round, every mixture takes the component
+    /// that explains its residual at the current values better, the graph
+    /// is re-weighted to that choice, and the nodes are optimised again.
+    /// Stops when no choice changes or after `max_rounds`. A wrong loop
+    /// lands in its null component and stops pulling the chain; a right one
+    /// is kept. Returns one choice per mixture, in the order added.
+    pub fn optimize_max_mixture(
+        &mut self,
+        config: &Sim3Config,
+        max_rounds: u32,
+    ) -> Vec<MixtureChoice> {
+        let mut rounds = 0;
+        while rounds < max_rounds {
+            let changed = self.select_mixture_components();
+            if !changed && rounds > 0 {
+                break;
+            }
+            self.optimize(config);
+            rounds += 1;
+        }
+        // The final values decide the reported choices.
+        self.select_mixture_components();
+        self.mixtures
+            .iter()
+            .map(|m| {
+                let [real, null] = self.mixture_log_likelihoods(m);
+                MixtureChoice {
+                    accepted: m.real_in_graph,
+                    probability: 1.0 / (1.0 + (null - real).exp()),
+                }
+            })
+            .collect()
+    }
+
+    /// The log-likelihood of each component of `m` at the current values:
+    /// `-|W r|^2 / 2 + sum ln W_ii + ln prior`, real first.
+    fn mixture_log_likelihoods(&self, m: &Mixture) -> [f64; 2] {
+        let Factor {
+            kind:
+                Kind::Relative {
+                    from,
+                    to,
+                    measurement,
+                },
+            ..
+        } = self.factors[m.factor]
+        else {
+            return [f64::NEG_INFINITY; 2];
+        };
+        let (residual, _) = relative_terms(self.poses[from], self.poses[to], measurement, false);
+        let score = |w: &Matrix7, log_prior: f64| {
+            let r = mat7_vec(w, &residual);
+            let chi: f64 = r.iter().map(|x| x * x).sum();
+            let log_det: f64 = (0..7).map(|i| w[i][i].max(f64::MIN_POSITIVE).ln()).sum();
+            -0.5 * chi + log_det + log_prior
+        };
+        [
+            score(&m.real, m.log_prior[0]),
+            score(&m.null, m.log_prior[1]),
+        ]
+    }
+
+    /// Picks each mixture's component at the current values and sets its
+    /// factor to it. Returns whether any choice changed.
+    fn select_mixture_components(&mut self) -> bool {
+        let mut changed = false;
+        for k in 0..self.mixtures.len() {
+            let [real, null] = self.mixture_log_likelihoods(&self.mixtures[k]);
+            let want_real = real >= null;
+            let m = &mut self.mixtures[k];
+            if want_real != m.real_in_graph {
+                changed = true;
+                m.real_in_graph = want_real;
+                self.factors[m.factor].sqrt_information = if want_real { m.real } else { m.null };
+            }
+        }
+        changed
     }
 
     /// The total cost `1/2 sum rho(|W r|^2)` at the current values.

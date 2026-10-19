@@ -46,8 +46,10 @@
 extern crate alloc;
 
 mod constraints;
+mod covariance;
 mod factors;
 mod graph;
+mod hypothesis;
 mod linalg;
 mod loop_correction;
 mod pose_graph;
@@ -59,6 +61,7 @@ pub use constraints::{
     Timestamp, diagonal_information, information_from_covariance, pose_information,
     sim3_information,
 };
+pub use covariance::{PoseSigma, pose_sigma, reference_pose_covariance};
 pub use eidos_calibration::{
     Matrix3, Matrix6, Matrix7, RobustLoss, Se3Transform, Sim3Transform, Vector3, Vector6, Vector7,
     se3_act, se3_adjoint, se3_compose, se3_exp, se3_identity, se3_inverse, se3_left_jacobian,
@@ -68,12 +71,13 @@ pub use eidos_calibration::{
     so3_left_jacobian_inverse, so3_log, so3_right_jacobian, so3_right_jacobian_inverse, so3_vee,
 };
 pub use graph::{CameraId, FactorGraph, FactorId, GraphError, LandmarkId, PoseId, RigCamera};
+pub use hypothesis::{Hypothesis, HypothesisSet};
 pub use linalg::Ordering;
 pub use loop_correction::{
     ChainNoise, LoopConstraint, LoopCorrection, chain_from_keyframes, correct_loops,
 };
 pub use pose_graph::PoseGraph;
-pub use sim3_graph::{Sim3Config, Sim3Error, Sim3NodeId, Sim3PoseGraph, Sim3Report};
+pub use sim3_graph::{MixtureChoice, Sim3Config, Sim3Error, Sim3NodeId, Sim3PoseGraph, Sim3Report};
 pub use solver::{
     IterationRecord, LinearSolver, Method, SolveReport, Solver, SolverConfig, Termination,
 };
