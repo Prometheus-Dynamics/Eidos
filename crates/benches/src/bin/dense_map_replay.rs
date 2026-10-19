@@ -105,7 +105,7 @@ struct Args {
     depth_dir: String,
     /// Runs of each keyframe's sweep (the fastest is reported).
     sweep_repeat: usize,
-    /// Neighbour views per keyframe (half before, half after; all before with `--causal`).
+    /// Neighbour views per keyframe (half before, half after; all before with `--causal`). Two by default.
     views: usize,
 }
 
@@ -172,7 +172,7 @@ fn parse_args() -> Result<Args, BoxError> {
         fill_planes: false,
         depth_dir: String::new(),
         sweep_repeat: 1,
-        views: 4,
+        views: 2,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
