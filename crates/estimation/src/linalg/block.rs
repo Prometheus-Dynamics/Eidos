@@ -237,6 +237,43 @@ impl BlockCholesky {
         }
     }
 
+    /// Calls `f(i, j, slot)` for every stored block: each variable pair
+    /// `i != j` of the pattern both ways (`slot(i, j)`), and `(i, i)` with
+    /// the diagonal slot.
+    pub(crate) fn for_each_slot(&self, mut f: impl FnMut(usize, usize, Slot)) {
+        for c in 0..self.pos_dims.len() {
+            let vc = self.iperm[c];
+            f(
+                vc,
+                vc,
+                Slot {
+                    offset: self.diag_val[c],
+                    transposed: false,
+                },
+            );
+            for e in self.col_ptr[c]..self.col_ptr[c + 1] {
+                let vr = self.iperm[self.rows[e]];
+                let offset = self.entry_val[e];
+                f(
+                    vr,
+                    vc,
+                    Slot {
+                        offset,
+                        transposed: false,
+                    },
+                );
+                f(
+                    vc,
+                    vr,
+                    Slot {
+                        offset,
+                        transposed: true,
+                    },
+                );
+            }
+        }
+    }
+
     fn find(&self, row: usize, col: usize) -> usize {
         let start = self.col_ptr[col];
         let rows = &self.rows[start..self.col_ptr[col + 1]];

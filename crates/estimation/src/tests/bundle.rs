@@ -232,6 +232,31 @@ fn schur_complement_dense_and_sparse_agree() {
 }
 
 #[test]
+fn schur_slot_table_matches_the_slot_search_bit_for_bit() {
+    let mut rng = Rng::new(78);
+    let scene = scene(&mut rng, 12, 150, mixed_rig());
+    let graph = build(&mut rng, &scene, 0.5, RobustLoss::Huber { delta: 1.0 });
+    let mut solved = Vec::new();
+    for without_table in [false, true] {
+        crate::solver::NO_SLOT_TABLE.with(|off| off.set(without_table));
+        let mut g = graph.clone();
+        let report = Solver::new().solve(&mut g, &tight());
+        crate::solver::NO_SLOT_TABLE.with(|off| off.set(false));
+        assert!(report.converged(), "{report:?}");
+        solved.push((g, report));
+    }
+    let ((a, ra), (b, rb)) = (&solved[0], &solved[1]);
+    assert_eq!(ra.final_cost.to_bits(), rb.final_cost.to_bits());
+    assert_eq!(ra.iterations, rb.iterations);
+    for (p, q) in a.poses().iter().zip(b.poses()) {
+        assert_eq!(p, q);
+    }
+    for l in 0..scene.points.len() {
+        assert_eq!(a.landmark(LandmarkId(l)), b.landmark(LandmarkId(l)));
+    }
+}
+
+#[test]
 fn pinhole_and_fisheye_rig_bundle_adjustment() {
     let mut rng = Rng::new(31);
     let scene = scene(&mut rng, 12, 250, mixed_rig());

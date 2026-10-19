@@ -181,6 +181,20 @@ impl SolveReport {
 
 const NONE: usize = usize::MAX;
 
+/// Most system blocks the Schur complement's slot table is kept for (the
+/// table has the square of it entries, 4 bytes each).
+const SLOT_TABLE_BLOCKS: usize = 1024;
+
+#[cfg(test)]
+std::thread_local! {
+    /// Makes this thread's solver find the Schur complement's blocks by
+    /// search, without the slot table (the tests compare the two).
+    pub(crate) static NO_SLOT_TABLE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// The top bit of a packed slot: the stored block is transposed.
+const SLOT_TRANSPOSED: u32 = 1 << 31;
+
 /// Where a factor's blocks go.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Dest {
@@ -234,7 +248,16 @@ pub struct Solver {
     edge_pose: Vec<usize>,
     edge_h: Vec<[f64; 18]>,
     edge_y: Vec<[f64; 18]>,
+    /// The same blocks transposed (3x6, row-major), so the Schur products
+    /// run along contiguous rows.
+    edge_ht: Vec<[f64; 18]>,
+    edge_yt: Vec<[f64; 18]>,
     pairs: Vec<(usize, usize)>,
+    /// With eliminated landmarks and at most [`SLOT_TABLE_BLOCKS`] system
+    /// blocks: `slot(a, b)` of every block pair (`a * n + b`), packed as the
+    /// offset with the top bit set when transposed (`u32::MAX` when absent),
+    /// so the Schur complement finds its target blocks without searching.
+    slot_table: Vec<u32>,
     gradient: Vec<f64>,
     scale: Vec<f64>,
     rhs: Vec<f64>,
@@ -497,6 +520,24 @@ impl Solver {
         };
         self.system
             .analyze(&self.dims, &self.edges, config.ordering, self.dense);
+        self.slot_table.clear();
+        let blocks = self.dims.len();
+        #[cfg(test)]
+        let table = !NO_SLOT_TABLE.with(|off| off.get());
+        #[cfg(not(test))]
+        let table = true;
+        if table
+            && self.schur
+            && blocks <= SLOT_TABLE_BLOCKS
+            && self.system.values_mut().len() < SLOT_TRANSPOSED as usize
+        {
+            self.slot_table.resize(blocks * blocks, u32::MAX);
+            let table = &mut self.slot_table;
+            self.system.for_each_slot(|a, b, slot| {
+                table[a * blocks + b] =
+                    slot.offset as u32 | if slot.transposed { SLOT_TRANSPOSED } else { 0 };
+            });
+        }
 
         self.slots.clear();
         for factor in &graph.factors {
@@ -537,6 +578,10 @@ impl Solver {
         self.edge_h.resize(e, [0.0; 18]);
         self.edge_y.clear();
         self.edge_y.resize(e, [0.0; 18]);
+        self.edge_ht.clear();
+        self.edge_ht.resize(e, [0.0; 18]);
+        self.edge_yt.clear();
+        self.edge_yt.resize(e, [0.0; 18]);
         false
     }
 
@@ -638,6 +683,9 @@ impl Solver {
                 }
             }
         }
+        for (ht, h) in self.edge_ht.iter_mut().zip(&self.edge_h) {
+            *ht = transpose_6x3(h);
+        }
         // Marquardt's scaling from the undamped diagonal.
         for b in 0..self.dims.len() {
             let offset = self.system.offset(b);
@@ -705,6 +753,7 @@ impl Solver {
                         }
                     }
                     self.edge_y[e] = y;
+                    self.edge_yt[e] = transpose_6x3(&y);
                     let offset = self.system.offset(self.edge_pose[e]);
                     let g = self.lm_g[l];
                     for x in 0..6 {
@@ -715,34 +764,41 @@ impl Solver {
                 // S_ab -= Y_a H_bl^T.
                 for ea in start..end {
                     let a = self.edge_pose[ea];
-                    let ya = self.edge_y[ea];
                     for eb in ea..end {
                         let b = self.edge_pose[eb];
-                        let slot = if ea == eb {
+                        let slot = if !self.slot_table.is_empty() {
+                            let packed = self.slot_table[a * self.dims.len() + b];
+                            Slot {
+                                offset: (packed & !SLOT_TRANSPOSED) as usize,
+                                transposed: packed & SLOT_TRANSPOSED != 0,
+                            }
+                        } else if ea == eb {
                             self.system.diag_slot(a)
                         } else {
                             self.system.slot(a, b)
                         };
-                        let hb = &self.edge_h[eb];
-                        let mut block = [[0.0f64; 6]; 6];
-                        for x in 0..6 {
-                            for c in 0..6 {
-                                block[x][c] = ya[x * 3] * hb[c * 3]
-                                    + ya[x * 3 + 1] * hb[c * 3 + 1]
-                                    + ya[x * 3 + 2] * hb[c * 3 + 2];
-                            }
-                        }
+                        // S_ab -= Y_a H_b^T, each entry `(ya0 hb0 + ya1 hb1)
+                        // + ya2 hb2` as written out, along contiguous rows
+                        // of the transposed blocks.
                         let t = &mut self.system.values_mut()[slot.offset..slot.offset + 36];
                         if slot.transposed {
-                            for x in 0..6 {
-                                for c in 0..6 {
-                                    t[c * 6 + x] -= block[x][c];
+                            // t[c][x] -= (Y_a H_b^T)[x][c]: rows of Y_a^T.
+                            let (yat, hb) = (&self.edge_yt[ea], &self.edge_h[eb]);
+                            for c in 0..6 {
+                                let (h0, h1, h2) = (hb[c * 3], hb[c * 3 + 1], hb[c * 3 + 2]);
+                                let row = &mut t[c * 6..c * 6 + 6];
+                                for x in 0..6 {
+                                    row[x] -= yat[x] * h0 + yat[6 + x] * h1 + yat[12 + x] * h2;
                                 }
                             }
                         } else {
+                            // t[x][c] -= (Y_a H_b^T)[x][c]: rows of H_b^T.
+                            let (ya, hbt) = (&self.edge_y[ea], &self.edge_ht[eb]);
                             for x in 0..6 {
+                                let (y0, y1, y2) = (ya[x * 3], ya[x * 3 + 1], ya[x * 3 + 2]);
+                                let row = &mut t[x * 6..x * 6 + 6];
                                 for c in 0..6 {
-                                    t[x * 6 + c] -= block[x][c];
+                                    row[c] -= y0 * hbt[c] + y1 * hbt[6 + c] + y2 * hbt[12 + c];
                                 }
                             }
                         }
@@ -843,4 +899,9 @@ impl Solver {
         }
         (step2.sqrt(), state2.sqrt())
     }
+}
+
+/// A 6x3 row-major block as 3x6 row-major.
+fn transpose_6x3(m: &[f64; 18]) -> [f64; 18] {
+    core::array::from_fn(|i| m[(i % 6) * 3 + i / 6])
 }

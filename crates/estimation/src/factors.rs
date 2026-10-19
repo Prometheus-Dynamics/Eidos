@@ -101,6 +101,61 @@ fn whiten(
     variables: [Option<Variable>; 2],
     jacobians: bool,
 ) {
+    // The residual sizes the factors produce, as constants so the loops
+    // unroll; the same operations in the same order as the general case.
+    match out.dim {
+        2 => whiten_fixed::<2>(out, w, variables, jacobians),
+        3 => whiten_fixed::<3>(out, w, variables, jacobians),
+        6 => whiten_fixed::<6>(out, w, variables, jacobians),
+        _ => whiten_any(out, w, variables, jacobians),
+    }
+}
+
+#[inline(always)]
+fn whiten_fixed<const DIM: usize>(
+    out: &mut Linearization,
+    w: &[[f64; 6]; 6],
+    variables: [Option<Variable>; 2],
+    jacobians: bool,
+) {
+    for i in 0..DIM {
+        let mut s = 0.0;
+        for k in i..DIM {
+            s += w[i][k] * out.residual[k];
+        }
+        out.residual[i] = s;
+    }
+    if !jacobians {
+        return;
+    }
+    for (v, variable) in variables.iter().enumerate() {
+        let Some(variable) = variable else { continue };
+        let jac = &mut out.jacobians[v];
+        let mut whiten_columns = |cols: usize| {
+            for c in 0..cols {
+                for i in 0..DIM {
+                    let mut s = 0.0;
+                    for k in i..DIM {
+                        s += w[i][k] * jac[k][c];
+                    }
+                    jac[i][c] = s;
+                }
+            }
+        };
+        match variable.dim() {
+            3 => whiten_columns(3),
+            6 => whiten_columns(6),
+            cols => whiten_columns(cols),
+        }
+    }
+}
+
+fn whiten_any(
+    out: &mut Linearization,
+    w: &[[f64; 6]; 6],
+    variables: [Option<Variable>; 2],
+    jacobians: bool,
+) {
     let dim = out.dim;
     // W is upper triangular: row i only reads entries i.. of the input,
     // so the rows can be overwritten in order.
