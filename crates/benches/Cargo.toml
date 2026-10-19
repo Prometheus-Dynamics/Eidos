@@ -31,6 +31,10 @@ name = "aruco_slice_replay"
 path = "src/bin/aruco_slice_replay.rs"
 
 [[bin]]
+name = "tag_map_replay"
+path = "src/bin/tag_map_replay.rs"
+
+[[bin]]
 name = "aruco_graph_overhead"
 path = "src/bin/aruco_graph_overhead.rs"
 required-features = ["graph"]
@@ -71,6 +75,8 @@ eidos-frame = { workspace = true, features = ["std"] }
 eidos-color = { workspace = true, features = ["std", "metrics"] }
 eidos-contour = { workspace = true, features = ["std", "metrics"] }
 eidos-detectors.workspace = true
+eidos-estimation = { workspace = true, features = ["std"] }
+eidos-io = { workspace = true, features = ["png"] }
 eidos-draw = { workspace = true, features = ["std", "aruco"] }
 eidos-features = { workspace = true, features = ["std"] }
 eidos-filter = { workspace = true, features = ["std", "metrics"] }
