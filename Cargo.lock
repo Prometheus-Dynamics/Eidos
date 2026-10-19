@@ -432,6 +432,7 @@ dependencies = [
  "eidos-io",
  "eidos-mask",
  "eidos-motion",
+ "eidos-reconstruction",
  "eidos-sampling",
  "eidos-temporal",
  "serde",
@@ -743,6 +744,14 @@ dependencies = [
  "eidos-sampling",
  "eidos-scratch",
  "styx-core-rs",
+]
+
+[[package]]
+name = "eidos-reconstruction"
+version = "1.0.0"
+dependencies = [
+ "eidos-calibration",
+ "eidos-core",
 ]
 
 [[package]]

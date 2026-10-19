@@ -31,7 +31,7 @@ export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-false}"
 # their runs were not slower).
 export CARGO_PROFILE_TEST_LTO="${CARGO_PROFILE_TEST_LTO:-off}"
 
-crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-filter eidos-calibration eidos-estimation eidos-geometry eidos-mask eidos-motion eidos-color eidos-contour eidos-draw eidos eidos-nostd-smoke)
+crates=(eidos-core eidos-scratch eidos-frame eidos-sampling eidos-filter eidos-calibration eidos-estimation eidos-reconstruction eidos-geometry eidos-mask eidos-motion eidos-color eidos-contour eidos-draw eidos eidos-nostd-smoke)
 package_args=()
 for crate in "${crates[@]}"; do
     package_args+=(-p "$crate")
@@ -97,7 +97,7 @@ fi
 # unless the crate under test turns it on, so every op crate's tests run
 # without std here. The guard proves it: nothing in these builds may ask
 # for an Eidos crate's or Styx's `std`.
-host_crates=(eidos-core eidos-scratch eidos-frame eidos-calibration eidos-estimation eidos-sampling eidos-filter eidos-geometry eidos-mask eidos-motion eidos-color eidos-contour eidos-draw eidos)
+host_crates=(eidos-core eidos-scratch eidos-frame eidos-calibration eidos-estimation eidos-reconstruction eidos-sampling eidos-filter eidos-geometry eidos-mask eidos-motion eidos-color eidos-contour eidos-draw eidos)
 host_args=()
 for crate in "${host_crates[@]}"; do
     host_args+=(-p "$crate")

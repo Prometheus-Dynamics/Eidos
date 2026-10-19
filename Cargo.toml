@@ -22,6 +22,7 @@ members = [
     "crates/mask",
     "crates/motion",
     "crates/nostd-smoke",
+    "crates/reconstruction",
     "crates/sampling",
     "crates/scratch",
     "crates/temporal",
@@ -61,6 +62,7 @@ eidos-io = { path = "crates/io", version = "1.0.0" }
 eidos-macros = { path = "crates/macros", version = "1.0.0" }
 eidos-mask = { path = "crates/mask", version = "1.0.0", default-features = false }
 eidos-motion = { path = "crates/motion", version = "1.0.0", default-features = false }
+eidos-reconstruction = { path = "crates/reconstruction", version = "1.0.0", default-features = false }
 eidos-sampling = { path = "crates/sampling", version = "1.0.0", default-features = false }
 eidos-scratch = { path = "crates/scratch", version = "1.0.0", default-features = false }
 eidos-temporal = { path = "crates/temporal", version = "1.0.0" }

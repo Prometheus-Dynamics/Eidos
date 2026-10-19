@@ -24,6 +24,7 @@
 //! - `estimation`: sparse least squares, bundle adjustment, and pose graphs.
 //! - `depth`: multi-view plane-sweep depth with semi-global matching, depth
 //!   consistency, and rectified two-view stereo (OpenCV's SGBM and BM).
+//! - `reconstruction`: TSDF fusion of depth images, marching cubes, raycasting, and mesh export.
 //! - `motion`: frame difference, motion masks, background models, flow reports, and regions.
 //! - `temporal`: smoothing, prediction, confidence, and observation lifecycle helpers.
 //! - `io`: debug reports, raw planes, deterministic fixture IO, and PGM/PPM inspection.
@@ -33,8 +34,8 @@
 //! The default features keep every namespace. Without `std` the facade is
 //! `no_std` + `alloc` and re-exports only the crates that build without std:
 //! `core`, `frame`, `sampling`, `filter`, `color`, `geometry`, `mask`,
-//! `contour`, `draw`, `features`, `motion`, `calibration`, `estimation` and
-//! `depth`.
+//! `contour`, `draw`, `features`, `motion`, `calibration`, `estimation`,
+//! `depth` and `reconstruction`.
 //! `aruco`, `detectors`, `temporal`, `io` and `daedalus` are features of their own
 //! (all but `daedalus` in `default`), and each implies `std`.
 //!
@@ -167,6 +168,7 @@ pub use eidos_geometry as geometry;
 pub use eidos_io as io;
 pub use eidos_mask as mask;
 pub use eidos_motion as motion;
+pub use eidos_reconstruction as reconstruction;
 pub use eidos_sampling as sampling;
 #[cfg(feature = "temporal")]
 pub use eidos_temporal as temporal;
@@ -262,6 +264,12 @@ pub const BASELINE_NAMESPACES: &[FacadeNamespace] = &[
         name: "estimation",
         crate_name: "eidos-estimation",
         owns: "sparse least squares, bundle adjustment, and pose graphs",
+        facade_role: "re-export namespace",
+    },
+    FacadeNamespace {
+        name: "reconstruction",
+        crate_name: "eidos-reconstruction",
+        owns: "TSDF fusion of depth images, marching cubes, raycasting, and mesh export",
         facade_role: "re-export namespace",
     },
     FacadeNamespace {

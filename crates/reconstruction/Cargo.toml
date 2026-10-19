@@ -1,0 +1,36 @@
+[package]
+name = "eidos-reconstruction"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Dense reconstruction for Eidos: TSDF fusion with voxel hashing, marching cubes, raycasting and mesh export."
+
+[dependencies]
+eidos-calibration.workspace = true
+eidos-core.workspace = true
+
+[features]
+default = ["std"]
+std = ["eidos-calibration/std", "eidos-core/std"]
+
+[lints.rust]
+# `deny`, not the workspace's `forbid`: the allocation-counting test installs
+# a global allocator, which needs `unsafe`. The library itself has none.
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_lifetimes = "deny"
+unused_attributes = "deny"
+
+[lints.clippy]
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+manual_checked_ops = "allow"
+chunks_exact_to_as_chunks = "allow"
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"

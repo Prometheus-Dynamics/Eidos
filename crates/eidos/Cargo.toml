@@ -25,6 +25,7 @@ eidos-geometry.workspace = true
 eidos-io = { workspace = true, optional = true }
 eidos-mask.workspace = true
 eidos-motion.workspace = true
+eidos-reconstruction.workspace = true
 eidos-sampling.workspace = true
 eidos-temporal = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
@@ -35,8 +36,9 @@ default = ["std", "aruco", "detectors", "temporal", "io"]
 # Without `std` the facade is `no_std` + `alloc` and re-exports only the
 # crates that build without std: core, frame, sampling, filter, color,
 # geometry, mask, contour, draw (without its marker drawing), features,
-# motion, calibration, estimation and depth. The namespaces below need std and so imply it.
-std = ["eidos-core/std", "eidos-frame/std", "eidos-sampling/std", "eidos-filter/std", "eidos-color/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-draw/std", "eidos-features/std", "eidos-motion/std", "eidos-calibration/std", "eidos-estimation/std", "eidos-depth/std"]
+# motion, calibration, estimation, depth and reconstruction. The namespaces
+# below need std and so imply it.
+std = ["eidos-core/std", "eidos-frame/std", "eidos-sampling/std", "eidos-filter/std", "eidos-color/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-draw/std", "eidos-features/std", "eidos-motion/std", "eidos-calibration/std", "eidos-estimation/std", "eidos-depth/std", "eidos-reconstruction/std"]
 # Targets without compare-and-swap (e.g. riscv32imc): atomics, `Arc` and the
 # spin locks go through the platform's critical section.
 critical-section = ["eidos-core/critical-section"]

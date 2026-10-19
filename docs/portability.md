@@ -32,6 +32,7 @@ Every crate below has a `std` feature, on by default. Without it the crate is
 | `eidos-calibration` | residuals, homography, Rodrigues, SO(3)/SE(3) maps | `serde` implies `std` |
 | `eidos-estimation` | factor graphs, sparse least squares, bundle adjustment, pose graphs | `serde` implies `std` |
 | `eidos-depth` | plane-sweep depth, SGM, depth consistency, rectified SGBM and BM | |
+| `eidos-reconstruction` | TSDF volume, integration, marching cubes, raycasting, PLY and web export | none |
 | `eidos` (facade) | re-exports the crates above | `critical-section`, `simd`, `neon`, `x86`, `metrics`, ...; `aruco`, `detectors`, `temporal`, `io`, `daedalus`, `rayon`, `serde` imply `std` |
 
 `std` is in `default` everywhere, and in the facade so are `aruco`,
