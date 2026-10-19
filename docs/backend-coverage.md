@@ -6,10 +6,10 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 1079 | 312 | 0 | 542 |
-| x86 | 1371 | 304 | 0 | 258 |
-| neon | 1301 | 304 | 0 | 328 |
-| rayon | 1692 | 12 | 0 | 229 |
+| portable-simd | 1092 | 312 | 0 | 544 |
+| x86 | 1384 | 304 | 0 | 260 |
+| neon | 1314 | 304 | 0 | 330 |
+| rayon | 1692 | 25 | 0 | 231 |
 
 ## Operations not fully covered
 
@@ -22,6 +22,11 @@ cell on one axis.
 | color | rgb_to_xyz | 0/36 | 0/36 | 0/36 | yes |
 | color | xyz_to_rgb | 0/36 | 0/36 | 0/36 | yes |
 | color | yuv_to_rgb | 0/24 | 0/24 | 0/24 | yes |
+| features | brief | yes | yes | yes | 0/3 |
+| features | fast | yes | yes | yes | 0/3 |
+| features | good_features | yes | yes | yes | 0/3 |
+| features | match | yes | yes | yes | 0/1 |
+| features | orb | yes | yes | yes | 0/3 |
 | geometry | remap_cubic | 0/8 | 0/8 | 0/8 | yes |
 | geometry | remap_lanczos3 | 0/8 | 0/8 | 0/8 | yes |
 | geometry | resize_cubic | 0/8 | 0/8 | 0/8 | 2/8 |

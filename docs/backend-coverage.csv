@@ -3135,6 +3135,66 @@ draw,overlay_mask_source_over,RGBA,RGBA,native,portable-simd,covered,
 draw,overlay_mask_source_over,RGBA,RGBA,native,x86,covered,
 draw,overlay_mask_source_over,RGBA,RGBA,native,neon,covered,
 draw,overlay_mask_source_over,RGBA,RGBA,native,rayon,covered,
+features,brief,GREY,R8,native,portable-simd,covered,
+features,brief,GREY,R8,native,x86,covered,
+features,brief,GREY,R8,native,neon,covered,
+features,brief,GREY,R8,native,rayon,missing,runs serially: no row or level split yet
+features,brief,NV12,R8,native,portable-simd,covered,
+features,brief,NV12,R8,native,x86,covered,
+features,brief,NV12,R8,native,neon,covered,
+features,brief,NV12,R8,native,rayon,missing,runs serially: no row or level split yet
+features,brief,R8,R8,native,portable-simd,covered,
+features,brief,R8,R8,native,x86,covered,
+features,brief,R8,R8,native,neon,covered,
+features,brief,R8,R8,native,rayon,missing,runs serially: no row or level split yet
+features,corner_subpix,GREY,R8,native,portable-simd,inapplicable,iterative refinement of given points; no pixel kernel
+features,corner_subpix,GREY,R8,native,x86,inapplicable,iterative refinement of given points; no pixel kernel
+features,corner_subpix,GREY,R8,native,neon,inapplicable,iterative refinement of given points; no pixel kernel
+features,corner_subpix,GREY,R8,native,rayon,inapplicable,iterative refinement of given points; no pixel kernel
+features,corner_subpix,R8,R8,native,portable-simd,inapplicable,iterative refinement of given points; no pixel kernel
+features,corner_subpix,R8,R8,native,x86,inapplicable,iterative refinement of given points; no pixel kernel
+features,corner_subpix,R8,R8,native,neon,inapplicable,iterative refinement of given points; no pixel kernel
+features,corner_subpix,R8,R8,native,rayon,inapplicable,iterative refinement of given points; no pixel kernel
+features,fast,GREY,R8,native,portable-simd,covered,
+features,fast,GREY,R8,native,x86,covered,
+features,fast,GREY,R8,native,neon,covered,
+features,fast,GREY,R8,native,rayon,missing,runs serially: no row or level split yet
+features,fast,NV12,R8,native,portable-simd,covered,
+features,fast,NV12,R8,native,x86,covered,
+features,fast,NV12,R8,native,neon,covered,
+features,fast,NV12,R8,native,rayon,missing,runs serially: no row or level split yet
+features,fast,R8,R8,native,portable-simd,covered,
+features,fast,R8,R8,native,x86,covered,
+features,fast,R8,R8,native,neon,covered,
+features,fast,R8,R8,native,rayon,missing,runs serially: no row or level split yet
+features,good_features,GREY,R8,native,portable-simd,covered,
+features,good_features,GREY,R8,native,x86,covered,
+features,good_features,GREY,R8,native,neon,covered,
+features,good_features,GREY,R8,native,rayon,missing,runs serially: no row or level split yet
+features,good_features,NV12,R8,native,portable-simd,covered,
+features,good_features,NV12,R8,native,x86,covered,
+features,good_features,NV12,R8,native,neon,covered,
+features,good_features,NV12,R8,native,rayon,missing,runs serially: no row or level split yet
+features,good_features,R8,R8,native,portable-simd,covered,
+features,good_features,R8,R8,native,x86,covered,
+features,good_features,R8,R8,native,neon,covered,
+features,good_features,R8,R8,native,rayon,missing,runs serially: no row or level split yet
+features,match,R8,R8,native,portable-simd,covered,
+features,match,R8,R8,native,x86,covered,
+features,match,R8,R8,native,neon,covered,
+features,match,R8,R8,native,rayon,missing,runs serially: no row or level split yet
+features,orb,GREY,R8,native,portable-simd,covered,
+features,orb,GREY,R8,native,x86,covered,
+features,orb,GREY,R8,native,neon,covered,
+features,orb,GREY,R8,native,rayon,missing,runs serially: no row or level split yet
+features,orb,NV12,R8,native,portable-simd,covered,
+features,orb,NV12,R8,native,x86,covered,
+features,orb,NV12,R8,native,neon,covered,
+features,orb,NV12,R8,native,rayon,missing,runs serially: no row or level split yet
+features,orb,R8,R8,native,portable-simd,covered,
+features,orb,R8,R8,native,x86,covered,
+features,orb,R8,R8,native,neon,covered,
+features,orb,R8,R8,native,rayon,missing,runs serially: no row or level split yet
 filter,apply_lut,GREY,GREY,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): the 256-entry lookup ran 0.82-0.86x of the scalar table loop (wide has no byte shuffle wider than 16 entries); AVX2 and NEON run it
 filter,apply_lut,GREY,GREY,native,x86,covered,
 filter,apply_lut,GREY,GREY,native,neon,covered,

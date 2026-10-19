@@ -17,6 +17,7 @@ eidos-core.workspace = true
 eidos-detectors = { workspace = true, optional = true }
 eidos-draw.workspace = true
 eidos-estimation.workspace = true
+eidos-features.workspace = true
 eidos-filter.workspace = true
 eidos-frame.workspace = true
 eidos-geometry.workspace = true
@@ -32,9 +33,9 @@ eidos-daedalus = { workspace = true, optional = true }
 default = ["std", "aruco", "detectors", "temporal", "io"]
 # Without `std` the facade is `no_std` + `alloc` and re-exports only the
 # crates that build without std: core, frame, sampling, filter, color,
-# geometry, mask, contour, draw (without its marker drawing), motion,
-# calibration and estimation. The namespaces below need std and so imply it.
-std = ["eidos-core/std", "eidos-frame/std", "eidos-sampling/std", "eidos-filter/std", "eidos-color/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-draw/std", "eidos-motion/std", "eidos-calibration/std", "eidos-estimation/std"]
+# geometry, mask, contour, draw (without its marker drawing), features,
+# motion, calibration and estimation. The namespaces below need std and so imply it.
+std = ["eidos-core/std", "eidos-frame/std", "eidos-sampling/std", "eidos-filter/std", "eidos-color/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-draw/std", "eidos-features/std", "eidos-motion/std", "eidos-calibration/std", "eidos-estimation/std"]
 # Targets without compare-and-swap (e.g. riscv32imc): atomics, `Arc` and the
 # spin locks go through the platform's critical section.
 critical-section = ["eidos-core/critical-section"]
@@ -61,6 +62,7 @@ metrics = [
     "eidos-color/metrics",
     "eidos-contour/metrics",
     "eidos-core/metrics",
+    "eidos-features/metrics",
     "eidos-filter/metrics",
     "eidos-geometry/metrics",
     "eidos-mask/metrics",
@@ -99,6 +101,7 @@ simd = [
     "eidos-aruco?/simd",
     "eidos-detectors?/simd",
     "eidos-draw/simd",
+    "eidos-features/simd",
     "eidos-filter/simd",
     "eidos-geometry/simd",
     "eidos-mask/simd",
@@ -111,6 +114,7 @@ neon = [
     "eidos-aruco?/neon",
     "eidos-detectors?/neon",
     "eidos-draw/neon",
+    "eidos-features/neon",
     "eidos-filter/neon",
     "eidos-geometry/neon",
     "eidos-mask/neon",
@@ -123,6 +127,7 @@ x86 = [
     "eidos-aruco?/x86",
     "eidos-detectors?/x86",
     "eidos-draw/x86",
+    "eidos-features/x86",
     "eidos-filter/x86",
     "eidos-geometry/x86",
     "eidos-mask/x86",

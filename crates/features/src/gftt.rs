@@ -1,0 +1,317 @@
+//! Shi-Tomasi and Harris corners with OpenCV `goodFeaturesToTrack`
+//! semantics (`GFTTDetector`).
+//!
+//! 1. The response map ([`crate::response`]): the minimum eigenvalue, or the
+//!    Harris measure.
+//! 2. Responses at most `quality_level` times the largest become zero
+//!    (`threshold(..., THRESH_TOZERO)` with the threshold rounded to `f32`).
+//! 3. Candidates are the non-zero pixels equal to the maximum of their 3x3
+//!    neighbourhood, one pixel in from the border.
+//! 4. Candidates are ordered by response, larger first; ties put the later
+//!    pixel in row-major order first, as OpenCV's pointer comparison does.
+//! 5. With `min_distance >= 1`, a candidate is taken unless an already
+//!    taken corner lies closer than `min_distance` (OpenCV's grid of
+//!    `round(min_distance)`-sized cells); `max_corners` (0 = all) stops the
+//!    walk. Below 1 the first `max_corners` candidates are taken.
+//!
+//! Corners come out as keypoints with size `block_size`, angle -1 and the
+//! response as `response` (`GFTTDetector`'s keypoints).
+
+use alloc::vec::Vec;
+
+use crate::response::{CornerMeasure, ResponseScratch, response_map, validate_block_size};
+use crate::route::Route;
+use crate::{EidosResult, GreyImage, KeyPoint};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::{
+    CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, CvRun, EidosError, FourCc,
+    FrameLease,
+};
+
+/// Configuration of [`GoodFeatures`] (`goodFeaturesToTrack`'s parameters).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GoodFeaturesConfig {
+    /// Most corners to return, strongest first; 0 returns every corner.
+    pub max_corners: u32,
+    /// Fraction of the strongest response a corner needs (`qualityLevel`).
+    pub quality_level: f64,
+    /// Smallest distance between returned corners, in pixels.
+    pub min_distance: f64,
+    /// Side of the gradient-sum window (1..=31).
+    pub block_size: u32,
+    /// Rank with the Harris measure instead of the minimum eigenvalue.
+    pub use_harris: bool,
+    /// Harris `k`.
+    pub harris_k: f32,
+}
+
+impl Default for GoodFeaturesConfig {
+    /// `GFTTDetector`'s defaults: 1000 corners, quality 0.01, distance 1,
+    /// block 3, minimum eigenvalue, `k = 0.04`.
+    fn default() -> Self {
+        Self {
+            max_corners: 1000,
+            quality_level: 0.01,
+            min_distance: 1.0,
+            block_size: 3,
+            use_harris: false,
+            harris_k: 0.04,
+        }
+    }
+}
+
+/// Good features to track, with its response map and selection buffers.
+#[derive(Debug)]
+pub struct GoodFeatures {
+    config: GoodFeaturesConfig,
+    metrics: CvMetricsState,
+    scratch: GoodFeaturesScratch,
+}
+
+#[derive(Debug, Default)]
+struct GoodFeaturesScratch {
+    response: ResponseScratch,
+    map: Vec<f32>,
+    /// Candidate pixel indices.
+    candidates: Vec<u32>,
+    /// The minimum-distance grid: first taken corner per cell, then a link
+    /// per taken corner.
+    cell_heads: Vec<u32>,
+    links: Vec<u32>,
+}
+
+pub(crate) const GOOD_FEATURES_PATHS: &[CvPathDeclaration] = &[
+    CvPathDeclaration::new(
+        CvOperationId::FeaturesGoodFeatures,
+        CvPathKind::Native,
+        FourCc::R8,
+        FourCc::R8,
+        1,
+        0,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FeaturesGoodFeatures,
+        CvPathKind::Native,
+        FourCc::GREY,
+        FourCc::R8,
+        1,
+        0,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FeaturesGoodFeatures,
+        CvPathKind::Native,
+        FourCc::NV12,
+        FourCc::R8,
+        1,
+        0,
+    ),
+];
+
+eidos_core::impl_cv_instrumented_op!(
+    GoodFeatures,
+    CvOperationId::FeaturesGoodFeatures,
+    paths = GOOD_FEATURES_PATHS
+);
+
+const NO_LINK: u32 = u32::MAX;
+
+impl GoodFeatures {
+    pub fn new(config: GoodFeaturesConfig) -> Self {
+        Self {
+            config,
+            metrics: CvMetricsState::new(CvOperationId::FeaturesGoodFeatures),
+            scratch: GoodFeaturesScratch::default(),
+        }
+    }
+
+    pub fn config(&self) -> GoodFeaturesConfig {
+        self.config
+    }
+
+    /// The corners of `image`, replacing `out`, strongest first.
+    pub fn detect(&mut self, image: GreyImage<'_>, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
+        self.detect_routed(image, FourCc::R8, out, Route::best())
+    }
+
+    /// [`detect`](Self::detect) on the luma plane of `frame`.
+    pub fn detect_frame(&mut self, frame: &FrameLease, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
+        let image = GreyImage::from_frame(frame)?;
+        self.detect_routed(image, frame.meta().format.code, out, Route::best())
+    }
+
+    /// The response map the last call ranked (row-major, after the quality
+    /// threshold zeroed the weak responses).
+    pub fn response(&self) -> &[f32] {
+        &self.scratch.map
+    }
+
+    pub(crate) fn detect_routed(
+        &mut self,
+        image: GreyImage<'_>,
+        format: FourCc,
+        out: &mut Vec<KeyPoint>,
+        route: Route,
+    ) -> EidosResult<()> {
+        let config = self.config;
+        let scratch = &mut self.scratch;
+        self.metrics
+            .measure(format, FourCc::R8, image.dimensions(), || {
+                let backend = good_features(image, config, scratch, route, out)?;
+                let mut run = CvRun::new(CvPathKind::Native, backend);
+                run.input_pixels = (image.width() * image.height()) as u64;
+                run.output_pixels = out.len() as u64;
+                Ok(((), run))
+            })
+    }
+}
+
+fn validate(config: GoodFeaturesConfig) -> EidosResult<()> {
+    validate_block_size(config.block_size)?;
+    if config.quality_level.is_nan() || config.quality_level <= 0.0 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "good features quality level must be positive",
+        });
+    }
+    if config.min_distance.is_nan() || config.min_distance < 0.0 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "good features minimum distance must not be negative",
+        });
+    }
+    if !config.harris_k.is_finite() {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "Harris k must be finite",
+        });
+    }
+    Ok(())
+}
+
+fn good_features(
+    image: GreyImage<'_>,
+    config: GoodFeaturesConfig,
+    scratch: &mut GoodFeaturesScratch,
+    route: Route,
+    out: &mut Vec<KeyPoint>,
+) -> EidosResult<eidos_core::CvBackendKind> {
+    validate(config)?;
+    out.clear();
+    let measure = if config.use_harris {
+        CornerMeasure::Harris { k: config.harris_k }
+    } else {
+        CornerMeasure::MinEigenValue
+    };
+    let GoodFeaturesScratch {
+        response,
+        map,
+        candidates,
+        cell_heads,
+        links,
+    } = scratch;
+    let backend = response_map(image, config.block_size, measure, response, route, map)?;
+    let (width, height) = (image.width(), image.height());
+
+    let max_value = map.iter().copied().fold(f32::MIN, f32::max);
+    let threshold = (f64::from(max_value) * config.quality_level) as f32;
+    for value in map.iter_mut() {
+        // `THRESH_TOZERO`: at most the threshold becomes zero.
+        if *value <= threshold || value.is_nan() {
+            *value = 0.0;
+        }
+    }
+
+    candidates.clear();
+    for y in 1..height.saturating_sub(1) {
+        let (above, row, below) = (
+            &map[(y - 1) * width..y * width],
+            &map[y * width..(y + 1) * width],
+            &map[(y + 1) * width..(y + 2) * width],
+        );
+        for x in 1..width - 1 {
+            let value = row[x];
+            if value == 0.0 {
+                continue;
+            }
+            let mut peak = value;
+            for neighbour in [
+                above[x - 1],
+                above[x],
+                above[x + 1],
+                row[x - 1],
+                row[x + 1],
+                below[x - 1],
+                below[x],
+                below[x + 1],
+            ] {
+                peak = peak.max(neighbour);
+            }
+            if value == peak {
+                candidates.push((y * width + x) as u32);
+            }
+        }
+    }
+    candidates.sort_unstable_by(|&a, &b| {
+        map[b as usize]
+            .total_cmp(&map[a as usize])
+            .then_with(|| b.cmp(&a))
+    });
+
+    let max_corners = config.max_corners as usize;
+    let push = |out: &mut Vec<KeyPoint>, index: u32| {
+        let (x, y) = (index as usize % width, index as usize / width);
+        let mut keypoint = KeyPoint::new(x as f32, y as f32, config.block_size as f32);
+        keypoint.response = map[index as usize];
+        out.push(keypoint);
+    };
+    if config.min_distance >= 1.0 {
+        let cell = config.min_distance.round_ties_even() as usize;
+        let grid_width = width.div_ceil(cell);
+        let grid_height = height.div_ceil(cell);
+        let min_distance_sq = config.min_distance * config.min_distance;
+        cell_heads.clear();
+        cell_heads.resize(grid_width * grid_height, NO_LINK);
+        links.clear();
+        for &index in candidates.iter() {
+            let (x, y) = (index as usize % width, index as usize / width);
+            let (cell_x, cell_y) = (x / cell, y / cell);
+            let near = |cx: usize, cy: usize, out: &Vec<KeyPoint>| {
+                let mut link = cell_heads[cy * grid_width + cx];
+                while link != NO_LINK {
+                    let corner = out[link as usize];
+                    let dx = x as f32 - corner.x;
+                    let dy = y as f32 - corner.y;
+                    if f64::from(dx * dx + dy * dy) < min_distance_sq {
+                        return true;
+                    }
+                    link = links[link as usize];
+                }
+                false
+            };
+            let mut good = true;
+            'cells: for cy in cell_y.saturating_sub(1)..=(cell_y + 1).min(grid_height - 1) {
+                for cx in cell_x.saturating_sub(1)..=(cell_x + 1).min(grid_width - 1) {
+                    if near(cx, cy, out) {
+                        good = false;
+                        break 'cells;
+                    }
+                }
+            }
+            if good {
+                let head = &mut cell_heads[cell_y * grid_width + cell_x];
+                links.push(*head);
+                *head = out.len() as u32;
+                push(out, index);
+                if max_corners > 0 && out.len() == max_corners {
+                    break;
+                }
+            }
+        }
+    } else {
+        for &index in candidates.iter() {
+            if max_corners > 0 && out.len() == max_corners {
+                break;
+            }
+            push(out, index);
+        }
+    }
+    Ok(backend)
+}

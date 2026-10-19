@@ -52,6 +52,10 @@ name = "support_matrix"
 path = "src/bin/support_matrix.rs"
 
 [[bin]]
+name = "features_bench"
+path = "src/bin/features_bench.rs"
+
+[[bin]]
 name = "myra_ops_bench"
 path = "src/bin/myra_ops_bench.rs"
 
@@ -68,6 +72,7 @@ eidos-color = { workspace = true, features = ["std", "metrics"] }
 eidos-contour = { workspace = true, features = ["std", "metrics"] }
 eidos-detectors.workspace = true
 eidos-draw = { workspace = true, features = ["std", "aruco"] }
+eidos-features = { workspace = true, features = ["std"] }
 eidos-filter = { workspace = true, features = ["std", "metrics"] }
 eidos-geometry = { workspace = true, features = ["std", "metrics"] }
 eidos-mask = { workspace = true, features = ["std", "metrics"] }
@@ -116,6 +121,7 @@ simd = [
     "eidos-aruco/simd",
     "eidos-detectors/simd",
     "eidos-draw/simd",
+    "eidos-features/simd",
     "eidos-filter/simd",
     "eidos-geometry/simd",
     "eidos-mask/simd",
@@ -129,6 +135,7 @@ neon = [
     "eidos-aruco/neon",
     "eidos-detectors/neon",
     "eidos-draw/neon",
+    "eidos-features/neon",
     "eidos-filter/neon",
     "eidos-geometry/neon",
     "eidos-mask/neon",
@@ -142,6 +149,7 @@ x86 = [
     "eidos-aruco/x86",
     "eidos-detectors/x86",
     "eidos-draw/x86",
+    "eidos-features/x86",
     "eidos-filter/x86",
     "eidos-geometry/x86",
     "eidos-mask/x86",

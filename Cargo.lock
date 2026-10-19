@@ -424,6 +424,7 @@ dependencies = [
  "eidos-detectors",
  "eidos-draw",
  "eidos-estimation",
+ "eidos-features",
  "eidos-filter",
  "eidos-frame",
  "eidos-geometry",
@@ -467,6 +468,7 @@ dependencies = [
  "eidos-daedalus",
  "eidos-detectors",
  "eidos-draw",
+ "eidos-features",
  "eidos-filter",
  "eidos-frame",
  "eidos-geometry",
@@ -539,6 +541,7 @@ dependencies = [
  "eidos-core",
  "eidos-detectors",
  "eidos-draw",
+ "eidos-features",
  "eidos-filter",
  "eidos-frame",
  "eidos-geometry",
@@ -618,6 +621,15 @@ dependencies = [
 [[package]]
 name = "eidos-fastedge-env"
 version = "1.0.0"
+
+[[package]]
+name = "eidos-features"
+version = "1.0.0"
+dependencies = [
+ "eidos-core",
+ "eidos-frame",
+ "wide",
+]
 
 [[package]]
 name = "eidos-filter"

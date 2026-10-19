@@ -23,6 +23,7 @@ use eidos_contour::{
 use eidos_core::catalog::IoKind;
 use eidos_core::{FourCc, FrameLease, MaskFrame};
 use eidos_draw::{DrawPrimitive, PointI, RectI};
+use eidos_features::{BinaryDescriptors, KeyPoints, Matches};
 use eidos_filter::{F32KernelConfig, ImagePyramidOutput};
 use eidos_geometry::PerspectiveTransform;
 use eidos_mask::{
@@ -245,9 +246,25 @@ pub fn ppm() -> Vec<u8> {
 }
 
 /// Sample values of an input `kind`, tried in order.
+/// ORB keypoints and descriptors of the scene.
+pub fn features() -> (KeyPoints, BinaryDescriptors) {
+    let frame = scene(0, 1);
+    let mut keypoints = KeyPoints::default();
+    let mut descriptors = BinaryDescriptors::default();
+    eidos_features::Orb::new(eidos_features::OrbConfig {
+        edge_threshold: 16,
+        ..eidos_features::OrbConfig::default()
+    })
+    .detect_and_compute_frame(&frame, &mut keypoints.items, &mut descriptors)
+    .expect("orb");
+    (keypoints, descriptors)
+}
+
 pub fn inputs(kind: IoKind, timestamp: u64) -> Vec<Sample> {
     let one = |value: Sample| vec![value];
     match kind {
+        IoKind::Keypoints => one(Box::new(features().0)),
+        IoKind::Descriptors => one(Box::new(features().1)),
         IoKind::Frame => frame_candidates(timestamp)
             .into_iter()
             .map(|frame| Box::new(frame) as Sample)
@@ -376,7 +393,8 @@ pub fn inputs(kind: IoKind, timestamp: u64) -> Vec<Sample> {
         | IoKind::ColorPercentiles
         | IoKind::SceneChange
         | IoKind::RejectedMarkers
-        | IoKind::Residuals => panic!("no op reads {kind:?}"),
+        | IoKind::Residuals
+        | IoKind::Matches => panic!("no op reads {kind:?}"),
     }
 }
 
@@ -436,6 +454,9 @@ pub fn output(kind: IoKind) -> Sample {
         IoKind::TagPoses => Box::new(TagPoses::default()),
         IoKind::Residuals => Box::new(ReprojectionResiduals::default()),
         IoKind::Flow => Box::new(FlowObservations::default()),
+        IoKind::Keypoints => Box::new(KeyPoints::default()),
+        IoKind::Descriptors => Box::new(BinaryDescriptors::default()),
+        IoKind::Matches => Box::new(Matches::default()),
         IoKind::Kernel
         | IoKind::Lut
         | IoKind::Transform
@@ -493,6 +514,9 @@ pub fn describe(value: &dyn Any) -> String {
         TagPoses,
         ReprojectionResiduals,
         FlowObservations,
+        KeyPoints,
+        BinaryDescriptors,
+        Matches,
     );
     panic!("describe: unknown output type");
 }

@@ -16,6 +16,8 @@
 //! - `color`: color conversion, adjustment, thresholding, histograms, and color statistics.
 //! - `contour`: contour extraction, hierarchy, measurement, selection, and shape primitives.
 //! - `draw`: raster overlays, clipped drawing, and packed-format blending.
+//! - `features`: FAST, Shi-Tomasi/Harris and sub-pixel corners, ORB and BRIEF
+//!   descriptors, and brute-force descriptor matching.
 //! - `aruco`: dictionaries, marker bit grids, correction, and marker decode primitives.
 //! - `detectors`: composed detector pipelines built from primitive crates.
 //! - `calibration`: camera, projection, pose, homography, stereo, and calibration math.
@@ -29,9 +31,9 @@
 //! The default features keep every namespace. Without `std` the facade is
 //! `no_std` + `alloc` and re-exports only the crates that build without std:
 //! `core`, `frame`, `sampling`, `filter`, `color`, `geometry`, `mask`,
-//! `contour`, `draw`, `motion`, `calibration` and `estimation`. `aruco`, `detectors`,
-//! `temporal`, `io` and `daedalus` are features of their own (all but
-//! `daedalus` in `default`), and each implies `std`.
+//! `contour`, `draw`, `features`, `motion`, `calibration` and `estimation`.
+//! `aruco`, `detectors`, `temporal`, `io` and `daedalus` are features of their own
+//! (all but `daedalus` in `default`), and each implies `std`.
 //!
 //! The facade does not implement CV kernels or detector orchestration. It keeps
 //! stable APIs grouped by owning crate so callers can see where each method lives.
@@ -153,6 +155,7 @@ pub use eidos_daedalus as daedalus;
 pub use eidos_detectors as detectors;
 pub use eidos_draw as draw;
 pub use eidos_estimation as estimation;
+pub use eidos_features as features;
 pub use eidos_filter as filter;
 pub use eidos_frame as frame;
 pub use eidos_geometry as geometry;

@@ -281,6 +281,12 @@ operation_ids! {
     IoPgmDecode = 13_000,
     IoPpmDecode = 13_001,
     IoRawFrameDecode = 13_002,
+    FeaturesFast = 14_000,
+    FeaturesGoodFeatures = 14_001,
+    FeaturesCornerSubPix = 14_002,
+    FeaturesOrb = 14_003,
+    FeaturesBrief = 14_004,
+    FeaturesMatch = 14_005,
 }
 
 impl CvOperationId {
@@ -317,6 +323,12 @@ impl CvOperationId {
             Self::IoPgmDecode => "io.pgm_decode",
             Self::IoPpmDecode => "io.ppm_decode",
             Self::IoRawFrameDecode => "io.raw_frame_decode",
+            Self::FeaturesFast => "features.fast",
+            Self::FeaturesGoodFeatures => "features.good_features",
+            Self::FeaturesCornerSubPix => "features.corner_subpix",
+            Self::FeaturesOrb => "features.orb",
+            Self::FeaturesBrief => "features.brief",
+            Self::FeaturesMatch => "features.match",
             _ => "reserved",
         }
     }

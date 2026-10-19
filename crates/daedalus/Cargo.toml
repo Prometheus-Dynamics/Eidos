@@ -17,6 +17,7 @@ eidos-contour = { workspace = true, features = ["std"] }
 eidos-core = { workspace = true, features = ["std"] }
 eidos-detectors.workspace = true
 eidos-draw = { workspace = true, features = ["std", "aruco"] }
+eidos-features = { workspace = true, features = ["std"] }
 eidos-filter = { workspace = true, features = ["std"] }
 eidos-frame = { workspace = true, features = ["std"] }
 eidos-geometry = { workspace = true, features = ["std"] }
@@ -67,6 +68,7 @@ simd = [
     "eidos-contour/simd",
     "eidos-detectors/simd",
     "eidos-draw/simd",
+    "eidos-features/simd",
     "eidos-filter/simd",
     "eidos-frame/simd",
     "eidos-geometry/simd",
@@ -80,6 +82,7 @@ neon = [
     "eidos-contour/neon",
     "eidos-detectors/neon",
     "eidos-draw/neon",
+    "eidos-features/neon",
     "eidos-filter/neon",
     "eidos-frame/neon",
     "eidos-geometry/neon",
@@ -93,6 +96,7 @@ x86 = [
     "eidos-contour/x86",
     "eidos-detectors/x86",
     "eidos-draw/x86",
+    "eidos-features/x86",
     "eidos-filter/x86",
     "eidos-frame/x86",
     "eidos-geometry/x86",

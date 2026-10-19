@@ -74,6 +74,10 @@ const SCALAR_BY_DESIGN: &[(&str, &str)] = &[
         "camera model and residuals over point sets; no pixel kernel",
     ),
     (
+        "features.corner_subpix",
+        "iterative refinement of given points; no pixel output",
+    ),
+    (
         "contour.analyze",
         "contour geometry over point lists; no pixel output",
     ),

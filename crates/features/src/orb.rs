@@ -1,0 +1,660 @@
+//! ORB with OpenCV `ORB` semantics (`ORB::create` defaults: 500 features,
+//! scale factor 1.2, 8 levels, edge threshold 31, first level 0, `WTA_K`
+//! 2, Harris score, patch size 31, FAST threshold 20).
+//!
+//! Detection, per pyramid level ([`crate::pyramid`]): FAST 9/16 with
+//! suppression; points within `edge_threshold` of the level's border are
+//! dropped; the strongest `2 n` by FAST score are kept (`n` the level's
+//! share of `n_features`, a geometric series as in OpenCV), ranked again by
+//! the Harris measure over a 7x7 block, and the strongest `n` kept. Ties at
+//! the cut are all kept, as `KeyPointsFilter::retainBest` keeps them. Each
+//! point's angle is the intensity centroid's direction over the circular
+//! patch (`ICAngles`, with OpenCV's `fastAtan2` polynomial), and its
+//! coordinates are scaled to the full-size image.
+//!
+//! Descriptors: the 256 tests of OpenCV's learned pattern ([`crate::pattern`];
+//! a seeded random pattern for other patch sizes, as OpenCV), rotated by the
+//! keypoint angle and rounded to pixels, on the smoothed level.
+//!
+//! Intentional differences from OpenCV:
+//!
+//! - Keypoints come out level by level, each level strongest first (ties in
+//!   detection order). OpenCV's order within a level is whatever its
+//!   `nth_element` leaves; the set of keypoints is the same.
+//! - The Gaussian smoothing uses separate multiplies and adds. OpenCV fuses
+//!   them where the CPU has FMA (AVX2, NEON), so a smoothed pixel very close
+//!   to a rounding boundary can differ by one and flip a test.
+//! - Only `WTA_K = 2` and `first_level = 0`, and no detection mask.
+
+use alloc::vec::Vec;
+
+use crate::fast::{FastScratch, detect_fast};
+use crate::image::round_even;
+use crate::pattern::ORB_PATTERN_31;
+use crate::pyramid::{PaddedView, Pyramid};
+use crate::route::Route;
+use crate::{BinaryDescriptors, EidosResult, FastConfig, FastType, GreyImage, KeyPoint};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+use eidos_core::{
+    CvBackendKind, CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, CvRun, EidosError,
+    FourCc, FrameLease,
+};
+
+/// Bytes of an ORB (or BRIEF) descriptor: 256 tests.
+pub const ORB_DESCRIPTOR_BYTES: usize = 32;
+
+/// The Harris block the pyramid border allows for (OpenCV's
+/// `HARRIS_BLOCK_SIZE`); the response itself sums a 7x7 block, as OpenCV's
+/// `computeKeyPoints` calls `HarrisResponses` with 7.
+const HARRIS_BLOCK_SIZE: usize = 9;
+const HARRIS_RESPONSE_BLOCK: usize = 7;
+const HARRIS_K: f32 = 0.04;
+
+/// How ORB ranks the FAST corners of a level.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, eidos_core::ParamEnum)]
+pub enum OrbScore {
+    /// The Harris measure (OpenCV's default, `HARRIS_SCORE`).
+    #[default]
+    Harris,
+    /// The FAST score (`FAST_SCORE`).
+    Fast,
+}
+
+/// Configuration of [`Orb`] (`ORB::create`'s parameters).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OrbConfig {
+    /// Keypoints to keep over all levels.
+    pub n_features: u32,
+    /// Size ratio between consecutive levels (> 1).
+    pub scale_factor: f32,
+    /// Pyramid levels, the full-size one included.
+    pub n_levels: u32,
+    /// Points closer than this to a level's border are not detected.
+    pub edge_threshold: u32,
+    /// Side of the oriented patch (OpenCV's `patchSize`, at least 2).
+    pub patch_size: u32,
+    /// FAST threshold of the detector.
+    pub fast_threshold: u8,
+    pub score: OrbScore,
+}
+
+impl Default for OrbConfig {
+    fn default() -> Self {
+        Self {
+            n_features: 500,
+            scale_factor: 1.2,
+            n_levels: 8,
+            edge_threshold: 31,
+            patch_size: 31,
+            fast_threshold: 20,
+            score: OrbScore::Harris,
+        }
+    }
+}
+
+/// ORB with its pyramid, detection and descriptor buffers.
+#[derive(Debug)]
+pub struct Orb {
+    config: OrbConfig,
+    metrics: CvMetricsState,
+    pub(crate) sampler: Sampler,
+    pyramid: Pyramid,
+    fast: FastScratch,
+    level_points: Vec<KeyPoint>,
+    responses: Vec<f32>,
+    per_level: Vec<usize>,
+    /// Half-widths of the circular patch's rows (OpenCV's `umax`).
+    umax: Vec<i32>,
+    /// `compute`'s keypoints regrouped by octave.
+    grouped: Vec<KeyPoint>,
+}
+
+pub(crate) const ORB_PATHS: &[CvPathDeclaration] = &[
+    CvPathDeclaration::new(
+        CvOperationId::FeaturesOrb,
+        CvPathKind::Native,
+        FourCc::R8,
+        FourCc::R8,
+        1,
+        0,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FeaturesOrb,
+        CvPathKind::Native,
+        FourCc::GREY,
+        FourCc::R8,
+        1,
+        0,
+    ),
+    CvPathDeclaration::new(
+        CvOperationId::FeaturesOrb,
+        CvPathKind::Native,
+        FourCc::NV12,
+        FourCc::R8,
+        1,
+        0,
+    ),
+];
+
+eidos_core::impl_cv_instrumented_op!(Orb, CvOperationId::FeaturesOrb, paths = ORB_PATHS);
+
+impl Orb {
+    pub fn new(config: OrbConfig) -> Self {
+        Self {
+            config,
+            metrics: CvMetricsState::new(CvOperationId::FeaturesOrb),
+            sampler: Sampler::new(config.patch_size),
+            pyramid: Pyramid::default(),
+            fast: FastScratch::default(),
+            level_points: Vec::new(),
+            responses: Vec::new(),
+            per_level: Vec::new(),
+            umax: circle_rows(config.patch_size as usize / 2),
+            grouped: Vec::new(),
+        }
+    }
+
+    pub fn config(&self) -> OrbConfig {
+        self.config
+    }
+
+    /// Detects keypoints and computes their descriptors (OpenCV
+    /// `detectAndCompute` without a mask), replacing both outputs.
+    pub fn detect_and_compute(
+        &mut self,
+        image: GreyImage<'_>,
+        keypoints: &mut Vec<KeyPoint>,
+        descriptors: &mut BinaryDescriptors,
+    ) -> EidosResult<()> {
+        self.run(
+            image,
+            FourCc::R8,
+            keypoints,
+            Some(descriptors),
+            Route::best(),
+        )
+    }
+
+    /// [`detect_and_compute`](Self::detect_and_compute) on the luma plane
+    /// of `frame`.
+    pub fn detect_and_compute_frame(
+        &mut self,
+        frame: &FrameLease,
+        keypoints: &mut Vec<KeyPoint>,
+        descriptors: &mut BinaryDescriptors,
+    ) -> EidosResult<()> {
+        let image = GreyImage::from_frame(frame)?;
+        self.run(
+            image,
+            frame.meta().format.code,
+            keypoints,
+            Some(descriptors),
+            Route::best(),
+        )
+    }
+
+    /// Detects keypoints only.
+    pub fn detect(
+        &mut self,
+        image: GreyImage<'_>,
+        keypoints: &mut Vec<KeyPoint>,
+    ) -> EidosResult<()> {
+        self.run(image, FourCc::R8, keypoints, None, Route::best())
+    }
+
+    /// Descriptors of given keypoints (OpenCV `compute`): points within
+    /// `edge_threshold` of the image border (or off the image, or on a
+    /// level too small to exist) are dropped, the rest are
+    /// grouped by `octave` (stably) and described at their level with
+    /// their `angle`; the pyramid has as many levels as the largest octave
+    /// needs.
+    pub fn compute(
+        &mut self,
+        image: GreyImage<'_>,
+        keypoints: &mut Vec<KeyPoint>,
+        descriptors: &mut BinaryDescriptors,
+    ) -> EidosResult<()> {
+        let config = self.config;
+        validate(config)?;
+        self.metrics
+            .measure(FourCc::R8, FourCc::R8, image.dimensions(), || {
+                if keypoints.iter().any(|k| k.octave < 0) {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "ORB keypoint octaves must not be negative",
+                    });
+                }
+                run_by_image_border(
+                    keypoints,
+                    image.width(),
+                    image.height(),
+                    config.edge_threshold,
+                );
+                // Points off the image (possible with edge threshold 0) cannot
+                // be described.
+                let (w, h) = (image.width() as f32, image.height() as f32);
+                keypoints.retain(|k| k.x >= 0.0 && k.y >= 0.0 && k.x < w && k.y < h);
+                let levels = keypoints
+                    .iter()
+                    .map(|k| k.octave as usize + 1)
+                    .max()
+                    .unwrap_or(1);
+                // Group by octave, keeping the order within each (OpenCV's
+                // regrouping when the input is not sorted by level).
+                self.grouped.clear();
+                for level in 0..levels as i32 {
+                    self.grouped
+                        .extend(keypoints.iter().filter(|k| k.octave == level).copied());
+                }
+                keypoints.clear();
+                keypoints.extend_from_slice(&self.grouped);
+                self.pyramid
+                    .build(image, levels, config.scale_factor, pyramid_border(config));
+                let pyramid = &self.pyramid;
+                keypoints.retain(|k| {
+                    let level = pyramid.levels[k.octave as usize];
+                    level.width > 0 && level.height > 0
+                });
+                let backend = self.pyramid.smooth(Route::best());
+                self.sampler
+                    .describe(&self.pyramid, keypoints, descriptors, true);
+                let mut run = CvRun::new(CvPathKind::Native, backend);
+                run.input_pixels = (image.width() * image.height()) as u64;
+                run.output_pixels = keypoints.len() as u64;
+                Ok(((), run))
+            })
+    }
+
+    pub(crate) fn run(
+        &mut self,
+        image: GreyImage<'_>,
+        format: FourCc,
+        keypoints: &mut Vec<KeyPoint>,
+        descriptors: Option<&mut BinaryDescriptors>,
+        route: Route,
+    ) -> EidosResult<()> {
+        let config = self.config;
+        validate(config)?;
+        let Self {
+            metrics,
+            sampler,
+            pyramid,
+            fast,
+            level_points,
+            responses,
+            per_level,
+            umax,
+            ..
+        } = self;
+        metrics.measure(format, FourCc::R8, image.dimensions(), || {
+            pyramid.build(
+                image,
+                config.n_levels as usize,
+                config.scale_factor,
+                pyramid_border(config),
+            );
+            let mut backend = detect_keypoints(
+                pyramid,
+                config,
+                umax,
+                fast,
+                level_points,
+                responses,
+                per_level,
+                route,
+                keypoints,
+            );
+            if let Some(descriptors) = descriptors {
+                backend = pyramid.smooth(route);
+                sampler.describe(pyramid, keypoints, descriptors, true);
+            }
+            let mut run = CvRun::new(CvPathKind::Native, backend);
+            run.input_pixels = (image.width() * image.height()) as u64;
+            run.output_pixels = keypoints.len() as u64;
+            Ok(((), run))
+        })
+    }
+}
+
+fn validate(config: OrbConfig) -> EidosResult<()> {
+    if config.scale_factor.is_nan()
+        || config.scale_factor <= 1.0
+        || !config.scale_factor.is_finite()
+    {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "ORB scale factor must be greater than 1",
+        });
+    }
+    if config.n_levels == 0 || config.n_levels > 32 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "ORB level count must be in 1..=32",
+        });
+    }
+    if config.patch_size < 2 || config.patch_size > 255 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "ORB patch size must be in 2..=255",
+        });
+    }
+    if config.edge_threshold > 4096 {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "ORB edge threshold must be at most 4096",
+        });
+    }
+    Ok(())
+}
+
+/// OpenCV's pyramid padding: the edge threshold, the rotated patch's reach
+/// or the Harris block's, plus one.
+fn pyramid_border(config: OrbConfig) -> usize {
+    let half_patch = config.patch_size as usize / 2;
+    let desc_patch = (half_patch as f64 * core::f64::consts::SQRT_2).ceil() as usize;
+    (config.edge_threshold as usize).max(desc_patch.max(HARRIS_BLOCK_SIZE / 2)) + 1
+}
+
+/// `KeyPointsFilter::runByImageBorder`.
+pub(crate) fn run_by_image_border(
+    keypoints: &mut Vec<KeyPoint>,
+    width: usize,
+    height: usize,
+    border: u32,
+) {
+    if border == 0 {
+        return;
+    }
+    let b = border as usize;
+    if height <= 2 * b || width <= 2 * b {
+        keypoints.clear();
+        return;
+    }
+    let (lo, hi_x, hi_y) = (b as f32, (width - b) as f32, (height - b) as f32);
+    keypoints.retain(|k| lo <= k.x && k.x < hi_x && lo <= k.y && k.y < hi_y);
+}
+
+/// `KeyPointsFilter::retainBest`: every point at least as strong as the
+/// `n`-th strongest, in their order.
+fn retain_best(points: &mut Vec<KeyPoint>, n: usize, responses: &mut Vec<f32>) {
+    if points.len() <= n {
+        return;
+    }
+    if n == 0 {
+        points.clear();
+        return;
+    }
+    responses.clear();
+    responses.extend(points.iter().map(|k| k.response));
+    let (_, &mut cut, _) = responses.select_nth_unstable_by(n - 1, |a, b| b.total_cmp(a));
+    points.retain(|k| k.response >= cut);
+}
+
+/// Each level's share of `n_features` (OpenCV's `nfeaturesPerLevel`).
+fn features_per_level(config: OrbConfig, out: &mut Vec<usize>) {
+    out.clear();
+    let levels = config.n_levels as usize;
+    let factor = (1.0 / f64::from(config.scale_factor)) as f32;
+    let mut desired = config.n_features as f32 * (1.0 - factor)
+        / (1.0 - f64::from(factor).powf(levels as f64) as f32);
+    let mut sum = 0usize;
+    for _ in 0..levels - 1 {
+        let n = desired.round_ties_even().max(0.0) as usize;
+        out.push(n);
+        sum += n;
+        desired *= factor;
+    }
+    out.push((config.n_features as usize).saturating_sub(sum));
+}
+
+fn detect_keypoints(
+    pyramid: &Pyramid,
+    config: OrbConfig,
+    umax: &[i32],
+    fast: &mut FastScratch,
+    level_points: &mut Vec<KeyPoint>,
+    responses: &mut Vec<f32>,
+    per_level: &mut Vec<usize>,
+    route: Route,
+    out: &mut Vec<KeyPoint>,
+) -> CvBackendKind {
+    out.clear();
+    features_per_level(config, per_level);
+    let fast_config = FastConfig {
+        threshold: config.fast_threshold,
+        nonmax_suppression: true,
+        kind: FastType::Type9_16,
+    };
+    let half_patch = config.patch_size as usize / 2;
+    let mut backend = CvBackendKind::Scalar;
+    for (level, info) in pyramid.levels.iter().enumerate() {
+        if info.width == 0 || info.height == 0 {
+            continue;
+        }
+        let wanted = per_level[level];
+        let image = pyramid.level(level);
+        let view = pyramid.padded(level);
+        let kind = detect_fast(image, fast_config, fast, route, level_points);
+        if level == 0 {
+            backend = kind;
+        }
+        run_by_image_border(level_points, info.width, info.height, config.edge_threshold);
+        let keep = match config.score {
+            OrbScore::Harris => 2 * wanted,
+            OrbScore::Fast => wanted,
+        };
+        retain_best(level_points, keep, responses);
+        if config.score == OrbScore::Harris {
+            for point in level_points.iter_mut() {
+                point.response = harris_response(view, point.x as isize, point.y as isize);
+            }
+            retain_best(level_points, wanted, responses);
+        }
+        // Strongest first; ties in detection (row-major) order.
+        level_points.sort_unstable_by(|a, b| {
+            b.response
+                .total_cmp(&a.response)
+                .then(a.y.total_cmp(&b.y))
+                .then(a.x.total_cmp(&b.x))
+        });
+        for point in level_points.iter_mut() {
+            point.angle = ic_angle(view, point.x as isize, point.y as isize, umax, half_patch);
+            point.octave = level as i32;
+            point.size = config.patch_size as f32 * info.scale;
+            point.x *= info.scale;
+            point.y *= info.scale;
+        }
+        out.extend_from_slice(level_points);
+    }
+    backend
+}
+
+/// ORB's `HarrisResponses` at one point: Sobel sums over the 7x7 block in
+/// integers, then the Harris measure in `f32` at OpenCV's scale.
+fn harris_response(image: PaddedView<'_>, x0: isize, y0: isize) -> f32 {
+    let r = (HARRIS_RESPONSE_BLOCK / 2) as isize;
+    let scale = 1.0 / ((1 << 2) as f32 * HARRIS_RESPONSE_BLOCK as f32 * 255.0);
+    let scale_sq_sq = scale * scale * scale * scale;
+    let (mut a, mut b, mut c) = (0i32, 0i32, 0i32);
+    let p = |x: isize, y: isize| i32::from(image.at(x, y));
+    for y in y0 - r..=y0 + r {
+        for x in x0 - r..=x0 + r {
+            let ix = (p(x + 1, y) - p(x - 1, y)) * 2
+                + (p(x + 1, y - 1) - p(x - 1, y - 1))
+                + (p(x + 1, y + 1) - p(x - 1, y + 1));
+            let iy = (p(x, y + 1) - p(x, y - 1)) * 2
+                + (p(x - 1, y + 1) - p(x - 1, y - 1))
+                + (p(x + 1, y + 1) - p(x + 1, y - 1));
+            a += ix * ix;
+            b += iy * iy;
+            c += ix * iy;
+        }
+    }
+    let (a, b, c) = (a as f32, b as f32, c as f32);
+    ((a * b - c * c) - HARRIS_K * (a + b) * (a + b)) * scale_sq_sq
+}
+
+/// The half-widths of the circular patch's rows (OpenCV's `umax`).
+fn circle_rows(half_patch: usize) -> Vec<i32> {
+    let mut umax = alloc::vec![0i32; half_patch + 2];
+    let sqrt2 = 2f32.sqrt();
+    let vmax = (half_patch as f32 * sqrt2 / 2.0 + 1.0).floor() as usize;
+    let vmin = (half_patch as f32 * sqrt2 / 2.0).ceil() as usize;
+    let hp = half_patch as f64;
+    for v in 0..=vmax.min(half_patch + 1) {
+        umax[v] = (hp * hp - (v * v) as f64).max(0.0).sqrt().round_ties_even() as i32;
+    }
+    let mut v0 = 0usize;
+    let mut v = half_patch;
+    while v >= vmin && v > 0 {
+        while umax[v0] == umax[v0 + 1] {
+            v0 += 1;
+        }
+        umax[v] = v0 as i32;
+        v0 += 1;
+        v -= 1;
+    }
+    umax
+}
+
+/// ORB's `ICAngles`: the direction of the intensity centroid, in degrees.
+fn ic_angle(image: PaddedView<'_>, x: isize, y: isize, umax: &[i32], half_patch: usize) -> f32 {
+    let half = half_patch as isize;
+    let (mut m01, mut m10) = (0i32, 0i32);
+    for u in -half..=half {
+        m10 += u as i32 * i32::from(image.at(x + u, y));
+    }
+    for v in 1..=half {
+        let d = umax[v as usize] as isize;
+        let mut v_sum = 0i32;
+        for u in -d..=d {
+            let (p, m) = (
+                i32::from(image.at(x + u, y + v)),
+                i32::from(image.at(x + u, y - v)),
+            );
+            v_sum += p - m;
+            m10 += u as i32 * (p + m);
+        }
+        m01 += v as i32 * v_sum;
+    }
+    fast_atan2(m01 as f32, m10 as f32)
+}
+
+/// OpenCV `fastAtan2`: degrees in `[0, 360)` from a degree-7 polynomial.
+pub(crate) fn fast_atan2(y: f32, x: f32) -> f32 {
+    const DEG: f32 = (180.0 / core::f64::consts::PI) as f32;
+    // OpenCV's coefficients as `f32` (`0.9997878412794807f` and so on).
+    let p1 = 0.999_787_87_f32 * DEG;
+    let p3 = -0.325_808_4_f32 * DEG;
+    let p5 = 0.155_578_66_f32 * DEG;
+    let p7 = -0.044_326_555_f32 * DEG;
+    let (ax, ay) = (x.abs(), y.abs());
+    let mut a = if ax >= ay {
+        let c = ay / (ax + f64::EPSILON as f32);
+        let c2 = c * c;
+        (((p7 * c2 + p5) * c2 + p3) * c2 + p1) * c
+    } else {
+        let c = ax / (ay + f64::EPSILON as f32);
+        let c2 = c * c;
+        90.0 - (((p7 * c2 + p5) * c2 + p3) * c2 + p1) * c
+    };
+    if x < 0.0 {
+        a = 180.0 - a;
+    }
+    if y < 0.0 {
+        a = 360.0 - a;
+    }
+    a
+}
+
+/// Points of the descriptor tests: test `t` compares point `2t` with
+/// point `2t + 1`.
+const TEST_POINTS: usize = 512;
+
+/// The descriptor tests and their sampling.
+#[derive(Debug)]
+pub(crate) struct Sampler {
+    /// Point coordinates relative to the keypoint, as `f32`.
+    xs: Vec<f32>,
+    ys: Vec<f32>,
+    /// Rotated, rounded offsets of the points from the keypoint's pixel.
+    offsets: Vec<i32>,
+}
+
+impl Sampler {
+    pub(crate) fn new(patch_size: u32) -> Self {
+        let pattern = if patch_size == 31 {
+            ORB_PATTERN_31.to_vec()
+        } else {
+            random_pattern(patch_size as i32)
+        };
+        let points = pattern
+            .iter()
+            .flat_map(|&[x0, y0, x1, y1]| [(x0, y0), (x1, y1)]);
+        let (xs, ys) = points.map(|(x, y)| (f32::from(x), f32::from(y))).unzip();
+        Self {
+            xs,
+            ys,
+            offsets: alloc::vec![0; TEST_POINTS],
+        }
+    }
+
+    /// Descriptors of `keypoints` (full-size coordinates) on the smoothed
+    /// pyramid: `steered`, on each point's octave and rotated by its angle
+    /// (ORB); otherwise upright on level 0 (BRIEF).
+    pub(crate) fn describe(
+        &mut self,
+        pyramid: &Pyramid,
+        keypoints: &[KeyPoint],
+        descriptors: &mut BinaryDescriptors,
+        steered: bool,
+    ) {
+        descriptors.reset(ORB_DESCRIPTOR_BYTES);
+        let Self { xs, ys, offsets } = self;
+        for keypoint in keypoints {
+            let level = if steered { keypoint.octave as usize } else { 0 };
+            let info = pyramid.levels[level];
+            let image = pyramid.smoothed_padded(level);
+            let scale = 1.0 / info.scale;
+            let cx = (keypoint.x * scale).round_ties_even() as isize;
+            let cy = (keypoint.y * scale).round_ties_even() as isize;
+            let (a, b) = if steered {
+                let angle = keypoint.angle * (core::f64::consts::PI / 180.0) as f32;
+                (f64::from(angle).cos() as f32, f64::from(angle).sin() as f32)
+            } else {
+                (1.0, 0.0)
+            };
+            let stride = image.stride();
+            // OpenCV's `GET_VALUE`: `x = px a - py b`, `y = px b + py a`,
+            // each rounded half to even; one pass over all points.
+            let row = stride as i32;
+            for ((offset, &px), &py) in offsets.iter_mut().zip(xs.iter()).zip(ys.iter()) {
+                let x = px * a - py * b;
+                let y = px * b + py * a;
+                *offset = round_even(y) as i32 * row + round_even(x) as i32;
+            }
+            let centre = cy * stride + cx;
+            let words = descriptors.push_zeroed();
+            for (test, pair) in offsets.chunks_exact(2).enumerate() {
+                let first = image.at_offset(centre + pair[0] as isize);
+                let second = image.at_offset(centre + pair[1] as isize);
+                if first < second {
+                    words[test / 64] |= 1u64 << (test % 64);
+                }
+            }
+        }
+    }
+}
+
+/// `makeRandomPattern`: 512 points from OpenCV's `RNG(0x34985739)`.
+fn random_pattern(patch_size: i32) -> Vec<[i8; 4]> {
+    let mut state: u64 = 0x3498_5739;
+    let mut next = || {
+        state = u64::from(state as u32) * 4_164_903_690 + (state >> 32);
+        state as u32
+    };
+    let (lo, hi) = (-patch_size / 2, patch_size / 2 + 1);
+    let mut uniform = || (next() % (hi - lo) as u32) as i32 + lo;
+    (0..256)
+        .map(|_| {
+            let (x0, y0, x1, y1) = (uniform(), uniform(), uniform(), uniform());
+            [x0 as i8, y0 as i8, x1 as i8, y1 as i8]
+        })
+        .collect()
+}

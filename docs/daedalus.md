@@ -87,7 +87,7 @@ place (`eidos_daedalus::palette`):
   detector (tracked)"); the one-line sentence stays in the `summary`
   metadata.
 - `category` metadata: one of `fiducials`, `calibration`, `color`, `contour`,
-  `draw`, `filter`, `geometry`, `io`, `mask`, `motion`, `sampling`
+  `draw`, `features`, `filter`, `geometry`, `io`, `mask`, `motion`, `sampling`
   (`palette::CATEGORIES`).
 - `stage_of` metadata on the stages of the tracked detector groups
   (`detectors.track_*`): the list of groups they make up
@@ -831,6 +831,17 @@ no node; the flow planners report under the ids of `motion.sparse_flow` and
 | `eidos:motion.regions` | `mask`: mask | `components`: components |  |
 | `eidos:motion.sparse_flow` | `frame`: frame | `flow`: flow | `spacing` (16, 2..=1024), `window_radius` (7, 1..=63), `pyramid_levels` (3, 1..=8), `max_iterations` (10, 1..=1000), `epsilon` (0.01, 0.000001..=10), `min_eigenvalue` (0.0001, 0..=1) |
 | `eidos:motion.block_flow` | `frame`: frame | `flow`: flow | `block_radius` (4, 1..=32), `search_radius` (8, 1..=64), `stride` (8, 1..=1024) |
+
+#### features
+
+| Node | Inputs | Outputs | Parameters |
+| --- | --- | --- | --- |
+| `eidos:features.fast` | `frame`: frame | `keypoints`: keypoints | `threshold` (10, 0..=255), `nonmax_suppression` (true), `kind` (`type9_16` of type5_8/type7_12/type9_16) |
+| `eidos:features.good_features` | `frame`: frame | `keypoints`: keypoints | `max_corners` (1000, 0..=1000000), `quality_level` (0.01, 0.000001..=1), `min_distance` (1, 0..=4096), `block_size` (3, 1..=31), `use_harris` (false), `harris_k` (0.04, 0..=1) |
+| `eidos:features.corner_subpix` | `frame`: frame, `keypoints`: keypoints | `keypoints`: keypoints | `half_window` (5, 1..=63), `zero_zone` (-1, -1..=62), `max_iterations` (40, 1..=100), `epsilon` (0.001, 0..=10) |
+| `eidos:features.orb` | `frame`: frame | `descriptors`: descriptors, `keypoints`: keypoints | `n_features` (500, 1..=100000), `scale_factor` (1.2, 1.01..=4), `n_levels` (8, 1..=32), `edge_threshold` (31, 0..=4096), `patch_size` (31, 2..=255), `fast_threshold` (20, 0..=255), `score` (`harris` of harris/fast) |
+| `eidos:features.brief` | `frame`: frame, `keypoints`: keypoints | `descriptors`: descriptors, `keypoints`: keypoints | `patch_size` (31, 2..=255) |
+| `eidos:features.match` | `query`: descriptors, `train`: descriptors | `matches`: matches | `cross_check` (false), `ratio` (0, 0..=1) |
 
 #### contour
 

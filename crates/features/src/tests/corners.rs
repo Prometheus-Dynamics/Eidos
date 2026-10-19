@@ -1,0 +1,243 @@
+use alloc::vec::Vec;
+
+use super::scene::scene;
+use super::{hex_f32, ulps};
+use crate::response::{CornerMeasure, ResponseScratch, response_map};
+use crate::route::Route;
+use crate::{
+    CornerSubPix, CornerSubPixConfig, GoodFeatures, GoodFeaturesConfig, GreyImage, KeyPoint,
+    corner_min_eigen_val,
+};
+
+/// Sampled response maps against OpenCV 4.13's `cornerMinEigenVal` and
+/// `cornerHarris` (`data/corner_maps.txt`). OpenCV fuses multiply-adds on
+/// this host, so values agree to a few ulps of the map's scale rather than
+/// bit for bit; every route gives the same bits.
+#[test]
+fn response_maps_match_opencv() {
+    let (w, h) = (129, 97);
+    let img = scene(w, h, 5);
+    let image = GreyImage::tight(&img, w, h).unwrap();
+    for line in include_str!("data/corner_maps.txt").lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let bs: u32 = f[1].parse().unwrap();
+        let measure = if f[0] == "eig" {
+            CornerMeasure::MinEigenValue
+        } else {
+            CornerMeasure::Harris { k: 0.04 }
+        };
+        let (max, min) = (hex_f32(f[2]), hex_f32(f[3]));
+        let scale = max.abs().max(min.abs());
+        let mut maps = Vec::new();
+        for route in Route::all() {
+            let mut map = Vec::new();
+            let mut scratch = ResponseScratch::default();
+            response_map(image, bs, measure, &mut scratch, route, &mut map).unwrap();
+            maps.push(map);
+        }
+        for map in &maps[1..] {
+            assert!(
+                map.iter()
+                    .zip(&maps[0])
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "{} {bs}: a vector route differs from scalar",
+                f[0]
+            );
+        }
+        let map = &maps[0];
+        let got_max = map.iter().copied().fold(f32::MIN, f32::max);
+        assert!((got_max - max).abs() <= scale * 1e-6, "{} {bs} max", f[0]);
+        for (i, expected) in f[4..].iter().map(|v| hex_f32(v)).enumerate() {
+            let (x, y) = ((i * 37) % w, (i * 53) % h);
+            let got = map[y * w + x];
+            assert!(
+                (got - expected).abs() <= scale * 2e-6,
+                "{} {bs} at ({x}, {y}): {got} vs {expected}",
+                f[0]
+            );
+        }
+    }
+}
+
+/// The minimum eigenvalue at the centre of a flat image is zero, and at an
+/// ideal step edge the smaller eigenvalue stays zero while a corner's grows.
+#[test]
+fn min_eigenvalue_hand_checked() {
+    let (w, h) = (20, 20);
+    let flat = alloc::vec![77u8; w * h];
+    let mut map = Vec::new();
+    corner_min_eigen_val(GreyImage::tight(&flat, w, h).unwrap(), 3, &mut map).unwrap();
+    assert!(map.iter().all(|&v| v == 0.0));
+    // Vertical edge at x = 10: gradients only along x, so lambda_min = 0.
+    let edge: Vec<u8> = (0..w * h)
+        .map(|i| if i % w >= 10 { 200 } else { 0 })
+        .collect();
+    corner_min_eigen_val(GreyImage::tight(&edge, w, h).unwrap(), 3, &mut map).unwrap();
+    assert!(map.iter().all(|&v| v.abs() < 1e-6));
+    // dx at x = 9 and 10 is 200 * 4 * s, s = 1 / (4 * 3 * 255).
+    let s = (1.0f64 / (4.0 * 3.0 * 255.0)) as f32;
+    let g = 800.0 * s;
+    let mut harris = Vec::new();
+    crate::corner_harris(GreyImage::tight(&edge, w, h).unwrap(), 3, 0.04, &mut harris).unwrap();
+    // On the edge column the window holds two columns of g^2 three rows high.
+    let a = 6.0 * g * g;
+    let expected = -0.04 * a * a;
+    assert!((harris[10 * w + 10] - expected).abs() <= expected.abs() * 1e-5);
+}
+
+/// A configuration and OpenCV's corners for it (x, y, quality).
+type GfttReference = (GoodFeaturesConfig, Vec<(u32, u32, f32)>);
+
+fn gftt_configs() -> Vec<GfttReference> {
+    let mut out = Vec::new();
+    for line in include_str!("data/gftt.txt").lines() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f[0] == "config" {
+            out.push((
+                GoodFeaturesConfig {
+                    max_corners: f[1].parse().unwrap(),
+                    quality_level: f[2].parse().unwrap(),
+                    min_distance: f[3].parse().unwrap(),
+                    block_size: f[4].parse().unwrap(),
+                    use_harris: f[5] == "1",
+                    harris_k: 0.04,
+                },
+                Vec::new(),
+            ));
+        } else {
+            out.last_mut().unwrap().1.push((
+                f[0].parse().unwrap(),
+                f[1].parse().unwrap(),
+                hex_f32(f[2]),
+            ));
+        }
+    }
+    out
+}
+
+/// Corners, order and responses against OpenCV's
+/// `goodFeaturesToTrackWithQuality` (`data/gftt.txt`).
+#[test]
+fn good_features_match_opencv() {
+    let img = scene(320, 240, 1);
+    let image = GreyImage::tight(&img, 320, 240).unwrap();
+    for (config, expected) in gftt_configs() {
+        for route in Route::all() {
+            let mut out = Vec::new();
+            GoodFeatures::new(config)
+                .detect_routed(image, eidos_core::FourCc::R8, &mut out, route)
+                .unwrap();
+            let got: Vec<(u32, u32)> = out.iter().map(|k| (k.x as u32, k.y as u32)).collect();
+            let want: Vec<(u32, u32)> = expected.iter().map(|&(x, y, _)| (x, y)).collect();
+            assert_eq!(got, want, "{config:?} ({route:?})");
+            for (k, &(_, _, q)) in out.iter().zip(&expected) {
+                assert!(
+                    ulps(k.response, q) <= 64 || (k.response - q).abs() < 1e-9,
+                    "{config:?}"
+                );
+                assert_eq!(k.size, config.block_size as f32);
+                assert_eq!(k.angle, -1.0);
+            }
+        }
+    }
+}
+
+/// Two crossing edges (a bright quadrant) give one corner at the crossing.
+#[test]
+fn good_features_finds_a_quadrant_corner() {
+    let (w, h) = (40, 40);
+    let img: Vec<u8> = (0..w * h)
+        .map(|i| if i % w >= 20 && i / w >= 20 { 220 } else { 30 })
+        .collect();
+    let mut out = Vec::new();
+    GoodFeatures::new(GoodFeaturesConfig {
+        max_corners: 5,
+        min_distance: 5.0,
+        ..GoodFeaturesConfig::default()
+    })
+    .detect(GreyImage::tight(&img, w, h).unwrap(), &mut out)
+    .unwrap();
+    assert_eq!(out.len(), 1);
+    assert!((out[0].x - 19.5).abs() <= 0.5 && (out[0].y - 19.5).abs() <= 0.5);
+}
+
+/// `cornerSubPix` against OpenCV for both windows (`data/subpix.txt`), and
+/// `getRectSubPix` patches.
+#[test]
+fn corner_subpix_matches_opencv() {
+    let img = scene(320, 240, 1);
+    let image = GreyImage::tight(&img, 320, 240).unwrap();
+    let mut lines = include_str!("data/subpix.txt").lines().peekable();
+    let mut windows = 0;
+    while let Some(line) = lines.next() {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        if f[0] == "window" {
+            let config = CornerSubPixConfig {
+                half_window: (f[1].parse().unwrap(), f[2].parse().unwrap()),
+                zero_zone: (f[3] != "-1").then(|| (f[3].parse().unwrap(), f[4].parse().unwrap())),
+                max_iterations: Some(40),
+                epsilon: Some(0.001),
+            };
+            let n: usize = f[5].parse().unwrap();
+            let mut points = Vec::new();
+            let mut expected = Vec::new();
+            for _ in 0..n {
+                let g: Vec<&str> = lines.next().unwrap().split_whitespace().collect();
+                points.push(KeyPoint::new(
+                    g[0].parse().unwrap(),
+                    g[1].parse().unwrap(),
+                    3.0,
+                ));
+                expected.push((hex_f32(g[2]), hex_f32(g[3])));
+            }
+            CornerSubPix::new(config)
+                .refine(image, &mut points)
+                .unwrap();
+            for (p, (x, y)) in points.iter().zip(expected) {
+                assert!(
+                    (p.x - x).abs() < 2e-3 && (p.y - y).abs() < 2e-3,
+                    "{config:?}: ({}, {}) vs ({x}, {y})",
+                    p.x,
+                    p.y
+                );
+            }
+            windows += 1;
+        } else if f[0] == "rect" {
+            let centre = (hex_f32(f[1]), hex_f32(f[2]));
+            let mut patch = alloc::vec![0.0f32; 9 * 7];
+            crate::subpix::rect_sub_pix(image, centre, 9, 7, &mut patch);
+            for (got, want) in patch.iter().zip(f[3..].iter().map(|v| hex_f32(v))) {
+                assert!(ulps(*got, want) <= 2, "{centre:?}: {got} vs {want}");
+            }
+        }
+    }
+    assert_eq!(windows, 2);
+}
+
+/// An X-junction (two dark and two bright quadrants) is point-symmetric
+/// about its centre, so refinement from an offset start must land there:
+/// between pixels, or on a pixel whose row and column are mid-grey.
+#[test]
+fn corner_subpix_finds_the_centre_of_an_x_junction() {
+    let (w, h) = (48, 48);
+    for (cx, cy) in [(23.5f32, 24.5f32), (20.0, 22.0)] {
+        let img: Vec<u8> = (0..w * h)
+            .map(|i| {
+                let (x, y) = ((i % w) as f32, (i / w) as f32);
+                if x == cx || y == cy {
+                    125
+                } else if (x - cx) * (y - cy) > 0.0 {
+                    220
+                } else {
+                    30
+                }
+            })
+            .collect();
+        let mut points = [KeyPoint::new(cx - 1.2, cy + 1.4, 3.0)];
+        CornerSubPix::new(CornerSubPixConfig::default())
+            .refine(GreyImage::tight(&img, w, h).unwrap(), &mut points)
+            .unwrap();
+        assert!((points[0].x - cx).abs() < 1e-3, "{}", points[0].x);
+        assert!((points[0].y - cy).abs() < 1e-3, "{}", points[0].y);
+    }
+}

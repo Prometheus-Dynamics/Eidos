@@ -33,13 +33,14 @@ pub(crate) use kinds::{bytes_inspection, draw_primitives_inspection, lut_inspect
 pub use node::MAX_PORTS;
 
 /// The op crates' catalogs.
-pub fn catalogs() -> [&'static [OpDescriptor]; 12] {
+pub fn catalogs() -> [&'static [OpDescriptor]; 13] {
     [
         eidos_filter::catalog::operations(),
         eidos_mask::catalog::operations(),
         eidos_color::catalog::operations(),
         eidos_geometry::catalog::operations(),
         eidos_motion::catalog::operations(),
+        eidos_features::catalog::operations(),
         eidos_contour::catalog::operations(),
         eidos_sampling::catalog::operations(),
         eidos_draw::catalog::operations(),

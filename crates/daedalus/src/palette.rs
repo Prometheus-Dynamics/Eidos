@@ -21,6 +21,7 @@ pub const CATEGORIES: &[&str] = &[
     "color",
     "contour",
     "draw",
+    "features",
     "filter",
     "geometry",
     "io",
@@ -195,6 +196,17 @@ const ENTRIES: &[Entry] = &[
     ),
     node("draw.pose_axes", "Draw pose axes", "draw"),
     node("draw.primitives", "Draw primitives", "draw"),
+    // Features.
+    node("features.fast", "FAST corners", "features"),
+    node(
+        "features.good_features",
+        "Good features to track",
+        "features",
+    ),
+    node("features.corner_subpix", "Sub-pixel corners", "features"),
+    node("features.orb", "ORB features", "features"),
+    node("features.brief", "BRIEF descriptors", "features"),
+    node("features.match", "Descriptor matching", "features"),
     // Filters.
     node("filter.apply_lut", "Apply LUT", "filter"),
     node("filter.bilateral", "Bilateral filter", "filter"),

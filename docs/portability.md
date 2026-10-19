@@ -27,6 +27,7 @@ Every crate below has a `std` feature, on by default. Without it the crate is
 | `eidos-mask` | thresholds, morphology, distance transform, components, runs | `simd`, `neon`, `x86`, `metrics`, the CCL diagnostics; `rayon` |
 | `eidos-contour` | tracing, simplification, hulls, analysis, candidates | `simd`, `neon`, `x86`, `metrics`; `rayon` |
 | `eidos-draw` | primitives, text, contours, components, label and heat maps, overlays | `simd`, `neon`, `x86`; `rayon`; `aruco` (marker and tag-pose drawing) implies `std` |
+| `eidos-features` | FAST, good features, sub-pixel corners, ORB, BRIEF, matching | `simd`, `neon`, `x86`, `metrics` |
 | `eidos-motion` | differences, backgrounds, heat map, trail, highlight, regions, scene change, flow | `simd`, `neon`, `x86`, `metrics`; `rayon` |
 | `eidos-calibration` | residuals, homography, Rodrigues, SO(3)/SE(3) maps | `serde` implies `std` |
 | `eidos-estimation` | factor graphs, sparse least squares, bundle adjustment, pose graphs | `serde` implies `std` |

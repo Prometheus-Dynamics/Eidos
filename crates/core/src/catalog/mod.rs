@@ -125,6 +125,14 @@ io_kinds! {
     Correspondences = "correspondences",
     /// `eidos_calibration::ReprojectionResiduals`: residual per point and RMS.
     Residuals = "residuals",
+    /// `eidos_features::KeyPoints`: feature points with size, angle, response
+    /// and pyramid level.
+    Keypoints = "keypoints",
+    /// `eidos_features::BinaryDescriptors`: packed binary descriptors, one per
+    /// keypoint.
+    Descriptors = "descriptors",
+    /// `eidos_features::Matches`: descriptor matches (query, train, distance).
+    Matches = "matches",
 }
 
 /// One input or output of an operation.

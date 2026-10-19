@@ -167,7 +167,7 @@ cargo doc --workspace --no-deps
 ### Without `std`
 
 The op crates (core, frame, scratch, sampling, filter, color, geometry,
-mask, contour, draw, motion, calibration) and the `eidos` facade build as
+mask, contour, draw, features, motion, calibration) and the `eidos` facade build as
 `no_std` + `alloc` with their default features off. The application
 provides a `#[global_allocator]` and a `#[panic_handler]`, nothing else. A
 platform clock for stage timings (`eidos::core::time::set_platform_clock`)

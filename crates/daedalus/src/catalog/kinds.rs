@@ -28,6 +28,7 @@ use eidos_contour::catalog::{ContourAnalyses, ContourDefects, EnclosingCircles};
 use eidos_contour::{ContourMeasurements, Contours, QuadCandidates};
 use eidos_core::catalog::IoKind;
 use eidos_core::{EidosResult, FourCc, FrameLease};
+use eidos_features::{BinaryDescriptors, KeyPoints, Matches};
 use eidos_filter::{F32KernelConfig, ImagePyramidOutput};
 use eidos_geometry::PerspectiveTransform;
 use eidos_mask::{CompactRunImage, Components, LabelImage};
@@ -163,6 +164,9 @@ bare_carrier! {
         p90: [0; 4],
     };
     FlowObservations => FlowObservations::default();
+    KeyPoints => KeyPoints::default();
+    BinaryDescriptors => BinaryDescriptors::default();
+    Matches => Matches::default();
     SceneChangeScore => SceneChangeScore {
         width: 0,
         height: 0,
@@ -571,6 +575,9 @@ pub(crate) fn kind_spec(kind: IoKind) -> KindSpec {
         IoKind::BitGrids => bare::<PackedBitGrids>("eidos:bit_grids"),
         IoKind::Correspondences => bare::<PointCorrespondences>("eidos:correspondences"),
         IoKind::Residuals => bare::<ReprojectionResiduals>("eidos:residuals"),
+        IoKind::Keypoints => bare::<KeyPoints>("eidos:keypoints"),
+        IoKind::Descriptors => bare::<BinaryDescriptors>("eidos:descriptors"),
+        IoKind::Matches => bare::<Matches>("eidos:matches"),
     }
 }
 
@@ -836,6 +843,38 @@ impl Inspect for FlowObservations {
                 field("status", text(format!("{:?}", observation.status))),
                 field("error", float(observation.error)),
             ])
+        })
+    }
+}
+
+impl Inspect for KeyPoints {
+    fn inspect(&self) -> Value {
+        list(&self.items, |k| {
+            text(format!(
+                "x {} y {} size {} angle {} response {} octave {}",
+                k.x, k.y, k.size, k.angle, k.response, k.octave
+            ))
+        })
+    }
+}
+
+impl Inspect for BinaryDescriptors {
+    fn inspect(&self) -> Value {
+        list(0..self.len(), |row| {
+            let mut bytes = vec![0u8; self.bytes_per_row()];
+            self.row_bytes(row, &mut bytes);
+            text(bytes.iter().map(|b| format!("{b:02x}")).collect::<String>())
+        })
+    }
+}
+
+impl Inspect for Matches {
+    fn inspect(&self) -> Value {
+        list(&self.items, |m| {
+            text(format!(
+                "query {} train {} distance {}",
+                m.query_index, m.train_index, m.distance
+            ))
         })
     }
 }
