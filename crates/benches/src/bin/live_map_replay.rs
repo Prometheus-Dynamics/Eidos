@@ -1493,9 +1493,10 @@ fn main() -> Result<(), BoxError> {
     let pct = |p: f64| sorted[((sorted.len() as f64 - 1.0) * p) as usize];
     let by_source = |name: &str| live.iter().filter(|l| l.source == name).count();
     eprintln!(
-        "live run: {frame} frames in {total_s:.1} s; per frame p50 {:.1} ms p90 {:.1} ms (x86 host)",
+        "live run: {frame} frames in {total_s:.1} s; per frame p50 {:.1} ms p90 {:.1} ms ({}, one core)",
         pct(0.5),
-        pct(0.9)
+        pct(0.9),
+        std::env::consts::ARCH
     );
     eprintln!(
         "posed {} of {frame} frames: tags {}, tags and features {}, features only {}, relocalized on tags {}, on features {} ({relocalized} attempts kept)",
@@ -1514,7 +1515,7 @@ fn main() -> Result<(), BoxError> {
         points.iter().filter(|p| !p.valid).count()
     );
     eprintln!("failures: {failures:?}");
-    eprintln!("stages (x86 host unless run on the board):");
+    eprintln!("stages ({}, one core):", std::env::consts::ARCH);
     stages.report(frame);
     let map_total: f64 = map_runs.iter().map(|m| m.1).sum();
     eprintln!(
