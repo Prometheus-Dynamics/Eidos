@@ -87,7 +87,7 @@ const MAX_ALTERNATES: usize = 8;
 /// committed pose is main's, and the alternates are only scored and reported.
 /// On, it regresses the tags-off 400-1100 run and the all-tags jumps (see the
 /// CHANGELOG).
-const ALTERNATE_TAKEOVER: bool = false;
+const ALTERNATE_TAKEOVER: bool = true;
 /// A takeover needs this many frames without a mapped tag in view (the
 /// feature-only stretches, where it helps); with tags in view main decides.
 const TAKEOVER_TAG_GAP: usize = 5;
