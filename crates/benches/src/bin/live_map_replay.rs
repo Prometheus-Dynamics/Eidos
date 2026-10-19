@@ -51,7 +51,8 @@ use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFor
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
 use eidos_estimation::{
-    FactorGraph, PixelObservation, RigCamera as GraphCamera, Solver, SolverConfig, Timestamp,
+    FactorGraph, PixelObservation, RigCamera as GraphCamera, Sim3Config, Sim3Constraint,
+    Sim3NodeId, Sim3PoseGraph, Solver, SolverConfig, Timestamp, sim3_from_se3,
 };
 
 use eidos_features::{
@@ -68,6 +69,9 @@ type BoxError = Box<dyn std::error::Error>;
 const KEYFRAME_EVERY: usize = 5;
 const WINDOW_KEYFRAMES: usize = 8;
 const MIN_TRACK_SPACING: f32 = 14.0;
+/// Frames without an unambiguous tag view after which seeing tags again
+/// closes a loop.
+const LOOP_GAP: usize = 60;
 /// Frames a pose prediction outlives the last posed frame.
 const COAST: usize = 10;
 const INLIER_PX: f64 = 4.0;
@@ -91,6 +95,9 @@ struct Args {
     /// Tags are used up to this frame only; after it the camera is tracked
     /// on features alone (the tags already mapped stay in the map).
     tags_until: usize,
+    /// Frames `A-B` (inclusive) in which tags are ignored, to test a stretch
+    /// on features alone followed by tags coming back.
+    tags_off: Option<(usize, usize)>,
 }
 
 fn parse() -> Result<Args, BoxError> {
@@ -120,6 +127,7 @@ fn parse() -> Result<Args, BoxError> {
         target_tracks: 250,
         max_corners: 450,
         tags_until: usize::MAX,
+        tags_off: None,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -133,6 +141,10 @@ fn parse() -> Result<Args, BoxError> {
             "--tracks" => args.target_tracks = value.parse()?,
             "--corners" => args.max_corners = value.parse()?,
             "--tags-until" => args.tags_until = value.parse()?,
+            "--tags-off" => {
+                let (a, b) = value.split_once('-').ok_or("--tags-off A-B")?;
+                args.tags_off = Some((a.parse()?, b.parse()?));
+            }
             "--lens" => {
                 args.lens = match value.as_str() {
                     "pinhole" => LensModel::Pinhole,
@@ -344,6 +356,12 @@ impl Stages {
     }
 }
 
+/// Keyframe poses and scales after a loop correction.
+struct LoopFix {
+    poses: Vec<Se3Transform>,
+    scales: Vec<f64>,
+}
+
 /// How far apart two camera poses are: metres of translation plus half a
 /// metre per radian of rotation.
 fn pose_distance(a: &Se3Transform, b: &Se3Transform) -> f64 {
@@ -490,6 +508,10 @@ fn main() -> Result<(), BoxError> {
     let mut relocalized = 0usize;
     // Frames in a row whose pose was held back as a jump.
     let mut doubted = 0usize;
+    // Loop closure: the last frame posed on an unambiguous tag view, and the
+    // corrections made when tags came back after a stretch without them.
+    let mut last_tag_frame: Option<usize> = None;
+    let mut loop_closures: Vec<(usize, usize, f64)> = Vec::new();
     let mut ba_ms = Vec::new();
     let mut map_runs: Vec<(usize, f64, f64)> = Vec::new();
     let mut solver = Solver::new();
@@ -502,7 +524,8 @@ fn main() -> Result<(), BoxError> {
         let current = lease(&args, &pixels, &pool, frame)?;
         stages.add(frame, "frame+level", t);
         let t = Instant::now();
-        let sightings = if frame <= args.tags_until {
+        let tags_off = args.tags_off.is_some_and(|(a, b)| (a..=b).contains(&frame));
+        let sightings = if frame <= args.tags_until && !tags_off {
             detect(&mut detector, &mut out, &current)?
         } else {
             Vec::new()
@@ -575,7 +598,7 @@ fn main() -> Result<(), BoxError> {
             .first()
             .filter(|(f, _)| frame - f <= COAST)
             .map(|(_, p)| *p);
-        let predicted = match previous.as_slice() {
+        let mut predicted = match previous.as_slice() {
             [(f1, p1), (f0, p0)] if frame - f1 <= COAST && f1 - f0 <= 3 => {
                 // The last motion per frame, carried over the frames since.
                 let step = se3_compose(se3_inverse(*p0), *p1);
@@ -604,6 +627,9 @@ fn main() -> Result<(), BoxError> {
         let mut source = "predicted";
         let mut initial = predicted;
         let mut alternates: Vec<Se3Transform> = Vec::new();
+        // The tags' own pose this frame when they leave no doubt: two tags
+        // or more, or one that is not ambiguous.
+        let mut tag_pose: Option<Se3Transform> = None;
         if !visible.is_empty() {
             let observations: Vec<RigTagObservation> = visible
                 .iter()
@@ -617,6 +643,9 @@ fn main() -> Result<(), BoxError> {
                 .collect();
             if tag_solver.solve_into(&observations, &rig, &mapped, frame as u64, &mut estimate) {
                 initial = Some(estimate.pose.reference_from_rig);
+                if estimate.inlier_tags >= 2 || estimate.ambiguity < 0.25 {
+                    tag_pose = Some(estimate.pose.reference_from_rig);
+                }
                 // One tag seen nearly head-on fits two poses about equally:
                 // both become starting guesses, and the motion so far
                 // breaks the tie (below).
@@ -702,6 +731,179 @@ fn main() -> Result<(), BoxError> {
                 }
             }
             stages.add(frame, "relocalize", t_reloc);
+        }
+        // Tags back after a stretch without them close a loop, before this
+        // frame's pose is solved: the
+        // keyframes since the last tag view are corrected (Sim(3), scale
+        // free) so the chain ends at the tags' pose, and the poses, points
+        // and tags made on the way move with their keyframes.
+        // The tags' pose for the loop: an unambiguous one, else the
+        // candidate of an ambiguous single tag nearest the prediction.
+        let closing = tag_pose.or_else(|| {
+            let prediction = predicted?;
+            alternates.iter().copied().min_by(|a, b| {
+                pose_distance(a, &prediction).total_cmp(&pose_distance(b, &prediction))
+            })
+        });
+        if let (Some(tag_pose), Some(last), Some(reached)) = (closing, last_tag_frame, predicted)
+            && !visible.is_empty()
+            && frame - last > LOOP_GAP
+            && let Some(&anchor) = poses.get(&last)
+        {
+            let mut nodes = vec![last];
+            nodes.extend(
+                keyframes
+                    .iter()
+                    .copied()
+                    .filter(|&k| k > last && k < frame && poses.contains_key(&k)),
+            );
+            nodes.push(frame);
+            // The closing frame enters the chain where the motion put it,
+            // before the tags pull it anywhere.
+            let mut old: Vec<Se3Transform> =
+                nodes[..nodes.len() - 1].iter().map(|f| poses[f]).collect();
+            old.push(reached);
+            let miss = pose_distance(&reached, &tag_pose);
+            if nodes.len() >= 3 && miss > 0.03 {
+                // Each step of the chain is held by its measured motion,
+                // looser over longer gaps. Where the pose snapped (a
+                // re-acquisition, not motion), the step is the motion the
+                // camera was making: the snap is the drift showing, and it
+                // is spread back over the stretch it built up in.
+                let mut graph = Sim3PoseGraph::new();
+                for p in &old {
+                    graph.add_node(sim3_from_se3(*p));
+                }
+                let mut ok = graph.set_fixed(Sim3NodeId(0), true).is_ok();
+                let mut previous_step: Option<Se3Transform> = None;
+                for k in 0..old.len() - 1 {
+                    let measured = se3_compose(se3_inverse(old[k]), old[k + 1]);
+                    let gap = (nodes[k + 1] - nodes[k]).max(1) as f64;
+                    let t = measured.translation;
+                    let moved = (t.x * t.x + t.y * t.y + t.z * t.z).sqrt();
+                    let snap = moved > 0.1 + 0.05 * gap;
+                    let step = if snap {
+                        previous_step.unwrap_or_else(se3_identity)
+                    } else {
+                        measured
+                    };
+                    if !snap {
+                        previous_step = Some(measured);
+                    }
+                    let f = if snap { 3.0 } else { 1.0 } * (gap / 5.0).max(1.0).sqrt();
+                    ok &= graph
+                        .add_constraint(
+                            Sim3NodeId(k),
+                            Sim3NodeId(k + 1),
+                            Sim3Constraint::isotropic(
+                                sim3_from_se3(step),
+                                0.01 * f,
+                                0.005 * f,
+                                0.01 * f,
+                            ),
+                            RobustLoss::L2,
+                        )
+                        .is_ok();
+                }
+                ok &= graph
+                    .add_constraint(
+                        Sim3NodeId(0),
+                        Sim3NodeId(old.len() - 1),
+                        Sim3Constraint::isotropic(
+                            sim3_from_se3(se3_compose(se3_inverse(anchor), tag_pose)),
+                            0.02,
+                            0.01,
+                            0.05,
+                        ),
+                        RobustLoss::L2,
+                    )
+                    .is_ok();
+                if ok {
+                    graph.optimize(&Sim3Config::default());
+                }
+                let fix = ok.then(|| LoopFix {
+                    poses: graph
+                        .nodes()
+                        .iter()
+                        .map(|n| Se3Transform {
+                            rotation: n.rotation,
+                            translation: n.translation,
+                        })
+                        .collect(),
+                    scales: graph.nodes().iter().map(|n| n.scale).collect(),
+                });
+                // A correction that did not converge to finite poses is dropped.
+                let finite = |p: &Se3Transform| {
+                    let t = p.translation;
+                    t.x.is_finite() && t.y.is_finite() && t.z.is_finite()
+                };
+                let fix = fix.filter(|f| {
+                    f.poses.iter().all(finite) && f.scales.iter().all(|s| s.is_finite() && *s > 0.0)
+                });
+                // The loop is closed once, whether or not this frame then solves.
+                last_tag_frame = Some(frame);
+                if let Some(fix) = fix {
+                    // The keyframe each frame hangs from.
+                    let node_of = |f: usize| nodes.iter().rposition(|&n| n <= f).unwrap_or(0);
+                    let moved = |k: usize, world: Point3| -> Point3 {
+                        let local = apply(&se3_inverse(old[k]), world);
+                        let s = fix.scales[k];
+                        apply(
+                            &fix.poses[k],
+                            Point3 {
+                                x: s * local.x,
+                                y: s * local.y,
+                                z: s * local.z,
+                            },
+                        )
+                    };
+                    for (&f, p) in poses.range_mut(last..=frame) {
+                        let k = node_of(f);
+                        let relative = se3_compose(se3_inverse(old[k]), *p);
+                        let s = fix.scales[k];
+                        let t = relative.translation;
+                        *p = se3_compose(
+                            fix.poses[k],
+                            Se3Transform {
+                                rotation: relative.rotation,
+                                translation: Translation3 {
+                                    x: s * t.x,
+                                    y: s * t.y,
+                                    z: s * t.z,
+                                },
+                            },
+                        );
+                    }
+                    for point in points
+                        .iter_mut()
+                        .filter(|p| p.created > last && p.created <= frame)
+                    {
+                        point.p = moved(node_of(point.created), point.p);
+                    }
+                    for (tag, placed) in tags.values_mut() {
+                        if *placed > last && *placed <= frame {
+                            let k = node_of(*placed);
+                            let relative = se3_compose(se3_inverse(old[k]), *tag);
+                            let s = fix.scales[k];
+                            let t = relative.translation;
+                            *tag = se3_compose(
+                                fix.poses[k],
+                                Se3Transform {
+                                    rotation: relative.rotation,
+                                    translation: Translation3 {
+                                        x: s * t.x,
+                                        y: s * t.y,
+                                        z: s * t.z,
+                                    },
+                                },
+                            );
+                        }
+                    }
+                    loop_closures.push((last, frame, miss));
+                    // The motion's guess for this frame moves with the loop.
+                    predicted = fix.poses.last().copied();
+                }
+            }
         }
         let mut solved = None;
         let mut why: (&'static str, f64, usize) = ("no starting pose", 0.0, 0);
@@ -854,6 +1056,9 @@ fn main() -> Result<(), BoxError> {
         }
         if let Some((pose, rms, used_points)) = solved {
             poses.insert(frame, pose);
+            if !tags_in_view.is_empty() {
+                last_tag_frame = Some(frame);
+            }
             if source == "predicted" {
                 source = match (tags_in_view.is_empty(), used_points) {
                     (false, 0) => "tags",
@@ -1344,6 +1549,12 @@ fn main() -> Result<(), BoxError> {
             "rms_px": l.rms_px,
             "source": l.source,
         })).collect::<Vec<_>>(),
+        "refined": poses.iter().map(|(f, p)| serde_json::json!({
+            "frame": f,
+            "position": [p.translation.x, p.translation.y, p.translation.z],
+            "rotation": p.rotation.m,
+        })).collect::<Vec<_>>(),
+        "loop_closures": loop_closures,
         "points": points.iter().filter(|p| p.valid && p.confident).map(|p| [p.p.x, p.p.y, p.p.z, f64::from(p.grey), p.created as f64]).collect::<Vec<_>>(),
         "frame_ms": frame_ms,
         "stage_ms": stages.json(),

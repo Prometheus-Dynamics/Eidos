@@ -24,12 +24,12 @@
 
 use crate::constraints::{Sim3Constraint, sim3_information};
 use crate::sim3_graph::{Sim3Config, Sim3Error, Sim3NodeId, Sim3PoseGraph, Sim3Report};
-#[allow(unused_imports)]
-use eidos_core::prelude::*;
 use eidos_calibration::{
     Matrix7, RobustLoss, Se3Transform, Sim3Transform, Vector3, se3_act, se3_compose, se3_inverse,
     sim3_from_se3,
 };
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
 
 /// Noise on each consecutive keyframe pair's relative similarity: metres
 /// and radians for translation and rotation, and a dimensionless log-scale.
