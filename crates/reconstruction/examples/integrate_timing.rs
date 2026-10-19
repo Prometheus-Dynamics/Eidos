@@ -26,9 +26,9 @@ use eidos_calibration::{
     RotationMatrix3, Se3Transform, Translation3, unproject_pixel,
 };
 use eidos_reconstruction::{
-    CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlyFormat,
-    PointCloud, RaycastConfig, Raycaster, RenderedView, TriangleMesh, TsdfConfig, TsdfIntegrator,
-    TsdfVolume, extract_surface_points, write_mesh_ply, write_mesh_web,
+    CloudConfig, CloudExtractor, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor,
+    PlyFormat, PointCloud, RaycastConfig, Raycaster, RenderedView, TriangleMesh, TsdfConfig,
+    TsdfIntegrator, TsdfVolume, extract_surface_points, write_mesh_ply, write_mesh_web,
 };
 
 const W: usize = 1280;
@@ -338,15 +338,18 @@ fn main() {
             errors[errors.len() * 9 / 10] * 1e3
         );
 
-        let mut extractor = MeshExtractor::new();
         let mut mesh = TriangleMesh::default();
         let mut cloud = PointCloud::default();
         let (mut mesh_times, mut cloud_times, mut ply_times, mut web_times) =
             (Vec::new(), Vec::new(), Vec::new(), Vec::new());
         let (mut ply, mut web) = (Vec::new(), Vec::new());
         for _ in 0..5 {
+            // A fresh extractor each time: a from-scratch extraction.
             mesh_times.push(
-                time(|| extractor.extract(&volume, &ExtractionConfig::default(), &mut mesh)).1,
+                time(|| {
+                    MeshExtractor::new().extract(&volume, &ExtractionConfig::default(), &mut mesh)
+                })
+                .1,
             );
             cloud_times.push(
                 time(|| extract_surface_points(&volume, &CloudConfig::default(), &mut cloud)).1,
@@ -377,6 +380,88 @@ fn main() {
             "  web layout                           {}  ({:.1} MB)",
             stats(&mut web_times),
             web.len() as f64 / 1e6
+        );
+
+        // The same walk again, with a surface every 5 frames from extractors
+        // kept across the calls (the first, cold, is reported apart).
+        let mut inc_volume = TsdfVolume::new(TsdfConfig::with_voxel_size(0.03)).expect("volume");
+        let mut inc_integrator =
+            TsdfIntegrator::new(IntegrationConfig::default()).expect("integrator");
+        let mut mesher = MeshExtractor::new();
+        let mut clouder = CloudExtractor::new();
+        let mut inc_mesh = TriangleMesh::default();
+        let mut inc_cloud = PointCloud::default();
+        let (mut inc_mesh_times, mut inc_cloud_times, mut rebuilt) =
+            (Vec::new(), Vec::new(), Vec::new());
+        let mut cold = (Duration::ZERO, Duration::ZERO);
+        for (i, pose) in poses.iter().enumerate() {
+            inc_integrator
+                .integrate(&mut inc_volume, &image(i), calibration, pose)
+                .expect("integrate");
+            if i % 5 != 4 {
+                continue;
+            }
+            let mesh_time =
+                time(|| mesher.extract(&inc_volume, &ExtractionConfig::default(), &mut inc_mesh)).1;
+            let cloud_time =
+                time(|| clouder.extract(&inc_volume, &CloudConfig::default(), &mut inc_cloud)).1;
+            if i == 4 {
+                cold = (mesh_time, cloud_time);
+            } else {
+                inc_mesh_times.push(mesh_time);
+                inc_cloud_times.push(cloud_time);
+                rebuilt.push(mesher.rebuilt_blocks());
+            }
+        }
+        let mut full_mesh = TriangleMesh::default();
+        let mut full_cloud = PointCloud::default();
+        let (mut full_mesh_times, mut full_cloud_times) = (Vec::new(), Vec::new());
+        for _ in 0..3 {
+            full_mesh_times.push(
+                time(|| {
+                    MeshExtractor::new().extract(
+                        &inc_volume,
+                        &ExtractionConfig::default(),
+                        &mut full_mesh,
+                    )
+                })
+                .1,
+            );
+            full_cloud_times.push(
+                time(|| {
+                    extract_surface_points(&inc_volume, &CloudConfig::default(), &mut full_cloud)
+                })
+                .1,
+            );
+        }
+        rebuilt.sort_unstable();
+        let matches = inc_mesh == full_mesh && inc_cloud == full_cloud;
+        println!(
+            "  keyframes every 5 frames: first (cold) {:.2} ms mesh, {:.2} ms points; {} blocks in the volume",
+            cold.0.as_secs_f64() * 1e3,
+            cold.1.as_secs_f64() * 1e3,
+            inc_volume.block_count()
+        );
+        println!(
+            "    marching cubes, incremental          {}  (median {} blocks rebuilt)",
+            stats(&mut inc_mesh_times),
+            rebuilt.get(rebuilt.len() / 2).copied().unwrap_or(0)
+        );
+        println!(
+            "    surface points, incremental          {}",
+            stats(&mut inc_cloud_times)
+        );
+        println!(
+            "    marching cubes, full (same volume)   {}",
+            stats(&mut full_mesh_times)
+        );
+        println!(
+            "    surface points, full (same volume)   {}",
+            stats(&mut full_cloud_times)
+        );
+        println!(
+            "    incremental output equals the full one: {}",
+            if matches { "yes" } else { "NO" }
         );
     }
 }
