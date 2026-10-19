@@ -346,8 +346,11 @@ pub fn refine_pose_lm(
         return None;
     }
     let mut pose = initial;
-    let mut cost = robust_cost(object, image, calibration, &pose, config.loss)?;
-    let initial_rms_px = reprojection_rms(object, image, calibration, &pose)?;
+    // The cost and the plain sum of squared pixel errors of the current
+    // pose: the rms of the result is the root of the latter, so the rms is
+    // not a pass of its own.
+    let (mut cost, mut sum_sq) = robust_cost(object, image, calibration, &pose, config.loss)?;
+    let initial_rms_px = (sum_sq / object.len() as f64).sqrt();
     let mut lambda = 1e-3;
     let mut iterations = 0u32;
     'outer: for _ in 0..config.max_iterations {
@@ -371,10 +374,11 @@ pub fn refine_pose_lm(
             let candidate = apply_step(&pose, &step);
             let candidate_cost = robust_cost(object, image, calibration, &candidate, config.loss);
             match candidate_cost {
-                Some(candidate_cost) if candidate_cost < cost => {
+                Some((candidate_cost, candidate_sq)) if candidate_cost < cost => {
                     let improvement = cost - candidate_cost;
                     pose = candidate;
                     cost = candidate_cost;
+                    sum_sq = candidate_sq;
                     iterations += 1;
                     lambda = (lambda * 0.1).max(1e-12);
                     // Converged: the step no longer moves the pose, the
@@ -402,7 +406,7 @@ pub fn refine_pose_lm(
             }
         }
     }
-    let rms_px = reprojection_rms(object, image, calibration, &pose)?;
+    let rms_px = (sum_sq / object.len() as f64).sqrt();
     Some(PnpRefineResult {
         camera_from_object: pose,
         rms_px,
@@ -411,23 +415,27 @@ pub fn refine_pose_lm(
     })
 }
 
-/// `rho(|r|)` summed over the points: `|r|^2` inside the loss's inlier
-/// band, its robust growth outside.
+/// `rho(|r|)` summed over the points (`|r|^2` inside the loss's inlier
+/// band, its robust growth outside), and the plain sum of `|r|^2`, both
+/// from one pass through the lens model.
 fn robust_cost(
     object: &[Point3],
     image: &[PixelCoordinate],
     calibration: &CameraCalibration,
     pose: &Se3Transform,
     loss: RobustLoss,
-) -> Option<f64> {
+) -> Option<(f64, f64)> {
     let mut sum = 0.0;
+    let mut sum_sq = 0.0;
     for (o, i) in object.iter().zip(image) {
         let projected = project_camera_point_checked(transform_point(pose, *o), calibration)?;
         let du = projected.u - i.u;
         let dv = projected.v - i.v;
-        sum += robust_rho(du * du + dv * dv, loss);
+        let squared = du * du + dv * dv;
+        sum += robust_rho(squared, loss);
+        sum_sq += squared;
     }
-    Some(sum)
+    Some((sum, sum_sq))
 }
 
 fn robust_rho(squared: f64, loss: RobustLoss) -> f64 {
