@@ -97,9 +97,14 @@ refines every pose, and with `refine_intrinsics` each camera's `fx`, `fy`,
 `RigCalibrationFit` reports the rig, the moving targets' poses, the rig's
 pose per frame and the static targets' poses, the RMS error per camera and
 per view, the dropped points, and each camera's extrinsic covariance (the
-reference camera's is zero). The problem is solved densely from per-point
-residual blocks with analytic pose Jacobians; rig problems are small, and
-the blocks are what a general sparse solver would take.
+reference camera's is zero). The problem is solved from per-point residual
+blocks with analytic pose Jacobians. Each view's chain holds at most one
+per-frame pose (a frame's or a moving target's), so those poses are
+eliminated block by block (Schur complement) and only the cameras, the
+static targets and the intrinsics are factored densely: a 717-keyframe
+tag-map bundle adjustment solves in about 0.2 s on an x86 core and 0.5 s
+on a Cortex-A76 (the dense solve took over ten minutes on the same x86
+host).
 
 ## Validation
 

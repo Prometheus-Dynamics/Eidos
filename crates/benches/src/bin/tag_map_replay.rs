@@ -334,10 +334,7 @@ fn thumbnail(pixels: &[u8], width: usize, height: usize, factor: usize) -> Vec<u
 type Detected = (Vec<Sighting>, usize, BTreeMap<usize, Vec<u8>>);
 
 /// Step 1: every frame's tags, and the viewer's thumbnails (PNG).
-fn detect(
-    args: &Args,
-    frames: &mut Frames,
-) -> Result<Detected, BoxError> {
+fn detect(args: &Args, frames: &mut Frames) -> Result<Detected, BoxError> {
     let mut params = TrackedDetectorParams::from_params(&[]);
     params.dictionary = args.dictionary;
     let mut detector = params.detector();
