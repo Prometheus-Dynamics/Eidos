@@ -51,8 +51,8 @@ use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFor
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
 use eidos_estimation::{
-    FactorGraph, HypothesisSet, PixelObservation, PoseSigma, RigCamera as GraphCamera, Sim3Config,
-    Sim3Constraint, Sim3NodeId, Sim3PoseGraph, Solver, SolverConfig, Timestamp, pose_sigma,
+    FactorGraph, PixelObservation, PoseSigma, RigCamera as GraphCamera, Sim3Config, Sim3Constraint,
+    Sim3NodeId, Sim3PoseGraph, Solver, SolverConfig, Timestamp, pose_sigma,
     reference_pose_covariance, sim3_from_se3,
 };
 
@@ -76,14 +76,19 @@ const LOOP_GAP: usize = 60;
 /// Frames a pose prediction outlives the last posed frame.
 const COAST: usize = 10;
 const INLIER_PX: f64 = 4.0;
-/// Most pose hypotheses kept at once.
-const MAX_HYPOTHESES: usize = 8;
-/// A hypothesis this many times less likely than the best is dropped.
-const PRUNE_RATIO: f64 = 50.0;
-/// The best hypothesis commits once it is this many times likelier than the next.
+/// Shadow alternates kept at once, and the frames an alternate must lead over
+/// the committed pose before it takes over.
+/// The best alternate takes over at `COMMIT_RATIO` (likelihood ratio); one
+/// `PRUNE_RATIO` behind is dropped.
 const COMMIT_RATIO: f64 = 20.0;
-/// Share of the previous frame's log-weight a hypothesis carries forward.
-const KEEP_WEIGHT: f64 = 0.5;
+const PRUNE_RATIO: f64 = 50.0;
+const MAX_ALTERNATES: usize = 8;
+/// Whether an alternate may take over from the committed pose. Off: the
+/// committed pose is main's, and the alternates are only scored and reported.
+/// On, it regresses the tags-off 400-1100 run and the all-tags jumps (see the
+/// CHANGELOG).
+const ALTERNATE_TAKEOVER: bool = false;
+const SWITCH_FRAMES: usize = 3;
 /// Poses closer than this (metres, pose distance) are the same hypothesis.
 const MERGE_DISTANCE: f64 = 0.01;
 /// The motion prior: a pose `d` metres from the prediction has log-likelihood
@@ -413,20 +418,25 @@ struct MapPoint {
     confident: bool,
 }
 
-/// What the live system knew about frame `frame` when it processed it.
-struct LivePose {
-    frame: usize,
-    pose: Se3Transform,
-    tags: Vec<u32>,
-    points: usize,
+/// A pose's solution at one frame: fit, tracked points kept, and its
+/// standard deviations.
+#[derive(Clone, Copy)]
+struct Solution {
     rms_px: f64,
-    source: &'static str,
+    kept: usize,
     sigma: PoseSigma,
-    /// The competing hypotheses this frame scored, when there were two or
-    /// more; `chosen` indexes them and `why` says what decided.
-    hyps: Vec<HypRecord>,
-    chosen: usize,
-    why: String,
+}
+
+/// A start the committed pose did not take, carried and re-scored each
+/// frame with the frame's full evidence. `lead` is its accumulated
+/// log-likelihood over the committed pose's.
+#[derive(Clone)]
+struct Alternate {
+    pose: Se3Transform,
+    source: &'static str,
+    lead: f64,
+    frames: usize,
+    solution: Solution,
 }
 
 /// One scored hypothesis, as the viewer shows it.
@@ -439,27 +449,16 @@ struct HypRecord {
     source: &'static str,
 }
 
-/// A pose hypothesis's solution at one frame.
-#[derive(Clone, Copy)]
-struct Solution {
+/// One start's refinement this frame.
+struct FrameCand {
+    label: &'static str,
     pose: Se3Transform,
     rms_px: f64,
-    /// Tracked points (not tag corners) the pose keeps within the gate.
-    kept: usize,
-    sigma: PoseSigma,
+    keep: Vec<bool>,
+    loglik: f64,
 }
 
-/// What a hypothesis carries between frames: its solutions since it was
-/// proposed (frame and solution), for re-anchoring the frames it was
-/// ambiguous over.
-#[derive(Clone)]
-struct Candidate {
-    solution: Solution,
-    trail: Vec<(usize, Solution)>,
-}
-
-/// One frame's pose problem: the correspondences (tag corners first) and how
-/// to score a pose against them.
+/// The correspondences of one frame's pose problem and how to score a pose.
 struct PoseProblem<'a> {
     object: &'a [Point3],
     image: &'a [PixelCoordinate],
@@ -467,13 +466,12 @@ struct PoseProblem<'a> {
     camera: RigCamera,
     calibration: &'a CameraCalibration,
     refine: PnpRefineConfig,
-    predicted: Option<Se3Transform>,
     area_px: f64,
 }
 
-/// Refines `start` the way the mapper always has: refine on everything,
-/// keep what lies within 12 px, refine, keep what lies within 4 px, refine.
-/// Tag corners are always kept. Returns the pose, its rms and what it kept.
+/// Refines `start` the way the mapper always has: refine on everything, keep
+/// what lies within 12 px, refine, keep what lies within 4 px, refine. Tag
+/// corners are always kept.
 fn refine_start(
     problem: &PoseProblem,
     start: Se3Transform,
@@ -525,34 +523,9 @@ fn refine_start(
     Some((se3_inverse(result.camera_from_object), result.rms_px, keep))
 }
 
-/// The start as it stands, unrefined: its rms over what lies within the 4 px
-/// gate (tag corners always), and what that is. `None` when fewer than four
-/// correspondences are kept.
-fn raw_fit(problem: &PoseProblem, start: Se3Transform) -> Option<(f64, Vec<bool>)> {
-    let camera_from_reference = se3_inverse(start);
-    let mut keep = vec![false; problem.object.len()];
-    let (mut sum_sq, mut count) = (0.0, 0usize);
-    for n in 0..problem.object.len() {
-        let Some(px) = problem
-            .camera
-            .project(apply(&camera_from_reference, problem.object[n]))
-        else {
-            continue;
-        };
-        let r2 = (px.u - problem.image[n].u).powi(2) + (px.v - problem.image[n].v).powi(2);
-        if n < problem.tag_points || r2.sqrt() < INLIER_PX {
-            keep[n] = true;
-            sum_sq += r2;
-            count += 1;
-        }
-    }
-    (count >= 4).then(|| ((sum_sq / count as f64).sqrt(), keep))
-}
-
 /// Log-likelihood of the frame's correspondences at `pose` (reference from
 /// camera): each point's pixel residual is Gaussian (`SIGMA_PX`) against a
-/// uniform outlier density over the image, so a point far off costs the same
-/// whatever the pose, and an inlier is worth the gap between the two.
+/// uniform outlier density over the image.
 fn reprojection_loglik(problem: &PoseProblem, pose: &Se3Transform) -> f64 {
     let camera_from_reference = se3_inverse(*pose);
     let outlier = OUTLIER_SHARE / problem.area_px;
@@ -575,8 +548,8 @@ fn reprojection_loglik(problem: &PoseProblem, pose: &Se3Transform) -> f64 {
         .sum()
 }
 
-/// Log-likelihood of a pose under the motion prior: Gaussian in its distance
-/// from the prediction (nothing without one).
+/// Log-likelihood of a pose under the motion prior (nothing without a
+/// prediction).
 fn motion_loglik(predicted: Option<Se3Transform>, pose: &Se3Transform) -> f64 {
     predicted.map_or(0.0, |p| {
         let d = pose_distance(pose, &p) / MOTION_SIGMA_M;
@@ -584,9 +557,8 @@ fn motion_loglik(predicted: Option<Se3Transform>, pose: &Se3Transform) -> f64 {
     })
 }
 
-/// A pose's solution: its fit, the tracked points it keeps, and its standard
-/// deviations from the normal matrix of the kept correspondences. Without a
-/// normal matrix (too few points) the deviations are a loud 1 m and 90 deg.
+/// A pose's solution: its standard deviations from the normal matrix of the
+/// kept correspondences (a loud 1 m and 90 deg without one).
 fn solution_of(problem: &PoseProblem, pose: Se3Transform, rms_px: f64, keep: &[bool]) -> Solution {
     let (o, i): (Vec<Point3>, Vec<PixelCoordinate>) = (0..problem.object.len())
         .filter(|&n| keep[n])
@@ -607,7 +579,6 @@ fn solution_of(problem: &PoseProblem, pose: Se3Transform, rms_px: f64, keep: &[b
         |cov| pose_sigma(&reference_pose_covariance(&cov.covariance, &pose)),
     );
     Solution {
-        pose,
         rms_px,
         kept: (problem.tag_points..keep.len())
             .filter(|&n| keep[n])
@@ -616,127 +587,20 @@ fn solution_of(problem: &PoseProblem, pose: Se3Transform, rms_px: f64, keep: &[b
     }
 }
 
-/// A start to score: its source, pose, carried log-weight and trail so far.
-type Job = (&'static str, Se3Transform, f64, Vec<(usize, Solution)>);
-
-/// Scores this frame's hypotheses: last frame's set (each carried forward
-/// with `KEEP_WEIGHT` of its log-weight), and the new starts. Every one is
-/// refined, weighted by its reprojection likelihood plus the motion prior,
-/// near-duplicates merge, and weak ones are pruned.
-fn solve_hypotheses(
-    problem: &PoseProblem,
-    carried: HypothesisSet<Candidate>,
-    starts: &[(&'static str, Se3Transform)],
+/// What the live system knew about frame `frame` when it processed it.
+struct LivePose {
     frame: usize,
-) -> HypothesisSet<Candidate> {
-    // (source, start, log-weight carried, trail so far), carried first so a
-    // duplicate keeps its history.
-    let mut jobs: Vec<Job> = Vec::new();
-    for h in carried.items() {
-        jobs.push((
-            h.source,
-            h.value.solution.pose,
-            KEEP_WEIGHT * h.log_weight,
-            h.value.trail.clone(),
-        ));
-    }
-    jobs.extend(
-        starts
-            .iter()
-            .map(|&(source, pose)| (source, pose, 0.0, Vec::new())),
-    );
-    let mut next = HypothesisSet::new(MAX_HYPOTHESES);
-    let mut started: Vec<Se3Transform> = Vec::new();
-    for (source, start, carried_weight, trail) in jobs {
-        if started
-            .iter()
-            .any(|q| pose_distance(q, &start) < MERGE_DISTANCE)
-        {
-            continue;
-        }
-        started.push(start);
-        // The start as it stands is a hypothesis too: a refinement that
-        // jumps far from it must beat it on evidence, not just be taken.
-        if let Some((rms_px, keep)) = raw_fit(problem, start) {
-            let solution = solution_of(problem, start, rms_px, &keep);
-            let likelihood =
-                reprojection_loglik(problem, &start) + motion_loglik(problem.predicted, &start);
-            let mut trail = trail.clone();
-            trail.push((frame, solution));
-            next.push(
-                Candidate { solution, trail },
-                source,
-                carried_weight + likelihood,
-            );
-        }
-        let Some((pose, rms_px, keep)) = refine_start(problem, start) else {
-            continue;
-        };
-        let solution = solution_of(problem, pose, rms_px, &keep);
-        let likelihood =
-            reprojection_loglik(problem, &pose) + motion_loglik(problem.predicted, &pose);
-        let mut trail = trail;
-        trail.push((frame, solution));
-        next.push(
-            Candidate { solution, trail },
-            source,
-            carried_weight + likelihood,
-        );
-    }
-    next.merge_duplicates(|a, b| {
-        pose_distance(&a.solution.pose, &b.solution.pose) < MERGE_DISTANCE
-    });
-    next.normalise(PRUNE_RATIO);
-    next
-}
-
-/// Why the best hypothesis beats the next: its source, the odds, and whether
-/// it agrees with the motion.
-fn why_text(
-    set: &HypothesisSet<Candidate>,
-    best: usize,
-    predicted: Option<Se3Transform>,
-) -> String {
-    let item = &set.items()[best];
-    let motion = match predicted {
-        Some(p) if pose_distance(&item.value.solution.pose, &p) < 0.05 => "motion agrees",
-        Some(_) => "motion disagrees",
-        None => "no motion prediction",
-    };
-    format!(
-        "{} {:.0}x likelier; {motion}",
-        item.source,
-        set.ratio_to_next()
-    )
-}
-
-/// Rewrites the frames a committed hypothesis was ambiguous over with its own
-/// solutions (the frames it was carried through), so the output follows the
-/// hypothesis that won. Frames at or after `frame` are the current one's.
-fn reanchor(
-    live: &mut [LivePose],
-    poses: &mut BTreeMap<usize, Se3Transform>,
-    sigma_of: &mut BTreeMap<usize, PoseSigma>,
-    trail: &[(usize, Solution)],
-    frame: usize,
-) {
-    for (f, s) in trail {
-        if *f >= frame {
-            continue;
-        }
-        let Ok(k) = live.binary_search_by_key(f, |l| l.frame) else {
-            continue;
-        };
-        let entry = &mut live[k];
-        if pose_distance(&entry.pose, &s.pose) > 1e-4 {
-            entry.pose = s.pose;
-            entry.points = s.kept;
-            entry.rms_px = s.rms_px;
-            entry.sigma = s.sigma;
-            poses.insert(*f, s.pose);
-            sigma_of.insert(*f, s.sigma);
-        }
-    }
+    pose: Se3Transform,
+    tags: Vec<u32>,
+    points: usize,
+    rms_px: f64,
+    source: &'static str,
+    sigma: PoseSigma,
+    /// The committed pose and the alternates, when there were two or more
+    /// hypotheses; `chosen` indexes them and `why` says what decided.
+    hyps: Vec<HypRecord>,
+    chosen: usize,
+    why: String,
 }
 
 fn main() -> Result<(), BoxError> {
@@ -840,11 +704,13 @@ fn main() -> Result<(), BoxError> {
     let mut good_matches: Vec<DMatch> = Vec::new();
     let mut row = [0u8; 32];
     let mut relocalized = 0usize;
-    // The pose hypotheses carried from frame to frame, the loop closures'
-    // edges and each output pose's standard deviations.
-    let mut hyps: HypothesisSet<Candidate> = HypothesisSet::new(MAX_HYPOTHESES);
-    let mut loop_edges: Vec<(usize, usize, bool, f64)> = Vec::new();
+    // Frames in a row whose pose was held back as a jump.
+    let mut doubted = 0usize;
+    // Shadow alternates, the standard deviations of each published pose, and
+    // the loop closures' edges.
+    let mut alternates_carried: Vec<Alternate> = Vec::new();
     let mut sigma_of: BTreeMap<usize, PoseSigma> = BTreeMap::new();
+    let mut loop_edges: Vec<(usize, usize, bool, f64)> = Vec::new();
     // Loop closure: the last frame posed on an unambiguous tag view, and the
     // corrections made when tags came back after a stretch without them.
     let mut last_tag_frame: Option<usize> = None;
@@ -993,22 +859,17 @@ fn main() -> Result<(), BoxError> {
                 // One tag seen nearly head-on fits two poses about equally:
                 // both become starting guesses, and the motion so far
                 // breaks the tie (below).
-                if estimate.ambiguity > 0.25 {
-                    for s in &visible {
-                        let Some(&(reference_from_tag, _)) = tags.get(&s.id) else {
-                            continue;
-                        };
-                        let Some(sol) = solve_square_pnp(&s.corners, side, &calibration, refine)
-                        else {
-                            continue;
-                        };
-                        let to_reference = |c: eidos_calibration::PoseCandidate| {
-                            se3_compose(reference_from_tag, se3_inverse(c.camera_from_object))
-                        };
-                        alternates.push(("tag_a", to_reference(sol.best)));
-                        if let Some(alt) = sol.alternative {
-                            alternates.push(("tag_b", to_reference(alt)));
-                        }
+                if let [s] = visible.as_slice()
+                    && estimate.ambiguity > 0.25
+                    && let Some(&(reference_from_tag, _)) = tags.get(&s.id)
+                    && let Some(sol) = solve_square_pnp(&s.corners, side, &calibration, refine)
+                {
+                    let to_reference = |c: eidos_calibration::PoseCandidate| {
+                        se3_compose(reference_from_tag, se3_inverse(c.camera_from_object))
+                    };
+                    alternates.push(("tag_a", to_reference(sol.best)));
+                    if let Some(alt) = sol.alternative {
+                        alternates.push(("tag_b", to_reference(alt)));
                     }
                 }
                 if predicted.is_none() {
@@ -1274,34 +1135,16 @@ fn main() -> Result<(), BoxError> {
         }
         let mut solved = None;
         let mut why: (&'static str, f64, usize) = ("no starting pose", 0.0, 0);
-        // The hypotheses' record for the viewer, and the commit's re-anchoring.
-        let mut hyp_record: Vec<HypRecord> = Vec::new();
-        let mut frame_chosen = 0usize;
-        let mut frame_why = String::new();
         let mut frame_sigma = PoseSigma {
             position_m: [1.0; 3],
             rotation_deg: [90.0; 3],
         };
-        let mut pending_reanchor: Option<Vec<(usize, Solution)>> = None;
-        // The starts, labelled by where they came from.
-        let mut starts: Vec<(&'static str, Se3Transform)> = Vec::new();
-        if let Some(j) = joint {
-            starts.push(("joint", j));
-        }
-        if let Some(b) = bootstrap_pose {
-            starts.push(("tag_a", b));
-        }
-        if let Some(r) = reloc_pose {
-            starts.push(("reloc", r));
-        }
-        starts.extend(alternates.iter().copied());
-        if let Some(p) = predicted {
-            starts.push(("prediction", p));
-        }
-        if let Some(l) = last_pose {
-            starts.push(("last", l));
-        }
-        if initial.is_some() {
+        // The committed pose's hypotheses for the viewer, and the alternate
+        // that took over this frame, if any.
+        let mut frame_hyps: Vec<HypRecord> = Vec::new();
+        let mut frame_chosen = 0usize;
+        let mut frame_why = String::new();
+        if let Some(initial) = initial {
             // Correspondences: mapped tag corners and tracked points.
             let mut object = Vec::new();
             let mut image = Vec::new();
@@ -1330,6 +1173,12 @@ fn main() -> Result<(), BoxError> {
             // Enough to solve: one tag's four corners, or six points.
             let enough = |n: usize, tag_points: usize| n >= 6 || (tag_points >= 4 && n >= 4);
             if enough(object.len(), tag_points) {
+                // From each starting guess (the tags' or the predicted pose,
+                // and the last pose), refine on everything, keep what lies
+                // within 12 px, refine, keep what lies within 4 px, refine.
+                // Tag corners are always kept. The guess that keeps the most
+                // points (then the smaller error) wins; only its rejects lose
+                // their 3D point. The other guesses are kept as alternates.
                 let problem = PoseProblem {
                     object: &object,
                     image: &image,
@@ -1337,57 +1186,174 @@ fn main() -> Result<(), BoxError> {
                     camera,
                     calibration: &calibration,
                     refine,
-                    predicted,
                     area_px: (args.width * args.height) as f64,
                 };
-                let t_hyp = Instant::now();
-                let carried = std::mem::replace(&mut hyps, HypothesisSet::new(MAX_HYPOTHESES));
-                let mut set = solve_hypotheses(&problem, carried, &starts, frame);
-                if let Some(best) = set.best() {
-                    let candidate = set.items()[best].value.clone();
-                    why = ("error too large", candidate.solution.rms_px, object.len());
-                    if candidate.solution.rms_px < 4.0 {
-                        solved = Some((
-                            candidate.solution.pose,
-                            candidate.solution.rms_px,
-                            candidate.solution.kept,
-                        ));
-                        frame_sigma = candidate.solution.sigma;
-                    }
-                    if set.len() >= 2 {
-                        frame_chosen = best;
-                        frame_why = why_text(&set, best, predicted);
-                        hyp_record = set
-                            .items()
-                            .iter()
-                            .zip(set.weights())
-                            .map(|(h, weight)| HypRecord {
-                                pose: h.value.solution.pose,
-                                weight,
-                                rms_px: h.value.solution.rms_px,
-                                kept: h.value.solution.kept,
-                                source: h.source,
-                            })
-                            .collect();
-                    }
-                    // Commit: the winner keeps its own history, and the frames
-                    // it was carried through follow it.
-                    if let Some(winner) = set.committed(COMMIT_RATIO) {
-                        let trail = set.items()[winner].value.trail.clone();
-                        set.collapse_to(winner);
-                        if trail.len() > 1 {
-                            pending_reanchor = Some(trail);
-                        }
-                        set.items_mut()[0].value.trail = vec![(frame, candidate.solution)];
+                let mut best: Option<(Se3Transform, f64, Vec<bool>)> = None;
+                // The most points kept wins; then the error plus 5 px per
+                // metre away from the prediction, which decides between the
+                // near-equal fits of an ambiguous view.
+                let score = |c: &(Se3Transform, f64, Vec<bool>)| {
+                    let motion = predicted.map_or(0.0, |p| 5.0 * pose_distance(&c.0, &p));
+                    (c.2.iter().filter(|&&x| x).count(), -(c.1 + motion))
+                };
+                let initial_label = if reloc_pose.is_some() {
+                    "reloc"
+                } else if bootstrap_pose.is_some() {
+                    "tag_a"
+                } else if joint.is_some() {
+                    "joint"
+                } else {
+                    "prediction"
+                };
+                let starts: Vec<(&'static str, Se3Transform)> = [
+                    Some((initial_label, initial)),
+                    last_pose.map(|p| ("last", p)),
+                    predicted.map(|p| ("prediction", p)),
+                ]
+                .into_iter()
+                .flatten()
+                .chain(alternates.iter().copied())
+                .collect();
+                let mut cands: Vec<FrameCand> = Vec::new();
+                let mut best_index: Option<usize> = None;
+                for (label, start) in starts {
+                    let Some((pose, rms_px, keep)) = refine_start(&problem, start) else {
+                        continue;
+                    };
+                    let loglik =
+                        reprojection_loglik(&problem, &pose) + motion_loglik(predicted, &pose);
+                    cands.push(FrameCand {
+                        label,
+                        pose,
+                        rms_px,
+                        keep: keep.clone(),
+                        loglik,
+                    });
+                    let candidate = (pose, rms_px, keep);
+                    // Only acceptable fits compete: a closer pose that fits
+                    // badly must not beat a good fit.
+                    if candidate.1 < 4.0
+                        && best.as_ref().is_none_or(|b| score(&candidate) > score(b))
+                    {
+                        best = Some(candidate);
+                        best_index = Some(cands.len() - 1);
                     }
                 }
-                hyps = set;
-                stages.add(frame, "hypotheses", t_hyp);
-            } else {
-                hyps.clear();
+                why = (
+                    "error too large",
+                    best.as_ref().map_or(f64::INFINITY, |b| b.1),
+                    object.len(),
+                );
+                if let Some((pose, rms, keep)) = best {
+                    for (n, owner) in owners.iter().enumerate() {
+                        if !keep[n]
+                            && let Some(track) = owner
+                        {
+                            tracks[*track].point = None;
+                        }
+                    }
+                    let used_points = owners
+                        .iter()
+                        .zip(&keep)
+                        .filter(|(o, k)| o.is_some() && **k)
+                        .count();
+                    frame_sigma = solution_of(&problem, pose, rms, &keep).sigma;
+                    if rms < 4.0 {
+                        solved = Some((pose, rms, used_points));
+                    }
+                }
+                // Shadow alternates: the committed pose's rivals, carried and
+                // re-scored with this frame's evidence. Each accumulates its
+                // log-likelihood lead over the committed pose.
+                let main_ll = best_index.map(|bi| cands[bi].loglik);
+                // Carried alternates are re-scored every frame; their lead only
+                // grows on frames with a committed pose to compare against.
+                let mut carried: Vec<Alternate> = Vec::new();
+                for mut a in std::mem::take(&mut alternates_carried) {
+                    let Some((p, rms, keep)) = refine_start(&problem, a.pose) else {
+                        continue;
+                    };
+                    if rms >= 4.0 {
+                        continue;
+                    }
+                    let sol = solution_of(&problem, p, rms, &keep);
+                    if let Some(main_ll) = main_ll {
+                        let ll = reprojection_loglik(&problem, &p) + motion_loglik(predicted, &p);
+                        a.lead += ll - main_ll;
+                        a.frames += 1;
+                    }
+                    a.pose = p;
+                    a.solution = sol;
+                    if a.lead >= -PRUNE_RATIO.ln() {
+                        carried.push(a);
+                    }
+                }
+                if let Some(bi) = best_index {
+                    let main = &cands[bi];
+                    let (main_pose, main_ll) = (main.pose, main.loglik);
+                    for (i, c) in cands.iter().enumerate() {
+                        if i == bi
+                            || c.rms_px >= 4.0
+                            || pose_distance(&c.pose, &main_pose) < MERGE_DISTANCE
+                            || carried
+                                .iter()
+                                .any(|a| pose_distance(&a.pose, &c.pose) < MERGE_DISTANCE)
+                        {
+                            continue;
+                        }
+                        let sol = solution_of(&problem, c.pose, c.rms_px, &c.keep);
+                        carried.push(Alternate {
+                            pose: c.pose,
+                            source: c.label,
+                            lead: c.loglik - main_ll,
+                            frames: 1,
+                            solution: sol,
+                        });
+                    }
+                    carried.sort_by(|a, b| b.lead.total_cmp(&a.lead));
+                    carried.truncate(MAX_ALTERNATES);
+                    // The committed pose first, then the alternates.
+                    let main_kept = (tag_points..cands[bi].keep.len())
+                        .filter(|&n| cands[bi].keep[n])
+                        .count();
+                    let mut leads = vec![0.0];
+                    let mut records = vec![HypRecord {
+                        pose: main_pose,
+                        weight: 0.0,
+                        rms_px: cands[bi].rms_px,
+                        kept: main_kept,
+                        source: cands[bi].label,
+                    }];
+                    for a in &carried {
+                        leads.push(a.lead);
+                        records.push(HypRecord {
+                            pose: a.pose,
+                            weight: 0.0,
+                            rms_px: a.solution.rms_px,
+                            kept: a.solution.kept,
+                            source: a.source,
+                        });
+                    }
+                    let top = leads.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+                    let total: f64 = leads.iter().map(|l| (l - top).exp()).sum();
+                    for (r, l) in records.iter_mut().zip(&leads) {
+                        r.weight = (l - top).exp() / total;
+                    }
+                    if records.len() >= 2 {
+                        frame_hyps = records;
+                        if let Some(a) = carried.iter().max_by(|x, y| x.lead.total_cmp(&y.lead)) {
+                            frame_why = format!(
+                                "{} kept; {} {:.2}x after {} frames",
+                                cands[bi].label,
+                                a.source,
+                                a.lead.exp(),
+                                a.frames
+                            );
+                        }
+                    }
+                }
+                alternates_carried = carried;
             }
-        } else {
-            hyps.clear();
         }
         stages.add(frame, "pose solve", t_pose);
         let t_map = Instant::now();
@@ -1396,8 +1362,50 @@ fn main() -> Result<(), BoxError> {
             .filter(|s| tags.contains_key(&s.id))
             .map(|s| s.id)
             .collect();
-        if let Some(trail) = pending_reanchor.take() {
-            reanchor(&mut live, &mut poses, &mut sigma_of, &trail, frame);
+        // A pose far from the prediction on weak evidence (at most one tag
+        // and few points) is held back, and the camera coasts, unless the
+        // next frames confirm it.
+        if let (Some(prediction), Some((pose, _, used_points))) = (predicted, solved)
+            && tags_in_view.len() <= 1
+            && used_points < 15
+        {
+            let jump = pose_distance(&pose, &prediction);
+            if jump > 0.3 && doubted < 2 {
+                doubted += 1;
+                solved = None;
+                why = ("jump not confirmed", jump, used_points);
+            } else if jump <= 0.3 {
+                doubted = 0;
+            }
+        } else if solved.is_some() {
+            doubted = 0;
+        }
+        // An alternate that has led by COMMIT_RATIO for SWITCH_FRAMES frames
+        // takes over: its own trail re-anchors the frames it was carried
+        // through, and the switch is logged in `why`.
+        if let Some(w) = alternates_carried
+            .iter()
+            .enumerate()
+            .filter(|(_, a)| {
+                ALTERNATE_TAKEOVER
+                    && solved.is_none()
+                    && a.lead >= COMMIT_RATIO.ln()
+                    && a.frames >= SWITCH_FRAMES
+            })
+            .max_by(|x, y| x.1.lead.total_cmp(&y.1.lead))
+            .map(|(i, _)| i)
+        {
+            let a = alternates_carried[w].clone();
+            solved = Some((a.pose, a.solution.rms_px, a.solution.kept));
+            frame_sigma = a.solution.sigma;
+            frame_chosen = 1 + w;
+            frame_why = format!(
+                "switch to {} after {} frames at {:.0}x",
+                a.source,
+                a.frames,
+                a.lead.exp().min(1e9)
+            );
+            alternates_carried.clear();
         }
         if solved.is_none() {
             *failures.entry(why.0).or_default() += 1;
@@ -1423,7 +1431,7 @@ fn main() -> Result<(), BoxError> {
                 rms_px: rms,
                 source,
                 sigma: frame_sigma,
-                hyps: hyp_record.clone(),
+                hyps: frame_hyps.clone(),
                 chosen: frame_chosen,
                 why: frame_why.clone(),
             });
@@ -1915,6 +1923,8 @@ fn main() -> Result<(), BoxError> {
                     "kept": h.kept,
                     "source": h.source,
                 })).collect::<Vec<_>>().into();
+            }
+            if !l.why.is_empty() {
                 entry["chosen"] = l.chosen.into();
                 entry["why"] = l.why.clone().into();
             }
