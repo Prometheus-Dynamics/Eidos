@@ -631,7 +631,7 @@ fn row_candidates(
     route: Route,
 ) -> (usize, CvBackendKind, usize) {
     let _ = &scores;
-    #[allow(unused_mut)] // Written by the x86 route only.
+    #[allow(unused_mut)] // Written by the x86 and NEON routes only.
     let mut scored = 3;
     let (next, backend) = match route {
         Route::Scalar => (3, CvBackendKind::Scalar),
@@ -648,10 +648,11 @@ fn row_candidates(
             (next, backend)
         }
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        Route::Neon => (
-            neon::row_candidates(rows, width, threshold, kind, out),
-            CvBackendKind::Neon,
-        ),
+        Route::Neon => {
+            let (next, done) = neon::row_candidates(rows, width, threshold, kind, out, scores);
+            scored = done;
+            (next, CvBackendKind::Neon)
+        }
     };
     row_candidates_scalar(rows, width, next, threshold, kind, out);
     (next - 3, backend, scored)

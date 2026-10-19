@@ -137,6 +137,8 @@ pub(crate) const ORB_PATHS: &[CvPathDeclaration] = &[
     ),
 ];
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
@@ -493,6 +495,8 @@ fn harris_response(image: PaddedView<'_>, x0: isize, y0: isize, route: Route) ->
     let sums = match route {
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::harris_sums(image, x0, y0),
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        Route::Neon => neon::harris_sums(image, x0, y0),
         _ => None,
     };
     let (a, b, c) = sums.unwrap_or_else(|| harris_sums(image, x0, y0));
@@ -506,16 +510,29 @@ fn harris_response(image: PaddedView<'_>, x0: isize, y0: isize, route: Route) ->
 /// the 7x7 block around `(x0, y0)`.
 fn harris_sums(image: PaddedView<'_>, x0: isize, y0: isize) -> (i32, i32, i32) {
     let r = (HARRIS_RESPONSE_BLOCK / 2) as isize;
+    const W: usize = HARRIS_RESPONSE_BLOCK;
+    // Per row of the block and the rows around it, per column:
+    // `d = p(x + 1) - p(x - 1)` and `s = p(x - 1) + 2 p(x) + p(x + 1)`, so
+    // `ix = d(y - 1) + 2 d(y) + d(y + 1)` and `iy = s(y + 1) - s(y - 1)`:
+    // the Sobel sums above, regrouped (integers, so exact).
+    let mut d = [[0i32; W]; W + 2];
+    let mut sm = [[0i32; W]; W + 2];
+    for (row, y) in (y0 - r - 1..=y0 + r + 1).enumerate() {
+        for (col, x) in (x0 - r..=x0 + r).enumerate() {
+            let (l, c, rr) = (
+                i32::from(image.at(x - 1, y)),
+                i32::from(image.at(x, y)),
+                i32::from(image.at(x + 1, y)),
+            );
+            d[row][col] = rr - l;
+            sm[row][col] = l + 2 * c + rr;
+        }
+    }
     let (mut a, mut b, mut c) = (0i32, 0i32, 0i32);
-    let p = |x: isize, y: isize| i32::from(image.at(x, y));
-    for y in y0 - r..=y0 + r {
-        for x in x0 - r..=x0 + r {
-            let ix = (p(x + 1, y) - p(x - 1, y)) * 2
-                + (p(x + 1, y - 1) - p(x - 1, y - 1))
-                + (p(x + 1, y + 1) - p(x - 1, y + 1));
-            let iy = (p(x, y + 1) - p(x, y - 1)) * 2
-                + (p(x - 1, y + 1) - p(x - 1, y - 1))
-                + (p(x + 1, y + 1) - p(x + 1, y - 1));
+    for row in 1..=W {
+        for col in 0..W {
+            let ix = d[row - 1][col] + 2 * d[row][col] + d[row + 1][col];
+            let iy = sm[row + 1][col] - sm[row - 1][col];
             a += ix * ix;
             b += iy * iy;
             c += ix * iy;
@@ -560,6 +577,8 @@ fn ic_angle(
     let moments = match route {
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::ic_moments(image, x, y, umax, half_patch),
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        Route::Neon => neon::ic_moments(image, x, y, umax, half_patch),
         _ => None,
     };
     let (m01, m10) = moments.unwrap_or_else(|| ic_moments(image, x, y, umax, half_patch));
@@ -716,8 +735,28 @@ impl Sampler {
             if route == Route::X86 && x86::describe(image, cx, cy, a, b, sides, reach, words) {
                 continue;
             }
-            let _ = route;
             let stride = image.stride();
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            if route == Route::Neon {
+                // The rotated offsets in vector lanes, the tests as below.
+                let (first, second) = offsets.split_at_mut(TEST_POINTS / 2);
+                neon::rotated_offsets(sides, a, b, stride as i32, first, second);
+                let centre = cy * stride + cx;
+                for (word, (first, second)) in words
+                    .iter_mut()
+                    .zip(first.chunks_exact(64).zip(second.chunks_exact(64)))
+                {
+                    let mut bits = 0u64;
+                    for (bit, (&f, &s)) in first.iter().zip(second).enumerate() {
+                        let less = image.at_offset(centre + f as isize)
+                            < image.at_offset(centre + s as isize);
+                        bits |= u64::from(less) << bit;
+                    }
+                    *word = bits;
+                }
+                continue;
+            }
+            let _ = route;
             // OpenCV's `GET_VALUE`: `x = px a - py b`, `y = px b + py a`,
             // each rounded half to even; one pass over all points.
             let row = stride as i32;
@@ -727,12 +766,14 @@ impl Sampler {
                 *offset = round_even(y) as i32 * row + round_even(x) as i32;
             }
             let centre = cy * stride + cx;
-            for (test, pair) in offsets.chunks_exact(2).enumerate() {
-                let first = image.at_offset(centre + pair[0] as isize);
-                let second = image.at_offset(centre + pair[1] as isize);
-                if first < second {
-                    words[test / 64] |= 1u64 << (test % 64);
+            for (word, pairs) in words.iter_mut().zip(offsets.chunks_exact(128)) {
+                let mut bits = 0u64;
+                for (bit, pair) in pairs.chunks_exact(2).enumerate() {
+                    let first = image.at_offset(centre + pair[0] as isize);
+                    let second = image.at_offset(centre + pair[1] as isize);
+                    bits |= u64::from(first < second) << bit;
                 }
+                *word = bits;
             }
         }
     }
