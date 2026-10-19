@@ -75,6 +75,8 @@ struct Args {
     carving: bool,
     start: usize,
     end: usize,
+    max_weight: f32,
+    carve_every: usize,
 }
 
 fn parse_args() -> Result<Args, BoxError> {
@@ -113,6 +115,8 @@ fn parse_args() -> Result<Args, BoxError> {
         carving: true,
         start: 0,
         end: usize::MAX,
+        max_weight: 16.0,
+        carve_every: 3,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
@@ -145,6 +149,8 @@ fn parse_args() -> Result<Args, BoxError> {
             "--min-margin" => args.min_margin = value.parse()?,
             "--silhouette-weight" => args.silhouette_weight = value.parse()?,
             "--start" => args.start = value.parse()?,
+            "--max-weight" => args.max_weight = value.parse()?,
+            "--carve-every" => args.carve_every = value.parse()?,
             "--end" => args.end = value.parse()?,
             _ => return Err(format!("unknown flag {flag}").into()),
         }
@@ -323,16 +329,28 @@ fn main() -> Result<(), BoxError> {
         min_margin: args.min_margin,
         ..PlaneSweepConfig::default()
     });
-    let mut volume =
-        TsdfVolume::new(TsdfConfig::with_voxel_size(args.voxel)).map_err(|e| format!("{e:?}"))?;
-    let mut integrator = TsdfIntegrator::new(IntegrationConfig {
+    // A low weight cap keeps every surface open to revision: new views can
+    // overturn what earlier ones put there.
+    let mut volume = TsdfVolume::new(TsdfConfig {
+        max_weight: args.max_weight,
+        ..TsdfConfig::with_voxel_size(args.voxel)
+    })
+    .map_err(|e| format!("{e:?}"))?;
+    let integration = IntegrationConfig {
         min_depth: args.min_depth as f32,
         max_depth: args.max_depth as f32,
         // Multi-view depth is noisy at almost every pixel: down-weighting
         // observations near depth edges would down-weight nearly all of them.
         silhouette_weight: args.silhouette_weight,
-        free_space_carving: args.carving,
+        free_space_carving: false,
         ..IntegrationConfig::default()
+    };
+    let mut integrator = TsdfIntegrator::new(integration).map_err(|e| format!("{e:?}"))?;
+    // Free space seen through a surface clears it, on every
+    // `--carve-every`-th keyframe (carving visits every block in view).
+    let mut carver = TsdfIntegrator::new(IntegrationConfig {
+        free_space_carving: true,
+        ..integration
     })
     .map_err(|e| format!("{e:?}"))?;
     let pool = BufferPool::with_limits(4, hw * hh / 4 + 64, 4);
@@ -356,8 +374,8 @@ fn main() -> Result<(), BoxError> {
     // The two previous keyframes' depth maps (before filtering) and poses.
     let mut previous: VecDeque<(DepthMap, Se3Transform)> = VecDeque::new();
     let mut cloud = PointCloud::default();
-    let mut surface: Vec<[f64; 5]> = Vec::new();
-    let mut seen: HashMap<[i32; 3], ()> = HashMap::new();
+    let mut surface: Vec<[f64; 6]> = Vec::new();
+    let mut seen: HashMap<[i32; 3], usize> = HashMap::new();
     let mut keyframes = Vec::new();
     let (mut sweep_ms, mut integrate_ms, mut snap_ms) = (Vec::new(), Vec::new(), 0.0);
     let mut posed_count = 0usize;
@@ -473,7 +491,11 @@ fn main() -> Result<(), BoxError> {
                 })
                 .and_then(|d| d.with_grey(key_grey, hw))
                 .map_err(|e| format!("{e:?}"))?;
-            integrator
+            let carve = args.carving
+                && args.carve_every > 0
+                && keyframes.len().is_multiple_of(args.carve_every);
+            let which = if carve { &mut carver } else { &mut integrator };
+            which
                 .integrate(&mut volume, &depth, &half, &key_pose)
                 .map_err(|e| format!("{e:?}"))?;
             integrate_ms.push(tick.elapsed().as_secs_f64() * 1e3);
@@ -545,10 +567,12 @@ fn main() -> Result<(), BoxError> {
         std::env::consts::ARCH
     );
     eprintln!(
-        "volume {} blocks ({:.0} MB); surface {} points; mesh {} vertices, {} triangles ({:.0} ms); wrote {ply_path}",
+        "volume {} blocks ({:.0} MB); surface {} voxels at the end, {} ever, {} revised away; mesh {} vertices, {} triangles ({:.0} ms); wrote {ply_path}",
         volume.block_count(),
         volume.memory_bytes() as f64 / 1e6,
+        surface.iter().filter(|p| p[5] < 0.0).count(),
         surface.len(),
+        surface.iter().filter(|p| p[5] >= 0.0).count(),
         mesh.positions.len(),
         mesh.triangles.len(),
         mesh_ms
@@ -581,23 +605,45 @@ fn main() -> Result<(), BoxError> {
     Ok(())
 }
 
-/// Adds the surface voxels not seen before, with the frame they appeared at.
+/// Records the surface's life: a surface voxel that appears gets an entry
+/// `[x, y, z, grey, appeared, gone]` (`gone` -1 while it lasts), and one
+/// that later views carve away or overturn gets its `gone` frame. A voxel
+/// that comes back gets a new entry.
 fn snapshot(
     volume: &TsdfVolume,
     cloud: &mut PointCloud,
-    seen: &mut HashMap<[i32; 3], ()>,
-    surface: &mut Vec<[f64; 5]>,
+    alive: &mut HashMap<[i32; 3], usize>,
+    surface: &mut Vec<[f64; 6]>,
     frame: usize,
     voxel: f32,
     min_weight: f32,
 ) {
     extract_surface_points(volume, &CloudConfig { min_weight }, cloud);
+    let mut now: HashMap<[i32; 3], usize> = HashMap::with_capacity(cloud.positions.len());
     for (i, p) in cloud.positions.iter().enumerate() {
         let key = p.map(|v| (v / voxel).floor() as i32);
-        if seen.insert(key, ()).is_none() {
-            let grey = cloud.grey.get(i).copied().unwrap_or(128);
-            let r = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
-            surface.push([r(p[0]), r(p[1]), r(p[2]), f64::from(grey), frame as f64]);
+        let entry = match alive.get(&key) {
+            Some(&entry) => entry,
+            None => {
+                let grey = cloud.grey.get(i).copied().unwrap_or(128);
+                let r = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
+                surface.push([
+                    r(p[0]),
+                    r(p[1]),
+                    r(p[2]),
+                    f64::from(grey),
+                    frame as f64,
+                    -1.0,
+                ]);
+                surface.len() - 1
+            }
+        };
+        now.insert(key, entry);
+    }
+    for (key, &entry) in alive.iter() {
+        if !now.contains_key(key) {
+            surface[entry][5] = frame as f64;
         }
     }
+    *alive = now;
 }
