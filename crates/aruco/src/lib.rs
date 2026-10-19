@@ -184,8 +184,8 @@ pub use pose::{
     MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs, PoseCovariance, RefinedPoseArgs,
     TagCornersArgs, TagPose, TagPoseEstimator, TagPoseSolution, TagPoseSolutions, TagPoses,
     estimate_tag_homography, estimate_tag_homography_from_corners, estimate_tag_pose,
-    estimate_tag_pose_from_corners, estimate_tag_pose_solution, pose_covariance,
-    project_tag_corners,
+    estimate_tag_pose_from_corners, estimate_tag_pose_solution, multi_tag_covariance,
+    pose_covariance, project_tag_corners,
 };
 pub use predecode_pregate::{
     apriltag16h5_predecode_tables, build_dictionary_key_bits16, build_dictionary_min_hamming16,

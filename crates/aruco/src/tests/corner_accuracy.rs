@@ -393,3 +393,71 @@ fn corner_timing_cpu() {
     }
     assert!(sink.is_finite());
 }
+
+/// Accuracy against tag size: the crossover where the band fit starts to
+/// beat the current refiner (`EIDOS_CORNER_REPORT`, same trials and noise
+/// as the looks above).
+#[test]
+#[ignore = "size sweep; set EIDOS_CORNER_REPORT"]
+fn corner_size_sweep() {
+    let Ok(path) = std::env::var("EIDOS_CORNER_REPORT") else {
+        return;
+    };
+    let dict = dictionary(ArucoDictionaryKind::AprilTag36h11);
+    let markers: Vec<_> = dict.marker_iter().collect();
+    let config = CornerRefinerConfig::DEFAULT;
+    let mut report =
+        String::from("side_px,input_rms,current_rms,band_rms,current_fail,band_fail\n");
+    for side_px in [12.0, 14.0, 16.0, 18.0, 20.0, 24.0, 28.0, 32.0, 40.0, 48.0] {
+        let look = Look {
+            name: "sweep",
+            side_px,
+            tilt: (12.0, 8.0),
+            blur: 0.8,
+            noise: 3.0,
+        };
+        let mut rng = Rng(0x51_7cc1_b727_220a ^ side_px.to_bits());
+        let (mut input, mut current, mut band) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut current_fail, mut band_fail) = (0usize, 0usize);
+        for _ in 0..TRIALS {
+            let marker = markers[(rng.uniform() * markers.len() as f64) as usize % markers.len()];
+            let scene = render(&look, marker.rotations[0], &mut rng);
+            let quad = ArucoQuad {
+                corners: scene.truth.map(|c| PointI {
+                    x: (c.x + (rng.uniform() as f32 - 0.5) * 4.0).round() as i32,
+                    y: (c.y + (rng.uniform() as f32 - 0.5) * 4.0).round() as i32,
+                }),
+            };
+            let quad_f = quad.corners.map(|p| PointF {
+                x: p.x as f32,
+                y: p.y as f32,
+            });
+            input.push(rms(&quad_f, &scene.truth));
+            let plane = StridedLuma::new(&scene.image, SIDE_PX, SIDE_PX, SIDE_PX).expect("plane");
+            let got = refine_quad_plane(plane, &quad, config);
+            if got.refined {
+                current.push(rms(&got.corners, &scene.truth));
+            } else {
+                current_fail += 1;
+                current.push(rms(&quad_f, &scene.truth));
+            }
+            let got = refine_quad_band(plane, &quad, config);
+            if got.refined {
+                band.push(rms(&got.corners, &scene.truth));
+            } else {
+                band_fail += 1;
+                band.push(rms(&quad_f, &scene.truth));
+            }
+        }
+        let mean = |v: &[f64]| v.iter().sum::<f64>() / v.len() as f64;
+        writeln!(
+            report,
+            "{side_px},{:.3},{:.3},{:.3},{current_fail},{band_fail}",
+            mean(&input),
+            mean(&current),
+            mean(&band)
+        )
+        .unwrap();
+    }
+    std::fs::write(path, report).expect("write report");
+}

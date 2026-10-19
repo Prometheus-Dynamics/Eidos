@@ -10,11 +10,12 @@ use eidos_aruco::{
     RefinedQuad, TagCornersArgs, TagPoseEstimator, TagPoseSolution, TagPoseSolutions,
 };
 use eidos_calibration::{
-    CalibrationStatus, PixelCoordinate, Point3, Quaternion, RodriguesVector, RotationMatrix3,
-    Se3Transform, Translation3, flu_from_optical, flu_pose_from_optical, optical_from_flu,
-    optical_pose_from_flu, project_camera_point_checked, rodrigues_to_matrix,
-    rotation_angle_between, rotation_matrix_from_quaternion, se3_compose, se3_inverse,
-    se3_quaternion, square_object_corners, transform_point,
+    CalibrationStatus, MultiTagTagPose, PixelCoordinate, Point3, PoseCandidate, Quaternion,
+    RodriguesVector, RotationMatrix3, Se3Transform, SquarePoseSolution, Translation3,
+    flu_from_optical, flu_pose_from_optical, optical_from_flu, optical_pose_from_flu,
+    project_camera_point_checked, rodrigues_to_matrix, rotation_angle_between,
+    rotation_matrix_from_quaternion, se3_compose, se3_inverse, se3_quaternion,
+    square_object_corners, transform_point,
 };
 
 const WIDTH: f64 = 1280.0;
@@ -667,4 +668,128 @@ fn pose_covariance_predicts_the_spread_of_noisy_solutions() {
     let ratio_z = spread(&dz) / predicted[5][5].sqrt();
     assert!((0.8..1.25).contains(&ratio_x), "x spread ratio {ratio_x}");
     assert!((0.8..1.25).contains(&ratio_z), "z spread ratio {ratio_z}");
+}
+
+#[test]
+fn multi_tag_covariance_predicts_the_spread_of_the_joint_pose() {
+    let mut rng = Rng(0x7a9_0004);
+    let known = wall_tags();
+    let calibration = pinhole();
+    let identity = RotationMatrix3 {
+        m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    };
+    let reference_from_camera = pose(identity, [0.0, 0.0, 0.0]);
+    let camera_from_reference = se3_inverse(reference_from_camera);
+    let clean = wall_view(&known, &reference_from_camera, &calibration);
+    assert_eq!(clean.len(), 4, "all wall tags visible");
+    let sigma = 0.5;
+    let predicted = eidos_aruco::multi_tag_covariance(
+        &joint_truth(&known, &camera_from_reference, &calibration),
+        &known,
+        &calibration,
+        sigma,
+    )
+    .expect("a joint covariance");
+    let mut estimator = MultiTagPoseEstimator::new(known.clone(), MultiTagPoseConfig::default());
+    let mut out = MultiTagPose::default();
+    let (mut dx, mut dz) = (Vec::new(), Vec::new());
+    for _ in 0..300 {
+        let mut view = clean.clone();
+        for (_, corners) in &mut view {
+            add_noise(corners, &mut rng, sigma);
+        }
+        let detections = ArucoDetections {
+            items: view
+                .iter()
+                .map(|(id, _)| ArucoDetection2d {
+                    id: *id,
+                    rotation: 0,
+                    hamming_distance: 0,
+                    quad: ArucoQuad {
+                        corners: [PointI { x: 0, y: 0 }; 4],
+                    },
+                })
+                .collect(),
+        };
+        let refined = RefinedCorners {
+            items: view
+                .iter()
+                .map(|(_, corners)| RefinedQuad {
+                    corners: to_refined(corners),
+                    refined: true,
+                })
+                .collect(),
+        };
+        estimator
+            .apply_into(
+                MultiTagPoseArgs {
+                    tags: TagCornersArgs {
+                        detections: &detections,
+                        corners: Some(&refined),
+                        calibration: &calibration,
+                    },
+                    extrinsics: None,
+                },
+                &mut out,
+            )
+            .expect("solve");
+        assert!(out.valid, "joint solve valid");
+        dx.push(out.camera_from_reference.translation.x - camera_from_reference.translation.x);
+        dz.push(out.camera_from_reference.translation.z - camera_from_reference.translation.z);
+    }
+    let spread = |values: &[f64]| {
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (values.len() - 1) as f64).sqrt()
+    };
+    let ratio_x = spread(&dx) / predicted[3][3].sqrt();
+    let ratio_z = spread(&dz) / predicted[5][5].sqrt();
+    assert!(
+        (0.7..1.4).contains(&ratio_x),
+        "joint x spread ratio {ratio_x}"
+    );
+    assert!(
+        (0.7..1.4).contains(&ratio_z),
+        "joint z spread ratio {ratio_z}"
+    );
+}
+
+/// The solved-pose shell the covariance reads: its valid flag, the joint pose
+/// and the inlier tags, with their own poses from the noise-free view.
+fn joint_truth(
+    known: &KnownTagPoses,
+    camera_from_reference: &Se3Transform,
+    calibration: &CameraCalibration,
+) -> MultiTagPose {
+    let tags = known
+        .tags
+        .iter()
+        .map(|tag| MultiTagTagPose {
+            id: tag.id,
+            single: SquarePoseSolution {
+                best: PoseCandidate {
+                    camera_from_object: se3_compose(*camera_from_reference, tag.reference_from_tag),
+                    rms_px: 0.0,
+                },
+                alternative: None,
+                ambiguity: 0.0,
+            },
+            camera_from_tag: se3_compose(*camera_from_reference, tag.reference_from_tag),
+            rms_px: 0.0,
+            inlier: true,
+        })
+        .collect();
+    let _ = calibration;
+    MultiTagPose {
+        status: CalibrationStatus::Calibrated,
+        valid: true,
+        camera_from_reference: *camera_from_reference,
+        reference_from_camera: se3_inverse(*camera_from_reference),
+        reference_from_rig: None,
+        rms_px: 0.0,
+        inlier_tags: known.tags.len() as u32,
+        ambiguity: 0.0,
+        unknown_tags: 0,
+        unsolved_tags: 0,
+        tags,
+    }
 }

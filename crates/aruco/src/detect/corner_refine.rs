@@ -246,6 +246,18 @@ fn refine_from(
     config: CornerRefinerConfig,
     report: &mut CornerRefineReport,
 ) -> RefinedQuad {
+    // Tags of at least BAND_MIN_SIDE px: the all-pixel band fit, which beats
+    // the polished profile fit there on the synthetic renders; smaller tags
+    // keep the profile path. A failed band fit falls through to it.
+    if mean_side(coarse.corners) >= BAND_MIN_SIDE
+        && let Some(corners) = band_refine(plane, coarse.corners)
+    {
+        report.refined_count += 1;
+        return RefinedQuad {
+            corners,
+            refined: true,
+        };
+    }
     let mut clock = crate::stage_record::StageClock::start();
     let phases = &mut report.substage_ns;
     let Some(first) = refine_pass_timed(
@@ -662,13 +674,27 @@ pub(crate) fn refine_quad_band(
     }
 }
 
+/// Tags whose mean side is at least this many pixels take the band fit.
+/// Crossover on the synthetic size sweep: at 24 px the profile fit is still
+/// marginally better (0.177 against 0.185 px), from 28 px the band fit is.
+const BAND_MIN_SIDE: f32 = 26.0;
+
+fn mean_side(corners: [PointF; 4]) -> f32 {
+    (0..4)
+        .map(|k| distance(corners[k], corners[(k + 1) % 4]))
+        .sum::<f32>()
+        * 0.25
+}
+
+/// The band fit's two passes, `None` when either fails.
+fn band_refine(plane: StridedLuma<'_>, coarse: [PointF; 4]) -> Option<[PointF; 4]> {
+    band_pass(plane, coarse, BAND_RADIUS).and_then(|next| band_pass(plane, next, BAND_RADIUS_LAST))
+}
+
 /// Band half-width of the first and second band pass, in pixels.
-#[cfg(test)]
 const BAND_RADIUS: i32 = 3;
-#[cfg(test)]
 const BAND_RADIUS_LAST: i32 = 2;
 
-#[cfg(test)]
 fn band_pass(plane: StridedLuma<'_>, corners: [PointF; 4], radius: i32) -> Option<[PointF; 4]> {
     let centre = PointF {
         x: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) * 0.25,
