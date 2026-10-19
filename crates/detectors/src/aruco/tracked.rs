@@ -97,6 +97,8 @@
 //! heap allocation.
 
 use super::CoarseSearch;
+pub static STAGE_PROBE: [core::sync::atomic::AtomicU64; 8] = [const { core::sync::atomic::AtomicU64::new(0) }; 8];
+fn stage_probe(slot: usize, since: std::time::Instant) { STAGE_PROBE[slot].fetch_add(since.elapsed().as_nanos() as u64, core::sync::atomic::Ordering::Relaxed); }
 use super::coarse::CoarseSlices;
 use crate::EidosResult;
 use eidos_aruco::{
@@ -787,7 +789,9 @@ impl TrackedTagDetector {
         if plan.full_search.is_none() {
             report.tracked_pass = true;
             let early = slices.as_deref_mut();
+            let __t = std::time::Instant::now();
             report.level_pixels = self.windows_pass(args, false, early, &mut report, out)?;
+            stage_probe(0, __t);
             report.rois = self.search.rois().len();
             if tracking.loss_search == LossSearch::Recover
                 && self.tracker.fill_recovery_rois(detection_pairs(out)) > 0
@@ -797,7 +801,9 @@ impl TrackedTagDetector {
                 report.recovery_pass = true;
                 // The retry is at the mask offset (full search's threshold).
                 let mut recovered = core::mem::take(&mut self.recovered);
+                let __t = std::time::Instant::now();
                 let result = self.windows_pass(args, true, None, &mut report, &mut recovered);
+                stage_probe(1, __t);
                 report.level_pixels += *result.as_ref().unwrap_or(&0);
                 report.recovery_rois = self.search.rois().len();
                 report.rois += self.search.rois().len();
@@ -840,7 +846,9 @@ impl TrackedTagDetector {
                 &mut self.subpixel,
             );
             // The full search's detections; the window pass below adds to them.
+            let __t = std::time::Instant::now();
             self.decode_subpixel(args.frame, out)?;
+            stage_probe(2, __t);
             report.full_detections = out.validated.kept.items.len();
             self.full_pairs.clear();
             self.full_pairs.extend(detection_pairs(out));
@@ -890,7 +898,9 @@ impl TrackedTagDetector {
         // the small tracks are searched in their predicted windows on the
         // frame, and what they add is merged in.
         if plan.full_search.is_some() {
+            let __t = std::time::Instant::now();
             self.fine_track_windows(args, &mut report, out)?;
+            stage_probe(3, __t);
         }
         // The coarse pass, on the frame's final plan: a full search leaves it
         // due, and the next tracked frame with room for it ([`coarse_fits`],
@@ -902,7 +912,9 @@ impl TrackedTagDetector {
                 None if self.coarse_due && coarse_room && !report.recovery_pass => {
                     self.coarse_due = false;
                     let early = slices.as_deref_mut().map(|slices| &mut slices.coarse);
+                    let __t = std::time::Instant::now();
                     self.coarse_pass(args, &mut report, early, out)?;
+                    stage_probe(4, __t);
                 }
                 None => {}
             }
@@ -917,7 +929,9 @@ impl TrackedTagDetector {
             && report.coarse_pixels == 0
         {
             let early = slices.map(|slices| &mut slices.fine);
+            let __t = std::time::Instant::now();
             self.fine_band_pass(args, &mut report, early, out)?;
+            stage_probe(5, __t);
         }
         report.update = self.tracker.update(detection_pairs(out));
         if let Some(fine) = self.fine.as_ref() {
@@ -1237,7 +1251,11 @@ impl TrackedTagDetector {
             *out = TrackedTagOutput::default();
             return Ok((0, 0));
         };
-        fine.band(&mut self.stages, self.edge_offset, frame, out)
+        let __t = std::time::Instant::now();
+        let r = fine.band(&mut self.stages, self.edge_offset, frame, out);
+        stage_probe(6, __t);
+        STAGE_PROBE[7].fetch_add(1, core::sync::atomic::Ordering::Relaxed);
+        r
     }
 
     /// Every detection of a full-resolution search of the whole frame, at

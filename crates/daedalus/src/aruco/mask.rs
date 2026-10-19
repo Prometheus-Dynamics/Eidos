@@ -383,6 +383,7 @@ pub fn mask_prep_runs(
     state: &mut MaskPrepRunsState,
     ctx: &ExecutionContext,
 ) -> Result<Arc<Runs>, NodeError> {
+    let _probe = crate::NodeProbe::new(7);
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;

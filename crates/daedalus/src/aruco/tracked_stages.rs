@@ -406,6 +406,7 @@ pub fn track_plan(
     ),
     NodeError,
 > {
+    let _probe = crate::NodeProbe::new(0);
     let TrackPlanState {
         built,
         track,
@@ -415,10 +416,12 @@ pub fn track_plan(
         telemetry,
     } = state;
     let start = telemetry.start();
+    let __p = crate::NodeProbe::new(12);
     let shape = config.shape();
     // Rebuilt (tracks dropped) only when a parameter other than the
     // per-frame `full_search` request changes.
     if *built != Some(shape) || track.is_none() || cue.is_none() {
+        
         let tracker = TagTracker::new(config.tracker());
         match track {
             Some(track) => {
@@ -433,6 +436,8 @@ pub fn track_plan(
     let (Some(track), Some(cue)) = (track.as_ref(), cue.as_mut()) else {
         return Err(NodeError::Handler("track plan state".into()));
     };
+    drop(__p);
+    let __p = crate::NodeProbe::new(13);
     let (frame_width, frame_height) = frame_size(&frame);
     track.lock_fine_seen()?.clear();
     let mut tracker = track.lock()?;
@@ -450,7 +455,10 @@ pub fn track_plan(
     } else {
         None
     };
+    drop(__p);
+    let __p = crate::NodeProbe::new(14);
     let plan = tracker.plan_frame(frame_width, frame_height, change);
+    drop(__p);
     let (full_frame, planned) = if plan.full_search.is_some() {
         (Some(Arc::clone(&frame)), None)
     } else {
@@ -532,6 +540,7 @@ pub fn track_windows(
     state: &mut TrackWindowsState,
     ctx: &ExecutionContext,
 ) -> Result<Option<Arc<Quads>>, NodeError> {
+    let _probe = crate::NodeProbe::new(1);
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -662,6 +671,7 @@ pub fn track_loss(
     ),
     NodeError,
 > {
+    let _probe = crate::NodeProbe::new(2);
     let mut tracker = track.lock()?;
     let pairs = tracked_pairs(&detections.detections.items, &refined_corners.corners.items);
     match tracker.config().loss_search {
@@ -760,6 +770,7 @@ pub fn track_coarse(
     ),
     NodeError,
 > {
+    let _probe = crate::NodeProbe::new(3);
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -967,6 +978,7 @@ pub fn track_fine_windows(
     state: &mut TrackFineWindowsState,
     ctx: &ExecutionContext,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+    let _probe = crate::NodeProbe::new(4);
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -1086,6 +1098,7 @@ pub fn track_fine_band(
     ),
     NodeError,
 > {
+    let _probe = crate::NodeProbe::new(5);
     // The shared frame, for its level shared across the stages.
     let shared_frame = frame;
     let frame: &FrameLease = &shared_frame;
@@ -1109,9 +1122,11 @@ pub fn track_fine_band(
     } = state;
     let start = telemetry.start();
     let mask = config.mask();
+    let __p = crate::NodeProbe::new(13);
     let (level, _) = source
         .select(&shared_frame, mask.pyramid_level, mask.downscale_missing)
         .map_err(node_error)?;
+    drop(__p);
     let frame_dims = (windows.frame_width, windows.frame_height);
     let level_size = frame_size(level);
     // The coarse pass takes the frame when it is due and has room
@@ -1122,9 +1137,13 @@ pub fn track_fine_band(
     if coarse_runs || !fine_band_fits(&windows.windows, frame_dims, level_size) {
         return Ok((None, None, None));
     }
+    let __p = crate::NodeProbe::new(14);
     let detector = stage.get(config.shape(), TrackedDetectConfig::detector);
+    drop(__p);
     let (_, pixels) = detector.fine_band_into(frame, out).map_err(node_error)?;
+    let __p = crate::NodeProbe::new(15);
     let (kept, rejected, refined) = outputs.fill(out, frame_size(frame))?;
+    drop(__p);
     telemetry.record(ctx, start, "track_fine_band", Some(frame), || {
         StageReport::new(
             StageSub::None,
@@ -1190,6 +1209,7 @@ pub fn track_update(
     band_refined_corners: Option<Arc<RefinedCorners>>,
     state: &mut TrackUpdateState,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>, Arc<RefinedCorners>), NodeError> {
+    let _probe = crate::NodeProbe::new(6);
     let mut tracker = track.lock()?;
     // The pass whose detections join the search's: the recovery pass's (or,
     // with `same_frame`, the second full search's in place of them).

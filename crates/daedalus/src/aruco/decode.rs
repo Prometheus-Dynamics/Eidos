@@ -146,6 +146,7 @@ pub fn decode(
     state: &mut DecodeState,
     ctx: &ExecutionContext,
 ) -> Result<Arc<Detections>, NodeError> {
+    let _probe = crate::NodeProbe::new(9);
     check_frame(frame, quads.frame_width, quads.frame_height)?;
     let DecodeState {
         stage,
@@ -320,6 +321,7 @@ pub fn validate(
     state: &mut ValidateState,
     ctx: &ExecutionContext,
 ) -> Result<(Arc<Detections>, Arc<RejectedMarkers>), NodeError> {
+    let _probe = crate::NodeProbe::new(10);
     check_frame(frame, detections.frame_width, detections.frame_height)?;
     let ValidateState {
         stage,
@@ -496,6 +498,7 @@ pub fn refine(
     state: &mut RefineState,
     ctx: &ExecutionContext,
 ) -> Result<Arc<RefinedCorners>, NodeError> {
+    let _probe = crate::NodeProbe::new(11);
     check_frame(frame, detections.frame_width, detections.frame_height)?;
     let RefineState {
         stage,

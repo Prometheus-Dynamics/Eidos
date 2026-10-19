@@ -207,3 +207,16 @@ pub fn install(registry: &mut PluginRegistry) -> PluginResult<()> {
     }
     registry.install(&EidosPlugin::new())
 }
+
+/// Probe (not for commit): wall time per stage node body.
+pub static NODE_PROBE: [std::sync::atomic::AtomicU64; 16] = [const { std::sync::atomic::AtomicU64::new(0) }; 16];
+pub const NODE_PROBE_NAMES: &[&str] = &["track_plan", "track_windows", "track_loss", "track_coarse", "track_fine_windows", "track_fine_band", "track_update", "mask_prep_runs", "quads_from_runs", "decode", "validate", "refine"];
+pub static NODE_CALLS: [std::sync::atomic::AtomicU64; 16] = [const { std::sync::atomic::AtomicU64::new(0) }; 16];
+pub static NODE_CURRENT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(99);
+pub(crate) struct NodeProbe(usize, std::time::Instant);
+impl NodeProbe {
+    pub(crate) fn new(slot: usize) -> Self { if slot < 12 { NODE_CURRENT.store(slot, std::sync::atomic::Ordering::Relaxed); } Self(slot, std::time::Instant::now()) }
+}
+impl Drop for NodeProbe {
+    fn drop(&mut self) { if self.0 < 12 { NODE_CURRENT.store(99, std::sync::atomic::Ordering::Relaxed); } NODE_CALLS[self.0].fetch_add(1, std::sync::atomic::Ordering::Relaxed); NODE_PROBE[self.0].fetch_add(self.1.elapsed().as_nanos() as u64, std::sync::atomic::Ordering::Relaxed); }
+}

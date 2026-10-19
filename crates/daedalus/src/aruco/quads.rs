@@ -248,6 +248,7 @@ pub fn quads_from_runs(
     state: &mut QuadsFromRunsState,
     ctx: &ExecutionContext,
 ) -> Result<Arc<Quads>, NodeError> {
+    let _probe = crate::NodeProbe::new(8);
     let QuadsFromRunsState {
         stage,
         outputs,
