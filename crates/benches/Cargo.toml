@@ -72,6 +72,10 @@ name = "features_bench"
 path = "src/bin/features_bench.rs"
 
 [[bin]]
+name = "lk_track_bench"
+path = "src/bin/lk_track_bench.rs"
+
+[[bin]]
 name = "myra_ops_bench"
 path = "src/bin/myra_ops_bench.rs"
 
