@@ -195,6 +195,9 @@ stage-timing = [
     "run-quads-substage-timing",
 ]
 
+# `lk_track_bench --stages`: the sparse Lucas-Kanade stage clocks.
+lk-stage-timing = ["eidos-motion/stage-timing"]
+
 [lints.rust]
 # `deny`, not `forbid`: support/heap_counter.rs is the one module allowed to
 # call dlsym and the preloaded heap-counter shim.
