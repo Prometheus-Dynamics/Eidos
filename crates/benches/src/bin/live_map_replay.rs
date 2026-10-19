@@ -33,10 +33,11 @@
 //! timings, for a viewer.
 use std::collections::{BTreeMap, HashMap};
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Write};
 use std::time::Instant;
 
 use eidos_aruco::ArucoDictionaryKind;
+use eidos_benches::{HeapCounter, HeapCounterStats, heap_counter};
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig, KnownTag,
     KnownTagPoses, LensModel, PixelCoordinate, PnpRansacConfig, PnpRefineConfig, Point2, Point3,
@@ -51,8 +52,8 @@ use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFor
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
 use eidos_estimation::{
-    FactorGraph, PixelObservation, RigCamera as GraphCamera, Sim3Config, Sim3Constraint,
-    Sim3NodeId, Sim3PoseGraph, Solver, SolverConfig, Timestamp, sim3_from_se3,
+    FactorGraph, LandmarkId, PixelObservation, PoseId, RigCamera as GraphCamera, Sim3Config,
+    Sim3Constraint, Sim3NodeId, Sim3PoseGraph, Solver, SolverConfig, Timestamp, sim3_from_se3,
 };
 
 use eidos_features::{
@@ -317,17 +318,87 @@ fn projection(reference_from_camera: &Se3Transform) -> ProjectionMatrix3x4 {
 struct Stages {
     names: Vec<&'static str>,
     ms: Vec<Vec<(usize, f64)>>,
+    /// Heap counter from the `tools/heap_counter` shim, when preloaded. Each
+    /// stage's allocations are those made since the previous `add`.
+    heap: Option<HeapCounter>,
+    heap_mark: HeapCounterStats,
+    /// Per stage: (frame, allocation calls, peak live bytes above the mark).
+    heap_ms: Vec<Vec<(usize, u64, u64)>>,
 }
 
 impl Stages {
+    fn new() -> Self {
+        let heap = heap_counter();
+        let heap_mark = heap.map(|h| h.snapshot()).unwrap_or_default();
+        Self {
+            heap,
+            heap_mark,
+            ..Self::default()
+        }
+    }
+
     fn add(&mut self, frame: usize, name: &'static str, since: Instant) {
         let ms = since.elapsed().as_secs_f64() * 1e3;
+        let (mut allocs, mut peak) = (0, 0);
+        if let Some(heap) = self.heap {
+            let now = heap.snapshot();
+            allocs = now.allocs.saturating_sub(self.heap_mark.allocs);
+            peak = now
+                .peak_live_bytes
+                .saturating_sub(self.heap_mark.live_bytes);
+            heap.reset_peak();
+            self.heap_mark = heap.snapshot();
+        }
         match self.names.iter().position(|n| *n == name) {
-            Some(i) => self.ms[i].push((frame, ms)),
+            Some(i) => {
+                self.ms[i].push((frame, ms));
+                self.heap_ms[i].push((frame, allocs, peak));
+            }
             None => {
                 self.names.push(name);
                 self.ms.push(vec![(frame, ms)]);
+                self.heap_ms.push(vec![(frame, allocs, peak)]);
             }
+        }
+    }
+
+    /// Steady-state heap: allocation calls per frame (summed over the
+    /// frames after the first 100, divided by their number) and per call of
+    /// the stage (stages that run on some frames only, such as the window
+    /// adjustment, also show their mean per call).
+    fn report_heap(&self, frames: usize) {
+        if self.heap.is_none() {
+            return;
+        }
+        let steady_frames = frames.saturating_sub(100).max(1) as f64;
+        eprintln!("heap, steady state (frames >= 100):");
+        eprintln!(
+            "  {:<14} {:>12} {:>12} {:>14}",
+            "stage", "allocs/frame", "calls", "allocs/call"
+        );
+        let mut total = 0.0;
+        for (name, rows) in self.names.iter().zip(&self.heap_ms) {
+            let steady: Vec<&(usize, u64, u64)> = rows.iter().filter(|r| r.0 >= 100).collect();
+            if steady.is_empty() {
+                continue;
+            }
+            let calls = steady.len() as f64;
+            let allocs: f64 = steady.iter().map(|r| r.1 as f64).sum();
+            total += allocs / steady_frames;
+            eprintln!(
+                "  {name:<14} {:>12.1} {calls:>12.0} {:>14.1}",
+                allocs / steady_frames,
+                allocs / calls
+            );
+        }
+        eprintln!("  {:<14} {total:>12.1}", "total");
+        if let Some(heap) = self.heap {
+            let now = heap.snapshot();
+            eprintln!(
+                "  heap at end: live {:.1} MB, peak live {:.1} MB",
+                now.live_bytes as f64 / 1e6,
+                now.peak_live_bytes as f64 / 1e6
+            );
         }
     }
 
@@ -345,14 +416,28 @@ impl Stages {
         }
     }
 
-    /// Each stage's times as `[frame, ms]` pairs, for the JSON output.
-    fn json(&self) -> serde_json::Value {
-        self.names
-            .iter()
-            .zip(&self.ms)
-            .map(|(name, ms)| ((*name).to_string(), serde_json::json!(ms)))
-            .collect::<serde_json::Map<_, _>>()
-            .into()
+    /// Writes each stage's times as `[frame, ms]` pairs, as an object with
+    /// its keys sorted.
+    fn write_json(&self, out: &mut impl std::io::Write) -> Result<(), BoxError> {
+        let mut order: Vec<usize> = (0..self.names.len()).collect();
+        order.sort_by_key(|&i| self.names[i]);
+        out.write_all(b"{")?;
+        for (n, &i) in order.iter().enumerate() {
+            if n > 0 {
+                out.write_all(b",")?;
+            }
+            serde_json::to_writer(&mut *out, self.names[i])?;
+            out.write_all(b":[")?;
+            for (m, (frame, ms)) in self.ms[i].iter().enumerate() {
+                if m > 0 {
+                    out.write_all(b",")?;
+                }
+                serde_json::to_writer(&mut *out, &(frame, ms))?;
+            }
+            out.write_all(b"]")?;
+        }
+        out.write_all(b"}")?;
+        Ok(())
     }
 }
 
@@ -374,10 +459,125 @@ fn pose_distance(a: &Se3Transform, b: &Se3Transform) -> f64 {
     t + 0.5 * ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos()
 }
 
+/// The window's pose variable of keyframe `frame`, if it is in the window.
+fn ba_pose(window: &[(usize, PoseId)], frame: usize) -> Option<PoseId> {
+    window.iter().find(|(f, _)| *f == frame).map(|(_, id)| *id)
+}
+
+/// Working storage of [`refine_gated`]: one refinement's correspondences and
+/// which of all the correspondences are still kept.
+#[derive(Default)]
+struct GateScratch {
+    object: Vec<Point3>,
+    image: Vec<PixelCoordinate>,
+    keep: Vec<bool>,
+}
+
+impl GateScratch {
+    fn subset(&mut self, object: &[Point3], image: &[PixelCoordinate]) {
+        self.object.clear();
+        self.image.clear();
+        for n in 0..object.len() {
+            if self.keep[n] {
+                self.object.push(object[n]);
+                self.image.push(image[n]);
+            }
+        }
+    }
+}
+
+/// Refines the pose from the starting guess `start` in two gates, 12 px and
+/// then [`INLIER_PX`]: each gate refines on the kept correspondences and then
+/// keeps those within the gate of the new pose (the first `tag_points`, the
+/// tag corners, always). Returns the object-from-camera pose, its error and
+/// the number kept; `gate.keep` holds the kept flags.
+#[allow(clippy::too_many_arguments)]
+fn refine_gated(
+    start: Se3Transform,
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    tag_points: usize,
+    calibration: &CameraCalibration,
+    camera: &RigCamera,
+    refine: PnpRefineConfig,
+    gate: &mut GateScratch,
+) -> Option<(Se3Transform, f64, usize)> {
+    let enough = |n: usize| n >= 6 || (tag_points >= 4 && n >= 4);
+    let mut camera_from_reference = se3_inverse(start);
+    gate.keep.clear();
+    gate.keep.resize(object.len(), true);
+    for radius in [12.0, INLIER_PX] {
+        gate.subset(object, image);
+        if !enough(gate.object.len()) {
+            return None;
+        }
+        let result = refine_pose_lm(
+            &gate.object,
+            &gate.image,
+            calibration,
+            camera_from_reference,
+            refine,
+        )?;
+        camera_from_reference = result.camera_from_object;
+        for n in 0..object.len() {
+            gate.keep[n] = n < tag_points
+                || camera
+                    .project(apply(&camera_from_reference, object[n]))
+                    .is_some_and(|px| {
+                        ((px.u - image[n].u).powi(2) + (px.v - image[n].v).powi(2)).sqrt() < radius
+                    });
+        }
+    }
+    gate.subset(object, image);
+    if !enough(gate.object.len()) {
+        return None;
+    }
+    let result = refine_pose_lm(
+        &gate.object,
+        &gate.image,
+        calibration,
+        camera_from_reference,
+        refine,
+    )?;
+    let kept = gate.keep.iter().filter(|&&k| k).count();
+    Some((
+        se3_inverse(result.camera_from_object),
+        f64::INFINITY.min(result.rms_px),
+        kept,
+    ))
+}
+
+/// One sighting of a tracked corner. Every pixel is an `f32` detection or
+/// flow result widened to `f64`, so storing the `f32` is exact and halves
+/// the memory of a long track.
+#[derive(Clone, Copy)]
+struct Obs {
+    frame: u32,
+    u: f32,
+    v: f32,
+}
+
+impl Obs {
+    fn new(frame: usize, p: PixelCoordinate) -> Self {
+        Self {
+            frame: frame as u32,
+            u: p.u as f32,
+            v: p.v as f32,
+        }
+    }
+
+    fn px(self) -> PixelCoordinate {
+        PixelCoordinate {
+            u: f64::from(self.u),
+            v: f64::from(self.v),
+        }
+    }
+}
+
 /// One tracked image corner.
 struct Track {
     /// Every sighting: frame and pixel.
-    obs: Vec<(usize, PixelCoordinate)>,
+    obs: Vec<Obs>,
     point: Option<usize>,
     alive: bool,
 }
@@ -489,9 +689,19 @@ fn main() -> Result<(), BoxError> {
     let mut keyframe_sightings: BTreeMap<usize, Vec<Sighting>> = BTreeMap::new();
     let mut prev: Option<FrameLease> = None;
     let mut corners_buf: Vec<KeyPoint> = Vec::new();
+    let mut alive_idx: Vec<usize> = Vec::new();
+    let mut ba_graph = FactorGraph::new();
+    let mut gate = GateScratch::default();
+    let mut taken: Vec<PixelCoordinate> = Vec::new();
+    let mut best_keep: Vec<bool> = Vec::new();
+    let mut observations: Vec<RigTagObservation> = Vec::new();
+    let mut alternates: Vec<Se3Transform> = Vec::new();
+    let mut ba_poses: Vec<(usize, PoseId)> = Vec::new();
+    let mut ba_points: Vec<Option<LandmarkId>> = Vec::new();
+    let mut starts: Vec<MotionPoint> = Vec::new();
     let mut flow_out: Vec<SparseFlowObservation> = Vec::new();
     let mut frame_ms = Vec::new();
-    let mut stages = Stages::default();
+    let mut stages = Stages::new();
     // Relocalization: a BRIEF descriptor per map point, taken where the
     // point was made; a lost camera matches the frame's corners to them and
     // solves its pose with PnP and RANSAC.
@@ -501,6 +711,7 @@ fn main() -> Result<(), BoxError> {
     let mut pending_desc: Vec<KeyPoint> = Vec::new();
     let mut reloc_corners: Vec<KeyPoint> = Vec::new();
     let mut reloc_desc = BinaryDescriptors::new(32);
+    let mut described = BinaryDescriptors::new(32);
     let mut matcher = BruteForceMatcher::new(false);
     let mut knn = KnnMatches::default();
     let mut good_matches: Vec<DMatch> = Vec::new();
@@ -535,17 +746,16 @@ fn main() -> Result<(), BoxError> {
 
         // Track corners from the previous frame.
         if let Some(prev) = prev.as_ref() {
-            let alive: Vec<usize> = (0..tracks.len()).filter(|&i| tracks[i].alive).collect();
-            let starts: Vec<MotionPoint> = alive
-                .iter()
-                .map(|&i| {
-                    let p = tracks[i].obs.last().expect("observed").1;
-                    MotionPoint {
-                        x: p.u as f32,
-                        y: p.v as f32,
-                    }
-                })
-                .collect();
+            alive_idx.clear();
+            alive_idx.extend((0..tracks.len()).filter(|&i| tracks[i].alive));
+            starts.clear();
+            starts.extend(alive_idx.iter().map(|&i| {
+                let p = tracks[i].obs.last().expect("observed").px();
+                MotionPoint {
+                    x: p.u as f32,
+                    y: p.v as f32,
+                }
+            }));
             if !starts.is_empty() {
                 // The previous frame's pyramid is reused when it was this
                 // tracker's last current frame.
@@ -559,14 +769,14 @@ fn main() -> Result<(), BoxError> {
                     FrameGeneration(frame as u64),
                     &mut flow_out,
                 )?;
-                for (&i, o) in alive.iter().zip(&flow_out) {
+                for (&i, o) in alive_idx.iter().zip(&flow_out) {
                     let (x, y) = (o.flow.end.x, o.flow.end.y);
                     let inside = x >= 4.0
                         && y >= 4.0
                         && x < args.width as f32 - 4.0
                         && y < args.height as f32 - 4.0;
                     if o.status == SparseFlowStatus::Tracked && o.error < 25.0 && inside {
-                        tracks[i].obs.push((
+                        tracks[i].obs.push(Obs::new(
                             frame,
                             PixelCoordinate {
                                 u: f64::from(x),
@@ -586,19 +796,20 @@ fn main() -> Result<(), BoxError> {
         // there is no prediction; then refined on everything mapped in view.
         // Constant velocity from the last two live outputs (the poses the
         // front end published, which map optimization does not rewrite).
-        let previous: Vec<(usize, Se3Transform)> = live
-            .iter()
-            .rev()
-            .take(2)
-            .map(|l| (l.frame, l.pose))
-            .collect();
+        let mut previous = [(0usize, se3_identity()); 2];
+        let mut previous_len = 0;
+        for l in live.iter().rev().take(2) {
+            previous[previous_len] = (l.frame, l.pose);
+            previous_len += 1;
+        }
+        let previous = &previous[..previous_len];
         // Coasting: a prediction survives up to `COAST` frames without a
         // pose, so a few blurred frames do not lose the camera.
         let last_pose = previous
             .first()
             .filter(|(f, _)| frame - f <= COAST)
             .map(|(_, p)| *p);
-        let mut predicted = match previous.as_slice() {
+        let mut predicted = match previous {
             [(f1, p1), (f0, p0)] if frame - f1 <= COAST && f1 - f0 <= 3 => {
                 // The last motion per frame, carried over the frames since.
                 let step = se3_compose(se3_inverse(*p0), *p1);
@@ -620,27 +831,30 @@ fn main() -> Result<(), BoxError> {
                 })
                 .collect(),
         );
-        let visible: Vec<&Sighting> = sightings
+        let visible_count = sightings
             .iter()
             .filter(|s| tags.contains_key(&s.id))
-            .collect();
+            .count();
         let mut source = "predicted";
         let mut initial = predicted;
-        let mut alternates: Vec<Se3Transform> = Vec::new();
+        alternates.clear();
         // The tags' own pose this frame when they leave no doubt: two tags
         // or more, or one that is not ambiguous.
         let mut tag_pose: Option<Se3Transform> = None;
-        if !visible.is_empty() {
-            let observations: Vec<RigTagObservation> = visible
-                .iter()
-                .map(|s| RigTagObservation {
-                    camera: 0,
-                    tag: TagCorners {
-                        id: s.id,
-                        corners: s.corners,
-                    },
-                })
-                .collect();
+        if visible_count > 0 {
+            observations.clear();
+            observations.extend(
+                sightings
+                    .iter()
+                    .filter(|s| tags.contains_key(&s.id))
+                    .map(|s| RigTagObservation {
+                        camera: 0,
+                        tag: TagCorners {
+                            id: s.id,
+                            corners: s.corners,
+                        },
+                    }),
+            );
             if tag_solver.solve_into(&observations, &rig, &mapped, frame as u64, &mut estimate) {
                 initial = Some(estimate.pose.reference_from_rig);
                 if estimate.inlier_tags >= 2 || estimate.ambiguity < 0.25 {
@@ -649,8 +863,9 @@ fn main() -> Result<(), BoxError> {
                 // One tag seen nearly head-on fits two poses about equally:
                 // both become starting guesses, and the motion so far
                 // breaks the tie (below).
-                if let [s] = visible.as_slice()
+                if visible_count == 1
                     && estimate.ambiguity > 0.25
+                    && let Some(s) = sightings.iter().find(|s| tags.contains_key(&s.id))
                     && let Some(&(reference_from_tag, _)) = tags.get(&s.id)
                     && let Some(sol) = solve_square_pnp(&s.corners, side, &calibration, refine)
                 {
@@ -723,7 +938,7 @@ fn main() -> Result<(), BoxError> {
                     // The inliers become tracks of their points again.
                     for &i in &found.inliers {
                         tracks.push(Track {
-                            obs: vec![(frame, image[i])],
+                            obs: vec![Obs::new(frame, image[i])],
                             point: Some(owner[i]),
                             alive: true,
                         });
@@ -746,7 +961,7 @@ fn main() -> Result<(), BoxError> {
             })
         });
         if let (Some(tag_pose), Some(last), Some(reached)) = (closing, last_tag_frame, predicted)
-            && !visible.is_empty()
+            && visible_count > 0
             && frame - last > LOOP_GAP
             && let Some(&anchor) = poses.get(&last)
         {
@@ -923,12 +1138,12 @@ fn main() -> Result<(), BoxError> {
             }
             let tag_points = object.len();
             for (i, t) in tracks.iter().enumerate() {
-                if !t.alive || t.obs.last().map(|o| o.0) != Some(frame) {
+                if !t.alive || t.obs.last().map(|o| o.frame as usize) != Some(frame) {
                     continue;
                 }
                 if let Some(p) = t.point {
                     object.push(points[p].p);
-                    image.push(t.obs.last().expect("observed").1);
+                    image.push(t.obs.last().expect("observed").px());
                     owners.push(Some(i));
                 }
             }
@@ -942,51 +1157,13 @@ fn main() -> Result<(), BoxError> {
                 // Tag corners are always kept. The guess that keeps the most
                 // points (then the smaller error) wins; only its rejects lose
                 // their 3D point.
-                let stage = |start: Se3Transform| -> Option<(Se3Transform, f64, Vec<bool>)> {
-                    let mut camera_from_reference = se3_inverse(start);
-                    let mut keep = vec![true; object.len()];
-                    let mut rms = f64::INFINITY;
-                    for gate in [12.0, INLIER_PX] {
-                        let (o, i): (Vec<Point3>, Vec<PixelCoordinate>) = (0..object.len())
-                            .filter(|&n| keep[n])
-                            .map(|n| (object[n], image[n]))
-                            .unzip();
-                        if !enough(o.len(), tag_points) {
-                            return None;
-                        }
-                        let result =
-                            refine_pose_lm(&o, &i, &calibration, camera_from_reference, refine)?;
-                        camera_from_reference = result.camera_from_object;
-                        for n in 0..object.len() {
-                            keep[n] = n < tag_points
-                                || camera
-                                    .project(apply(&camera_from_reference, object[n]))
-                                    .is_some_and(|px| {
-                                        ((px.u - image[n].u).powi(2) + (px.v - image[n].v).powi(2))
-                                            .sqrt()
-                                            < gate
-                                    });
-                        }
-                    }
-                    let (o, i): (Vec<Point3>, Vec<PixelCoordinate>) = (0..object.len())
-                        .filter(|&n| keep[n])
-                        .map(|n| (object[n], image[n]))
-                        .unzip();
-                    if !enough(o.len(), tag_points) {
-                        return None;
-                    }
-                    let result =
-                        refine_pose_lm(&o, &i, &calibration, camera_from_reference, refine)?;
-                    rms = rms.min(result.rms_px);
-                    Some((se3_inverse(result.camera_from_object), rms, keep))
-                };
-                let mut best: Option<(Se3Transform, f64, Vec<bool>)> = None;
+                let mut best: Option<(Se3Transform, f64, usize)> = None;
                 // The most points kept wins; then the error plus 5 px per
                 // metre away from the prediction, which decides between the
                 // near-equal fits of an ambiguous view.
-                let score = |c: &(Se3Transform, f64, Vec<bool>)| {
-                    let motion = predicted.map_or(0.0, |p| 5.0 * pose_distance(&c.0, &p));
-                    (c.2.iter().filter(|&&x| x).count(), -(c.1 + motion))
+                let score = |pose: &Se3Transform, rms: f64, kept: usize| {
+                    let motion = predicted.map_or(0.0, |p| 5.0 * pose_distance(pose, &p));
+                    (kept, -(rms + motion))
                 };
                 let starts = [Some(initial), last_pose, predicted]
                     .into_iter()
@@ -995,21 +1172,31 @@ fn main() -> Result<(), BoxError> {
                 for start in starts {
                     // Only acceptable fits compete: a closer pose that fits
                     // badly must not beat a good fit.
-                    if let Some(candidate) = stage(start)
-                        && candidate.1 < 4.0
-                        && best.as_ref().is_none_or(|b| score(&candidate) > score(b))
+                    if let Some((pose, rms, kept)) = refine_gated(
+                        start,
+                        &object,
+                        &image,
+                        tag_points,
+                        &calibration,
+                        &camera,
+                        refine,
+                        &mut gate,
+                    ) && rms < 4.0
+                        && best.is_none_or(|b| score(&pose, rms, kept) > score(&b.0, b.1, b.2))
                     {
-                        best = Some(candidate);
+                        best = Some((pose, rms, kept));
+                        best_keep.clear();
+                        best_keep.extend_from_slice(&gate.keep);
                     }
                 }
                 why = (
                     "error too large",
-                    best.as_ref().map_or(f64::INFINITY, |b| b.1),
+                    best.map_or(f64::INFINITY, |b| b.1),
                     object.len(),
                 );
-                if let Some((pose, rms, keep)) = best {
+                if let Some((pose, rms, _)) = best {
                     for (n, owner) in owners.iter().enumerate() {
-                        if !keep[n]
+                        if !best_keep[n]
                             && let Some(track) = owner
                         {
                             tracks[*track].point = None;
@@ -1017,7 +1204,7 @@ fn main() -> Result<(), BoxError> {
                     }
                     let used_points = owners
                         .iter()
-                        .zip(&keep)
+                        .zip(&best_keep)
                         .filter(|(o, k)| o.is_some() && **k)
                         .count();
                     if rms < 4.0 {
@@ -1144,11 +1331,17 @@ fn main() -> Result<(), BoxError> {
                 if !t.alive || t.point.is_some() || t.obs.len() < 6 {
                     continue;
                 }
-                let (f1, p1) = *t.obs.last().expect("observed");
+                let last = *t.obs.last().expect("observed");
+                let (f1, p1) = (last.frame as usize, last.px());
                 if f1 != frame {
                     continue;
                 }
-                let Some(&(f0, p0)) = t.obs.iter().find(|o| poses.contains_key(&o.0)) else {
+                let Some((f0, p0)) = t
+                    .obs
+                    .iter()
+                    .map(|o| (o.frame as usize, o.px()))
+                    .find(|o| poses.contains_key(&o.0))
+                else {
                     continue;
                 };
                 let (a, b) = (poses[&f0], pose);
@@ -1208,7 +1401,6 @@ fn main() -> Result<(), BoxError> {
                 });
             }
             if !pending_desc.is_empty() {
-                let mut described = BinaryDescriptors::new(32);
                 brief.compute(
                     GreyImage::from_frame(&current)?,
                     &mut pending_desc,
@@ -1236,38 +1428,49 @@ fn main() -> Result<(), BoxError> {
                     .copied()
                     .collect();
                 if window.len() >= 3 {
-                    let mut graph = FactorGraph::new();
+                    ba_graph.clear();
+                    let graph = &mut ba_graph;
                     let cam = graph.add_camera(GraphCamera::at_body_origin(calibration));
-                    let mut pose_ids = BTreeMap::new();
+                    ba_poses.clear();
                     for (n, &f) in window.iter().enumerate() {
                         let id = graph.add_pose(poses[&f]);
                         if n == 0 {
                             graph.set_pose_fixed(id, true)?;
                         }
-                        pose_ids.insert(f, id);
+                        ba_poses.push((f, id));
                     }
-                    let mut point_ids = BTreeMap::new();
+                    ba_points.clear();
+                    ba_points.resize(points.len(), None);
                     for t in tracks.iter() {
                         let Some(p) = t.point else { continue };
-                        let seen: Vec<&(usize, PixelCoordinate)> = t
+                        let seen = t
                             .obs
                             .iter()
-                            .filter(|o| pose_ids.contains_key(&o.0))
-                            .collect();
-                        if seen.len() < 2 {
+                            .filter(|o| ba_pose(&ba_poses, o.frame as usize).is_some())
+                            .count();
+                        if seen < 2 {
                             continue;
                         }
-                        let id = *point_ids
-                            .entry(p)
-                            .or_insert_with(|| graph.add_landmark(points[p].p));
-                        for (f, px) in seen {
+                        let id = match ba_points[p] {
+                            Some(id) => id,
+                            None => {
+                                let id = graph.add_landmark(points[p].p);
+                                ba_points[p] = Some(id);
+                                id
+                            }
+                        };
+                        for o in &t.obs {
+                            let f = o.frame as usize;
+                            let Some(pose) = ba_pose(&ba_poses, f) else {
+                                continue;
+                            };
                             graph.add_reprojection(
-                                pose_ids[f],
+                                pose,
                                 cam,
                                 id,
                                 PixelObservation::isotropic(
-                                    Timestamp::from_nanos(*f as i64),
-                                    *px,
+                                    Timestamp::from_nanos(f as i64),
+                                    o.px(),
                                     1.0,
                                 ),
                                 RobustLoss::Huber { delta: 2.0 },
@@ -1299,7 +1502,7 @@ fn main() -> Result<(), BoxError> {
                             if let Some(ids) = tag_corner_ids.get(&s.id) {
                                 for (px, &l) in s.corners.iter().zip(ids) {
                                     graph.add_reprojection(
-                                        pose_ids[&f],
+                                        ba_pose(&ba_poses, f).expect("window pose"),
                                         cam,
                                         l,
                                         PixelObservation::isotropic(
@@ -1313,20 +1516,23 @@ fn main() -> Result<(), BoxError> {
                             }
                         }
                     }
+                    stages.add(frame, "BA graph", ba_tick);
+                    let solve_tick = Instant::now();
                     solver.solve(
-                        &mut graph,
+                        graph,
                         &SolverConfig {
                             max_iterations: 8,
                             ..SolverConfig::default()
                         },
                     );
-                    for (&f, &id) in &pose_ids {
+                    stages.add(frame, "BA solve", solve_tick);
+                    for &(f, id) in &ba_poses {
                         if let Some(p) = graph.pose(id) {
                             poses.insert(f, p);
                         }
                     }
-                    for (&p, &id) in &point_ids {
-                        if let Some(v) = graph.landmark(id) {
+                    for (p, id) in ba_points.iter().enumerate() {
+                        if let Some(v) = id.and_then(|id| graph.landmark(id)) {
                             points[p].p = v;
                         }
                     }
@@ -1335,16 +1541,17 @@ fn main() -> Result<(), BoxError> {
                     // anything more than 2 px off is no longer shown.
                     for t in tracks.iter_mut() {
                         let Some(p) = t.point else { continue };
-                        if !point_ids.contains_key(&p) {
+                        if ba_points[p].is_none() {
                             continue;
                         }
                         let point = points[p].p;
                         let worst = t
                             .obs
                             .iter()
-                            .filter(|o| pose_ids.contains_key(&o.0))
-                            .map(|(f, px)| {
-                                let in_camera = apply(&se3_inverse(poses[f]), point);
+                            .filter(|o| ba_pose(&ba_poses, o.frame as usize).is_some())
+                            .map(|o| {
+                                let (f, px) = (o.frame as usize, o.px());
+                                let in_camera = apply(&se3_inverse(poses[&f]), point);
                                 if in_camera.z <= 0.15 {
                                     return f64::INFINITY;
                                 }
@@ -1408,6 +1615,7 @@ fn main() -> Result<(), BoxError> {
                     }
                 }
             }
+            stages.add(frame, "map views", map_tick);
             if let Ok(fit) = calibrate_rig(
                 &[calibration],
                 &targets,
@@ -1451,16 +1659,17 @@ fn main() -> Result<(), BoxError> {
         }
 
         // Top up the tracks where the image has few.
-        let alive: Vec<PixelCoordinate> = tracks
-            .iter()
-            .filter(|t| t.alive)
-            .map(|t| t.obs.last().expect("observed").1)
-            .collect();
+        taken.clear();
+        taken.extend(
+            tracks
+                .iter()
+                .filter(|t| t.alive)
+                .map(|t| t.obs.last().expect("observed").px()),
+        );
         let t_new = Instant::now();
-        if alive.len() < args.target_tracks {
+        if taken.len() < args.target_tracks {
             good.detect_frame(&current, &mut corners_buf)?;
             let spacing = f64::from(MIN_TRACK_SPACING);
-            let mut taken = alive.clone();
             for kp in &corners_buf {
                 if taken.len() >= args.target_tracks + 100 {
                     break;
@@ -1474,8 +1683,12 @@ fn main() -> Result<(), BoxError> {
                     .all(|q| (q.u - p.u).abs() > spacing || (q.v - p.v).abs() > spacing)
                 {
                     taken.push(p);
+                    // Eight sightings fit the first frames of a track without
+                    // regrowing its list.
+                    let mut obs = Vec::with_capacity(8);
+                    obs.push(Obs::new(frame, p));
                     tracks.push(Track {
-                        obs: vec![(frame, p)],
+                        obs,
                         point: None,
                         alive: true,
                     });
@@ -1517,6 +1730,7 @@ fn main() -> Result<(), BoxError> {
     eprintln!("failures: {failures:?}");
     eprintln!("stages ({}, one core):", std::env::consts::ARCH);
     stages.report(frame);
+    stages.report_heap(frame);
     let map_total: f64 = map_runs.iter().map(|m| m.1).sum();
     eprintln!(
         "map optimizations: {} runs, {:.1} s in total, last rms {:.3} px",
@@ -1525,45 +1739,112 @@ fn main() -> Result<(), BoxError> {
         map_runs.last().map_or(0.0, |m| m.2)
     );
 
-    let json = serde_json::json!({
-        "tag_size": side,
-        "frames": frame,
-        "width": args.width,
-        "height": args.height,
-        "camera": {
+    // Streamed record by record: the whole document is never held as one
+    // value tree. Keys are written in the order a sorted object would have.
+    let mut out = std::io::BufWriter::new(File::create(&args.out)?);
+    out.write_all(b"{")?;
+    let mut sep = "";
+    let mut field = |out: &mut std::io::BufWriter<File>, key: &str| -> Result<(), BoxError> {
+        out.write_all(format!("{sep}\"{key}\":").as_bytes())?;
+        sep = ",";
+        Ok(())
+    };
+    field(&mut out, "ba_ms")?;
+    serde_json::to_writer(&mut out, &ba_ms)?;
+    field(&mut out, "camera")?;
+    serde_json::to_writer(
+        &mut out,
+        &serde_json::json!({
             "fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy,
             "k": [calibration.distortion.k1, calibration.distortion.k2, calibration.distortion.k3, calibration.distortion.k4],
             "calibration_rms_px": calib_rms,
             "calib_frames": args.calib_frames,
-        },
-        "tags": tags.iter().map(|(id, (pose, placed))| serde_json::json!({
-            "id": id,
-            "placed": placed,
-            "corners": square_object_corners(side).map(|c| apply(pose, c)).iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>(),
-        "live": live.iter().map(|l| serde_json::json!({
-            "frame": l.frame,
-            "rotation": l.pose.rotation.m,
-            "position": [l.pose.translation.x, l.pose.translation.y, l.pose.translation.z],
-            "tags": l.tags,
-            "points": l.points,
-            "rms_px": l.rms_px,
-            "source": l.source,
-        })).collect::<Vec<_>>(),
-        "refined": poses.iter().map(|(f, p)| serde_json::json!({
-            "frame": f,
-            "position": [p.translation.x, p.translation.y, p.translation.z],
-            "rotation": p.rotation.m,
-        })).collect::<Vec<_>>(),
-        "loop_closures": loop_closures,
-        "points": points.iter().filter(|p| p.valid && p.confident).map(|p| [p.p.x, p.p.y, p.p.z, f64::from(p.grey), p.created as f64]).collect::<Vec<_>>(),
-        "frame_ms": frame_ms,
-        "stage_ms": stages.json(),
-        "platform": std::env::consts::ARCH,
-        "ba_ms": ba_ms,
-        "map_runs": map_runs,
-    });
-    std::fs::write(&args.out, serde_json::to_string(&json)?)?;
+        }),
+    )?;
+    field(&mut out, "frame_ms")?;
+    serde_json::to_writer(&mut out, &frame_ms)?;
+    field(&mut out, "frames")?;
+    serde_json::to_writer(&mut out, &frame)?;
+    field(&mut out, "height")?;
+    serde_json::to_writer(&mut out, &args.height)?;
+    field(&mut out, "live")?;
+    out.write_all(b"[")?;
+    for (n, l) in live.iter().enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(
+            &mut out,
+            &serde_json::json!({
+                "frame": l.frame,
+                "rotation": l.pose.rotation.m,
+                "position": [l.pose.translation.x, l.pose.translation.y, l.pose.translation.z],
+                "tags": l.tags,
+                "points": l.points,
+                "rms_px": l.rms_px,
+                "source": l.source,
+            }),
+        )?;
+    }
+    out.write_all(b"]")?;
+    field(&mut out, "loop_closures")?;
+    serde_json::to_writer(&mut out, &loop_closures)?;
+    field(&mut out, "map_runs")?;
+    serde_json::to_writer(&mut out, &map_runs)?;
+    field(&mut out, "platform")?;
+    serde_json::to_writer(&mut out, std::env::consts::ARCH)?;
+    field(&mut out, "points")?;
+    out.write_all(b"[")?;
+    for (n, p) in points.iter().filter(|p| p.valid && p.confident).enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(
+            &mut out,
+            &[p.p.x, p.p.y, p.p.z, f64::from(p.grey), p.created as f64],
+        )?;
+    }
+    out.write_all(b"]")?;
+    field(&mut out, "refined")?;
+    out.write_all(b"[")?;
+    for (n, (f, p)) in poses.iter().enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(
+            &mut out,
+            &serde_json::json!({
+                "frame": f,
+                "position": [p.translation.x, p.translation.y, p.translation.z],
+                "rotation": p.rotation.m,
+            }),
+        )?;
+    }
+    out.write_all(b"]")?;
+    field(&mut out, "stage_ms")?;
+    stages.write_json(&mut out)?;
+    field(&mut out, "tag_size")?;
+    serde_json::to_writer(&mut out, &side)?;
+    field(&mut out, "tags")?;
+    out.write_all(b"[")?;
+    for (n, (id, (pose, placed))) in tags.iter().enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(
+            &mut out,
+            &serde_json::json!({
+                "id": id,
+                "placed": placed,
+                "corners": square_object_corners(side).map(|c| apply(pose, c)).iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>(),
+            }),
+        )?;
+    }
+    out.write_all(b"]")?;
+    field(&mut out, "width")?;
+    serde_json::to_writer(&mut out, &args.width)?;
+    out.write_all(b"}")?;
+    out.flush()?;
     eprintln!("wrote {}", args.out);
     Ok(())
 }
