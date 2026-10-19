@@ -88,6 +88,9 @@ const MAX_ALTERNATES: usize = 8;
 /// On, it regresses the tags-off 400-1100 run and the all-tags jumps (see the
 /// CHANGELOG).
 const ALTERNATE_TAKEOVER: bool = false;
+/// A takeover needs this many frames without a mapped tag in view (the
+/// feature-only stretches, where it helps); with tags in view main decides.
+const TAKEOVER_TAG_GAP: usize = 5;
 const SWITCH_FRAMES: usize = 3;
 /// Poses closer than this (metres, pose distance) are the same hypothesis.
 const MERGE_DISTANCE: f64 = 0.01;
@@ -572,7 +575,7 @@ fn frame_model(problem: &PoseProblem, pose: &Se3Transform) -> FrameModel {
     let mut radii: Vec<f64> = r2s.iter().map(|r2| r2.sqrt()).collect();
     radii.sort_by(f64::total_cmp);
     let mut scale = (radii[radii.len() / 2] / 1.177).clamp(0.5, 1.5);
-    let mut inlier = 0.9;
+    let mut inlier = 0.8;
     let outlier = 1.0 / problem.area_px;
     for _ in 0..EM_ROUNDS {
         let (mut share, mut weighted) = (0.0, 0.0);
@@ -582,7 +585,8 @@ fn frame_model(problem: &PoseProblem, pose: &Se3Transform) -> FrameModel {
             share += g;
             weighted += g * r2;
         }
-        inlier = (share / r2s.len() as f64).clamp(0.05, 0.999);
+        // At most 95 %: the outlier share never falls below 5 %.
+        inlier = (share / r2s.len() as f64).clamp(0.05, 0.95);
         scale = (weighted / (2.0 * share.max(1e-9))).sqrt().clamp(0.5, 1.5);
     }
     FrameModel {
@@ -828,6 +832,9 @@ fn main() -> Result<(), BoxError> {
     // Per-candidate evidence for the frames named by LIVE_EVIDENCE.
     let evidence_ranges = parse_ranges(std::env::var("LIVE_EVIDENCE").ok().as_deref());
     let mut evidence: Vec<serde_json::Value> = Vec::new();
+    // The last frame a mapped tag was in view: a takeover is only allowed in
+    // a feature-only stretch.
+    let mut last_mapped_view: Option<usize> = None;
     // Loop closure: the last frame posed on an unambiguous tag view, and the
     // corrections made when tags came back after a stretch without them.
     let mut last_tag_frame: Option<usize> = None;
@@ -1553,6 +1560,7 @@ fn main() -> Result<(), BoxError> {
             .enumerate()
             .filter(|(_, a)| {
                 ALTERNATE_TAKEOVER
+                    && last_mapped_view.is_none_or(|f| frame - f > TAKEOVER_TAG_GAP)
                     && solved.is_none()
                     && a.lead >= COMMIT_RATIO.ln()
                     && a.frames >= SWITCH_FRAMES
@@ -1572,6 +1580,9 @@ fn main() -> Result<(), BoxError> {
                 motion_text(&a.pose, predicted)
             );
             alternates_carried.clear();
+        }
+        if !tags_in_view.is_empty() {
+            last_mapped_view = Some(frame);
         }
         if solved.is_none() {
             *failures.entry(why.0).or_default() += 1;
