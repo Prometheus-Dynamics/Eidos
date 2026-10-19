@@ -65,13 +65,7 @@ pub struct CornerSubPix {
     metrics: CvMetricsState,
     weights: Vec<f32>,
     patch: Vec<f32>,
-    terms: Terms,
 }
-
-/// Per window pixel, the terms the refinement sums: `gxx`, `gxy`, `gyy`
-/// and the two right-hand side terms.
-#[derive(Debug, Default)]
-struct Terms([Vec<f64>; 5]);
 
 pub(crate) const CORNER_SUBPIX_PATHS: &[CvPathDeclaration] = &[
     CvPathDeclaration::new(
@@ -105,7 +99,6 @@ impl CornerSubPix {
             metrics: CvMetricsState::new(CvOperationId::FeaturesCornerSubPix),
             weights: Vec::new(),
             patch: Vec::new(),
-            terms: Terms::default(),
         }
     }
 
@@ -116,10 +109,10 @@ impl CornerSubPix {
     /// Refines the positions of `corners` in place.
     pub fn refine(&mut self, image: GreyImage<'_>, corners: &mut [KeyPoint]) -> EidosResult<()> {
         let config = self.config;
-        let (weights, patch, terms) = (&mut self.weights, &mut self.patch, &mut self.terms);
+        let (weights, patch) = (&mut self.weights, &mut self.patch);
         self.metrics
             .measure(FourCc::R8, FourCc::R8, image.dimensions(), || {
-                refine_corners(image, config, weights, patch, terms, corners)?;
+                refine_corners(image, config, weights, patch, corners)?;
                 let mut run = CvRun::new(CvPathKind::Native, CvBackendKind::Scalar);
                 run.input_pixels = (image.width() * image.height()) as u64;
                 run.output_pixels = corners.len() as u64;
@@ -133,7 +126,6 @@ fn refine_corners(
     config: CornerSubPixConfig,
     weights: &mut Vec<f32>,
     patch: &mut Vec<f32>,
-    terms: &mut Terms,
     corners: &mut [KeyPoint],
 ) -> EidosResult<()> {
     let (hw, hh) = (config.half_window.0 as usize, config.half_window.1 as usize);
@@ -172,11 +164,6 @@ fn refine_corners(
     let (pw, ph) = (win_w + 2, win_h + 2);
     patch.clear();
     patch.resize(pw * ph, 0.0);
-    for values in &mut terms.0 {
-        values.clear();
-        values.resize(win_w * win_h, 0.0);
-    }
-    let [gxx_all, gxy_all, gyy_all, bb1_all, bb2_all] = &mut terms.0;
     let (width, height) = (image.width() as f32, image.height() as f32);
     for corner in corners.iter_mut() {
         let start = (corner.x, corner.y);
@@ -184,43 +171,26 @@ fn refine_corners(
         let mut iteration = 0;
         loop {
             rect_sub_pix(image, current, pw, ph, patch);
-            // Every pixel's terms first (independent, so they vectorize),
-            // then the sums in the window's row-major order.
+            let (mut a, mut b, mut c, mut bb1, mut bb2) = (0.0f64, 0.0, 0.0, 0.0, 0.0);
             for i in 0..win_h {
                 let py = i as f64 - hh as f64;
                 let row = &patch[(i + 1) * pw..(i + 2) * pw];
                 let above = &patch[i * pw..(i + 1) * pw];
                 let below = &patch[(i + 2) * pw..(i + 3) * pw];
-                let at = i * win_w..(i + 1) * win_w;
-                let (gxx_row, gxy_row, gyy_row) = (
-                    &mut gxx_all[at.clone()],
-                    &mut gxy_all[at.clone()],
-                    &mut gyy_all[at.clone()],
-                );
-                let (bb1_row, bb2_row) = (&mut bb1_all[at.clone()], &mut bb2_all[at.clone()]);
-                let weights = &weights[at];
                 for j in 0..win_w {
-                    let m = f64::from(weights[j]);
+                    let m = f64::from(weights[i * win_w + j]);
                     let tgx = f64::from(row[j + 2] - row[j]);
                     let tgy = f64::from(below[j + 1] - above[j + 1]);
                     let gxx = tgx * tgx * m;
                     let gxy = tgx * tgy * m;
                     let gyy = tgy * tgy * m;
                     let px = j as f64 - hw as f64;
-                    gxx_row[j] = gxx;
-                    gxy_row[j] = gxy;
-                    gyy_row[j] = gyy;
-                    bb1_row[j] = gxx * px + gxy * py;
-                    bb2_row[j] = gxy * px + gyy * py;
+                    a += gxx;
+                    b += gxy;
+                    c += gyy;
+                    bb1 += gxx * px + gxy * py;
+                    bb2 += gxy * px + gyy * py;
                 }
-            }
-            let (mut a, mut b, mut c, mut bb1, mut bb2) = (0.0f64, 0.0, 0.0, 0.0, 0.0);
-            for k in 0..win_w * win_h {
-                a += gxx_all[k];
-                b += gxy_all[k];
-                c += gyy_all[k];
-                bb1 += bb1_all[k];
-                bb2 += bb2_all[k];
             }
             let det = a * c - b * b;
             if det.abs() <= f64::EPSILON * f64::EPSILON {
@@ -281,17 +251,10 @@ pub(crate) fn rect_sub_pix(
             let row = &image.row(iy + i)[ix..];
             let next = &image.row(iy + i + 1)[ix..];
             let out = &mut dst[i * win_w..(i + 1) * win_w];
-            // `out[j] = prev(j) + t(j)` with `prev(j)` the previous `t` times
-            // `s` (OpenCV's incremental form), unrolled from the carried
-            // variable: `t` first, then the sums.
-            for (o, (&p, &q)) in out.iter_mut().zip(row[1..].iter().zip(&next[1..])) {
-                *o = a12 * f32::from(p) + a22 * f32::from(q);
-            }
-            let first = (1.0 - a) * (b1 * f32::from(row[0]) + b2 * f32::from(next[0]));
-            let mut prev = first;
-            for o in out.iter_mut() {
-                let t = *o;
-                *o = prev + t;
+            let mut prev = (1.0 - a) * (b1 * f32::from(row[0]) + b2 * f32::from(next[0]));
+            for j in 0..win_w {
+                let t = a12 * f32::from(row[j + 1]) + a22 * f32::from(next[j + 1]);
+                out[j] = prev + t;
                 prev = (f64::from(t) * s) as f32;
             }
         }
