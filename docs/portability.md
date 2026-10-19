@@ -28,7 +28,8 @@ Every crate below has a `std` feature, on by default. Without it the crate is
 | `eidos-contour` | tracing, simplification, hulls, analysis, candidates | `simd`, `neon`, `x86`, `metrics`; `rayon` |
 | `eidos-draw` | primitives, text, contours, components, label and heat maps, overlays | `simd`, `neon`, `x86`; `rayon`; `aruco` (marker and tag-pose drawing) implies `std` |
 | `eidos-motion` | differences, backgrounds, heat map, trail, highlight, regions, scene change, flow | `simd`, `neon`, `x86`, `metrics`; `rayon` |
-| `eidos-calibration` | residuals, homography, Rodrigues | `serde` implies `std` |
+| `eidos-calibration` | residuals, homography, Rodrigues, SO(3)/SE(3) maps | `serde` implies `std` |
+| `eidos-estimation` | factor graphs, sparse least squares, bundle adjustment, pose graphs | `serde` implies `std` |
 | `eidos` (facade) | re-exports the crates above | `critical-section`, `simd`, `neon`, `x86`, `metrics`, ...; `aruco`, `detectors`, `temporal`, `io`, `daedalus`, `rayon`, `serde` imply `std` |
 
 `std` is in `default` everywhere, and in the facade so are `aruco`,

@@ -1,0 +1,846 @@
+//! The nonlinear least-squares solver.
+//!
+//! [`Solver::solve`] minimises `1/2 sum_i rho_i(|W_i r_i(x)|^2)` over the
+//! graph's free variables by Gauss-Newton or Levenberg-Marquardt:
+//!
+//! 1. Linearize every factor; robust losses enter as IRLS weights
+//!    `rho'(s)` on `J^T J` and `J^T r`.
+//! 2. Solve `(H + lambda D) dx = -g`, `D` the diagonal of `H` clamped to
+//!    `[1e-6, 1e32]` (Marquardt's scaling; `lambda = 0` for Gauss-Newton).
+//!    With [`SolverConfig::eliminate_landmarks`] the landmarks are first
+//!    eliminated: each landmark block is 3x3, so the Schur complement
+//!    `S = H_pp - H_pl H_ll^-1 H_lp` over the poses is built landmark by
+//!    landmark, factored, and the landmark steps recovered by back
+//!    substitution. The pose system (or the whole system) goes through the
+//!    block-sparse Cholesky, or the dense one for small systems.
+//! 3. Retract: poses as `T exp(dx)`, landmarks by addition. Levenberg-
+//!    Marquardt accepts the step when the cost falls and updates `lambda`
+//!    from the gain ratio (Nielsen's rule); Gauss-Newton stops when a full
+//!    step does not reduce the cost.
+//!
+//! The solver owns only scratch: the analysis (variable layout, ordering,
+//! factor pattern) is kept while the graph's structure is unchanged, and
+//! every buffer is reused, so repeated solves of a problem of the same
+//! shape allocate nothing.
+
+use crate::factors::linearize;
+use crate::graph::{FactorGraph, FactorKind, Variable, evaluate_cost};
+use crate::linalg::Ordering;
+use crate::linalg::block::{BlockCholesky, Slot};
+use crate::linalg::kernels::{add_jtj, add_jtr};
+use crate::linalg::small::cholesky_lower;
+use eidos_calibration::se3_retract;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
+/// The iteration that turns each linearization into a step.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Method {
+    /// Full Gauss-Newton steps; needs a well-constrained problem.
+    GaussNewton,
+    /// Damped Gauss-Newton with Marquardt scaling.
+    #[default]
+    LevenbergMarquardt,
+}
+
+/// How the (reduced) normal equations are factored.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum LinearSolver {
+    /// Dense for systems of up to 48 unknowns, block-sparse above.
+    #[default]
+    Auto,
+    /// Block-sparse Cholesky in the configured [`Ordering`].
+    Sparse,
+    /// Dense Cholesky (the block factorization with every block present).
+    Dense,
+}
+
+/// Settings for [`Solver::solve`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SolverConfig {
+    pub method: Method,
+    pub linear_solver: LinearSolver,
+    pub ordering: Ordering,
+    /// Eliminate the landmarks by Schur complement before factoring (the
+    /// usual choice for bundle adjustment). Results are the same either
+    /// way up to rounding; elimination is faster when landmarks outnumber
+    /// poses.
+    pub eliminate_landmarks: bool,
+    /// Upper bound on steps tried (accepted or not).
+    pub max_iterations: u32,
+    /// Stop when an accepted step lowers the cost by less than this
+    /// fraction of it.
+    pub function_tolerance: f64,
+    /// Stop when no gradient component exceeds this.
+    pub gradient_tolerance: f64,
+    /// Stop when the step is shorter than this fraction of the state.
+    pub parameter_tolerance: f64,
+    /// Levenberg-Marquardt's first damping.
+    pub initial_lambda: f64,
+}
+
+impl Default for SolverConfig {
+    fn default() -> Self {
+        Self {
+            method: Method::LevenbergMarquardt,
+            linear_solver: LinearSolver::Auto,
+            ordering: Ordering::MinimumDegree,
+            eliminate_landmarks: true,
+            max_iterations: 50,
+            function_tolerance: 1e-6,
+            gradient_tolerance: 1e-10,
+            parameter_tolerance: 1e-8,
+            initial_lambda: 1e-4,
+        }
+    }
+}
+
+/// Why the solver stopped.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Termination {
+    /// The relative cost decrease fell below the function tolerance.
+    FunctionTolerance,
+    /// The gradient fell below the gradient tolerance.
+    GradientTolerance,
+    /// The step fell below the parameter tolerance.
+    ParameterTolerance,
+    /// The iteration limit was reached first.
+    MaxIterations,
+    /// No step lowered the cost: Gauss-Newton's full step, or Levenberg-
+    /// Marquardt's at every damping up to its limit. The values are the
+    /// best found, usually a minimum to working precision.
+    NoProgress,
+    /// Gauss-Newton's normal equations were singular (a free gauge, an
+    /// unobserved variable); Levenberg-Marquardt damps instead.
+    LinearSolverFailed,
+    /// Every variable is fixed (or there are none).
+    NoVariables,
+    /// The cost at the initial values is not finite.
+    NonFiniteCost,
+}
+
+impl Termination {
+    /// Whether the solve met one of its tolerances.
+    pub fn is_converged(self) -> bool {
+        matches!(
+            self,
+            Self::FunctionTolerance
+                | Self::GradientTolerance
+                | Self::ParameterTolerance
+                | Self::NoVariables
+        )
+    }
+}
+
+/// One step tried by the solver.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct IterationRecord {
+    /// The cost before the step.
+    pub cost: f64,
+    /// The cost at the step (infinite when it could not be evaluated).
+    pub trial_cost: f64,
+    pub max_gradient: f64,
+    pub step_norm: f64,
+    /// The damping used (0 for Gauss-Newton).
+    pub lambda: f64,
+    /// Actual over predicted cost decrease.
+    pub gain_ratio: f64,
+    pub accepted: bool,
+}
+
+/// What a solve did.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct SolveReport {
+    pub termination: Termination,
+    /// Steps tried, accepted or not.
+    pub iterations: u32,
+    pub accepted_steps: u32,
+    pub initial_cost: f64,
+    pub final_cost: f64,
+    /// Free scalar unknowns: 6 per free pose, 3 per free landmark.
+    pub unknowns: usize,
+    /// Unknowns of the system actually factored (the poses' alone when
+    /// landmarks are eliminated).
+    pub factored_unknowns: usize,
+    /// Blocks stored in the factor, fill-in included.
+    pub factor_blocks: usize,
+    pub landmarks_eliminated: bool,
+    pub dense: bool,
+    /// Enabled factors that could not be evaluated at the final values
+    /// (landmarks behind their cameras); they contribute nothing.
+    pub invalid_factors: usize,
+    /// Whether this solve reused the previous solve's analysis.
+    pub reused_analysis: bool,
+}
+
+impl SolveReport {
+    pub fn converged(&self) -> bool {
+        self.termination.is_converged()
+    }
+}
+
+const NONE: usize = usize::MAX;
+
+/// Where a factor's blocks go.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Dest {
+    #[default]
+    None,
+    /// A block of the factored system (gradient: its scalar offset).
+    System(Slot, usize),
+    /// An eliminated landmark's 3x3 block and gradient.
+    Landmark(usize),
+    /// A pose-landmark block `H_pl`.
+    Edge(usize),
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct FactorSlots {
+    diag: [Dest; 2],
+    off: Dest,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AnalysisKey {
+    signature: u64,
+    schur: bool,
+    linear_solver: LinearSolver,
+    ordering: Ordering,
+}
+
+/// Caller-owned solver scratch (see the module docs). One solver serves any
+/// number of graphs; it re-analyses when the structure it is given changes.
+#[derive(Clone, Debug, Default)]
+pub struct Solver {
+    key: Option<AnalysisKey>,
+    dense: bool,
+    schur: bool,
+    /// Pose to system block, landmark to system block or eliminated
+    /// landmark index; NONE when fixed.
+    pose_block: Vec<usize>,
+    landmark_block: Vec<usize>,
+    system: BlockCholesky,
+    dims: Vec<usize>,
+    edges: Vec<(usize, usize)>,
+    slots: Vec<FactorSlots>,
+    // Eliminated landmarks: H_ll, its saved copy, g_l, H_ll^-1 and the
+    // pose-landmark blocks (6x3, row-major) with their H_pl H_ll^-1.
+    landmarks: usize,
+    lm_h: Vec<[f64; 9]>,
+    lm_g: Vec<[f64; 3]>,
+    lm_inv: Vec<[f64; 9]>,
+    lm_step: Vec<[f64; 3]>,
+    lm_edge_ptr: Vec<usize>,
+    edge_pose: Vec<usize>,
+    edge_h: Vec<[f64; 18]>,
+    edge_y: Vec<[f64; 18]>,
+    pairs: Vec<(usize, usize)>,
+    gradient: Vec<f64>,
+    scale: Vec<f64>,
+    rhs: Vec<f64>,
+    step: Vec<f64>,
+    trial_poses: Vec<eidos_calibration::Se3Transform>,
+    trial_landmarks: Vec<[f64; 3]>,
+    history: Vec<IterationRecord>,
+}
+
+impl Solver {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The steps of the last solve.
+    pub fn history(&self) -> &[IterationRecord] {
+        &self.history
+    }
+
+    /// Optimises the graph's free variables in place.
+    pub fn solve(&mut self, graph: &mut FactorGraph, config: &SolverConfig) -> SolveReport {
+        self.history.clear();
+        let reused = self.prepare(graph, config);
+        let unknowns = self.system.scalar_dim() + 3 * self.landmarks;
+        let (initial_cost, initial_invalid) = evaluate_cost(
+            &graph.factors,
+            &graph.poses,
+            &graph.landmarks,
+            &graph.cameras,
+        );
+        let mut report = SolveReport {
+            termination: Termination::MaxIterations,
+            iterations: 0,
+            accepted_steps: 0,
+            initial_cost,
+            final_cost: initial_cost,
+            unknowns,
+            factored_unknowns: self.system.scalar_dim(),
+            factor_blocks: self.system.stored_blocks(),
+            landmarks_eliminated: self.schur,
+            dense: self.dense,
+            invalid_factors: initial_invalid,
+            reused_analysis: reused,
+        };
+        if !initial_cost.is_finite() {
+            report.termination = Termination::NonFiniteCost;
+            return report;
+        }
+        if unknowns == 0 {
+            report.termination = Termination::NoVariables;
+            return report;
+        }
+
+        let lm = config.method == Method::LevenbergMarquardt;
+        let mut lambda = if lm { config.initial_lambda } else { 0.0 };
+        let mut nu = 2.0;
+        let mut cost = initial_cost;
+        let mut invalid = initial_invalid;
+        let mut linearized = false;
+        let mut max_gradient = 0.0;
+        while report.iterations < config.max_iterations {
+            if !linearized {
+                self.linearize_all(graph);
+                linearized = true;
+                max_gradient = self.max_gradient();
+                if max_gradient <= config.gradient_tolerance {
+                    report.termination = Termination::GradientTolerance;
+                    break;
+                }
+            }
+            report.iterations += 1;
+            let mut record = IterationRecord {
+                cost,
+                trial_cost: f64::INFINITY,
+                max_gradient,
+                lambda,
+                ..IterationRecord::default()
+            };
+            if !self.solve_step(lambda) {
+                self.history.push(record);
+                if !lm {
+                    report.termination = Termination::LinearSolverFailed;
+                    break;
+                }
+                lambda *= nu;
+                nu *= 2.0;
+                if lambda > 1e32 {
+                    report.termination = Termination::NoProgress;
+                    break;
+                }
+                continue;
+            }
+            let predicted = self.predicted_decrease(lambda);
+            let (step_norm, state_norm) = self.retract(graph);
+            record.step_norm = step_norm;
+            let (trial_cost, trial_invalid) = evaluate_cost(
+                &graph.factors,
+                &self.trial_poses,
+                &self.trial_landmarks,
+                &graph.cameras,
+            );
+            record.trial_cost = trial_cost;
+            let decrease = cost - trial_cost;
+            let ratio = if predicted > 0.0 {
+                decrease / predicted
+            } else {
+                0.0
+            };
+            record.gain_ratio = ratio;
+            let accepted = trial_cost.is_finite()
+                && trial_invalid <= invalid
+                && decrease > 0.0
+                && (!lm || ratio > 0.0);
+            record.accepted = accepted;
+            self.history.push(record);
+            if !accepted {
+                // At a minimum the step changes the cost only by rounding
+                // (the floor: a few ulps per summed factor).
+                let tiny = config.function_tolerance.max(1e-12) * cost;
+                if trial_cost.is_finite() && trial_invalid <= invalid {
+                    if decrease.abs() <= tiny && predicted <= tiny {
+                        report.termination = Termination::FunctionTolerance;
+                        break;
+                    }
+                    if step_norm
+                        <= config.parameter_tolerance * (state_norm + config.parameter_tolerance)
+                    {
+                        report.termination = Termination::ParameterTolerance;
+                        break;
+                    }
+                }
+                if !lm {
+                    report.termination = Termination::NoProgress;
+                    break;
+                }
+                lambda *= nu;
+                nu *= 2.0;
+                if lambda > 1e32 {
+                    report.termination = Termination::NoProgress;
+                    break;
+                }
+                continue;
+            }
+            core::mem::swap(&mut graph.poses, &mut self.trial_poses);
+            core::mem::swap(&mut graph.landmarks, &mut self.trial_landmarks);
+            report.accepted_steps += 1;
+            let previous = cost;
+            cost = trial_cost;
+            invalid = trial_invalid;
+            linearized = false;
+            if lm {
+                let t = 2.0 * ratio - 1.0;
+                lambda *= (1.0 - t * t * t).max(1.0 / 3.0);
+                lambda = lambda.max(1e-15);
+                nu = 2.0;
+            }
+            if decrease <= config.function_tolerance * previous {
+                report.termination = Termination::FunctionTolerance;
+                break;
+            }
+            if step_norm <= config.parameter_tolerance * (state_norm + config.parameter_tolerance) {
+                report.termination = Termination::ParameterTolerance;
+                break;
+            }
+        }
+        report.final_cost = cost;
+        report.invalid_factors = invalid;
+        report
+    }
+
+    /// Lays out the problem unless the graph's structure is the one already
+    /// analysed; returns whether the analysis was reused.
+    fn prepare(&mut self, graph: &FactorGraph, config: &SolverConfig) -> bool {
+        let free_landmarks = graph.landmark_fixed.iter().any(|fixed| !fixed);
+        let key = AnalysisKey {
+            signature: graph.structure_signature(),
+            schur: config.eliminate_landmarks && free_landmarks,
+            linear_solver: config.linear_solver,
+            ordering: config.ordering,
+        };
+        if self.key == Some(key) {
+            return true;
+        }
+        self.key = Some(key);
+        self.schur = key.schur;
+
+        self.dims.clear();
+        self.pose_block.clear();
+        for &fixed in &graph.pose_fixed {
+            if fixed {
+                self.pose_block.push(NONE);
+            } else {
+                self.pose_block.push(self.dims.len());
+                self.dims.push(6);
+            }
+        }
+        self.landmark_block.clear();
+        self.landmarks = 0;
+        for &fixed in &graph.landmark_fixed {
+            if fixed {
+                self.landmark_block.push(NONE);
+            } else if self.schur {
+                self.landmark_block.push(self.landmarks);
+                self.landmarks += 1;
+            } else {
+                self.landmark_block.push(self.dims.len());
+                self.dims.push(3);
+            }
+        }
+
+        // Pose-landmark edges of the eliminated landmarks.
+        self.pairs.clear();
+        if self.schur {
+            for factor in graph.factors.iter().filter(|f| f.enabled) {
+                if let FactorKind::Reprojection { pose, landmark, .. } = factor.kind {
+                    let (p, l) = (self.pose_block[pose], self.landmark_block[landmark]);
+                    if p != NONE && l != NONE {
+                        self.pairs.push((l, p));
+                    }
+                }
+            }
+            self.pairs.sort_unstable();
+            self.pairs.dedup();
+        }
+        self.lm_edge_ptr.clear();
+        self.edge_pose.clear();
+        let mut cursor = 0;
+        for l in 0..self.landmarks {
+            self.lm_edge_ptr.push(self.edge_pose.len());
+            while cursor < self.pairs.len() && self.pairs[cursor].0 == l {
+                self.edge_pose.push(self.pairs[cursor].1);
+                cursor += 1;
+            }
+        }
+        self.lm_edge_ptr.push(self.edge_pose.len());
+
+        self.edges.clear();
+        for factor in graph.factors.iter().filter(|f| f.enabled) {
+            let [a, b] = factor.variables();
+            if let (Some(a), Some(b)) = (a, b) {
+                let (a, b) = (self.block_of(a), self.block_of(b));
+                if a != NONE && b != NONE {
+                    self.edges.push((a, b));
+                }
+            }
+        }
+        for l in 0..self.landmarks {
+            let poses = &self.edge_pose[self.lm_edge_ptr[l]..self.lm_edge_ptr[l + 1]];
+            for (i, &a) in poses.iter().enumerate() {
+                for &b in &poses[i + 1..] {
+                    self.edges.push((a, b));
+                }
+            }
+        }
+        let scalar: usize = self.dims.iter().sum();
+        self.dense = match config.linear_solver {
+            LinearSolver::Dense => true,
+            LinearSolver::Sparse => false,
+            LinearSolver::Auto => scalar <= 48,
+        };
+        self.system
+            .analyze(&self.dims, &self.edges, config.ordering, self.dense);
+
+        self.slots.clear();
+        for factor in &graph.factors {
+            let mut slots = FactorSlots::default();
+            if factor.enabled {
+                let vars = factor.variables();
+                for (v, var) in vars.iter().enumerate() {
+                    if let Some(var) = var {
+                        slots.diag[v] = self.diag_dest(*var);
+                    }
+                }
+                if let [Some(a), Some(b)] = vars {
+                    slots.off = self.off_dest(a, b);
+                }
+            }
+            self.slots.push(slots);
+        }
+
+        let n = self.system.scalar_dim();
+        self.gradient.clear();
+        self.gradient.resize(n, 0.0);
+        self.scale.clear();
+        self.scale.resize(n, 0.0);
+        self.rhs.clear();
+        self.rhs.resize(n, 0.0);
+        self.step.clear();
+        self.step.resize(n, 0.0);
+        let (l, e) = (self.landmarks, self.edge_pose.len());
+        self.lm_h.clear();
+        self.lm_h.resize(l, [0.0; 9]);
+        self.lm_g.clear();
+        self.lm_g.resize(l, [0.0; 3]);
+        self.lm_inv.clear();
+        self.lm_inv.resize(l, [0.0; 9]);
+        self.lm_step.clear();
+        self.lm_step.resize(l, [0.0; 3]);
+        self.edge_h.clear();
+        self.edge_h.resize(e, [0.0; 18]);
+        self.edge_y.clear();
+        self.edge_y.resize(e, [0.0; 18]);
+        false
+    }
+
+    /// The system block of a variable that is not eliminated, else NONE.
+    fn block_of(&self, var: Variable) -> usize {
+        match var {
+            Variable::Pose(p) => self.pose_block[p],
+            Variable::Landmark(l) if !self.schur => self.landmark_block[l],
+            Variable::Landmark(_) => NONE,
+        }
+    }
+
+    fn diag_dest(&self, var: Variable) -> Dest {
+        match var {
+            Variable::Landmark(l) if self.schur => match self.landmark_block[l] {
+                NONE => Dest::None,
+                index => Dest::Landmark(index),
+            },
+            _ => match self.block_of(var) {
+                NONE => Dest::None,
+                b => Dest::System(self.system.diag_slot(b), self.system.offset(b)),
+            },
+        }
+    }
+
+    fn off_dest(&self, a: Variable, b: Variable) -> Dest {
+        if self.schur
+            && let (Variable::Pose(p), Variable::Landmark(l)) = (a, b)
+        {
+            let (p, l) = (self.pose_block[p], self.landmark_block[l]);
+            if p == NONE || l == NONE {
+                return Dest::None;
+            }
+            let start = self.lm_edge_ptr[l];
+            let poses = &self.edge_pose[start..self.lm_edge_ptr[l + 1]];
+            let e = poses
+                .binary_search(&p)
+                .expect("edge of an eliminated landmark");
+            return Dest::Edge(start + e);
+        }
+        let (i, j) = (self.block_of(a), self.block_of(b));
+        if i == NONE || j == NONE {
+            return Dest::None;
+        }
+        Dest::System(self.system.slot(i, j), 0)
+    }
+
+    /// Builds `H` and `g` at the graph's values.
+    fn linearize_all(&mut self, graph: &FactorGraph) {
+        self.system.zero();
+        self.gradient.fill(0.0);
+        self.lm_h.fill([0.0; 9]);
+        self.lm_g.fill([0.0; 3]);
+        self.edge_h.fill([0.0; 18]);
+        for (f, factor) in graph.factors.iter().enumerate() {
+            if !factor.enabled {
+                continue;
+            }
+            let Some(lin) = linearize(factor, &graph.poses, &graph.landmarks, &graph.cameras, true)
+            else {
+                continue;
+            };
+            let w = factor.loss.evaluate(lin.squared_norm())[1];
+            if w <= 0.0 {
+                continue;
+            }
+            let slots = self.slots[f];
+            let vars = factor.variables();
+            let rows = lin.dim;
+            for v in 0..2 {
+                let Some(var) = vars[v] else { continue };
+                let d = var.dim();
+                let jac = &lin.jacobians[v];
+                match slots.diag[v] {
+                    Dest::None | Dest::Edge(_) => {}
+                    Dest::System(slot, offset) => {
+                        add_jtr(rows, d, w, jac, &lin.residual, &mut self.gradient[offset..]);
+                        let values = &mut self.system.values_mut()[slot.offset..];
+                        add_jtj(rows, d, d, w, jac, jac, values, false);
+                    }
+                    Dest::Landmark(l) => {
+                        add_jtr(rows, 3, w, jac, &lin.residual, &mut self.lm_g[l]);
+                        add_jtj(rows, 3, 3, w, jac, jac, &mut self.lm_h[l], false);
+                    }
+                }
+            }
+            if let [Some(a), Some(b)] = vars {
+                let (da, db) = (a.dim(), b.dim());
+                let (ja, jb) = (&lin.jacobians[0], &lin.jacobians[1]);
+                match slots.off {
+                    Dest::None | Dest::Landmark(_) => {}
+                    Dest::System(slot, _) => {
+                        let values = &mut self.system.values_mut()[slot.offset..];
+                        add_jtj(rows, da, db, w, ja, jb, values, slot.transposed);
+                    }
+                    Dest::Edge(e) => {
+                        add_jtj(rows, 6, 3, w, ja, jb, &mut self.edge_h[e], false);
+                    }
+                }
+            }
+        }
+        // Marquardt's scaling from the undamped diagonal.
+        for b in 0..self.dims.len() {
+            let offset = self.system.offset(b);
+            for k in 0..self.dims[b] {
+                self.scale[offset + k] = self.system.diagonal(b, k).clamp(1e-6, 1e32);
+            }
+        }
+        self.system.save();
+    }
+
+    fn max_gradient(&self) -> f64 {
+        let mut max = self.gradient.iter().fold(0.0f64, |m, g| m.max(g.abs()));
+        for g in &self.lm_g {
+            for value in g {
+                max = max.max(value.abs());
+            }
+        }
+        max
+    }
+
+    /// Solves `(H + lambda D) dx = -g` into `step` and `lm_step`; `false`
+    /// when the damped system is not positive definite.
+    fn solve_step(&mut self, lambda: f64) -> bool {
+        self.system.restore();
+        if lambda > 0.0 {
+            for b in 0..self.dims.len() {
+                let offset = self.system.offset(b);
+                for k in 0..self.dims[b] {
+                    self.system
+                        .add_diagonal(b, k, lambda * self.scale[offset + k]);
+                }
+            }
+        }
+        for (r, g) in self.rhs.iter_mut().zip(&self.gradient) {
+            *r = -g;
+        }
+        if self.schur {
+            for l in 0..self.landmarks {
+                let mut h = [[0.0; 3]; 3];
+                for x in 0..3 {
+                    for y in 0..3 {
+                        h[x][y] = self.lm_h[l][x * 3 + y];
+                    }
+                    h[x][x] += lambda * self.lm_h[l][x * 4].clamp(1e-6, 1e32);
+                }
+                let Some(lower) = cholesky_lower(h) else {
+                    return false;
+                };
+                let inv = crate::linalg::small::inverse_from_cholesky(&lower);
+                for x in 0..3 {
+                    for y in 0..3 {
+                        self.lm_inv[l][x * 3 + y] = inv[x][y];
+                    }
+                }
+                let (start, end) = (self.lm_edge_ptr[l], self.lm_edge_ptr[l + 1]);
+                for e in start..end {
+                    // Y = H_pl H_ll^-1; rhs_p += Y g_l.
+                    let hp = &self.edge_h[e];
+                    let mut y = [0.0; 18];
+                    for x in 0..6 {
+                        for c in 0..3 {
+                            y[x * 3 + c] = hp[x * 3] * inv[0][c]
+                                + hp[x * 3 + 1] * inv[1][c]
+                                + hp[x * 3 + 2] * inv[2][c];
+                        }
+                    }
+                    self.edge_y[e] = y;
+                    let offset = self.system.offset(self.edge_pose[e]);
+                    let g = self.lm_g[l];
+                    for x in 0..6 {
+                        self.rhs[offset + x] +=
+                            y[x * 3] * g[0] + y[x * 3 + 1] * g[1] + y[x * 3 + 2] * g[2];
+                    }
+                }
+                // S_ab -= Y_a H_bl^T.
+                for ea in start..end {
+                    let a = self.edge_pose[ea];
+                    let ya = self.edge_y[ea];
+                    for eb in ea..end {
+                        let b = self.edge_pose[eb];
+                        let slot = if ea == eb {
+                            self.system.diag_slot(a)
+                        } else {
+                            self.system.slot(a, b)
+                        };
+                        let hb = &self.edge_h[eb];
+                        let mut block = [[0.0f64; 6]; 6];
+                        for x in 0..6 {
+                            for c in 0..6 {
+                                block[x][c] = ya[x * 3] * hb[c * 3]
+                                    + ya[x * 3 + 1] * hb[c * 3 + 1]
+                                    + ya[x * 3 + 2] * hb[c * 3 + 2];
+                            }
+                        }
+                        let t = &mut self.system.values_mut()[slot.offset..slot.offset + 36];
+                        if slot.transposed {
+                            for x in 0..6 {
+                                for c in 0..6 {
+                                    t[c * 6 + x] -= block[x][c];
+                                }
+                            }
+                        } else {
+                            for x in 0..6 {
+                                for c in 0..6 {
+                                    t[x * 6 + c] -= block[x][c];
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !self.system.factor() {
+            return false;
+        }
+        self.system.solve(&self.rhs, &mut self.step);
+        if !self.step.iter().all(|s| s.is_finite()) {
+            return false;
+        }
+        if self.schur {
+            for l in 0..self.landmarks {
+                let mut b = [-self.lm_g[l][0], -self.lm_g[l][1], -self.lm_g[l][2]];
+                for e in self.lm_edge_ptr[l]..self.lm_edge_ptr[l + 1] {
+                    let offset = self.system.offset(self.edge_pose[e]);
+                    let hp = &self.edge_h[e];
+                    for x in 0..6 {
+                        let dx = self.step[offset + x];
+                        for c in 0..3 {
+                            b[c] -= hp[x * 3 + c] * dx;
+                        }
+                    }
+                }
+                let inv = &self.lm_inv[l];
+                let mut out = [0.0; 3];
+                for x in 0..3 {
+                    out[x] = inv[x * 3] * b[0] + inv[x * 3 + 1] * b[1] + inv[x * 3 + 2] * b[2];
+                }
+                if !out.iter().all(|v| v.is_finite()) {
+                    return false;
+                }
+                self.lm_step[l] = out;
+            }
+        }
+        true
+    }
+
+    /// The model's cost decrease `-g^T dx - 1/2 dx^T H dx`, which with
+    /// `(H + lambda D) dx = -g` is `1/2 (-g^T dx + lambda dx^T D dx)`.
+    fn predicted_decrease(&self, lambda: f64) -> f64 {
+        let mut gd = 0.0;
+        let mut dd = 0.0;
+        for k in 0..self.step.len() {
+            gd += self.gradient[k] * self.step[k];
+            dd += self.scale[k] * self.step[k] * self.step[k];
+        }
+        for l in 0..self.landmarks {
+            for x in 0..3 {
+                let s = self.lm_step[l][x];
+                gd += self.lm_g[l][x] * s;
+                dd += self.lm_h[l][x * 4].clamp(1e-6, 1e32) * s * s;
+            }
+        }
+        0.5 * (-gd + lambda * dd)
+    }
+
+    /// Writes the stepped values into the trial buffers; returns the step's
+    /// norm and the state's.
+    fn retract(&mut self, graph: &FactorGraph) -> (f64, f64) {
+        self.trial_poses.clear();
+        self.trial_poses.extend_from_slice(&graph.poses);
+        self.trial_landmarks.clear();
+        self.trial_landmarks.extend_from_slice(&graph.landmarks);
+        let mut step2 = 0.0;
+        let mut state2 = 0.0;
+        for (p, &b) in self.pose_block.iter().enumerate() {
+            if b == NONE {
+                continue;
+            }
+            let o = self.system.offset(b);
+            let mut delta = [0.0; 6];
+            delta.copy_from_slice(&self.step[o..o + 6]);
+            step2 += delta.iter().map(|d| d * d).sum::<f64>();
+            let t = graph.poses[p].translation;
+            state2 += t.x * t.x + t.y * t.y + t.z * t.z;
+            self.trial_poses[p] = se3_retract(graph.poses[p], delta);
+        }
+        for (l, &b) in self.landmark_block.iter().enumerate() {
+            if b == NONE {
+                continue;
+            }
+            let delta = if self.schur {
+                self.lm_step[b]
+            } else {
+                let o = self.system.offset(b);
+                [self.step[o], self.step[o + 1], self.step[o + 2]]
+            };
+            let p = &mut self.trial_landmarks[l];
+            for k in 0..3 {
+                step2 += delta[k] * delta[k];
+                state2 += p[k] * p[k];
+                p[k] += delta[k];
+            }
+        }
+        (step2.sqrt(), state2.sqrt())
+    }
+}

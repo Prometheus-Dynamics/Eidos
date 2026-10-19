@@ -15,6 +15,7 @@ mod camera;
 pub mod catalog;
 mod homography;
 mod lens;
+mod lie;
 mod pnp;
 mod pose;
 mod residuals;
@@ -40,6 +41,12 @@ pub use lens::{
     CalibrationStatus, Jacobian2, Jacobian2x3, distort_norm_with_jacobian,
     project_camera_point_checked, project_camera_point_with_jacobian, undistort_norm,
     unproject_pixel,
+};
+pub use lie::{
+    Matrix3, Matrix6, Vector3, Vector6, rodrigues_vector, se3_act, se3_adjoint, se3_exp,
+    se3_left_jacobian, se3_left_jacobian_inverse, se3_log, se3_retract, se3_right_jacobian,
+    se3_right_jacobian_inverse, so3_exp, so3_hat, so3_left_jacobian, so3_left_jacobian_inverse,
+    so3_log, so3_right_jacobian, so3_right_jacobian_inverse, so3_vee,
 };
 pub use pnp::{
     AMBIGUITY_ERROR_FLOOR_PX, PnpRefineConfig, PnpRefineResult, PoseCandidate, SquarePoseSolution,

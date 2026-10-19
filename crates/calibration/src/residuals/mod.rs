@@ -115,6 +115,51 @@ pub fn robust_loss_weight(error: f64, loss: RobustLoss) -> f64 {
             let c = c.abs().max(1e-12);
             1.0 / (1.0 + (e / c) * (e / c))
         }
+        RobustLoss::Tukey { c } => {
+            let c = c.abs().max(1e-12);
+            if e < c {
+                let u = 1.0 - (e / c) * (e / c);
+                u * u
+            } else {
+                0.0
+            }
+        }
+    }
+}
+
+impl RobustLoss {
+    /// `[rho(s), rho'(s)]` of a squared residual length `s`, in Ceres'
+    /// scaling: `rho(s) = s` for [`RobustLoss::L2`] and near zero for every
+    /// loss, so `rho'(s)` is the IRLS weight ([`robust_loss_weight`] of
+    /// `sqrt(s)`). Huber: `2 delta sqrt(s) - delta^2` past `delta^2`.
+    /// Cauchy: `c^2 ln(1 + s / c^2)`. Tukey: `c^2 / 3 (1 - (1 - s / c^2)^3)`
+    /// up to `c^2`, then the constant `c^2 / 3`.
+    pub fn evaluate(self, s: f64) -> [f64; 2] {
+        match self {
+            RobustLoss::L2 => [s, 1.0],
+            RobustLoss::Huber { delta } => {
+                let delta = delta.abs().max(1e-12);
+                let e = s.sqrt();
+                if e <= delta {
+                    [s, 1.0]
+                } else {
+                    [2.0 * delta * e - delta * delta, delta / e]
+                }
+            }
+            RobustLoss::Cauchy { c } => {
+                let c2 = (c * c).max(1e-24);
+                [c2 * (s / c2).ln_1p(), 1.0 / (1.0 + s / c2)]
+            }
+            RobustLoss::Tukey { c } => {
+                let c2 = (c * c).max(1e-24);
+                if s < c2 {
+                    let u = 1.0 - s / c2;
+                    [c2 / 3.0 * (1.0 - u * u * u), u * u]
+                } else {
+                    [c2 / 3.0, 0.0]
+                }
+            }
+        }
     }
 }
 

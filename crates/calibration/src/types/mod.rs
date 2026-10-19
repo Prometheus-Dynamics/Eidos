@@ -441,8 +441,17 @@ pub struct Se3Transform {
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum RobustLoss {
     L2,
-    Huber { delta: f64 },
-    Cauchy { c: f64 },
+    Huber {
+        delta: f64,
+    },
+    Cauchy {
+        c: f64,
+    },
+    /// Tukey's biweight: residuals longer than `c` get no weight at all.
+    /// It is not convex, so it needs a start near the solution.
+    Tukey {
+        c: f64,
+    },
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

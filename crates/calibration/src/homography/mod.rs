@@ -271,46 +271,17 @@ fn polygon_area_from_pairs(pairs: &[CalibrationPointPair], object: bool) -> f64 
     (area * 0.5).abs()
 }
 
+/// The rotation of an axis-angle vector: [`crate::so3_exp`].
 pub fn rodrigues_to_matrix(vector: RodriguesVector) -> RotationMatrix3 {
-    let theta = (vector.x * vector.x + vector.y * vector.y + vector.z * vector.z).sqrt();
-    if theta <= 1e-12 {
-        return RotationMatrix3 {
-            m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
-        };
-    }
-    let kx = vector.x / theta;
-    let ky = vector.y / theta;
-    let kz = vector.z / theta;
-    let c = theta.cos();
-    let s = theta.sin();
-    let v = 1.0 - c;
-    RotationMatrix3 {
-        m: [
-            [kx * kx * v + c, kx * ky * v - kz * s, kx * kz * v + ky * s],
-            [ky * kx * v + kz * s, ky * ky * v + c, ky * kz * v - kx * s],
-            [kz * kx * v - ky * s, kz * ky * v + kx * s, kz * kz * v + c],
-        ],
-    }
+    crate::so3_exp([vector.x, vector.y, vector.z])
 }
 
+/// The axis-angle vector of a rotation, angle in `[0, pi]`:
+/// [`crate::so3_log`].
 pub fn matrix_to_rodrigues(matrix: RotationMatrix3) -> RodriguesVector {
-    let trace = matrix.m[0][0] + matrix.m[1][1] + matrix.m[2][2];
-    let cos_theta = ((trace - 1.0) * 0.5).clamp(-1.0, 1.0);
-    let theta = cos_theta.acos();
-    if theta <= 1e-12 {
-        return RodriguesVector {
-            x: 0.0,
-            y: 0.0,
-            z: 0.0,
-        };
-    }
-    let denom = 2.0 * theta.sin();
-    RodriguesVector {
-        x: (matrix.m[2][1] - matrix.m[1][2]) / denom * theta,
-        y: (matrix.m[0][2] - matrix.m[2][0]) / denom * theta,
-        z: (matrix.m[1][0] - matrix.m[0][1]) / denom * theta,
-    }
+    crate::rodrigues_vector(crate::so3_log(matrix))
 }
+
 pub(crate) fn solve_linear_8x8(mut a: [[f64; 9]; 8]) -> Option<[f64; 8]> {
     for col in 0..8 {
         let mut pivot = col;

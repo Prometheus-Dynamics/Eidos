@@ -1,0 +1,22 @@
+[package]
+name = "eidos-estimation"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Sparse nonlinear least squares, factor graphs, bundle adjustment and pose graphs for Eidos."
+
+[dependencies]
+eidos-calibration.workspace = true
+eidos-core.workspace = true
+serde = { workspace = true, optional = true }
+
+[features]
+default = ["std"]
+std = ["eidos-calibration/std", "eidos-core/std"]
+serde = ["std", "dep:serde", "eidos-calibration/serde"]
+
+[lints]
+workspace = true

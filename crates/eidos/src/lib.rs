@@ -19,6 +19,7 @@
 //! - `aruco`: dictionaries, marker bit grids, correction, and marker decode primitives.
 //! - `detectors`: composed detector pipelines built from primitive crates.
 //! - `calibration`: camera, projection, pose, homography, stereo, and calibration math.
+//! - `estimation`: sparse least squares, bundle adjustment, and pose graphs.
 //! - `motion`: frame difference, motion masks, background models, flow reports, and regions.
 //! - `temporal`: smoothing, prediction, confidence, and observation lifecycle helpers.
 //! - `io`: debug reports, raw planes, deterministic fixture IO, and PGM/PPM inspection.
@@ -28,7 +29,7 @@
 //! The default features keep every namespace. Without `std` the facade is
 //! `no_std` + `alloc` and re-exports only the crates that build without std:
 //! `core`, `frame`, `sampling`, `filter`, `color`, `geometry`, `mask`,
-//! `contour`, `draw`, `motion` and `calibration`. `aruco`, `detectors`,
+//! `contour`, `draw`, `motion`, `calibration` and `estimation`. `aruco`, `detectors`,
 //! `temporal`, `io` and `daedalus` are features of their own (all but
 //! `daedalus` in `default`), and each implies `std`.
 //!
@@ -151,6 +152,7 @@ pub use eidos_daedalus as daedalus;
 #[cfg(feature = "detectors")]
 pub use eidos_detectors as detectors;
 pub use eidos_draw as draw;
+pub use eidos_estimation as estimation;
 pub use eidos_filter as filter;
 pub use eidos_frame as frame;
 pub use eidos_geometry as geometry;
@@ -247,6 +249,12 @@ pub const BASELINE_NAMESPACES: &[FacadeNamespace] = &[
         name: "calibration",
         crate_name: "eidos-calibration",
         owns: "camera, projection, pose, homography, stereo, and calibration math",
+        facade_role: "re-export namespace",
+    },
+    FacadeNamespace {
+        name: "estimation",
+        crate_name: "eidos-estimation",
+        owns: "sparse least squares, bundle adjustment, and pose graphs",
         facade_role: "re-export namespace",
     },
     FacadeNamespace {

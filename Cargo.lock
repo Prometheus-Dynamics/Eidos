@@ -423,6 +423,7 @@ dependencies = [
  "eidos-daedalus",
  "eidos-detectors",
  "eidos-draw",
+ "eidos-estimation",
  "eidos-filter",
  "eidos-frame",
  "eidos-geometry",
@@ -589,6 +590,15 @@ dependencies = [
  "eidos-motion",
  "eidos-test-fixtures",
  "rayon",
+]
+
+[[package]]
+name = "eidos-estimation"
+version = "1.0.0"
+dependencies = [
+ "eidos-calibration",
+ "eidos-core",
+ "serde",
 ]
 
 [[package]]

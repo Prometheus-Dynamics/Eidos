@@ -1,0 +1,240 @@
+//! Residuals and Jacobians of the factor types.
+//!
+//! Every residual is whitened by its square-root information `W`
+//! (`W^T W` is the information), so the solver sees unit-variance
+//! residuals. Poses move by right perturbation, `T exp(d)` with
+//! `d = [rho, phi]`; landmarks by addition.
+//!
+//! - Reprojection: `r = project(T_bc^-1 T_wb^-1 p_w) - z`, in pixels, through
+//!   the camera's lens model (pinhole Brown-Conrady or equidistant fisheye).
+//! - Relative pose: `r = log(Z^-1 T_a^-1 T_b)`.
+//! - Pose prior: `r = log(Z^-1 T)`.
+//! - Landmark prior: `r = p - z`.
+
+use crate::graph::{Factor, FactorKind, RigCamera, Variable};
+use eidos_calibration::{
+    Matrix6, Point3, Se3Transform, project_camera_point_with_jacobian, se3_adjoint, se3_compose,
+    se3_inverse, se3_log, se3_right_jacobian_inverse, so3_hat,
+};
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
+/// A factor's whitened residual and Jacobians at one point.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Linearization {
+    pub dim: usize,
+    pub residual: [f64; 6],
+    /// `jacobians[v][row][col]`: the residual's derivative with respect to
+    /// the factor's variable `v`.
+    pub jacobians: [[[f64; 6]; 6]; 2],
+}
+
+impl Linearization {
+    fn new(dim: usize) -> Self {
+        Self {
+            dim,
+            residual: [0.0; 6],
+            jacobians: [[[0.0; 6]; 6]; 2],
+        }
+    }
+
+    pub(crate) fn squared_norm(&self) -> f64 {
+        self.residual[..self.dim].iter().map(|r| r * r).sum()
+    }
+}
+
+/// Evaluates `factor` at the given values, with its Jacobians when
+/// `jacobians` is set; `None` when it cannot be evaluated there (a landmark
+/// behind its camera).
+pub(crate) fn linearize(
+    factor: &Factor,
+    poses: &[Se3Transform],
+    landmarks: &[[f64; 3]],
+    cameras: &[RigCamera],
+    jacobians: bool,
+) -> Option<Linearization> {
+    let mut out = match factor.kind {
+        FactorKind::Reprojection {
+            pose,
+            camera,
+            landmark,
+            observation,
+        } => reprojection(
+            &poses[pose],
+            &cameras[camera],
+            landmarks[landmark],
+            [observation.pixel.u, observation.pixel.v],
+            jacobians,
+        )?,
+        FactorKind::RelativePose {
+            from,
+            to,
+            constraint,
+        } => relative_pose(&poses[from], &poses[to], &constraint.measurement, jacobians),
+        FactorKind::PosePrior { pose, prior } => pose_prior(&poses[pose], &prior.pose, jacobians),
+        FactorKind::LandmarkPrior { landmark, prior } => {
+            let p = landmarks[landmark];
+            let z = prior.position;
+            let mut out = Linearization::new(3);
+            out.residual[..3].copy_from_slice(&[p[0] - z.x, p[1] - z.y, p[2] - z.z]);
+            for k in 0..3 {
+                out.jacobians[0][k][k] = 1.0;
+            }
+            out
+        }
+    };
+    whiten(
+        &mut out,
+        &factor.sqrt_information,
+        factor.variables(),
+        jacobians,
+    );
+    out.residual[..out.dim]
+        .iter()
+        .all(|r| r.is_finite())
+        .then_some(out)
+}
+
+fn whiten(
+    out: &mut Linearization,
+    w: &[[f64; 6]; 6],
+    variables: [Option<Variable>; 2],
+    jacobians: bool,
+) {
+    let dim = out.dim;
+    // W is upper triangular: row i only reads entries i.. of the input,
+    // so the rows can be overwritten in order.
+    for i in 0..dim {
+        let mut s = 0.0;
+        for k in i..dim {
+            s += w[i][k] * out.residual[k];
+        }
+        out.residual[i] = s;
+    }
+    if !jacobians {
+        return;
+    }
+    for (v, variable) in variables.iter().enumerate() {
+        let Some(variable) = variable else { continue };
+        let cols = variable.dim();
+        for c in 0..cols {
+            for i in 0..dim {
+                let mut s = 0.0;
+                for k in i..dim {
+                    s += w[i][k] * out.jacobians[v][k][c];
+                }
+                out.jacobians[v][i][c] = s;
+            }
+        }
+    }
+}
+
+fn reprojection(
+    pose: &Se3Transform,
+    camera: &RigCamera,
+    point: [f64; 3],
+    pixel: [f64; 2],
+    jacobians: bool,
+) -> Option<Linearization> {
+    let r_wb = pose.rotation.m;
+    let t_wb = pose.translation;
+    let d = [point[0] - t_wb.x, point[1] - t_wb.y, point[2] - t_wb.z];
+    // p_b = R_wb^T (p_w - t_wb), p_c = R_bc^T (p_b - t_bc).
+    let mut p_b = [0.0; 3];
+    for (k, value) in p_b.iter_mut().enumerate() {
+        *value = r_wb[0][k] * d[0] + r_wb[1][k] * d[1] + r_wb[2][k] * d[2];
+    }
+    let r_bc = camera.body_from_camera.rotation.m;
+    let t_bc = camera.body_from_camera.translation;
+    let e = [p_b[0] - t_bc.x, p_b[1] - t_bc.y, p_b[2] - t_bc.z];
+    let mut p_c = [0.0; 3];
+    for (k, value) in p_c.iter_mut().enumerate() {
+        *value = r_bc[0][k] * e[0] + r_bc[1][k] * e[1] + r_bc[2][k] * e[2];
+    }
+    let (projected, jp) = project_camera_point_with_jacobian(
+        Point3 {
+            x: p_c[0],
+            y: p_c[1],
+            z: p_c[2],
+        },
+        &camera.calibration,
+    )?;
+    let mut out = Linearization::new(2);
+    out.residual[0] = projected.u - pixel[0];
+    out.residual[1] = projected.v - pixel[1];
+    if !jacobians {
+        return Some(out);
+    }
+    // A = J_pi R_bc^T: the pixel's derivative with respect to p_b.
+    let mut a = [[0.0; 3]; 2];
+    for i in 0..2 {
+        for k in 0..3 {
+            a[i][k] = jp[i][0] * r_bc[k][0] + jp[i][1] * r_bc[k][1] + jp[i][2] * r_bc[k][2];
+        }
+    }
+    // Under T_wb exp(d), p_b moves by -rho + hat(p_b) phi.
+    let hat = so3_hat(p_b);
+    for i in 0..2 {
+        for k in 0..3 {
+            out.jacobians[0][i][k] = -a[i][k];
+            out.jacobians[0][i][k + 3] =
+                a[i][0] * hat[0][k] + a[i][1] * hat[1][k] + a[i][2] * hat[2][k];
+            out.jacobians[1][i][k] =
+                a[i][0] * r_wb[k][0] + a[i][1] * r_wb[k][1] + a[i][2] * r_wb[k][2];
+        }
+    }
+    Some(out)
+}
+
+fn relative_pose(
+    from: &Se3Transform,
+    to: &Se3Transform,
+    measurement: &Se3Transform,
+    jacobians: bool,
+) -> Linearization {
+    let between = se3_compose(se3_inverse(*from), *to);
+    let error = se3_compose(se3_inverse(*measurement), between);
+    let r = se3_log(error);
+    let mut out = Linearization::new(6);
+    out.residual = r;
+    if !jacobians {
+        return out;
+    }
+    let jr_inv = se3_right_jacobian_inverse(r);
+    // T_a exp(d) gives E exp(-Ad(T_b^-1 T_a) d).
+    let adjoint = se3_adjoint(se3_inverse(between));
+    let ja = mat6_mul(&jr_inv, &adjoint);
+    for i in 0..6 {
+        for k in 0..6 {
+            out.jacobians[0][i][k] = -ja[i][k];
+            out.jacobians[1][i][k] = jr_inv[i][k];
+        }
+    }
+    out
+}
+
+fn pose_prior(pose: &Se3Transform, prior: &Se3Transform, jacobians: bool) -> Linearization {
+    let r = se3_log(se3_compose(se3_inverse(*prior), *pose));
+    let mut out = Linearization::new(6);
+    out.residual = r;
+    if jacobians {
+        out.jacobians[0] = se3_right_jacobian_inverse(r);
+    }
+    out
+}
+
+fn mat6_mul(a: &Matrix6, b: &Matrix6) -> Matrix6 {
+    let mut out = [[0.0; 6]; 6];
+    for i in 0..6 {
+        for k in 0..6 {
+            let aik = a[i][k];
+            if aik == 0.0 {
+                continue;
+            }
+            for j in 0..6 {
+                out[i][j] += aik * b[k][j];
+            }
+        }
+    }
+    out
+}
