@@ -41,9 +41,10 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
-use std::io::{BufReader, Read};
+use std::io::{BufReader, Read, Write};
 use std::time::Instant;
 
+use eidos_benches::{HeapCallStats, HeapCounter, heap_counter};
 use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, RotationMatrix3,
     Se3Transform, Translation3,
@@ -389,17 +390,110 @@ struct Kept {
     grey: Vec<u8>,
 }
 
-/// `pixels` (`width` x `height`) halved `halvings` times, tight.
-fn halve(pixels: &[u8], width: usize, height: usize, halvings: usize) -> Result<Vec<u8>, BoxError> {
-    let mut current = pixels[..width * height].to_vec();
-    let (mut w, mut h) = (width, height);
-    for _ in 0..halvings {
-        let mut next = Vec::new();
-        let (nw, nh) = downsample_half(GreyImage::tight(&current, w, h)?, &mut next)?;
-        current = next;
-        (w, h) = (nw, nh);
+/// `pixels` (`width` x `height`) halved `halvings` times, tight, written
+/// into `out` (`scratch` holds the intermediate sizes).
+fn halve_into(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    halvings: usize,
+    out: &mut Vec<u8>,
+    scratch: &mut Vec<u8>,
+) -> Result<(), BoxError> {
+    if halvings == 0 {
+        out.clear();
+        out.extend_from_slice(&pixels[..width * height]);
+        return Ok(());
     }
-    Ok(current)
+    let (mut w, mut h) = (width, height);
+    for step in 0..halvings {
+        let src: &[u8] = if step == 0 { pixels } else { scratch };
+        (w, h) = downsample_half(GreyImage::tight(src, w, h)?, out)?;
+        if step + 1 < halvings {
+            core::mem::swap(scratch, out);
+        }
+    }
+    Ok(())
+}
+
+/// Heap activity per stage, summed over the calls of each stage that were
+/// measured (the warm ones, after the first keyframes).
+#[derive(Default)]
+struct HeapTally {
+    /// Name, calls, allocation calls and the largest peak above the start.
+    stages: Vec<(&'static str, u64, u64, u64)>,
+}
+
+impl HeapTally {
+    fn add(&mut self, name: &'static str, stats: HeapCallStats) {
+        let i = match self.stages.iter().position(|s| s.0 == name) {
+            Some(i) => i,
+            None => {
+                self.stages.push((name, 0, 0, 0));
+                self.stages.len() - 1
+            }
+        };
+        let s = &mut self.stages[i];
+        s.1 += 1;
+        s.2 += stats.allocs;
+        s.3 = s.3.max(stats.peak_extra_bytes);
+    }
+
+    fn report(&self) {
+        if self.stages.is_empty() {
+            return;
+        }
+        eprintln!("heap per call (warm calls):");
+        for (name, calls, allocs, peak) in &self.stages {
+            eprintln!(
+                "  {name:<14} calls {calls:>6}  allocs/call {:>10.1}  largest peak above start {:>8.1} MB",
+                *allocs as f64 / *calls as f64,
+                *peak as f64 / 1e6
+            );
+        }
+    }
+}
+
+/// Prints the process's resident and peak (high-water) memory at `stage`, from
+/// `/proc/self/status`. The peak is the one `Maximum resident set size` reports.
+fn rss_checkpoint(stage: &str, keyframes: usize) {
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
+        return;
+    };
+    let field = |name: &str| {
+        status
+            .lines()
+            .find(|l| l.starts_with(name))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|kb| kb.parse::<f64>().ok())
+            .map_or(0.0, |kb| kb / 1024.0)
+    };
+    eprintln!(
+        "rss at {stage} (keyframes {keyframes}): resident {:.0} MB, peak {:.0} MB",
+        field("VmRSS:"),
+        field("VmHWM:")
+    );
+}
+
+/// Runs `call`; when the heap shim is preloaded and `warm`, tallies its heap
+/// activity under `name`.
+fn measured<R>(
+    heap: Option<HeapCounter>,
+    tally: &mut HeapTally,
+    name: &'static str,
+    warm: bool,
+    call: impl FnOnce() -> R,
+) -> R {
+    match heap {
+        Some(counter) => {
+            let (result, stats) = counter.measure_call(call);
+            if warm {
+                tally.add(name, stats);
+            }
+            result
+        }
+        None => call(),
+    }
 }
 
 /// A depth map as a 16-bit PGM in millimetres (0 for no depth).
@@ -496,7 +590,15 @@ fn main() -> Result<(), BoxError> {
     let mut submaps = 0usize;
     let mut surface: Vec<[f64; 6]> = Vec::new();
     let mut seen: HashMap<[i32; 3], usize> = HashMap::new();
-    let mut keyframes = Vec::new();
+    // The keyframe records are streamed to a sidecar file as they are made
+    // and copied into the JSON at the end, so the PNGs never sit in memory.
+    let keyframes_path = format!("{}.keyframes.tmp", args.out);
+    let mut keyframe_out = std::io::BufWriter::new(File::create(&keyframes_path)?);
+    let mut keyframe_count = 0usize;
+    let mut spare: Vec<Vec<u8>> = Vec::new();
+    let mut frame_scratch: Vec<u8> = Vec::new();
+    let heap = heap_counter();
+    let mut tally = HeapTally::default();
     let (mut sweep_ms, mut integrate_ms, mut snap_ms) = (Vec::new(), Vec::new(), 0.0);
     let mut posed_count = 0usize;
     let mut frame = 0usize;
@@ -516,13 +618,25 @@ fn main() -> Result<(), BoxError> {
             continue;
         }
         if more {
-            let grey = halve(&pixels, args.width, args.height, args.halvings)?;
+            let mut grey = spare.pop().unwrap_or_default();
+            measured(heap, &mut tally, "read frame", frame >= 100, || {
+                halve_into(
+                    &pixels,
+                    args.width,
+                    args.height,
+                    args.halvings,
+                    &mut grey,
+                    &mut frame_scratch,
+                )
+            })?;
             kept.push_back(Kept { frame, grey });
             while kept
                 .front()
                 .is_some_and(|k| k.frame + 2 * args.window + 1 < frame)
             {
-                kept.pop_front();
+                if let Some(old) = kept.pop_front() {
+                    spare.push(old.grey);
+                }
             }
             if poses.contains_key(&frame) {
                 if posed_count.is_multiple_of(args.key_every) {
@@ -574,15 +688,20 @@ fn main() -> Result<(), BoxError> {
                 image: image(key)?,
                 reference_from_camera: key_pose,
             };
-            let report = sweep.compute(&half, key_view, &neighbours, &mut map)?;
+            let warm = keyframe_count >= 10;
+            let report = measured(heap, &mut tally, "sweep", warm, || {
+                sweep.compute(&half, key_view, &neighbours, &mut map)
+            })?;
             let filled = if args.fill_planes {
-                filler.fill(
-                    &half,
-                    key_view,
-                    &neighbours,
-                    (args.min_depth, args.max_depth),
-                    &mut map,
-                )?
+                measured(heap, &mut tally, "fill planes", warm, || {
+                    filler.fill(
+                        &half,
+                        key_view,
+                        &neighbours,
+                        (args.min_depth, args.max_depth),
+                        &mut map,
+                    )
+                })?
             } else {
                 FillReport::default()
             };
@@ -595,7 +714,9 @@ fn main() -> Result<(), BoxError> {
                         reference_from_camera: *p,
                     })
                     .collect();
-                consistency.apply(&half, &mut map, key_pose, &others, &mut agreeing)?;
+                measured(heap, &mut tally, "consistency", warm, || {
+                    consistency.apply(&half, &mut map, key_pose, &others, &mut agreeing)
+                })?;
             }
             previous.push_back((raw_map, key_pose));
             if previous.len() > 2 {
@@ -619,15 +740,16 @@ fn main() -> Result<(), BoxError> {
                 .map_err(|e| format!("{e:?}"))?;
             let carve = args.carving
                 && args.carve_every > 0
-                && keyframes.len().is_multiple_of(args.carve_every);
+                && keyframe_count.is_multiple_of(args.carve_every);
             let which = if carve { &mut carver } else { &mut integrator };
-            which
-                .integrate(&mut volume, &depth, &half, &key_pose)
-                .map_err(|e| format!("{e:?}"))?;
+            measured(heap, &mut tally, "integrate", warm, || {
+                which.integrate(&mut volume, &depth, &half, &key_pose)
+            })
+            .map_err(|e| format!("{e:?}"))?;
             integrate_ms.push(tick.elapsed().as_secs_f64() * 1e3);
             let (preview, pw, ph) = depth_preview(&map, args.max_depth);
             let png = eidos_io::encode_png(&grey_lease(&preview, pw, ph, &pool)?)?;
-            keyframes.push(serde_json::json!({
+            let record = serde_json::json!({
                 "frame": key,
                 "neighbours": chosen,
                 "valid": report.valid as f64 / report.pixels.max(1) as f64,
@@ -638,8 +760,16 @@ fn main() -> Result<(), BoxError> {
                 "sweep_ms": sweep_ms.last(),
                 "integrate_ms": integrate_ms.last(),
                 "depth_png": base64(&png),
-            }));
-            if keyframes.len().is_multiple_of(args.snap_every) {
+            });
+            if keyframe_count > 0 {
+                keyframe_out.write_all(b",")?;
+            }
+            serde_json::to_writer(&mut keyframe_out, &record)?;
+            keyframe_count += 1;
+            if keyframe_count == 1 || keyframe_count == 50 || keyframe_count == 200 {
+                rss_checkpoint("keyframe", keyframe_count);
+            }
+            if keyframe_count.is_multiple_of(args.snap_every) {
                 let tick = Instant::now();
                 snapshot(
                     &volume,
@@ -652,7 +782,7 @@ fn main() -> Result<(), BoxError> {
                 );
                 snap_ms += tick.elapsed().as_secs_f64() * 1e3;
             }
-            if args.submap_keyframes > 0 && keyframes.len().is_multiple_of(args.submap_keyframes) {
+            if args.submap_keyframes > 0 && keyframe_count.is_multiple_of(args.submap_keyframes) {
                 // The submap is done: its surface stays as it is, its mesh
                 // joins the frozen ones, and the next keyframe starts afresh.
                 snapshot(
@@ -691,6 +821,7 @@ fn main() -> Result<(), BoxError> {
         args.voxel,
         args.min_weight,
     );
+    rss_checkpoint("end of frames", keyframe_count);
     let mut mesh = TriangleMesh::default();
     let tick = Instant::now();
     extractor.extract(
@@ -709,6 +840,7 @@ fn main() -> Result<(), BoxError> {
         );
     }
     let mesh_ms = tick.elapsed().as_secs_f64() * 1e3;
+    rss_checkpoint("after meshing", keyframe_count);
     let mut ply = Vec::new();
     write_mesh_ply(&mesh, PlyFormat::BinaryLittleEndian, &mut ply);
     let ply_path = args.out.trim_end_matches(".json").to_owned() + ".ply";
@@ -721,7 +853,7 @@ fn main() -> Result<(), BoxError> {
     };
     eprintln!(
         "{frame} frames, {} keyframes in {:.1} s; sweep median {:.0} ms, integrate median {:.0} ms ({})",
-        keyframes.len(),
+        keyframe_count,
         started.elapsed().as_secs_f64(),
         median(&sweep_ms),
         median(&integrate_ms),
@@ -738,14 +870,54 @@ fn main() -> Result<(), BoxError> {
         mesh.triangles.len(),
         mesh_ms
     );
+    keyframe_out.flush()?;
+    drop(keyframe_out);
+    tally.report();
     let r3 = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
-    let json = serde_json::json!({
-        "frames": frame,
-        "platform": std::env::consts::ARCH,
-        "voxel": args.voxel,
-        "causal": args.causal,
-        "halvings": args.halvings,
-        "sweep": {
+    // The document is streamed with its keys in sorted order.
+    let mut out = std::io::BufWriter::new(File::create(&args.out)?);
+    out.write_all(b"{")?;
+    let mut sep = "";
+    let mut field = |out: &mut std::io::BufWriter<File>, key: &str| -> Result<(), BoxError> {
+        out.write_all(format!("{sep}\"{key}\":").as_bytes())?;
+        sep = ",";
+        Ok(())
+    };
+    field(&mut out, "causal")?;
+    serde_json::to_writer(&mut out, &args.causal)?;
+    field(&mut out, "depth_size")?;
+    serde_json::to_writer(&mut out, &[hw / 2, hh / 2])?;
+    field(&mut out, "frames")?;
+    serde_json::to_writer(&mut out, &frame)?;
+    field(&mut out, "halvings")?;
+    serde_json::to_writer(&mut out, &args.halvings)?;
+    field(&mut out, "keyframes")?;
+    out.write_all(b"[")?;
+    let mut kept_records = File::open(&keyframes_path)?;
+    std::io::copy(&mut kept_records, &mut out)?;
+    out.write_all(b"]")?;
+    std::fs::remove_file(&keyframes_path)?;
+    field(&mut out, "mesh")?;
+    out.write_all(b"{\"grey\":")?;
+    serde_json::to_writer(&mut out, &mesh.grey)?;
+    out.write_all(b",\"positions\":[")?;
+    for (n, p) in mesh.positions.iter().enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(&mut out, &[r3(p[0]), r3(p[1]), r3(p[2])])?;
+    }
+    out.write_all(b"],\"triangles\":")?;
+    serde_json::to_writer(&mut out, &mesh.triangles)?;
+    out.write_all(b"}")?;
+    field(&mut out, "platform")?;
+    serde_json::to_writer(&mut out, std::env::consts::ARCH)?;
+    field(&mut out, "surface")?;
+    serde_json::to_writer(&mut out, &surface)?;
+    field(&mut out, "sweep")?;
+    serde_json::to_writer(
+        &mut out,
+        &serde_json::json!({
             "directions": args.sweep_dirs,
             "combine": format!("{:?}", args.sweep_combine),
             "fill_planes": args.fill_planes,
@@ -755,25 +927,25 @@ fn main() -> Result<(), BoxError> {
             "min_margin": args.min_margin,
             "p2": args.p2,
             "census_radius": args.census_radius,
-        },
-        "depth_size": [hw / 2, hh / 2],
-        "keyframes": keyframes,
-        "surface": surface,
-        "mesh": {
-            "positions": mesh.positions.iter().map(|p| [r3(p[0]), r3(p[1]), r3(p[2])]).collect::<Vec<_>>(),
-            "grey": mesh.grey,
-            "triangles": mesh.triangles,
-        },
-        "timing_ms": {
+        }),
+    )?;
+    field(&mut out, "timing_ms")?;
+    serde_json::to_writer(
+        &mut out,
+        &serde_json::json!({
             "sweep_median": median(&sweep_ms),
             "integrate_median": median(&integrate_ms),
             "sweep_total": sweep_ms.iter().sum::<f64>(),
             "integrate_total": integrate_ms.iter().sum::<f64>(),
             "snapshots_total": snap_ms,
             "mesh": mesh_ms,
-        },
-    });
-    std::fs::write(&args.out, serde_json::to_string(&json)?)?;
+        }),
+    )?;
+    field(&mut out, "voxel")?;
+    serde_json::to_writer(&mut out, &f64::from(args.voxel))?;
+    out.write_all(b"}")?;
+    out.flush()?;
+    rss_checkpoint("after JSON", keyframe_count);
     eprintln!("wrote {}", args.out);
     Ok(())
 }
