@@ -1115,6 +1115,8 @@ pub struct PnpPose {
 pub enum TrackStatus {
     /// No previous frame yet, so nothing was tracked.
     Pending,
+    /// The input is not a finite position (NaN or infinite).
+    Invalid,
     Tracked,
     /// Moved outside the frame.
     OutOfBounds,
@@ -1125,11 +1127,12 @@ pub enum TrackStatus {
 }
 
 impl TrackStatus {
-    /// `pending`, `tracked`, `out_of_bounds`, `low_texture` or
+    /// `pending`, `invalid`, `tracked`, `out_of_bounds`, `low_texture` or
     /// `not_converged`.
     pub fn name(self) -> &'static str {
         match self {
             Self::Pending => "pending",
+            Self::Invalid => "invalid",
             Self::Tracked => "tracked",
             Self::OutOfBounds => "out_of_bounds",
             Self::LowTexture => "low_texture",

@@ -18,6 +18,7 @@
 //!   pyramid levels and full-frame coordinates, and the detector groups
 //!   `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
 //! - [`pnp`]: calibration PnP nodes (square, general, RANSAC, refinement).
+//! - [`tracking`]: pyramidal Lucas-Kanade point tracking (`motion.track_points`).
 //! - [`types`]: the hand-off types and their type keys (`eidos:mask`,
 //!   `eidos:runs`, `eidos:quads`, `eidos:detections`, ...).
 //! - [`templates`]: ready-made graphs and graph documents.
@@ -34,6 +35,7 @@ pub mod palette;
 pub mod pnp;
 mod support;
 pub mod templates;
+pub mod tracking;
 pub mod types;
 
 use daedalus::plugin;
@@ -44,6 +46,7 @@ use pnp::{
     PnpRefineNodeHandle, PnpSquareNode, PnpSquareNodeHandle, RansacSample,
 };
 use styx_core::daedalus::StyxFramesPlugin;
+use tracking::{TrackPointsNode, TrackPointsNodeHandle};
 
 use aruco::{
     DecodeNode, DecodeNodeHandle, Dictionary, Lens, LossSearch, MaskPrepNode, MaskPrepNodeHandle,
@@ -177,7 +180,8 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         pnp_square,
         pnp,
         pnp_ransac,
-        pnp_refine
+        pnp_refine,
+        track_points
     )
 )]
 pub struct EidosNodes;
