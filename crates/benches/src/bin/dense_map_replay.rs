@@ -32,7 +32,7 @@
 //! px and `REL` relative depth) are kept. The depth, weighted by its
 //! confidence with `--confidence-weight` (else each depth counts once) and
 //! with the frame's grey, is integrated into the volume. Surfaces are taken where the accumulated
-//! weight is at least `--min-weight` (3: seen by three keyframes). Every `--snap-every` keyframes the surface
+//! weight is at least `--min-weight` (2: seen by two keyframes; 3 before). Every `--snap-every` keyframes the surface
 //! is sampled (`extract_surface_points`) and each new surface voxel is kept
 //! with the frame it first appeared at, so a viewer can show the space fill
 //! in. At the end the surface is meshed (marching cubes) and written as
@@ -102,7 +102,7 @@ struct Args {
     sweep_combine: FamilyCombine,
     fill_planes: bool,
     depth_dir: String,
-    /// `--min-component N`: connected mesh pieces of fewer triangles go (0: keep all).
+    /// `--min-component N`: connected mesh pieces of fewer triangles go (0: keep all; default 30).
     min_component: usize,
     /// `--plane-prior`: fills the depth still empty after the sweep and fill
     /// from planes fitted to the map's sparse points, where photo-consistent.
@@ -154,7 +154,7 @@ fn parse_args() -> Result<Args, BoxError> {
         planes: 48,
         causal: false,
         snap_every: 5,
-        min_weight: 3.0,
+        min_weight: 2.0,
         consistency: 0.0,
         confidence_weight: false,
         census_radius: 2,
@@ -183,7 +183,7 @@ fn parse_args() -> Result<Args, BoxError> {
         temporal: None,
         temporal_low: 0.25,
         temporal_fixed: false,
-        min_component: 0,
+        min_component: 30,
         plane_prior: false,
         plane_tol: 12.0,
     };
