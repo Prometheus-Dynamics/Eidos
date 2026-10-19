@@ -39,12 +39,12 @@ use std::time::Instant;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig, KnownTag,
-    KnownTagPoses, LensModel, PixelCoordinate, PnpRefineConfig, Point2, Point3,
+    KnownTagPoses, LensModel, PixelCoordinate, PnpRansacConfig, PnpRefineConfig, Point2, Point3,
     ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCamera, RigPoseConfig, RigPoseEstimate,
     RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RobustLoss, Se3Transform,
     TagCorners, Translation3, calibrate_camera, calibrate_rig, refine_pose_lm, se3_compose,
-    se3_identity, se3_inverse, solve_square_pnp, square_object_corners, triangulate_point,
-    unproject_pixel,
+    se3_identity, se3_inverse, solve_pnp_ransac, solve_square_pnp, square_object_corners,
+    triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
@@ -54,7 +54,10 @@ use eidos_estimation::{
     FactorGraph, PixelObservation, RigCamera as GraphCamera, Solver, SolverConfig, Timestamp,
 };
 
-use eidos_features::{GoodFeatures, GoodFeaturesConfig, KeyPoint};
+use eidos_features::{
+    BinaryDescriptors, Brief, BriefConfig, BruteForceMatcher, DMatch, GoodFeatures,
+    GoodFeaturesConfig, GreyImage, KeyPoint, KnnMatches, ratio_test,
+};
 use eidos_motion::{
     FrameGeneration, MotionPoint, SparseFlowObservation, SparseFlowStatus, SparseLucasKanade,
     SparseLucasKanadeArgs, SparseLucasKanadeConfig,
@@ -65,6 +68,8 @@ type BoxError = Box<dyn std::error::Error>;
 const KEYFRAME_EVERY: usize = 5;
 const WINDOW_KEYFRAMES: usize = 8;
 const MIN_TRACK_SPACING: f32 = 14.0;
+/// Frames a pose prediction outlives the last posed frame.
+const COAST: usize = 10;
 const INLIER_PX: f64 = 4.0;
 
 struct Args {
@@ -83,6 +88,9 @@ struct Args {
     lk_levels: u8,
     target_tracks: usize,
     max_corners: u32,
+    /// Tags are used up to this frame only; after it the camera is tracked
+    /// on features alone (the tags already mapped stay in the map).
+    tags_until: usize,
 }
 
 fn parse() -> Result<Args, BoxError> {
@@ -111,6 +119,7 @@ fn parse() -> Result<Args, BoxError> {
         lk_levels: 4,
         target_tracks: 250,
         max_corners: 450,
+        tags_until: usize::MAX,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -123,6 +132,7 @@ fn parse() -> Result<Args, BoxError> {
             "--lk-levels" => args.lk_levels = value.parse()?,
             "--tracks" => args.target_tracks = value.parse()?,
             "--corners" => args.max_corners = value.parse()?,
+            "--tags-until" => args.tags_until = value.parse()?,
             "--lens" => {
                 args.lens = match value.as_str() {
                     "pinhole" => LensModel::Pinhole,
@@ -452,6 +462,20 @@ fn main() -> Result<(), BoxError> {
     let mut flow_out: Vec<SparseFlowObservation> = Vec::new();
     let mut frame_ms = Vec::new();
     let mut stages = Stages::default();
+    // Relocalization: a BRIEF descriptor per map point, taken where the
+    // point was made; a lost camera matches the frame's corners to them and
+    // solves its pose with PnP and RANSAC.
+    let mut brief = Brief::new(BriefConfig::default());
+    let mut map_desc = BinaryDescriptors::new(32);
+    let mut desc_point: Vec<usize> = Vec::new();
+    let mut pending_desc: Vec<KeyPoint> = Vec::new();
+    let mut reloc_corners: Vec<KeyPoint> = Vec::new();
+    let mut reloc_desc = BinaryDescriptors::new(32);
+    let mut matcher = BruteForceMatcher::new(false);
+    let mut knn = KnnMatches::default();
+    let mut good_matches: Vec<DMatch> = Vec::new();
+    let mut row = [0u8; 32];
+    let mut relocalized = 0usize;
     let mut ba_ms = Vec::new();
     let mut map_runs: Vec<(usize, f64, f64)> = Vec::new();
     let mut solver = Solver::new();
@@ -464,7 +488,11 @@ fn main() -> Result<(), BoxError> {
         let current = lease(&args, &pixels, &pool, frame)?;
         stages.add(frame, "frame+level", t);
         let t = Instant::now();
-        let sightings = detect(&mut detector, &mut out, &current)?;
+        let sightings = if frame <= args.tags_until {
+            detect(&mut detector, &mut out, &current)?
+        } else {
+            Vec::new()
+        };
         stages.add(frame, "tag detect", t);
         let t_track = Instant::now();
 
@@ -527,15 +555,23 @@ fn main() -> Result<(), BoxError> {
             .take(2)
             .map(|l| (l.frame, l.pose))
             .collect();
+        // Coasting: a prediction survives up to `COAST` frames without a
+        // pose, so a few blurred frames do not lose the camera.
         let last_pose = previous
             .first()
-            .filter(|(f, _)| frame - f <= 3)
+            .filter(|(f, _)| frame - f <= COAST)
             .map(|(_, p)| *p);
         let predicted = match previous.as_slice() {
-            [(f1, p1), (f0, p0)] if frame - f1 <= 3 && f1 - f0 <= 3 => {
-                Some(se3_compose(*p1, se3_compose(se3_inverse(*p0), *p1)))
+            [(f1, p1), (f0, p0)] if frame - f1 <= COAST && f1 - f0 <= 3 => {
+                // The last motion per frame, carried over the frames since.
+                let step = se3_compose(se3_inverse(*p0), *p1);
+                let mut pose = *p1;
+                for _ in 0..((frame - f1) / (f1 - f0).max(1)).clamp(1, COAST) {
+                    pose = se3_compose(pose, step);
+                }
+                Some(pose)
             }
-            [(f1, p1), ..] if frame - f1 <= 3 => Some(*p1),
+            [(f1, p1), ..] if frame - f1 <= COAST => Some(*p1),
             _ => None,
         };
         let mapped = KnownTagPoses::new(
@@ -585,6 +621,60 @@ fn main() -> Result<(), BoxError> {
                 initial = Some(se3_inverse(sol.best.camera_from_object));
                 source = "bootstrap";
             }
+        }
+        if initial.is_none() && map_desc.len() >= 50 {
+            let t_reloc = Instant::now();
+            good.detect_frame(&current, &mut reloc_corners)?;
+            brief.compute(
+                GreyImage::from_frame(&current)?,
+                &mut reloc_corners,
+                &mut reloc_desc,
+            )?;
+            if !reloc_desc.is_empty() {
+                matcher.knn_match_hamming(&reloc_desc, &map_desc, 2, &mut knn)?;
+                ratio_test(&knn, 0.8, &mut good_matches);
+                let (mut object, mut image, mut owner) = (Vec::new(), Vec::new(), Vec::new());
+                for m in &good_matches {
+                    let point = desc_point[m.train_index as usize];
+                    if !points[point].valid {
+                        continue;
+                    }
+                    let kp = reloc_corners[m.query_index as usize];
+                    object.push(points[point].p);
+                    image.push(PixelCoordinate {
+                        u: f64::from(kp.x),
+                        v: f64::from(kp.y),
+                    });
+                    owner.push(point);
+                }
+                if object.len() >= 10
+                    && let Ok(found) = solve_pnp_ransac(
+                        &object,
+                        &image,
+                        &calibration,
+                        PnpRansacConfig {
+                            threshold_px: 6.0,
+                            max_iterations: 400,
+                            ..PnpRansacConfig::default()
+                        },
+                    )
+                    && found.inliers.len() >= 12
+                    && found.rms_px < 3.5
+                {
+                    initial = Some(se3_inverse(found.camera_from_object));
+                    source = "features (relocalized)";
+                    relocalized += 1;
+                    // The inliers become tracks of their points again.
+                    for &i in &found.inliers {
+                        tracks.push(Track {
+                            obs: vec![(frame, image[i])],
+                            point: Some(owner[i]),
+                            alive: true,
+                        });
+                    }
+                }
+            }
+            stages.add(frame, "relocalize", t_reloc);
         }
         let mut solved = None;
         let mut why: (&'static str, f64, usize) = ("no starting pose", 0.0, 0);
@@ -847,6 +937,29 @@ fn main() -> Result<(), BoxError> {
                     confident,
                 });
                 t.point = Some(points.len() - 1);
+                pending_desc.push(KeyPoint {
+                    x: p1.u as f32,
+                    y: p1.v as f32,
+                    size: 31.0,
+                    angle: -1.0,
+                    response: 0.0,
+                    octave: 0,
+                    class_id: (points.len() - 1) as i32,
+                });
+            }
+            if !pending_desc.is_empty() {
+                let mut described = BinaryDescriptors::new(32);
+                brief.compute(
+                    GreyImage::from_frame(&current)?,
+                    &mut pending_desc,
+                    &mut described,
+                )?;
+                for (k, kp) in pending_desc.iter().enumerate() {
+                    described.row_bytes(k, &mut row);
+                    map_desc.push_bytes(&row)?;
+                    desc_point.push(kp.class_id as usize);
+                }
+                pending_desc.clear();
             }
 
             stages.add(frame, "map update", t_map);
@@ -1125,12 +1238,13 @@ fn main() -> Result<(), BoxError> {
         pct(0.9)
     );
     eprintln!(
-        "posed {} of {frame} frames: tags {}, tags and features {}, features only {}, relocalized {}",
+        "posed {} of {frame} frames: tags {}, tags and features {}, features only {}, relocalized on tags {}, on features {} ({relocalized} attempts kept)",
         live.len(),
         by_source("tags"),
         by_source("tags and features"),
         by_source("features only"),
-        by_source("tags (relocalized)")
+        by_source("tags (relocalized)"),
+        by_source("features (relocalized)")
     );
     eprintln!(
         "map: {} tags, {} points shown ({} tracked, {} culled)",
