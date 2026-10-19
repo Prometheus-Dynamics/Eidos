@@ -350,10 +350,11 @@ impl Sim3PoseGraph {
     }
 
     /// Optimises with the mixture constraints in the max-mixture manner
-    /// (Olson and Agarwal): each round, every mixture takes the component
-    /// that explains its residual at the current values better, the graph
-    /// is re-weighted to that choice, and the nodes are optimised again.
-    /// Stops when no choice changes or after `max_rounds`. A wrong loop
+    /// (Olson and Agarwal): first with every mixture real, then each round
+    /// every mixture takes the component that explains its residual at the
+    /// current values better, the graph is re-weighted to that choice, and the
+    /// nodes are optimised again. Stops when no choice changes or after
+    /// `max_rounds` optimisations. A wrong loop
     /// lands in its null component and stops pulling the chain; a right one
     /// is kept. Returns one choice per mixture, in the order added.
     pub fn optimize_max_mixture(
@@ -361,10 +362,14 @@ impl Sim3PoseGraph {
         config: &Sim3Config,
         max_rounds: u32,
     ) -> Vec<MixtureChoice> {
-        let mut rounds = 0;
+        // Every mixture starts real: a loop that is right but far from where
+        // the chain has drifted must not start in its null component, which
+        // the uncorrected chain would then never leave.
+        self.optimize(config);
+        let mut rounds = 1;
         while rounds < max_rounds {
             let changed = self.select_mixture_components();
-            if !changed && rounds > 0 {
+            if !changed {
                 break;
             }
             self.optimize(config);

@@ -96,8 +96,11 @@ const MERGE_DISTANCE: f64 = 0.01;
 const MOTION_SIGMA_M: f64 = 0.05;
 /// Pixel noise of a correspondence, and the share of correspondences that
 /// are outliers (a uniform density over the image).
-const SIGMA_PX: f64 = 1.0;
-const OUTLIER_SHARE: f64 = 0.05;
+/// Most evidence per frame an alternate can gain or lose, in nats: a frame
+/// is one observation of the scene, not one per point.
+const LEAD_CAP: f64 = 3.0;
+/// EM rounds for a frame's inlier share and scale.
+const EM_ROUNDS: usize = 5;
 
 struct Args {
     raws: Vec<String>,
@@ -456,6 +459,8 @@ struct FrameCand {
     rms_px: f64,
     keep: Vec<bool>,
     loglik: f64,
+    /// Tags, tracks and motion parts of `loglik`.
+    parts: [f64; 3],
 }
 
 /// The correspondences of one frame's pose problem and how to score a pose.
@@ -523,29 +528,125 @@ fn refine_start(
     Some((se3_inverse(result.camera_from_object), result.rms_px, keep))
 }
 
-/// Log-likelihood of the frame's correspondences at `pose` (reference from
-/// camera): each point's pixel residual is Gaussian (`SIGMA_PX`) against a
-/// uniform outlier density over the image.
-fn reprojection_loglik(problem: &PoseProblem, pose: &Se3Transform) -> f64 {
+/// A frame's residual model: the inlier share of its correspondences and
+/// the scale of the inlier residuals (pixels), fitted by EM with a uniform
+/// outlier density over the image.
+#[derive(Clone, Copy)]
+struct FrameModel {
+    inlier: f64,
+    scale_px: f64,
+}
+
+impl Default for FrameModel {
+    fn default() -> Self {
+        Self {
+            inlier: 0.9,
+            scale_px: 1.0,
+        }
+    }
+}
+
+/// Student-t density (3 degrees of freedom, two dimensions) of a squared
+/// pixel residual, per square pixel.
+fn student_density(r2: f64, scale_px: f64) -> f64 {
+    let s2 = scale_px * scale_px;
+    (0.5 / (std::f64::consts::PI * s2)) * (1.0 + r2 / (3.0 * s2)).powf(-2.5)
+}
+
+/// The frame's model, from the residuals of `pose` over every
+/// correspondence: the scale starts from the median residual (a 2-D Gaussian's
+/// median radius is 1.177 sigma) and both are refined by EM.
+fn frame_model(problem: &PoseProblem, pose: &Se3Transform) -> FrameModel {
     let camera_from_reference = se3_inverse(*pose);
-    let outlier = OUTLIER_SHARE / problem.area_px;
-    let inlier = (1.0 - OUTLIER_SHARE) / ((2.0 * std::f64::consts::PI).sqrt() * SIGMA_PX);
-    (0..problem.object.len())
-        .map(|n| {
-            let density = match problem
+    let r2s: Vec<f64> = (0..problem.object.len())
+        .filter_map(|n| {
+            problem
                 .camera
                 .project(apply(&camera_from_reference, problem.object[n]))
-            {
-                Some(px) => {
-                    let r2 =
-                        (px.u - problem.image[n].u).powi(2) + (px.v - problem.image[n].v).powi(2);
-                    inlier * (-0.5 * r2 / (SIGMA_PX * SIGMA_PX)).exp() + outlier
-                }
-                None => outlier,
-            };
-            density.ln()
+                .map(|px| (px.u - problem.image[n].u).powi(2) + (px.v - problem.image[n].v).powi(2))
         })
-        .sum()
+        .collect();
+    if r2s.len() < 4 {
+        return FrameModel::default();
+    }
+    let mut radii: Vec<f64> = r2s.iter().map(|r2| r2.sqrt()).collect();
+    radii.sort_by(f64::total_cmp);
+    let mut scale = (radii[radii.len() / 2] / 1.177).clamp(0.5, 1.5);
+    let mut inlier = 0.9;
+    let outlier = 1.0 / problem.area_px;
+    for _ in 0..EM_ROUNDS {
+        let (mut share, mut weighted) = (0.0, 0.0);
+        for &r2 in &r2s {
+            let a = inlier * student_density(r2, scale);
+            let g = a / (a + (1.0 - inlier) * outlier);
+            share += g;
+            weighted += g * r2;
+        }
+        inlier = (share / r2s.len() as f64).clamp(0.05, 0.999);
+        scale = (weighted / (2.0 * share.max(1e-9))).sqrt().clamp(0.5, 1.5);
+    }
+    FrameModel {
+        inlier,
+        scale_px: scale,
+    }
+}
+
+/// The log-likelihood of a pose's correspondences under the frame's model,
+/// split into the tags' and the tracks' parts. Each tag's four corners are one
+/// observation of one tag (their mean), and each track is one point.
+fn point_loglik(problem: &PoseProblem, model: &FrameModel, pose: &Se3Transform) -> (f64, f64) {
+    let camera_from_reference = se3_inverse(*pose);
+    let outlier = 1.0 / problem.area_px;
+    let point = |n: usize| -> f64 {
+        match problem
+            .camera
+            .project(apply(&camera_from_reference, problem.object[n]))
+        {
+            Some(px) => {
+                let r2 = (px.u - problem.image[n].u).powi(2) + (px.v - problem.image[n].v).powi(2);
+                (model.inlier * student_density(r2, model.scale_px)
+                    + (1.0 - model.inlier) * outlier)
+                    .ln()
+            }
+            None => ((1.0 - model.inlier) * outlier).ln(),
+        }
+    };
+    let tags: f64 = (0..problem.tag_points)
+        .step_by(4)
+        .map(|g| (g..(g + 4).min(problem.tag_points)).map(point).sum::<f64>() / 4.0)
+        .sum();
+    let tracks: f64 = (problem.tag_points..problem.object.len()).map(point).sum();
+    (tags, tracks)
+}
+
+/// A short reading of a log-likelihood ratio: the odds, never inf.
+fn odds_text(lead: f64) -> String {
+    let odds = lead.exp();
+    if odds.is_finite() && odds < 1000.0 {
+        format!("{odds:.0}x")
+    } else {
+        ">999x".to_string()
+    }
+}
+
+/// Whether a pose agrees with the motion prediction, for the viewer.
+fn motion_text(pose: &Se3Transform, predicted: Option<Se3Transform>) -> &'static str {
+    match predicted {
+        Some(p) if pose_distance(pose, &p) < 0.05 => "motion agrees",
+        Some(_) => "motion disagrees",
+        None => "no motion prediction",
+    }
+}
+
+/// Parses `LIVE_EVIDENCE` ("1299,1865,400-1100") into inclusive frame ranges.
+fn parse_ranges(spec: Option<&str>) -> Vec<(usize, usize)> {
+    spec.unwrap_or("")
+        .split(',')
+        .filter_map(|part| {
+            let (a, b) = part.split_once('-').unwrap_or((part, part));
+            Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+        })
+        .collect()
 }
 
 /// Log-likelihood of a pose under the motion prior (nothing without a
@@ -555,6 +656,19 @@ fn motion_loglik(predicted: Option<Se3Transform>, pose: &Se3Transform) -> f64 {
         let d = pose_distance(pose, &p) / MOTION_SIGMA_M;
         -0.5 * d * d
     })
+}
+
+/// A pose's total log-likelihood this frame: the evidence under the frame's
+/// model, and the motion prior.
+fn candidate_loglik(
+    problem: &PoseProblem,
+    model: &FrameModel,
+    predicted: Option<Se3Transform>,
+    pose: &Se3Transform,
+) -> (f64, [f64; 3]) {
+    let (tags, tracks) = point_loglik(problem, model, pose);
+    let motion = motion_loglik(predicted, pose);
+    (tags + tracks + motion, [tags, tracks, motion])
 }
 
 /// A pose's solution: its standard deviations from the normal matrix of the
@@ -711,6 +825,9 @@ fn main() -> Result<(), BoxError> {
     let mut alternates_carried: Vec<Alternate> = Vec::new();
     let mut sigma_of: BTreeMap<usize, PoseSigma> = BTreeMap::new();
     let mut loop_edges: Vec<(usize, usize, bool, f64)> = Vec::new();
+    // Per-candidate evidence for the frames named by LIVE_EVIDENCE.
+    let evidence_ranges = parse_ranges(std::env::var("LIVE_EVIDENCE").ok().as_deref());
+    let mut evidence: Vec<serde_json::Value> = Vec::new();
     // Loop closure: the last frame posed on an unambiguous tag view, and the
     // corrections made when tags came back after a stretch without them.
     let mut last_tag_frame: Option<usize> = None;
@@ -1214,31 +1331,41 @@ fn main() -> Result<(), BoxError> {
                 .flatten()
                 .chain(alternates.iter().copied())
                 .collect();
-                let mut cands: Vec<FrameCand> = Vec::new();
+                let mut raw: Vec<(&'static str, Se3Transform, f64, Vec<bool>)> = Vec::new();
                 let mut best_index: Option<usize> = None;
                 for (label, start) in starts {
                     let Some((pose, rms_px, keep)) = refine_start(&problem, start) else {
                         continue;
                     };
-                    let loglik =
-                        reprojection_loglik(&problem, &pose) + motion_loglik(predicted, &pose);
-                    cands.push(FrameCand {
-                        label,
-                        pose,
-                        rms_px,
-                        keep: keep.clone(),
-                        loglik,
-                    });
-                    let candidate = (pose, rms_px, keep);
+                    let candidate = (pose, rms_px, keep.clone());
                     // Only acceptable fits compete: a closer pose that fits
                     // badly must not beat a good fit.
                     if candidate.1 < 4.0
                         && best.as_ref().is_none_or(|b| score(&candidate) > score(b))
                     {
                         best = Some(candidate);
-                        best_index = Some(cands.len() - 1);
+                        best_index = Some(raw.len());
                     }
+                    raw.push((label, pose, rms_px, keep));
                 }
+                // The frame's model comes from the committed pose's residuals.
+                let model = best
+                    .as_ref()
+                    .map_or(FrameModel::default(), |b| frame_model(&problem, &b.0));
+                let cands: Vec<FrameCand> = raw
+                    .into_iter()
+                    .map(|(label, pose, rms_px, keep)| {
+                        let (loglik, parts) = candidate_loglik(&problem, &model, predicted, &pose);
+                        FrameCand {
+                            label,
+                            pose,
+                            rms_px,
+                            keep,
+                            loglik,
+                            parts,
+                        }
+                    })
+                    .collect();
                 why = (
                     "error too large",
                     best.as_ref().map_or(f64::INFINITY, |b| b.1),
@@ -1266,6 +1393,7 @@ fn main() -> Result<(), BoxError> {
                 // re-scored with this frame's evidence. Each accumulates its
                 // log-likelihood lead over the committed pose.
                 let main_ll = best_index.map(|bi| cands[bi].loglik);
+                let mut frame_inc: Vec<serde_json::Value> = Vec::new();
                 // Carried alternates are re-scored every frame; their lead only
                 // grows on frames with a committed pose to compare against.
                 let mut carried: Vec<Alternate> = Vec::new();
@@ -1278,8 +1406,11 @@ fn main() -> Result<(), BoxError> {
                     }
                     let sol = solution_of(&problem, p, rms, &keep);
                     if let Some(main_ll) = main_ll {
-                        let ll = reprojection_loglik(&problem, &p) + motion_loglik(predicted, &p);
-                        a.lead += ll - main_ll;
+                        let (ll, _) = candidate_loglik(&problem, &model, predicted, &p);
+                        let increment = (ll - main_ll).clamp(-LEAD_CAP, LEAD_CAP);
+                        frame_inc
+                            .push(serde_json::json!({"source": a.source, "increment": increment}));
+                        a.lead += increment;
                         a.frames += 1;
                     }
                     a.pose = p;
@@ -1305,7 +1436,7 @@ fn main() -> Result<(), BoxError> {
                         carried.push(Alternate {
                             pose: c.pose,
                             source: c.label,
-                            lead: c.loglik - main_ll,
+                            lead: (c.loglik - main_ll).clamp(-LEAD_CAP, LEAD_CAP),
                             frames: 1,
                             solution: sol,
                         });
@@ -1342,15 +1473,49 @@ fn main() -> Result<(), BoxError> {
                     if records.len() >= 2 {
                         frame_hyps = records;
                         if let Some(a) = carried.iter().max_by(|x, y| x.lead.total_cmp(&y.lead)) {
-                            frame_why = format!(
-                                "{} kept; {} {:.2}x after {} frames",
-                                cands[bi].label,
-                                a.source,
-                                a.lead.exp(),
-                                a.frames
-                            );
+                            frame_why = if a.lead > 0.0 {
+                                format!(
+                                    "{} {} likelier over {} frames; {}",
+                                    a.source,
+                                    odds_text(a.lead),
+                                    a.frames,
+                                    motion_text(&a.pose, predicted)
+                                )
+                            } else {
+                                format!(
+                                    "{} rejected: {:.1} px vs {:.1} px",
+                                    a.source, a.solution.rms_px, cands[bi].rms_px
+                                )
+                            };
                         }
                     }
+                }
+                if evidence_ranges
+                    .iter()
+                    .any(|&(a, b)| (a..=b).contains(&frame))
+                {
+                    evidence.push(serde_json::json!({
+                        "frame": frame,
+                        "model": {"inlier": model.inlier, "scale_px": model.scale_px},
+                        "committed": best_index,
+                        "candidates": cands.iter().map(|c| serde_json::json!({
+                            "source": c.label,
+                            "rms_px": c.rms_px,
+                            "kept": c.keep[tag_points..].iter().filter(|&&k| k).count(),
+                            "tags_loglik": c.parts[0],
+                            "tracks_loglik": c.parts[1],
+                            "motion_loglik": c.parts[2],
+                            "loglik": c.loglik,
+                            "position": [c.pose.translation.x, c.pose.translation.y, c.pose.translation.z],
+                        })).collect::<Vec<_>>(),
+                        "increments": frame_inc,
+                        "alternates": carried.iter().map(|a| serde_json::json!({
+                            "source": a.source,
+                            "lead": a.lead,
+                            "frames": a.frames,
+                            "rms_px": a.solution.rms_px,
+                        })).collect::<Vec<_>>(),
+                    }));
                 }
                 alternates_carried = carried;
             }
@@ -1400,10 +1565,11 @@ fn main() -> Result<(), BoxError> {
             frame_sigma = a.solution.sigma;
             frame_chosen = 1 + w;
             frame_why = format!(
-                "switch to {} after {} frames at {:.0}x",
+                "switch to {}: {} likelier over {} frames; {}",
                 a.source,
+                odds_text(a.lead),
                 a.frames,
-                a.lead.exp().min(1e9)
+                motion_text(&a.pose, predicted)
             );
             alternates_carried.clear();
         }
@@ -1943,6 +2109,7 @@ fn main() -> Result<(), BoxError> {
                 "sigma_rot_deg": sigma.rotation_deg,
             })
         }).collect::<Vec<_>>(),
+        "evidence": evidence,
         "loop_edges": loop_edges.iter().map(|&(from, to, accepted, weight)| serde_json::json!({
             "from": from,
             "to": to,
