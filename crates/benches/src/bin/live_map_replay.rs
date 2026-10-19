@@ -275,6 +275,50 @@ fn projection(reference_from_camera: &Se3Transform) -> ProjectionMatrix3x4 {
     ])
 }
 
+/// Time per frame in each stage, for the breakdown.
+#[derive(Default)]
+struct Stages {
+    names: Vec<&'static str>,
+    ms: Vec<Vec<(usize, f64)>>,
+}
+
+impl Stages {
+    fn add(&mut self, frame: usize, name: &'static str, since: Instant) {
+        let ms = since.elapsed().as_secs_f64() * 1e3;
+        match self.names.iter().position(|n| *n == name) {
+            Some(i) => self.ms[i].push((frame, ms)),
+            None => {
+                self.names.push(name);
+                self.ms.push(vec![(frame, ms)]);
+            }
+        }
+    }
+
+    fn report(&self, frames: usize) {
+        for (name, ms) in self.names.iter().zip(&self.ms) {
+            let mut sorted: Vec<f64> = ms.iter().map(|m| m.1).collect();
+            sorted.sort_by(f64::total_cmp);
+            let total: f64 = sorted.iter().sum();
+            eprintln!(
+                "  {name:<14} mean/frame {:7.2} ms   p50 when run {:7.2} ms   runs {}",
+                total / frames as f64,
+                sorted[sorted.len() / 2],
+                ms.len()
+            );
+        }
+    }
+
+    /// Each stage's times as `[frame, ms]` pairs, for the JSON output.
+    fn json(&self) -> serde_json::Value {
+        self.names
+            .iter()
+            .zip(&self.ms)
+            .map(|(name, ms)| ((*name).to_string(), serde_json::json!(ms)))
+            .collect::<serde_json::Map<_, _>>()
+            .into()
+    }
+}
+
 /// One tracked image corner.
 struct Track {
     /// Every sighting: frame and pixel.
@@ -288,6 +332,12 @@ struct MapPoint {
     p: Point3,
     created: usize,
     grey: u8,
+    /// False once culled (behind a camera or far off its sightings).
+    valid: bool,
+    /// Well enough constrained to show: wide parallax, near, and within
+    /// 2 px of its sightings after each window adjustment. Tracking uses
+    /// every valid point.
+    confident: bool,
 }
 
 /// What the live system knew about frame `frame` when it processed it.
@@ -386,6 +436,7 @@ fn main() -> Result<(), BoxError> {
     let mut corners_buf: Vec<KeyPoint> = Vec::new();
     let mut flow_out: Vec<SparseFlowObservation> = Vec::new();
     let mut frame_ms = Vec::new();
+    let mut stages = Stages::default();
     let mut ba_ms = Vec::new();
     let mut map_runs: Vec<(usize, f64, f64)> = Vec::new();
     let mut solver = Solver::new();
@@ -394,8 +445,13 @@ fn main() -> Result<(), BoxError> {
     let started = Instant::now();
     while frame < args.frames && reader.next(&mut pixels) {
         let tick = Instant::now();
+        let t = Instant::now();
         let current = lease(&args, &pixels, &pool, frame)?;
+        stages.add(frame, "frame+level", t);
+        let t = Instant::now();
         let sightings = detect(&mut detector, &mut out, &current)?;
+        stages.add(frame, "tag detect", t);
+        let t_track = Instant::now();
 
         // Track corners from the previous frame.
         if let Some(prev) = prev.as_ref() {
@@ -440,6 +496,8 @@ fn main() -> Result<(), BoxError> {
             }
         }
 
+        stages.add(frame, "track (LK)", t_track);
+        let t_pose = Instant::now();
         // The pose: predicted at constant velocity, or from the tags when
         // there is no prediction; then refined on everything mapped in view.
         // Constant velocity from the last two live outputs (the poses the
@@ -620,6 +678,8 @@ fn main() -> Result<(), BoxError> {
                 }
             }
         }
+        stages.add(frame, "pose solve", t_pose);
+        let t_map = Instant::now();
         let tags_in_view: Vec<u32> = sightings
             .iter()
             .filter(|s| tags.contains_key(&s.id))
@@ -753,18 +813,24 @@ fn main() -> Result<(), BoxError> {
                     [x / n, y / n, z / n]
                 };
                 let (da, db) = (dir(&a), dir(&b));
-                if da[0] * db[0] + da[1] * db[1] + da[2] * db[2] > (3.0f64).to_radians().cos() {
+                let cos_parallax = da[0] * db[0] + da[1] * db[1] + da[2] * db[2];
+                if cos_parallax > (3.0f64).to_radians().cos() {
                     continue;
                 }
+                let confident =
+                    cos_parallax <= (5.0f64).to_radians().cos() && in_a.z <= 6.0 && in_b.z <= 6.0;
                 let (x, y) = (p1.u as usize, p1.v as usize);
                 points.push(MapPoint {
                     p: point,
                     created: frame,
                     grey: pixels[y.min(args.height - 1) * args.width + x.min(args.width - 1)],
+                    valid: true,
+                    confident,
                 });
                 t.point = Some(points.len() - 1);
             }
 
+            stages.add(frame, "map update", t_map);
             // The back end: bundle-adjust the recent keyframes.
             if frame.is_multiple_of(KEYFRAME_EVERY) {
                 keyframes.push(frame);
@@ -872,11 +938,43 @@ fn main() -> Result<(), BoxError> {
                             points[p].p = v;
                         }
                     }
+                    // Cull what the adjustment left behind a camera of the
+                    // window or more than 8 px off one of its sightings there;
+                    // anything more than 2 px off is no longer shown.
+                    for t in tracks.iter_mut() {
+                        let Some(p) = t.point else { continue };
+                        if !point_ids.contains_key(&p) {
+                            continue;
+                        }
+                        let point = points[p].p;
+                        let worst = t
+                            .obs
+                            .iter()
+                            .filter(|o| pose_ids.contains_key(&o.0))
+                            .map(|(f, px)| {
+                                let in_camera = apply(&se3_inverse(poses[f]), point);
+                                if in_camera.z <= 0.15 {
+                                    return f64::INFINITY;
+                                }
+                                camera.project(in_camera).map_or(f64::INFINITY, |q| {
+                                    ((q.u - px.u).powi(2) + (q.v - px.v).powi(2)).sqrt()
+                                })
+                            })
+                            .fold(0.0, f64::max);
+                        if worst >= 2.0 {
+                            points[p].confident = false;
+                        }
+                        if worst >= 8.0 {
+                            points[p].valid = false;
+                            t.point = None;
+                        }
+                    }
                     if let Some(last) = live.last_mut() {
                         last.pose = poses[&frame];
                     }
                 }
                 ba_ms.push(ba_tick.elapsed().as_secs_f64() * 1e3);
+                stages.add(frame, "window BA", ba_tick);
             }
         }
 
@@ -956,6 +1054,7 @@ fn main() -> Result<(), BoxError> {
                     }
                 }
                 map_runs.push((frame, map_tick.elapsed().as_secs_f64() * 1e3, fit.rms));
+                stages.add(frame, "map optimize", map_tick);
             }
         }
 
@@ -965,6 +1064,7 @@ fn main() -> Result<(), BoxError> {
             .filter(|t| t.alive)
             .map(|t| t.obs.last().expect("observed").1)
             .collect();
+        let t_new = Instant::now();
         if alive.len() < TARGET_TRACKS {
             good.detect_frame(&current, &mut corners_buf)?;
             let spacing = f64::from(MIN_TRACK_SPACING);
@@ -990,6 +1090,7 @@ fn main() -> Result<(), BoxError> {
                 }
             }
         }
+        stages.add(frame, "new corners", t_new);
         prev = Some(current);
         frame_ms.push(tick.elapsed().as_secs_f64() * 1e3);
         frame += 1;
@@ -1012,8 +1113,16 @@ fn main() -> Result<(), BoxError> {
         by_source("features only"),
         by_source("tags (relocalized)")
     );
-    eprintln!("map: {} tags, {} points", tags.len(), points.len());
+    eprintln!(
+        "map: {} tags, {} points shown ({} tracked, {} culled)",
+        tags.len(),
+        points.iter().filter(|p| p.valid && p.confident).count(),
+        points.iter().filter(|p| p.valid).count(),
+        points.iter().filter(|p| !p.valid).count()
+    );
     eprintln!("failures: {failures:?}");
+    eprintln!("stages (x86 host unless run on the board):");
+    stages.report(frame);
     let map_total: f64 = map_runs.iter().map(|m| m.1).sum();
     eprintln!(
         "map optimizations: {} runs, {:.1} s in total, last rms {:.3} px",
@@ -1027,7 +1136,12 @@ fn main() -> Result<(), BoxError> {
         "frames": frame,
         "width": args.width,
         "height": args.height,
-        "camera": {"fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy, "calibration_rms_px": calib_rms, "calib_frames": args.calib_frames},
+        "camera": {
+            "fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy,
+            "k": [calibration.distortion.k1, calibration.distortion.k2, calibration.distortion.k3, calibration.distortion.k4],
+            "calibration_rms_px": calib_rms,
+            "calib_frames": args.calib_frames,
+        },
         "tags": tags.iter().map(|(id, (pose, placed))| serde_json::json!({
             "id": id,
             "placed": placed,
@@ -1042,8 +1156,10 @@ fn main() -> Result<(), BoxError> {
             "rms_px": l.rms_px,
             "source": l.source,
         })).collect::<Vec<_>>(),
-        "points": points.iter().map(|p| [p.p.x, p.p.y, p.p.z, f64::from(p.grey), p.created as f64]).collect::<Vec<_>>(),
+        "points": points.iter().filter(|p| p.valid && p.confident).map(|p| [p.p.x, p.p.y, p.p.z, f64::from(p.grey), p.created as f64]).collect::<Vec<_>>(),
         "frame_ms": frame_ms,
+        "stage_ms": stages.json(),
+        "platform": std::env::consts::ARCH,
         "ba_ms": ba_ms,
         "map_runs": map_runs,
     });

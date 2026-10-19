@@ -780,68 +780,87 @@ fn main() -> Result<(), BoxError> {
         });
     }
     let orb_seconds = cloud_start.elapsed().as_secs_f64();
+    // Tracks: ORB matches chained from each keyframe to the next. A track
+    // becomes a point only when it is seen in at least three keyframes, its
+    // widest pair of views sees it at least 3 degrees apart, and it sits in
+    // front of every view, within 8 m, reprojecting within 2 px in all of
+    // them; far, low-parallax points, whose depth is poorly fixed, are left
+    // out.
     let mut matcher = BruteForceMatcher::new(false);
     let mut knn = KnnMatches::default();
     let mut good: Vec<DMatch> = Vec::new();
-    let mut points = Vec::new();
-    let max_error = 1.5 / k.fx;
-    for i in 0..keyframe_features.len() {
-        for j in [i + 1, i + 2] {
-            let (Some(a), Some(b)) = (keyframe_features.get(i), keyframe_features.get(j)) else {
-                continue;
-            };
-            if b.frame - a.frame > 30 || a.descriptors.is_empty() || b.descriptors.is_empty() {
-                continue;
-            }
-            let baseline = {
-                let (p, q) = (a.pose.translation, b.pose.translation);
-                ((p.x - q.x).powi(2) + (p.y - q.y).powi(2) + (p.z - q.z).powi(2)).sqrt()
-            };
-            if baseline < 0.05 {
-                continue;
-            }
-            matcher.knn_match_hamming(&a.descriptors, &b.descriptors, 2, &mut knn)?;
-            ratio_test(&knn, 0.75, &mut good);
-            let (pa, pb) = (projection(&a.pose), projection(&b.pose));
-            for m in &good {
-                let (q, t) = (m.query_index as usize, m.train_index as usize);
-                let (Some(ra), Some(rb)) = (a.rays[q], b.rays[t]) else {
-                    continue;
-                };
-                let Ok(tri) = triangulate_point(pa, pb, ra, rb) else {
-                    continue;
-                };
-                if tri.mean_reprojection_error > max_error {
-                    continue;
+    let mut tracks: Vec<Vec<(usize, usize)>> = Vec::new();
+    let mut track_of: Vec<BTreeMap<usize, usize>> = vec![BTreeMap::new(); keyframe_features.len()];
+    for i in 0..keyframe_features.len().saturating_sub(1) {
+        let (a, b) = (&keyframe_features[i], &keyframe_features[i + 1]);
+        if b.frame - a.frame > 30 || a.descriptors.is_empty() || b.descriptors.is_empty() {
+            continue;
+        }
+        matcher.knn_match_hamming(&a.descriptors, &b.descriptors, 2, &mut knn)?;
+        ratio_test(&knn, 0.75, &mut good);
+        for m in &good {
+            let (q, t) = (m.query_index as usize, m.train_index as usize);
+            match track_of[i].get(&q).copied() {
+                Some(track) => {
+                    tracks[track].push((i + 1, t));
+                    track_of[i + 1].insert(t, track);
                 }
-                // In front of both cameras, within 12 m, and seen from two
-                // directions at least 2 degrees apart.
-                let point = tri.point;
-                let in_a = apply(&se3_inverse(a.pose), point);
-                let in_b = apply(&se3_inverse(b.pose), point);
-                if in_a.z <= 0.1 || in_b.z <= 0.1 || in_a.z > 12.0 || in_b.z > 12.0 {
-                    continue;
+                None => {
+                    tracks.push(vec![(i, q), (i + 1, t)]);
+                    track_of[i].insert(q, tracks.len() - 1);
+                    track_of[i + 1].insert(t, tracks.len() - 1);
                 }
-                let dir = |c: &Se3Transform| {
-                    let (x, y, z) = (
-                        point.x - c.translation.x,
-                        point.y - c.translation.y,
-                        point.z - c.translation.z,
-                    );
-                    let n = (x * x + y * y + z * z).sqrt();
-                    [x / n, y / n, z / n]
-                };
-                let (da, db) = (dir(&a.pose), dir(&b.pose));
-                let cos = da[0] * db[0] + da[1] * db[1] + da[2] * db[2];
-                if cos > (2.0f64).to_radians().cos() {
-                    continue;
-                }
-                let kp = a.keypoints[q];
-                let (x, y) = (kp.x as usize, kp.y as usize);
-                let grey = a.grey[y.min(args.height - 1) * args.width + x.min(args.width - 1)];
-                points.push((point, grey, a.frame));
             }
         }
+    }
+    let camera = RigCamera::new(calibration, se3_identity());
+    let mut points = Vec::new();
+    for track in &tracks {
+        if track.len() < 3 {
+            continue;
+        }
+        let (first, last) = (track[0], track[track.len() - 1]);
+        let (a, b) = (&keyframe_features[first.0], &keyframe_features[last.0]);
+        let (Some(ra), Some(rb)) = (a.rays[first.1], b.rays[last.1]) else {
+            continue;
+        };
+        let Ok(tri) = triangulate_point(projection(&a.pose), projection(&b.pose), ra, rb) else {
+            continue;
+        };
+        let point = tri.point;
+        let dir = |c: &Se3Transform| {
+            let (x, y, z) = (
+                point.x - c.translation.x,
+                point.y - c.translation.y,
+                point.z - c.translation.z,
+            );
+            let n = (x * x + y * y + z * z).sqrt();
+            [x / n, y / n, z / n]
+        };
+        let (da, db) = (dir(&a.pose), dir(&b.pose));
+        if da[0] * db[0] + da[1] * db[1] + da[2] * db[2] > (3.0f64).to_radians().cos() {
+            continue;
+        }
+        let consistent = track.iter().all(|&(k, kp)| {
+            let view = &keyframe_features[k];
+            let in_camera = apply(&se3_inverse(view.pose), point);
+            if in_camera.z < 0.15 || in_camera.z > 8.0 {
+                return false;
+            }
+            let observed = view.keypoints[kp];
+            camera.project(in_camera).is_some_and(|px| {
+                ((px.u - f64::from(observed.x)).powi(2) + (px.v - f64::from(observed.y)).powi(2))
+                    .sqrt()
+                    < 2.0
+            })
+        });
+        if !consistent {
+            continue;
+        }
+        let kp = a.keypoints[first.1];
+        let (x, y) = (kp.x as usize, kp.y as usize);
+        let grey = a.grey[y.min(args.height - 1) * args.width + x.min(args.width - 1)];
+        points.push((point, grey, a.frame, track.len()));
     }
     eprintln!(
         "point cloud: {} keyframes (ORB {:.1} s), {} points ({:.1} s)",
@@ -885,7 +904,7 @@ fn main() -> Result<(), BoxError> {
         "keyframes": keyframes,
         "trajectory": trajectory_json(&trajectory),
         "smoothed": trajectory_json(&smoothed),
-        "points": points.iter().map(|(p, grey, frame)| [p.x, p.y, p.z, f64::from(*grey), *frame as f64]).collect::<Vec<_>>(),
+        "points": points.iter().map(|(p, grey, frame, views)| [p.x, p.y, p.z, f64::from(*grey), *frame as f64, *views as f64]).collect::<Vec<_>>(),
         "thumb_scale": 8,
         "thumbs": thumb_json,
     });
