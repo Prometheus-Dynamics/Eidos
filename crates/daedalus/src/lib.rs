@@ -50,9 +50,9 @@ use aruco::{
     TrackedDetectNode, TrackedDetectNodeHandle, ValidateNode, ValidateNodeHandle,
 };
 use types::{
-    Bytes, CameraCalibration, CameraExtrinsics, Detections, DrawPrimitives, KnownTagPoses,
-    LookupTable, Mask, MultiTagPose, Quads, RefinedCorners, RejectedMarkers, Runs,
-    TagPoseSolutions, TagPoses,
+    Bytes, CameraCalibration, CameraExtrinsics, Detections, DrawPrimitives, ImagePoints,
+    KnownTagPoses, LookupTable, Mask, MultiTagPose, ObjectPoints, PnpPose, Quads, RefinedCorners,
+    RejectedMarkers, Runs, Sim3Graph, Sim3Solution, TagPoseSolutions, TagPoses, TrackedPoints,
 };
 
 /// Re-exports [`export_eidos_plugin!`] expands to.
@@ -140,7 +140,13 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         KnownTagPoses,
         CameraCalibration,
         CameraExtrinsics,
-        MultiTagPose
+        MultiTagPose,
+        ImagePoints,
+        ObjectPoints,
+        PnpPose,
+        TrackedPoints,
+        Sim3Graph,
+        Sim3Solution
     ),
     nodes(
         mask_prep,
