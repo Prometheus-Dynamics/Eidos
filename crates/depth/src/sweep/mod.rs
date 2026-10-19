@@ -37,6 +37,7 @@ use crate::census::{
 };
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::GreyImage;
+use crate::image::{downsample_half, half_calibration};
 use crate::sgm::{PathRows, SgmPaths, aggregate};
 
 mod fill;
@@ -52,6 +53,9 @@ pub const MAX_SWEEP_DIRECTIONS: usize = 4;
 /// The most plane families of one sweep: fronto-parallel and two per
 /// direction.
 const FAMILY_SLOTS: usize = 1 + 2 * MAX_SWEEP_DIRECTIONS;
+
+/// Side of the tiles a coarse-to-fine sweep searches on its own band.
+const TILE: usize = 16;
 
 /// The cost of a plane no neighbour sees (the highest cost).
 const UNSEEN_COST: u8 = u8::MAX;
@@ -189,6 +193,9 @@ pub struct SweepReport {
     pub planes: usize,
     /// Neighbour views used.
     pub views: usize,
+    /// Cost evaluations, pixels times planes, summed over the plane
+    /// families: `pixels * planes * families` for a full search.
+    pub plane_pairs: usize,
 }
 
 /// The pixel-to-grid-cell tables of one axis: per pixel, the cell's first
@@ -268,6 +275,22 @@ pub struct PlaneSweep {
     dots: Vec<f64>,
     /// Per pixel, the best plane over the families swept so far.
     candidates: Vec<Candidate>,
+    /// The planes either side of the coarse depth a coarse-to-fine sweep
+    /// searches (`None`: every plane).
+    band: Option<usize>,
+    /// The half-resolution sweep that gives the coarse depth, and its depth.
+    coarse: Option<Box<PlaneSweep>>,
+    coarse_out: DepthMap,
+    coarse_grey: Vec<Vec<u8>>,
+    /// Per tile, the first and the last plane of the current family that
+    /// its pixels search, and the tiles searched at the current plane (and
+    /// those whose warps the census needs: one tile around them).
+    tile_lo: Vec<usize>,
+    tile_hi: Vec<usize>,
+    tile_on: Vec<bool>,
+    warp_on: Vec<bool>,
+    /// Cost evaluations so far in this call (see [`SweepReport::plane_pairs`]).
+    evaluated: usize,
 }
 
 /// A pixel's best plane so far: its score (lower is better), depth and
@@ -346,6 +369,7 @@ impl PlaneSweep {
                 reason: "plane sweep cost volume overflows",
             })?;
 
+        self.evaluated = 0;
         self.rays.update(calibration, width, height);
         self.xs.build(width, config.grid_step);
         self.ys.build(height, config.grid_step);
@@ -446,6 +470,7 @@ impl PlaneSweep {
             valid,
             planes,
             views,
+            plane_pairs: self.evaluated,
         })
     }
 
@@ -476,6 +501,7 @@ impl PlaneSweep {
                 .iter()
                 .map(|r| normal[0] * r[0] + normal[1] * r[1] + normal[2]),
         );
+        self.plane_ranges(width, height, planes, config);
         self.planar.clear();
         self.planar.resize(volume_len, UNSEEN_COST);
         self.lower.clear();
@@ -506,6 +532,7 @@ impl PlaneSweep {
             self.best.resize(k * pixels, u16::MAX);
             self.counts.clear();
             self.counts.resize(pixels, 0);
+            self.tile_masks(plane, width, height);
             for (v, neighbour) in neighbours.iter().enumerate() {
                 self.view_cost(neighbour.image, v, grid_len, t, config, k);
             }
@@ -630,6 +657,141 @@ impl PlaneSweep {
         }
     }
 
+    /// A coarse-to-fine sweep: the sweep at half the resolution (the images
+    /// and the calibration halved again) gives each pixel a depth, and this
+    /// sweep then searches each tile of the family's planes only within
+    /// `band` planes of the coarse depth of its pixels. A pixel with no
+    /// coarse depth, or a tile with one, searches every plane. The depth
+    /// output is that of [`compute`](Self::compute) where the band holds the
+    /// true plane.
+    pub fn compute_coarse_to_fine(
+        &mut self,
+        calibration: &CameraCalibration,
+        reference: SweepView<'_>,
+        neighbours: &[SweepView<'_>],
+        out: &mut DepthMap,
+        band: usize,
+    ) -> EidosResult<SweepReport> {
+        let (width, height) = (reference.image.width(), reference.image.height());
+        if width < 4 || height < 4 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "coarse-to-fine plane sweep image too small",
+            });
+        }
+        let config = self.config;
+        // The coarse depth needs no finer planes than half as many.
+        let coarse_config = PlaneSweepConfig {
+            planes: (config.planes / 2).max(3),
+            ..config
+        };
+        let coarse = self
+            .coarse
+            .get_or_insert_with(|| Box::new(PlaneSweep::new(coarse_config)));
+        coarse.set_config(coarse_config);
+        let coarse_calibration = half_calibration(calibration);
+        self.coarse_grey.resize_with(neighbours.len() + 1, Vec::new);
+        let (cw, ch) = downsample_half(reference.image, &mut self.coarse_grey[0])?;
+        for (n, grey) in neighbours.iter().zip(&mut self.coarse_grey[1..]) {
+            downsample_half(n.image, grey)?;
+        }
+        let coarse_reference = SweepView {
+            image: GreyImage::tight(&self.coarse_grey[0], cw, ch)?,
+            reference_from_camera: reference.reference_from_camera,
+        };
+        let coarse_neighbours = neighbours
+            .iter()
+            .zip(&self.coarse_grey[1..])
+            .map(|(n, grey)| {
+                Ok(SweepView {
+                    image: GreyImage::tight(grey, cw, ch)?,
+                    reference_from_camera: n.reference_from_camera,
+                })
+            })
+            .collect::<EidosResult<Vec<_>>>()?;
+        coarse.compute(
+            &coarse_calibration,
+            coarse_reference,
+            &coarse_neighbours,
+            &mut self.coarse_out,
+        )?;
+        self.band = Some(band);
+        let report = self.compute(calibration, reference, neighbours, out);
+        self.band = None;
+        report
+    }
+
+    /// Per tile, the planes of the current family its pixels search: the
+    /// band around each pixel's coarse depth, or every plane where there is
+    /// no coarse depth (or no band).
+    fn plane_ranges(
+        &mut self,
+        width: usize,
+        height: usize,
+        planes: usize,
+        config: &PlaneSweepConfig,
+    ) {
+        let tiles_x = width.div_ceil(TILE);
+        let tiles = tiles_x * height.div_ceil(TILE);
+        self.tile_lo.clear();
+        self.tile_lo.resize(tiles, 0);
+        self.tile_hi.clear();
+        self.tile_hi.resize(tiles, planes - 1);
+        let Some(band) = self.band else {
+            return;
+        };
+        self.tile_lo.fill(planes);
+        self.tile_hi.fill(0);
+        let (cw, ch) = (self.coarse_out.width(), self.coarse_out.height());
+        let (far, near) = (1.0 / config.max_depth, 1.0 / config.min_depth);
+        let scale = (planes - 1) as f64 / (near - far);
+        let last = planes - 1;
+        for y in 0..height {
+            for x in 0..width {
+                let i = y * width + x;
+                let dot = self.dots[i];
+                if !(dot > 0.0 && self.rays.rays[i][0].is_finite()) {
+                    continue;
+                }
+                let t = (y / TILE) * tiles_x + x / TILE;
+                let z = f64::from(self.coarse_out.depth[(y * ch / height) * cw + x * cw / width]);
+                let pos = (1.0 / (z * dot) - far) * scale;
+                let (lo, hi) = if z > 0.0 && pos.is_finite() {
+                    let below = (pos.floor() - band as f64).max(0.0) as usize;
+                    let above = (pos.ceil() + band as f64).max(0.0) as usize;
+                    (below.min(last), above.min(last))
+                } else {
+                    continue;
+                };
+                self.tile_lo[t] = self.tile_lo[t].min(lo);
+                self.tile_hi[t] = self.tile_hi[t].max(hi);
+            }
+        }
+    }
+
+    /// The tiles searched at `plane` (`tile_on`), and the tiles whose warps
+    /// the census of a searched tile needs: those and their neighbours
+    /// (`warp_on`). Counts the searched pixels into `evaluated`.
+    fn tile_masks(&mut self, plane: usize, width: usize, height: usize) {
+        let (tiles_x, tiles_y) = (width.div_ceil(TILE), height.div_ceil(TILE));
+        self.tile_on.clear();
+        self.tile_on.extend(
+            (0..tiles_x * tiles_y).map(|t| self.tile_lo[t] <= plane && plane <= self.tile_hi[t]),
+        );
+        self.warp_on.clear();
+        self.warp_on.resize(tiles_x * tiles_y, false);
+        for (t, _) in self.tile_on.iter().enumerate().filter(|(_, on)| **on) {
+            let (ty, tx) = (t / tiles_x, t % tiles_x);
+            let rows = (height - ty * TILE).min(TILE);
+            let cols = (width - tx * TILE).min(TILE);
+            self.evaluated += rows * cols;
+            for ny in ty.saturating_sub(1)..=(ty + 1).min(tiles_y - 1) {
+                for nx in tx.saturating_sub(1)..=(tx + 1).min(tiles_x - 1) {
+                    self.warp_on[ny * tiles_x + nx] = true;
+                }
+            }
+        }
+    }
+
     /// The cost of every reference pixel against view `v` at the plane
     /// `t` of the way from the lower to the upper control plane, into
     /// each pixel's `k` best costs (`best`, ascending) and its count of
@@ -678,8 +840,14 @@ impl PlaneSweep {
             );
             let warped = &mut self.padded[(y + radius) * stride + radius..][..width];
             let seen = &mut self.seen[y * width..(y + 1) * width];
+            let tile_row = (y / TILE) * width.div_ceil(TILE);
             for i in 0..gw - 1 {
                 let (x0, x1) = (self.xs.nodes[i], self.xs.nodes[i + 1]);
+                // A grid cell lies within one tile (cells and tiles both start at
+                // multiples of the grid step, the tiles of 16 pixels).
+                if !self.warp_on[tile_row + x0 / TILE] {
+                    continue;
+                }
                 let last = if i + 2 == gw { x1 + 1 } else { x1 };
                 let (a, b) = (self.row_nodes[i], self.row_nodes[i + 1]);
                 let span = (x1 - x0).max(1) as f32;
@@ -705,6 +873,8 @@ impl PlaneSweep {
             config.census_radius,
             &self.seen,
             bits,
+            TILE,
+            &self.warp_on,
             &mut self.row_sums,
             &mut self.distances,
         );
@@ -734,6 +904,15 @@ impl PlaneSweep {
             } else {
                 u16::MAX
             };
+        }
+        // Pixels outside the searched tiles offer the largest cost as well.
+        let tiles_x = width.div_ceil(TILE);
+        for (t, _) in self.tile_on.iter().enumerate().filter(|(_, on)| !**on) {
+            let (ty, tx) = (t / tiles_x, t % tiles_x);
+            for y in ty * TILE..((ty + 1) * TILE).min(height) {
+                let (x0, x1) = (tx * TILE, ((tx + 1) * TILE).min(width));
+                self.carry[y * width + x0..y * width + x1].fill(u16::MAX);
+            }
         }
         for j in 0..k {
             let best = &mut self.best[j * pixels..(j + 1) * pixels];

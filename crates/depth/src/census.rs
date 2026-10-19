@@ -78,7 +78,9 @@ pub(crate) fn census_planes(
 
 /// The census Hamming distance per pixel of a padded warped image against
 /// the reference's census planes ([`census_planes`]), into `out`: the number
-/// of differing bits, `bits` where `seen` is false.
+/// of differing bits, `bits` where `seen` is false. Only the pixels of the
+/// `tile`-pixel tiles marked in `tile_on` (`tiles_x` across) are computed;
+/// the rest of `out` is left as it was.
 pub(crate) fn census_distances(
     reference: &[u8],
     padded: &[u8],
@@ -87,33 +89,43 @@ pub(crate) fn census_distances(
     radius: usize,
     seen: &[bool],
     bits: u16,
+    tile: usize,
+    tile_on: &[bool],
     acc: &mut Vec<u8>,
     out: &mut Vec<u16>,
 ) {
     let stride = width + 2 * radius;
-    out.clear();
     out.resize(width * height, 0);
     // The census has at most 48 bits, so a byte per row sum is exact.
-    acc.clear();
     acc.resize(width, 0);
+    let tiles_x = width.div_ceil(tile);
     for y in 0..height {
-        acc.fill(0);
-        let centre = &padded[(y + radius) * stride + radius..][..width];
-        for (plane, (dy, dx)) in window_offsets(radius).enumerate() {
-            let at = (y as isize + radius as isize + dy) as usize * stride;
-            let neighbour = &padded[(at as isize + radius as isize + dx) as usize..][..width];
-            let refs = &reference[(plane * height + y) * width..][..width];
-            for (((d, &r), &n), &c) in acc.iter_mut().zip(refs).zip(neighbour).zip(centre) {
-                *d += r ^ u8::from(n < c);
+        for tx in 0..tiles_x {
+            if !tile_on[(y / tile) * tiles_x + tx] {
+                continue;
             }
-        }
-        let dst = &mut out[y * width..][..width];
-        for ((d, &a), &s) in dst
-            .iter_mut()
-            .zip(acc.iter())
-            .zip(&seen[y * width..][..width])
-        {
-            *d = if s { u16::from(a) } else { bits };
+            let (x0, x1) = (tx * tile, ((tx + 1) * tile).min(width));
+            let len = x1 - x0;
+            let acc = &mut acc[..len];
+            acc.fill(0);
+            let centre = &padded[(y + radius) * stride + radius + x0..][..len];
+            for (plane, (dy, dx)) in window_offsets(radius).enumerate() {
+                let at = (y as isize + radius as isize + dy) as usize * stride;
+                let from = (at as isize + radius as isize + dx) as usize + x0;
+                let neighbour = &padded[from..][..len];
+                let refs = &reference[(plane * height + y) * width + x0..][..len];
+                for (((d, &r), &n), &c) in acc.iter_mut().zip(refs).zip(neighbour).zip(centre) {
+                    *d += r ^ u8::from(n < c);
+                }
+            }
+            let dst = &mut out[y * width + x0..][..len];
+            for ((d, &a), &s) in dst
+                .iter_mut()
+                .zip(acc.iter())
+                .zip(&seen[y * width + x0..][..len])
+            {
+                *d = if s { u16::from(a) } else { bits };
+            }
         }
     }
 }

@@ -7,7 +7,7 @@
 //!     [--key-every 6] [--window 45] [--voxel 0.04] [--min-depth 0.3]
 //!     [--max-depth 6] [--planes 64] [--causal] [--snap-every 5]
 //!     [--halvings 1] [--sweep-dirs up,x,z] [--sweep-combine cost|margin]
-//!     [--fill-planes] [--depth-dir DIR] [--sweep-repeat N] [--views N]
+//!     [--fill-planes] [--depth-dir DIR] [--sweep-repeat N] [--views N] [--coarse-band N]
 //!     [--start N] [--end N]   (frames read but not used outside N..N)
 //! ```
 //!
@@ -105,6 +105,8 @@ struct Args {
     depth_dir: String,
     /// Runs of each keyframe's sweep (the fastest is reported).
     sweep_repeat: usize,
+    /// Coarse-to-fine band in planes (`--coarse-band N`, 0: a full search).
+    coarse_band: usize,
     /// Neighbour views per keyframe (half before, half after; all before with `--causal`). Two by default.
     views: usize,
 }
@@ -173,6 +175,7 @@ fn parse_args() -> Result<Args, BoxError> {
         depth_dir: String::new(),
         sweep_repeat: 1,
         views: 2,
+        coarse_band: 0,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
@@ -218,6 +221,7 @@ fn parse_args() -> Result<Args, BoxError> {
             }
             "--depth-dir" => args.depth_dir = value,
             "--sweep-repeat" => args.sweep_repeat = value.parse::<usize>()?.max(1),
+            "--coarse-band" => args.coarse_band = value.parse()?,
             "--views" => args.views = value.parse::<usize>()?.clamp(1, 16),
             "--out" => args.out = value,
             "--key-every" => args.key_every = value.parse()?,
@@ -508,6 +512,8 @@ fn main() -> Result<(), BoxError> {
     let mut seen: HashMap<[i32; 3], usize> = HashMap::new();
     let mut keyframes = Vec::new();
     let (mut sweep_ms, mut integrate_ms, mut snap_ms) = (Vec::new(), Vec::new(), 0.0);
+    // Cost evaluations (pixel-plane pairs over the families) and pixels, summed over the keyframes.
+    let (mut plane_pairs, mut swept_pixels) = (0usize, 0usize);
     let mut posed_count = 0usize;
     let mut frame = 0usize;
     let started = Instant::now();
@@ -589,7 +595,17 @@ fn main() -> Result<(), BoxError> {
             let mut runs = 0;
             let (report, filled) = loop {
                 let tick = Instant::now();
-                let report = sweep.compute(&half, key_view, &neighbours, &mut map)?;
+                let report = if args.coarse_band > 0 {
+                    sweep.compute_coarse_to_fine(
+                        &half,
+                        key_view,
+                        &neighbours,
+                        &mut map,
+                        args.coarse_band,
+                    )?
+                } else {
+                    sweep.compute(&half, key_view, &neighbours, &mut map)?
+                };
                 let filled = if args.fill_planes {
                     filler.fill(
                         &half,
@@ -607,6 +623,8 @@ fn main() -> Result<(), BoxError> {
                     break (report, filled);
                 }
             };
+            plane_pairs += report.plane_pairs;
+            swept_pixels += report.pixels;
             let raw_map = map.clone();
             if args.consistency > 0.0 && !previous.is_empty() {
                 let others: Vec<PosedDepth<'_>> = previous
@@ -740,6 +758,12 @@ fn main() -> Result<(), BoxError> {
         s.sort_by(f64::total_cmp);
         s.get(s.len() / 2).copied().unwrap_or(0.0)
     };
+    let families = 1 + 2 * args.sweep_dirs.len();
+    eprintln!(
+        "planes per pixel per family {:.2} (of {})",
+        plane_pairs as f64 / (swept_pixels.max(1) * families) as f64,
+        args.planes
+    );
     eprintln!(
         "{frame} frames, {} keyframes in {:.1} s; sweep median {:.0} ms, integrate median {:.0} ms ({})",
         keyframes.len(),
