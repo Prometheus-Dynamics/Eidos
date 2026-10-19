@@ -50,8 +50,10 @@ pub use lie::{
     so3_log, so3_right_jacobian, so3_right_jacobian_inverse, so3_vee,
 };
 pub use pnp::{
-    AMBIGUITY_ERROR_FLOOR_PX, PnpRefineConfig, PnpRefineResult, PoseCandidate, SquarePoseSolution,
-    ippe_square, refine_pose_lm, reprojection_rms, rotation_angle_between, solve_square_pnp,
+    AMBIGUITY_ERROR_FLOOR_PX, P3pSolutions, PnpMethod, PnpRansacConfig, PnpRansacResult,
+    PnpRansacSample, PnpRefineConfig, PnpRefineResult, PnpSolver, PoseCandidate,
+    SquarePoseSolution, epnp, ippe_square, p3p, refine_pose_lm, reprojection_rms,
+    rotation_angle_between, solve_pnp, solve_pnp_ransac, solve_square_pnp, sqpnp,
     square_object_corners, transform_point,
 };
 pub use pose::{

@@ -132,6 +132,64 @@ reference_from_tag }`:
   its pose implied by the joint solve (`camera_from_reference *
   reference_from_tag`), its error under it and whether it was an inlier.
 
+## Pose from general correspondences
+
+For arbitrary (non-planar) 3D-2D correspondences, as visual odometry and
+relocalization have them, `eidos_calibration` has OpenCV's `solvePnP`
+solvers and `solvePnPRansac`. The solvers take undistorted normalized
+points, so pinhole and fisheye cameras share them; `PnpSolver` (or
+`solve_pnp` / `solve_pnp_ransac`) unprojects pixels through the lens model
+and refines with `refine_pose_lm` in the distorted image. Poses are
+`camera_from_object`.
+
+| Eidos | OpenCV | Points | Method |
+| --- | --- | --- | --- |
+| `p3p` | `SOLVEPNP_P3P` | 3 | Lambda Twist: up to four poses, every depth positive |
+| `epnp` | `SOLVEPNP_EPNP` | 4+ | four control points (three when planar), weights fitted by Levenberg-Marquardt |
+| `sqpnp` | `SOLVEPNP_SQPNP` | 3+ | global minimum of the object-space error |
+| `solve_pnp_ransac` | `solvePnPRansac` | 3+ | P3P (or EPnP) samples, adaptive count, LM on the inliers |
+
+- `PnpMethod::P3p` solves on the first three points and picks among the
+  poses by reprojection error over the rest (OpenCV takes exactly four).
+  There is no `SOLVEPNP_AP3P`: it is another solver for the same three
+  points.
+- `PnpRansacConfig` defaults are OpenCV's (8 px, confidence 0.99, 100
+  iterations); it takes a seed, and the same seed and input give the same
+  result. A P3P sample scores each of its up to four poses; ties in the
+  inlier count go to the lower truncated squared error. The inliers of the
+  best sample are refined and recounted until the set settles.
+- `PnpSolver` keeps its buffers and `solve_ransac_into` reuses the result's
+  inlier list, so repeated solves allocate nothing once warm.
+
+**Accuracy** (`crates/calibration/src/tests/pnp_general.rs`). Noise-free
+scenes through both cameras: P3P finds the true pose among its solutions in
+all but at most 2 of 2,000 random triples; EPnP (5 or more points) and
+SQPnP are exact to 1e-7, planar and near-planar point sets (off-plane
+spread 0 to 1e-2 of the extent) and 1 m clouds 15 m away included. With
+exactly four points EPnP's weight fit has local minima: it is exact on
+about three quarters of such scenes (OpenCV's EPnP on 35 %), where P3P and
+SQPnP are exact on all. With 0.5 px noise and 60 points the refined pose is
+within 0.3 degrees and 1 % of the truth. RANSAC with 20 % to 50 % gross
+outliers keeps no outlier and at least 97 % of the inliers on both lenses.
+Against OpenCV 4.13 on the same correspondences: unprojection to 1e-10, P3P
+to 1e-9, both solvers to 1e-7 noise-free; with noise SQPnP's error is at or
+below OpenCV's (whose SQP stops short: 2.7 % higher on the fisheye scene),
+EPnP is within 5e-3 (OpenCV takes five Gauss-Newton steps on the weights)
+and on a plane nearer the truth (3.2e-3 against 9.6e-3 rad), and RANSAC
+finds OpenCV's inliers with a lower pixel error.
+
+**Timing** (x86-64 host, one core, release, minimum of five runs of 200):
+
+| Points | P3P | EPnP | SQPnP | RANSAC, 30 % outliers |
+| --- | --- | --- | --- | --- |
+| 10 | 1.3 to 2.7 us | 26 to 29 us | 26 to 30 us | 22 to 32 us |
+| 100 | | 36 to 40 us | 31 to 33 us | 86 to 141 us |
+| 1,000 | | 154 us | 65 to 69 us | 0.8 to 1.0 ms |
+
+OpenCV 4.13 from Python on the same host: EPnP 48 / 62 / 279 us, SQPnP 15
+/ 17 / 45 us, four-point P3P 12 us (each including a few microseconds of
+call overhead).
+
 ## Accuracy
 
 `crates/calibration/src/tests/pnp_synthetic.rs` (unit tests) and

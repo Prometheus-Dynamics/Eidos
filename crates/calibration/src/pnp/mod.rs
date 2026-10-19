@@ -15,6 +15,9 @@
 //! `R * object + t`. The camera frame is the optical one: `x` right, `y`
 //! down, `z` forward along the optical axis.
 //!
+//! The `general` submodule solves arbitrary, non-planar correspondences: P3P, EPnP,
+//! SQPnP and RANSAC over them ([`solve_pnp`], [`solve_pnp_ransac`]).
+//!
 //! Nothing here allocates: the square solver works on arrays and the
 //! refinement streams its normal equations over the caller's slices.
 
@@ -27,6 +30,13 @@ use crate::{
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+
+mod general;
+
+pub use general::{
+    P3pSolutions, PnpMethod, PnpRansacConfig, PnpRansacResult, PnpRansacSample, PnpSolver, epnp,
+    p3p, solve_pnp, solve_pnp_ransac, sqpnp,
+};
 
 /// Floor added to both errors of the ambiguity ratio, in pixels: noise-free
 /// inputs give errors at rounding level, whose ratio means nothing.

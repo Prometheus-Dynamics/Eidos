@@ -12,7 +12,7 @@ use eidos_core::prelude::*;
 
 pub(crate) mod calibrate;
 pub(crate) mod epipolar;
-mod linalg;
+pub(crate) mod linalg;
 pub(crate) mod rectify;
 
 impl StereoObservationPair {
