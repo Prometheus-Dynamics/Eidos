@@ -47,6 +47,10 @@ name = "live_map_replay"
 path = "src/bin/live_map_replay.rs"
 
 [[bin]]
+name = "dense_map_replay"
+path = "src/bin/dense_map_replay.rs"
+
+[[bin]]
 name = "aruco_graph_overhead"
 path = "src/bin/aruco_graph_overhead.rs"
 required-features = ["graph"]
@@ -100,6 +104,7 @@ eidos-filter = { workspace = true, features = ["std", "metrics"] }
 eidos-geometry = { workspace = true, features = ["std", "metrics"] }
 eidos-mask = { workspace = true, features = ["std", "metrics"] }
 eidos-motion = { workspace = true, features = ["std", "metrics"] }
+eidos-reconstruction = { workspace = true, features = ["std"] }
 eidos-sampling = { workspace = true, features = ["std"] }
 eidos-scratch = { workspace = true, features = ["std"] }
 eidos-temporal.workspace = true

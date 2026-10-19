@@ -1,0 +1,603 @@
+//! Dense reconstruction of a recorded single-camera video from its camera
+//! poses: multi-view depth (`eidos-depth`) fused into a TSDF volume
+//! (`eidos-reconstruction`).
+//!
+//! ```text
+//! dense_map_replay MAP_JSON RAW[,RAW] WIDTH HEIGHT [--out dense.json]
+//!     [--key-every 6] [--window 45] [--voxel 0.04] [--min-depth 0.3]
+//!     [--max-depth 6] [--planes 64] [--causal] [--snap-every 5]
+//!     [--start N] [--end N]   (frames read but not used outside N..N)
+//! ```
+//!
+//! `MAP_JSON` is the output of `live_map_replay` (its `live` poses) or of
+//! `tag_map_replay` (its `smoothed` poses), with the camera it calibrated.
+//! The frames are halved (`downsample_half`, `half_calibration`). Every
+//! `--key-every`-th posed frame is a keyframe; its depth comes from a plane
+//! sweep against up to four posed frames within `--window` frames of it,
+//! chosen 10 to 80 cm away (two before and two after it, or four before with
+//! `--causal`, which uses only frames up to the keyframe as a live system
+//! would). With `--consistency REL`, only depths that one of the two
+//! previous keyframes' depth maps agrees with (`ConsistencyFilter`, within 3
+//! px and `REL` relative depth) are kept. The depth, weighted by its
+//! confidence with `--confidence-weight` (else each depth counts once) and
+//! with the frame's grey, is integrated into the volume. Surfaces are taken where the accumulated
+//! weight is at least `--min-weight` (3: seen by three keyframes). Every `--snap-every` keyframes the surface
+//! is sampled (`extract_surface_points`) and each new surface voxel is kept
+//! with the frame it first appeared at, so a viewer can show the space fill
+//! in. At the end the surface is meshed (marching cubes) and written as
+//! binary PLY next to the JSON, which also holds a quarter-size inverse
+//! depth PNG per keyframe and the times of every step.
+
+use std::collections::{HashMap, VecDeque};
+use std::fs::File;
+use std::io::{BufReader, Read};
+use std::time::Instant;
+
+use eidos_calibration::{
+    CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, RotationMatrix3,
+    Se3Transform, Translation3,
+};
+use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_depth::{
+    ConsistencyConfig, ConsistencyFilter, DepthMap, GreyImage, PlaneSweep, PlaneSweepConfig,
+    PosedDepth, SweepView, downsample_half, half_calibration,
+};
+use eidos_reconstruction::{
+    CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlyFormat,
+    PointCloud, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume, extract_surface_points,
+    write_mesh_ply,
+};
+
+type BoxError = Box<dyn std::error::Error>;
+
+struct Args {
+    map: String,
+    raws: Vec<String>,
+    width: usize,
+    height: usize,
+    out: String,
+    key_every: usize,
+    window: usize,
+    voxel: f32,
+    min_depth: f64,
+    max_depth: f64,
+    planes: usize,
+    causal: bool,
+    snap_every: usize,
+    min_weight: f32,
+    consistency: f64,
+    confidence_weight: bool,
+    census_radius: usize,
+    cost_radius: usize,
+    p2: u16,
+    min_margin: f32,
+    silhouette_weight: f32,
+    carving: bool,
+    start: usize,
+    end: usize,
+}
+
+fn parse_args() -> Result<Args, BoxError> {
+    let mut it = std::env::args().skip(1);
+    let map = it.next().ok_or("MAP_JSON")?;
+    let raws = it
+        .next()
+        .ok_or("RAW")?
+        .split(',')
+        .map(str::to_owned)
+        .collect();
+    let width = it.next().ok_or("WIDTH")?.parse()?;
+    let height = it.next().ok_or("HEIGHT")?.parse()?;
+    let mut args = Args {
+        map,
+        raws,
+        width,
+        height,
+        out: "dense.json".into(),
+        key_every: 6,
+        window: 45,
+        voxel: 0.04,
+        min_depth: 0.3,
+        max_depth: 6.0,
+        planes: 64,
+        causal: false,
+        snap_every: 5,
+        min_weight: 3.0,
+        consistency: 0.0,
+        confidence_weight: false,
+        census_radius: 2,
+        cost_radius: 2,
+        p2: 96,
+        min_margin: 0.15,
+        silhouette_weight: 1.0,
+        carving: true,
+        start: 0,
+        end: usize::MAX,
+    };
+    while let Some(flag) = it.next() {
+        if flag == "--causal" {
+            args.causal = true;
+            continue;
+        }
+        if flag == "--no-carving" {
+            args.carving = false;
+            continue;
+        }
+        if flag == "--confidence-weight" {
+            args.confidence_weight = true;
+            continue;
+        }
+        let value = it.next().ok_or("flag value")?;
+        match flag.as_str() {
+            "--out" => args.out = value,
+            "--key-every" => args.key_every = value.parse()?,
+            "--window" => args.window = value.parse()?,
+            "--voxel" => args.voxel = value.parse()?,
+            "--min-depth" => args.min_depth = value.parse()?,
+            "--max-depth" => args.max_depth = value.parse()?,
+            "--planes" => args.planes = value.parse()?,
+            "--snap-every" => args.snap_every = value.parse()?,
+            "--min-weight" => args.min_weight = value.parse()?,
+            "--consistency" => args.consistency = value.parse()?,
+            "--census-radius" => args.census_radius = value.parse()?,
+            "--cost-radius" => args.cost_radius = value.parse()?,
+            "--p2" => args.p2 = value.parse()?,
+            "--min-margin" => args.min_margin = value.parse()?,
+            "--silhouette-weight" => args.silhouette_weight = value.parse()?,
+            "--start" => args.start = value.parse()?,
+            "--end" => args.end = value.parse()?,
+            _ => return Err(format!("unknown flag {flag}").into()),
+        }
+    }
+    Ok(args)
+}
+
+/// The camera and the posed frames of a mapper's JSON.
+fn load_map(path: &str) -> Result<(CameraCalibration, HashMap<usize, Se3Transform>), BoxError> {
+    let json: serde_json::Value = serde_json::from_reader(BufReader::new(File::open(path)?))?;
+    let camera = &json["camera"];
+    let number = |v: &serde_json::Value| v.as_f64().ok_or("camera value");
+    let k = camera["k"].as_array().ok_or("camera k")?;
+    let calibration = CameraCalibration {
+        intrinsics: CameraIntrinsics {
+            fx: number(&camera["fx"])?,
+            fy: number(&camera["fy"])?,
+            cx: number(&camera["cx"])?,
+            cy: number(&camera["cy"])?,
+            skew: 0.0,
+        },
+        distortion: DistortionCoefficients {
+            k1: number(&k[0])?,
+            k2: number(&k[1])?,
+            k3: number(&k[2])?,
+            k4: number(&k[3])?,
+            ..Default::default()
+        },
+        undistort_iters: 20,
+        lens_model: LensModel::Fisheye,
+    };
+    let list = json
+        .get("live")
+        .or_else(|| json.get("smoothed"))
+        .and_then(serde_json::Value::as_array)
+        .ok_or("no live or smoothed poses")?;
+    let mut poses = HashMap::new();
+    for p in list {
+        let frame = p["frame"].as_u64().ok_or("frame")? as usize;
+        let mut m = [[0.0; 3]; 3];
+        for (r, row) in m.iter_mut().enumerate() {
+            for (c, v) in row.iter_mut().enumerate() {
+                *v = number(&p["rotation"][r][c])?;
+            }
+        }
+        let t = &p["position"];
+        poses.insert(
+            frame,
+            Se3Transform {
+                rotation: RotationMatrix3 { m },
+                translation: Translation3 {
+                    x: number(&t[0])?,
+                    y: number(&t[1])?,
+                    z: number(&t[2])?,
+                },
+            },
+        );
+    }
+    Ok((calibration, poses))
+}
+
+fn distance(a: &Se3Transform, b: &Se3Transform) -> f64 {
+    let (p, q) = (a.translation, b.translation);
+    ((p.x - q.x).powi(2) + (p.y - q.y).powi(2) + (p.z - q.z).powi(2)).sqrt()
+}
+
+/// The angle between the two cameras' optical axes, in degrees.
+fn axis_angle(a: &Se3Transform, b: &Se3Transform) -> f64 {
+    let (ma, mb) = (a.rotation.m, b.rotation.m);
+    let cos = ma[0][2] * mb[0][2] + ma[1][2] * mb[1][2] + ma[2][2] * mb[2][2];
+    cos.clamp(-1.0, 1.0).acos().to_degrees()
+}
+
+/// Up to `count` frames from `candidates` (frames and poses), each 10 to 80
+/// cm from the keyframe and within 25 degrees of its view, the ones nearest
+/// 35 cm away first: at room depths a few centimetres of baseline give only a
+/// few pixels of disparity over the whole depth range.
+fn pick(
+    key: &Se3Transform,
+    candidates: impl Iterator<Item = (usize, Se3Transform)>,
+    count: usize,
+) -> Vec<usize> {
+    let mut fit: Vec<(f64, usize)> = candidates
+        .filter_map(|(frame, pose)| {
+            let d = distance(key, &pose);
+            ((0.10..=0.80).contains(&d) && axis_angle(key, &pose) < 25.0)
+                .then_some(((d - 0.35).abs(), frame))
+        })
+        .collect();
+    fit.sort_by(|a, b| a.0.total_cmp(&b.0));
+    fit.into_iter().take(count).map(|f| f.1).collect()
+}
+
+fn grey_lease(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    pool: &BufferPool,
+) -> Result<FrameLease, BoxError> {
+    let size = width * height;
+    let mut buffer = pool.lease();
+    buffer.resize(size);
+    buffer.as_mut_slice().copy_from_slice(&pixels[..size]);
+    let format = MediaFormat::new(
+        FourCc::GREY,
+        Resolution::new(width as u32, height as u32).ok_or("size")?,
+        ColorSpace::Unknown,
+    );
+    Ok(FrameLease::single_plane(
+        FrameMeta::new(format, 0),
+        buffer,
+        size,
+        width,
+    ))
+}
+
+/// A depth map at half size again, as inverse depth in 8 bits (near is
+/// bright, no depth is black), for a viewer.
+fn depth_preview(map: &DepthMap, max_depth: f64) -> (Vec<u8>, usize, usize) {
+    let (w, h) = (map.width() / 2, map.height() / 2);
+    let mut out = vec![0u8; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let d = map.depth[(2 * y) * map.width() + 2 * x];
+            if d > 0.0 {
+                // Inverse depth from `max_depth` (1) to 0.8 m and nearer (255).
+                let (far, near) = (1.0 / max_depth as f32, 1.0 / 0.8);
+                out[y * w + x] =
+                    (1.0 + 254.0 * ((1.0 / d - far) / (near - far)).clamp(0.0, 1.0)) as u8;
+            }
+        }
+    }
+    (out, w, h)
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
+        let n = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
+        for i in 0..4 {
+            if i <= chunk.len() {
+                out.push(TABLE[(n >> (18 - 6 * i)) as usize & 63] as char);
+            } else {
+                out.push('=');
+            }
+        }
+    }
+    out
+}
+
+/// A half-size frame kept for the sweeps.
+struct Kept {
+    frame: usize,
+    grey: Vec<u8>,
+}
+
+fn main() -> Result<(), BoxError> {
+    let args = parse_args()?;
+    let (calibration, poses) = load_map(&args.map)?;
+    let half = half_calibration(&calibration);
+    let (hw, hh) = (args.width / 2, args.height / 2);
+
+    let mut sweep = PlaneSweep::new(PlaneSweepConfig {
+        min_depth: args.min_depth,
+        max_depth: args.max_depth,
+        planes: args.planes,
+        census_radius: args.census_radius,
+        cost_radius: args.cost_radius,
+        p2: args.p2,
+        min_margin: args.min_margin,
+        ..PlaneSweepConfig::default()
+    });
+    let mut volume =
+        TsdfVolume::new(TsdfConfig::with_voxel_size(args.voxel)).map_err(|e| format!("{e:?}"))?;
+    let mut integrator = TsdfIntegrator::new(IntegrationConfig {
+        min_depth: args.min_depth as f32,
+        max_depth: args.max_depth as f32,
+        // Multi-view depth is noisy at almost every pixel: down-weighting
+        // observations near depth edges would down-weight nearly all of them.
+        silhouette_weight: args.silhouette_weight,
+        free_space_carving: args.carving,
+        ..IntegrationConfig::default()
+    })
+    .map_err(|e| format!("{e:?}"))?;
+    let pool = BufferPool::with_limits(4, hw * hh / 4 + 64, 4);
+
+    let mut readers: Vec<BufReader<File>> = args
+        .raws
+        .iter()
+        .map(|p| File::open(p).map(|f| BufReader::with_capacity(args.width * args.height * 2, f)))
+        .collect::<Result<_, _>>()?;
+    let mut reader = 0;
+    let mut pixels = vec![0u8; args.width * args.height];
+    let mut kept: VecDeque<Kept> = VecDeque::new();
+    let mut pending: VecDeque<usize> = VecDeque::new();
+    let mut map = DepthMap::new();
+    let mut consistency = ConsistencyFilter::new(ConsistencyConfig {
+        max_reprojection_px: 3.0,
+        max_relative_depth: args.consistency,
+        min_views: 1,
+    });
+    let mut agreeing = Vec::new();
+    // The two previous keyframes' depth maps (before filtering) and poses.
+    let mut previous: VecDeque<(DepthMap, Se3Transform)> = VecDeque::new();
+    let mut cloud = PointCloud::default();
+    let mut surface: Vec<[f64; 5]> = Vec::new();
+    let mut seen: HashMap<[i32; 3], ()> = HashMap::new();
+    let mut keyframes = Vec::new();
+    let (mut sweep_ms, mut integrate_ms, mut snap_ms) = (Vec::new(), Vec::new(), 0.0);
+    let mut posed_count = 0usize;
+    let mut frame = 0usize;
+    let started = Instant::now();
+    loop {
+        let more = loop {
+            if reader >= readers.len() || frame >= args.end {
+                break false;
+            }
+            if readers[reader].read_exact(&mut pixels).is_ok() {
+                break true;
+            }
+            reader += 1;
+        };
+        if more && frame < args.start {
+            frame += 1;
+            continue;
+        }
+        if more {
+            let mut grey = Vec::new();
+            downsample_half(
+                GreyImage::tight(&pixels, args.width, args.height)?,
+                &mut grey,
+            )?;
+            kept.push_back(Kept { frame, grey });
+            while kept
+                .front()
+                .is_some_and(|k| k.frame + 2 * args.window + 1 < frame)
+            {
+                kept.pop_front();
+            }
+            if poses.contains_key(&frame) {
+                if posed_count.is_multiple_of(args.key_every) {
+                    pending.push_back(frame);
+                }
+                posed_count += 1;
+            }
+        }
+        // A keyframe is swept once its later neighbours have been read (or
+        // at once when causal).
+        while let Some(&key) = pending.front() {
+            let ready = args.causal || !more || frame >= key + args.window;
+            if !ready {
+                break;
+            }
+            pending.pop_front();
+            let key_pose = poses[&key];
+            let near = |f: usize| f != key && f + args.window >= key && f <= key + args.window;
+            let candidates = |before: bool| {
+                kept.iter()
+                    .filter(move |k| near(k.frame) && (k.frame < key) == before)
+                    .filter_map(|k| poses.get(&k.frame).map(|p| (k.frame, *p)))
+            };
+            let chosen = if args.causal {
+                pick(&key_pose, candidates(true), 4)
+            } else {
+                let mut c = pick(&key_pose, candidates(true), 2);
+                c.extend(pick(&key_pose, candidates(false), 2));
+                c
+            };
+            if chosen.is_empty() {
+                continue;
+            }
+            let image = |f: usize| -> Result<GreyImage<'_>, BoxError> {
+                let k = kept.iter().find(|k| k.frame == f).ok_or("frame not kept")?;
+                Ok(GreyImage::tight(&k.grey, hw, hh)?)
+            };
+            let neighbours = chosen
+                .iter()
+                .map(|&f| {
+                    Ok(SweepView {
+                        image: image(f)?,
+                        reference_from_camera: poses[&f],
+                    })
+                })
+                .collect::<Result<Vec<_>, BoxError>>()?;
+            let tick = Instant::now();
+            let report = sweep.compute(
+                &half,
+                SweepView {
+                    image: image(key)?,
+                    reference_from_camera: key_pose,
+                },
+                &neighbours,
+                &mut map,
+            )?;
+            let raw_map = map.clone();
+            if args.consistency > 0.0 && !previous.is_empty() {
+                let others: Vec<PosedDepth<'_>> = previous
+                    .iter()
+                    .map(|(m, p)| PosedDepth {
+                        map: m,
+                        reference_from_camera: *p,
+                    })
+                    .collect();
+                consistency.apply(&half, &mut map, key_pose, &others, &mut agreeing)?;
+            }
+            previous.push_back((raw_map, key_pose));
+            if previous.len() > 2 {
+                previous.pop_front();
+            }
+            sweep_ms.push(tick.elapsed().as_secs_f64() * 1e3);
+            let key_grey = &kept.iter().find(|k| k.frame == key).ok_or("key")?.grey;
+            let tick = Instant::now();
+            let depth = DepthImage::tight(&map.depth, hw, hh)
+                .and_then(|d| {
+                    if args.confidence_weight {
+                        d.with_weight(&map.confidence)
+                    } else {
+                        Ok(d)
+                    }
+                })
+                .and_then(|d| d.with_grey(key_grey, hw))
+                .map_err(|e| format!("{e:?}"))?;
+            integrator
+                .integrate(&mut volume, &depth, &half, &key_pose)
+                .map_err(|e| format!("{e:?}"))?;
+            integrate_ms.push(tick.elapsed().as_secs_f64() * 1e3);
+            let (preview, pw, ph) = depth_preview(&map, args.max_depth);
+            let png = eidos_io::encode_png(&grey_lease(&preview, pw, ph, &pool)?)?;
+            keyframes.push(serde_json::json!({
+                "frame": key,
+                "neighbours": chosen,
+                "valid": report.valid as f64 / report.pixels.max(1) as f64,
+                "consistent": map.depth.iter().filter(|d| **d > 0.0).count() as f64 / report.pixels.max(1) as f64,
+                "sweep_ms": sweep_ms.last(),
+                "integrate_ms": integrate_ms.last(),
+                "depth_png": base64(&png),
+            }));
+            if keyframes.len().is_multiple_of(args.snap_every) {
+                let tick = Instant::now();
+                snapshot(
+                    &volume,
+                    &mut cloud,
+                    &mut seen,
+                    &mut surface,
+                    key,
+                    args.voxel,
+                    args.min_weight,
+                );
+                snap_ms += tick.elapsed().as_secs_f64() * 1e3;
+            }
+        }
+        if !more {
+            break;
+        }
+        frame += 1;
+    }
+    snapshot(
+        &volume,
+        &mut cloud,
+        &mut seen,
+        &mut surface,
+        frame,
+        args.voxel,
+        args.min_weight,
+    );
+    let mut mesh = TriangleMesh::default();
+    let tick = Instant::now();
+    MeshExtractor::new().extract(
+        &volume,
+        &ExtractionConfig {
+            min_weight: args.min_weight,
+        },
+        &mut mesh,
+    );
+    let mesh_ms = tick.elapsed().as_secs_f64() * 1e3;
+    let mut ply = Vec::new();
+    write_mesh_ply(&mesh, PlyFormat::BinaryLittleEndian, &mut ply);
+    let ply_path = args.out.trim_end_matches(".json").to_owned() + ".ply";
+    std::fs::write(&ply_path, &ply)?;
+
+    let median = |v: &[f64]| {
+        let mut s = v.to_vec();
+        s.sort_by(f64::total_cmp);
+        s.get(s.len() / 2).copied().unwrap_or(0.0)
+    };
+    eprintln!(
+        "{frame} frames, {} keyframes in {:.1} s; sweep median {:.0} ms, integrate median {:.0} ms ({})",
+        keyframes.len(),
+        started.elapsed().as_secs_f64(),
+        median(&sweep_ms),
+        median(&integrate_ms),
+        std::env::consts::ARCH
+    );
+    eprintln!(
+        "volume {} blocks ({:.0} MB); surface {} points; mesh {} vertices, {} triangles ({:.0} ms); wrote {ply_path}",
+        volume.block_count(),
+        volume.memory_bytes() as f64 / 1e6,
+        surface.len(),
+        mesh.positions.len(),
+        mesh.triangles.len(),
+        mesh_ms
+    );
+    let r3 = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
+    let json = serde_json::json!({
+        "frames": frame,
+        "platform": std::env::consts::ARCH,
+        "voxel": args.voxel,
+        "causal": args.causal,
+        "depth_size": [hw / 2, hh / 2],
+        "keyframes": keyframes,
+        "surface": surface,
+        "mesh": {
+            "positions": mesh.positions.iter().map(|p| [r3(p[0]), r3(p[1]), r3(p[2])]).collect::<Vec<_>>(),
+            "grey": mesh.grey,
+            "triangles": mesh.triangles,
+        },
+        "timing_ms": {
+            "sweep_median": median(&sweep_ms),
+            "integrate_median": median(&integrate_ms),
+            "sweep_total": sweep_ms.iter().sum::<f64>(),
+            "integrate_total": integrate_ms.iter().sum::<f64>(),
+            "snapshots_total": snap_ms,
+            "mesh": mesh_ms,
+        },
+    });
+    std::fs::write(&args.out, serde_json::to_string(&json)?)?;
+    eprintln!("wrote {}", args.out);
+    Ok(())
+}
+
+/// Adds the surface voxels not seen before, with the frame they appeared at.
+fn snapshot(
+    volume: &TsdfVolume,
+    cloud: &mut PointCloud,
+    seen: &mut HashMap<[i32; 3], ()>,
+    surface: &mut Vec<[f64; 5]>,
+    frame: usize,
+    voxel: f32,
+    min_weight: f32,
+) {
+    extract_surface_points(volume, &CloudConfig { min_weight }, cloud);
+    for (i, p) in cloud.positions.iter().enumerate() {
+        let key = p.map(|v| (v / voxel).floor() as i32);
+        if seen.insert(key, ()).is_none() {
+            let grey = cloud.grey.get(i).copied().unwrap_or(128);
+            let r = |v: f32| (f64::from(v) * 1000.0).round() / 1000.0;
+            surface.push([r(p[0]), r(p[1]), r(p[2]), f64::from(grey), frame as f64]);
+        }
+    }
+}
