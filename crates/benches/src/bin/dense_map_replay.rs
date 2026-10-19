@@ -91,6 +91,12 @@ struct Args {
     carve_every: usize,
     /// Halvings of the frame before the sweep: 1 is half size, 2 quarter.
     halvings: usize,
+    /// Keyframes per submap (`--submap-keyframes`, 0: one volume for the
+    /// whole video). A finished
+    /// submap's surface and mesh are kept as they are, and a fresh volume
+    /// starts, so views far apart in time, whose poses disagree by more than
+    /// the truncation band, never average into one surface.
+    submap_keyframes: usize,
     sweep_dirs: Vec<[f64; 3]>,
     sweep_combine: FamilyCombine,
     fill_planes: bool,
@@ -149,6 +155,9 @@ fn parse_args() -> Result<Args, BoxError> {
         // Quarter size: on the test video it keeps the surface of half-size
         // depth (census 3, 96 planes) at a sixteenth of the sweep time.
         halvings: 2,
+        // On the test video one volume for the whole run keeps 15.5k surface
+        // voxels (37.6k triangles); submaps of 20 keyframes keep 86k (154k).
+        submap_keyframes: 20,
         sweep_dirs: Vec::new(),
         sweep_combine: FamilyCombine::Cost,
         fill_planes: false,
@@ -174,6 +183,7 @@ fn parse_args() -> Result<Args, BoxError> {
         let value = it.next().ok_or("flag value")?;
         match flag.as_str() {
             "--halvings" => args.halvings = value.parse()?,
+            "--submap-keyframes" => args.submap_keyframes = value.parse()?,
             "--sweep-dirs" => {
                 args.sweep_dirs = value
                     .split(',')
@@ -474,6 +484,9 @@ fn main() -> Result<(), BoxError> {
     // The two previous keyframes' depth maps (before filtering) and poses.
     let mut previous: VecDeque<(DepthMap, Se3Transform)> = VecDeque::new();
     let mut cloud = PointCloud::default();
+    let mut extractor = MeshExtractor::new();
+    let (mut frozen, mut piece) = (TriangleMesh::default(), TriangleMesh::default());
+    let mut submaps = 0usize;
     let mut surface: Vec<[f64; 6]> = Vec::new();
     let mut seen: HashMap<[i32; 3], usize> = HashMap::new();
     let mut keyframes = Vec::new();
@@ -632,6 +645,30 @@ fn main() -> Result<(), BoxError> {
                 );
                 snap_ms += tick.elapsed().as_secs_f64() * 1e3;
             }
+            if args.submap_keyframes > 0 && keyframes.len().is_multiple_of(args.submap_keyframes) {
+                // The submap is done: its surface stays as it is, its mesh
+                // joins the frozen ones, and the next keyframe starts afresh.
+                snapshot(
+                    &volume,
+                    &mut cloud,
+                    &mut seen,
+                    &mut surface,
+                    key,
+                    args.voxel,
+                    args.min_weight,
+                );
+                extractor.extract(
+                    &volume,
+                    &ExtractionConfig {
+                        min_weight: args.min_weight,
+                    },
+                    &mut piece,
+                );
+                append_mesh(&mut frozen, &piece);
+                volume.clear();
+                seen.clear();
+                submaps += 1;
+            }
         }
         if !more {
             break;
@@ -649,13 +686,21 @@ fn main() -> Result<(), BoxError> {
     );
     let mut mesh = TriangleMesh::default();
     let tick = Instant::now();
-    MeshExtractor::new().extract(
+    extractor.extract(
         &volume,
         &ExtractionConfig {
             min_weight: args.min_weight,
         },
         &mut mesh,
     );
+    append_mesh(&mut mesh, &frozen);
+    if submaps > 0 {
+        eprintln!(
+            "{} submaps of {} keyframes",
+            submaps + 1,
+            args.submap_keyframes
+        );
+    }
     let mesh_ms = tick.elapsed().as_secs_f64() * 1e3;
     let mut ply = Vec::new();
     write_mesh_ply(&mesh, PlyFormat::BinaryLittleEndian, &mut ply);
@@ -724,6 +769,20 @@ fn main() -> Result<(), BoxError> {
     std::fs::write(&args.out, serde_json::to_string(&json)?)?;
     eprintln!("wrote {}", args.out);
     Ok(())
+}
+
+/// Appends `piece` to `mesh`, renumbering its vertices.
+fn append_mesh(mesh: &mut TriangleMesh, piece: &TriangleMesh) {
+    let offset = mesh.positions.len() as u32;
+    mesh.positions.extend_from_slice(&piece.positions);
+    mesh.normals.extend_from_slice(&piece.normals);
+    mesh.grey.extend_from_slice(&piece.grey);
+    mesh.triangles.extend(
+        piece
+            .triangles
+            .iter()
+            .map(|t| [t[0] + offset, t[1] + offset, t[2] + offset]),
+    );
 }
 
 /// Records the surface's life: a surface voxel that appears gets an entry
