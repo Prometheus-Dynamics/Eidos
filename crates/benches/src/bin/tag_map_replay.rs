@@ -5,8 +5,14 @@
 //! ```text
 //! tag_map_replay RAW[,RAW...] WIDTH HEIGHT --tag-size METRES
 //!     [--dict 16h5|36h11] [--lens pinhole|fisheye] [--frames N]
-//!     [--out map.json] [--thumbs N]
+//!     [--out map.json] [--thumbs N] [--cache-out DIR | --cache-in DIR]
 //! ```
+//!
+//! `--cache-out DIR` saves what the stages after detection read (the tag
+//! sightings and the pixels of the frames ORB runs on); `--cache-in DIR`
+//! replays from it without the video (for a board with too little space for
+//! it), skipping detection. `RAW` is still given and only its frame count is
+//! read from the cache.
 //!
 //! 1. Every frame (tight GREY, `WIDTH` x `HEIGHT`) runs through the default
 //!    tracked detector with its 2x2 box level.
@@ -67,8 +73,40 @@ use eidos_features::{
 
 type BoxError = Box<dyn std::error::Error>;
 
-/// Every tag sighting, the frame count, and the PNG thumbnails by frame.
-type Detections = (Vec<Sighting>, usize, BTreeMap<usize, Vec<u8>>);
+/// Wall and CPU time per stage, printed at the end and written to the
+/// JSON. CPU time is this thread's (`/proc/thread-self/schedstat`, 0 where
+/// that is missing): on a busy host it is the steadier figure.
+#[derive(Default)]
+struct Stages(Vec<(&'static str, f64, f64)>);
+
+fn cpu_seconds() -> f64 {
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|text| text.split_whitespace().next()?.parse::<u64>().ok())
+        .map_or(0.0, |ns| ns as f64 * 1e-9)
+}
+
+/// A stage clock: wall and CPU time at its start.
+struct Lap(Instant, f64);
+
+impl Lap {
+    fn now() -> Self {
+        Self(Instant::now(), cpu_seconds())
+    }
+}
+
+impl Stages {
+    /// Records the time since `start` under `name` and restarts `start`.
+    fn lap(&mut self, name: &'static str, start: &mut Lap) {
+        let now = Lap::now();
+        self.0.push((
+            name,
+            now.0.duration_since(start.0).as_secs_f64(),
+            now.1 - start.1,
+        ));
+        *start = now;
+    }
+}
 
 /// One detected tag in one frame.
 #[derive(Clone, Copy)]
@@ -98,6 +136,8 @@ struct Args {
     frames: usize,
     out: String,
     thumbs: usize,
+    cache_out: Option<String>,
+    cache_in: Option<String>,
 }
 
 fn parse() -> Result<Args, BoxError> {
@@ -120,6 +160,8 @@ fn parse() -> Result<Args, BoxError> {
         frames: usize::MAX,
         out: "tag_map.json".into(),
         thumbs: 0,
+        cache_out: None,
+        cache_in: None,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -128,6 +170,8 @@ fn parse() -> Result<Args, BoxError> {
             "--frames" => args.frames = value.parse()?,
             "--out" => args.out = value,
             "--thumbs" => args.thumbs = value.parse()?,
+            "--cache-out" => args.cache_out = Some(value),
+            "--cache-in" => args.cache_in = Some(value),
             "--lens" => {
                 args.lens = match value.as_str() {
                     "pinhole" => LensModel::Pinhole,
@@ -145,22 +189,41 @@ fn parse() -> Result<Args, BoxError> {
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
-    if args.tag_size.is_nan() || args.tag_size <= 0.0 {
+    if !(args.tag_size > 0.0) {
         return Err("--tag-size METRES is required".into());
     }
     Ok(args)
 }
 
-/// Frames of the input files, by index across them.
+/// Frames of the input files, by index across them, or of a cache.
 struct Frames {
     readers: Vec<BufReader<File>>,
     counts: Vec<usize>,
     size: usize,
+    /// With `--cache-in`: the cached frames' indices, in file order.
+    cached: Option<Vec<usize>>,
+    /// With `--cache-out`: the frames read after detection and their pixels.
+    saved: Option<Vec<(usize, Vec<u8>)>>,
 }
 
 impl Frames {
     fn open(args: &Args) -> Result<Self, BoxError> {
         let size = args.width * args.height;
+        if let Some(dir) = &args.cache_in {
+            let index = std::fs::read_to_string(format!("{dir}/frames.txt"))?;
+            let cached = index
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<Result<Vec<usize>, _>>()?;
+            let file = File::open(format!("{dir}/frames.raw"))?;
+            return Ok(Self {
+                readers: vec![BufReader::with_capacity(size * 2, file)],
+                counts: vec![usize::MAX],
+                size,
+                cached: Some(cached),
+                saved: None,
+            });
+        }
         let mut readers = Vec::new();
         let mut counts = Vec::new();
         for path in &args.raws {
@@ -172,6 +235,8 @@ impl Frames {
             readers,
             counts,
             size,
+            cached: None,
+            saved: None,
         })
     }
 
@@ -181,6 +246,31 @@ impl Frames {
 
     /// Frame `index` into `pixels`.
     fn read(&mut self, mut index: usize, pixels: &mut [u8]) -> Result<(), BoxError> {
+        if let Some(cached) = &self.cached {
+            let at = cached
+                .iter()
+                .position(|&f| f == index)
+                .ok_or_else(|| format!("frame {index} is not in the cache"))?;
+            self.readers[0].seek(SeekFrom::Start((at * self.size) as u64))?;
+            self.readers[0].read_exact(pixels)?;
+            return Ok(());
+        }
+        if let Some(saved) = &mut self.saved {
+            let size = self.size;
+            let mut tmp = vec![0u8; size];
+            let mut i = index;
+            for (reader, &count) in self.readers.iter_mut().zip(&self.counts) {
+                if i < count {
+                    reader.seek(SeekFrom::Start((i * size) as u64))?;
+                    reader.read_exact(&mut tmp)?;
+                    pixels.copy_from_slice(&tmp);
+                    saved.push((index, tmp));
+                    return Ok(());
+                }
+                i -= count;
+            }
+            return Err("frame out of range".into());
+        }
         for (reader, &count) in self.readers.iter_mut().zip(&self.counts) {
             if index < count {
                 reader.seek(SeekFrom::Start((index * self.size) as u64))?;
@@ -235,7 +325,10 @@ fn thumbnail(pixels: &[u8], width: usize, height: usize, factor: usize) -> Vec<u
 }
 
 /// Step 1: every frame's tags, and the viewer's thumbnails (PNG).
-fn detect(args: &Args, frames: &mut Frames) -> Result<Detections, BoxError> {
+fn detect(
+    args: &Args,
+    frames: &mut Frames,
+) -> Result<(Vec<Sighting>, usize, BTreeMap<usize, Vec<u8>>), BoxError> {
     let mut params = TrackedDetectorParams::from_params(&[]);
     params.dictionary = args.dictionary;
     let mut detector = params.detector();
@@ -529,8 +622,23 @@ fn smooth(
 fn main() -> Result<(), BoxError> {
     let args = parse()?;
     let mut frames_in = Frames::open(&args)?;
+    let mut stages = Stages::default();
+    let mut lap = Lap::now();
     let start = Instant::now();
-    let (sightings, frames, thumbs) = detect(&args, &mut frames_in)?;
+    let (sightings, frames, thumbs) = match &args.cache_in {
+        Some(dir) => {
+            let (sightings, frames) = load_sightings(dir)?;
+            (sightings, frames, BTreeMap::new())
+        }
+        None => detect(&args, &mut frames_in)?,
+    };
+    if let Some(dir) = &args.cache_out {
+        std::fs::create_dir_all(dir)?;
+        save_sightings(dir, &sightings, frames)?;
+        // From here on every frame read goes into the cache.
+        frames_in.saved = Some(Vec::new());
+    }
+    stages.lap("detect", &mut lap);
     eprintln!(
         "detected {} tag sightings in {frames} frames ({:.1} s)",
         sightings.len(),
@@ -538,6 +646,7 @@ fn main() -> Result<(), BoxError> {
     );
 
     let (first_calibration, calib_rms, views) = calibrate(&args, &sightings)?;
+    stages.lap("calibrate", &mut lap);
     let k = first_calibration.intrinsics;
     eprintln!(
         "calibrated ({:?}) from {views} tag views: fx {:.1} fy {:.1} cx {:.1} cy {:.1}, rms {calib_rms:.3} px",
@@ -608,6 +717,7 @@ fn main() -> Result<(), BoxError> {
     }
     let reference_tag =
         reference_tag.ok_or("no tag was ever seen clearly enough to start a map")?;
+    stages.lap("first_map", &mut lap);
     eprintln!(
         "first map: {} tags, {} frames placed",
         map.len(),
@@ -651,6 +761,7 @@ fn main() -> Result<(), BoxError> {
             });
         }
     }
+    stages.lap("ba_setup", &mut lap);
     let ba_start = Instant::now();
     let fit = calibrate_rig(
         &[first_calibration],
@@ -668,6 +779,7 @@ fn main() -> Result<(), BoxError> {
     let calibration = fit.rig.camera(0).ok_or("camera")?.calibration;
     let k = calibration.intrinsics;
     let ba_seconds = ba_start.elapsed().as_secs_f64();
+    stages.lap("bundle", &mut lap);
     eprintln!(
         "bundle adjustment: {} keyframes, {} tag views used, {} corners dropped, rms {:.3} px, {} iterations (converged {}), {ba_seconds:.2} s",
         keyframes.len(),
@@ -712,6 +824,7 @@ fn main() -> Result<(), BoxError> {
             });
         }
     }
+    stages.lap("per_frame", &mut lap);
     let mean_rms =
         trajectory.iter().map(|t| t.rms_px).sum::<f64>() / trajectory.len().max(1) as f64;
     eprintln!(
@@ -723,6 +836,7 @@ fn main() -> Result<(), BoxError> {
     // Step 6: the trajectory smoothed as one problem.
     let smooth_start = Instant::now();
     let (smoothed, smooth_report) = smooth(calibration, &final_map, &frames_tags, &trajectory)?;
+    stages.lap("smooth", &mut lap);
     eprintln!(
         "smoothed: {smooth_report}, {:.2} s",
         smooth_start.elapsed().as_secs_f64()
@@ -780,88 +894,76 @@ fn main() -> Result<(), BoxError> {
         });
     }
     let orb_seconds = cloud_start.elapsed().as_secs_f64();
-    // Tracks: ORB matches chained from each keyframe to the next. A track
-    // becomes a point only when it is seen in at least three keyframes, its
-    // widest pair of views sees it at least 3 degrees apart, and it sits in
-    // front of every view, within 8 m, reprojecting within 2 px in all of
-    // them; far, low-parallax points, whose depth is poorly fixed, are left
-    // out.
+    stages.lap("orb", &mut lap);
+    let (mut match_seconds, mut match_cpu) = (0.0, 0.0);
     let mut matcher = BruteForceMatcher::new(false);
     let mut knn = KnnMatches::default();
     let mut good: Vec<DMatch> = Vec::new();
-    let mut tracks: Vec<Vec<(usize, usize)>> = Vec::new();
-    let mut track_of: Vec<BTreeMap<usize, usize>> = vec![BTreeMap::new(); keyframe_features.len()];
-    for i in 0..keyframe_features.len().saturating_sub(1) {
-        let (a, b) = (&keyframe_features[i], &keyframe_features[i + 1]);
-        if b.frame - a.frame > 30 || a.descriptors.is_empty() || b.descriptors.is_empty() {
-            continue;
-        }
-        matcher.knn_match_hamming(&a.descriptors, &b.descriptors, 2, &mut knn)?;
-        ratio_test(&knn, 0.75, &mut good);
-        for m in &good {
-            let (q, t) = (m.query_index as usize, m.train_index as usize);
-            match track_of[i].get(&q).copied() {
-                Some(track) => {
-                    tracks[track].push((i + 1, t));
-                    track_of[i + 1].insert(t, track);
-                }
-                None => {
-                    tracks.push(vec![(i, q), (i + 1, t)]);
-                    track_of[i].insert(q, tracks.len() - 1);
-                    track_of[i + 1].insert(t, tracks.len() - 1);
-                }
-            }
-        }
-    }
-    let camera = RigCamera::new(calibration, se3_identity());
     let mut points = Vec::new();
-    for track in &tracks {
-        if track.len() < 3 {
-            continue;
-        }
-        let (first, last) = (track[0], track[track.len() - 1]);
-        let (a, b) = (&keyframe_features[first.0], &keyframe_features[last.0]);
-        let (Some(ra), Some(rb)) = (a.rays[first.1], b.rays[last.1]) else {
-            continue;
-        };
-        let Ok(tri) = triangulate_point(projection(&a.pose), projection(&b.pose), ra, rb) else {
-            continue;
-        };
-        let point = tri.point;
-        let dir = |c: &Se3Transform| {
-            let (x, y, z) = (
-                point.x - c.translation.x,
-                point.y - c.translation.y,
-                point.z - c.translation.z,
-            );
-            let n = (x * x + y * y + z * z).sqrt();
-            [x / n, y / n, z / n]
-        };
-        let (da, db) = (dir(&a.pose), dir(&b.pose));
-        if da[0] * db[0] + da[1] * db[1] + da[2] * db[2] > (3.0f64).to_radians().cos() {
-            continue;
-        }
-        let consistent = track.iter().all(|&(k, kp)| {
-            let view = &keyframe_features[k];
-            let in_camera = apply(&se3_inverse(view.pose), point);
-            if in_camera.z < 0.15 || in_camera.z > 8.0 {
-                return false;
+    let max_error = 1.5 / k.fx;
+    for i in 0..keyframe_features.len() {
+        for j in [i + 1, i + 2] {
+            let (Some(a), Some(b)) = (keyframe_features.get(i), keyframe_features.get(j)) else {
+                continue;
+            };
+            if b.frame - a.frame > 30 || a.descriptors.is_empty() || b.descriptors.is_empty() {
+                continue;
             }
-            let observed = view.keypoints[kp];
-            camera.project(in_camera).is_some_and(|px| {
-                ((px.u - f64::from(observed.x)).powi(2) + (px.v - f64::from(observed.y)).powi(2))
-                    .sqrt()
-                    < 2.0
-            })
-        });
-        if !consistent {
-            continue;
+            let baseline = {
+                let (p, q) = (a.pose.translation, b.pose.translation);
+                ((p.x - q.x).powi(2) + (p.y - q.y).powi(2) + (p.z - q.z).powi(2)).sqrt()
+            };
+            if baseline < 0.05 {
+                continue;
+            }
+            let match_start = Lap::now();
+            matcher.knn_match_hamming(&a.descriptors, &b.descriptors, 2, &mut knn)?;
+            ratio_test(&knn, 0.75, &mut good);
+            match_seconds += match_start.0.elapsed().as_secs_f64();
+            match_cpu += cpu_seconds() - match_start.1;
+            let (pa, pb) = (projection(&a.pose), projection(&b.pose));
+            for m in &good {
+                let (q, t) = (m.query_index as usize, m.train_index as usize);
+                let (Some(ra), Some(rb)) = (a.rays[q], b.rays[t]) else {
+                    continue;
+                };
+                let Ok(tri) = triangulate_point(pa, pb, ra, rb) else {
+                    continue;
+                };
+                if tri.mean_reprojection_error > max_error {
+                    continue;
+                }
+                // In front of both cameras, within 12 m, and seen from two
+                // directions at least 2 degrees apart.
+                let point = tri.point;
+                let in_a = apply(&se3_inverse(a.pose), point);
+                let in_b = apply(&se3_inverse(b.pose), point);
+                if in_a.z <= 0.1 || in_b.z <= 0.1 || in_a.z > 12.0 || in_b.z > 12.0 {
+                    continue;
+                }
+                let dir = |c: &Se3Transform| {
+                    let (x, y, z) = (
+                        point.x - c.translation.x,
+                        point.y - c.translation.y,
+                        point.z - c.translation.z,
+                    );
+                    let n = (x * x + y * y + z * z).sqrt();
+                    [x / n, y / n, z / n]
+                };
+                let (da, db) = (dir(&a.pose), dir(&b.pose));
+                let cos = da[0] * db[0] + da[1] * db[1] + da[2] * db[2];
+                if cos > (2.0f64).to_radians().cos() {
+                    continue;
+                }
+                let kp = a.keypoints[q];
+                let (x, y) = (kp.x as usize, kp.y as usize);
+                let grey = a.grey[y.min(args.height - 1) * args.width + x.min(args.width - 1)];
+                points.push((point, grey, a.frame));
+            }
         }
-        let kp = a.keypoints[first.1];
-        let (x, y) = (kp.x as usize, kp.y as usize);
-        let grey = a.grey[y.min(args.height - 1) * args.width + x.min(args.width - 1)];
-        points.push((point, grey, a.frame, track.len()));
     }
+    stages.lap("cloud", &mut lap);
+    stages.0.push(("cloud_matching", match_seconds, match_cpu));
     eprintln!(
         "point cloud: {} keyframes (ORB {:.1} s), {} points ({:.1} s)",
         keyframe_features.len(),
@@ -896,7 +998,7 @@ fn main() -> Result<(), BoxError> {
             "calibration_rms_px": calib_rms,
             "bundle_rms_px": fit.rms,
         },
-        "timing_s": {"bundle": ba_seconds},
+        "timing_s": stages.0.iter().map(|(name, wall, cpu)| (name.to_string(), serde_json::json!({"wall": wall, "cpu": cpu}))).collect::<serde_json::Map<_, _>>(),
         "reference_tag": reference_tag,
         "first_seen": first_seen,
         "tags_before": corners_json(&map, args.tag_size),
@@ -904,13 +1006,69 @@ fn main() -> Result<(), BoxError> {
         "keyframes": keyframes,
         "trajectory": trajectory_json(&trajectory),
         "smoothed": trajectory_json(&smoothed),
-        "points": points.iter().map(|(p, grey, frame, views)| [p.x, p.y, p.z, f64::from(*grey), *frame as f64, *views as f64]).collect::<Vec<_>>(),
+        "points": points.iter().map(|(p, grey, frame)| [p.x, p.y, p.z, f64::from(*grey), *frame as f64]).collect::<Vec<_>>(),
         "thumb_scale": 8,
         "thumbs": thumb_json,
     });
     std::fs::write(&args.out, serde_json::to_string(&json)?)?;
+    if let (Some(dir), Some(saved)) = (&args.cache_out, &frames_in.saved) {
+        let mut index = String::new();
+        let mut raw = Vec::with_capacity(saved.len() * frames_in.size);
+        for (frame, pixels) in saved {
+            index.push_str(&format!("{frame}\n"));
+            raw.extend_from_slice(pixels);
+        }
+        std::fs::write(format!("{dir}/frames.txt"), index)?;
+        std::fs::write(format!("{dir}/frames.raw"), raw)?;
+    }
+    stages.lap("write", &mut lap);
+    for (name, wall, cpu) in &stages.0 {
+        eprintln!("stage {name:<15} wall {wall:9.3} s  cpu {cpu:9.3} s");
+    }
     eprintln!("wrote {}", args.out);
     Ok(())
+}
+
+/// The sightings and frame count, as `--cache-out` writes them: one line
+/// per frame count, then `frame id u0 v0 ... u3 v3` per sighting (exact:
+/// the `f64` bits in hex).
+fn save_sightings(dir: &str, sightings: &[Sighting], frames: usize) -> Result<(), BoxError> {
+    let mut text = format!("{frames}\n");
+    for s in sightings {
+        text.push_str(&format!("{} {}", s.frame, s.id));
+        for c in &s.corners {
+            text.push_str(&format!(" {:x} {:x}", c.u.to_bits(), c.v.to_bits()));
+        }
+        text.push('\n');
+    }
+    std::fs::write(format!("{dir}/sightings.txt"), text)?;
+    Ok(())
+}
+
+fn load_sightings(dir: &str) -> Result<(Vec<Sighting>, usize), BoxError> {
+    let text = std::fs::read_to_string(format!("{dir}/sightings.txt"))?;
+    let mut lines = text.lines();
+    let frames = lines.next().ok_or("empty cache")?.parse()?;
+    let mut out = Vec::new();
+    for line in lines {
+        let f: Vec<&str> = line.split_whitespace().collect();
+        let bits = |i: usize| -> Result<f64, BoxError> {
+            Ok(f64::from_bits(u64::from_str_radix(f[i], 16)?))
+        };
+        let mut corners = [PixelCoordinate { u: 0.0, v: 0.0 }; 4];
+        for (k, c) in corners.iter_mut().enumerate() {
+            *c = PixelCoordinate {
+                u: bits(2 + 2 * k)?,
+                v: bits(3 + 2 * k)?,
+            };
+        }
+        out.push(Sighting {
+            frame: f[0].parse()?,
+            id: f[1].parse()?,
+            corners,
+        });
+    }
+    Ok((out, frames))
 }
 
 /// Standard base64 of `bytes`.

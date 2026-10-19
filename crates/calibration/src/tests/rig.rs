@@ -541,6 +541,94 @@ fn board_view(
 /// Checks every camera's solved extrinsics against the truth: within the
 /// given bounds, and plausible under the fit's covariance (chi-square, 6
 /// dof, 99.9 %: 22.5).
+/// `calibrate_rig`, checked against the same solve on the dense normal
+/// equations: the reduced (Schur complement) solve must take the same steps
+/// and reach the same result to rounding. The lens coefficients and the
+/// focal lengths are nearly interchangeable, so rounding in the last steps
+/// moves them by a few parts in 1e8; the tolerance is 1e-7 relative.
+fn calibrate_matching_dense(
+    cameras: &[CameraCalibration],
+    targets: &[RigTarget],
+    views: &[RigTargetView],
+    config: RigCalibrationConfig,
+) -> Result<RigCalibrationFit, CalibrationSolveError> {
+    let fit = calibrate_rig(cameras, targets, views, config);
+    crate::rig::DENSE_REFERENCE.with(|dense| dense.set(true));
+    let dense = calibrate_rig(cameras, targets, views, config);
+    crate::rig::DENSE_REFERENCE.with(|dense| dense.set(false));
+    let (Ok(a), Ok(b)) = (&fit, &dense) else {
+        assert_eq!(fit, dense);
+        return fit;
+    };
+    assert_eq!(a.iterations, b.iterations);
+    assert_eq!(a.converged, b.converged);
+    assert_eq!(a.used_views, b.used_views);
+    assert_eq!(a.rejected_points, b.rejected_points);
+    let close = |x: f64, y: f64, what: &str| {
+        assert!(
+            (x - y).abs() <= 1e-7 * (1.0 + x.abs().max(y.abs())),
+            "{what}: {x} vs dense {y}"
+        );
+    };
+    let same_pose = |x: &Se3Transform, y: &Se3Transform, what: &str| {
+        for r in 0..3 {
+            for c in 0..3 {
+                close(x.rotation.m[r][c], y.rotation.m[r][c], what);
+            }
+        }
+        close(x.translation.x, y.translation.x, what);
+        close(x.translation.y, y.translation.y, what);
+        close(x.translation.z, y.translation.z, what);
+    };
+    close(a.rms, b.rms, "rms");
+    for (x, y) in a.rig.cameras.iter().zip(&b.rig.cameras) {
+        same_pose(&x.camera_from_rig, &y.camera_from_rig, "camera");
+        let (k, l) = (x.calibration.intrinsics, y.calibration.intrinsics);
+        for (p, q) in [(k.fx, l.fx), (k.fy, l.fy), (k.cx, l.cx), (k.cy, l.cy)] {
+            close(p, q, "intrinsics");
+        }
+        let (d, e) = (x.calibration.distortion, y.calibration.distortion);
+        for (p, q) in [
+            (d.k1, e.k1),
+            (d.k2, e.k2),
+            (d.k3, e.k3),
+            (d.k4, e.k4),
+            (d.p1, e.p1),
+        ] {
+            close(p, q, "lens");
+        }
+    }
+    assert_eq!(a.target_poses.len(), b.target_poses.len());
+    for (x, y) in a.target_poses.iter().zip(&b.target_poses) {
+        assert_eq!((x.frame, x.target), (y.frame, y.target));
+        same_pose(&x.rig_from_target, &y.rig_from_target, "moving target");
+    }
+    assert_eq!(a.frame_poses.len(), b.frame_poses.len());
+    for (x, y) in a.frame_poses.iter().zip(&b.frame_poses) {
+        assert_eq!(x.frame, y.frame);
+        same_pose(&x.reference_from_rig, &y.reference_from_rig, "frame");
+    }
+    assert_eq!(a.static_targets.len(), b.static_targets.len());
+    for (x, y) in a.static_targets.iter().zip(&b.static_targets) {
+        assert_eq!(x.target, y.target);
+        same_pose(
+            &x.reference_from_target,
+            &y.reference_from_target,
+            "static target",
+        );
+    }
+    for (x, y) in a.camera_covariance.iter().zip(&b.camera_covariance) {
+        let scale = y.iter().flatten().fold(0.0f64, |m, v| m.max(v.abs()));
+        for (p, q) in x.iter().flatten().zip(y.iter().flatten()) {
+            assert!((p - q).abs() <= 1e-6 * scale, "covariance {p} vs dense {q}");
+        }
+    }
+    for (x, y) in a.view_rms.iter().zip(&b.view_rms) {
+        close(*x, *y, "view rms");
+    }
+    fit
+}
+
 fn assert_extrinsics(fit: &RigCalibrationFit, truth: &Rig, position_m: f64, angle_degrees: f64) {
     for (camera, (solved, expected)) in fit.rig.cameras.iter().zip(&truth.cameras).enumerate() {
         let position = position_error(&solved.rig_from_camera(), &expected.rig_from_camera());
@@ -601,7 +689,7 @@ fn rig_calibration_from_a_known_tag_map_with_four_cameras() {
         pixel.u += 30.0;
     }
     let cameras: Vec<_> = truth.cameras.iter().map(|c| c.calibration).collect();
-    let fit = calibrate_rig(
+    let fit = calibrate_matching_dense(
         &cameras,
         &[RigTarget::Known(se3_identity())],
         &views,
@@ -675,7 +763,7 @@ fn rig_calibration_links_non_overlapping_cameras_through_static_boards() {
         }
     }
     let cameras: Vec<_> = truth.cameras.iter().map(|c| c.calibration).collect();
-    let fit = calibrate_rig(
+    let fit = calibrate_matching_dense(
         &cameras,
         &[RigTarget::Static, RigTarget::Static],
         &views,
@@ -759,9 +847,9 @@ fn rig_calibration_with_a_moving_board_refines_intrinsics() {
         ..given
     };
     let cameras = [start(left), start(right)];
-    let fixed = calibrate_rig(&cameras, &[], &views, RigCalibrationConfig::default())
+    let fixed = calibrate_matching_dense(&cameras, &[], &views, RigCalibrationConfig::default())
         .expect("fixed intrinsics");
-    let fit = calibrate_rig(
+    let fit = calibrate_matching_dense(
         &cameras,
         &[],
         &views,
@@ -796,18 +884,97 @@ fn rig_calibration_reports_a_camera_with_no_shared_views() {
     let views = [RigTargetView::from_calibration_view(0, 0, 0, &view)];
     let cameras: Vec<_> = truth.cameras.iter().map(|c| c.calibration).collect();
     assert_eq!(
-        calibrate_rig(&cameras, &[], &views, RigCalibrationConfig::default()),
+        calibrate_matching_dense(&cameras, &[], &views, RigCalibrationConfig::default()),
         Err(CalibrationSolveError::UnconnectedCamera { camera: 1 })
     );
     let mut stray = views[0].clone();
     stray.camera = 5;
     assert_eq!(
-        calibrate_rig(&cameras, &[], &[stray], RigCalibrationConfig::default()),
+        calibrate_matching_dense(&cameras, &[], &[stray], RigCalibrationConfig::default()),
         Err(CalibrationSolveError::CameraOutOfRange {
             camera: 5,
             cameras: 2
         })
     );
+}
+
+#[test]
+fn tag_map_bundle_adjustment_matches_the_dense_solve() {
+    // One fisheye camera walks past eight tags: every tag a static target
+    // of unknown pose but the first (the reference), every frame's pose
+    // unknown, the intrinsics refined, and a few wild corners dropped.
+    let map = room_map(0.25);
+    let truth = Rig::new(vec![RigCamera::new(
+        CameraCalibration {
+            lens_model: LensModel::Fisheye,
+            distortion: DistortionCoefficients {
+                k1: 0.05,
+                k2: -0.01,
+                k3: 0.002,
+                ..DistortionCoefficients::default()
+            },
+            ..calibration(0.0)
+        },
+        se3_identity(),
+    )]);
+    let mut noise = Noise(77);
+    let mut views = Vec::new();
+    for frame in 0..90 {
+        let f = frame as f64;
+        let reference_from_rig = pose(
+            mul(ry(4.0 * f), rx(5.0 * (f * 0.3).sin())),
+            [
+                0.3 * (f * 0.1).sin(),
+                0.02 * (f * 0.2).cos(),
+                0.3 * (f * 0.07).cos(),
+            ],
+        );
+        for o in observe(&truth, &map, &reference_from_rig, 0.3, &mut noise) {
+            let target = map.tags.iter().position(|t| t.id == o.tag.id).expect("tag");
+            views.push(RigTargetView {
+                frame,
+                camera: 0,
+                target,
+                object: square_object_corners(0.25).to_vec(),
+                image: o.tag.corners.to_vec(),
+            });
+        }
+    }
+    for pixel in views[7].image.iter_mut().take(2) {
+        pixel.v -= 25.0;
+    }
+    let mut targets = vec![RigTarget::Static; map.tags.len()];
+    targets[0] = RigTarget::Known(se3_identity());
+    let start = CameraCalibration {
+        intrinsics: CameraIntrinsics {
+            fx: 590.0,
+            fy: 590.0,
+            cx: 636.0,
+            cy: 404.0,
+            skew: 0.0,
+        },
+        ..truth.cameras[0].calibration
+    };
+    let fit = calibrate_matching_dense(
+        &[start],
+        &targets,
+        &views,
+        RigCalibrationConfig {
+            refine_intrinsics: true,
+            loss: RobustLoss::Huber { delta: 1.5 },
+            max_iterations: 200,
+            outlier_threshold_px: 3.0,
+            ..RigCalibrationConfig::default()
+        },
+    )
+    .expect("bundle adjustment");
+    assert!(
+        fit.frame_poses.len() > 60,
+        "{} frames",
+        fit.frame_poses.len()
+    );
+    assert!(fit.rejected_points >= 2);
+    assert!(fit.rms < 0.6, "rms {}", fit.rms);
 }
 
 #[cfg(feature = "serde")]

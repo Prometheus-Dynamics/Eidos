@@ -12,7 +12,7 @@
 
 use super::epipolar::{essential_from_pose, fundamental_from_essential};
 use crate::camera::bundle::{
-    LeastSquaresProblem, ViewPose, distortion_from, dlt_homography, initial_pose,
+    BlockLayout, LeastSquaresProblem, ViewPose, distortion_from, dlt_homography, initial_pose,
     levenberg_marquardt,
 };
 use crate::types::mat3_mul;
@@ -282,19 +282,57 @@ impl LeastSquaresProblem for StereoBundle<'_> {
         out.clear();
         let (left, right) = self.cameras(params);
         let rotation = rodrigues_to_matrix(rodrigues(&params[0..3])).m;
-        for (index, observation) in self.problem.observations.iter().enumerate() {
-            let pose = &params[6 + 6 * index..12 + 6 * index];
-            let rl = rodrigues_to_matrix(rodrigues(&pose[0..3])).m;
-            let tl = [pose[3], pose[4], pose[5]];
-            for pair in &observation.left.points {
-                let xl = target_to_camera(&rl, &tl, pair.object);
-                push_residual(out, &left, xl, pair.image);
-            }
-            for pair in &observation.right.points {
-                let xl = target_to_camera(&rl, &tl, pair.object);
-                let xr = apply_pose(&rotation, &params[3..6], xl);
-                push_residual(out, &right, xr, pair.image);
-            }
+        for index in 0..self.problem.observations.len() {
+            self.view_residuals(params, (&left, &right), &rotation, index, out);
+        }
+    }
+
+    fn layout(&self) -> Option<BlockLayout> {
+        let mut end = 0;
+        Some(BlockLayout {
+            first: 6,
+            ends: self
+                .problem
+                .observations
+                .iter()
+                .map(|observation| {
+                    end += 2 * (observation.left.points.len() + observation.right.points.len());
+                    end
+                })
+                .collect(),
+        })
+    }
+
+    fn block_residuals(&self, params: &[f64], block: usize, out: &mut Vec<f64>) {
+        out.clear();
+        let (left, right) = self.cameras(params);
+        let rotation = rodrigues_to_matrix(rodrigues(&params[0..3])).m;
+        self.view_residuals(params, (&left, &right), &rotation, block, out);
+    }
+}
+
+impl StereoBundle<'_> {
+    /// The residuals of view `index`, appended to `out`.
+    fn view_residuals(
+        &self,
+        params: &[f64],
+        (left, right): (&CameraCalibration, &CameraCalibration),
+        rotation: &Mat3,
+        index: usize,
+        out: &mut Vec<f64>,
+    ) {
+        let observation = &self.problem.observations[index];
+        let pose = &params[6 + 6 * index..12 + 6 * index];
+        let rl = rodrigues_to_matrix(rodrigues(&pose[0..3])).m;
+        let tl = [pose[3], pose[4], pose[5]];
+        for pair in &observation.left.points {
+            let xl = target_to_camera(&rl, &tl, pair.object);
+            push_residual(out, left, xl, pair.image);
+        }
+        for pair in &observation.right.points {
+            let xl = target_to_camera(&rl, &tl, pair.object);
+            let xr = apply_pose(rotation, &params[3..6], xl);
+            push_residual(out, right, xr, pair.image);
         }
     }
 }

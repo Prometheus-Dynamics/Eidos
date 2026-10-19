@@ -583,12 +583,63 @@ fn translation_error(a: Translation3, b: Translation3) -> f64 {
     ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
 }
 
+/// `stereo_calibrate`, checked against the same solve on the dense normal
+/// equations (see `camera_bundle::calibrate_matching_dense`).
+fn stereo_matching_dense(
+    problem: &StereoCalibrationProblem,
+    config: StereoCalibrationConfig,
+) -> Result<StereoCalibrationFit, CalibrationSolveError> {
+    let fit = stereo_calibrate(problem, config);
+    crate::camera::bundle::DENSE_REFERENCE.with(|dense| dense.set(true));
+    let dense = stereo_calibrate(problem, config);
+    crate::camera::bundle::DENSE_REFERENCE.with(|dense| dense.set(false));
+    let (Ok(a), Ok(b)) = (&fit, &dense) else {
+        assert_eq!(fit, dense);
+        return fit;
+    };
+    assert_eq!(a.iterations, b.iterations);
+    assert_eq!(a.converged, b.converged);
+    let close = |x: f64, y: f64, what: &str| {
+        assert!(
+            (x - y).abs() <= 1e-7 * (1.0 + x.abs().max(y.abs())),
+            "{what}: {x} vs dense {y}"
+        );
+    };
+    let (p, q) = (a.model.right_from_left, b.model.right_from_left);
+    for r in 0..3 {
+        for c in 0..3 {
+            close(p.rotation.m[r][c], q.rotation.m[r][c], "rotation");
+        }
+    }
+    close(p.translation.x, q.translation.x, "translation");
+    close(p.translation.y, q.translation.y, "translation");
+    close(p.translation.z, q.translation.z, "translation");
+    for (x, y) in [(a.model.left, b.model.left), (a.model.right, b.model.right)] {
+        let (k, l) = (x.intrinsics, y.intrinsics);
+        for (p, q) in [(k.fx, l.fx), (k.fy, l.fy), (k.cx, l.cx), (k.cy, l.cy)] {
+            close(p, q, "intrinsics");
+        }
+        let (d, e) = (x.distortion, y.distortion);
+        for (p, q) in [
+            (d.k1, e.k1),
+            (d.k2, e.k2),
+            (d.k3, e.k3),
+            (d.k4, e.k4),
+            (d.p1, e.p1),
+        ] {
+            close(p, q, "lens");
+        }
+    }
+    close(a.rms, b.rms, "rms");
+    fit
+}
+
 #[test]
 fn stereo_calibration_with_fixed_intrinsics_recovers_the_extrinsics() {
     let truth = model(left_camera(), right_camera());
     let views = board_views(&truth, 6, 1.0);
     let problem = StereoCalibrationProblem::new(truth.left, truth.right, views.clone());
-    let fit = stereo_calibrate(&problem, StereoCalibrationConfig::default()).expect("fit");
+    let fit = stereo_matching_dense(&problem, StereoCalibrationConfig::default()).expect("fit");
     assert!(fit.rms < 1e-6, "rms {}", fit.rms);
     assert!(
         rotation_angle_between(
@@ -641,7 +692,8 @@ fn stereo_calibration_with_fixed_intrinsics_recovers_the_extrinsics() {
     let mut rng = Rng(0x2468_ace0);
     let problem =
         StereoCalibrationProblem::new(truth.left, truth.right, noisy(&views, &mut rng, 0.2));
-    let fit = stereo_calibrate(&problem, StereoCalibrationConfig::default()).expect("noisy fit");
+    let fit =
+        stereo_matching_dense(&problem, StereoCalibrationConfig::default()).expect("noisy fit");
     assert!(fit.rms > 0.25 && fit.rms < 0.3, "rms {}", fit.rms);
     let rotation_error = rotation_angle_between(
         &fit.model.right_from_left.rotation,
@@ -672,7 +724,7 @@ fn stereo_calibration_refines_intrinsics_from_a_guess() {
     right_guess.intrinsics.cy -= 4.0;
     right_guess.distortion.k1 = -0.05;
     let problem = StereoCalibrationProblem::new(left_guess, right_guess, views);
-    let fit = stereo_calibrate(
+    let fit = stereo_matching_dense(
         &problem,
         StereoCalibrationConfig {
             fix_intrinsics: false,
@@ -709,7 +761,7 @@ fn stereo_calibration_pairs_a_pinhole_with_a_fisheye_camera() {
     let truth = model(left_camera(), right);
     let problem =
         StereoCalibrationProblem::new(truth.left, truth.right, board_views(&truth, 5, 1.0));
-    let fit = stereo_calibrate(&problem, StereoCalibrationConfig::default()).expect("fit");
+    let fit = stereo_matching_dense(&problem, StereoCalibrationConfig::default()).expect("fit");
     assert!(fit.rms < 1e-6, "rms {}", fit.rms);
     assert!(
         translation_error(
@@ -727,7 +779,7 @@ fn stereo_calibration_rejects_views_without_a_homography() {
     views[1].right.points.truncate(3);
     let problem = StereoCalibrationProblem::new(truth.left, truth.right, views);
     assert_eq!(
-        stereo_calibrate(&problem, StereoCalibrationConfig::default()),
+        stereo_matching_dense(&problem, StereoCalibrationConfig::default()),
         Err(CalibrationSolveError::InsufficientPoints {
             required: 4,
             provided: 3,

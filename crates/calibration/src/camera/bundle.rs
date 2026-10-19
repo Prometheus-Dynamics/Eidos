@@ -3,7 +3,10 @@
 //! [`calibrate_camera`] runs Zhang's closed-form initialisation (one
 //! homography per view, zero skew) and then a Levenberg-Marquardt bundle
 //! adjustment of the intrinsics, the lens coefficients and every view's pose
-//! under the pinhole (Brown-Conrady) or the equidistant fisheye model.
+//! under the pinhole (Brown-Conrady) or the equidistant fisheye model. Each
+//! view's residuals depend on the intrinsics and its own pose only, so the
+//! poses are eliminated view by view and the cost grows linearly with the
+//! views.
 //!
 //! The object points are planar (`z = 0`); each [`crate::CalibrationView`]
 //! gives its object `(x, y)` in the target's metres and the observed pixels.
@@ -258,6 +261,48 @@ pub(crate) struct LmOutcome {
 pub(crate) trait LeastSquaresProblem {
     fn residual_count(&self) -> usize;
     fn residuals(&self, params: &[f64], out: &mut Vec<f64>);
+
+    /// The problem's block structure, when it has one (see
+    /// [`BlockLayout`]).
+    fn layout(&self) -> Option<BlockLayout> {
+        None
+    }
+
+    /// The residuals of block `block` alone: exactly its range of
+    /// [`Self::residuals`] (the same arithmetic).
+    fn block_residuals(&self, params: &[f64], block: usize, out: &mut Vec<f64>) {
+        let layout = self.layout().expect("a block layout");
+        let mut all = Vec::new();
+        self.residuals(params, &mut all);
+        out.clear();
+        out.extend_from_slice(&all[layout.range(block)]);
+    }
+}
+
+/// Residual groups that each depend on the shared parameters and on one
+/// block of six consecutive parameters (a view's pose) alone: block `b` is
+/// parameters `first + 6 b ..first + 6 b + 6` and residuals
+/// `ends[b - 1]..ends[b]` (from 0 for the first); every other parameter is
+/// shared.
+pub(crate) struct BlockLayout {
+    pub(crate) first: usize,
+    pub(crate) ends: Vec<usize>,
+}
+
+impl BlockLayout {
+    fn range(&self, block: usize) -> core::ops::Range<usize> {
+        let start = if block == 0 { 0 } else { self.ends[block - 1] };
+        start..self.ends[block]
+    }
+
+    fn blocks(&self) -> usize {
+        self.ends.len()
+    }
+
+    /// The block of parameter `j`, if it is in one.
+    fn block_of(&self, j: usize) -> Option<usize> {
+        (j >= self.first && j < self.first + 6 * self.blocks()).then(|| (j - self.first) / 6)
+    }
 }
 
 impl BundleProblem<'_> {
@@ -285,7 +330,44 @@ impl LeastSquaresProblem for BundleProblem<'_> {
     fn residuals(&self, params: &[f64], out: &mut Vec<f64>) {
         out.clear();
         let calibration = self.calibration(params);
-        for (index, view) in self.views.iter().enumerate() {
+        for index in 0..self.views.len() {
+            self.view_residuals(params, &calibration, index, out);
+        }
+    }
+
+    fn layout(&self) -> Option<BlockLayout> {
+        let mut end = 0;
+        Some(BlockLayout {
+            first: 4 + self.nd,
+            ends: self
+                .views
+                .iter()
+                .map(|view| {
+                    end += 2 * view.len();
+                    end
+                })
+                .collect(),
+        })
+    }
+
+    fn block_residuals(&self, params: &[f64], block: usize, out: &mut Vec<f64>) {
+        out.clear();
+        let calibration = self.calibration(params);
+        self.view_residuals(params, &calibration, block, out);
+    }
+}
+
+impl BundleProblem<'_> {
+    /// The residuals of view `index`, appended to `out`.
+    fn view_residuals(
+        &self,
+        params: &[f64],
+        calibration: &CameraCalibration,
+        index: usize,
+        out: &mut Vec<f64>,
+    ) {
+        {
+            let view = &self.views[index];
             let base = 4 + self.nd + 6 * index;
             let rotation = rodrigues_to_matrix(RodriguesVector {
                 x: params[base],
@@ -325,7 +407,35 @@ fn sum_squares(values: &[f64]) -> f64 {
     values.iter().map(|value| value * value).sum()
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// Makes this thread's [`levenberg_marquardt`] take the dense path even
+    /// for a block-structured problem: the reference the block path is
+    /// tested against.
+    pub(crate) static DENSE_REFERENCE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// Levenberg-Marquardt with a forward-difference Jacobian: through
+/// [`levenberg_marquardt_blocks`] when the problem has a block layout, else
+/// densely.
 pub(crate) fn levenberg_marquardt(
+    problem: &impl LeastSquaresProblem,
+    params: &mut [f64],
+    max_iterations: u32,
+) -> Result<LmOutcome, CalibrationSolveError> {
+    #[cfg(test)]
+    if DENSE_REFERENCE.with(|dense| dense.get()) {
+        return levenberg_marquardt_dense(problem, params, max_iterations);
+    }
+    match problem.layout() {
+        Some(layout) => levenberg_marquardt_blocks(problem, &layout, params, max_iterations),
+        None => levenberg_marquardt_dense(problem, params, max_iterations),
+    }
+}
+
+/// The dense iteration: the full Jacobian, the normal equations and
+/// Gaussian elimination over every parameter.
+fn levenberg_marquardt_dense(
     problem: &impl LeastSquaresProblem,
     params: &mut [f64],
     max_iterations: u32,
@@ -423,6 +533,316 @@ pub(crate) fn levenberg_marquardt(
         iterations,
         converged,
     })
+}
+
+/// [`levenberg_marquardt_dense`] for a block-structured problem: the same
+/// Jacobian and normal equations, entry for entry, computed from the blocks
+/// (a block parameter moves only its block's residuals, so the other entries
+/// are exact zeros the dense sums skip over), and each step solved by
+/// eliminating the 6x6 blocks onto the shared parameters (Schur complement,
+/// Cholesky). The steps agree with the dense elimination's to rounding; the
+/// cost is linear in the blocks instead of cubic.
+fn levenberg_marquardt_blocks(
+    problem: &impl LeastSquaresProblem,
+    layout: &BlockLayout,
+    params: &mut [f64],
+    max_iterations: u32,
+) -> Result<LmOutcome, CalibrationSolveError> {
+    let n = params.len();
+    let m = problem.residual_count();
+    let blocks = layout.blocks();
+    let globals: Vec<usize> = (0..n).filter(|&j| layout.block_of(j).is_none()).collect();
+    let g = globals.len();
+    let mut residual = Vec::with_capacity(m);
+    let mut trial = Vec::with_capacity(m);
+    problem.residuals(params, &mut residual);
+    // The zero entries are exact only for finite residuals.
+    if !residual.iter().all(|value| value.is_finite()) {
+        return levenberg_marquardt_dense(problem, params, max_iterations);
+    }
+    let mut cost = sum_squares(&residual);
+    let mut lambda = 1e-3;
+    let mut converged = false;
+    let mut iterations = 0;
+
+    // Jacobian columns of the shared parameters (m x g) and of each row's
+    // block (m x 6), row-major.
+    let mut jg = vec![0.0; m * g];
+    let mut jb = vec![0.0; m * 6];
+    let mut part = Vec::new();
+    // Normal equations: shared g x g, per block 6x6 and 6 x g, gradients.
+    let mut hgg = vec![0.0; g * g];
+    let mut hbb = vec![[0.0; 36]; blocks];
+    let mut hbg = vec![0.0; blocks * 6 * g];
+    let mut grad_g = vec![0.0; g];
+    let mut grad_b = vec![[0.0; 6]; blocks];
+    // Solve scratch.
+    let mut s = vec![0.0; g * g];
+    let mut rhs_g = vec![0.0; g];
+    let mut y = vec![0.0; blocks * 6 * g];
+    let mut z = vec![[0.0; 6]; blocks];
+    let mut delta = vec![0.0; n];
+    let mut candidate = vec![0.0; n];
+
+    while iterations < max_iterations {
+        iterations += 1;
+        // Forward-difference Jacobian, one parameter at a time.
+        let mut perturbed = params.to_vec();
+        let mut gi = 0;
+        for j in 0..n {
+            let step = 1e-7 * params[j].abs().max(1.0);
+            perturbed[j] = params[j] + step;
+            match layout.block_of(j) {
+                None => {
+                    problem.residuals(&perturbed, &mut trial);
+                    for i in 0..m {
+                        jg[i * g + gi] = (trial[i] - residual[i]) / step;
+                    }
+                    gi += 1;
+                }
+                Some(b) => {
+                    problem.block_residuals(&perturbed, b, &mut part);
+                    let k = j - layout.first - 6 * b;
+                    for (r, i) in layout.range(b).enumerate() {
+                        jb[i * 6 + k] = (part[r] - residual[i]) / step;
+                    }
+                }
+            }
+            perturbed[j] = params[j];
+        }
+        // Normal equations J^T J and J^T r, each entry summed over the rows
+        // in order as the dense loop does.
+        hgg.fill(0.0);
+        grad_g.fill(0.0);
+        for i in 0..m {
+            let row = &jg[i * g..(i + 1) * g];
+            for a in 0..g {
+                grad_g[a] += row[a] * residual[i];
+                for b in a..g {
+                    hgg[a * g + b] += row[a] * row[b];
+                }
+            }
+        }
+        for a in 0..g {
+            for b in 0..a {
+                hgg[a * g + b] = hgg[b * g + a];
+            }
+        }
+        for b in 0..blocks {
+            let (h, c, grad) = (
+                &mut hbb[b],
+                &mut hbg[b * 6 * g..(b + 1) * 6 * g],
+                &mut grad_b[b],
+            );
+            *h = [0.0; 36];
+            c.fill(0.0);
+            *grad = [0.0; 6];
+            for i in layout.range(b) {
+                let row = &jb[i * 6..i * 6 + 6];
+                let shared = &jg[i * g..(i + 1) * g];
+                for k in 0..6 {
+                    grad[k] += row[k] * residual[i];
+                    for l in k..6 {
+                        h[k * 6 + l] += row[k] * row[l];
+                    }
+                    for a in 0..g {
+                        c[k * g + a] += row[k] * shared[a];
+                    }
+                }
+            }
+            for k in 0..6 {
+                for l in 0..k {
+                    h[k * 6 + l] = h[l * 6 + k];
+                }
+            }
+        }
+
+        let mut accepted = false;
+        for _ in 0..12 {
+            if !solve_blocks(
+                &hgg, &hbb, &hbg, &grad_g, &grad_b, lambda, &mut s, &mut rhs_g, &mut y, &mut z,
+            ) {
+                lambda *= 10.0;
+                continue;
+            }
+            // The step in parameter order.
+            for (a, &j) in globals.iter().enumerate() {
+                delta[j] = rhs_g[a];
+            }
+            let mut finite = true;
+            for b in 0..blocks {
+                let yb = &y[b * 6 * g..(b + 1) * 6 * g];
+                for k in 0..6 {
+                    let mut value = z[b][k];
+                    for a in 0..g {
+                        value -= yb[k * g + a] * rhs_g[a];
+                    }
+                    finite &= value.is_finite();
+                    delta[layout.first + 6 * b + k] = value;
+                }
+            }
+            if !finite || !rhs_g.iter().all(|value| value.is_finite()) {
+                lambda *= 10.0;
+                continue;
+            }
+            for a in 0..n {
+                candidate[a] = params[a] + delta[a];
+            }
+            problem.residuals(&candidate, &mut trial);
+            let trial_cost = sum_squares(&trial);
+            if trial_cost.is_finite() && trial_cost < cost {
+                let decrease = cost - trial_cost;
+                let step_norm = sum_squares(&delta).sqrt();
+                params.copy_from_slice(&candidate);
+                core::mem::swap(&mut residual, &mut trial);
+                cost = trial_cost;
+                lambda = (lambda / 3.0).max(1e-12);
+                accepted = true;
+                if decrease <= 1e-12 * cost.max(1e-30) || step_norm <= 1e-10 {
+                    converged = true;
+                }
+                break;
+            }
+            lambda *= 4.0;
+        }
+        // A rejected step at every damping level means no descent direction
+        // is left: the cost is at a minimum to working precision.
+        if !accepted {
+            converged = true;
+            break;
+        }
+        if converged {
+            break;
+        }
+    }
+
+    if !cost.is_finite() {
+        return Err(CalibrationSolveError::DegenerateGeometry);
+    }
+    Ok(LmOutcome {
+        iterations,
+        converged,
+    })
+}
+
+/// One damped step of [`levenberg_marquardt_blocks`]: `(H + lambda
+/// max(diag H, 1e-12)) delta = -g` with the blocks eliminated. Leaves the
+/// shared step in `rhs_g`, and per block `z = D^-1 (-g_b)` and `y = D^-1
+/// H_bg` (its step is `z - y delta_g`). `false` when a factorization fails.
+#[allow(clippy::too_many_arguments)]
+fn solve_blocks(
+    hgg: &[f64],
+    hbb: &[[f64; 36]],
+    hbg: &[f64],
+    grad_g: &[f64],
+    grad_b: &[[f64; 6]],
+    lambda: f64,
+    s: &mut [f64],
+    rhs_g: &mut [f64],
+    y: &mut [f64],
+    z: &mut [[f64; 6]],
+) -> bool {
+    let g = grad_g.len();
+    s.copy_from_slice(hgg);
+    for a in 0..g {
+        s[a * g + a] += lambda * hgg[a * g + a].max(1e-12);
+        rhs_g[a] = -grad_g[a];
+    }
+    for (b, h) in hbb.iter().enumerate() {
+        let mut d = *h;
+        for k in 0..6 {
+            d[k * 7] += lambda * h[k * 7].max(1e-12);
+        }
+        if !cholesky_6(&mut d) {
+            return false;
+        }
+        let c = &hbg[b * 6 * g..(b + 1) * 6 * g];
+        let yb = &mut y[b * 6 * g..(b + 1) * 6 * g];
+        for a in 0..g {
+            let mut column = [0.0; 6];
+            for k in 0..6 {
+                column[k] = c[k * g + a];
+            }
+            substitute_6(&d, &mut column);
+            for k in 0..6 {
+                yb[k * g + a] = column[k];
+            }
+        }
+        let mut zb = [0.0; 6];
+        for k in 0..6 {
+            zb[k] = -grad_b[b][k];
+        }
+        substitute_6(&d, &mut zb);
+        z[b] = zb;
+        for a in 0..g {
+            let mut sum = 0.0;
+            for k in 0..6 {
+                sum += c[k * g + a] * zb[k];
+            }
+            rhs_g[a] -= sum;
+            for e in 0..g {
+                let mut sum = 0.0;
+                for k in 0..6 {
+                    sum += c[k * g + a] * yb[k * g + e];
+                }
+                s[a * g + e] -= sum;
+            }
+        }
+    }
+    cholesky_dense(s, g) && substitute_dense(s, g, rhs_g)
+}
+
+/// Cholesky factor of a symmetric positive definite 6x6 (row-major) in its
+/// lower triangle; `false` when it is not positive definite.
+fn cholesky_6(a: &mut [f64; 36]) -> bool {
+    cholesky_dense(a, 6)
+}
+
+/// Solves `L L^T x = b` in place with [`cholesky_6`]'s factor.
+fn substitute_6(l: &[f64; 36], b: &mut [f64; 6]) {
+    substitute_dense(l, 6, b);
+}
+
+/// Cholesky factor of a symmetric positive definite `n x n` row-major `a` in
+/// its lower triangle; `false` when it is not positive definite.
+fn cholesky_dense(a: &mut [f64], n: usize) -> bool {
+    for i in 0..n {
+        for j in 0..=i {
+            let mut sum = a[i * n + j];
+            for k in 0..j {
+                sum -= a[i * n + k] * a[j * n + k];
+            }
+            if i == j {
+                if sum.is_nan() || sum <= 0.0 || !sum.is_finite() {
+                    return false;
+                }
+                a[i * n + i] = sum.sqrt();
+            } else {
+                a[i * n + j] = sum / a[j * n + j];
+            }
+        }
+    }
+    true
+}
+
+/// Solves `L L^T x = b` in place with [`cholesky_dense`]'s factor; `false`
+/// when the solution is not finite.
+fn substitute_dense(l: &[f64], n: usize, b: &mut [f64]) -> bool {
+    for i in 0..n {
+        let mut sum = b[i];
+        for k in 0..i {
+            sum -= l[i * n + k] * b[k];
+        }
+        b[i] = sum / l[i * n + i];
+    }
+    for i in (0..n).rev() {
+        let mut sum = b[i];
+        for k in i + 1..n {
+            sum -= l[k * n + i] * b[k];
+        }
+        b[i] = sum / l[i * n + i];
+    }
+    b.iter().all(|value| value.is_finite())
 }
 
 /// Solves the `n x n` system `a x = b` by Gaussian elimination with partial
@@ -741,4 +1161,107 @@ pub(crate) fn initial_pose(
             z: t[2],
         },
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The block-eliminated damped step equals Gaussian elimination's on the
+    /// same normal equations, to rounding.
+    #[test]
+    fn block_step_matches_gaussian_elimination() {
+        let (g, blocks) = (9, 25);
+        let n = g + 6 * blocks;
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 11) as f64 / (1u64 << 53) as f64 - 0.5
+        };
+        // A Jacobian with the block structure: shared columns first, then
+        // each block's six columns, over eight rows per block.
+        let rows = 8 * blocks;
+        let mut jacobian = vec![0.0; rows * n];
+        let mut residual = vec![0.0; rows];
+        for i in 0..rows {
+            let b = i / 8;
+            for a in 0..g {
+                jacobian[i * n + a] = 100.0 * next();
+            }
+            for k in 0..6 {
+                jacobian[i * n + g + 6 * b + k] = 10.0 * next();
+            }
+            residual[i] = next();
+        }
+        let mut normal = vec![0.0; n * n];
+        let mut gradient = vec![0.0; n];
+        for i in 0..rows {
+            for a in 0..n {
+                gradient[a] += jacobian[i * n + a] * residual[i];
+                for b in 0..n {
+                    normal[a * n + b] += jacobian[i * n + a] * jacobian[i * n + b];
+                }
+            }
+        }
+        let mut hgg = vec![0.0; g * g];
+        let mut hbb = vec![[0.0; 36]; blocks];
+        let mut hbg = vec![0.0; blocks * 6 * g];
+        for a in 0..g {
+            for e in 0..g {
+                hgg[a * g + e] = normal[a * n + e];
+            }
+        }
+        for b in 0..blocks {
+            for k in 0..6 {
+                let row = g + 6 * b + k;
+                for l in 0..6 {
+                    hbb[b][k * 6 + l] = normal[row * n + g + 6 * b + l];
+                }
+                for a in 0..g {
+                    hbg[b * 6 * g + k * g + a] = normal[row * n + a];
+                }
+            }
+        }
+        let grad_b: Vec<[f64; 6]> = (0..blocks)
+            .map(|b| core::array::from_fn(|k| gradient[g + 6 * b + k]))
+            .collect();
+        for lambda in [0.0, 1e-3, 10.0] {
+            let mut system = normal.clone();
+            for a in 0..n {
+                system[a * n + a] += lambda * normal[a * n + a].max(1e-12);
+            }
+            let rhs: Vec<f64> = gradient.iter().map(|value| -value).collect();
+            let dense = solve_dense(&mut system, n, rhs).expect("dense");
+            let (mut s, mut rhs_g) = (vec![0.0; g * g], vec![0.0; g]);
+            let (mut y, mut z) = (vec![0.0; blocks * 6 * g], vec![[0.0; 6]; blocks]);
+            assert!(solve_blocks(
+                &hgg,
+                &hbb,
+                &hbg,
+                &gradient[..g],
+                &grad_b,
+                lambda,
+                &mut s,
+                &mut rhs_g,
+                &mut y,
+                &mut z
+            ));
+            let scale = dense.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+            for a in 0..g {
+                assert!((rhs_g[a] - dense[a]).abs() <= 1e-10 * scale);
+            }
+            for b in 0..blocks {
+                for k in 0..6 {
+                    let mut value = z[b][k];
+                    for a in 0..g {
+                        value -= y[b * 6 * g + k * g + a] * rhs_g[a];
+                    }
+                    let d = dense[g + 6 * b + k];
+                    assert!((value - d).abs() <= 1e-10 * scale, "{value} vs {d}");
+                }
+            }
+        }
+    }
 }

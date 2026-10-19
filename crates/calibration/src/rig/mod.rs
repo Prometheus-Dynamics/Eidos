@@ -17,13 +17,14 @@
 //!   covariance ([`RigPose`], what a caller feeds a filter).
 //!
 //! Both build their least-squares problems from per-corner residual blocks
-//! (one observed pixel, the parameters it depends on, and its Jacobian),
-//! solved densely here; the blocks are the unit a general sparse solver
-//! takes.
+//! (one observed pixel, the parameters it depends on, and its Jacobian);
+//! the blocks are the unit a general sparse solver takes.
 
 mod calibrate;
 mod pose;
 
+#[cfg(test)]
+pub(crate) use calibrate::DENSE_REFERENCE;
 pub use calibrate::{
     RigCalibrationConfig, RigCalibrationFit, RigFramePose, RigStaticTargetPose, RigTarget,
     RigTargetPose, RigTargetView, calibrate_rig,
@@ -306,6 +307,7 @@ pub(crate) fn cholesky_inverse<const N: usize>(a: &[[f64; N]; N]) -> Option<[[f6
 /// Solves `a x = b` in place for a symmetric positive definite `n x n`
 /// row-major `a` (overwritten by its Cholesky factor); `b` becomes `x`.
 /// Returns `false` when `a` is not positive definite.
+#[cfg(test)]
 pub(crate) fn cholesky_solve_dense(a: &mut [f64], n: usize, b: &mut [f64]) -> bool {
     cholesky_factor_dense(a, n) && cholesky_substitute_dense(a, n, b)
 }

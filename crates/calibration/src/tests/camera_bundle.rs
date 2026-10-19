@@ -93,6 +93,84 @@ fn poses(count: usize) -> Vec<(RodriguesVector, Translation3)> {
         .collect()
 }
 
+/// Every fitted value of a calibration: intrinsics, lens, then poses.
+fn fitted_values(fit: &CameraCalibrationFit) -> Vec<f64> {
+    let (k, d) = (fit.calibration.intrinsics, fit.calibration.distortion);
+    let mut values = vec![k.fx, k.fy, k.cx, k.cy, d.k1, d.k2, d.k3, d.k4, d.p1, d.p2];
+    for pose in &fit.poses {
+        values.extend([
+            pose.rotation.x,
+            pose.rotation.y,
+            pose.rotation.z,
+            pose.translation.x,
+            pose.translation.y,
+            pose.translation.z,
+        ]);
+    }
+    values
+}
+
+/// `calibrate_camera`, checked against the same solve on the dense normal
+/// equations: the block-eliminating solve must take the same steps, reach
+/// the same cost to rounding, and land as close to the dense solution as the
+/// dense solve itself does when only the order of each view's points
+/// changes. (The forward-difference Jacobian and the stop at a 1e-12
+/// relative cost decrease pin the minimum along its flattest directions,
+/// the lens against the focal lengths, only to a few parts in 1e6 for any
+/// solve.)
+fn calibrate_matching_dense(
+    views: &[CalibrationView],
+    config: CameraCalibrationConfig,
+) -> Result<CameraCalibrationFit, CalibrationSolveError> {
+    let fit = calibrate_camera(views, config);
+    let reordered: Vec<CalibrationView> = views
+        .iter()
+        .map(|view| {
+            let mut view = view.clone();
+            view.points.reverse();
+            view
+        })
+        .collect();
+    crate::camera::bundle::DENSE_REFERENCE.with(|dense| dense.set(true));
+    let dense = calibrate_camera(views, config);
+    let dense_reordered = calibrate_camera(&reordered, config);
+    crate::camera::bundle::DENSE_REFERENCE.with(|dense| dense.set(false));
+    let (Ok(a), Ok(b), Ok(c)) = (&fit, &dense, &dense_reordered) else {
+        assert_eq!(fit, dense);
+        return fit;
+    };
+    assert_eq!(a.iterations, b.iterations);
+    assert_eq!(a.converged, b.converged);
+    assert!(
+        (a.rms - b.rms).abs() <= 1e-9 * b.rms + 1e-12,
+        "rms {} vs dense {}",
+        a.rms,
+        b.rms
+    );
+    let (x, y) = (fitted_values(a), fitted_values(b));
+    let mut spread = fitted_values(c);
+    // The reordered solve's poses reverse nothing: views keep their order.
+    for (s, d) in spread.iter_mut().zip(&y) {
+        *s = (*s - d).abs();
+    }
+    // Per kind (intrinsics, lens, poses), four times the dense solve's own
+    // spread, and never under 1e-9 relative.
+    let kinds = [0..4, 4..10, 10..x.len()];
+    for kind in kinds {
+        let own = spread[kind.clone()].iter().fold(0.0f64, |m, v| m.max(*v));
+        for i in kind {
+            let tolerance = 4.0 * own + 1e-9 * (1.0 + y[i].abs());
+            assert!(
+                (x[i] - y[i]).abs() <= tolerance,
+                "value {i}: {} vs dense {} (dense spread {own:e})",
+                x[i],
+                y[i]
+            );
+        }
+    }
+    fit
+}
+
 fn check_recovery(lens_model: LensModel, tolerance_px: f64, focal_tolerance: f64) {
     let truth = ground_truth(lens_model);
     let grid = planar_grid(9, 6, 0.03);
@@ -100,7 +178,7 @@ fn check_recovery(lens_model: LensModel, tolerance_px: f64, focal_tolerance: f64
         .into_iter()
         .map(|pose| synth_view(&grid, pose, truth))
         .collect();
-    let fit = calibrate_camera(
+    let fit = calibrate_matching_dense(
         &views,
         CameraCalibrationConfig {
             lens_model,
@@ -129,6 +207,43 @@ fn bundle_recovers_pinhole_intrinsics_and_distortion() {
 #[test]
 fn bundle_recovers_fisheye_intrinsics_and_distortion() {
     check_recovery(LensModel::Fisheye, 0.05, 0.01);
+}
+
+#[test]
+fn bundle_of_many_noisy_views_matches_the_dense_solve() {
+    // Forty noisy views of a board, both lens models: the block elimination
+    // against the dense Gaussian elimination.
+    for lens_model in [LensModel::Pinhole, LensModel::Fisheye] {
+        let truth = ground_truth(lens_model);
+        let grid = planar_grid(9, 6, 0.03);
+        let mut state = 0x9e37_79b9_7f4a_7c15u64;
+        let mut noise = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            ((state >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.6
+        };
+        let views: Vec<CalibrationView> = poses(40)
+            .into_iter()
+            .map(|pose| {
+                let mut view = synth_view(&grid, pose, truth);
+                for pair in &mut view.points {
+                    pair.image.x += noise();
+                    pair.image.y += noise();
+                }
+                view
+            })
+            .collect();
+        let fit = calibrate_matching_dense(
+            &views,
+            CameraCalibrationConfig {
+                lens_model,
+                ..CameraCalibrationConfig::default()
+            },
+        )
+        .expect("calibrates");
+        assert!(fit.rms < 0.5, "rms {}", fit.rms);
+    }
 }
 
 #[test]

@@ -35,11 +35,16 @@
 //! unknown pose the candidate that best explains every view it can be
 //! checked against. The joint problem is then solved by Levenberg-Marquardt
 //! over a left-step increment of every pose (and the intrinsics), from
-//! per-point residual blocks with analytic pose Jacobians, assembled into
-//! dense normal equations: rig calibration problems are small.
+//! per-point residual blocks with analytic pose Jacobians. Each view's chain
+//! holds at most one per-frame pose (a frame's or a moving target's), so
+//! those are eliminated block by block (Schur complement) and only the
+//! cameras, static targets and intrinsics are factored densely: the cost
+//! grows linearly with the frames.
 
+#[cfg(test)]
+use super::cholesky_solve_dense;
 use super::{Rig, RigCamera, left_step, orthonormalize, pose::rho, solve_hand_eye};
-use super::{cholesky_factor_dense, cholesky_solve_dense, cholesky_substitute_dense};
+use super::{cholesky_factor_dense, cholesky_substitute_dense};
 use crate::camera::bundle::{distortion_from, dlt_homography, initial_pose, smallest_eigenvector};
 use crate::{
     CalibrationSolveError, CalibrationView, CameraCalibration, KnownTagPoses, LensModel,
@@ -453,6 +458,12 @@ pub fn calibrate_rig(
         view.first_point = first_point;
         first_point += views[view.index].object.len();
     }
+    // Frame and moving-target poses each appear in one view's chain at
+    // most, beside border variables only: they are eliminated.
+    let eliminate: Vec<bool> = variables
+        .iter()
+        .map(|variable| matches!(variable, Variable::Frame(_) | Variable::Moving(..)))
+        .collect();
     let mut rejected = vec![false; first_point];
     let mut state = RigState {
         poses: base,
@@ -468,6 +479,7 @@ pub fn calibrate_rig(
             used: &used,
             rejected: &rejected,
             slots: &slots,
+            eliminate: &eliminate,
             intrinsic_columns: &intrinsic_columns,
             columns,
             loss: config.loss,
@@ -567,13 +579,134 @@ pub fn calibrate_rig(
         used: &used,
         rejected: &rejected,
         slots: &slots,
+        eliminate: &eliminate,
         intrinsic_columns: &intrinsic_columns,
         columns,
         loss: config.loss,
     };
+    #[cfg(test)]
+    if DENSE_REFERENCE.with(|dense| dense.get()) {
+        camera_covariance_dense(
+            &problem,
+            &state,
+            &slots,
+            &variables,
+            variance,
+            &mut camera_covariance,
+        );
+        return Ok(finish_fit(
+            rig_cameras,
+            target_poses,
+            frame_poses,
+            static_targets,
+            camera_sums,
+            camera_covariance,
+            view_rms,
+            total,
+            used.len(),
+            &rejected,
+            iterations,
+            converged,
+        ));
+    }
+    // The cameras are border variables: their block of the inverse normal
+    // matrix is the block of the inverse of its Schur complement.
+    let mut normal = ReducedNormal::new(&problem, &state);
+    normal.accumulate(&problem, &state);
+    if columns > 0 && normal.reduce(0.0) && cholesky_factor_dense(&mut normal.s, normal.border) {
+        let n = normal.border;
+        let mut column = vec![0.0; n];
+        for (camera, covariance) in camera_covariance.iter_mut().enumerate() {
+            let first = slots[find(Variable::Camera(camera))];
+            if first == usize::MAX {
+                continue;
+            }
+            let first = normal.border_index(first);
+            for k in 0..6 {
+                column.fill(0.0);
+                column[first + k] = 1.0;
+                if !cholesky_substitute_dense(&normal.s, n, &mut column) {
+                    break;
+                }
+                for (row, value) in covariance.iter_mut().zip(&column[first..first + 6]) {
+                    row[k] = variance * value;
+                }
+            }
+        }
+    }
+    Ok(finish_fit(
+        rig_cameras,
+        target_poses,
+        frame_poses,
+        static_targets,
+        camera_sums,
+        camera_covariance,
+        view_rms,
+        total,
+        used.len(),
+        &rejected,
+        iterations,
+        converged,
+    ))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_fit(
+    rig_cameras: Vec<RigCamera>,
+    target_poses: Vec<RigTargetPose>,
+    frame_poses: Vec<RigFramePose>,
+    static_targets: Vec<RigStaticTargetPose>,
+    camera_sums: Vec<(f64, usize)>,
+    camera_covariance: Vec<[[f64; 6]; 6]>,
+    view_rms: Vec<f64>,
+    total: (f64, usize),
+    used_views: usize,
+    rejected: &[bool],
+    iterations: u32,
+    converged: bool,
+) -> RigCalibrationFit {
+    let camera_rms = camera_sums
+        .iter()
+        .map(|&(sum, count)| {
+            if count == 0 {
+                0.0
+            } else {
+                (sum / count as f64).sqrt()
+            }
+        })
+        .collect();
+    RigCalibrationFit {
+        rig: Rig::new(rig_cameras),
+        target_poses,
+        frame_poses,
+        static_targets,
+        camera_rms,
+        camera_covariance,
+        view_rms,
+        rms: (total.0 / total.1.max(1) as f64).sqrt(),
+        used_views,
+        rejected_points: rejected.iter().filter(|rejected| **rejected).count(),
+        iterations,
+        converged,
+    }
+}
+
+/// The cameras' covariance from the dense normal matrix: the reference of
+/// the reduced computation in [`calibrate_rig`].
+#[cfg(test)]
+fn camera_covariance_dense(
+    problem: &RigProblem<'_>,
+    state: &RigState,
+    slots: &[usize],
+    variables: &[Variable],
+    variance: f64,
+    camera_covariance: &mut [[[f64; 6]; 6]],
+) {
+    let columns = problem.columns;
+    let find = |variable: Variable| variables.binary_search(&variable).unwrap_or(0);
     let mut normal = vec![0.0; columns * columns];
     let mut gradient = vec![0.0; columns];
-    problem.normal_equations(&state, &mut normal, &mut gradient);
+    problem.normal_equations_dense(state, &mut normal, &mut gradient);
     if columns > 0 && cholesky_factor_dense(&mut normal, columns) {
         let mut column = vec![0.0; columns];
         for (camera, covariance) in camera_covariance.iter_mut().enumerate() {
@@ -593,30 +726,6 @@ pub fn calibrate_rig(
             }
         }
     }
-    let camera_rms = camera_sums
-        .iter()
-        .map(|&(sum, count)| {
-            if count == 0 {
-                0.0
-            } else {
-                (sum / count as f64).sqrt()
-            }
-        })
-        .collect();
-    Ok(RigCalibrationFit {
-        rig: Rig::new(rig_cameras),
-        target_poses,
-        frame_poses,
-        static_targets,
-        camera_rms,
-        camera_covariance,
-        view_rms,
-        rms: (total.0 / total.1.max(1) as f64).sqrt(),
-        used_views: used.len(),
-        rejected_points: rejected.iter().filter(|rejected| **rejected).count(),
-        iterations,
-        converged,
-    })
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -833,6 +942,9 @@ struct RigProblem<'a> {
     rejected: &'a [bool],
     /// Each pose variable's first column (`usize::MAX` when fixed).
     slots: &'a [usize],
+    /// Per pose variable: eliminated before the factorization (it shares no
+    /// view with another eliminated variable).
+    eliminate: &'a [bool],
     /// Each camera's first intrinsic column (`usize::MAX` when fixed).
     intrinsic_columns: &'a [usize],
     columns: usize,
@@ -965,8 +1077,10 @@ impl RigProblem<'_> {
         Some((residual, count))
     }
 
-    /// `J^T W J` (row-major, `columns` square) and `J^T W r`.
-    fn normal_equations(&self, state: &RigState, normal: &mut [f64], gradient: &mut [f64]) {
+    /// `J^T W J` (row-major, `columns` square) and `J^T W r`: the dense
+    /// reference of [`ReducedNormal`].
+    #[cfg(test)]
+    fn normal_equations_dense(&self, state: &RigState, normal: &mut [f64], gradient: &mut [f64]) {
         let n = self.columns;
         normal.fill(0.0);
         gradient.fill(0.0);
@@ -1024,6 +1138,57 @@ impl RigProblem<'_> {
     /// Levenberg-Marquardt from `state`; returns the accepted steps and
     /// whether it converged.
     fn solve(&self, state: &mut RigState, max_iterations: u32) -> (u32, bool) {
+        #[cfg(test)]
+        if DENSE_REFERENCE.with(|dense| dense.get()) {
+            return self.solve_dense(state, max_iterations);
+        }
+        let n = self.columns;
+        if n == 0 {
+            return (0, true);
+        }
+        let mut normal = ReducedNormal::new(self, state);
+        let mut step = vec![0.0; n];
+        let mut cost = self.cost(state);
+        let mut lambda = 1e-4;
+        let mut iterations = 0;
+        while iterations < max_iterations {
+            normal.accumulate(self, state);
+            loop {
+                if !normal.solve(lambda, &mut step) {
+                    lambda *= 10.0;
+                    if lambda > MAX_LAMBDA {
+                        return (iterations, true);
+                    }
+                    continue;
+                }
+                let candidate = self.apply(state, &step);
+                let candidate_cost = self.cost(&candidate);
+                if candidate_cost < cost {
+                    let improvement = cost - candidate_cost;
+                    *state = candidate;
+                    cost = candidate_cost;
+                    iterations += 1;
+                    lambda = (lambda * 0.2).max(1e-12);
+                    let step_norm = step.iter().map(|value| value * value).sum::<f64>().sqrt();
+                    if improvement <= 1e-12 * cost || step_norm <= 1e-12 || cost <= 1e-20 {
+                        return (iterations, true);
+                    }
+                    break;
+                }
+                lambda *= 10.0;
+                // No step lowers the cost: a minimum to working precision.
+                if lambda > MAX_LAMBDA {
+                    return (iterations, true);
+                }
+            }
+        }
+        (iterations, false)
+    }
+
+    /// [`Self::solve`] on the dense normal equations: the reference the
+    /// eliminating solve is tested against.
+    #[cfg(test)]
+    fn solve_dense(&self, state: &mut RigState, max_iterations: u32) -> (u32, bool) {
         let n = self.columns;
         if n == 0 {
             return (0, true);
@@ -1036,7 +1201,7 @@ impl RigProblem<'_> {
         let mut lambda = 1e-4;
         let mut iterations = 0;
         while iterations < max_iterations {
-            self.normal_equations(state, &mut normal, &mut gradient);
+            self.normal_equations_dense(state, &mut normal, &mut gradient);
             loop {
                 damped.copy_from_slice(&normal);
                 for a in 0..n {
@@ -1072,6 +1237,382 @@ impl RigProblem<'_> {
             }
         }
         (iterations, false)
+    }
+}
+
+#[cfg(test)]
+std::thread_local! {
+    /// Makes this thread's [`calibrate_rig`] solve the dense normal
+    /// equations, the reference the eliminating solve is tested against.
+    pub(crate) static DENSE_REFERENCE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+/// Where one entry of a residual block goes in [`ReducedNormal`].
+#[derive(Clone, Copy, Debug)]
+enum Entry {
+    /// Column `k` of the view's eliminated pose.
+    Local(usize),
+    /// A border column, and its place among the eliminated pose's border
+    /// columns (unused when the view has none).
+    Border(usize, usize),
+}
+
+/// The normal equations `J^T W J`, `J^T W r` of a [`RigProblem`], split for
+/// eliminating the frame and moving-target poses.
+///
+/// No two eliminated poses share a view, so their part of the normal matrix
+/// is block diagonal (6x6 blocks `H_ll`). Each couples only to the *border*
+/// (the cameras, the static targets and the intrinsics) through a 6 x m
+/// block `H_lb` over the m border columns its views touch. The step is the
+/// border's from the Schur complement `S = H_bb - sum H_bl H_ll^-1 H_lb`
+/// (dense, small) and each eliminated pose's by back substitution: the
+/// dense system's solution up to rounding, at a cost linear in the frames.
+///
+/// Every entry sums the same products in the same order as the dense
+/// matrix, so the stored values are the dense matrix's.
+struct ReducedNormal {
+    /// Border size.
+    border: usize,
+    /// Each problem column's border index (`usize::MAX` when eliminated).
+    border_of: Vec<usize>,
+    /// The problem column of each border column.
+    border_columns: Vec<usize>,
+    /// Each eliminated pose's first problem column.
+    local_columns: Vec<usize>,
+    /// Per eliminated pose, its border columns: `cols[ptr[l]..ptr[l + 1]]`.
+    ptr: Vec<usize>,
+    cols: Vec<usize>,
+    /// Per used view: its eliminated pose (`usize::MAX` for none) and the
+    /// places of its block's entries, `entries[entry_ptr[v]..]`.
+    view_local: Vec<usize>,
+    entry_ptr: Vec<usize>,
+    entries: Vec<Entry>,
+    h_bb: Vec<f64>,
+    g_b: Vec<f64>,
+    h_ll: Vec<[f64; 36]>,
+    g_l: Vec<[f64; 6]>,
+    /// `H_lb`, 6 x m row-major per eliminated pose from `6 * ptr[l]`.
+    h_lb: Vec<f64>,
+    /// The damped Schur complement (factored in place) and its right side.
+    s: Vec<f64>,
+    rhs: Vec<f64>,
+    /// Per eliminated pose: the damped `H_ll`'s Cholesky factor, `H_ll^-1
+    /// H_lb` and `H_ll^-1 g_l`.
+    factors: Vec<[f64; 36]>,
+    y: Vec<f64>,
+    z: Vec<[f64; 6]>,
+}
+
+impl ReducedNormal {
+    fn new(problem: &RigProblem<'_>, state: &RigState) -> Self {
+        let n = problem.columns;
+        // Problem columns of the eliminated poses.
+        let mut local_of = vec![usize::MAX; n];
+        let mut local_columns = Vec::new();
+        for (variable, &column) in problem.slots.iter().enumerate() {
+            if column != usize::MAX && problem.eliminate[variable] {
+                for k in 0..6 {
+                    local_of[column + k] = local_columns.len();
+                }
+                local_columns.push(column);
+            }
+        }
+        let mut border_of = vec![usize::MAX; n];
+        let mut border_columns = Vec::new();
+        for column in 0..n {
+            if local_of[column] == usize::MAX {
+                border_of[column] = border_columns.len();
+                border_columns.push(column);
+            }
+        }
+        let border = border_columns.len();
+        let locals = local_columns.len();
+
+        // Each view's block columns, in the order `RigProblem::block` emits
+        // them.
+        let mut view_columns: Vec<usize> = Vec::new();
+        let mut view_ptr = vec![0];
+        for view in problem.used {
+            for &variable in &view.chain[..view.links] {
+                let column = problem.slots[variable];
+                if column != usize::MAX {
+                    view_columns.extend(column..column + 6);
+                }
+            }
+            let camera = problem.views[view.index].camera;
+            let column = problem.intrinsic_columns[camera];
+            if column != usize::MAX {
+                let count = 4 + lens_count(state.calibrations[camera].lens_model);
+                view_columns.extend(column..column + count);
+            }
+            view_ptr.push(view_columns.len());
+        }
+        // Each eliminated pose's border columns: those of its views.
+        let mut pairs: Vec<(usize, usize)> = Vec::new();
+        let mut view_local = Vec::with_capacity(problem.used.len());
+        for v in 0..problem.used.len() {
+            let columns = &view_columns[view_ptr[v]..view_ptr[v + 1]];
+            let local = columns
+                .iter()
+                .map(|&column| local_of[column])
+                .find(|&local| local != usize::MAX)
+                .unwrap_or(usize::MAX);
+            view_local.push(local);
+            if local != usize::MAX {
+                for &column in columns {
+                    if border_of[column] != usize::MAX {
+                        pairs.push((local, border_of[column]));
+                    }
+                }
+            }
+        }
+        pairs.sort_unstable();
+        pairs.dedup();
+        let mut ptr = Vec::with_capacity(locals + 1);
+        let mut cols = Vec::with_capacity(pairs.len());
+        let mut cursor = 0;
+        for l in 0..locals {
+            ptr.push(cols.len());
+            while cursor < pairs.len() && pairs[cursor].0 == l {
+                cols.push(pairs[cursor].1);
+                cursor += 1;
+            }
+        }
+        ptr.push(cols.len());
+        let mut entries = Vec::with_capacity(view_columns.len());
+        let mut entry_ptr = vec![0];
+        for v in 0..problem.used.len() {
+            let local = view_local[v];
+            for &column in &view_columns[view_ptr[v]..view_ptr[v + 1]] {
+                let b = border_of[column];
+                entries.push(if b == usize::MAX {
+                    Entry::Local(column - local_columns[local])
+                } else if local == usize::MAX {
+                    Entry::Border(b, 0)
+                } else {
+                    let own = &cols[ptr[local]..ptr[local + 1]];
+                    Entry::Border(b, own.binary_search(&b).unwrap_or(0))
+                });
+            }
+            entry_ptr.push(entries.len());
+        }
+        let coupled = cols.len();
+        Self {
+            border,
+            border_of,
+            border_columns,
+            local_columns,
+            ptr,
+            cols,
+            view_local,
+            entry_ptr,
+            entries,
+            h_bb: vec![0.0; border * border],
+            g_b: vec![0.0; border],
+            h_ll: vec![[0.0; 36]; locals],
+            g_l: vec![[0.0; 6]; locals],
+            h_lb: vec![0.0; 6 * coupled],
+            s: vec![0.0; border * border],
+            rhs: vec![0.0; border],
+            factors: vec![[0.0; 36]; locals],
+            y: vec![0.0; 6 * coupled],
+            z: vec![[0.0; 6]; locals],
+        }
+    }
+
+    /// The border index of a border problem column.
+    fn border_index(&self, column: usize) -> usize {
+        self.border_of[column]
+    }
+
+    /// Builds the blocks at `state` (the dense `normal_equations`, split).
+    fn accumulate(&mut self, problem: &RigProblem<'_>, state: &RigState) {
+        let n = self.border;
+        self.h_bb.fill(0.0);
+        self.g_b.fill(0.0);
+        self.h_ll.fill([0.0; 36]);
+        self.g_l.fill([0.0; 6]);
+        self.h_lb.fill(0.0);
+        let mut block = ([0usize; BLOCK_COLUMNS], [[0.0; BLOCK_COLUMNS]; 2]);
+        for (v, view) in problem.used.iter().enumerate() {
+            let pv = &problem.views[view.index];
+            let rejected = &problem.rejected[view.first_point..view.first_point + pv.object.len()];
+            let local = self.view_local[v];
+            let entries = &self.entries[self.entry_ptr[v]..self.entry_ptr[v + 1]];
+            let (m, base) = if local == usize::MAX {
+                (0, 0)
+            } else {
+                let start = self.ptr[local];
+                (self.ptr[local + 1] - start, 6 * start)
+            };
+            for ((object, pixel), rejected) in pv.object.iter().zip(&pv.image).zip(rejected) {
+                if *rejected {
+                    continue;
+                }
+                let Some((r, count)) = problem.block(state, view, *object, *pixel, &mut block)
+                else {
+                    continue;
+                };
+                debug_assert_eq!(count, entries.len());
+                let w = robust_loss_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), problem.loss);
+                let j = &block.1;
+                for a in 0..count {
+                    let gradient = w * (j[0][a] * r[0] + j[1][a] * r[1]);
+                    match entries[a] {
+                        Entry::Local(ka) => {
+                            self.g_l[local][ka] += gradient;
+                            for b in 0..count {
+                                let value = w * (j[0][a] * j[0][b] + j[1][a] * j[1][b]);
+                                match entries[b] {
+                                    Entry::Local(kb) => self.h_ll[local][ka * 6 + kb] += value,
+                                    Entry::Border(_, place) => {
+                                        self.h_lb[base + ka * m + place] += value;
+                                    }
+                                }
+                            }
+                        }
+                        Entry::Border(ia, _) => {
+                            self.g_b[ia] += gradient;
+                            for b in 0..count {
+                                if let Entry::Border(ib, _) = entries[b] {
+                                    self.h_bb[ia * n + ib] +=
+                                        w * (j[0][a] * j[0][b] + j[1][a] * j[1][b]);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The Schur complement of the damped system (`lambda` times each
+    /// diagonal, floored at 1e-9, added as in the dense solve) into `s` and
+    /// `rhs`; `false` when an eliminated block is not positive definite.
+    fn reduce(&mut self, lambda: f64) -> bool {
+        let n = self.border;
+        self.s.copy_from_slice(&self.h_bb);
+        for a in 0..n {
+            self.s[a * n + a] += lambda * self.h_bb[a * n + a].max(1e-9);
+        }
+        self.rhs.copy_from_slice(&self.g_b);
+        for l in 0..self.local_columns.len() {
+            let mut d = self.h_ll[l];
+            for k in 0..6 {
+                d[k * 7] += lambda * self.h_ll[l][k * 7].max(1e-9);
+            }
+            if !cholesky_factor_6(&mut d) {
+                return false;
+            }
+            self.factors[l] = d;
+            let (start, end) = (self.ptr[l], self.ptr[l + 1]);
+            let m = end - start;
+            let coupling = &self.h_lb[6 * start..6 * end];
+            let y = &mut self.y[6 * start..6 * end];
+            // Y = H_ll^-1 H_lb, column by column.
+            for c in 0..m {
+                let mut column = [0.0; 6];
+                for k in 0..6 {
+                    column[k] = coupling[k * m + c];
+                }
+                cholesky_substitute_6(&d, &mut column);
+                for k in 0..6 {
+                    y[k * m + c] = column[k];
+                }
+            }
+            let mut z = self.g_l[l];
+            cholesky_substitute_6(&d, &mut z);
+            self.z[l] = z;
+            let cols = &self.cols[start..end];
+            for (i, &bi) in cols.iter().enumerate() {
+                let mut sum = 0.0;
+                for k in 0..6 {
+                    sum += coupling[k * m + i] * z[k];
+                }
+                self.rhs[bi] -= sum;
+                let row = &mut self.s[bi * n..bi * n + n];
+                for (c, &bc) in cols.iter().enumerate() {
+                    let mut sum = 0.0;
+                    for k in 0..6 {
+                        sum += coupling[k * m + i] * y[k * m + c];
+                    }
+                    row[bc] -= sum;
+                }
+            }
+        }
+        true
+    }
+
+    /// The damped step in problem columns; `false` when the damped system
+    /// is not positive definite or the step is not finite.
+    fn solve(&mut self, lambda: f64, step: &mut [f64]) -> bool {
+        let n = self.border;
+        if !self.reduce(lambda) || !cholesky_factor_dense(&mut self.s, n) {
+            return false;
+        }
+        if !cholesky_substitute_dense(&self.s, n, &mut self.rhs) {
+            return false;
+        }
+        for (b, &column) in self.border_columns.iter().enumerate() {
+            step[column] = self.rhs[b];
+        }
+        for (l, &column) in self.local_columns.iter().enumerate() {
+            let (start, end) = (self.ptr[l], self.ptr[l + 1]);
+            let m = end - start;
+            let y = &self.y[6 * start..6 * end];
+            let cols = &self.cols[start..end];
+            for k in 0..6 {
+                let mut value = self.z[l][k];
+                for (c, &b) in cols.iter().enumerate() {
+                    value -= y[k * m + c] * self.rhs[b];
+                }
+                if !value.is_finite() {
+                    return false;
+                }
+                step[column + k] = value;
+            }
+        }
+        true
+    }
+}
+
+/// Cholesky factor of a symmetric positive definite 6x6 (row-major) in its
+/// lower triangle.
+fn cholesky_factor_6(a: &mut [f64; 36]) -> bool {
+    for i in 0..6 {
+        for j in 0..=i {
+            let mut sum = a[i * 6 + j];
+            for k in 0..j {
+                sum -= a[i * 6 + k] * a[j * 6 + k];
+            }
+            if i == j {
+                if sum.is_nan() || sum <= 0.0 || !sum.is_finite() {
+                    return false;
+                }
+                a[i * 6 + i] = sum.sqrt();
+            } else {
+                a[i * 6 + j] = sum / a[j * 6 + j];
+            }
+        }
+    }
+    true
+}
+
+/// Solves `L L^T x = b` in place with [`cholesky_factor_6`]'s factor.
+fn cholesky_substitute_6(l: &[f64; 36], b: &mut [f64; 6]) {
+    for i in 0..6 {
+        let mut sum = b[i];
+        for k in 0..i {
+            sum -= l[i * 6 + k] * b[k];
+        }
+        b[i] = sum / l[i * 6 + i];
+    }
+    for i in (0..6).rev() {
+        let mut sum = b[i];
+        for k in i + 1..6 {
+            sum -= l[k * 6 + i] * b[k];
+        }
+        b[i] = sum / l[i * 6 + i];
     }
 }
 
