@@ -9,10 +9,13 @@
 //! ```
 //!
 //! `--cache-out DIR` saves what the stages after detection read (the tag
-//! sightings and the pixels of the frames ORB runs on); `--cache-in DIR`
-//! replays from it without the video (for a board with too little space for
-//! it), skipping detection. `RAW` is still given and only its frame count is
-//! read from the cache.
+//! sightings and the pixels of the frames ORB runs on) and what the camera
+//! calibration and the bundle adjustment solved; `--cache-in DIR` replays
+//! from it without the video (for a board with too little space for it),
+//! skipping detection (`RAW` is then ignored). With `--cache-in`,
+//! `--skip-solvers 1` also takes the calibration and the bundle adjustment's
+//! result from the cache instead of solving them (to time the other stages
+//! of a build whose solvers are too slow to run).
 //!
 //! 1. Every frame (tight GREY, `WIDTH` x `HEIGHT`) runs through the default
 //!    tracked detector with its 2x2 box level.
@@ -138,6 +141,7 @@ struct Args {
     thumbs: usize,
     cache_out: Option<String>,
     cache_in: Option<String>,
+    skip_solvers: bool,
 }
 
 fn parse() -> Result<Args, BoxError> {
@@ -162,6 +166,7 @@ fn parse() -> Result<Args, BoxError> {
         thumbs: 0,
         cache_out: None,
         cache_in: None,
+        skip_solvers: false,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -172,6 +177,7 @@ fn parse() -> Result<Args, BoxError> {
             "--thumbs" => args.thumbs = value.parse()?,
             "--cache-out" => args.cache_out = Some(value),
             "--cache-in" => args.cache_in = Some(value),
+            "--skip-solvers" => args.skip_solvers = value == "1",
             "--lens" => {
                 args.lens = match value.as_str() {
                     "pinhole" => LensModel::Pinhole,
@@ -645,8 +651,23 @@ fn main() -> Result<(), BoxError> {
         start.elapsed().as_secs_f64()
     );
 
-    let (first_calibration, calib_rms, views) = calibrate(&args, &sightings)?;
-    stages.lap("calibrate", &mut lap);
+    let solved = match (&args.cache_in, args.skip_solvers) {
+        (Some(dir), true) => Some(load_solved(dir)?),
+        (None, true) => return Err("--skip-solvers needs --cache-in".into()),
+        _ => None,
+    };
+    let (first_calibration, calib_rms, views) = match &solved {
+        Some(solved) => (solved.first, solved.first_rms, 0),
+        None => calibrate(&args, &sightings)?,
+    };
+    stages.lap(
+        if solved.is_some() {
+            "calibrate_skipped"
+        } else {
+            "calibrate"
+        },
+        &mut lap,
+    );
     let k = first_calibration.intrinsics;
     eprintln!(
         "calibrated ({:?}) from {views} tag views: fx {:.1} fy {:.1} cx {:.1} cy {:.1}, rms {calib_rms:.3} px",
@@ -763,32 +784,65 @@ fn main() -> Result<(), BoxError> {
     }
     stages.lap("ba_setup", &mut lap);
     let ba_start = Instant::now();
-    let fit = calibrate_rig(
-        &[first_calibration],
-        &targets,
-        &views,
-        RigCalibrationConfig {
-            refine_intrinsics: true,
-            loss: RobustLoss::Huber { delta: 1.5 },
-            max_iterations: 200,
-            outlier_threshold_px: 3.0,
-            ..RigCalibrationConfig::default()
-        },
-    )
-    .map_err(|error| format!("bundle adjustment failed: {error:?}"))?;
-    let calibration = fit.rig.camera(0).ok_or("camera")?.calibration;
+    let (calibration, final_tags, bundle_rms) = match &solved {
+        Some(solved) => (solved.calibration, solved.tags.clone(), solved.bundle_rms),
+        None => {
+            let fit = calibrate_rig(
+                &[first_calibration],
+                &targets,
+                &views,
+                RigCalibrationConfig {
+                    refine_intrinsics: true,
+                    loss: RobustLoss::Huber { delta: 1.5 },
+                    max_iterations: 200,
+                    outlier_threshold_px: 3.0,
+                    ..RigCalibrationConfig::default()
+                },
+            )
+            .map_err(|error| format!("bundle adjustment failed: {error:?}"))?;
+            eprintln!(
+                "bundle adjustment: {} keyframes, {} tag views used, {} corners dropped, rms {:.3} px, {} iterations (converged {}), {:.2} s",
+                keyframes.len(),
+                fit.used_views,
+                fit.rejected_points,
+                fit.rms,
+                fit.iterations,
+                fit.converged,
+                ba_start.elapsed().as_secs_f64(),
+            );
+            let mut final_tags: BTreeMap<u32, Se3Transform> = BTreeMap::new();
+            final_tags.insert(reference_tag, se3_identity());
+            for target in &fit.static_targets {
+                final_tags.insert(target_ids[target.target], target.reference_from_target);
+            }
+            (
+                fit.rig.camera(0).ok_or("camera")?.calibration,
+                final_tags,
+                fit.rms,
+            )
+        }
+    };
     let k = calibration.intrinsics;
-    let ba_seconds = ba_start.elapsed().as_secs_f64();
-    stages.lap("bundle", &mut lap);
-    eprintln!(
-        "bundle adjustment: {} keyframes, {} tag views used, {} corners dropped, rms {:.3} px, {} iterations (converged {}), {ba_seconds:.2} s",
-        keyframes.len(),
-        fit.used_views,
-        fit.rejected_points,
-        fit.rms,
-        fit.iterations,
-        fit.converged,
+    stages.lap(
+        if solved.is_some() {
+            "bundle_skipped"
+        } else {
+            "bundle"
+        },
+        &mut lap,
     );
+    if let Some(dir) = &args.cache_out {
+        save_solved(
+            dir,
+            &Solved {
+                first: first_calibration,
+                first_rms: calib_rms,
+                calibration,
+                tags: final_tags.clone(),
+                bundle_rms,
+            },
+        )?;
+    }
     eprintln!(
         "refined intrinsics: fx {:.1} fy {:.1} cx {:.1} cy {:.1}, k {:.4} {:.4} {:.4} {:.4}",
         k.fx,
@@ -800,11 +854,6 @@ fn main() -> Result<(), BoxError> {
         calibration.distortion.k3,
         calibration.distortion.k4
     );
-    let mut final_tags: BTreeMap<u32, Se3Transform> = BTreeMap::new();
-    final_tags.insert(reference_tag, se3_identity());
-    for target in &fit.static_targets {
-        final_tags.insert(target_ids[target.target], target.reference_from_target);
-    }
 
     // Step 5: every frame against the final map, on its own.
     let rig = Rig::new(vec![RigCamera::new(calibration, se3_identity())]);
@@ -996,7 +1045,7 @@ fn main() -> Result<(), BoxError> {
             "fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy,
             "k": [calibration.distortion.k1, calibration.distortion.k2, calibration.distortion.k3, calibration.distortion.k4],
             "calibration_rms_px": calib_rms,
-            "bundle_rms_px": fit.rms,
+            "bundle_rms_px": bundle_rms,
         },
         "timing_s": stages.0.iter().map(|(name, wall, cpu)| (name.to_string(), serde_json::json!({"wall": wall, "cpu": cpu}))).collect::<serde_json::Map<_, _>>(),
         "reference_tag": reference_tag,
@@ -1069,6 +1118,125 @@ fn load_sightings(dir: &str) -> Result<(Vec<Sighting>, usize), BoxError> {
         });
     }
     Ok((out, frames))
+}
+
+/// What the calibration and the bundle adjustment solved (`--cache-out`).
+struct Solved {
+    first: CameraCalibration,
+    first_rms: f64,
+    calibration: CameraCalibration,
+    tags: BTreeMap<u32, Se3Transform>,
+    bundle_rms: f64,
+}
+
+fn calibration_values(c: &CameraCalibration) -> [f64; 13] {
+    let (k, d) = (c.intrinsics, c.distortion);
+    [
+        k.fx, k.fy, k.cx, k.cy, k.skew, d.k1, d.k2, d.k3, d.k4, d.k5, d.k6, d.p1, d.p2,
+    ]
+}
+
+fn calibration_from(v: &[f64], template: CameraCalibration) -> CameraCalibration {
+    let mut c = template;
+    let k = &mut c.intrinsics;
+    (k.fx, k.fy, k.cx, k.cy, k.skew) = (v[0], v[1], v[2], v[3], v[4]);
+    let d = &mut c.distortion;
+    (d.k1, d.k2, d.k3, d.k4, d.k5, d.k6, d.p1, d.p2) =
+        (v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12]);
+    c
+}
+
+fn hex_line(values: &[f64]) -> String {
+    values
+        .iter()
+        .map(|v| format!("{:x}", v.to_bits()))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn parse_hex(line: &str) -> Result<Vec<f64>, BoxError> {
+    line.split_whitespace()
+        .map(|v| Ok(f64::from_bits(u64::from_str_radix(v, 16)?)))
+        .collect()
+}
+
+/// Lines: the first and the refined calibration (with `undistort_iters` and
+/// the lens model), the two RMS values, then `id` and the 12 pose values of
+/// every tag; values as `f64` bits in hex.
+fn save_solved(dir: &str, solved: &Solved) -> Result<(), BoxError> {
+    let mut text = String::new();
+    for c in [&solved.first, &solved.calibration] {
+        text.push_str(&format!(
+            "{} {} {}\n",
+            c.undistort_iters,
+            matches!(c.lens_model, LensModel::Fisheye) as u8,
+            hex_line(&calibration_values(c))
+        ));
+    }
+    text.push_str(&hex_line(&[solved.first_rms, solved.bundle_rms]));
+    text.push('\n');
+    for (id, pose) in &solved.tags {
+        let r = pose.rotation.m;
+        let t = pose.translation;
+        let mut values: Vec<f64> = r.iter().flatten().copied().collect();
+        values.extend([t.x, t.y, t.z]);
+        text.push_str(&format!("{id} {}\n", hex_line(&values)));
+    }
+    std::fs::write(format!("{dir}/solved.txt"), text)?;
+    Ok(())
+}
+
+fn load_solved(dir: &str) -> Result<Solved, BoxError> {
+    let text = std::fs::read_to_string(format!("{dir}/solved.txt"))?;
+    let mut lines = text.lines();
+    let mut calibration = || -> Result<CameraCalibration, BoxError> {
+        let line = lines.next().ok_or("solved.txt: calibration")?;
+        let (iters, rest) = line.split_once(' ').ok_or("solved.txt")?;
+        let (lens, values) = rest.split_once(' ').ok_or("solved.txt")?;
+        let mut template = placeholder_calibration();
+        template.undistort_iters = iters.parse()?;
+        template.lens_model = if lens == "1" {
+            LensModel::Fisheye
+        } else {
+            LensModel::Pinhole
+        };
+        Ok(calibration_from(&parse_hex(values)?, template))
+    };
+    let first = calibration()?;
+    let refined = calibration()?;
+    let rms = parse_hex(lines.next().ok_or("solved.txt: rms")?)?;
+    let mut tags = BTreeMap::new();
+    for line in lines {
+        let (id, values) = line.split_once(' ').ok_or("solved.txt: tag")?;
+        let v = parse_hex(values)?;
+        let mut pose = se3_identity();
+        for r in 0..3 {
+            for c in 0..3 {
+                pose.rotation.m[r][c] = v[3 * r + c];
+            }
+        }
+        pose.translation.x = v[9];
+        pose.translation.y = v[10];
+        pose.translation.z = v[11];
+        tags.insert(id.parse()?, pose);
+    }
+    Ok(Solved {
+        first,
+        first_rms: rms[0],
+        calibration: refined,
+        tags,
+        bundle_rms: rms[1],
+    })
+}
+
+/// A calibration whose every value is then overwritten.
+fn placeholder_calibration() -> CameraCalibration {
+    CameraCalibration {
+        intrinsics: eidos_calibration::CameraIntrinsics::new(1.0, 1.0, 0.0, 0.0),
+        distortion: eidos_calibration::DistortionCoefficients::default(),
+        undistort_iters: 0,
+        lens_model: LensModel::Pinhole,
+    }
 }
 
 /// Standard base64 of `bytes`.

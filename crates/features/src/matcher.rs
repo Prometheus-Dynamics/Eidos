@@ -203,7 +203,11 @@ impl BruteForceMatcher {
                 let mut backend = CvBackendKind::Scalar;
                 for q in 0..query.len() {
                     backend = hamming_to_all(query.row(q), train.words(), distances, route);
-                    k_nearest(q, distances, k, out);
+                    if k == 2 {
+                        two_nearest(q, distances, out);
+                    } else {
+                        k_nearest(q, distances, k, out);
+                    }
                 }
                 Ok((
                     (),
@@ -363,6 +367,34 @@ fn first_min<T: Copy + PartialOrd>(values: &[T]) -> Option<(usize, T)> {
         }
     }
     best
+}
+
+/// [`k_nearest`] for `k = 2` over integer distances: the same matches (a
+/// later equal distance never displaces an earlier one), kept in two
+/// registers instead of the list.
+fn two_nearest(q: usize, distances: &[u32], out: &mut KnnMatches) {
+    const NONE: (u32, u32) = (u32::MAX, u32::MAX);
+    let (mut first, mut second) = (NONE, NONE);
+    for (t, &d) in distances.iter().enumerate() {
+        if d < second.0 {
+            if d < first.0 {
+                second = first;
+                first = (d, t as u32);
+            } else {
+                second = (d, t as u32);
+            }
+        }
+    }
+    for (d, t) in [first, second] {
+        if t != u32::MAX {
+            out.matches.push(DMatch {
+                query_index: q as u32,
+                train_index: t,
+                distance: d as f32,
+            });
+        }
+    }
+    out.starts.push(out.matches.len() as u32);
 }
 
 /// Appends query `q`'s `k` nearest (ties in index order) to `out`.
