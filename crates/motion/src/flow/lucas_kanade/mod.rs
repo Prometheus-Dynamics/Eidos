@@ -42,6 +42,10 @@
 //! integer weights, and the windows are integers too (values with five
 //! fractional bits, Scharr derivatives), as OpenCV's `LKTrackerInvoker`
 //! computes them; the gradient matrix and the Newton step are then `f32`.
+//!
+//! The window kernels live in `scalar.rs`. With the `neon` feature on
+//! AArch64, `neon.rs` supplies the same kernels in NEON; every operation is
+//! integer, so the two compute identical results.
 
 use crate::{
     EidosResult, FlowVector, MotionPoint, SparseFlowObservation, SparseFlowStatus,
@@ -64,6 +68,15 @@ use crate::luma_pair::{luma_pair_path, luma_pair_rows};
 /// kernel's output, 32 times the per-pixel gradient) are divided by `2^20`
 /// to give the gradient matrix and the Newton right-hand side.
 const GRADIENT_SCALE: f32 = 1.0 / 1_048_576.0;
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
+mod scalar;
+/// The window kernels: NEON when built for it, else scalar.
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+use self::neon as kernel;
+#[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+use self::scalar as kernel;
 
 /// Tracks `args.points` from `args.prev` into `args.current`, one
 /// observation per point, in order.
@@ -222,12 +235,14 @@ struct Level {
 }
 
 /// The previous window and its derivatives at one point and level, as
-/// integers (values in [`VALUE_ONE`] units, derivatives at the Scharr scale).
+/// integers (values in [`VALUE_ONE`] units, derivatives at the Scharr scale),
+/// and the residual of the current window against the values.
 #[derive(Default)]
 struct Patch {
     values: Vec<i16>,
     dx: Vec<i16>,
     dy: Vec<i16>,
+    diff: Vec<i16>,
 }
 
 impl Patch {
@@ -235,6 +250,7 @@ impl Patch {
         self.values.resize(area, 0);
         self.dx.resize(area, 0);
         self.dy.resize(area, 0);
+        self.diff.resize(area, 0);
     }
 }
 
@@ -317,13 +333,7 @@ fn reduce_2x2(
     {
         let top = &src[2 * y * src_width..][..2 * dst_width];
         let bottom = &src[(2 * y + 1) * src_width..][..2 * dst_width];
-        for (x, o) in out.iter_mut().enumerate() {
-            let sum = top[2 * x] as u32
-                + top[2 * x + 1] as u32
-                + bottom[2 * x] as u32
-                + bottom[2 * x + 1] as u32;
-            *o = ((sum + 2) / 4) as u8;
-        }
+        kernel::reduce_row(top, bottom, out);
     }
 }
 
@@ -367,26 +377,17 @@ fn scharr_gradient(
         let above = &src[reflect101(y as isize - 1, height) * width..][..width];
         let row = &src[y * width..][..width];
         let below = &src[reflect101(y as isize + 1, height) * width..][..width];
-        for (((s, d), &a), (&r, &b)) in smooth
-            .iter_mut()
-            .zip(diff.iter_mut())
-            .zip(above)
-            .zip(row.iter().zip(below))
-        {
-            let (a, r, b) = (a as i32, r as i32, b as i32);
-            *s = 3 * (a + b) + 10 * r;
-            *d = b - a;
-        }
+        kernel::scharr_vertical(above, row, below, smooth, diff);
         let out_x = &mut dx_plane[y * width..][..width];
         let out_y = &mut dy_plane[y * width..][..width];
-        // The first and last columns mirror their neighbour; the rest read
-        // their two neighbours directly.
+        // The first and last columns mirror their neighbour; the interior
+        // reads its two neighbours directly.
         let edge = |x: usize| -> (i16, i16) {
             let left = reflect101(x as isize - 1, width);
             let right = reflect101(x as isize + 1, width);
             let dx = smooth[right] - smooth[left];
             let dy = 3 * (diff[left] + diff[right]) + 10 * diff[x];
-            (dx as i16, dy as i16)
+            (dx, dy)
         };
         if width < 3 {
             for x in 0..width {
@@ -396,18 +397,16 @@ fn scharr_gradient(
         }
         (out_x[0], out_y[0]) = edge(0);
         (out_x[width - 1], out_y[width - 1]) = edge(width - 1);
-        for x in 1..width - 1 {
-            out_x[x] = (smooth[x + 1] - smooth[x - 1]) as i16;
-            out_y[x] = (3 * (diff[x - 1] + diff[x + 1]) + 10 * diff[x]) as i16;
-        }
+        kernel::scharr_horizontal(smooth, diff, out_x, out_y);
     }
 }
 
-/// One row of the Scharr pass: the vertical smoothing and difference.
+/// The rows of the Scharr pass: the vertical smoothing and difference of
+/// one row of the level.
 #[derive(Default)]
 struct ScharrRows {
-    smooth: Vec<i32>,
-    diff: Vec<i32>,
+    smooth: Vec<i16>,
+    diff: Vec<i16>,
 }
 
 /// A square window of `2 * radius + 1` pixels around a point.
@@ -490,31 +489,6 @@ fn round_values(acc: i32) -> i32 {
     (acc + (1 << (VALUE_SHIFT - 1))) >> VALUE_SHIFT
 }
 
-/// One window row of bilinear values: `out[x]` interpolates the taps
-/// `r0[x], r0[x + 1], r1[x], r1[x + 1]`, in [`VALUE_ONE`] units.
-#[inline]
-fn interp_row_pixels(r0: &[u8], r1: &[u8], w: Bilinear, out: &mut [i16]) {
-    for (x, o) in out.iter_mut().enumerate() {
-        let acc = r0[x] as i32 * w.w00
-            + r0[x + 1] as i32 * w.w01
-            + r1[x] as i32 * w.w10
-            + r1[x + 1] as i32 * w.w11;
-        *o = round_values(acc) as i16;
-    }
-}
-
-/// One window row of bilinear derivatives, at the kernel's scale.
-#[inline]
-fn interp_row_planes(r0: &[i16], r1: &[i16], w: Bilinear, out: &mut [i16]) {
-    for (x, o) in out.iter_mut().enumerate() {
-        let acc = r0[x] as i32 * w.w00
-            + r0[x + 1] as i32 * w.w01
-            + r1[x] as i32 * w.w10
-            + r1[x + 1] as i32 * w.w11;
-        *o = round_weights(acc) as i16;
-    }
-}
-
 /// Samples the previous window and its derivatives with top-left at `x0`
 /// (sub-pixel), returning the spatial gradient matrix `(a11, a12, a22)` at
 /// OpenCV's scale.
@@ -533,19 +507,19 @@ fn sample_prev_patch(
             let top = (y0 + wy) * width + x0;
             let bottom = top + width;
             let out = wy * size..(wy + 1) * size;
-            interp_row_pixels(
+            kernel::interp_pixels(
                 &level.prev[top..top + size + 1],
                 &level.prev[bottom..bottom + size + 1],
                 weights,
                 &mut patch.values[out.clone()],
             );
-            interp_row_planes(
+            kernel::interp_planes(
                 &level.grad_x[top..top + size + 1],
                 &level.grad_x[bottom..bottom + size + 1],
                 weights,
                 &mut patch.dx[out.clone()],
             );
-            interp_row_planes(
+            kernel::interp_planes(
                 &level.grad_y[top..top + size + 1],
                 &level.grad_y[bottom..bottom + size + 1],
                 weights,
@@ -563,18 +537,10 @@ fn sample_prev_patch(
             }
         }
     }
-    let (mut a11, mut a12, mut a22) = (0i64, 0i64, 0i64);
-    for (&gx, &gy) in patch.dx.iter().zip(&patch.dy) {
-        let (gx, gy) = (gx as i64, gy as i64);
-        a11 += gx * gx;
-        a12 += gx * gy;
-        a22 += gy * gy;
-    }
-    (
-        a11 as f32 * GRADIENT_SCALE,
-        a12 as f32 * GRADIENT_SCALE,
-        a22 as f32 * GRADIENT_SCALE,
-    )
+    let a11 = kernel::dot(&patch.dx, &patch.dx) as f32 * GRADIENT_SCALE;
+    let a12 = kernel::dot(&patch.dx, &patch.dy) as f32 * GRADIENT_SCALE;
+    let a22 = kernel::dot(&patch.dy, &patch.dy) as f32 * GRADIENT_SCALE;
+    (a11, a12, a22)
 }
 
 /// One bilinear value of a reflect-101 bordered image, in [`VALUE_ONE`]
@@ -620,18 +586,15 @@ fn bordered_plane(
     round_weights(acc) as i16
 }
 
-/// Walks the current window with top-left at `(x0, y0)` against the
-/// previous patch, calling `each(index, difference)` per pixel, where the
-/// difference is in [`VALUE_ONE`] units.
-#[inline]
-fn for_each_difference(
+/// Fills `patch.diff` with the residual of the current window with top-left
+/// at `(x0, y0)` against the previous patch, in [`VALUE_ONE`] units.
+fn fill_difference(
     level: &Level,
     window: &Window,
     x0: isize,
     y0: isize,
     weights: Bilinear,
-    patch: &Patch,
-    mut each: impl FnMut(usize, i32),
+    patch: &mut Patch,
 ) {
     let (width, height, size) = (level.width, level.height, window.size);
     let image = &level.current;
@@ -640,16 +603,14 @@ fn for_each_difference(
         for wy in 0..size {
             let top = (y0 + wy) * width + x0;
             let bottom = top + width;
-            let r0 = &image[top..top + size + 1];
-            let r1 = &image[bottom..bottom + size + 1];
-            for wx in 0..size {
-                let index = wy * size + wx;
-                let acc = r0[wx] as i32 * weights.w00
-                    + r0[wx + 1] as i32 * weights.w01
-                    + r1[wx] as i32 * weights.w10
-                    + r1[wx + 1] as i32 * weights.w11;
-                each(index, round_values(acc) - patch.values[index] as i32);
-            }
+            let row = wy * size..(wy + 1) * size;
+            kernel::difference_row(
+                &image[top..top + size + 1],
+                &image[bottom..bottom + size + 1],
+                weights,
+                &patch.values[row.clone()],
+                &mut patch.diff[row],
+            );
         }
     } else {
         for wy in 0..size {
@@ -657,7 +618,7 @@ fn for_each_difference(
                 let (x, y) = (x0 + wx as isize, y0 + wy as isize);
                 let index = wy * size + wx;
                 let value = bordered_value(image, width, height, x, y, weights);
-                each(index, value as i32 - patch.values[index] as i32);
+                patch.diff[index] = value - patch.values[index];
             }
         }
     }
@@ -725,12 +686,9 @@ fn track_point(
                 }
                 break;
             }
-            let (mut b1, mut b2) = (0i64, 0i64);
-            for_each_difference(level, window, nx, ny, weights, patch, |i, difference| {
-                b1 += (difference * patch.dx[i] as i32) as i64;
-                b2 += (difference * patch.dy[i] as i32) as i64;
-            });
-            let (b1, b2) = (b1 as f32 * GRADIENT_SCALE, b2 as f32 * GRADIENT_SCALE);
+            fill_difference(level, window, nx, ny, weights, patch);
+            let b1 = kernel::dot(&patch.diff, &patch.dx) as f32 * GRADIENT_SCALE;
+            let b2 = kernel::dot(&patch.diff, &patch.dy) as f32 * GRADIENT_SCALE;
             let step = (
                 (a12 * b2 - a22 * b1) * inverse,
                 (a12 * b1 - a11 * b2) * inverse,
@@ -757,11 +715,8 @@ fn track_point(
             if window_lost(nx, ny, window.size, level.width, level.height) {
                 status = SparseFlowStatus::OutOfBounds;
             } else {
-                let mut sum = 0i64;
-                for_each_difference(level, window, nx, ny, weights, patch, |_, difference| {
-                    sum += difference.unsigned_abs() as i64;
-                });
-                error = sum as f32 / VALUE_ONE / area;
+                fill_difference(level, window, nx, ny, weights, patch);
+                error = kernel::abs_sum(&patch.diff) as f32 / VALUE_ONE / area;
             }
         }
     }
