@@ -344,6 +344,18 @@ impl Stages {
     }
 }
 
+/// How far apart two camera poses are: metres of translation plus half a
+/// metre per radian of rotation.
+fn pose_distance(a: &Se3Transform, b: &Se3Transform) -> f64 {
+    let (p, q) = (a.translation, b.translation);
+    let t = ((p.x - q.x).powi(2) + (p.y - q.y).powi(2) + (p.z - q.z).powi(2)).sqrt();
+    let (ra, rb) = (a.rotation.m, b.rotation.m);
+    let trace: f64 = (0..3)
+        .map(|i| (0..3).map(|k| ra[k][i] * rb[k][i]).sum::<f64>())
+        .sum();
+    t + 0.5 * ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos()
+}
+
 /// One tracked image corner.
 struct Track {
     /// Every sighting: frame and pixel.
@@ -476,6 +488,8 @@ fn main() -> Result<(), BoxError> {
     let mut good_matches: Vec<DMatch> = Vec::new();
     let mut row = [0u8; 32];
     let mut relocalized = 0usize;
+    // Frames in a row whose pose was held back as a jump.
+    let mut doubted = 0usize;
     let mut ba_ms = Vec::new();
     let mut map_runs: Vec<(usize, f64, f64)> = Vec::new();
     let mut solver = Solver::new();
@@ -589,6 +603,7 @@ fn main() -> Result<(), BoxError> {
             .collect();
         let mut source = "predicted";
         let mut initial = predicted;
+        let mut alternates: Vec<Se3Transform> = Vec::new();
         if !visible.is_empty() {
             let observations: Vec<RigTagObservation> = visible
                 .iter()
@@ -602,6 +617,18 @@ fn main() -> Result<(), BoxError> {
                 .collect();
             if tag_solver.solve_into(&observations, &rig, &mapped, frame as u64, &mut estimate) {
                 initial = Some(estimate.pose.reference_from_rig);
+                // One tag seen nearly head-on fits two poses about equally:
+                // both become starting guesses, and the motion so far
+                // breaks the tie (below).
+                if let [s] = visible.as_slice()
+                    && estimate.ambiguity > 0.25
+                    && let Some(&(reference_from_tag, _)) = tags.get(&s.id)
+                    && let Some(sol) = solve_square_pnp(&s.corners, side, &calibration, refine)
+                {
+                    alternates.extend([Some(sol.best), sol.alternative].into_iter().flatten().map(
+                        |c| se3_compose(reference_from_tag, se3_inverse(c.camera_from_object)),
+                    ));
+                }
                 if predicted.is_none() {
                     source = "tags (relocalized)";
                 }
@@ -752,15 +779,25 @@ fn main() -> Result<(), BoxError> {
                     Some((se3_inverse(result.camera_from_object), rms, keep))
                 };
                 let mut best: Option<(Se3Transform, f64, Vec<bool>)> = None;
-                for start in [Some(initial), last_pose].into_iter().flatten() {
-                    if let Some(candidate) = stage(start) {
-                        let count = |k: &[bool]| k.iter().filter(|&&x| x).count();
-                        let better = best.as_ref().is_none_or(|b| {
-                            (count(&candidate.2), -candidate.1) > (count(&b.2), -b.1)
-                        });
-                        if better {
-                            best = Some(candidate);
-                        }
+                // The most points kept wins; then the error plus 5 px per
+                // metre away from the prediction, which decides between the
+                // near-equal fits of an ambiguous view.
+                let score = |c: &(Se3Transform, f64, Vec<bool>)| {
+                    let motion = predicted.map_or(0.0, |p| 5.0 * pose_distance(&c.0, &p));
+                    (c.2.iter().filter(|&&x| x).count(), -(c.1 + motion))
+                };
+                let starts = [Some(initial), last_pose, predicted]
+                    .into_iter()
+                    .flatten()
+                    .chain(alternates.iter().copied());
+                for start in starts {
+                    // Only acceptable fits compete: a closer pose that fits
+                    // badly must not beat a good fit.
+                    if let Some(candidate) = stage(start)
+                        && candidate.1 < 4.0
+                        && best.as_ref().is_none_or(|b| score(&candidate) > score(b))
+                    {
+                        best = Some(candidate);
                     }
                 }
                 why = (
@@ -794,6 +831,24 @@ fn main() -> Result<(), BoxError> {
             .filter(|s| tags.contains_key(&s.id))
             .map(|s| s.id)
             .collect();
+        // A pose far from the prediction on weak evidence (at most one tag
+        // and few points) is held back, and the camera coasts, unless the
+        // next frames confirm it.
+        if let (Some(prediction), Some((pose, _, used_points))) = (predicted, solved)
+            && tags_in_view.len() <= 1
+            && used_points < 15
+        {
+            let jump = pose_distance(&pose, &prediction);
+            if jump > 0.3 && doubted < 2 {
+                doubted += 1;
+                solved = None;
+                why = ("jump not confirmed", jump, used_points);
+            } else if jump <= 0.3 {
+                doubted = 0;
+            }
+        } else if solved.is_some() {
+            doubted = 0;
+        }
         if solved.is_none() {
             *failures.entry(why.0).or_default() += 1;
         }

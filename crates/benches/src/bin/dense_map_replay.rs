@@ -77,6 +77,8 @@ struct Args {
     end: usize,
     max_weight: f32,
     carve_every: usize,
+    /// Halvings of the frame before the sweep: 1 is half size, 2 quarter.
+    halvings: usize,
 }
 
 fn parse_args() -> Result<Args, BoxError> {
@@ -100,8 +102,8 @@ fn parse_args() -> Result<Args, BoxError> {
         window: 45,
         voxel: 0.04,
         min_depth: 0.3,
-        max_depth: 6.0,
-        planes: 64,
+        max_depth: 12.0,
+        planes: 48,
         causal: false,
         snap_every: 5,
         min_weight: 3.0,
@@ -109,14 +111,17 @@ fn parse_args() -> Result<Args, BoxError> {
         confidence_weight: false,
         census_radius: 2,
         cost_radius: 2,
-        p2: 96,
-        min_margin: 0.15,
+        p2: 240,
+        min_margin: 0.25,
         silhouette_weight: 1.0,
         carving: true,
         start: 0,
         end: usize::MAX,
         max_weight: 16.0,
         carve_every: 3,
+        // Quarter size: on the test video it keeps the surface of half-size
+        // depth (census 3, 96 planes) at a sixteenth of the sweep time.
+        halvings: 2,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
@@ -151,6 +156,7 @@ fn parse_args() -> Result<Args, BoxError> {
             "--start" => args.start = value.parse()?,
             "--max-weight" => args.max_weight = value.parse()?,
             "--carve-every" => args.carve_every = value.parse()?,
+            "--halvings" => args.halvings = value.parse()?,
             "--end" => args.end = value.parse()?,
             _ => return Err(format!("unknown flag {flag}").into()),
         }
@@ -316,8 +322,12 @@ struct Kept {
 fn main() -> Result<(), BoxError> {
     let args = parse_args()?;
     let (calibration, poses) = load_map(&args.map)?;
-    let half = half_calibration(&calibration);
-    let (hw, hh) = (args.width / 2, args.height / 2);
+    let mut half = calibration;
+    let (mut hw, mut hh) = (args.width, args.height);
+    for _ in 0..args.halvings.max(1) {
+        half = half_calibration(&half);
+        (hw, hh) = (hw / 2, hh / 2);
+    }
 
     let mut sweep = PlaneSweep::new(PlaneSweepConfig {
         min_depth: args.min_depth,
@@ -397,10 +407,16 @@ fn main() -> Result<(), BoxError> {
         }
         if more {
             let mut grey = Vec::new();
-            downsample_half(
+            let (mut w, mut h) = downsample_half(
                 GreyImage::tight(&pixels, args.width, args.height)?,
                 &mut grey,
             )?;
+            for _ in 1..args.halvings.max(1) {
+                let mut smaller = Vec::new();
+                (w, h) = downsample_half(GreyImage::tight(&grey, w, h)?, &mut smaller)?;
+                grey = smaller;
+            }
+            debug_assert_eq!((w, h), (hw, hh));
             kept.push_back(Kept { frame, grey });
             while kept
                 .front()
