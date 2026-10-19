@@ -36,8 +36,19 @@ use crate::depth_map::{DepthMap, Rays};
 use crate::image::GreyImage;
 use crate::sgm::{PathRows, SgmPaths, aggregate};
 
+mod fill;
+pub use fill::{FillReport, PlaneFill, PlaneFillConfig};
+
 /// Most neighbour views one sweep takes.
 pub const MAX_SWEEP_VIEWS: usize = 16;
+
+/// Most sweep directions one sweep takes. Each is swept in both orientations,
+/// besides the fronto-parallel family.
+pub const MAX_SWEEP_DIRECTIONS: usize = 4;
+
+/// The most plane families of one sweep: fronto-parallel and two per
+/// direction.
+const FAMILY_SLOTS: usize = 1 + 2 * MAX_SWEEP_DIRECTIONS;
 
 /// The cost of a plane no neighbour sees (the highest cost).
 const UNSEEN_COST: u8 = u8::MAX;
@@ -83,6 +94,28 @@ pub struct PlaneSweepConfig {
     pub grid_step: usize,
     /// Plane spacing of the exactly projected warps.
     pub plane_step: usize,
+    /// Extra plane families: vectors in the reference frame (normalized
+    /// here). Each sweeps planes with that normal and with its opposite,
+    /// offset from the reference camera's centre over `min_depth..max_depth`
+    /// like the fronto-parallel planes, so a floor (the up axis) and a
+    /// ceiling are both swept. `None` for none: the fronto-parallel family
+    /// alone, which is then the whole sweep.
+    pub directions: [Option<[f64; 3]>; MAX_SWEEP_DIRECTIONS],
+    /// How the families' depths are chosen per pixel.
+    pub combine: FamilyCombine,
+}
+
+/// How a pixel's depth is chosen among the plane families of a sweep, each
+/// family already semi-global aggregated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FamilyCombine {
+    /// The plane of least aggregated cost over all families (the costs are
+    /// comparable: every family uses the same penalties and cost scale).
+    #[default]
+    Cost,
+    /// Each family picks its own plane, and the family whose winner has the
+    /// largest cost margin (confidence) wins.
+    Margin,
 }
 
 impl Default for PlaneSweepConfig {
@@ -101,6 +134,8 @@ impl Default for PlaneSweepConfig {
             min_margin: 0.0,
             grid_step: 4,
             plane_step: 4,
+            directions: [None; MAX_SWEEP_DIRECTIONS],
+            combine: FamilyCombine::Cost,
         }
     }
 }
@@ -121,6 +156,12 @@ impl PlaneSweepConfig {
         }
         if self.best_views == 0 || self.grid_step == 0 || self.plane_step == 0 {
             return invalid("plane sweep best_views, grid_step and plane_step must be positive");
+        }
+        for dir in self.directions.iter().flatten() {
+            let norm2: f64 = dir.iter().map(|v| v * v).sum();
+            if !(norm2.is_finite() && norm2 > 1e-12) {
+                return invalid("plane sweep directions must be non-zero finite vectors");
+            }
         }
         Ok(())
     }
@@ -215,6 +256,27 @@ pub struct PlaneSweep {
     volume: Vec<u8>,
     sums: Vec<i16>,
     rows: PathRows,
+    /// Per pixel, the dot product of the family's normal with the ray.
+    dots: Vec<f64>,
+    /// Per pixel, the best plane over the families swept so far.
+    candidates: Vec<Candidate>,
+}
+
+/// A pixel's best plane so far: its score (lower is better), depth and
+/// margin.
+#[derive(Clone, Copy, Debug)]
+struct Candidate {
+    score: f64,
+    z: f64,
+    margin: f32,
+}
+
+impl Candidate {
+    const NONE: Self = Self {
+        score: f64::INFINITY,
+        z: 0.0,
+        margin: 0.0,
+    };
 }
 
 impl PlaneSweep {
@@ -279,8 +341,6 @@ impl PlaneSweep {
         self.rays.update(calibration, width, height);
         self.xs.build(width, config.grid_step);
         self.ys.build(height, config.grid_step);
-        let (gw, gh) = (self.xs.nodes.len(), self.ys.nodes.len());
-        let grid_len = gw * gh;
         let views = neighbours.len();
         // Neighbour-from-reference transforms.
         let mut relative = core::mem::take(&mut self.relative);
@@ -315,7 +375,95 @@ impl PlaneSweep {
         let max_sum = bits * box_side * box_side;
 
         let k = config.best_views.min(views);
-        // The costs plane by plane, then transposed to pixel-major for SGM.
+        // Every plane family (the fronto-parallel one first) is swept and
+        // aggregated on its own; each pixel keeps its best plane over them.
+        let (families, family_count) = family_normals(&config, reference.reference_from_camera);
+        self.candidates.clear();
+        self.candidates.resize(pixels, Candidate::NONE);
+        for &normal in &families[..family_count] {
+            self.sweep_family(
+                normal,
+                &relative,
+                calibration,
+                &config,
+                neighbours,
+                (width, height),
+                volume_len,
+                max_sum,
+                k,
+            );
+        }
+        out.reset(width, height);
+        let mut valid = 0;
+        for i in 0..pixels {
+            let cand = self.candidates[i];
+            if cand.score == f64::INFINITY {
+                continue;
+            }
+            let ray = self.rays.rays[i];
+            let z = cand.z;
+            let point = Point3 {
+                x: ray[0] * z,
+                y: ray[1] * z,
+                z,
+            };
+            let seen = relative
+                .iter()
+                .filter(|pose| {
+                    let p = transform(pose, point);
+                    project_camera_point_checked(p, calibration).is_some_and(|px| {
+                        px.u >= 0.0
+                            && px.v >= 0.0
+                            && px.u <= (width - 1) as f64
+                            && px.v <= (height - 1) as f64
+                    })
+                })
+                .count();
+            if seen < config.min_views.max(1) {
+                continue;
+            }
+            out.depth[i] = z as f32;
+            out.confidence[i] = cand.margin;
+            out.views[i] = seen as u8;
+            valid += 1;
+        }
+        self.relative = relative;
+        Ok(SweepReport {
+            pixels,
+            valid,
+            planes,
+            views,
+        })
+    }
+
+    /// One plane family: the costs of its planes (normal `normal` in the
+    /// camera frame, planes offset over the depth range), aggregated, and
+    /// each pixel's best plane offered to `self.candidates`.
+    fn sweep_family(
+        &mut self,
+        normal: [f64; 3],
+        relative: &[Se3Transform],
+        calibration: &CameraCalibration,
+        config: &PlaneSweepConfig,
+        neighbours: &[SweepView<'_>],
+        (width, height): (usize, usize),
+        volume_len: usize,
+        max_sum: u32,
+        k: usize,
+    ) {
+        let pixels = width * height;
+        let planes = config.planes;
+        let grid_len = self.xs.nodes.len() * self.ys.nodes.len();
+        let views = neighbours.len();
+        // The plane's inverse depth along each ray is `plane inverse offset
+        // * dot`, so a ray that cannot meet the plane in front has dot <= 0.
+        self.dots.clear();
+        self.dots.extend(
+            self.rays
+                .rays
+                .iter()
+                .map(|r| normal[0] * r[0] + normal[1] * r[1] + normal[2]),
+        );
         self.planar.clear();
         self.planar.resize(volume_len, UNSEEN_COST);
         self.lower.clear();
@@ -329,13 +477,13 @@ impl PlaneSweep {
         for plane in 0..planes {
             if upper_plane == usize::MAX || plane > upper_plane {
                 if upper_plane == usize::MAX {
-                    self.control_grids(&relative, calibration, &config, 0, true);
+                    self.control_grids(relative, calibration, config, 0, true);
                 } else {
                     core::mem::swap(&mut self.lower, &mut self.upper);
                     lower_plane = upper_plane;
                 }
                 upper_plane = (lower_plane + step).min(planes - 1);
-                self.control_grids(&relative, calibration, &config, upper_plane, false);
+                self.control_grids(relative, calibration, config, upper_plane, false);
             }
             let t = if upper_plane > lower_plane {
                 (plane - lower_plane) as f32 / (upper_plane - lower_plane) as f32
@@ -347,7 +495,7 @@ impl PlaneSweep {
             self.counts.clear();
             self.counts.resize(pixels, 0);
             for (v, neighbour) in neighbours.iter().enumerate() {
-                self.view_cost(neighbour.image, v, grid_len, t, &config, max_sum, k);
+                self.view_cost(neighbour.image, v, grid_len, t, config, max_sum, k);
             }
             // The mean of each pixel's best views (the kept ones are first).
             let out = &mut self.planar[plane * pixels..(plane + 1) * pixels];
@@ -366,7 +514,6 @@ impl PlaneSweep {
         }
         transpose(&self.planar, pixels, planes, &mut self.volume);
 
-        // Aggregate and pick.
         let path_count = match config.paths {
             Some(paths) => {
                 aggregate(
@@ -389,11 +536,9 @@ impl PlaneSweep {
             }
         };
         let offset = path_count * i32::from(config.p2);
-        out.reset(width, height);
-        let mut valid = 0;
         for i in 0..pixels {
-            let ray = self.rays.rays[i];
-            if !ray[0].is_finite() {
+            let dot = self.dots[i];
+            if !(dot > 0.0 && self.rays.rays[i][0].is_finite()) {
                 continue;
             }
             let costs = &self.sums[i * planes..(i + 1) * planes];
@@ -413,47 +558,28 @@ impl PlaneSweep {
             // costs when they bracket the winner.
             let raw = &self.volume[i * planes..(i + 1) * planes];
             let position = refine_raw(raw, best).unwrap_or(position);
-            let rho = config.inverse_depth(position);
+            let rho = config.inverse_depth(position) * dot;
             if !(rho.is_finite() && rho > 0.0) {
                 continue;
             }
-            let z = 1.0 / rho;
-            let point = Point3 {
-                x: ray[0] * z,
-                y: ray[1] * z,
-                z,
+            let score = match config.combine {
+                FamilyCombine::Cost => f64::from(costs[best]),
+                FamilyCombine::Margin => -f64::from(margin),
             };
-            let seen = relative
-                .iter()
-                .filter(|pose| {
-                    let p = transform(pose, point);
-                    project_camera_point_checked(p, calibration).is_some_and(|px| {
-                        px.u >= 0.0
-                            && px.v >= 0.0
-                            && px.u <= (width - 1) as f64
-                            && px.v <= (height - 1) as f64
-                    })
-                })
-                .count();
-            if seen < config.min_views.max(1) {
-                continue;
+            let cand = &mut self.candidates[i];
+            if score < cand.score {
+                *cand = Candidate {
+                    score,
+                    z: 1.0 / rho,
+                    margin,
+                };
             }
-            out.depth[i] = z as f32;
-            out.confidence[i] = margin;
-            out.views[i] = seen as u8;
-            valid += 1;
         }
-        self.relative = relative;
-        Ok(SweepReport {
-            pixels,
-            valid,
-            planes,
-            views,
-        })
     }
 
-    /// The warp grids of every view at control plane `plane`, into the
-    /// lower or the upper grids.
+    /// The warp grids of every view at control plane `plane` (its inverse
+    /// offset, the same for every family), into the lower or the upper
+    /// grids. A node whose ray cannot meet the plane in front is `NaN`.
     fn control_grids(
         &mut self,
         relative: &[Se3Transform],
@@ -462,7 +588,7 @@ impl PlaneSweep {
         plane: usize,
         lower: bool,
     ) {
-        let rho = config.inverse_depth(plane as f64);
+        let inverse_offset = config.inverse_depth(plane as f64);
         let (gw, gh) = (self.xs.nodes.len(), self.ys.nodes.len());
         let width = self.xs.cell.len();
         let grids = if lower {
@@ -474,13 +600,14 @@ impl PlaneSweep {
             for (j, &ny) in self.ys.nodes.iter().enumerate() {
                 for (i, &nx) in self.xs.nodes.iter().enumerate() {
                     let ray = self.rays.rays[ny * width + nx];
-                    let z = 1.0 / rho;
-                    let point = Point3 {
-                        x: ray[0] * z,
-                        y: ray[1] * z,
-                        z,
-                    };
-                    grid[j * gw + i] = if ray[0].is_finite() {
+                    let dot = self.dots[ny * width + nx];
+                    grid[j * gw + i] = if ray[0].is_finite() && dot > 0.0 {
+                        let z = 1.0 / (inverse_offset * dot);
+                        let point = Point3 {
+                            x: ray[0] * z,
+                            y: ray[1] * z,
+                            z,
+                        };
                         project_camera_point_checked(transform(pose, point), calibration)
                             .map_or([f32::NAN; 2], |p| [p.u as f32, p.v as f32])
                     } else {
@@ -591,10 +718,32 @@ impl PlaneSweep {
     }
 }
 
+/// The unit normals of the plane families of a sweep, in the reference
+/// camera's frame: fronto-parallel first, then each direction and its
+/// opposite. Returns the normals and their count.
+fn family_normals(
+    config: &PlaneSweepConfig,
+    reference_from_camera: Se3Transform,
+) -> ([[f64; 3]; FAMILY_SLOTS], usize) {
+    let mut out = [[0.0, 0.0, 1.0]; FAMILY_SLOTS];
+    let mut count = 1;
+    let m = &reference_from_camera.rotation.m;
+    for dir in config.directions.iter().flatten() {
+        let norm = dir.iter().map(|v| v * v).sum::<f64>().sqrt();
+        let world = dir.map(|v| v / norm);
+        // The reference frame's direction in the camera frame: `R^T n`.
+        let n = [0, 1, 2].map(|i| m[0][i] * world[0] + m[1][i] * world[1] + m[2][i] * world[2]);
+        out[count] = n;
+        out[count + 1] = n.map(|v| -v);
+        count += 2;
+    }
+    (out, count)
+}
+
 /// The bilinear sample of `image` at `(x, y)` (inside the image) with
 /// 8-bit weights, rounded.
 #[inline]
-fn sample_fixed(image: GreyImage<'_>, x: f32, y: f32) -> u8 {
+pub(super) fn sample_fixed(image: GreyImage<'_>, x: f32, y: f32) -> u8 {
     let (xi, yi) = ((x * 256.0) as u32, (y * 256.0) as u32);
     let (mut x0, mut fx) = ((xi >> 8) as usize, xi & 255);
     let (mut y0, mut fy) = ((yi >> 8) as usize, yi & 255);

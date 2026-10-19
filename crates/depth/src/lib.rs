@@ -45,7 +45,10 @@ pub use stereo::{
     BmPreFilter, DISP_SCALE, DISP_SHIFT, RectifiedStereo, SgbmMode, StereoBm, StereoBmConfig,
     StereoSgbm, StereoSgbmConfig, disparity_to_depth_map,
 };
-pub use sweep::{MAX_SWEEP_VIEWS, PlaneSweep, PlaneSweepConfig, SweepReport, SweepView};
+pub use sweep::{
+    FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, MAX_SWEEP_VIEWS, PlaneFill, PlaneFillConfig,
+    PlaneSweep, PlaneSweepConfig, SweepReport, SweepView,
+};
 
 #[cfg(test)]
 mod tests;
