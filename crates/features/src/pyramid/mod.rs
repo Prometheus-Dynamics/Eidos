@@ -380,6 +380,8 @@ pub(crate) struct PaddedView<'a> {
 }
 
 impl PaddedView<'_> {
+    /// The pixel at `(x, y)`, for the tests (the kernels read rows).
+    #[cfg(test)]
     #[inline]
     pub(crate) fn at(&self, x: isize, y: isize) -> u8 {
         self.data[(self.origin as isize + y * self.stride as isize + x) as usize]
