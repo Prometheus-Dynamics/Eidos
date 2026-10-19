@@ -18,5 +18,21 @@ default = ["std"]
 std = ["eidos-calibration/std", "eidos-core/std"]
 serde = ["std", "dep:serde", "eidos-calibration/serde"]
 
-[lints]
-workspace = true
+[lints.rust]
+# `deny`, not the workspace's `forbid`: the allocation-counting test installs
+# a global allocator, which needs `unsafe`. The library itself has none.
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_lifetimes = "deny"
+unused_attributes = "deny"
+
+[lints.clippy]
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+manual_checked_ops = "allow"
+chunks_exact_to_as_chunks = "allow"
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"

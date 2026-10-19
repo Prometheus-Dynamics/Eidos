@@ -23,6 +23,12 @@
 //! - **Pose graphs.** [`PoseGraph`] wraps a graph of poses and relative
 //!   constraints with timestamps, seeds poses from the constraints, and
 //!   fixes the gauge.
+//! - **Similarity pose graphs.** [`Sim3PoseGraph`] does the same for
+//!   similarities (a rotation, translation and scale per node), so a
+//!   monocular map's scale drift can be corrected by a loop.
+//!   [`correct_loops`] is the common use: keyframe SE(3) poses, a chain
+//!   noise model and loop closures in, corrected poses and per-keyframe
+//!   scales out. Its module docs and docs/pose.md explain the model.
 //!
 //! The caller owns the graph and the solver: the graph holds the problem and
 //! its current values, the solver holds reusable scratch and the analysis of
@@ -43,23 +49,31 @@ mod constraints;
 mod factors;
 mod graph;
 mod linalg;
+mod loop_correction;
 mod pose_graph;
+mod sim3_graph;
 mod solver;
 
 pub use constraints::{
-    LandmarkPrior, PixelObservation, PosePrior, RelativePoseConstraint, Timestamp,
-    diagonal_information, information_from_covariance, pose_information,
+    LandmarkPrior, PixelObservation, PosePrior, RelativePoseConstraint, Sim3Constraint, Sim3Prior,
+    Timestamp, diagonal_information, information_from_covariance, pose_information,
+    sim3_information,
 };
 pub use eidos_calibration::{
-    Matrix3, Matrix6, RobustLoss, Se3Transform, Vector3, Vector6, se3_act, se3_adjoint,
-    se3_compose, se3_exp, se3_identity, se3_inverse, se3_left_jacobian, se3_left_jacobian_inverse,
-    se3_log, se3_retract, se3_right_jacobian, se3_right_jacobian_inverse, so3_exp, so3_hat,
-    so3_left_jacobian, so3_left_jacobian_inverse, so3_log, so3_right_jacobian,
-    so3_right_jacobian_inverse, so3_vee,
+    Matrix3, Matrix6, Matrix7, RobustLoss, Se3Transform, Sim3Transform, Vector3, Vector6, Vector7,
+    se3_act, se3_adjoint, se3_compose, se3_exp, se3_identity, se3_inverse, se3_left_jacobian,
+    se3_left_jacobian_inverse, se3_log, se3_retract, se3_right_jacobian,
+    se3_right_jacobian_inverse, sim3_act, sim3_adjoint, sim3_compose, sim3_exp, sim3_from_se3,
+    sim3_identity, sim3_inverse, sim3_log, sim3_retract, so3_exp, so3_hat, so3_left_jacobian,
+    so3_left_jacobian_inverse, so3_log, so3_right_jacobian, so3_right_jacobian_inverse, so3_vee,
 };
 pub use graph::{CameraId, FactorGraph, FactorId, GraphError, LandmarkId, PoseId, RigCamera};
 pub use linalg::Ordering;
+pub use loop_correction::{
+    ChainNoise, LoopConstraint, LoopCorrection, chain_from_keyframes, correct_loops,
+};
 pub use pose_graph::PoseGraph;
+pub use sim3_graph::{Sim3Config, Sim3Error, Sim3NodeId, Sim3PoseGraph, Sim3Report};
 pub use solver::{
     IterationRecord, LinearSolver, Method, SolveReport, Solver, SolverConfig, Termination,
 };

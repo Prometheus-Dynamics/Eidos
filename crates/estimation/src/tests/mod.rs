@@ -5,6 +5,7 @@ mod degenerate;
 mod jacobians;
 mod linalg;
 mod pose_graph;
+mod sim3_graph;
 
 use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, RotationMatrix3,

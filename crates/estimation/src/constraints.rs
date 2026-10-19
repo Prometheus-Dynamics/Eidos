@@ -17,7 +17,7 @@
 //! pose's own frame.
 
 use crate::linalg::small::{cholesky_lower, inverse_from_cholesky};
-use eidos_calibration::{PixelCoordinate, Point3, Se3Transform};
+use eidos_calibration::{PixelCoordinate, Point3, Se3Transform, Sim3Transform};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
@@ -252,4 +252,79 @@ pub fn pose_information(translation_sigma: f64, rotation_sigma: f64) -> [[f64; 6
     let t = translation_sigma;
     let r = rotation_sigma;
     diagonal_information([t, t, t, r, r, r])
+}
+
+/// A similarity between two nodes of a [`crate::Sim3PoseGraph`]: the
+/// second node's similarity in the first node's frame, with the information
+/// of that measurement over `[rho, phi, sigma]` (translation, rotation, and
+/// the log-scale, see `eidos_calibration::sim3_log`). The residual is the
+/// relative similarity's own `(t, phi, ln s)`, so a rigid measurement is
+/// one with scale 1 and `sigma` the scale's information.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Sim3Constraint {
+    pub measurement: Sim3Transform,
+    pub information: [[f64; 7]; 7],
+}
+
+impl Sim3Constraint {
+    pub fn new(measurement: Sim3Transform, information: [[f64; 7]; 7]) -> Self {
+        Self {
+            measurement,
+            information,
+        }
+    }
+
+    /// With independent translation, rotation and log-scale standard
+    /// deviations (metres and radians, and a dimensionless log-scale).
+    pub fn isotropic(
+        measurement: Sim3Transform,
+        translation_sigma: f64,
+        rotation_sigma: f64,
+        scale_sigma: f64,
+    ) -> Self {
+        Self::new(
+            measurement,
+            sim3_information(translation_sigma, rotation_sigma, scale_sigma),
+        )
+    }
+}
+
+/// A node's similarity in the reference frame, with its information over
+/// `[rho, phi, sigma]`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Sim3Prior {
+    pub pose: Sim3Transform,
+    pub information: [[f64; 7]; 7],
+}
+
+impl Sim3Prior {
+    pub fn new(pose: Sim3Transform, information: [[f64; 7]; 7]) -> Self {
+        Self { pose, information }
+    }
+
+    pub fn isotropic(
+        pose: Sim3Transform,
+        translation_sigma: f64,
+        rotation_sigma: f64,
+        scale_sigma: f64,
+    ) -> Self {
+        Self::new(
+            pose,
+            sim3_information(translation_sigma, rotation_sigma, scale_sigma),
+        )
+    }
+}
+
+/// A diagonal Sim(3) information from translation, rotation and log-scale
+/// standard deviations.
+pub fn sim3_information(
+    translation_sigma: f64,
+    rotation_sigma: f64,
+    scale_sigma: f64,
+) -> [[f64; 7]; 7] {
+    let t = translation_sigma;
+    let r = rotation_sigma;
+    diagonal_information([t, t, t, r, r, r, scale_sigma])
 }

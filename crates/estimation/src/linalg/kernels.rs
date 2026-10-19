@@ -180,6 +180,8 @@ pub(crate) fn sub_abt(
         (6, 3, 3) => abt::<6, 3, 3>(values, target, a, b, lower),
         (3, 6, 3) => abt::<3, 6, 3>(values, target, a, b, lower),
         (3, 3, 3) => abt::<3, 3, 3>(values, target, a, b, lower),
+        // Similarity (Sim(3)) pose graphs: 7-dimensional blocks.
+        (7, 7, 7) => abt::<7, 7, 7>(values, target, a, b, lower),
         _ => {
             for x in 0..d1 {
                 let end = if lower { x + 1 } else { d2 };
