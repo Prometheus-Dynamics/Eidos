@@ -627,3 +627,44 @@ fn optical_and_flu_frame_helpers_round_trip() {
     let back = rotation_matrix_from_quaternion(q);
     assert!(rotation_angle_between(&back, &turn.rotation) < 1e-12);
 }
+
+#[test]
+fn pose_covariance_predicts_the_spread_of_noisy_solutions() {
+    let mut rng = Rng(0x7a9_0003);
+    let calibration = pinhole();
+    let truth = pose(rotation([0.0, 1.0, 0.0], 0.3), [0.05, -0.02, 1.2]);
+    let clean = render(&truth, &calibration).expect("visible tag");
+    let sigma = 0.5;
+    let predicted = eidos_aruco::pose_covariance(truth, SIDE, &calibration, sigma)
+        .expect("a well-posed tag has a covariance");
+    let scaled =
+        eidos_aruco::pose_covariance(truth, SIDE, &calibration, 2.0 * sigma).expect("covariance");
+    for i in 0..6 {
+        for j in 0..6 {
+            assert!(
+                (predicted[i][j] - predicted[j][i]).abs() <= 1e-12 * (1.0 + predicted[i][j].abs())
+            );
+            assert!(
+                (scaled[i][j] - 4.0 * predicted[i][j]).abs() <= 1e-9 * (1.0 + scaled[i][j].abs())
+            );
+        }
+        assert!(predicted[i][i] > 0.0, "diagonal {i}");
+    }
+    let (mut dx, mut dz) = (Vec::new(), Vec::new());
+    for _ in 0..400 {
+        let mut corners = clean;
+        add_noise(&mut corners, &mut rng, sigma);
+        let solution = solve_tag(3, &corners, &calibration);
+        let found = solution.camera_from_tag_best().translation;
+        dx.push(found.x - truth.translation.x);
+        dz.push(found.z - truth.translation.z);
+    }
+    let spread = |values: &[f64]| {
+        let mean = values.iter().sum::<f64>() / values.len() as f64;
+        (values.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / (values.len() - 1) as f64).sqrt()
+    };
+    let ratio_x = spread(&dx) / predicted[3][3].sqrt();
+    let ratio_z = spread(&dz) / predicted[5][5].sqrt();
+    assert!((0.8..1.25).contains(&ratio_x), "x spread ratio {ratio_x}");
+    assert!((0.8..1.25).contains(&ratio_z), "z spread ratio {ratio_z}");
+}

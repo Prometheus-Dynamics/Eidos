@@ -1,4 +1,4 @@
-mod corner_refine;
+pub(crate) mod corner_refine;
 mod decode_quad;
 pub(crate) mod luma_plane;
 pub(crate) mod validate;
