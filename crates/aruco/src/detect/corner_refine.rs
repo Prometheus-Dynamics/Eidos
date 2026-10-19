@@ -36,6 +36,7 @@ const MIN_SIDE_LENGTH: f32 = 8.0;
 /// edge points leave the first polish noisier, one from
 /// [`ONE_POLISH_SIDE`] px of mean side up.
 const POLISH_PASSES: usize = 2;
+fn xpf(k: &str, d: f32) -> f32 { std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d) }
 const ONE_POLISH_SIDE: f32 = 32.0;
 /// Polish window radius as a fraction of the side, and its smallest value.
 const POLISH_RATE: f32 = 0.1;
@@ -324,7 +325,7 @@ fn polish<C: StageLapLive>(
     let passes = if perimeter >= 4.0 * ONE_POLISH_SIDE {
         1
     } else {
-        POLISH_PASSES
+        xpf("EIDOS_XP_PASSES", 2.0) as usize
     };
     for _ in 1..passes {
         match refine_pass_timed(plane, current, pass, config, clock, phases) {
@@ -422,9 +423,9 @@ fn refine_pass_timed<C: StageLapLive>(
         .min(((MAX_PROFILE - 1) as f32 * PROFILE_STEP) * 0.5);
         max_radius = max_radius.max(side_radius);
         let (samples, span) = if centroid {
-            ((length as usize).clamp(8, max_samples.max(8)), 0.9)
+            (((length * xpf("EIDOS_XP_DENSITY", 1.0)) as usize).clamp(8, max_samples.max(8)), 0.9)
         } else {
-            (((length / 2.0) as usize).clamp(4, max_samples), 0.7)
+            (((length * xpf("EIDOS_XP_WIDE", 0.5)) as usize).clamp(4, max_samples), 0.7)
         };
         let mut count = 0usize;
         for k in 0..samples {
