@@ -99,8 +99,8 @@ measure.
   neighbouring voxel centres whose corners are all observed (cubes on a
   block's far faces reach into the neighbouring blocks). A vertex lies on a
   cube edge where the linear interpolation of the two corner values crosses
-  zero; it is keyed by the edge's global voxel and axis, so every triangle
-  on that edge shares it. Normals are interpolated from the corners' central
+  zero; it belongs to the block holding the edge's lower voxel, so every
+  triangle on that edge shares it. Normals are interpolated from the corners' central
   differences of the TSDF, grey likewise. Triangles wind counter-clockwise
   seen from outside.
 - **The case table** is not the classic hand-written one. It is derived at
@@ -118,6 +118,21 @@ measure.
   zero (about one point per voxel of surface), moved onto the zero level
   along the gradient as far as the linear crossing on the axis nearest the
   gradient puts it.
+- **Blocks and incremental extraction.** The extraction is per block: a
+  block's mesh (its owned vertices, and its triangles naming their owners by
+  block and rank) or its surface points are kept by `MeshExtractor` and
+  `CloudExtractor`. A call rebuilds only the blocks integration changed since
+  its last call, found from the per-block stamp the integrator already
+  writes, and the blocks around each of them (a block's output reads its 26
+  neighbours); the flat mesh is then assembled from the blocks. The output is
+  exactly a fresh extraction's, as the tests check, though vertex numbering
+  differs from the earlier single-pass version (positions and triangles are
+  the same). A block reads its neighbourhood through a 27-entry neighbour
+  table that the volume keeps as blocks are allocated, copied into a padded
+  11x11x11 array with per-row bitmasks of observed and negative voxels, so
+  cubes and edges with a sign change are found by bit operations.
+  `extract_surface_points` keeps its signature and order; a one-shot call
+  allocates nothing once the cloud has its capacity.
 - `Raycaster::render` renders depth (`z`), normal (camera frame) and grey
   images from any pose and calibration. Rays are clipped to the box the
   blocks span, walk the block grid skipping unallocated blocks, step through
@@ -167,16 +182,29 @@ Known limits, inherent to projective TSDF fusion:
 `cargo run --release -p eidos-reconstruction --example integrate_timing`
 integrates 1280x800 depth at 3 cm voxels (truncation 12 cm) into a 6x5x3 m
 room holding a sphere and two boxes, the camera walking 1 cm per frame. On a
-Ryzen 9 5900X core (busy host, median of 59 frames):
+Ryzen 9 5900X core (busy host, median of 59 frames; the extraction rows are
+the median of 5 runs, and the large-volume rows below the minimum of 15):
 
 | | Pinhole (fx 900) | Fisheye (fx 400) |
 | --- | --- | --- |
 | Integration per frame | 45 ms (about 900 blocks in view) | 119 ms (about 2,350 blocks) |
 | Building the pixel rays (once per calibration) | 125 ms | 235 ms |
 | Raycast 1280x800 | 0.74 s | 0.62 s |
-| Marching cubes | 18 ms (62,500 triangles) | 42 ms (206,000) |
-| Surface points | 15 ms | 33 ms |
+| Marching cubes, from scratch | 5.5 ms (62,500 triangles) | 18 ms (207,000) |
+| Surface points, from scratch | 3.7 ms | 12 ms |
+| Marching cubes, kept extractor after 5 frames | 5.3 ms (865 of 931 blocks rebuilt) | 17 ms (2,320 of 2,418) |
+| Surface points, kept extractor after 5 frames | 3.7 ms | 12 ms |
 | Binary PLY / web layout | 0.6 / 0.8 ms | 1.7 / 2.2 ms |
+
+The walk changes nearly every block between keyframes, so a kept extractor
+saves little there. `cargo run --release -p eidos-reconstruction --example
+surface_timing` builds a larger volume (3,465 blocks at 4 cm, a room scanned
+by noisy depth) and times the surface from scratch and after each further
+frame. Against the previous single-pass kernels on the same machine: marching
+cubes from scratch 30-42 ms against 70-74 ms (1.8-2.3x), surface points 23-25
+ms against 70 ms (about 3x), and marching cubes after one frame 15-21 ms
+against 67-71 ms (3-4x). The gap to 3x for marching cubes is the padded
+gather and mask pass, about two thirds of it; the neighbour reads are a third of that.
 
 Integration is about half allocation (per pixel) and half the voxel update
 (per voxel; the fisheye's projection and wider view cost more there); a
