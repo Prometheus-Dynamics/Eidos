@@ -517,12 +517,17 @@ fn harris_sums(image: PaddedView<'_>, x0: isize, y0: isize) -> (i32, i32, i32) {
     // the Sobel sums above, regrouped (integers, so exact).
     let mut d = [[0i32; W]; W + 2];
     let mut sm = [[0i32; W]; W + 2];
+    let (data, origin, stride) = image.raw();
     for (row, y) in (y0 - r - 1..=y0 + r + 1).enumerate() {
-        for (col, x) in (x0 - r..=x0 + r).enumerate() {
+        // The block's row with one pixel either side: `line[col + 1]` is
+        // column `x0 - r + col`, with its neighbours at `col` and `col + 2`.
+        let start = (origin as isize + y * stride as isize + x0 - r - 1) as usize;
+        let line = &data[start..start + W + 2];
+        for (col, window) in line.windows(3).enumerate() {
             let (l, c, rr) = (
-                i32::from(image.at(x - 1, y)),
-                i32::from(image.at(x, y)),
-                i32::from(image.at(x + 1, y)),
+                i32::from(window[0]),
+                i32::from(window[1]),
+                i32::from(window[2]),
             );
             d[row][col] = rr - l;
             sm[row][col] = l + 2 * c + rr;
@@ -595,19 +600,31 @@ fn ic_moments(
 ) -> (i32, i32) {
     let half = half_patch as isize;
     let (mut m01, mut m10) = (0i32, 0i32);
-    for u in -half..=half {
-        m10 += u as i32 * i32::from(image.at(x + u, y));
+    // Rows of the patch as slices: `row(v)` is the pixels `x - d ..= x + d`
+    // of row `y + v` (sign-aware), whose u-th entry is column `x + u`.
+    let (data, origin, stride) = image.raw();
+    let centre = (origin as isize + y * stride as isize + x) as usize;
+    let stride = stride as isize;
+    let row_at = |offset: isize, d: isize| -> &[u8] {
+        let start = (centre as isize + offset - d) as usize;
+        &data[start..start + (2 * d + 1) as usize]
+    };
+    {
+        let line = row_at(0, half);
+        for (i, &p) in line.iter().enumerate() {
+            m10 += (i as i32 - half as i32) * i32::from(p);
+        }
     }
     for v in 1..=half {
         let d = umax[v as usize] as isize;
+        let below = row_at(v * stride, d);
+        let above = row_at(-v * stride, d);
         let mut v_sum = 0i32;
-        for u in -d..=d {
-            let (p, m) = (
-                i32::from(image.at(x + u, y + v)),
-                i32::from(image.at(x + u, y - v)),
-            );
+        for (i, (&p, &m)) in below.iter().zip(above).enumerate() {
+            let (p, m) = (i32::from(p), i32::from(m));
+            let u = i as i32 - d as i32;
             v_sum += p - m;
-            m10 += u as i32 * (p + m);
+            m10 += u * (p + m);
         }
         m01 += v as i32 * v_sum;
     }
