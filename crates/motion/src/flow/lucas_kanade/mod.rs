@@ -288,10 +288,15 @@ mod clock {
 /// Stage clocks: real under the `stage-timing` feature, zero otherwise.
 #[cfg(not(feature = "stage-timing"))]
 mod clock {
-    pub(super) type Mark = ();
+    /// No time is kept: a zero-sized mark, so timed code reads the same in
+    /// both builds.
+    #[derive(Clone, Copy)]
+    pub(super) struct Mark;
 
     #[inline]
-    pub(super) fn mark() -> Mark {}
+    pub(super) fn mark() -> Mark {
+        Mark
+    }
 
     #[inline]
     pub(super) fn elapsed_ns(_mark: Mark) -> u64 {
