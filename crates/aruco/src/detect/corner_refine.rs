@@ -620,3 +620,146 @@ fn intersect(first: Line, second: Line) -> Option<PointF> {
 fn distance(a: PointF, b: PointF) -> f32 {
     (a.x - b.x).hypot(a.y - b.y)
 }
+
+/// Experiment: the current refiner's quad entry, for the accuracy harness.
+#[cfg(test)]
+pub(crate) fn refine_quad_plane(
+    plane: StridedLuma<'_>,
+    quad: &ArucoQuad,
+    config: CornerRefinerConfig,
+) -> RefinedQuad {
+    refine_quad(plane, quad, config, &mut CornerRefineReport::default())
+}
+
+#[cfg(test)]
+/// Experiment: every pixel of a band around each side votes for its line.
+/// Samples on a 1 px grid across the side's middle 80 %, perpendicular
+/// offsets -`radius`..=`radius` px; each sample's weight is the squared
+/// outward luma step (dark to light only), and each side is one weighted
+/// total least squares fit. Two passes; the second re-centres on the first.
+pub(crate) fn refine_quad_band(
+    plane: StridedLuma<'_>,
+    quad: &ArucoQuad,
+    config: CornerRefinerConfig,
+) -> RefinedQuad {
+    let coarse = RefinedQuad::unrefined(quad).corners;
+    let mut current = coarse;
+    for radius in [BAND_RADIUS, BAND_RADIUS_LAST] {
+        match band_pass(plane, current, radius) {
+            Some(next) => current = next,
+            None => {
+                return RefinedQuad {
+                    corners: coarse,
+                    refined: false,
+                };
+            }
+        }
+    }
+    let _ = config;
+    RefinedQuad {
+        corners: current,
+        refined: true,
+    }
+}
+
+/// Band half-width of the first and second band pass, in pixels.
+#[cfg(test)]
+const BAND_RADIUS: i32 = 3;
+#[cfg(test)]
+const BAND_RADIUS_LAST: i32 = 2;
+
+#[cfg(test)]
+fn band_pass(plane: StridedLuma<'_>, corners: [PointF; 4], radius: i32) -> Option<[PointF; 4]> {
+    let centre = PointF {
+        x: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) * 0.25,
+        y: (corners[0].y + corners[1].y + corners[2].y + corners[3].y) * 0.25,
+    };
+    let mut lines = [Line {
+        point: PointF::default(),
+        dir: PointF::default(),
+    }; 4];
+    for side in 0..4 {
+        let (a, b) = (corners[side], corners[(side + 1) % 4]);
+        let length = distance(a, b);
+        if length.is_nan() || length < MIN_SIDE_LENGTH {
+            return None;
+        }
+        let dir = PointF {
+            x: (b.x - a.x) / length,
+            y: (b.y - a.y) / length,
+        };
+        let mut normal = PointF {
+            x: -dir.y,
+            y: dir.x,
+        };
+        let mid = PointF {
+            x: (a.x + b.x) * 0.5,
+            y: (a.y + b.y) * 0.5,
+        };
+        if (mid.x - centre.x) * normal.x + (mid.y - centre.y) * normal.y < 0.0 {
+            normal = PointF {
+                x: -normal.x,
+                y: -normal.y,
+            };
+        }
+        // Accumulators relative to the side's midpoint, in f64.
+        let (mut total, mut sum_x, mut sum_y) = (0.0f64, 0.0f64, 0.0f64);
+        let (mut sum_xx, mut sum_xy, mut sum_yy) = (0.0f64, 0.0f64, 0.0f64);
+        let steps = (length * 0.8) as i32;
+        for k in 0..=steps {
+            let t = 0.1 * length + k as f32 * (0.8 * length / steps.max(1) as f32);
+            let along = PointF {
+                x: a.x + dir.x * t,
+                y: a.y + dir.y * t,
+            };
+            for s in -radius..=radius {
+                let offset = s as f32;
+                let q = PointF {
+                    x: along.x + normal.x * offset,
+                    y: along.y + normal.y * offset,
+                };
+                let outside = plane.bilinear(q.x + normal.x, q.y + normal.y);
+                let inside = plane.bilinear(q.x - normal.x, q.y - normal.y);
+                let step = f64::from(outside - inside);
+                if step <= 0.0 {
+                    continue;
+                }
+                let w = step * step;
+                let (x, y) = (f64::from(q.x - mid.x), f64::from(q.y - mid.y));
+                total += w;
+                sum_x += w * x;
+                sum_y += w * y;
+                sum_xx += w * x * x;
+                sum_xy += w * x * y;
+                sum_yy += w * y * y;
+            }
+        }
+        if total <= 0.0 {
+            return None;
+        }
+        let (mx, my) = (sum_x / total, sum_y / total);
+        let sxx = sum_xx - total * mx * mx;
+        let sxy = sum_xy - total * mx * my;
+        let syy = sum_yy - total * my * my;
+        let angle = 0.5 * (2.0 * sxy).atan2(sxx - syy);
+        lines[side] = Line {
+            point: PointF {
+                x: (mx as f32) + mid.x,
+                y: (my as f32) + mid.y,
+            },
+            dir: PointF {
+                x: angle.cos() as f32,
+                y: angle.sin() as f32,
+            },
+        };
+    }
+    let mut refined = [PointF::default(); 4];
+    for corner in 0..4 {
+        let point = intersect(lines[(corner + 3) % 4], lines[corner])?;
+        if distance(point, corners[corner]) > 2.0 * radius as f32 + 2.0 {
+            return None;
+        }
+        refined[corner] = point;
+    }
+    Some(refined)
+}

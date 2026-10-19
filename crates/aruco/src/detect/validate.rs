@@ -92,7 +92,7 @@ pub enum MarkerRejectReason {
     PerimeterTooSmall,
     CornersTooClose,
     /// A border candidate has more grid cells off the frame than
-    /// [`MAX_OFF_FRAME_PERCENT`] allows.
+    /// `MAX_OFF_FRAME_PERCENT` allows.
     TooManyOffFrameCells,
     /// More corrected bits than `error_correction_percent` allows.
     TooManyCorrections,
