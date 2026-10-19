@@ -67,6 +67,9 @@ use eidos_features::{
 
 type BoxError = Box<dyn std::error::Error>;
 
+/// Every tag sighting, the frame count, and the PNG thumbnails by frame.
+type Detections = (Vec<Sighting>, usize, BTreeMap<usize, Vec<u8>>);
+
 /// One detected tag in one frame.
 #[derive(Clone, Copy)]
 struct Sighting {
@@ -142,7 +145,7 @@ fn parse() -> Result<Args, BoxError> {
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
-    if !(args.tag_size > 0.0) {
+    if args.tag_size.is_nan() || args.tag_size <= 0.0 {
         return Err("--tag-size METRES is required".into());
     }
     Ok(args)
@@ -232,10 +235,7 @@ fn thumbnail(pixels: &[u8], width: usize, height: usize, factor: usize) -> Vec<u
 }
 
 /// Step 1: every frame's tags, and the viewer's thumbnails (PNG).
-fn detect(
-    args: &Args,
-    frames: &mut Frames,
-) -> Result<(Vec<Sighting>, usize, BTreeMap<usize, Vec<u8>>), BoxError> {
+fn detect(args: &Args, frames: &mut Frames) -> Result<Detections, BoxError> {
     let mut params = TrackedDetectorParams::from_params(&[]);
     params.dictionary = args.dictionary;
     let mut detector = params.detector();
