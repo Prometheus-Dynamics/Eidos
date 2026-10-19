@@ -225,18 +225,22 @@ fn the_single_node_on_sliced_frames_reports_what_it_reports_for_complete_ones() 
 }
 
 #[test]
-fn a_sliced_frame_that_fails_is_an_error_and_the_next_frames_go_on() {
+fn a_sliced_frame_that_fails_is_dropped_and_the_next_frames_go_on() {
     let mut whole = graph(true);
     let mut sliced_graph = graph(true);
     for index in 0..6 {
         let complete = Arc::new(scene(index));
         if index == 3 {
-            // The failed frame: an error, and the tracks as they were.
+            // The failed frame: dropped, with no outputs, and the tracks as
+            // they were.
             let (frame, writer) = sliced(&complete, Duration::from_micros(200), true);
             sliced_graph.push_payload(ports::FRAME, shared_frame_payload(frame));
-            assert!(sliced_graph.tick().is_err(), "frame {index} failed");
+            let telemetry = sliced_graph.tick().expect("a failed frame is dropped, not an error");
             writer.join().expect("writer");
-            drain(&mut sliced_graph);
+            assert_eq!(telemetry.recovery().dropped_inputs, 1, "frame {index} dropped");
+            for port in [ports::DETECTIONS, ports::REJECTED, ports::REFINED_CORNERS] {
+                assert!(sliced_graph.take_payload(port).is_none(), "frame {index}: nothing on {port}");
+            }
             continue;
         }
         let expected = run_graph(&mut whole, &complete);
@@ -244,13 +248,6 @@ fn a_sliced_frame_that_fails_is_an_error_and_the_next_frames_go_on() {
         let actual = run_graph(&mut sliced_graph, &frame);
         writer.join().expect("writer");
         assert_eq!(actual, expected, "frame {index}");
-    }
-}
-
-/// Drops what a failed tick left on the outputs.
-fn drain(graph: &mut HostGraph<HandlerRegistry>) {
-    for port in [ports::DETECTIONS, ports::REJECTED, ports::REFINED_CORNERS] {
-        let _ = graph.take_payload(port);
     }
 }
 

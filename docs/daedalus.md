@@ -515,9 +515,12 @@ count. `eidos:detectors.tracked_detect` starts on such a frame at once. The
 rows final when it runs start the work they allow, each later slice the
 work it allows (`TrackedTagDetector::begin_frame`, `rows_ready`), and only
 the rest is left once the frame completes (`finish`). Its detections are
-exactly those of the complete frame. A frame that fails is an error and
-leaves the tracks as they were; so is one whose rows stop arriving for half
-a second. A sliced frame without the level companion is read once complete.
+exactly those of the complete frame. A frame that fails, or whose rows stop
+arriving for half a second, is a dropped input (`NodeError::InputDropped`,
+"frame failed while its rows were being written" or "frame stalled: no rows
+for 500 ms"): the tick goes on without that frame's outputs, the host counts
+it in `ExecutionTelemetry::recovery().dropped_inputs`, and the tracks are as
+they were. A sliced frame without the level companion is read once complete.
 Every other Eidos node that reads a frame waits for it to complete first,
 the catalog nodes and the tracked group's stages included, so a graph never
 reads rows that are not final. The group gains nothing from a sliced frame:

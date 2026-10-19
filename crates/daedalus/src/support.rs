@@ -16,7 +16,8 @@ pub(crate) const FRAME_WAIT: Duration = Duration::from_millis(500);
 /// returns at once for any other frame. Every node reading a frame's pixels
 /// calls it first, so no node reads rows that are not final; only
 /// `detectors.tracked_detect` starts on a sliced frame's first rows. A frame
-/// that fails, or does not complete within [`FRAME_WAIT`], is an error.
+/// that fails, or does not complete within [`FRAME_WAIT`], is a dropped
+/// input ([`frame_failed`], [`frame_stalled`]).
 pub(crate) fn wait_complete(frame: &FrameLease) -> Result<(), NodeError> {
     let Some(progress) = frame.progress() else {
         return Ok(());
@@ -28,15 +29,18 @@ pub(crate) fn wait_complete(frame: &FrameLease) -> Result<(), NodeError> {
     }
 }
 
-/// A sliced frame that will not complete.
+/// A sliced frame that will not complete: a dropped input, so the tick
+/// goes on without this frame's outputs and the host counts it
+/// (`ExecutionTelemetry::recovery().dropped_inputs`) rather than failing.
 pub(crate) fn frame_failed() -> NodeError {
-    NodeError::Handler("the frame failed while its rows were being written".into())
+    NodeError::InputDropped("frame failed while its rows were being written".into())
 }
 
-/// A sliced frame whose rows stopped arriving.
+/// A sliced frame whose rows stopped arriving: dropped like a failed one,
+/// with its own message so a stall is told apart from a camera failure.
 pub(crate) fn frame_stalled() -> NodeError {
-    NodeError::Handler(format!(
-        "the frame's rows stopped arriving (nothing new within {} ms)",
+    NodeError::InputDropped(format!(
+        "frame stalled: no rows for {} ms",
         FRAME_WAIT.as_millis()
     ))
 }

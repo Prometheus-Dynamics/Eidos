@@ -589,7 +589,8 @@ impl TrackedDetectState {
 /// left once the frame completes (`finish`). The detections are exactly
 /// those of the complete frame. A sliced frame without that level is read
 /// once complete. A frame that fails, or whose rows stop arriving for
-/// half a second, is an error, and the tracks are as before it.
+/// half a second, is a dropped input (`NodeError::InputDropped`): the tick
+/// goes on without its outputs, and the tracks are as before it.
 #[node(
     id = "detectors.tracked_detect",
     summary = "ArUco/AprilTag detection with tag tracking: full search on a schedule, windows around predicted tags in between",
