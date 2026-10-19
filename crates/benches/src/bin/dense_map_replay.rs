@@ -7,7 +7,7 @@
 //!     [--key-every 6] [--window 45] [--voxel 0.04] [--min-depth 0.3]
 //!     [--max-depth 6] [--planes 64] [--causal] [--snap-every 5]
 //!     [--halvings 1] [--sweep-dirs up,x,z] [--sweep-combine cost|margin]
-//!     [--fill-planes] [--depth-dir DIR] [--sweep-repeat N]
+//!     [--fill-planes] [--depth-dir DIR] [--sweep-repeat N] [--views N]
 //!     [--start N] [--end N]   (frames read but not used outside N..N)
 //! ```
 //!
@@ -105,6 +105,8 @@ struct Args {
     depth_dir: String,
     /// Runs of each keyframe's sweep (the fastest is reported).
     sweep_repeat: usize,
+    /// Neighbour views per keyframe (half before, half after; all before with `--causal`).
+    views: usize,
 }
 
 /// A scene direction of the map frame by its name.
@@ -170,6 +172,7 @@ fn parse_args() -> Result<Args, BoxError> {
         fill_planes: false,
         depth_dir: String::new(),
         sweep_repeat: 1,
+        views: 4,
     };
     while let Some(flag) = it.next() {
         if flag == "--causal" {
@@ -215,6 +218,7 @@ fn parse_args() -> Result<Args, BoxError> {
             }
             "--depth-dir" => args.depth_dir = value,
             "--sweep-repeat" => args.sweep_repeat = value.parse::<usize>()?.max(1),
+            "--views" => args.views = value.parse::<usize>()?.clamp(1, 16),
             "--out" => args.out = value,
             "--key-every" => args.key_every = value.parse()?,
             "--window" => args.window = value.parse()?,
@@ -553,10 +557,11 @@ fn main() -> Result<(), BoxError> {
                     .filter_map(|k| poses.get(&k.frame).map(|p| (k.frame, *p)))
             };
             let chosen = if args.causal {
-                pick(&key_pose, candidates(true), 4)
+                pick(&key_pose, candidates(true), args.views)
             } else {
-                let mut c = pick(&key_pose, candidates(true), 2);
-                c.extend(pick(&key_pose, candidates(false), 2));
+                let before = args.views.div_ceil(2);
+                let mut c = pick(&key_pose, candidates(true), before);
+                c.extend(pick(&key_pose, candidates(false), args.views / 2));
                 c
             };
             if chosen.is_empty() {
