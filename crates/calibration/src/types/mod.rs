@@ -447,6 +447,17 @@ pub struct Se3Transform {
     pub translation: Translation3,
 }
 
+/// A similarity transform `a_from_b`: a point `p` of frame `b` is
+/// `scale * R p + t` in frame `a`. `scale` is positive; a rigid pose is the
+/// same transform with `scale == 1` (see `sim3_from_se3`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Sim3Transform {
+    pub rotation: RotationMatrix3,
+    pub translation: Translation3,
+    pub scale: f64,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum RobustLoss {

@@ -1,6 +1,7 @@
-//! The rotation group SO(3) and the rigid-motion group SE(3) as Lie groups:
-//! exponential and logarithm maps, adjoints and Jacobians, for solvers that
-//! update rotations and poses on the manifold.
+//! The rotation group SO(3), the rigid-motion group SE(3) and the similarity
+//! group Sim(3) (rotations, translations and positive scales, in `sim3`)
+//! as Lie groups: exponential and logarithm maps, adjoints and Jacobians, for
+//! solvers that update rotations and poses on the manifold.
 //!
 //! Conventions:
 //!
@@ -18,10 +19,17 @@
 //! Every function is closed form with series near zero angle, and
 //! [`so3_log`] is accurate up to and at a half turn.
 
+mod sim3;
+
 use crate::types::mat3_mul;
 use crate::{RodriguesVector, RotationMatrix3, Se3Transform, Translation3};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+
+pub use sim3::{
+    Matrix7, Vector7, sim3_act, sim3_adjoint, sim3_compose, sim3_exp, sim3_from_se3, sim3_identity,
+    sim3_inverse, sim3_log, sim3_retract,
+};
 
 /// A 3-vector.
 pub type Vector3 = [f64; 3];

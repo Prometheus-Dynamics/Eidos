@@ -44,10 +44,12 @@ pub use lens::{
     unproject_pixel,
 };
 pub use lie::{
-    Matrix3, Matrix6, Vector3, Vector6, rodrigues_vector, se3_act, se3_adjoint, se3_exp,
-    se3_left_jacobian, se3_left_jacobian_inverse, se3_log, se3_retract, se3_right_jacobian,
-    se3_right_jacobian_inverse, so3_exp, so3_hat, so3_left_jacobian, so3_left_jacobian_inverse,
-    so3_log, so3_right_jacobian, so3_right_jacobian_inverse, so3_vee,
+    Matrix3, Matrix6, Matrix7, Vector3, Vector6, Vector7, rodrigues_vector, se3_act, se3_adjoint,
+    se3_exp, se3_left_jacobian, se3_left_jacobian_inverse, se3_log, se3_retract,
+    se3_right_jacobian, se3_right_jacobian_inverse, sim3_act, sim3_adjoint, sim3_compose, sim3_exp,
+    sim3_from_se3, sim3_identity, sim3_inverse, sim3_log, sim3_retract, so3_exp, so3_hat,
+    so3_left_jacobian, so3_left_jacobian_inverse, so3_log, so3_right_jacobian,
+    so3_right_jacobian_inverse, so3_vee,
 };
 pub use pnp::{
     AMBIGUITY_ERROR_FLOOR_PX, P3pSolutions, PnpMethod, PnpRansacConfig, PnpRansacResult,
@@ -102,9 +104,9 @@ pub use types::{
     PixelCoordinate, PlanarPnpConfig, PlanarPnpRansacConfig, PlanarPnpResult, PnpMethodDecision,
     Point2, Point3, PoseEstimationError, PoseEstimationMethod, PoseQualityReport, PoseUnits,
     ProjectionJacobian, ProjectionMatrix3x4, Quaternion, ReprojectionResiduals, RobustLoss,
-    RodriguesVector, Rotation2, Rotation3, RotationMatrix3, Se3Transform, SolverDiagnostics,
-    StereoCalibrationProblem, StereoCameraModel, StereoObservationPair, Translation2, Translation3,
-    TriangulatedPoint,
+    RodriguesVector, Rotation2, Rotation3, RotationMatrix3, Se3Transform, Sim3Transform,
+    SolverDiagnostics, StereoCalibrationProblem, StereoCameraModel, StereoObservationPair,
+    Translation2, Translation3, TriangulatedPoint,
 };
 pub use undistort_remap::{NewCamera, UndistortRemap, distort_points, undistort_points};
 pub use units::{convert_angle, convert_length};
