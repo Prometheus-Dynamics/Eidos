@@ -166,6 +166,13 @@ pub struct ReplenishConfig {
         description = "Also replenish every this many ticks (0 for never)."
     )]
     pub replenish_every: u32,
+    #[port(
+        default = 48,
+        min = 1,
+        max = 100000,
+        description = "Most empty grid cells a tick detects in; the cells are taken round-robin, so the cost per tick is bounded."
+    )]
+    pub detect_cells: u32,
 }
 
 impl Default for ReplenishConfig {
@@ -173,6 +180,7 @@ impl Default for ReplenishConfig {
         Self {
             replenish_below: 0.8,
             replenish_every: 5,
+            detect_cells: 48,
         }
     }
 }
@@ -374,13 +382,26 @@ impl Selection {
         self.spread[spread] += 1;
     }
 
-    /// The frame's empty spread cells as regions: runs of empty cells in a
-    /// row, each widened by `margin` pixels (clipped to the frame). A frame
-    /// without any point is one region, the whole frame.
-    fn empty_regions(&self, width: u32, height: u32, margin: usize, out: &mut Vec<Region>) {
+    /// The empty spread cells to detect in this tick, as regions: at most
+    /// `budget` empty cells, taken round-robin from `cursor` (which moves past
+    /// the last cell scanned), so each tick's detection cost is bounded and
+    /// every empty cell comes up in turn. Runs of chosen cells in a row form
+    /// one region, widened by `margin` pixels (clipped to the frame). With no
+    /// point at all and a budget that covers the grid, the region is the
+    /// whole frame.
+    fn empty_regions(
+        &self,
+        width: u32,
+        height: u32,
+        margin: usize,
+        budget: usize,
+        cursor: &mut usize,
+        out: &mut Vec<Region>,
+    ) {
         out.clear();
         let (width, height) = (width as usize, height as usize);
-        if self.points.is_empty() {
+        let cells = self.spread_width * self.spread_height;
+        if self.points.is_empty() && budget >= cells {
             out.push(Region {
                 x0: 0,
                 y0: 0,
@@ -390,27 +411,40 @@ impl Selection {
             return;
         }
         let cell = self.spread_cell;
-        for row in 0..self.spread_height {
-            let mut column = 0;
-            while column < self.spread_width {
-                if self.spread[row * self.spread_width + column] != 0 {
-                    column += 1;
-                    continue;
-                }
-                let start = column;
-                while column < self.spread_width
-                    && self.spread[row * self.spread_width + column] == 0
-                {
-                    column += 1;
-                }
-                out.push(Region {
-                    x0: (start * cell).saturating_sub(margin),
-                    y0: (row * cell).saturating_sub(margin),
-                    x1: (column * cell + margin).min(width),
-                    y1: ((row + 1) * cell + margin).min(height),
-                });
+        let region = |row: usize, first: usize, last: usize| Region {
+            x0: (first * cell).saturating_sub(margin),
+            y0: (row * cell).saturating_sub(margin),
+            x1: ((last + 1) * cell + margin).min(width),
+            y1: ((row + 1) * cell + margin).min(height),
+        };
+        // The current run: a row and its first and last empty column.
+        let mut run: Option<(usize, usize, usize)> = None;
+        let mut taken = 0;
+        let mut scanned = 0;
+        let mut index = *cursor % cells;
+        while scanned < cells && taken < budget {
+            if self.spread[index] == 0 {
+                taken += 1;
+                let (row, column) = (index / self.spread_width, index % self.spread_width);
+                run = match run {
+                    Some((r, first, last)) if r == row && last + 1 == column => {
+                        Some((r, first, column))
+                    }
+                    other => {
+                        if let Some((r, first, last)) = other {
+                            out.push(region(r, first, last));
+                        }
+                        Some((row, column, column))
+                    }
+                };
             }
+            index = (index + 1) % cells;
+            scanned += 1;
         }
+        if let Some((r, first, last)) = run {
+            out.push(region(r, first, last));
+        }
+        *cursor = index;
     }
 
     /// Takes candidates in order, up to `budget` of them and at most
@@ -502,7 +536,14 @@ pub fn features_detect_points(
         outputs,
     } = state;
     selection.begin(width, height, config.min_distance, config.cell_size);
-    selection.empty_regions(width, height, detect_margin(&config), regions);
+    selection.empty_regions(
+        width,
+        height,
+        detect_margin(&config),
+        usize::MAX,
+        &mut 0,
+        regions,
+    );
     corners(detector, config, &frame, regions, local, candidates)?;
     selection.fill(
         candidates,
@@ -575,6 +616,8 @@ pub struct FeatureTracksState {
     pub stages: FeatureTrackStages,
     /// Ticks since the last detection.
     since_detect: u32,
+    /// Where the round-robin over the empty cells resumes.
+    cursor: usize,
     regions: Vec<Region>,
     local: Vec<KeyPoint>,
     detector: CachedStage<FeaturePointsConfig, Detector>,
@@ -632,6 +675,7 @@ pub fn features_track(
     let FeatureTracksState {
         stages,
         since_detect,
+        cursor,
         regions,
         local,
         detector,
@@ -735,7 +779,14 @@ pub fn features_track(
     if budget > 0 && (short || periodic) {
         *since_detect = 0;
         let detecting = Instant::now();
-        selection.empty_regions(width, height, detect_margin(&detect), regions);
+        selection.empty_regions(
+            width,
+            height,
+            detect_margin(&detect),
+            replenish.detect_cells as usize,
+            cursor,
+            regions,
+        );
         corners(detector, detect, &frame, regions, local, candidates)?;
         detect_ns = detecting.elapsed().as_nanos() as u64;
         selection.fill(

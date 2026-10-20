@@ -77,6 +77,33 @@ fn shifted(width: u32, height: u32, dx: f32, dy: f32) -> Arc<FrameLease> {
     Arc::new(grey(width, height, move |x, y| texture(x - dx, y - dy)))
 }
 
+/// A grey frame whose rows are padded by `padding` bytes (its stride is the
+/// width plus that padding).
+fn grey_padded(
+    width: u32,
+    height: u32,
+    padding: usize,
+    value: impl Fn(f32, f32) -> f32,
+) -> FrameLease {
+    let mut frame = FrameFixture::new(FixtureSize { width, height })
+        .format(FixtureFormat::Grey)
+        .stride_padding(padding)
+        .build()
+        .expect("grey frame");
+    {
+        let mut planes = frame.planes_mut();
+        let mut plane = planes.pop().expect("plane");
+        let stride = plane.stride();
+        for y in 0..height as usize {
+            for x in 0..width as usize {
+                plane.data()[y * stride + x] =
+                    value(x as f32, y as f32).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+    frame
+}
+
 /// A frame-size mask of the pixels `foreground` accepts.
 fn mask(width: u32, height: u32, foreground: impl Fn(usize, usize) -> bool) -> Mask {
     let frame = grey(width, height, |x, y| {
@@ -405,6 +432,7 @@ fn replenishment_follows_its_cadence() {
     let never = ReplenishConfig {
         replenish_below: 0.0,
         replenish_every: 0,
+        ..ReplenishConfig::default()
     };
     let mut state = FeatureTracksState::default();
     let first = features_track_impl(half, None, config, follow, never, &mut state).expect("first");
@@ -418,6 +446,7 @@ fn replenishment_follows_its_cadence() {
     let every = ReplenishConfig {
         replenish_below: 0.0,
         replenish_every: 1,
+        ..ReplenishConfig::default()
     };
     let mut state = FeatureTracksState::default();
     features_track_impl(
@@ -437,6 +466,85 @@ fn replenishment_follows_its_cadence() {
             .iter()
             .any(|t| t.status.name() == "new" && t.x < 120.0)
     );
+}
+
+#[test]
+fn a_tick_detects_in_at_most_its_cell_budget() {
+    let (width, height) = (240u32, 160u32);
+    let frame = Arc::new(grey(width, height, texture));
+    let config = detect_config();
+    let follow = TrackPointsConfig::default();
+    let budget = |cells: u32| ReplenishConfig {
+        detect_cells: cells,
+        ..ReplenishConfig::default()
+    };
+    let mut few_state = FeatureTracksState::default();
+    let few = features_track_impl(
+        Arc::clone(&frame),
+        None,
+        config,
+        follow,
+        budget(2),
+        &mut few_state,
+    )
+    .expect("few");
+    let mut many_state = FeatureTracksState::default();
+    let many = features_track_impl(frame, None, config, follow, budget(1000), &mut many_state)
+        .expect("many");
+    assert!(!few.tracks.is_empty());
+    // Two cells of 40 px, with their margins, give a few corners; the whole
+    // grid gives the full count.
+    assert!(
+        few.tracks.len() * 4 < many.tracks.len(),
+        "{} vs {}",
+        few.tracks.len(),
+        many.tracks.len()
+    );
+}
+
+#[test]
+fn round_robin_detection_fills_the_frame_over_ticks() {
+    let (width, height) = (240u32, 160u32);
+    let frame = Arc::new(grey(width, height, texture));
+    let config = detect_config();
+    let follow = TrackPointsConfig::default();
+    let cadence = ReplenishConfig {
+        replenish_below: 1.0,
+        replenish_every: 1,
+        detect_cells: 4,
+    };
+    let mut state = FeatureTracksState::default();
+    let mut last = 0;
+    for _ in 0..40 {
+        let out = features_track_impl(
+            Arc::clone(&frame),
+            None,
+            config,
+            follow,
+            cadence,
+            &mut state,
+        )
+        .expect("tick");
+        last = out.tracks.len();
+    }
+    // 6 x 4 cells of 40 px, two points each: 48 is the most the grid holds.
+    let ceiling = (6 * 4 * config.max_per_cell as usize).min(config.max_points as usize);
+    assert!(
+        last * 10 >= ceiling * 9,
+        "{last} of {ceiling} after 40 ticks"
+    );
+}
+
+#[test]
+fn padded_rows_give_the_same_points_as_tight_rows() {
+    let (width, height) = (240u32, 160u32);
+    let config = detect_config();
+    let tight = Arc::new(grey_padded(width, height, 0, texture));
+    let padded = Arc::new(grey_padded(width, height, 37, texture));
+    let mut state = DetectPointsState::default();
+    let a = features_detect_points_impl(tight, None, config, &mut state).expect("tight");
+    let b = features_detect_points_impl(padded, None, config, &mut state).expect("padded");
+    assert_eq!(a.points, b.points);
 }
 
 #[test]

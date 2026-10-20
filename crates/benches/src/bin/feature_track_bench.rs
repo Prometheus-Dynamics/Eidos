@@ -14,7 +14,7 @@
 //!                     [--max-per-cell N] [--detector shi_tomasi|harris|fast]
 //!                     [--window-radius R] [--pyramid-levels L]
 //!                     [--max-iter N] [--epsilon E] [--replenish-below F]
-//!                     [--replenish-every N]
+//!                     [--replenish-every N] [--detect-cells N] [--stride BYTES]
 //! ```
 //!
 //! `RAW` files are consecutive grey frames of `WIDTH x HEIGHT` bytes; several
@@ -47,12 +47,14 @@ struct Args {
     detect: FeaturePointsConfig,
     follow: TrackPointsConfig,
     replenish: ReplenishConfig,
+    /// Row stride in bytes; the width when it is not larger.
+    stride: usize,
 }
 
 const USAGE: &str = "feature_track_bench RAW[,RAW...] WIDTH HEIGHT [--frames N] [--warmup N] \
 [--max-points N] [--min-distance PX] [--cell PX] [--max-per-cell N] \
 [--detector shi_tomasi|harris|fast] [--window-radius R] [--pyramid-levels L] \
-[--max-iter N] [--epsilon E] [--replenish-below F] [--replenish-every N]";
+[--max-iter N] [--epsilon E] [--replenish-below F] [--replenish-every N] [--detect-cells N] [--stride BYTES]";
 
 fn parse_args() -> BenchResult<Args> {
     let mut words = std::env::args().skip(1);
@@ -69,6 +71,7 @@ fn parse_args() -> BenchResult<Args> {
         detect: FeaturePointsConfig::default(),
         follow: TrackPointsConfig::default(),
         replenish: ReplenishConfig::default(),
+        stride: 0,
     };
     while let Some(flag) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -93,6 +96,8 @@ fn parse_args() -> BenchResult<Args> {
             "--epsilon" => args.follow.epsilon = value()?.parse()?,
             "--replenish-below" => args.replenish.replenish_below = value()?.parse()?,
             "--replenish-every" => args.replenish.replenish_every = value()?.parse()?,
+            "--detect-cells" => args.replenish.detect_cells = value()?.parse()?,
+            "--stride" => args.stride = value()?.parse()?,
             other => return Err(format!("unknown flag {other}\n{USAGE}").into()),
         }
     }
@@ -127,11 +132,17 @@ impl Frames {
     }
 }
 
-/// A grey frame lease over `pixels`, as the live mapper builds its frames.
+/// A grey frame lease over `pixels` (tight rows), as the live mapper builds
+/// its frames; with `--stride` the rows are copied into a padded buffer, so the
+/// node reads a stride larger than the width.
 fn lease(args: &Args, pool: &BufferPool, pixels: &[u8], index: u64) -> BenchResult<FrameLease> {
+    let stride = args.stride.max(args.width);
+    let len = stride * args.height;
     let mut buffer = pool.lease();
-    buffer.resize(pixels.len());
-    buffer.as_mut_slice().copy_from_slice(pixels);
+    buffer.resize(len);
+    for (row, src) in pixels.chunks_exact(args.width).enumerate() {
+        buffer.as_mut_slice()[row * stride..row * stride + args.width].copy_from_slice(src);
+    }
     let format = MediaFormat::new(
         FourCc::GREY,
         Resolution::new(args.width as u32, args.height as u32).ok_or("size")?,
@@ -140,8 +151,8 @@ fn lease(args: &Args, pool: &BufferPool, pixels: &[u8], index: u64) -> BenchResu
     Ok(FrameLease::single_plane(
         FrameMeta::new(format, index),
         buffer,
-        pixels.len(),
-        args.width,
+        len,
+        stride,
     ))
 }
 
@@ -183,7 +194,7 @@ fn main() -> BenchResult<()> {
         next_file: 0,
         current: None,
     };
-    let pool = BufferPool::with_limits(8, size, 8);
+    let pool = BufferPool::with_limits(8, size.max(args.stride * args.height), 8);
     let mut state = FeatureTracksState::default();
     let mut pixels = vec![0u8; size];
 
