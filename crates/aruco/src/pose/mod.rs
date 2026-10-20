@@ -1192,11 +1192,11 @@ fn invert6(mut m: [[f64; 6]; 6]) -> Option<[[f64; 6]; 6]> {
 }
 
 /// The covariance of the joint camera pose of a [`MultiTagPose`] (its
-/// `camera_from_reference`, in the same order as [`pose_covariance`]) from
-/// the corners' noise alone: the corners of every inlier tag, each coordinate
-/// with `corner_sigma_px`. [`multi_tag_covariance_with`] adds the other error
-/// sources. `None` when the pose is not valid, an inlier has no known tag, or
-/// the system is singular.
+/// `camera_from_reference`, in the same order as [`pose_covariance`]), with
+/// the default [`PoseUncertainty`]: the honest model that covers the corners'
+/// noise and floor, the calibration, each tag's size and each known tag's
+/// placement (see [`multi_tag_covariance_with`]). `None` when the pose is not
+/// valid, an inlier has no known tag, or the system is singular.
 pub fn multi_tag_covariance(
     pose: &MultiTagPose,
     known_tags: &KnownTagPoses,
@@ -1208,7 +1208,7 @@ pub fn multi_tag_covariance(
         known_tags,
         calibration,
         corner_sigma_px,
-        &PoseUncertainty::corner_noise_only(),
+        &PoseUncertainty::default(),
     )
 }
 
