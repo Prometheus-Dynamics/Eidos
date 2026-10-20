@@ -12,14 +12,17 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use daedalus::registry::ids::NodeId;
+use daedalus::runtime::handles::PortHandle;
 use eidos_core::{FrameLease, MaskFrame};
 use eidos_daedalus::feature_tracks::{
     DetectPointsState, FeatureDetector, FeaturePointsConfig, FeatureTracksState, ReplenishConfig,
     features_detect_points_impl, features_track_impl,
 };
+use eidos_daedalus::templates::ports;
 use eidos_daedalus::tracking::TrackPointsConfig;
 use eidos_daedalus::types::{FeatureTracks, ImagePoints, Mask, PyramidPlacement};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
+use styx_core::daedalus::shared_frame_payload;
 
 /// Three octaves of smooth value noise: corners everywhere, no period.
 fn texture(x: f32, y: f32) -> f32 {
@@ -637,4 +640,42 @@ fn steady_ticks_allocate_nothing_in_the_nodes() {
         drop((track, points));
     }
     assert_eq!(calls, 0, "steady ticks allocated {calls} times");
+}
+
+/// A graph that sets no config input runs each node on its defaults: a graph
+/// stored before a config was added keeps working.
+#[test]
+fn the_nodes_run_in_a_graph_with_no_config_set() {
+    let registry = common::registry();
+    for (id, output) in [
+        ("eidos:features.track", "tracks"),
+        ("eidos:features.detect_points", "points"),
+    ] {
+        let node = |port: &str| PortHandle::new("node", port);
+        let builder = registry
+            .graph_builder()
+            .expect("builder")
+            .input_typed::<FrameLease>(ports::FRAME)
+            .and_then(|builder| builder.try_node_id(id, "node"))
+            .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
+            .and_then(|builder| builder.try_connect(&node(output), output))
+            .expect("graph");
+        let mut host = common::compile(&registry, builder.build());
+        for (dx, dy) in [(0.0, 0.0), (1.5, 0.5)] {
+            host.push_payload(
+                ports::FRAME,
+                shared_frame_payload(shifted(320, 240, dx, dy)),
+            );
+            host.tick()
+                .unwrap_or_else(|error| panic!("{id} with no config: {error}"));
+            let payload = host.take_payload(output).expect("output");
+            if id == "eidos:features.track" {
+                let tracks = payload.get_ref::<FeatureTracks>().expect("tracks type");
+                assert!(!tracks.tracks.is_empty(), "{id} made no tracks");
+            } else {
+                let points = payload.get_ref::<ImagePoints>().expect("points type");
+                assert!(!points.points.is_empty(), "{id} made no points");
+            }
+        }
+    }
 }

@@ -605,7 +605,13 @@ pub struct FeatureTracksState {
 #[node(
     id = "features.track",
     summary = "Feature tracks: LK-tracked corners with stable ids, failed points dropped, empty grid cells replenished",
-    inputs("frame", "mask", config = FeaturePointsConfig, config = TrackPointsConfig),
+    inputs(
+        "frame",
+        "mask",
+        config = FeaturePointsConfig,
+        config = TrackPointsConfig,
+        config = ReplenishConfig
+    ),
     outputs("tracks"),
     state(FeatureTracksState)
 )]
