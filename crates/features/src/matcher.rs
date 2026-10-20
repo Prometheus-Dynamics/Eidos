@@ -201,6 +201,27 @@ impl BruteForceMatcher {
                 out.clear();
                 distances.resize(train.len(), 0);
                 let mut backend = CvBackendKind::Scalar;
+                // Two-nearest of four-word rows on x86: one pass, no distance array.
+                #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+                if k == 2 && query.words_per_row() == 4 && matches!(route, Route::X86) {
+                    for q in 0..query.len() {
+                        match crate::distance::x86_top2_words4(query.row(q), train.words()) {
+                            Some(top) => {
+                                backend = CvBackendKind::X86Sse41;
+                                push_two_nearest(q, top, out);
+                            }
+                            None => {
+                                backend =
+                                    hamming_to_all(query.row(q), train.words(), distances, route);
+                                two_nearest(q, distances, out);
+                            }
+                        }
+                    }
+                    return Ok((
+                        (),
+                        run(backend, query.len(), train.len(), out.matches.len()),
+                    ));
+                }
                 for q in 0..query.len() {
                     backend = hamming_to_all(query.row(q), train.words(), distances, route);
                     if k == 2 {
@@ -385,7 +406,11 @@ fn two_nearest(q: usize, distances: &[u32], out: &mut KnnMatches) {
             }
         }
     }
-    for (d, t) in [first, second] {
+    push_two_nearest(q, [first, second], out);
+}
+
+fn push_two_nearest(q: usize, top: [(u32, u32); 2], out: &mut KnnMatches) {
+    for (d, t) in top {
         if t != u32::MAX {
             out.matches.push(DMatch {
                 query_index: q as u32,
@@ -435,4 +460,52 @@ fn k_nearest<T: Copy + PartialOrd + Into<f64>>(
         out.matches.insert(at, entry);
     }
     out.starts.push(out.matches.len() as u32);
+}
+
+#[cfg(all(
+    test,
+    feature = "x86",
+    any(target_arch = "x86", target_arch = "x86_64")
+))]
+mod x86_two_nearest_tests {
+    use super::*;
+    use crate::route::Route;
+
+    /// The fused four-word x86 two-nearest agrees with the scalar path on
+    /// random rows, including duplicated rows (ties resolve to the earlier row).
+    #[test]
+    fn fused_two_nearest_matches_scalar() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let mut train = BinaryDescriptors::new(32);
+        let mut rows = Vec::new();
+        for _ in 0..300 {
+            let bytes: Vec<u8> = (0..4).flat_map(|_| next().to_le_bytes()).collect();
+            train.push_bytes(&bytes).unwrap();
+            rows.push(bytes);
+        }
+        // A duplicate of an early row, so the two nearest can tie.
+        train.push_bytes(&rows[3]).unwrap();
+        let mut query = BinaryDescriptors::new(32);
+        for r in 0..40 {
+            let bytes = if r % 4 == 0 {
+                rows[r].clone()
+            } else {
+                (0..4).flat_map(|_| next().to_le_bytes()).collect()
+            };
+            query.push_bytes(&bytes).unwrap();
+        }
+        let mut m = BruteForceMatcher::new(false);
+        let (mut fused, mut scalar) = (KnnMatches::default(), KnnMatches::default());
+        m.knn_match_hamming_routed(&query, &train, 2, &mut fused, Route::X86)
+            .unwrap();
+        m.knn_match_hamming_routed(&query, &train, 2, &mut scalar, Route::Scalar)
+            .unwrap();
+        assert_eq!(fused, scalar);
+    }
 }

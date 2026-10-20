@@ -104,3 +104,38 @@ unsafe fn l2_sse2(query: &[f32], train: &[f32], out: &mut [f32]) {
         *distance = combine8(s).sqrt();
     }
 }
+
+/// The two nearest rows of `train` (four words each) to a four-word
+/// `query`, as `(distance, row)` pairs, nearest first, ties in row order.
+/// The same pairs as counting every distance and scanning them, without the
+/// distance array. `None` where POPCNT is missing.
+pub(crate) fn top2_words4(query: &[u64], train: &[u64]) -> Option<[(u32, u32); 2]> {
+    if !(eidos_core::x86_feature_detected!("popcnt")
+        && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse41))
+    {
+        return None;
+    }
+    // SAFETY: POPCNT is available (checked above).
+    Some(unsafe { top2_words4_popcnt(query, train) })
+}
+
+#[target_feature(enable = "popcnt")]
+unsafe fn top2_words4_popcnt(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
+    const NONE: (u32, u32) = (u32::MAX, u32::MAX);
+    let (mut first, mut second) = (NONE, NONE);
+    for (row, t) in train.chunks_exact(4).enumerate() {
+        let d = count(query[0] ^ t[0])
+            + count(query[1] ^ t[1])
+            + count(query[2] ^ t[2])
+            + count(query[3] ^ t[3]);
+        if d < second.0 {
+            if d < first.0 {
+                second = first;
+                first = (d, row as u32);
+            } else {
+                second = (d, row as u32);
+            }
+        }
+    }
+    [first, second]
+}

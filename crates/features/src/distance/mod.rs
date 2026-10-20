@@ -19,6 +19,13 @@ mod simd;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
+/// The two nearest four-word rows of `train` to `query` on x86 (see
+/// `x86::top2_words4`); `None` where POPCNT is missing.
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+pub(crate) fn x86_top2_words4(query: &[u64], train: &[u64]) -> Option<[(u32, u32); 2]> {
+    x86::top2_words4(query, train)
+}
+
 /// Hamming distances from `query` (`words` 64-bit words) to every row of
 /// `train` into `out` (one per row). Returns the backend that counted.
 pub(crate) fn hamming_to_all(
