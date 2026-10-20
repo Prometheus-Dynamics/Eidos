@@ -102,6 +102,7 @@ eidos-depth = { workspace = true, features = ["std"] }
 eidos-detectors.workspace = true
 eidos-estimation = { workspace = true, features = ["std"] }
 eidos-io = { workspace = true, features = ["png"] }
+eidos-mapping.workspace = true
 eidos-draw = { workspace = true, features = ["std", "aruco"] }
 eidos-features = { workspace = true, features = ["std"] }
 eidos-filter = { workspace = true, features = ["std", "metrics"] }
