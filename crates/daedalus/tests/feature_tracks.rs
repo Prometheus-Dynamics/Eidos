@@ -548,6 +548,63 @@ fn padded_rows_give_the_same_points_as_tight_rows() {
 }
 
 #[test]
+fn pyramid_companions_track_like_reduced_levels() {
+    // The same frames with their half-size companions attached (the producer's
+    // levels, which the tracker reads in place) and without (it reduces them).
+    let (width, height) = (240u32, 160u32);
+    let config = detect_config();
+    let follow = TrackPointsConfig::default();
+    let frames = |companions: bool| -> Vec<Arc<FrameLease>> {
+        (0..4)
+            .map(|i| {
+                let frame = grey(width, height, |x, y| {
+                    texture(x - 0.75 * i as f32, y - 0.5 * i as f32)
+                });
+                Arc::new(if companions {
+                    frame.with_box_pyramid(3, 1).expect("companions")
+                } else {
+                    frame
+                })
+            })
+            .collect()
+    };
+    let run = |frames: Vec<Arc<FrameLease>>| {
+        let mut state = FeatureTracksState::default();
+        frames
+            .into_iter()
+            .map(|frame| {
+                features_track_impl(
+                    frame,
+                    None,
+                    config,
+                    follow,
+                    ReplenishConfig::default(),
+                    &mut state,
+                )
+                .expect("tick")
+                .tracks
+                .clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let with = run(frames(true));
+    let without = run(frames(false));
+    for (tick, (a, b)) in with.iter().zip(&without).enumerate() {
+        assert_eq!(a.len(), b.len(), "tick {tick}: same tracks");
+        for (x, y) in a.iter().zip(b) {
+            assert_eq!(x.id, y.id);
+            assert!(
+                (x.x - y.x).abs() < 0.05 && (x.y - y.y).abs() < 0.05,
+                "tick {tick} id {}: {:?} vs {:?}",
+                x.id,
+                (x.x, x.y),
+                (y.x, y.y)
+            );
+        }
+    }
+}
+
+#[test]
 fn the_mask_limits_new_tracks() {
     let (width, height) = (240u32, 160u32);
     let frame = Arc::new(grey(width, height, texture));
