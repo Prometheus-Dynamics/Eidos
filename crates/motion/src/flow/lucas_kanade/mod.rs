@@ -451,6 +451,17 @@ impl LucasKanadeWorkspace {
             scharr,
             ..
         } = self;
+        // The first two current levels come from one pass over the frame's
+        // rows: each pair of rows is packed and reduced while it is cached.
+        let fused = levels >= 2 && !companions;
+        if fused {
+            let (first, rest) = packed.split_at_mut(1);
+            let (level0, level1) = (&mut first[0], &mut rest[0]);
+            (level0.width, level0.height) =
+                pack_luma_halved(current, &mut level0.current, &mut level1.current)?;
+            level1.width = level0.width / 2;
+            level1.height = level0.height / 2;
+        }
         for index in 0..levels {
             let (done, rest) = packed.split_at_mut(index);
             let level = &mut rest[0];
@@ -463,17 +474,20 @@ impl LucasKanadeWorkspace {
                         Some(companion) => {
                             pack_luma(companion, &mut level.current)?;
                         }
-                        None => reduce_2x2(
+                        None if !(fused && index == 1) => reduce_2x2(
                             &parent.current,
                             parent.width,
                             &mut level.current,
                             level.width,
                             level.height,
                         ),
+                        None => {}
                     }
                 }
                 None => {
-                    (level.width, level.height) = pack_luma(current, &mut level.current)?;
+                    if !fused {
+                        (level.width, level.height) = pack_luma(current, &mut level.current)?;
+                    }
                 }
             }
             if let Some(prev) = prev {
@@ -528,6 +542,36 @@ fn companion_level(
     }
     let companion = frame.pyramid_level(u8::try_from(index).ok()?)?;
     (frame_size(companion) == (width as u32, height as u32)).then_some(companion)
+}
+
+/// [`pack_luma`] and the 2x2 reduction of the packed frame into `half`, in
+/// one pass: each output row's two source rows are packed into `dst` and
+/// reduced at once. Returns the frame's size.
+fn pack_luma_halved(
+    frame: &FrameLease,
+    dst: &mut Vec<u8>,
+    half: &mut Vec<u8>,
+) -> EidosResult<(usize, usize)> {
+    let source = luma_source(frame, LumaPolicy::PreferNative)?;
+    let rows = source.rows()?;
+    let (width, height) = (rows.width(), rows.len());
+    let (half_width, half_height) = (width / 2, height / 2);
+    dst.resize(width * height, 0);
+    half.resize(half_width * half_height, 0);
+    for y in 0..half_height {
+        for row in [2 * y, 2 * y + 1] {
+            rows.row(row)?
+                .copy_luma_to(&mut dst[row * width..][..width])?;
+        }
+        let top = &dst[2 * y * width..][..2 * half_width];
+        let bottom = &dst[(2 * y + 1) * width..][..2 * half_width];
+        kernel::reduce_row(top, bottom, &mut half[y * half_width..][..half_width]);
+    }
+    for row in 2 * half_height..height {
+        rows.row(row)?
+            .copy_luma_to(&mut dst[row * width..][..width])?;
+    }
+    Ok((width, height))
 }
 
 /// Copies a luma frame's visible pixels into `dst`, row after row.
