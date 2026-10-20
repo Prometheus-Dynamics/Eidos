@@ -34,7 +34,6 @@ use eidos_core::{EidosResult, FrameLease};
 use eidos_features::{
     FastConfig, FastDetector, FastType, GoodFeatures, GoodFeaturesConfig, GreyImage, KeyPoint,
 };
-use eidos_motion::catalog::PreviousLuma;
 use eidos_motion::{
     FlowVector, FrameGeneration, MotionPoint, SparseFlowObservation, SparseFlowStatus,
     SparseLucasKanade, SparseLucasKanadeArgs,
@@ -580,7 +579,10 @@ pub struct FeatureTracksState {
     local: Vec<KeyPoint>,
     detector: CachedStage<FeaturePointsConfig, Detector>,
     tracker: CachedStage<TrackPointsConfig, SparseLucasKanade>,
-    previous: PreviousLuma,
+    /// The previous frame itself: the LK tracker keeps its pyramid packed
+    /// for the chain, so the frame is only read when that pyramid is not
+    /// reusable. Holding it keeps its buffer, not a copy.
+    previous: Option<Arc<FrameLease>>,
     /// The generation of the frame `previous` holds.
     previous_generation: Option<u64>,
     /// The last generation handed out; each call takes the next.
@@ -659,7 +661,10 @@ pub fn features_track(
     *generation += 1;
     let current = *generation;
     observations.clear();
-    match (previous.of_size(&frame), *previous_generation) {
+    let previous_frame = previous
+        .as_deref()
+        .filter(|prev| frame_size(prev) == (width, height));
+    match (previous_frame, *previous_generation) {
         (Some(prev), Some(prev_generation)) if !motion_points.is_empty() => lk
             .track_chained_into(
                 SparseLucasKanadeArgs {
@@ -683,7 +688,7 @@ pub fn features_track(
             error: 0.0,
         })),
     }
-    previous.store(&frame).map_err(node_error)?;
+    *previous = Some(Arc::clone(&frame));
     *previous_generation = Some(current);
     let after_follow = Instant::now();
     if observations.len() != tracks.len() {
