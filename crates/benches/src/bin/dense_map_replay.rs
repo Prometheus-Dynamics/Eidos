@@ -88,7 +88,7 @@ struct Args {
     /// default aggregates along the four axes only).
     sgm_eight: bool,
     /// `--depth-weight M`: fusion weight `(M / depth)^2` (capped at 1), normalized
-    /// to a mean of 1 per keyframe; 0 for none.
+    /// to a mean of 1 per keyframe (3 m by default; 0 for none).
     depth_weight: f32,
     /// `--grazing-weight`: fusion weight `|cos|` of the angle between the
     /// surface normal (from the depth gradient) and the ray, normalized like
@@ -182,7 +182,7 @@ fn parse_args() -> Result<Args, BoxError> {
         confidence_weight: false,
         census_radius: 3,
         sgm_eight: false,
-        depth_weight: 0.0,
+        depth_weight: 3.0,
         grazing_weight: false,
         cost_radius: 2,
         p2: 240,
