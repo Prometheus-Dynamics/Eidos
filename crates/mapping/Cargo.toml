@@ -1,0 +1,52 @@
+[package]
+name = "eidos-mapping"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Live mapper for Eidos: one adaptive estimator of camera pose and map from fiducial tags and image features."
+
+[dependencies]
+eidos-aruco.workspace = true
+eidos-calibration = { workspace = true, features = ["std"] }
+eidos-core = { workspace = true, features = ["std"] }
+eidos-detectors.workspace = true
+eidos-estimation = { workspace = true, features = ["std"] }
+eidos-features = { workspace = true, features = ["std"] }
+eidos-motion = { workspace = true, features = ["std"] }
+serde_json.workspace = true
+
+[features]
+default = []
+simd = [
+    "eidos-aruco/simd",
+    "eidos-detectors/simd",
+    "eidos-features/simd",
+    "eidos-motion/simd",
+]
+neon = [
+    "eidos-aruco/neon",
+    "eidos-detectors/neon",
+    "eidos-features/neon",
+    "eidos-motion/neon",
+]
+x86 = [
+    "eidos-aruco/x86",
+    "eidos-detectors/x86",
+    "eidos-features/x86",
+    "eidos-motion/x86",
+]
+
+[lints.rust]
+unsafe_code = "forbid"
+unused_lifetimes = "deny"
+unused_attributes = "deny"
+
+[lints.clippy]
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"

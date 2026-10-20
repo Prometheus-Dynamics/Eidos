@@ -477,6 +477,7 @@ dependencies = [
  "eidos-frame",
  "eidos-geometry",
  "eidos-io",
+ "eidos-mapping",
  "eidos-mask",
  "eidos-motion",
  "eidos-reconstruction",
@@ -702,6 +703,20 @@ version = "1.0.0"
 dependencies = [
  "eidos-core",
  "trybuild",
+]
+
+[[package]]
+name = "eidos-mapping"
+version = "1.0.0"
+dependencies = [
+ "eidos-aruco",
+ "eidos-calibration",
+ "eidos-core",
+ "eidos-detectors",
+ "eidos-estimation",
+ "eidos-features",
+ "eidos-motion",
+ "serde_json",
 ]
 
 [[package]]
