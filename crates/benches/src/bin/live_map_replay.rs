@@ -614,13 +614,20 @@ struct MapPoint {
 }
 
 /// A pose's solution at one frame: fit, tracked points kept, and its
-/// standard deviations.
+/// standard deviations (`None` where they were not needed this frame).
 #[derive(Clone, Copy)]
 struct Solution {
     rms_px: f64,
     kept: usize,
-    sigma: PoseSigma,
+    sigma: Option<PoseSigma>,
 }
+
+/// The standard deviations of a pose without a usable covariance: a loud
+/// 1 m and 90 deg.
+const UNKNOWN_SIGMA: PoseSigma = PoseSigma {
+    position_m: [1.0; 3],
+    rotation_deg: [90.0; 3],
+};
 
 /// A start the committed pose did not take, carried and re-scored each
 /// frame with the frame's full evidence. `lead` is its accumulated
@@ -876,6 +883,7 @@ fn candidate_loglik(
 /// A pose's solution: its standard deviations from the normal matrix of the
 /// kept correspondences (a loud 1 m and 90 deg without one).
 fn solution_of(problem: &PoseProblem, pose: Se3Transform, rms_px: f64, keep: &[bool]) -> Solution {
+    let mut solution = kept_solution(problem, rms_px, keep);
     let (o, i): (Vec<Point3>, Vec<PixelCoordinate>) = (0..problem.object.len())
         .filter(|&n| keep[n])
         .map(|n| (problem.object[n], problem.image[n]))
@@ -887,19 +895,21 @@ fn solution_of(problem: &PoseProblem, pose: Se3Transform, rms_px: f64, keep: &[b
         se3_inverse(pose),
         problem.refine.loss,
     )
-    .map_or(
-        PoseSigma {
-            position_m: [1.0; 3],
-            rotation_deg: [90.0; 3],
-        },
-        |cov| pose_sigma(&reference_pose_covariance(&cov.covariance, &pose)),
-    );
+    .map_or(UNKNOWN_SIGMA, |cov| {
+        pose_sigma(&reference_pose_covariance(&cov.covariance, &pose))
+    });
+    solution.sigma = Some(sigma);
+    solution
+}
+
+/// A pose's fit and kept count, without its standard deviations (`None`).
+fn kept_solution(problem: &PoseProblem, rms_px: f64, keep: &[bool]) -> Solution {
     Solution {
         rms_px,
         kept: (problem.tag_points..keep.len())
             .filter(|&n| keep[n])
             .count(),
-        sigma,
+        sigma: None,
     }
 }
 
@@ -1037,6 +1047,9 @@ fn main() -> Result<(), BoxError> {
     let mut desc_point: Vec<usize> = Vec::new();
     let mut pending_desc: Vec<KeyPoint> = Vec::new();
     let mut reloc_corners: Vec<KeyPoint> = Vec::new();
+    // The frame's raw detection, kept for the top-up when the reloc ran on it.
+    let mut detected: Vec<KeyPoint> = Vec::new();
+    let mut detected_frame: Option<usize> = None;
     let mut reloc_desc = BinaryDescriptors::new(32);
     let mut described = BinaryDescriptors::new(32);
     let mut matcher = BruteForceMatcher::new(false);
@@ -1245,7 +1258,9 @@ fn main() -> Result<(), BoxError> {
         }
         if initial.is_none() && map_desc.len() >= 50 {
             let t_reloc = Instant::now();
-            good.detect_frame(&current, &mut reloc_corners)?;
+            good.detect_frame(&current, &mut detected)?;
+            detected_frame = Some(frame);
+            reloc_corners.clone_from(&detected);
             brief.compute(
                 GreyImage::from_frame(&current)?,
                 &mut reloc_corners,
@@ -1538,13 +1553,12 @@ fn main() -> Result<(), BoxError> {
                     refine,
                     area_px: (args.width * args.height) as f64,
                 };
-                let mut best: Option<(Se3Transform, f64, Vec<bool>)> = None;
                 // The most points kept wins; then the error plus 5 px per
                 // metre away from the prediction, which decides between the
                 // near-equal fits of an ambiguous view.
-                let score = |c: &(Se3Transform, f64, Vec<bool>)| {
-                    let motion = predicted.map_or(0.0, |p| 5.0 * pose_distance(&c.0, &p));
-                    (c.2.iter().filter(|&&x| x).count(), -(c.1 + motion))
+                let score = |pose: &Se3Transform, rms_px: f64, keep: &[bool]| {
+                    let motion = predicted.map_or(0.0, |p| 5.0 * pose_distance(pose, &p));
+                    (keep.iter().filter(|&&x| x).count(), -(rms_px + motion))
                 };
                 let initial_label = if reloc_pose.is_some() {
                     "reloc"
@@ -1566,26 +1580,32 @@ fn main() -> Result<(), BoxError> {
                 .collect();
                 let mut raw: Vec<(&'static str, Se3Transform, f64, Vec<bool>)> = Vec::new();
                 let mut best_index: Option<usize> = None;
+                let mut tried: Vec<Se3Transform> = Vec::new();
                 for (label, start) in starts {
+                    // A start equal to an earlier one refines to the same
+                    // pose, which the earlier one already offers.
+                    if tried.contains(&start) {
+                        continue;
+                    }
+                    tried.push(start);
                     let Some((pose, rms_px, keep)) = refine_start(&problem, start, &mut gate)
                     else {
                         continue;
                     };
-                    let candidate = (pose, rms_px, keep.clone());
                     // Only acceptable fits compete: a closer pose that fits
                     // badly must not beat a good fit.
-                    if candidate.1 < 4.0
-                        && best.as_ref().is_none_or(|b| score(&candidate) > score(b))
+                    if rms_px < 4.0
+                        && best_index.is_none_or(|b: usize| {
+                            score(&pose, rms_px, &keep) > score(&raw[b].1, raw[b].2, &raw[b].3)
+                        })
                     {
-                        best = Some(candidate);
                         best_index = Some(raw.len());
                     }
                     raw.push((label, pose, rms_px, keep));
                 }
                 // The frame's model comes from the committed pose's residuals.
-                let model = best
-                    .as_ref()
-                    .map_or(FrameModel::default(), |b| frame_model(&problem, &b.0));
+                let model =
+                    best_index.map_or(FrameModel::default(), |b| frame_model(&problem, &raw[b].1));
                 let cands: Vec<FrameCand> = raw
                     .into_iter()
                     .map(|(label, pose, rms_px, keep)| {
@@ -1602,10 +1622,11 @@ fn main() -> Result<(), BoxError> {
                     .collect();
                 why = (
                     "error too large",
-                    best.as_ref().map_or(f64::INFINITY, |b| b.1),
+                    best_index.map_or(f64::INFINITY, |b| cands[b].rms_px),
                     object.len(),
                 );
-                if let Some((pose, rms, keep)) = best {
+                if let Some(bi) = best_index {
+                    let (pose, rms, keep) = (cands[bi].pose, cands[bi].rms_px, &cands[bi].keep);
                     for (n, owner) in owners.iter().enumerate() {
                         if !keep[n]
                             && let Some(track) = owner
@@ -1615,10 +1636,12 @@ fn main() -> Result<(), BoxError> {
                     }
                     let used_points = owners
                         .iter()
-                        .zip(&keep)
+                        .zip(keep)
                         .filter(|(o, k)| o.is_some() && **k)
                         .count();
-                    frame_sigma = solution_of(&problem, pose, rms, &keep).sigma;
+                    frame_sigma = solution_of(&problem, pose, rms, keep)
+                        .sigma
+                        .unwrap_or(UNKNOWN_SIGMA);
                     if rms < 4.0 {
                         solved = Some((pose, rms, used_points));
                     }
@@ -1638,7 +1661,6 @@ fn main() -> Result<(), BoxError> {
                     if rms >= 4.0 {
                         continue;
                     }
-                    let sol = solution_of(&problem, p, rms, &keep);
                     if let Some(main_ll) = main_ll {
                         let (ll, _) = candidate_loglik(&problem, &model, predicted, &p);
                         let increment = (ll - main_ll).clamp(-LEAD_CAP, LEAD_CAP);
@@ -1648,7 +1670,13 @@ fn main() -> Result<(), BoxError> {
                         a.frames += 1;
                     }
                     a.pose = p;
-                    a.solution = sol;
+                    // The covariance is read only by a takeover this frame,
+                    // and a takeover needs the lead and frames checked here.
+                    a.solution = if a.lead >= COMMIT_RATIO.ln() && a.frames >= SWITCH_FRAMES {
+                        solution_of(&problem, p, rms, &keep)
+                    } else {
+                        kept_solution(&problem, rms, &keep)
+                    };
                     if a.lead >= -PRUNE_RATIO.ln() {
                         carried.push(a);
                     }
@@ -1666,7 +1694,7 @@ fn main() -> Result<(), BoxError> {
                         {
                             continue;
                         }
-                        let sol = solution_of(&problem, c.pose, c.rms_px, &c.keep);
+                        let sol = kept_solution(&problem, c.rms_px, &c.keep);
                         carried.push(Alternate {
                             pose: c.pose,
                             source: c.label,
@@ -1798,13 +1826,14 @@ fn main() -> Result<(), BoxError> {
                     && solved.is_none()
                     && a.lead >= COMMIT_RATIO.ln()
                     && a.frames >= SWITCH_FRAMES
+                    && a.solution.sigma.is_some()
             })
             .max_by(|x, y| x.1.lead.total_cmp(&y.1.lead))
             .map(|(i, _)| i)
         {
             let a = alternates_carried[w].clone();
             solved = Some((a.pose, a.solution.rms_px, a.solution.kept));
-            frame_sigma = a.solution.sigma;
+            frame_sigma = a.solution.sigma.unwrap_or(UNKNOWN_SIGMA);
             frame_chosen = 1 + w;
             frame_why = format!(
                 "switch to {}: {} likelier over {} frames; {}",
@@ -2256,7 +2285,11 @@ fn main() -> Result<(), BoxError> {
         );
         let t_new = Instant::now();
         if taken.len() < args.target_tracks {
-            good.detect_frame(&current, &mut corners_buf)?;
+            if detected_frame == Some(frame) {
+                corners_buf.clone_from(&detected);
+            } else {
+                good.detect_frame(&current, &mut corners_buf)?;
+            }
             let spacing = f64::from(MIN_TRACK_SPACING);
             for kp in &corners_buf {
                 if taken.len() >= args.target_tracks + 100 {
