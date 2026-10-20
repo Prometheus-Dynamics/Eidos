@@ -9,7 +9,7 @@ pub(crate) struct Sighting {
 use crate::api::{
     AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, GreyView, Hypothesis,
     KeyframeMove, LoopCorrection, MapDelta, MapError, MapSnapshot, MapperConfig, PointBuffer,
-    PointRecord, PoseEstimate, PosedFrame, RigPose, Status, TagRecord, TrackingState,
+    PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status, TagRecord, TrackingState,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
@@ -784,9 +784,9 @@ fn motion_text(pose: &Se3Transform, predicted: Option<Se3Transform>) -> &'static
 
 /// Log-likelihood of a pose under the motion prior (nothing without a
 /// prediction).
-fn motion_loglik(predicted: Option<Se3Transform>, pose: &Se3Transform) -> f64 {
+fn motion_loglik(predicted: Option<Se3Transform>, pose: &Se3Transform, sigma_m: f64) -> f64 {
     predicted.map_or(0.0, |p| {
-        let d = pose_distance(pose, &p) / MOTION_SIGMA_M;
+        let d = pose_distance(pose, &p) / sigma_m;
         -0.5 * d * d
     })
 }
@@ -798,9 +798,10 @@ fn candidate_loglik(
     model: &FrameModel,
     predicted: Option<Se3Transform>,
     pose: &Se3Transform,
+    motion_sigma_m: f64,
 ) -> (f64, [f64; 3]) {
     let (tags, tracks) = point_loglik(problem, model, pose);
-    let motion = motion_loglik(predicted, pose);
+    let motion = motion_loglik(predicted, pose, motion_sigma_m);
     (tags + tracks + motion, [tags, tracks, motion])
 }
 
@@ -937,6 +938,7 @@ pub struct LiveMapper {
     camera_from_rig: Option<Se3Transform>,
     seq: u64,
     run_id: u64,
+    prior_used_until: i64,
 }
 
 impl LiveMapper {
@@ -1047,6 +1049,7 @@ impl LiveMapper {
             camera_from_rig: config.rig_from_camera.map(se3_inverse),
             seq: 0,
             run_id: run_id(),
+            prior_used_until: i64::MIN,
         }
     }
 
@@ -1067,7 +1070,7 @@ impl LiveMapper {
         let frame = self.frame;
         self.stages.current.clear();
         self.delta.clear();
-        self.advance(frame, input.grey, input.tags)
+        self.advance(frame, input.t_ns, input.grey, input.tags, input.pose_priors)
             .map_err(MapError::internal)?;
         self.frame = frame + 1;
         self.seq += 1;
@@ -1081,11 +1084,15 @@ impl LiveMapper {
     fn advance(
         &mut self,
         frame: usize,
+        t_ns: i64,
         grey: GreyView<'_>,
         external: Option<&TrackedTagOutput>,
+        priors: &[PosePrior],
     ) -> Result<(), BoxError> {
         let LiveMapper {
             ref reference,
+            ref mut prior_used_until,
+            camera_from_rig,
             ref mut reference_from_map,
             ref mut alignment,
             ref mut cov_of,
@@ -1258,6 +1265,24 @@ impl LiveMapper {
             .iter()
             .filter(|s| tags.contains_key(&s.id))
             .count();
+        // A pose prior from outside the images at or before this frame, not yet
+        // used, replaces the constant-velocity prediction; its translation
+        // covariance is the motion term's sigma for this frame.
+        let mut motion_sigma_m = MOTION_SIGMA_M;
+        if let Some(prior) = priors
+            .iter()
+            .filter(|p| p.t_ns > *prior_used_until && p.t_ns <= t_ns)
+            .max_by_key(|p| p.t_ns)
+        {
+            *prior_used_until = prior.t_ns;
+            predicted = Some(match camera_from_rig {
+                Some(c) => se3_compose(prior.reference_from_rig, se3_inverse(c)),
+                None => prior.reference_from_rig,
+            });
+            let variance =
+                (prior.covariance[3][3] + prior.covariance[4][4] + prior.covariance[5][5]) / 3.0;
+            motion_sigma_m = variance.max(0.0).sqrt().max(1e-3);
+        }
         let mut source = "predicted";
         let mut initial = predicted;
         alternates.clear();
@@ -1703,7 +1728,8 @@ impl LiveMapper {
                 let cands: Vec<FrameCand> = raw
                     .into_iter()
                     .map(|(label, pose, rms_px, keep)| {
-                        let (loglik, parts) = candidate_loglik(&problem, &model, predicted, &pose);
+                        let (loglik, parts) =
+                            candidate_loglik(&problem, &model, predicted, &pose, motion_sigma_m);
                         FrameCand {
                             label,
                             pose,
@@ -1756,7 +1782,8 @@ impl LiveMapper {
                         continue;
                     }
                     if let Some(main_ll) = main_ll {
-                        let (ll, _) = candidate_loglik(&problem, &model, predicted, &p);
+                        let (ll, _) =
+                            candidate_loglik(&problem, &model, predicted, &p, motion_sigma_m);
                         let increment = (ll - main_ll).clamp(-LEAD_CAP, LEAD_CAP);
                         frame_inc
                             .push(serde_json::json!({"source": a.source, "increment": increment}));

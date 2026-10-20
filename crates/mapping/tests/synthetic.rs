@@ -211,3 +211,45 @@ fn a_known_layout_puts_the_outputs_in_its_frame() {
         pose.translation.x
     );
 }
+
+#[test]
+fn a_correct_pose_prior_keeps_a_tracked_camera_on_track() {
+    use eidos_calibration::{Translation3, se3_identity};
+    use eidos_mapping::PosePrior;
+    let mut mapper = LiveMapper::new(
+        MapperConfig::new(TAG_SIDE, W, H),
+        CameraSetup::Known(camera()),
+    );
+    let pixels = blank();
+    let mut covariance = [[0.0; 6]; 6];
+    for (i, row) in covariance.iter_mut().enumerate() {
+        row[i] = 0.01f64.powi(2);
+    }
+    let mut last = None;
+    for k in 0..30 {
+        let x = -0.5 + 0.03 * k as f64;
+        let mut truth = se3_identity();
+        truth.translation = Translation3 { x, y: 0.0, z: -1.0 };
+        let priors = [PosePrior {
+            t_ns: k * 33_333_333,
+            reference_from_rig: truth,
+            covariance,
+        }];
+        let tags = detections(x, &[(7, 0.0)]);
+        let input = FrameInput::new(
+            k * 33_333_333,
+            GreyView {
+                data: &pixels,
+                width: W,
+                height: H,
+                stride: W,
+            },
+        )
+        .with_tags(&tags)
+        .with_pose_priors(&priors);
+        let out = mapper.process(input).expect("a valid frame");
+        last = out.pose.map(|p| (x, p.reference_from_camera.translation.x));
+    }
+    let (x, est) = last.expect("posed");
+    assert!((est - x).abs() < 0.05, "estimate {est} vs truth {x}");
+}
