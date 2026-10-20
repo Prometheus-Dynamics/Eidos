@@ -1011,3 +1011,92 @@ fn hand_eye_recovers_the_fixed_transform() {
     // One motion leaves the rotation about its axis free.
     assert!(crate::rig::solve_hand_eye(&pairs[..1]).is_none());
 }
+
+/// The known-tag-map views of [`ring_rig`] over `frames` frames.
+fn ring_views(truth: &Rig, map: &KnownTagPoses, frames: usize) -> Vec<RigTargetView> {
+    let mut noise = Noise(21);
+    let mut views = Vec::new();
+    for frame in 0..frames {
+        let f = frame as f64;
+        let reference_from_rig = pose(
+            mul(ry(9.0 * f - 30.0), rx(4.0 * (f * 1.7).sin())),
+            [0.04 * f - 0.2, 0.01 * f, 0.3 - 0.04 * f],
+        );
+        let observations = observe(truth, map, &reference_from_rig, 0.3, &mut noise);
+        for camera in 0..truth.len() {
+            let tags: Vec<TagCorners> = observations
+                .iter()
+                .filter(|o| o.camera == camera)
+                .map(|o| o.tag)
+                .collect();
+            if tags.len() >= 2 {
+                views.push(RigTargetView::from_tags(frame, camera, 0, map, &tags));
+            }
+        }
+    }
+    views
+}
+
+fn assert_same_fit(warm: &RigCalibrationFit, cold: &RigCalibrationFit) {
+    assert_eq!(warm.used_views, cold.used_views);
+    assert_eq!(warm.rejected_points, cold.rejected_points);
+    assert!(
+        (warm.rms - cold.rms).abs() < 1e-6,
+        "{} vs {}",
+        warm.rms,
+        cold.rms
+    );
+    assert_eq!(warm.rig.len(), cold.rig.len());
+    for (a, b) in warm.rig.cameras.iter().zip(&cold.rig.cameras) {
+        assert!(position_error(&a.camera_from_rig, &b.camera_from_rig) < 1e-6);
+        assert!(angle_error_degrees(&a.camera_from_rig, &b.camera_from_rig) < 1e-4);
+    }
+    assert_eq!(warm.frame_poses.len(), cold.frame_poses.len());
+    for (a, b) in warm.frame_poses.iter().zip(&cold.frame_poses) {
+        assert_eq!(a.frame, b.frame);
+        assert!(position_error(&a.reference_from_rig, &b.reference_from_rig) < 1e-6);
+        assert!(angle_error_degrees(&a.reference_from_rig, &b.reference_from_rig) < 1e-4);
+    }
+    assert_eq!(warm.static_targets.len(), cold.static_targets.len());
+    for (a, b) in warm.static_targets.iter().zip(&cold.static_targets) {
+        assert!(position_error(&a.reference_from_target, &b.reference_from_target) < 1e-6);
+    }
+}
+
+#[test]
+fn a_warm_start_reaches_the_cold_solution() {
+    const FRAMES: usize = 12;
+    let truth = ring_rig(4);
+    let map = room_map(0.2);
+    let views = ring_views(&truth, &map, FRAMES);
+    let cameras: Vec<_> = truth.cameras.iter().map(|c| c.calibration).collect();
+    let targets = [RigTarget::Known(se3_identity())];
+    let config = RigCalibrationConfig {
+        reference_camera_from_rig: truth.cameras[0].camera_from_rig,
+        ..RigCalibrationConfig::default()
+    };
+    let cold = calibrate_rig(&cameras, &targets, &views, config).expect("cold");
+    assert!(cold.converged && cold.frame_poses.len() == FRAMES);
+
+    // From a solve of the first eight frames: those frames start warm, the
+    // rest are initialised as a cold solve would.
+    let early: Vec<_> = views.iter().filter(|v| v.frame < 8).cloned().collect();
+    let partial = calibrate_rig(&cameras, &targets, &early, config).expect("partial");
+    let warm = calibrate_rig_warm(&cameras, &targets, &views, config, &partial).expect("warm");
+    assert_same_fit(&warm, &cold);
+    assert!(
+        warm.iterations <= cold.iterations,
+        "{} vs {}",
+        warm.iterations,
+        cold.iterations
+    );
+
+    // From the converged solution itself: nothing left to move.
+    let again = calibrate_rig_warm(&cameras, &targets, &views, config, &cold).expect("again");
+    assert_same_fit(&again, &cold);
+    assert!(
+        again.iterations < cold.iterations.max(1),
+        "{}",
+        again.iterations
+    );
+}

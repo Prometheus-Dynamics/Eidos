@@ -268,6 +268,39 @@ pub fn calibrate_rig(
     views: &[RigTargetView],
     config: RigCalibrationConfig,
 ) -> Result<RigCalibrationFit, CalibrationSolveError> {
+    solve_rig(cameras, targets, views, config, None)
+}
+
+/// [`calibrate_rig`] started from an earlier solution `start` instead of
+/// the views' own initialisation: every pose `start` holds (the cameras'
+/// extrinsics, the frames' and the targets' poses) is the starting point,
+/// and a view whose poses are all in `start` needs no per-view pose
+/// estimate. Poses `start` lacks (a new frame, a new target) are initialised
+/// as [`calibrate_rig`] does. Identical to the cold solve when run to
+/// convergence on the same views; with `config.max_iterations` capped it is
+/// the next step of a solve that continues from `start`.
+///
+/// `start`'s targets are matched by index, so the targets must keep their
+/// indices, and the reference frame (the known targets, or the lowest
+/// static one) must be the same as when `start` was solved. With
+/// `config.refine_intrinsics` the intrinsics also start from `start`.
+pub fn calibrate_rig_warm(
+    cameras: &[CameraCalibration],
+    targets: &[RigTarget],
+    views: &[RigTargetView],
+    config: RigCalibrationConfig,
+    start: &RigCalibrationFit,
+) -> Result<RigCalibrationFit, CalibrationSolveError> {
+    solve_rig(cameras, targets, views, config, Some(start))
+}
+
+fn solve_rig(
+    cameras: &[CameraCalibration],
+    targets: &[RigTarget],
+    views: &[RigTargetView],
+    config: RigCalibrationConfig,
+    start: Option<&RigCalibrationFit>,
+) -> Result<RigCalibrationFit, CalibrationSolveError> {
     let camera_count = cameras.len();
     if config.reference_camera >= camera_count {
         return Err(CalibrationSolveError::CameraOutOfRange {
@@ -290,6 +323,18 @@ pub fn calibrate_rig(
         }
     }
     let kind = |target: usize| targets.get(target).copied().unwrap_or_default();
+    // The warm start's intrinsics replace the given ones when refined.
+    let start = start.filter(|start| start.rig.len() == camera_count);
+    let refined: Vec<CameraCalibration>;
+    let cameras = match start {
+        Some(start) if config.refine_intrinsics => {
+            refined = (0..camera_count)
+                .filter_map(|camera| Some(start.rig.camera(camera)?.calibration))
+                .collect();
+            refined.as_slice()
+        }
+        _ => cameras,
+    };
 
     // Each usable view's target pose in its camera.
     let refine = PnpRefineConfig {
@@ -299,6 +344,19 @@ pub fn calibrate_rig(
     let mut used: Vec<UsedView> = Vec::new();
     for (index, view) in views.iter().enumerate() {
         if view.object.len() < config.min_points_per_view.max(4) {
+            continue;
+        }
+        if let Some(start) = start
+            && let Some(camera_from_target) =
+                warm_camera_from_target(start, view, kind(view.target))
+        {
+            used.push(UsedView {
+                index,
+                first_point: 0,
+                chain: [0; 3],
+                links: 0,
+                camera_from_target,
+            });
             continue;
         }
         let calibration = &cameras[view.camera];
@@ -390,6 +448,16 @@ pub fn calibrate_rig(
     {
         poses[index] = Some(se3_identity());
         fixed[index] = true;
+    }
+
+    if let Some(start) = start {
+        for (index, variable) in variables.iter().enumerate() {
+            if poses[index].is_none()
+                && let Some(pose) = warm_pose(start, *variable)
+            {
+                poses[index] = Some(pose);
+            }
+        }
     }
 
     // Breadth-first initialisation: each unknown pose from the views whose
@@ -786,6 +854,50 @@ fn hand_eye_step(
         }
     }
     false
+}
+
+/// A pose variable's pose in an earlier solution, in the solve's convention.
+fn warm_pose(start: &RigCalibrationFit, variable: Variable) -> Option<Se3Transform> {
+    match variable {
+        Variable::Camera(camera) => Some(start.rig.camera(camera)?.camera_from_rig),
+        Variable::Static(target) => start
+            .static_targets
+            .iter()
+            .find(|pose| pose.target == target)
+            .map(|pose| pose.reference_from_target),
+        Variable::Frame(frame) => start
+            .frame_poses
+            .iter()
+            .find(|pose| pose.frame == frame)
+            .map(|pose| se3_inverse(pose.reference_from_rig)),
+        Variable::Moving(frame, target) => start
+            .target_poses
+            .iter()
+            .find(|pose| pose.frame == frame && pose.target == target)
+            .map(|pose| pose.rig_from_target),
+    }
+}
+
+/// A view's `camera_from_target` from an earlier solution, when every pose
+/// of its chain is in it (a known target's pose is its own).
+fn warm_camera_from_target(
+    start: &RigCalibrationFit,
+    view: &RigTargetView,
+    kind: RigTarget,
+) -> Option<Se3Transform> {
+    let camera = warm_pose(start, Variable::Camera(view.camera))?;
+    let motion = match kind {
+        RigTarget::Moving => warm_pose(start, Variable::Moving(view.frame, view.target))?,
+        RigTarget::Static => se3_compose(
+            warm_pose(start, Variable::Frame(view.frame))?,
+            warm_pose(start, Variable::Static(view.target))?,
+        ),
+        RigTarget::Known(reference_from_target) => se3_compose(
+            warm_pose(start, Variable::Frame(view.frame))?,
+            reference_from_target,
+        ),
+    };
+    Some(se3_compose(camera, motion))
 }
 
 /// The product of a view's chain, with `replace` standing in for one
