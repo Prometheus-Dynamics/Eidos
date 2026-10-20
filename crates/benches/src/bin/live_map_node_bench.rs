@@ -1,0 +1,304 @@
+//! `mapping.live_map` in a Daedalus graph over a raw grey clip, the way an
+//! application wires it: the frame feeds the tracked ArUco/AprilTag node,
+//! whose detections, rejected markers and refined corners feed the mapper.
+//!
+//! ```text
+//! live_map_node_bench RAW WIDTH HEIGHT --tag-size M [--calib-frames N]
+//!     [--frames N] [--out JSONL]
+//! ```
+//!
+//! The camera is fitted from the first `--calib-frames` frames exactly as
+//! `live_map_replay` fits it, and handed to the node as its `calibration`
+//! input, so both start the map from frame 0 with the same camera. Per tick
+//! the bench times push, tick and take; `--out` writes one JSON line per frame
+//! with the state and the pose position, to compare with the replay's
+//! `live` records.
+//!
+//! Single-core: pin it with `taskset -c N`.
+
+use std::error::Error;
+use std::fs::File;
+use std::io::{BufReader, BufWriter, Read, Write};
+use std::sync::Arc;
+use std::time::Instant;
+
+use daedalus::data::model::Value;
+use daedalus::data::to_value::ToValue;
+use daedalus::engine::{Engine, EngineConfig};
+use daedalus::runtime::handles::PortHandle;
+use daedalus::runtime::plugins::PluginRegistry;
+use eidos_aruco::ArucoDictionaryKind;
+use eidos_calibration::LensModel;
+use eidos_core::FrameLease;
+use eidos_daedalus::aruco::Dictionary;
+use eidos_daedalus::mapping::{MapDelta, MapPose, MapSnapshot};
+use eidos_daedalus::templates::ports;
+use eidos_daedalus::types::CameraCalibration;
+use eidos_mapping::{CalibrationConfig, TagCalibrator};
+use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
+use styx_core::daedalus::shared_frame_payload;
+
+type BoxError = Box<dyn Error>;
+
+struct Args {
+    raw: String,
+    width: u32,
+    height: u32,
+    tag_size: f64,
+    calib_frames: usize,
+    frames: usize,
+    out: Option<String>,
+}
+
+fn parse_args() -> Result<Args, BoxError> {
+    let mut argv = std::env::args().skip(1);
+    let raw = argv.next().ok_or("RAW WIDTH HEIGHT --tag-size M")?;
+    let width: u32 = argv.next().ok_or("WIDTH")?.parse()?;
+    let height: u32 = argv.next().ok_or("HEIGHT")?.parse()?;
+    let mut args = Args {
+        raw,
+        width,
+        height,
+        tag_size: f64::NAN,
+        calib_frames: 600,
+        frames: usize::MAX,
+        out: None,
+    };
+    while let Some(flag) = argv.next() {
+        let value = argv.next().ok_or("flag needs a value")?;
+        match flag.as_str() {
+            "--tag-size" => args.tag_size = value.parse()?,
+            "--calib-frames" => args.calib_frames = value.parse()?,
+            "--frames" => args.frames = value.parse()?,
+            "--out" => args.out = Some(value),
+            other => return Err(format!("unknown flag {other}").into()),
+        }
+    }
+    if args.tag_size.is_nan() || args.tag_size <= 0.0 {
+        return Err("--tag-size METRES is required".into());
+    }
+    Ok(args)
+}
+
+/// Reads the clip's frames in order, as bytes of `width x height`.
+struct Clip {
+    reader: BufReader<File>,
+    pixels: Vec<u8>,
+}
+
+impl Clip {
+    fn open(args: &Args) -> Result<Self, BoxError> {
+        let size = (args.width * args.height) as usize;
+        Ok(Self {
+            reader: BufReader::with_capacity(size * 2, File::open(&args.raw)?),
+            pixels: vec![0u8; size],
+        })
+    }
+
+    fn next(&mut self) -> bool {
+        self.reader.read_exact(&mut self.pixels).is_ok()
+    }
+}
+
+/// A grey frame of the clip's pixels, stamped `t_ns`.
+fn grey_frame(pixels: &[u8], width: u32, height: u32, t_ns: u64) -> Arc<FrameLease> {
+    let mut frame = FrameFixture::new(FixtureSize { width, height })
+        .format(FixtureFormat::Grey)
+        .build()
+        .expect("grey frame");
+    {
+        let mut planes = frame.planes_mut();
+        let mut plane = planes.pop().expect("plane");
+        let stride = plane.stride();
+        for (y, row) in pixels.chunks_exact(width as usize).enumerate() {
+            plane.data()[y * stride..y * stride + width as usize].copy_from_slice(row);
+        }
+    }
+    frame.meta_mut().timestamp = t_ns;
+    Arc::new(frame)
+}
+
+/// The camera the replay fits: the same calibrator over the same frames.
+fn calibrate(args: &Args) -> Result<CameraCalibration, BoxError> {
+    let mut calibrator = TagCalibrator::new(CalibrationConfig {
+        tag_size_m: args.tag_size,
+        dictionary: ArucoDictionaryKind::AprilTag36h11,
+        lens: LensModel::Fisheye,
+        width: args.width as usize,
+        height: args.height as usize,
+    });
+    let mut clip = Clip::open(args)?;
+    for _ in 0..args.calib_frames {
+        if !clip.next() {
+            break;
+        }
+        calibrator.observe(
+            eidos_mapping::GreyView {
+                data: &clip.pixels,
+                width: args.width as usize,
+                height: args.height as usize,
+                stride: args.width as usize,
+            },
+            None,
+        )?;
+    }
+    let fit = calibrator.finish()?;
+    eprintln!(
+        "calibrated from the first {} frames: fx {:.2} fy {:.2} cx {:.2} cy {:.2}, rms {:.3} px, {} views",
+        args.calib_frames,
+        fit.calibration.intrinsics.fx,
+        fit.calibration.intrinsics.fy,
+        fit.calibration.intrinsics.cx,
+        fit.calibration.intrinsics.cy,
+        fit.rms_px,
+        fit.views
+    );
+    Ok(CameraCalibration::from_calibration(
+        &fit.calibration,
+        args.width,
+        args.height,
+    ))
+}
+
+/// The packed bytes a value carries (the points' byte arrays).
+fn packed_bytes(value: &Value) -> usize {
+    match value {
+        Value::Bytes(bytes) => bytes.len(),
+        Value::List(items) => items.iter().map(packed_bytes).sum(),
+        Value::Struct(fields) => fields.iter().map(|f| packed_bytes(&f.value)).sum(),
+        _ => 0,
+    }
+}
+
+fn percentile(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    sorted[((sorted.len() - 1) as f64 * p) as usize]
+}
+
+fn main() -> Result<(), BoxError> {
+    let args = parse_args()?;
+    let calibration = calibrate(&args)?;
+
+    // Frame, detector and mapper, wired as an application does.
+    let mut registry = PluginRegistry::new();
+    eidos_daedalus::install(&mut registry)?;
+    let node = |alias: &str, port: &str| PortHandle::new(alias, port);
+    let mut builder = registry
+        .graph_builder()?
+        .input_typed::<FrameLease>(ports::FRAME)?
+        .try_node_id("eidos:detectors.tracked_detect", "detector")?
+        .try_connect(ports::FRAME, &node("detector", "frame"))?
+        .try_node_id("eidos:mapping.live_map", "map")?
+        .try_connect(ports::FRAME, &node("map", "frame"))?
+        .try_connect(&node("detector", "detections"), &node("map", "detections"))?
+        .try_connect(&node("detector", "rejected"), &node("map", "rejected"))?
+        .try_connect(
+            &node("detector", "refined_corners"),
+            &node("map", "refined_corners"),
+        )?;
+    builder = builder.const_input(
+        &node("detector", "dictionary"),
+        Some(Dictionary::AprilTag36h11.to_value()),
+    );
+    builder = builder.const_input(&node("map", "tag_size_m"), Some(args.tag_size.to_value()));
+    builder = builder.const_input(&node("map", "calibration"), Some(calibration.to_value()));
+    for output in ["pose", "delta", "snapshot", "timing"] {
+        builder = builder.try_connect(&node("map", output), output)?;
+    }
+    let mut host =
+        Engine::new(EngineConfig::default())?.compile_registry(&registry, builder.build())?;
+
+    let mut out = match &args.out {
+        Some(path) => Some(BufWriter::new(File::create(path)?)),
+        None => None,
+    };
+    let mut clip = Clip::open(&args)?;
+    let mut tick_ms = Vec::new();
+    let (mut posed, mut max_points, mut keyframes, mut snapshots) =
+        (0usize, 0usize, 0usize, 0usize);
+    let mut delta_bytes = Vec::new();
+    let mut snapshot_bytes = 0usize;
+    let mut last_snapshot = None;
+    let mut frame_index = 0usize;
+    while frame_index < args.frames && clip.next() {
+        let t_ns = frame_index as u64 * 33_333_333;
+        let frame = grey_frame(&clip.pixels, args.width, args.height, t_ns);
+        let started = Instant::now();
+        host.push_payload(ports::FRAME, shared_frame_payload(frame));
+        host.tick()?;
+        let pose_payload = host.take_payload("pose").expect("pose output");
+        let delta_payload = host.take_payload("delta").expect("delta output");
+        let _timing = host.take_payload("timing").expect("timing output");
+        let snapshot_payload = host.take_payload("snapshot");
+        tick_ms.push(started.elapsed().as_secs_f64() * 1e3);
+
+        let pose = pose_payload.get_ref::<MapPose>().expect("pose type");
+        let delta = delta_payload.get_ref::<MapDelta>().expect("delta type");
+        let position = pose.estimate.as_ref().map(|e| {
+            let t = e.reference_from_camera.translation;
+            [t.x, t.y, t.z]
+        });
+        if position.is_some() {
+            posed += 1;
+        }
+        max_points = max_points.max(delta.points.points.len());
+        keyframes += delta.keyframes.len();
+        delta_bytes.push(packed_bytes(&daedalus::data::to_value::ToValue::to_value(
+            delta,
+        )));
+        if let Some(snapshot_payload) = snapshot_payload
+            && let Some(snapshot) = snapshot_payload.get_ref::<MapSnapshot>()
+        {
+            snapshots += 1;
+            snapshot_bytes = packed_bytes(&snapshot.to_value());
+            last_snapshot = Some(snapshot.snapshot.points.len());
+        }
+        if let Some(out) = out.as_mut() {
+            writeln!(
+                out,
+                "{}",
+                serde_json::json!({
+                    "frame": frame_index,
+                    "state": pose.state,
+                    "reason": pose.reason,
+                    "posed": position.is_some(),
+                    "position": position,
+                    "points": delta.points.points.len(),
+                    "seq": delta.seq,
+                })
+            )?;
+        }
+        frame_index += 1;
+    }
+    if let Some(out) = out.as_mut() {
+        out.flush()?;
+    }
+
+    let mut sorted = tick_ms.clone();
+    sorted.sort_by(f64::total_cmp);
+    delta_bytes.sort_unstable();
+    eprintln!(
+        "{frame_index} frames, posed {posed}; per tick (push+tick+take) p50 {:.2} ms, p90 {:.2} ms, max {:.2} ms",
+        percentile(&sorted, 0.5),
+        percentile(&sorted, 0.9),
+        sorted.last().copied().unwrap_or(0.0)
+    );
+    eprintln!(
+        "points: max per delta {max_points}, last snapshot {last_snapshot:?}; keyframes added {keyframes}"
+    );
+    eprintln!(
+        "delta packed bytes per tick: p50 {}, p90 {}, max {}; snapshots {snapshots}, last snapshot packed bytes {snapshot_bytes}",
+        percentile(
+            &delta_bytes.iter().map(|b| *b as f64).collect::<Vec<_>>(),
+            0.5
+        ) as usize,
+        percentile(
+            &delta_bytes.iter().map(|b| *b as f64).collect::<Vec<_>>(),
+            0.9
+        ) as usize,
+        delta_bytes.last().copied().unwrap_or(0)
+    );
+    Ok(())
+}

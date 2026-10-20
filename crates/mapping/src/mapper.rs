@@ -12,7 +12,7 @@ use crate::api::{
     PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status, TagRecord, TrackingState,
 };
 use std::collections::{BTreeMap, HashMap, VecDeque};
-use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eidos_calibration::{
@@ -884,7 +884,7 @@ struct FrontEnd {
     tracks: Vec<Track>,
     live: Vec<TrajectoryRecord>,
     keyframe_sightings: BTreeMap<usize, Vec<Sighting>>,
-    prev: Option<Rc<FrameLease>>,
+    prev: Option<Arc<FrameLease>>,
     corners_buf: Vec<KeyPoint>,
     alive_idx: Vec<usize>,
     gate: GateScratch,
@@ -989,7 +989,7 @@ pub struct LiveMapper {
 /// What the frame path hands the map work.
 struct MapInputs {
     frame: usize,
-    current: Rc<FrameLease>,
+    current: Arc<FrameLease>,
     sightings: Vec<Sighting>,
     committed: Option<Committed>,
     ctx: MapCtx,
@@ -1019,7 +1019,7 @@ struct Committed {
 
 /// What the frame path leaves for the map work and the frame's tail.
 struct FrameSolve {
-    current: Rc<FrameLease>,
+    current: Arc<FrameLease>,
     sightings: Vec<Sighting>,
     tick: Instant,
     committed: Option<Committed>,
@@ -1216,7 +1216,7 @@ impl LiveMapper {
         };
         let inputs = MapInputs {
             frame,
-            current: Rc::clone(&current),
+            current: Arc::clone(&current),
             sightings,
             committed,
             ctx,
@@ -2163,7 +2163,7 @@ impl LiveMapper {
             cov: frame_cov.unwrap_or_else(unknown_covariance),
         });
         Ok(FrameSolve {
-            current: Rc::new(current),
+            current: Arc::new(current),
             sightings,
             tick,
             committed,
@@ -2175,7 +2175,7 @@ impl LiveMapper {
     fn finish_frame(
         &mut self,
         frame: usize,
-        current: Rc<FrameLease>,
+        current: Arc<FrameLease>,
         tick: Instant,
     ) -> Result<(), BoxError> {
         let Self {
@@ -2755,7 +2755,7 @@ enum MapJob {
         frame: usize,
         committed: Box<Committed>,
         sightings: Vec<Sighting>,
-        current: Rc<FrameLease>,
+        current: Arc<FrameLease>,
     },
     /// The keyframe window's graph.
     WindowBuild { frame: usize },
@@ -2855,7 +2855,7 @@ fn commit_job(
     frame: usize,
     committed: Committed,
     sightings: Vec<Sighting>,
-    current: Rc<FrameLease>,
+    current: Arc<FrameLease>,
 ) -> Result<(), BoxError> {
     let FrontEnd {
         ref mut tracks,

@@ -1,0 +1,391 @@
+//! `mapping.live_map`: the no-config graph, a synthetic run with tags in view
+//! (poses, delta sequence numbers, snapshot against the applied deltas), a
+//! known layout that aligns the map, and the value shapes of its outputs.
+
+mod common;
+
+use std::sync::Arc;
+
+use daedalus::data::model::Value;
+use daedalus::data::to_value::ToValue;
+use daedalus::runtime::handles::PortHandle;
+use eidos_aruco::ArucoDictionaryKind;
+use eidos_core::FrameLease;
+use eidos_daedalus::mapping::{
+    MapDelta, MapPoints, MapPose, MapSnapshot, MappingConfig, MappingState, mapping_live_map_impl,
+};
+use eidos_daedalus::templates::ports;
+use eidos_daedalus::types::{
+    CameraCalibration, KnownTagPoses, KnownTagValue, Pose3, RejectedMarkers,
+};
+use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
+use styx_core::daedalus::shared_frame_payload;
+
+const WIDTH: u32 = 640;
+const HEIGHT: u32 = 400;
+const KIND: ArucoDictionaryKind = ArucoDictionaryKind::AprilTag36h11;
+/// Focal length in pixels; the principal point is the image centre.
+const FOCAL: f64 = 500.0;
+/// Depths of the near plane (the tags' plane) and of the background, metres.
+const NEAR_M: f64 = 1.2;
+const FAR_M: f64 = 3.0;
+/// Camera translation per frame, metres along x.
+const STEP_M: f64 = 0.01;
+/// The tags' side, and their centres on the near plane (metres).
+const TAG_SIDE_M: f64 = 0.1651;
+const TAG_CENTRES: [(u32, f64, f64); 2] = [(1, -0.2, 0.0), (2, 0.2, 0.0)];
+
+/// Three octaves of smooth value noise, as the feature tests use: corners
+/// everywhere, no period.
+fn texture(x: f64, y: f64) -> f64 {
+    0.5 * value_noise(x, y, 40.0, 1)
+        + 0.3 * value_noise(x, y, 13.0, 2)
+        + 0.2 * value_noise(x, y, 5.0, 3)
+}
+
+fn value_noise(x: f64, y: f64, cell: f64, seed: u32) -> f64 {
+    let lattice = |i: i64, j: i64| -> f64 {
+        let mut h = (i as u32).wrapping_mul(0x9E37_79B1)
+            ^ (j as u32).wrapping_mul(0x85EB_CA77)
+            ^ seed.wrapping_mul(0xC2B2_AE3D);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2C1B_3C6D);
+        h ^= h >> 12;
+        f64::from(h & 0xFF)
+    };
+    let (gx, gy) = (x / cell, y / cell);
+    let (i, j) = (gx.floor() as i64, gy.floor() as i64);
+    let smooth = |t: f64| t * t * (3.0 - 2.0 * t);
+    let (u, v) = (smooth(gx - gx.floor()), smooth(gy - gy.floor()));
+    let top = lattice(i, j) * (1.0 - u) + lattice(i + 1, j) * u;
+    let bottom = lattice(i, j + 1) * (1.0 - u) + lattice(i + 1, j + 1) * u;
+    top * (1.0 - v) + bottom * v
+}
+
+/// The grey level of the tag with `id` at world point (x, y) of the near
+/// plane, if the point is on its border or inside it.
+fn tag_level(
+    grid: &eidos_aruco::BitGrid,
+    cells: usize,
+    centre: (f64, f64),
+    x: f64,
+    y: f64,
+) -> Option<u8> {
+    let half = TAG_SIDE_M / 2.0;
+    let (u, v) = (x - (centre.0 - half), y - (centre.1 - half));
+    if !(0.0..TAG_SIDE_M).contains(&u) || !(0.0..TAG_SIDE_M).contains(&v) {
+        return None;
+    }
+    let cell = TAG_SIDE_M / cells as f64;
+    let (cx, cy) = ((u / cell) as usize, (v / cell) as usize);
+    let border = cx == 0 || cy == 0 || cx == cells - 1 || cy == cells - 1;
+    let white = !border && grid.bit(cx - 1, cy - 1);
+    Some(if white { 240 } else { 15 })
+}
+
+/// Frame `index` of a synthetic run: a near plane with two tags and a
+/// textured patch, a textured background behind it, and the camera moved
+/// `index * STEP_M` along x. Near points shift further per frame than far
+/// ones, so the scene has the parallax a moving camera gives.
+fn frame(index: usize) -> Arc<FrameLease> {
+    let dictionary = eidos_aruco::dictionary(KIND);
+    let cells = usize::from(dictionary.marker_size) + 2;
+    let grids: Vec<(u32, (f64, f64), eidos_aruco::BitGrid)> = TAG_CENTRES
+        .iter()
+        .map(|&(id, x, y)| {
+            (
+                id,
+                (x, y),
+                eidos_aruco::BitGrid::from_marker(dictionary, id, 0).expect("marker"),
+            )
+        })
+        .collect();
+    let camera_x = index as f64 * STEP_M;
+    let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: WIDTH,
+        height: HEIGHT,
+    })
+    .pattern(FixturePattern::Solid(128))
+    .build()
+    .expect("frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            for (x, value) in row.data()[..WIDTH as usize].iter_mut().enumerate() {
+                let (px, py) = (x as f64, y as f64);
+                // The near plane through this pixel, in its world coordinates.
+                let near_x = (px - cx) * NEAR_M / FOCAL + camera_x;
+                let near_y = (py - cy) * NEAR_M / FOCAL;
+                let tag = grids
+                    .iter()
+                    .find_map(|(_, centre, grid)| tag_level(grid, cells, *centre, near_x, near_y));
+                *value = if let Some(level) = tag {
+                    level
+                } else if near_x.abs() < 0.45 && near_y.abs() < 0.3 {
+                    (texture(near_x * 300.0, near_y * 300.0) * 0.8 + 40.0) as u8
+                } else {
+                    let far_x = (px - cx) * FAR_M / FOCAL + camera_x;
+                    let far_y = (py - cy) * FAR_M / FOCAL;
+                    (texture(far_x * 300.0 + 97.0, far_y * 300.0 + 31.0) * 0.6 + 100.0) as u8
+                };
+            }
+        });
+    frame.meta_mut().timestamp = index as u64 * 500_000_000;
+    Arc::new(frame)
+}
+
+fn calibration() -> CameraCalibration {
+    CameraCalibration {
+        fx: 500.0,
+        fy: 500.0,
+        cx: f64::from(WIDTH) / 2.0,
+        cy: f64::from(HEIGHT) / 2.0,
+        width: WIDTH,
+        height: HEIGHT,
+        ..CameraCalibration::default()
+    }
+}
+
+/// A test config: the defaults with the tag family of the scene.
+fn config() -> MappingConfig {
+    MappingConfig {
+        dictionary: eidos_daedalus::aruco::Dictionary::AprilTag36h11,
+        ..MappingConfig::default()
+    }
+}
+
+/// One tick's pose, delta and snapshot, when the snapshot is due.
+type Tick = (Arc<MapPose>, Arc<MapDelta>, Option<Arc<MapSnapshot>>);
+
+/// Runs `frames` ticks with `calibration` set; returns the outputs of each.
+fn run(frames: usize, layout: Option<KnownTagPoses>) -> Vec<Tick> {
+    let mut state = MappingState::default();
+    let calibration = Some(calibration());
+    (0..frames)
+        .map(|index| {
+            let (pose, delta, snapshot, _timing) = mapping_live_map_impl(
+                frame(index),
+                calibration,
+                None,
+                None,
+                None,
+                None,
+                layout.clone(),
+                config(),
+                &mut state,
+            )
+            .expect("tick");
+            (pose, delta, snapshot)
+        })
+        .collect()
+}
+
+/// The no-config graph: a frame in, and the four outputs out, on the
+/// defaults. Without a calibration the first ticks calibrate, and say so.
+#[test]
+fn the_node_runs_in_a_graph_with_no_config_set() {
+    let registry = common::registry();
+    let node = |port: &str| PortHandle::new("node", port);
+    let mut builder = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>(ports::FRAME)
+        .and_then(|builder| builder.try_node_id("eidos:mapping.live_map", "node"))
+        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
+        .expect("graph");
+    for output in ["pose", "delta", "snapshot", "timing"] {
+        builder = builder
+            .try_connect(&node(output), output)
+            .expect("connect output");
+    }
+    let mut host = common::compile(&registry, builder.build());
+    for index in 0..3 {
+        host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
+        host.tick()
+            .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        let pose = host.take_payload("pose").expect("pose");
+        let pose = pose.get_ref::<MapPose>().expect("pose type");
+        assert_eq!(pose.state, "bootstrapping");
+        assert!(pose.reason.starts_with("calibrating"), "{}", pose.reason);
+        assert!(pose.estimate.is_none());
+        host.take_payload("delta").expect("delta");
+        host.take_payload("timing").expect("timing");
+    }
+}
+
+/// With tags in view the mapper reaches tracking, every tick gets a delta
+/// with the next sequence number, and the snapshot equals the deltas applied
+/// in order.
+#[test]
+fn a_synthetic_run_tracks_and_its_snapshot_is_the_applied_deltas() {
+    let runs = run(40, None);
+    assert!(
+        runs.iter().any(|(pose, _, _)| pose.state == "tracking"),
+        "the mapper never reached tracking"
+    );
+    let posed = runs
+        .iter()
+        .filter(|(pose, _, _)| pose.estimate.is_some())
+        .count();
+    assert!(posed >= 20, "only {posed} of 40 frames posed");
+
+    let mut applied = eidos_mapping::MapSnapshot::empty(
+        eidos_mapping::CalibrationInfo::default(),
+        calibration().calibration(),
+        config().tag_size_m,
+    );
+    let mut last_seq = 0;
+    let mut last_snapshot = None;
+    for (_, delta, snapshot) in &runs {
+        assert_eq!(delta.seq, last_seq + 1, "delta sequence numbers jump");
+        last_seq = delta.seq;
+        applied.apply(&eidos_mapping::MapDelta {
+            seq: delta.seq,
+            run_id: delta.run_id,
+            points: delta.points.points.clone(),
+            removed_point_ids: delta.removed_point_ids.clone(),
+            new_keyframes: delta.keyframes.iter().map(|k| k.frame).collect(),
+            poses: delta.poses.clone(),
+            tags: delta.tags.clone(),
+            loop_corrections: delta.loop_corrections.clone(),
+        });
+        if let Some(snapshot) = snapshot {
+            last_snapshot = Some(Arc::clone(snapshot));
+        }
+    }
+    let snapshot = last_snapshot.expect("a snapshot at 2 Hz on 0.5 s frames");
+    assert_eq!(snapshot.snapshot.seq, applied.seq);
+    assert_eq!(snapshot.snapshot.points, applied.points);
+    assert_eq!(snapshot.snapshot.trajectory, applied.trajectory);
+    assert_eq!(snapshot.snapshot.keyframes, applied.keyframes);
+    assert_eq!(snapshot.snapshot.tags, applied.tags);
+}
+
+/// A known layout of the tags the run placed aligns the second run's map to
+/// it: `aligned`, with both tags matched and a small residual.
+#[test]
+fn a_known_layout_aligns_the_map() {
+    let first = run(40, None);
+    let placed = first
+        .iter()
+        .rev()
+        .find_map(|(_, _, snapshot)| snapshot.clone())
+        .expect("a snapshot")
+        .snapshot
+        .tags
+        .clone();
+    let mut tags: Vec<KnownTagValue> = Vec::new();
+    for record in placed {
+        if tags.iter().all(|tag| tag.id != record.id) {
+            tags.push(KnownTagValue {
+                id: record.id,
+                side: config().tag_size_m,
+                reference_from_tag: Pose3::from_se3(&record.pose),
+            });
+        }
+    }
+    assert!(tags.len() >= 2, "the first run placed {} tags", tags.len());
+    let layout = KnownTagPoses { tags };
+    let second = run(40, Some(layout));
+    let (pose, _, _) = second.last().expect("frames");
+    assert!(pose.alignment.aligned, "the map did not align");
+    assert!(pose.alignment.matched_tags >= 2);
+    assert!(
+        pose.alignment.residual_m < 0.05,
+        "residual {}",
+        pose.alignment.residual_m
+    );
+}
+
+/// Rejected or refined corners without the detections they belong to are
+/// refused: the node takes the detector's three outputs together.
+#[test]
+fn rejected_markers_need_their_detections() {
+    let mut state = MappingState::default();
+    let result = mapping_live_map_impl(
+        frame(0),
+        Some(calibration()),
+        None,
+        Some(Arc::new(RejectedMarkers::default())),
+        None,
+        None,
+        None,
+        config(),
+        &mut state,
+    );
+    assert!(result.is_err());
+}
+
+/// A delta's packed point buffer decodes to the arrays it was packed from,
+/// and a pose without an estimate keeps the same shape with `valid: false`.
+#[test]
+fn the_outputs_serialize_to_their_documented_shapes() {
+    let delta = MapDelta {
+        run_id: 7,
+        seq: 1,
+        points: MapPoints {
+            points: eidos_mapping::PointBuffer {
+                ids: vec![3, 7],
+                xyz: vec![0.5, -0.25, 2.0, 1.0, 0.0, 4.5],
+                observations: vec![2, 9],
+                grey: vec![40, 201],
+            },
+        },
+        ..MapDelta::default()
+    };
+    let Value::Struct(fields) = delta.to_value() else {
+        panic!("delta is not a struct");
+    };
+    let points = fields
+        .iter()
+        .find(|f| f.name == "points")
+        .and_then(|f| match &f.value {
+            Value::Struct(points) => Some(points),
+            _ => None,
+        })
+        .expect("points");
+    let bytes = |name: &str| -> Vec<u8> {
+        points
+            .iter()
+            .find(|f| f.name == name)
+            .and_then(|f| match &f.value {
+                Value::Bytes(b) => Some(b.to_vec()),
+                _ => None,
+            })
+            .expect(name)
+    };
+    let ids: Vec<u32> = bytes("ids")
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| u32::from_le_bytes(*c))
+        .collect();
+    let xyz: Vec<f32> = bytes("xyz")
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|c| f32::from_le_bytes(*c))
+        .collect();
+    let observations: Vec<u16> = bytes("observations")
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes(*c))
+        .collect();
+    assert_eq!(ids, delta.points.points.ids);
+    assert_eq!(xyz, delta.points.points.xyz);
+    assert_eq!(observations, delta.points.points.observations);
+    assert_eq!(bytes("grey"), delta.points.points.grey);
+
+    let pose = MapPose::default();
+    let Value::Struct(fields) = pose.to_value() else {
+        panic!("pose is not a struct");
+    };
+    assert!(
+        fields
+            .iter()
+            .any(|f| f.name == "valid" && f.value == Value::Bool(false))
+    );
+}

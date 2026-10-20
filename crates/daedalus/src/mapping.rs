@@ -1,0 +1,1228 @@
+//! The live mapper as a node: `mapping.live_map`.
+//!
+//! One node wraps `eidos_mapping::LiveMapper`, the streaming estimator of the
+//! camera's pose and of a map from tags and features. Each tick takes a grey
+//! frame and gives the pose of that frame, the map changes since the last
+//! tick, and, at most `snapshot_hz` times a second, the whole map.
+//!
+//! Inputs: `frame` (required); `calibration` (`eidos:camera_calibration`),
+//! `extrinsics` (`eidos:camera_extrinsics`) and `layout` (the known tag poses,
+//! `eidos:known_tag_poses`) are optional. `detections`, `rejected` and
+//! `refined_corners` are the outputs of an ArUco detector (`detectors.tracked_detect`
+//! or the detector group): they are taken together, the mapper's own detector
+//! runs when none is connected, and `detections` is required when either of the
+//! other two is connected (`rejected` and `refined_corners` may be left out
+//! then, and count as none).
+//!
+//! Without a `calibration` the node self-calibrates: the first
+//! `calibration_frames` frames feed a `TagCalibrator` and produce no pose
+//! (status `bootstrapping`, reason `calibrating k/N frames`). The fitted camera
+//! is reported as `calibration.estimated` from then on. The mapper starts on
+//! the frame that completes the fit.
+//!
+//! The mapper is built from the config, the frame size, the calibration, the
+//! layout and the extrinsics. When any of them changes the mapper is rebuilt:
+//! the map starts over with a new `run_id`, and the consumer must drop the
+//! state it built from the old run.
+//!
+//! Outputs, all per tick unless noted:
+//! - `pose` (`eidos:map_pose`): the frame's state and reason, the pose with its
+//!   covariance and sigma (absent, with `valid: false`, when not posed), the
+//!   hypotheses summary, the calibration and the alignment.
+//! - `delta` (`eidos:map_delta`): the map changes since the last tick, with the
+//!   point buffer packed as little-endian `ids` (u32), `xyz` (f32), `observations`
+//!   (u16) and `grey` (u8) byte arrays.
+//! - `snapshot` (`eidos:map_snapshot`): the whole map, at most `snapshot_hz`
+//!   times a second on the frame timestamps (`None` between).
+//! - `timing` (`eidos:map_timing`): per-frame and per-stage milliseconds.
+//!
+//! The node is stateful and not `shareable`: the mapper owns its map.
+
+use std::borrow::Cow;
+use std::sync::Arc;
+
+use daedalus::data::daedalus_type::DaedalusTypeExpr;
+use daedalus::data::model::{StructField, StructFieldValue, TypeExpr, Value, ValueType};
+use daedalus::data::to_value::ToValue;
+use daedalus::macros::node;
+use daedalus::runtime::NodeError;
+use daedalus::{DaedalusToValue, NodeConfig};
+use eidos_calibration::{Se3Transform, se3_quaternion};
+use eidos_core::FrameLease;
+use eidos_detectors::aruco::TrackedTagOutput;
+use eidos_features::GreyImage;
+use eidos_mapping as mapping;
+
+use crate::aruco::Dictionary;
+use crate::support::{OutputPool, frame_size, node_error, wait_complete};
+use crate::types::{
+    CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, RefinedCorners, RejectedMarkers,
+};
+
+pub const MAP_POINTS_TYPE_KEY: &str = "eidos:map_points";
+pub const MAP_POSE_TYPE_KEY: &str = "eidos:map_pose";
+pub const MAP_DELTA_TYPE_KEY: &str = "eidos:map_delta";
+pub const MAP_SNAPSHOT_TYPE_KEY: &str = "eidos:map_snapshot";
+pub const MAP_TIMING_TYPE_KEY: &str = "eidos:map_timing";
+
+/// Settings of `mapping.live_map`: the tags, the tracker's knobs, the
+/// snapshot rate and the calibration length.
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct MappingConfig {
+    #[port(
+        default = 0.1651,
+        min = 0.001,
+        max = 10.0,
+        description = "Side of the tags, in metres (the outer black border)."
+    )]
+    pub tag_size_m: f64,
+    #[port(
+        default = "apriltag_36h11",
+        description = "Tag family the internal detector looks for (used without detections)."
+    )]
+    pub dictionary: Dictionary,
+    #[port(
+        default = 11,
+        min = 3,
+        max = 63,
+        description = "Lucas-Kanade window side, in pixels."
+    )]
+    pub lk_window: u32,
+    #[port(
+        default = 4,
+        min = 1,
+        max = 8,
+        description = "Pyramid levels of the Lucas-Kanade tracker."
+    )]
+    pub lk_levels: u8,
+    #[port(
+        default = 250,
+        min = 1,
+        max = 100000,
+        description = "Tracked points kept alive; corners are detected to top them up."
+    )]
+    pub target_tracks: u32,
+    #[port(
+        default = 450,
+        min = 1,
+        max = 100000,
+        description = "Most corners detected to top the tracks up."
+    )]
+    pub max_corners: u32,
+    #[port(
+        default = 2.0,
+        min = 0.0,
+        max = 1000.0,
+        description = "Snapshots per second at most, on the frame timestamps (0 for none)."
+    )]
+    pub snapshot_hz: f64,
+    #[port(
+        default = 0,
+        min = 0,
+        max = 1000000,
+        description = "Map-work budget per frame, microseconds. Accepted but not enforced until the mapper's stage 3 (0 for none)."
+    )]
+    pub map_budget_us: u32,
+    #[port(
+        default = 150,
+        min = 1,
+        max = 100000,
+        description = "Frames fed to the self-calibration when no calibration input is connected."
+    )]
+    pub calibration_frames: u32,
+}
+
+impl Default for MappingConfig {
+    fn default() -> Self {
+        Self {
+            tag_size_m: 0.1651,
+            dictionary: Dictionary::AprilTag36h11,
+            lk_window: 11,
+            lk_levels: 4,
+            target_tracks: 250,
+            max_corners: 450,
+            snapshot_hz: 2.0,
+            map_budget_us: 0,
+            calibration_frames: 150,
+        }
+    }
+}
+
+/// A packed point buffer (`eidos:map_points`): the stable ids, positions,
+/// observation counts and grey levels of the points, one row per point.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapPoints {
+    pub points: mapping::PointBuffer,
+}
+
+/// The pose of one frame (`eidos:map_pose`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapPose {
+    pub frame: u64,
+    pub t_ns: i64,
+    /// `bootstrapping`, `tracking`, `coasting`, `lost` or `relocalized`.
+    pub state: &'static str,
+    /// Why: how the pose was found, or why there is none.
+    pub reason: String,
+    /// The pose, when the frame has one.
+    pub estimate: Option<mapping::PoseEstimate>,
+    pub calibration: mapping::CalibrationInfo,
+    pub alignment: mapping::AlignmentState,
+}
+
+impl Default for MapPose {
+    fn default() -> Self {
+        Self {
+            frame: 0,
+            t_ns: 0,
+            state: "bootstrapping",
+            reason: String::new(),
+            estimate: None,
+            calibration: mapping::CalibrationInfo::default(),
+            alignment: mapping::AlignmentState {
+                aligned: false,
+                matched_tags: 0,
+                residual_m: 0.0,
+            },
+        }
+    }
+}
+
+/// The map changes of one tick (`eidos:map_delta`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapDelta {
+    pub run_id: u64,
+    pub seq: u64,
+    pub points: MapPoints,
+    pub removed_point_ids: Vec<u32>,
+    /// The keyframes added this tick, each with its trajectory record.
+    pub keyframes: Vec<mapping::PosedFrame>,
+    /// Trajectory records new or changed this tick.
+    pub poses: Vec<mapping::PosedFrame>,
+    pub tags: Vec<mapping::TagRecord>,
+    pub loop_corrections: Vec<mapping::LoopCorrection>,
+}
+
+/// The whole map at one moment (`eidos:map_snapshot`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct MapSnapshot {
+    pub snapshot: mapping::MapSnapshot,
+}
+
+/// Milliseconds of one tick (`eidos:map_timing`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapTiming {
+    pub frame: u64,
+    pub t_ns: i64,
+    /// Time in the mapper's `process`, all stages.
+    pub frame_ms: f64,
+    /// The part of `frame_ms` spent on map work.
+    pub map_ms: f64,
+    pub stages: Vec<(&'static str, f64)>,
+}
+
+// ---------------------------------------------------------------- type keys
+
+fn entry(name: &str, value: Value) -> StructFieldValue {
+    StructFieldValue {
+        name: name.to_owned(),
+        value,
+    }
+}
+
+fn struct_type(fields: &[(&str, TypeExpr)]) -> TypeExpr {
+    TypeExpr::Struct(
+        fields
+            .iter()
+            .map(|(name, ty)| StructField {
+                name: (*name).to_owned(),
+                ty: ty.clone(),
+            })
+            .collect(),
+    )
+}
+
+fn int() -> TypeExpr {
+    TypeExpr::Scalar(ValueType::Int)
+}
+
+fn float() -> TypeExpr {
+    TypeExpr::Scalar(ValueType::Float)
+}
+
+fn bool_type() -> TypeExpr {
+    TypeExpr::Scalar(ValueType::Bool)
+}
+
+fn string_type() -> TypeExpr {
+    TypeExpr::Scalar(ValueType::String)
+}
+
+fn bytes_type() -> TypeExpr {
+    TypeExpr::Scalar(ValueType::Bytes)
+}
+
+fn list(item: TypeExpr) -> TypeExpr {
+    TypeExpr::List(Box::new(item))
+}
+
+fn vector_type() -> TypeExpr {
+    struct_type(&[("x", float()), ("y", float()), ("z", float())])
+}
+
+/// `{translation, rotation: {w, x, y, z}}`, like the camera poses of the
+/// other nodes.
+fn pose_type() -> TypeExpr {
+    struct_type(&[
+        ("translation", vector_type()),
+        (
+            "rotation",
+            struct_type(&[
+                ("w", float()),
+                ("x", float()),
+                ("y", float()),
+                ("z", float()),
+            ]),
+        ),
+    ])
+}
+
+fn pose_value(pose: &Se3Transform) -> Value {
+    let q = se3_quaternion(pose);
+    let t = pose.translation;
+    Value::Struct(vec![
+        entry(
+            "translation",
+            Value::Struct(vec![
+                entry("x", Value::Float(t.x)),
+                entry("y", Value::Float(t.y)),
+                entry("z", Value::Float(t.z)),
+            ]),
+        ),
+        entry(
+            "rotation",
+            Value::Struct(vec![
+                entry("w", Value::Float(q.w)),
+                entry("x", Value::Float(q.x)),
+                entry("y", Value::Float(q.y)),
+                entry("z", Value::Float(q.z)),
+            ]),
+        ),
+    ])
+}
+
+/// The identity pose, for a rig pose that is not there.
+fn identity_pose_value() -> Value {
+    Value::Struct(vec![
+        entry(
+            "translation",
+            Value::Struct(vec![
+                entry("x", Value::Float(0.0)),
+                entry("y", Value::Float(0.0)),
+                entry("z", Value::Float(0.0)),
+            ]),
+        ),
+        entry(
+            "rotation",
+            Value::Struct(vec![
+                entry("w", Value::Float(1.0)),
+                entry("x", Value::Float(0.0)),
+                entry("y", Value::Float(0.0)),
+                entry("z", Value::Float(0.0)),
+            ]),
+        ),
+    ])
+}
+
+fn sigma_type() -> TypeExpr {
+    struct_type(&[
+        ("position_m", list(float())),
+        ("rotation_deg", list(float())),
+    ])
+}
+
+fn floats(values: &[f64]) -> Value {
+    Value::List(values.iter().map(|v| Value::Float(*v)).collect())
+}
+
+fn covariance_value(cov: &[[f64; 6]; 6]) -> Value {
+    Value::List(
+        cov.iter()
+            .flat_map(|row| row.iter())
+            .map(|v| Value::Float(*v))
+            .collect(),
+    )
+}
+
+fn posed_frame_type() -> TypeExpr {
+    struct_type(&[
+        ("frame", int()),
+        ("pose", pose_type()),
+        ("sigma", sigma_type()),
+        ("keyframe", bool_type()),
+    ])
+}
+
+fn posed_frame_value(p: &mapping::PosedFrame) -> Value {
+    Value::Struct(vec![
+        entry("frame", Value::Int(p.frame as i64)),
+        entry("pose", pose_value(&p.pose)),
+        entry(
+            "sigma",
+            Value::Struct(vec![
+                entry("position_m", floats(&p.sigma.position_m)),
+                entry("rotation_deg", floats(&p.sigma.rotation_deg)),
+            ]),
+        ),
+        entry("keyframe", Value::Bool(p.keyframe)),
+    ])
+}
+
+fn tag_type() -> TypeExpr {
+    struct_type(&[("id", int()), ("pose", pose_type()), ("placed", int())])
+}
+
+fn tag_value(tag: &mapping::TagRecord) -> Value {
+    Value::Struct(vec![
+        entry("id", Value::Int(i64::from(tag.id))),
+        entry("pose", pose_value(&tag.pose)),
+        entry("placed", Value::Int(tag.placed as i64)),
+    ])
+}
+
+fn points_type() -> TypeExpr {
+    struct_type(&[
+        ("count", int()),
+        ("min_xyz", list(float())),
+        ("max_xyz", list(float())),
+        ("ids", bytes_type()),
+        ("xyz", bytes_type()),
+        ("observations", bytes_type()),
+        ("grey", bytes_type()),
+    ])
+}
+
+/// The packed point buffer; `summary` counts and bounds come first so an
+/// inspection shows them without the bytes.
+fn points_value(points: &mapping::PointBuffer) -> Value {
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for row in points.xyz.as_chunks::<3>().0 {
+        for axis in 0..3 {
+            let v = f64::from(row[axis]);
+            min[axis] = min[axis].min(v);
+            max[axis] = max[axis].max(v);
+        }
+    }
+    if points.is_empty() {
+        min = [0.0; 3];
+        max = [0.0; 3];
+    }
+    Value::Struct(vec![
+        entry("count", Value::Int(points.len() as i64)),
+        entry("min_xyz", floats(&min)),
+        entry("max_xyz", floats(&max)),
+        entry(
+            "ids",
+            Value::Bytes(Cow::Owned(
+                points.ids.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            )),
+        ),
+        entry(
+            "xyz",
+            Value::Bytes(Cow::Owned(
+                points.xyz.iter().flat_map(|v| v.to_le_bytes()).collect(),
+            )),
+        ),
+        entry(
+            "observations",
+            Value::Bytes(Cow::Owned(
+                points
+                    .observations
+                    .iter()
+                    .flat_map(|v| v.to_le_bytes())
+                    .collect(),
+            )),
+        ),
+        entry("grey", Value::Bytes(Cow::Owned(points.grey.clone()))),
+    ])
+}
+
+impl DaedalusTypeExpr for MapPoints {
+    const TYPE_KEY: &'static str = MAP_POINTS_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        points_type()
+    }
+}
+
+impl ToValue for MapPoints {
+    fn to_value(&self) -> Value {
+        points_value(&self.points)
+    }
+}
+
+fn pose_estimate_type() -> TypeExpr {
+    struct_type(&[
+        ("reference_from_camera", pose_type()),
+        ("covariance", list(float())),
+        ("sigma", sigma_type()),
+        ("source", string_type()),
+        ("rms_px", float()),
+        ("points", int()),
+        (
+            "hypotheses",
+            struct_type(&[
+                ("count", int()),
+                ("chosen", int()),
+                ("why", string_type()),
+                ("weights", list(float())),
+            ]),
+        ),
+        (
+            "rig",
+            struct_type(&[
+                ("reference_from_rig", pose_type()),
+                ("covariance", list(float())),
+            ]),
+        ),
+    ])
+}
+
+fn pose_estimate_value(estimate: &mapping::PoseEstimate) -> Value {
+    let hypotheses = Value::Struct(vec![
+        entry("count", Value::Int(estimate.hypotheses.len() as i64)),
+        entry("chosen", Value::Int(estimate.chosen as i64)),
+        entry("why", Value::String(Cow::Owned(estimate.why.clone()))),
+        entry(
+            "weights",
+            floats(
+                &estimate
+                    .hypotheses
+                    .iter()
+                    .map(|h| h.weight)
+                    .collect::<Vec<_>>(),
+            ),
+        ),
+    ]);
+    let rig = match &estimate.rig {
+        Some(rig) => Value::Struct(vec![
+            entry("reference_from_rig", pose_value(&rig.reference_from_rig)),
+            entry("covariance", covariance_value(&rig.covariance)),
+        ]),
+        None => Value::Struct(vec![
+            entry("reference_from_rig", identity_pose_value()),
+            entry("covariance", Value::List(Vec::new())),
+        ]),
+    };
+    Value::Struct(vec![
+        entry(
+            "reference_from_camera",
+            pose_value(&estimate.reference_from_camera),
+        ),
+        entry("covariance", covariance_value(&estimate.covariance)),
+        entry(
+            "sigma",
+            Value::Struct(vec![
+                entry("position_m", floats(&estimate.sigma.position_m)),
+                entry("rotation_deg", floats(&estimate.sigma.rotation_deg)),
+            ]),
+        ),
+        entry(
+            "source",
+            Value::String(Cow::Owned(estimate.source.to_owned())),
+        ),
+        entry("rms_px", Value::Float(estimate.rms_px)),
+        entry("points", Value::Int(estimate.points as i64)),
+        entry("hypotheses", hypotheses),
+        entry("rig", rig),
+    ])
+}
+
+impl DaedalusTypeExpr for MapPose {
+    const TYPE_KEY: &'static str = MAP_POSE_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("frame", int()),
+            ("t_ns", int()),
+            ("state", string_type()),
+            ("reason", string_type()),
+            ("valid", bool_type()),
+            ("pose", pose_estimate_type()),
+            (
+                "calibration",
+                struct_type(&[
+                    ("estimated", bool_type()),
+                    ("rms_px", float()),
+                    ("views", int()),
+                    ("frames", int()),
+                ]),
+            ),
+            (
+                "alignment",
+                struct_type(&[
+                    ("aligned", bool_type()),
+                    ("matched_tags", int()),
+                    ("residual_m", float()),
+                ]),
+            ),
+        ])
+    }
+}
+
+impl ToValue for MapPose {
+    fn to_value(&self) -> Value {
+        // A pose that is not there reads as the identity with `valid: false`,
+        // so the shape never changes.
+        let pose = match &self.estimate {
+            Some(estimate) => pose_estimate_value(estimate),
+            None => Value::Struct(vec![]),
+        };
+        Value::Struct(vec![
+            entry("frame", Value::Int(self.frame as i64)),
+            entry("t_ns", Value::Int(self.t_ns)),
+            entry("state", Value::String(Cow::Borrowed(self.state))),
+            entry("reason", Value::String(Cow::Owned(self.reason.clone()))),
+            entry("valid", Value::Bool(self.estimate.is_some())),
+            entry("pose", pose),
+            entry(
+                "calibration",
+                Value::Struct(vec![
+                    entry("estimated", Value::Bool(self.calibration.estimated)),
+                    entry("rms_px", Value::Float(self.calibration.rms_px)),
+                    entry("views", Value::Int(self.calibration.views as i64)),
+                    entry("frames", Value::Int(self.calibration.frames as i64)),
+                ]),
+            ),
+            entry(
+                "alignment",
+                Value::Struct(vec![
+                    entry("aligned", Value::Bool(self.alignment.aligned)),
+                    entry(
+                        "matched_tags",
+                        Value::Int(self.alignment.matched_tags as i64),
+                    ),
+                    entry("residual_m", Value::Float(self.alignment.residual_m)),
+                ]),
+            ),
+        ])
+    }
+}
+
+impl DaedalusTypeExpr for MapDelta {
+    const TYPE_KEY: &'static str = MAP_DELTA_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("run_id", int()),
+            ("seq", int()),
+            ("points", points_type()),
+            ("removed_point_ids", list(int())),
+            ("keyframes", list(posed_frame_type())),
+            ("poses", list(posed_frame_type())),
+            ("tags", list(tag_type())),
+            (
+                "loop_corrections",
+                list(struct_type(&[
+                    ("from", int()),
+                    ("to", int()),
+                    ("miss_m", float()),
+                    (
+                        "moved",
+                        list(struct_type(&[
+                            ("frame", int()),
+                            ("from", pose_type()),
+                            ("to", pose_type()),
+                            ("scale", float()),
+                        ])),
+                    ),
+                ])),
+            ),
+        ])
+    }
+}
+
+impl ToValue for MapDelta {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            entry("run_id", Value::Int(self.run_id as i64)),
+            entry("seq", Value::Int(self.seq as i64)),
+            entry("points", points_value(&self.points.points)),
+            entry(
+                "removed_point_ids",
+                Value::List(
+                    self.removed_point_ids
+                        .iter()
+                        .map(|id| Value::Int(i64::from(*id)))
+                        .collect(),
+                ),
+            ),
+            entry(
+                "keyframes",
+                Value::List(self.keyframes.iter().map(posed_frame_value).collect()),
+            ),
+            entry(
+                "poses",
+                Value::List(self.poses.iter().map(posed_frame_value).collect()),
+            ),
+            entry(
+                "tags",
+                Value::List(self.tags.iter().map(tag_value).collect()),
+            ),
+            entry(
+                "loop_corrections",
+                Value::List(
+                    self.loop_corrections
+                        .iter()
+                        .map(|c| {
+                            Value::Struct(vec![
+                                entry("from", Value::Int(c.from as i64)),
+                                entry("to", Value::Int(c.to as i64)),
+                                entry("miss_m", Value::Float(c.miss_m)),
+                                entry(
+                                    "moved",
+                                    Value::List(
+                                        c.moved
+                                            .iter()
+                                            .map(|m| {
+                                                Value::Struct(vec![
+                                                    entry("frame", Value::Int(m.frame as i64)),
+                                                    entry("from", pose_value(&m.from)),
+                                                    entry("to", pose_value(&m.to)),
+                                                    entry("scale", Value::Float(m.scale)),
+                                                ])
+                                            })
+                                            .collect(),
+                                    ),
+                                ),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+}
+
+impl DaedalusTypeExpr for MapSnapshot {
+    const TYPE_KEY: &'static str = MAP_SNAPSHOT_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("seq", int()),
+            ("run_id", int()),
+            ("tag_size_m", float()),
+            ("aligned", bool_type()),
+            ("estimated", bool_type()),
+            ("trajectory", list(posed_frame_type())),
+            ("keyframes", list(int())),
+            ("points", points_type()),
+            ("tags", list(tag_type())),
+        ])
+    }
+}
+
+impl ToValue for MapSnapshot {
+    fn to_value(&self) -> Value {
+        let s = &self.snapshot;
+        Value::Struct(vec![
+            entry("seq", Value::Int(s.seq as i64)),
+            entry("run_id", Value::Int(s.run_id as i64)),
+            entry("tag_size_m", Value::Float(s.tag_size_m)),
+            entry("aligned", Value::Bool(s.alignment.aligned)),
+            entry("estimated", Value::Bool(s.calibration.estimated)),
+            entry(
+                "trajectory",
+                Value::List(s.trajectory.iter().map(posed_frame_value).collect()),
+            ),
+            entry(
+                "keyframes",
+                Value::List(s.keyframes.iter().map(|f| Value::Int(*f as i64)).collect()),
+            ),
+            entry("points", points_value(&s.points)),
+            entry("tags", Value::List(s.tags.iter().map(tag_value).collect())),
+        ])
+    }
+}
+
+impl DaedalusTypeExpr for MapTiming {
+    const TYPE_KEY: &'static str = MAP_TIMING_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("frame", int()),
+            ("t_ns", int()),
+            ("frame_ms", float()),
+            ("map_ms", float()),
+            (
+                "stages",
+                list(struct_type(&[("name", string_type()), ("ms", float())])),
+            ),
+        ])
+    }
+}
+
+impl ToValue for MapTiming {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            entry("frame", Value::Int(self.frame as i64)),
+            entry("t_ns", Value::Int(self.t_ns)),
+            entry("frame_ms", Value::Float(self.frame_ms)),
+            entry("map_ms", Value::Float(self.map_ms)),
+            entry(
+                "stages",
+                Value::List(
+                    self.stages
+                        .iter()
+                        .map(|(name, ms)| {
+                            Value::Struct(vec![
+                                entry("name", Value::String(Cow::Borrowed(name))),
+                                entry("ms", Value::Float(*ms)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+}
+
+// ---------------------------------------------------------------- the node
+
+/// What the node builds the mapper from. A change of any of them rebuilds
+/// the mapper (a new run).
+#[derive(Clone, Debug, PartialEq)]
+struct BuildKey {
+    config: MappingConfig,
+    width: u32,
+    height: u32,
+    calibration: Option<CameraCalibration>,
+    layout: Option<KnownTagPoses>,
+    extrinsics: Option<CameraExtrinsics>,
+}
+
+/// Where the node is in its run.
+#[derive(Default)]
+enum Phase {
+    /// Nothing built yet, or a rebuild is due.
+    #[default]
+    Idle,
+    /// Feeding the self-calibration; `frames` frames so far.
+    Calibrating {
+        calibrator: Box<mapping::TagCalibrator>,
+        frames: u32,
+    },
+    /// The mapper runs.
+    Mapping(Box<mapping::LiveMapper>),
+}
+
+/// `mapping.live_map`'s state: the mapper, its build key and the reused
+/// outputs.
+#[derive(Default)]
+pub struct MappingState {
+    phase: Phase,
+    built: Option<BuildKey>,
+    /// Frames since the last build.
+    frame: u64,
+    /// The tag outputs rebuilt from the detector ports, reused across ticks.
+    tags: TrackedTagOutput,
+    /// Timestamp of the last snapshot, nanoseconds.
+    last_snapshot_ns: Option<i64>,
+    poses: OutputPool<MapPose>,
+    deltas: OutputPool<MapDelta>,
+    timings: OutputPool<MapTiming>,
+}
+
+fn tracker_config(config: &MappingConfig) -> mapping::TrackerConfig {
+    mapping::TrackerConfig {
+        dictionary: config.dictionary.kind(),
+        lk_window: config.lk_window,
+        lk_levels: config.lk_levels,
+        target_tracks: config.target_tracks as usize,
+        max_corners: config.max_corners,
+    }
+}
+
+fn mapper_config(key: &BuildKey) -> mapping::MapperConfig {
+    let mut config = mapping::MapperConfig::new(
+        key.config.tag_size_m,
+        key.width as usize,
+        key.height as usize,
+    );
+    config.tracker = tracker_config(&key.config);
+    config.reference = key.layout.as_ref().map(KnownTagPoses::to_known_tags);
+    config.rig_from_camera = key
+        .extrinsics
+        .as_ref()
+        .map(|extrinsics| extrinsics.rig_from_camera.to_se3());
+    config
+}
+
+fn map_error(error: mapping::MapError) -> NodeError {
+    NodeError::Handler(error.to_string())
+}
+
+/// Copies the detector ports into `out`, the tags the mapper takes. Without
+/// `detections` the mapper runs its own detector: `false`.
+fn fill_tags(
+    out: &mut TrackedTagOutput,
+    detections: Option<&Detections>,
+    rejected: Option<&RejectedMarkers>,
+    refined: Option<&RefinedCorners>,
+) -> Result<bool, NodeError> {
+    let Some(detections) = detections else {
+        if rejected.is_some() || refined.is_some() {
+            return Err(NodeError::Handler(
+                "rejected and refined_corners need the detections they belong to".to_owned(),
+            ));
+        }
+        return Ok(false);
+    };
+    out.validated.kept.items.clear();
+    out.validated
+        .kept
+        .items
+        .extend_from_slice(&detections.detections.items);
+    out.corners.items.clear();
+    out.corners
+        .items
+        .extend_from_slice(&detections.subpixel.items);
+    out.validated.rejected.clear();
+    if let Some(rejected) = rejected {
+        out.validated.rejected.extend_from_slice(&rejected.items);
+    }
+    out.refined.items.clear();
+    if let Some(refined) = refined {
+        out.refined.items.extend_from_slice(&refined.corners.items);
+    }
+    Ok(true)
+}
+
+/// The pose output of a tick the mapper has no pose for, or of a
+/// calibrating tick.
+fn pose_without_mapper(
+    poses: &mut OutputPool<MapPose>,
+    frame: u64,
+    t_ns: i64,
+    reason: String,
+) -> Result<Arc<MapPose>, NodeError> {
+    poses.fill(
+        || Ok::<_, NodeError>(MapPose::default()),
+        |pose| {
+            pose.frame = frame;
+            pose.t_ns = t_ns;
+            pose.state = "bootstrapping";
+            pose.reason = reason;
+            pose.estimate = None;
+            pose.calibration = mapping::CalibrationInfo::default();
+            pose.alignment = mapping::AlignmentState {
+                aligned: false,
+                matched_tags: 0,
+                residual_m: 0.0,
+            };
+            Ok(())
+        },
+    )
+}
+
+fn state_name(state: mapping::TrackingState) -> &'static str {
+    match state {
+        mapping::TrackingState::Bootstrapping => "bootstrapping",
+        mapping::TrackingState::Tracking => "tracking",
+        mapping::TrackingState::Coasting => "coasting",
+        mapping::TrackingState::Lost => "lost",
+        mapping::TrackingState::Relocalized => "relocalized",
+    }
+}
+
+/// `mapping.live_map`: the live mapper of the frames, with the pose, map
+/// delta, snapshot and timing of each tick.
+#[node(
+    id = "mapping.live_map",
+    summary = "Live mapper: camera pose and a growing map from tags and features, with per-tick deltas and rate-limited snapshots",
+    inputs(
+        "frame",
+        "calibration",
+        "detections",
+        "rejected",
+        "refined_corners",
+        "extrinsics",
+        "layout",
+        config = MappingConfig
+    ),
+    outputs("pose", "delta", "snapshot", "timing"),
+    state(MappingState)
+)]
+#[allow(clippy::type_complexity)]
+pub fn mapping_live_map(
+    frame: Arc<FrameLease>,
+    calibration: Option<CameraCalibration>,
+    detections: Option<Arc<Detections>>,
+    rejected: Option<Arc<RejectedMarkers>>,
+    refined_corners: Option<Arc<RefinedCorners>>,
+    extrinsics: Option<CameraExtrinsics>,
+    layout: Option<KnownTagPoses>,
+    config: MappingConfig,
+    state: &mut MappingState,
+) -> Result<
+    (
+        Arc<MapPose>,
+        Arc<MapDelta>,
+        Option<Arc<MapSnapshot>>,
+        Arc<MapTiming>,
+    ),
+    NodeError,
+> {
+    wait_complete(&frame)?;
+    let (width, height) = frame_size(&frame);
+    let image = GreyImage::from_frame(&frame).map_err(node_error)?;
+    let grey = mapping::GreyView {
+        data: image.data(),
+        width: image.width(),
+        height: image.height(),
+        stride: image.stride(),
+    };
+    let t_ns = frame.meta().timestamp as i64;
+    let external = fill_tags(
+        &mut state.tags,
+        detections.as_deref(),
+        rejected.as_deref(),
+        refined_corners.as_deref(),
+    )?;
+
+    // Rebuild when an input the mapper is built from has changed.
+    let same = state.built.as_ref().is_some_and(|key| {
+        key.config == config
+            && key.width == width
+            && key.height == height
+            && key.calibration == calibration
+            && key.layout == layout
+            && key.extrinsics == extrinsics
+    });
+    if !same {
+        let key = BuildKey {
+            config,
+            width,
+            height,
+            calibration,
+            layout,
+            extrinsics,
+        };
+        state.phase = Phase::Idle;
+        state.built = Some(key);
+        state.frame = 0;
+        state.last_snapshot_ns = None;
+    }
+    let key = state.built.clone().expect("built above");
+    let frame_index = state.frame;
+    state.frame += 1;
+    let tags = external.then_some(&state.tags);
+
+    if matches!(state.phase, Phase::Idle) {
+        state.phase = match key.calibration {
+            Some(calibration) => Phase::Mapping(Box::new(mapping::LiveMapper::new(
+                mapper_config(&key),
+                mapping::CameraSetup::Known(calibration.calibration()),
+            ))),
+            None => Phase::Calibrating {
+                calibrator: Box::new(mapping::TagCalibrator::new(mapping::CalibrationConfig {
+                    tag_size_m: config.tag_size_m,
+                    dictionary: config.dictionary.kind(),
+                    lens: eidos_calibration::LensModel::Pinhole,
+                    width: width as usize,
+                    height: height as usize,
+                })),
+                frames: 0,
+            },
+        };
+    }
+
+    if let Phase::Calibrating { calibrator, frames } = &mut state.phase {
+        calibrator.observe(grey, tags).map_err(map_error)?;
+        *frames += 1;
+        if *frames < config.calibration_frames {
+            let pose = pose_without_mapper(
+                &mut state.poses,
+                frame_index,
+                t_ns,
+                format!(
+                    "calibrating {}/{} frames",
+                    *frames, config.calibration_frames
+                ),
+            )?;
+            let delta = state.deltas.fill(
+                || Ok::<_, NodeError>(MapDelta::default()),
+                |delta| {
+                    delta.run_id = 0;
+                    delta.seq = 0;
+                    delta.points = MapPoints::default();
+                    delta.removed_point_ids.clear();
+                    delta.keyframes.clear();
+                    delta.poses.clear();
+                    delta.tags.clear();
+                    delta.loop_corrections.clear();
+                    Ok::<(), NodeError>(())
+                },
+            )?;
+            let timing = state.timings.fill(
+                || Ok::<_, NodeError>(MapTiming::default()),
+                |timing| {
+                    timing.frame = frame_index;
+                    timing.t_ns = t_ns;
+                    timing.frame_ms = 0.0;
+                    timing.map_ms = 0.0;
+                    timing.stages.clear();
+                    Ok::<(), NodeError>(())
+                },
+            )?;
+            return Ok((pose, delta, None, timing));
+        }
+        // The window is full: fit the camera, or start a new window.
+        let Phase::Calibrating { calibrator, .. } = std::mem::take(&mut state.phase) else {
+            unreachable!("matched above");
+        };
+        match calibrator.finish() {
+            Ok(fit) => {
+                state.phase = Phase::Mapping(Box::new(mapping::LiveMapper::new(
+                    mapper_config(&key),
+                    mapping::CameraSetup::Estimated(fit),
+                )));
+            }
+            Err(error) => {
+                state.phase = Phase::Calibrating {
+                    calibrator: Box::new(mapping::TagCalibrator::new(mapping::CalibrationConfig {
+                        tag_size_m: config.tag_size_m,
+                        dictionary: config.dictionary.kind(),
+                        lens: eidos_calibration::LensModel::Pinhole,
+                        width: width as usize,
+                        height: height as usize,
+                    })),
+                    frames: 0,
+                };
+                let pose = pose_without_mapper(
+                    &mut state.poses,
+                    frame_index,
+                    t_ns,
+                    format!("calibration failed, retrying: {error}"),
+                )?;
+                let delta = state.deltas.fill(
+                    || Ok::<_, NodeError>(MapDelta::default()),
+                    |delta| {
+                        *delta = MapDelta::default();
+                        Ok::<(), NodeError>(())
+                    },
+                )?;
+                let timing = state.timings.fill(
+                    || Ok::<_, NodeError>(MapTiming::default()),
+                    |timing| {
+                        *timing = MapTiming {
+                            frame: frame_index,
+                            t_ns,
+                            ..MapTiming::default()
+                        };
+                        Ok::<(), NodeError>(())
+                    },
+                )?;
+                return Ok((pose, delta, None, timing));
+            }
+        }
+    }
+
+    let Phase::Mapping(mapper) = &mut state.phase else {
+        unreachable!("calibration is done or not needed");
+    };
+    let input = mapping::FrameInput::new(t_ns, grey);
+    let input = match tags {
+        Some(tags) => input.with_tags(tags),
+        None => input,
+    };
+    let out = match mapper.process(input) {
+        Ok(out) => out,
+        Err(error) => {
+            if !error.is_recoverable() {
+                state.phase = Phase::Idle;
+            }
+            return Err(map_error(error));
+        }
+    };
+
+    let pose = state.poses.fill(
+        || Ok::<_, NodeError>(MapPose::default()),
+        |pose| {
+            pose.frame = frame_index;
+            pose.t_ns = t_ns;
+            pose.state = state_name(out.status.state);
+            pose.reason = out.status.reason.to_owned();
+            pose.estimate = out.pose.clone();
+            pose.calibration = out.calibration;
+            pose.alignment = out.alignment;
+            Ok::<(), NodeError>(())
+        },
+    )?;
+    let delta_in = out.delta;
+    let delta = state.deltas.fill(
+        || Ok::<_, NodeError>(MapDelta::default()),
+        |delta| {
+            delta.run_id = delta_in.run_id;
+            delta.seq = delta_in.seq;
+            let points = &mut delta.points.points;
+            points.ids.clear();
+            points.ids.extend_from_slice(&delta_in.points.ids);
+            points.xyz.clear();
+            points.xyz.extend_from_slice(&delta_in.points.xyz);
+            points.observations.clear();
+            points
+                .observations
+                .extend_from_slice(&delta_in.points.observations);
+            points.grey.clear();
+            points.grey.extend_from_slice(&delta_in.points.grey);
+            delta.removed_point_ids.clear();
+            delta
+                .removed_point_ids
+                .extend_from_slice(&delta_in.removed_point_ids);
+            delta.keyframes.clear();
+            for &frame in &delta_in.new_keyframes {
+                if let Some(record) = delta_in.poses.iter().find(|p| p.frame == frame) {
+                    delta.keyframes.push(*record);
+                }
+            }
+            delta.poses.clear();
+            delta.poses.extend_from_slice(&delta_in.poses);
+            delta.tags.clear();
+            delta.tags.extend_from_slice(&delta_in.tags);
+            delta.loop_corrections.clear();
+            delta
+                .loop_corrections
+                .extend(delta_in.loop_corrections.iter().cloned());
+            Ok::<(), NodeError>(())
+        },
+    )?;
+    let timing = state.timings.fill(
+        || Ok::<_, NodeError>(MapTiming::default()),
+        |timing| {
+            timing.frame = frame_index;
+            timing.t_ns = t_ns;
+            timing.frame_ms = out.total_ms;
+            timing.map_ms = out.map_ms;
+            timing.stages.clear();
+            timing.stages.extend_from_slice(out.stage_ms);
+            Ok::<(), NodeError>(())
+        },
+    )?;
+
+    // The snapshot is taken once `out` (which borrows the mapper) is done.
+    let due = config.snapshot_hz > 0.0
+        && state
+            .last_snapshot_ns
+            .is_none_or(|last| (t_ns - last) as f64 >= 1e9 / config.snapshot_hz);
+    let snapshot = if due {
+        state.last_snapshot_ns = Some(t_ns);
+        Some(Arc::new(MapSnapshot {
+            snapshot: mapper.snapshot(),
+        }))
+    } else {
+        None
+    };
+    Ok((pose, delta, snapshot, timing))
+}

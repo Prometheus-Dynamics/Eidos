@@ -23,6 +23,7 @@ eidos-filter = { workspace = true, features = ["std"] }
 eidos-frame = { workspace = true, features = ["std"] }
 eidos-geometry = { workspace = true, features = ["std"] }
 eidos-io.workspace = true
+eidos-mapping.workspace = true
 eidos-mask = { workspace = true, features = ["std"] }
 eidos-motion = { workspace = true, features = ["std"] }
 eidos-sampling = { workspace = true, features = ["std"] }

@@ -738,6 +738,38 @@ or `tracked` (followed from the previous frame); `count` is the number of
 tracks listed, `tracked` and `new` split it, and `lost` counts the previous
 tick's tracks that did not follow.
 
+### Live mapper (`mapping.live_map`)
+
+`mapping.live_map` wraps `eidos_mapping::LiveMapper`, the streaming pose and
+map estimator (`crates/mapping/src/api.rs`). Each tick takes a grey frame and
+gives the pose of that frame, the map changes since the last tick, a
+rate-limited snapshot of the whole map, and the tick's timing.
+
+| Port | Type | Notes |
+| --- | --- | --- |
+| `frame` | `styx:framelease` | GREY luma, read in place |
+| `calibration` | `eidos:camera_calibration` (optional) | absent: the node self-calibrates from the first `calibration_frames` frames and reports no pose meanwhile |
+| `detections`, `rejected`, `refined_corners` | `eidos:detections`, `eidos:rejected_markers`, `eidos:refined_corners` (optional) | the outputs of `detectors.tracked_detect` (or the detector group), taken together; `detections` is required when either of the others is connected |
+| `extrinsics` | `eidos:camera_extrinsics` (optional) | `rig_from_camera`; adds `rig` to the pose |
+| `layout` | `eidos:known_tag_poses` (optional) | known tag poses; the map aligns to them once two placed tags match |
+| `pose` | `eidos:map_pose` | the frame's `state` and `reason`; `valid` and `pose` when posed |
+| `delta` | `eidos:map_delta` | this tick's point changes, removed ids, keyframes, trajectory and tag records, loop corrections |
+| `snapshot` | `eidos:map_snapshot` | the whole map, at most `snapshot_hz` times a second on the frame timestamps (absent between) |
+| `timing` | `eidos:map_timing` | `frame_ms`, `map_ms` and the per-stage milliseconds of the tick |
+
+Config (each value a constant on its port): `tag_size_m` (0.1651),
+`dictionary` (`apriltag_36h11`), the tracker's `lk_window` (11), `lk_levels` (4),
+`target_tracks` (250) and `max_corners` (450), `snapshot_hz` (2.0),
+`calibration_frames` (150) and `map_budget_us` (accepted and not enforced until
+the mapper's stage 3).
+
+The points of a delta and of a snapshot are packed as byte arrays (`ids` u32,
+`xyz` f32, `observations` u16, `grey` u8, all little-endian), with `count` and
+the `min_xyz` and `max_xyz` bounds in front for inspection. A change of the
+config, the frame size, the calibration, the layout or the extrinsics rebuilds
+the mapper: the map starts over with a new `run_id`, and a consumer must drop
+what it built from the old run. The node is stateful and not `shareable`.
+
 ## Catalog nodes
 
 Every other operation is a node generated from the op crates' catalogs. Each

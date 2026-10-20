@@ -18,6 +18,8 @@
 //!   pyramid levels and full-frame coordinates, and the detector groups
 //!   `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
 //! - [`pnp`]: calibration PnP nodes (square, general, RANSAC, refinement).
+//! - [`mapping`]: the live mapper (`mapping.live_map`): pose, map deltas and
+//!   snapshots from frames, tags and features.
 //! - [`tracking`]: pyramidal Lucas-Kanade point tracking (`motion.track_points`).
 //! - [`feature_tracks`]: grid-spread corner detection (`features.detect_points`)
 //!   and feature tracks with stable ids that replenish empty cells (`features.track`).
@@ -35,6 +37,7 @@
 pub mod aruco;
 pub mod catalog;
 pub mod feature_tracks;
+pub mod mapping;
 pub mod palette;
 pub mod pnp;
 pub mod sim3;
@@ -49,6 +52,10 @@ use daedalus::runtime::plugins::{Plugin, PluginInstallContext, PluginRegistry, P
 use feature_tracks::{
     FeatureDetector, FeaturesDetectPointsNode, FeaturesDetectPointsNodeHandle, FeaturesTrackNode,
     FeaturesTrackNodeHandle,
+};
+use mapping::{
+    MapDelta, MapPoints, MapPose, MapSnapshot, MapTiming, MappingLiveMapNode,
+    MappingLiveMapNodeHandle,
 };
 use pnp::{
     PnpAlgorithm, PnpNode, PnpNodeHandle, PnpRansacNode, PnpRansacNodeHandle, PnpRefineNode,
@@ -170,7 +177,12 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         TrackedPoints,
         Sim3Graph,
         Sim3Solution,
-        FeatureTracks
+        FeatureTracks,
+        MapPoints,
+        MapPose,
+        MapDelta,
+        MapSnapshot,
+        MapTiming
     ),
     nodes(
         mask_prep,
@@ -197,7 +209,8 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         track_points,
         sim3_pose_graph,
         features_detect_points,
-        features_track
+        features_track,
+        mapping_live_map
     )
 )]
 pub struct EidosNodes;

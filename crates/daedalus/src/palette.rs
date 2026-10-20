@@ -26,6 +26,7 @@ pub const CATEGORIES: &[&str] = &[
     "filter",
     "geometry",
     "io",
+    "mapping",
     "mask",
     "motion",
     "sampling",
@@ -224,6 +225,8 @@ const ENTRIES: &[Entry] = &[
     node("features.match", "Descriptor matching", "features"),
     node("features.detect_points", "Detect points", "features"),
     node("features.track", "Feature tracks", "features"),
+    // Mapping.
+    node("mapping.live_map", "Live mapper", "mapping"),
     // Filters.
     node("filter.apply_lut", "Apply LUT", "filter"),
     node("filter.bilateral", "Bilateral filter", "filter"),
