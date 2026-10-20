@@ -228,10 +228,10 @@ fn good_features(
 
     let max_value = map.iter().copied().fold(f32::MIN, f32::max);
     let threshold = (f64::from(max_value) * config.quality_level) as f32;
-    // `<= threshold` or NaN become 0 (a select, so it vectorizes).
-    for value in map.iter_mut() {
-        *value = if *value > threshold { *value } else { 0.0 };
-    }
+    // No pass zeroes the values under the threshold: a value above it is a
+    // local maximum of the thresholded map exactly when it is one of the raw
+    // map (every neighbour it could lose to is above the threshold too), so
+    // the candidate test below checks `value > threshold` on the raw values.
 
     // Local maxima: non-zero pixels equal to the maximum of their 3x3
     // neighbourhood (exact whatever the order of the `max`es), from each
@@ -262,7 +262,7 @@ fn good_features(
             let row = &map[y * width..(y + 1) * width];
             for x in 1..width - 1 {
                 let value = row[x];
-                if value != 0.0 && value == above[x].max(centre[x]).max(below[x]) {
+                if value > threshold && value == above[x].max(centre[x]).max(below[x]) {
                     candidates.push(sort_key(value, (y * width + x) as u32));
                 }
             }
