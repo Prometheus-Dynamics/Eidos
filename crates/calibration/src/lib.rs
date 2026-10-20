@@ -16,6 +16,7 @@ pub mod catalog;
 mod homography;
 mod lens;
 mod lie;
+mod online;
 mod pnp;
 mod pose;
 mod residuals;
@@ -51,6 +52,7 @@ pub use lie::{
     so3_left_jacobian, so3_left_jacobian_inverse, so3_log, so3_right_jacobian,
     so3_right_jacobian_inverse, so3_vee,
 };
+pub use online::{OnlineFrame, OnlineRefineConfig, OnlineRefinement, refine_online, select_views};
 pub use pnp::{
     AMBIGUITY_ERROR_FLOOR_PX, DEFAULT_POINT_SIGMA_M, P3pSolutions, PnpMethod, PnpRansacConfig,
     PnpRansacResult, PnpRansacSample, PnpRefineConfig, PnpRefineResult, PnpSolver, PoseCandidate,
