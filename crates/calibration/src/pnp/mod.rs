@@ -23,8 +23,8 @@
 
 use crate::types::mat3_mul;
 use crate::{
-    CameraCalibration, PixelCoordinate, Point2, Point3, RobustLoss, RodriguesVector,
-    RotationMatrix3, Se3Transform, Translation3, homography::solve_linear_8x8,
+    CameraCalibration, IntrinsicsSigma, PixelCoordinate, Point2, Point3, RobustLoss,
+    RodriguesVector, RotationMatrix3, Se3Transform, Translation3, homography::solve_linear_8x8,
     project_camera_point_checked, project_camera_point_with_jacobian, rodrigues_to_matrix,
     unproject_pixel,
 };
@@ -427,12 +427,44 @@ pub struct PoseCovariance {
     pub residual_variance_px2: f64,
 }
 
+/// The point error the pose covariance assumes by default, 1 sigma per
+/// coordinate, metres: a triangulated map point, or a placed tag corner.
+pub const DEFAULT_POINT_SIGMA_M: f64 = 0.03;
+
+/// The error sources of a refined pose's covariance beyond the pixel
+/// residuals, for [`refine_pose_covariance_with`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PoseCovarianceOptions {
+    /// A systematic pixel error per coordinate, 1 sigma (the corner
+    /// detector's bias, which the residuals do not show), in quadrature with
+    /// the residual variance.
+    pub corner_floor_px: f64,
+    /// Each object point's 3D error, 1 sigma per coordinate, metres: the
+    /// position of a triangulated point or of a placed tag corner.
+    pub point_sigma_m: f64,
+    /// The calibration's parameter sigmas; `None` for an estimated
+    /// calibration ([`IntrinsicsSigma::estimated`]).
+    pub intrinsics: Option<IntrinsicsSigma>,
+}
+
+impl Default for PoseCovarianceOptions {
+    /// Covers the residuals' noise with a 0.3 px floor, the points' 3 cm and
+    /// an estimated calibration's intrinsics.
+    fn default() -> Self {
+        Self {
+            corner_floor_px: 0.3,
+            point_sigma_m: DEFAULT_POINT_SIGMA_M,
+            intrinsics: None,
+        }
+    }
+}
+
 /// The covariance of the pose `pose` (camera from object) that
-/// [`refine_pose_lm`] would return for these correspondences: the inverse of
-/// the Gauss-Newton normal matrix `J^T W J` (the robust weights `W` as the
-/// solver uses them), scaled by the weighted residual variance
-/// `sum(w |r|^2) / (2n - 6)`. `None` below four points or when the normal
-/// matrix is singular.
+/// [`refine_pose_lm`] would return for these correspondences, with the default
+/// [`PoseCovarianceOptions`]: the pixel residuals, a corner floor, the object
+/// points' 3D error and the calibration's uncertainty. See
+/// [`refine_pose_covariance_with`]. `None` below four points or when the
+/// normal matrix is singular.
 pub fn refine_pose_covariance(
     object: &[Point3],
     image: &[PixelCoordinate],
@@ -440,20 +472,146 @@ pub fn refine_pose_covariance(
     pose: Se3Transform,
     loss: RobustLoss,
 ) -> Option<PoseCovariance> {
+    refine_pose_covariance_with(
+        object,
+        image,
+        calibration,
+        pose,
+        loss,
+        &PoseCovarianceOptions::default(),
+    )
+}
+
+/// The covariance of the pose `pose` (camera from object), with the error
+/// sources given.
+///
+/// The pose is the least-squares (robust, IRLS) solution of
+/// `h(pose, K, X_i) + e_i = x_i`, where `X_i` are the object points, `K` the
+/// intrinsics. The errors `e_i` have covariance `R_i`: the residual variance
+/// and the corner floor on the diagonal, plus the point's 3D error carried
+/// through the projection, `(dh/dX)(sigma_X^2 I)(dh/dX)^T`, and the
+/// calibration's error `(dh/dK) Sigma_K (dh/dK)^T`, which is shared by every
+/// point. With the pose's Jacobian `J_i` (2 x 6 in the increments
+/// [`refine_pose_lm`] steps) and the robust weights `w_i`, the normal matrix
+/// is `N = sum w_i J_i^T J_i` and the covariance is
+/// `N^-1 (sum w_i^2 J_i^T R_i J_i + sum_p sigma_p^2 a_p a_p^T) N^-1`, with
+/// `a_p = sum_i w_i J_i^T dh_i/dK_p`. Pixel noise alone (no floor, no point
+/// or calibration error, and `R_i` the residual variance) gives the
+/// familiar `s^2 N^-1`. The covariance is in the increment order of
+/// [`refine_pose_lm`] (rotation, then translation), and
+/// `residual_variance_px2` is the weighted residual variance it is based on.
+pub fn refine_pose_covariance_with(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: Se3Transform,
+    loss: RobustLoss,
+    options: &PoseCovarianceOptions,
+) -> Option<PoseCovariance> {
     let n = object.len();
     if n < 4 || n != image.len() {
         return None;
     }
     let (normal, _) = normal_equations(object, image, calibration, &pose, loss)?;
+    // Per point: its robust weight, its camera-frame point, the pixel Jacobian
+    // with respect to the pose increments (2 x 6, as `normal_equations`) and
+    // with respect to the object point (2 x 3).
+    let mut terms = Vec::with_capacity(n);
     let mut weighted_sq = 0.0;
     for (o, i) in object.iter().zip(image) {
-        let projected = project_camera_point_checked(transform_point(&pose, *o), calibration)?;
-        let squared = (projected.u - i.u).powi(2) + (projected.v - i.v).powi(2);
-        weighted_sq += robust_weight(squared.sqrt(), loss) * squared;
+        let rotated = mat_vec(pose.rotation.m, [o.x, o.y, o.z]);
+        let camera = Point3 {
+            x: rotated[0] + pose.translation.x,
+            y: rotated[1] + pose.translation.y,
+            z: rotated[2] + pose.translation.z,
+        };
+        let (pixel, jp) = project_camera_point_with_jacobian(camera, calibration)?;
+        let r = [i.u - pixel.u, i.v - pixel.v];
+        let squared = r[0] * r[0] + r[1] * r[1];
+        let weight = robust_weight(squared.sqrt(), loss);
+        weighted_sq += weight * squared;
+        let q = rotated;
+        let d_rot = [[0.0, q[2], -q[1]], [-q[2], 0.0, q[0]], [q[1], -q[0], 0.0]];
+        let mut jac = [[0.0f64; 6]; 2];
+        for row in 0..2 {
+            for k in 0..3 {
+                jac[row][k] =
+                    jp[row][0] * d_rot[0][k] + jp[row][1] * d_rot[1][k] + jp[row][2] * d_rot[2][k];
+                jac[row][3 + k] = jp[row][k];
+            }
+        }
+        let mut point = [[0.0f64; 3]; 2];
+        for row in 0..2 {
+            for c in 0..3 {
+                point[row][c] = (0..3).map(|k| jp[row][k] * pose.rotation.m[k][c]).sum();
+            }
+        }
+        terms.push((weight, camera, jac, point));
     }
     let residual_variance_px2 = weighted_sq / (2 * n - 6).max(1) as f64;
-    // The inverse, one unit right-hand side at a time.
-    let mut covariance = [[0.0f64; 6]; 6];
+
+    // The meat: the residuals' covariance, weighted, through the Jacobians.
+    let corner_variance = residual_variance_px2 + options.corner_floor_px * options.corner_floor_px;
+    let point_variance = options.point_sigma_m * options.point_sigma_m;
+    let mut meat = [[0.0f64; 6]; 6];
+    for (weight, _, jac, point) in &terms {
+        let mut r2 = [[0.0f64; 2]; 2];
+        for a in 0..2 {
+            for b in 0..2 {
+                let identity = if a == b { corner_variance } else { 0.0 };
+                r2[a][b] = identity
+                    + point_variance * (0..3).map(|k| point[a][k] * point[b][k]).sum::<f64>();
+            }
+        }
+        for a in 0..6 {
+            for b in 0..6 {
+                let acc: f64 = (0..2)
+                    .flat_map(|p| (0..2).map(move |q| (p, q)))
+                    .map(|(p, q)| jac[p][a] * r2[p][q] * jac[q][b])
+                    .sum();
+                meat[a][b] += weight * weight * acc;
+            }
+        }
+    }
+    // The calibration's error, shared by all points.
+    let intrinsics = options
+        .intrinsics
+        .unwrap_or_else(|| IntrinsicsSigma::estimated(calibration));
+    let sigmas = [
+        intrinsics.fx,
+        intrinsics.fy,
+        intrinsics.cx,
+        intrinsics.cy,
+        intrinsics.k[0],
+        intrinsics.k[1],
+        intrinsics.k[2],
+        intrinsics.k[3],
+    ];
+    for (param, &sigma) in sigmas.iter().enumerate() {
+        if sigma <= 0.0 {
+            continue;
+        }
+        let step = if param < 4 { 0.5 } else { 1e-4 };
+        let shifted = |sign: f64| shift_intrinsic(calibration, param, sign * step);
+        let (hi_cal, lo_cal) = (shifted(1.0), shifted(-1.0));
+        let mut a = [0.0f64; 6];
+        for (weight, camera, jac, _) in &terms {
+            let hi = project_camera_point_checked(*camera, &hi_cal)?;
+            let lo = project_camera_point_checked(*camera, &lo_cal)?;
+            let g = [(hi.u - lo.u) / (2.0 * step), (hi.v - lo.v) / (2.0 * step)];
+            for c in 0..6 {
+                a[c] += weight * (jac[0][c] * g[0] + jac[1][c] * g[1]);
+            }
+        }
+        for p in 0..6 {
+            for q in 0..6 {
+                meat[p][q] += sigma * sigma * a[p] * a[q];
+            }
+        }
+    }
+
+    // N^-1 meat N^-1, the inverse one unit right-hand side at a time.
+    let mut inverse = [[0.0f64; 6]; 6];
     for k in 0..6 {
         let mut m = [[0.0f64; 7]; 6];
         for r in 0..6 {
@@ -462,13 +620,42 @@ pub fn refine_pose_covariance(
         }
         let column = solve_6x6(m)?;
         for r in 0..6 {
-            covariance[r][k] = residual_variance_px2 * column[r];
+            inverse[r][k] = column[r];
+        }
+    }
+    let mut covariance = [[0.0f64; 6]; 6];
+    let mut left = [[0.0f64; 6]; 6];
+    for a in 0..6 {
+        for b in 0..6 {
+            left[a][b] = (0..6).map(|k| inverse[a][k] * meat[k][b]).sum();
+        }
+    }
+    for a in 0..6 {
+        for b in 0..6 {
+            covariance[a][b] = (0..6).map(|k| left[a][k] * inverse[k][b]).sum();
         }
     }
     Some(PoseCovariance {
         covariance,
         residual_variance_px2,
     })
+}
+
+/// The calibration with one intrinsic parameter moved by `delta`: `fx`, `fy`,
+/// `cx`, `cy`, then the distortion `k1` to `k4`, in [`IntrinsicsSigma`]'s order.
+fn shift_intrinsic(calibration: &CameraCalibration, param: usize, delta: f64) -> CameraCalibration {
+    let mut c = *calibration;
+    match param {
+        0 => c.intrinsics.fx += delta,
+        1 => c.intrinsics.fy += delta,
+        2 => c.intrinsics.cx += delta,
+        3 => c.intrinsics.cy += delta,
+        4 => c.distortion.k1 += delta,
+        5 => c.distortion.k2 += delta,
+        6 => c.distortion.k3 += delta,
+        _ => c.distortion.k4 += delta,
+    }
+    c
 }
 
 /// `rho(|r|)` summed over the points (`|r|^2` inside the loss's inlier

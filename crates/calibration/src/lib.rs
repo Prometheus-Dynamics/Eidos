@@ -52,10 +52,11 @@ pub use lie::{
     so3_right_jacobian_inverse, so3_vee,
 };
 pub use pnp::{
-    AMBIGUITY_ERROR_FLOOR_PX, P3pSolutions, PnpMethod, PnpRansacConfig, PnpRansacResult,
-    PnpRansacSample, PnpRefineConfig, PnpRefineResult, PnpSolver, PoseCandidate, PoseCovariance,
-    SquarePoseSolution, epnp, ippe_square, p3p, refine_pose_covariance, refine_pose_lm,
-    reprojection_rms, rotation_angle_between, solve_pnp, solve_pnp_ransac, solve_square_pnp, sqpnp,
+    AMBIGUITY_ERROR_FLOOR_PX, DEFAULT_POINT_SIGMA_M, P3pSolutions, PnpMethod, PnpRansacConfig,
+    PnpRansacResult, PnpRansacSample, PnpRefineConfig, PnpRefineResult, PnpSolver, PoseCandidate,
+    PoseCovariance, PoseCovarianceOptions, SquarePoseSolution, epnp, ippe_square, p3p,
+    refine_pose_covariance, refine_pose_covariance_with, refine_pose_lm, reprojection_rms,
+    rotation_angle_between, solve_pnp, solve_pnp_ransac, solve_square_pnp, sqpnp,
     square_object_corners, transform_point,
 };
 pub use pose::{
@@ -100,13 +101,13 @@ pub use types::{
     CircleGridLayout, CircleGridObservation, CircleGridPattern, DevicePose, DistortionCoefficients,
     DistortionModelCoverage, EssentialMatrix3, FixedIntrinsicsSolver, FundamentalMatrix3,
     Homography3, HomographyDecomposition, HomographyDegeneracyReport, HomographyRansacConfig,
-    HomographyRansacResult, LengthUnit, LensModel, MarkerDefinition, MarkerMap, MarkerObservation,
-    PixelCoordinate, PlanarPnpConfig, PlanarPnpRansacConfig, PlanarPnpResult, PnpMethodDecision,
-    Point2, Point3, PoseEstimationError, PoseEstimationMethod, PoseQualityReport, PoseUnits,
-    ProjectionJacobian, ProjectionMatrix3x4, Quaternion, ReprojectionResiduals, RobustLoss,
-    RodriguesVector, Rotation2, Rotation3, RotationMatrix3, Se3Transform, Sim3Transform,
-    SolverDiagnostics, StereoCalibrationProblem, StereoCameraModel, StereoObservationPair,
-    Translation2, Translation3, TriangulatedPoint,
+    HomographyRansacResult, IntrinsicsSigma, LengthUnit, LensModel, MarkerDefinition, MarkerMap,
+    MarkerObservation, PixelCoordinate, PlanarPnpConfig, PlanarPnpRansacConfig, PlanarPnpResult,
+    PnpMethodDecision, Point2, Point3, PoseEstimationError, PoseEstimationMethod,
+    PoseQualityReport, PoseUnits, ProjectionJacobian, ProjectionMatrix3x4, Quaternion,
+    ReprojectionResiduals, RobustLoss, RodriguesVector, Rotation2, Rotation3, RotationMatrix3,
+    Se3Transform, Sim3Transform, SolverDiagnostics, StereoCalibrationProblem, StereoCameraModel,
+    StereoObservationPair, Translation2, Translation3, TriangulatedPoint,
 };
 pub use undistort_remap::{NewCamera, UndistortRemap, distort_points, undistort_points};
 pub use units::{convert_angle, convert_length};

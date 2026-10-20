@@ -58,6 +58,8 @@ use eidos_calibration::{
 };
 use eidos_core::EidosError;
 
+pub use eidos_calibration::IntrinsicsSigma;
+
 pub struct PoseArgs<'a> {
     pub detections: &'a ArucoDetections,
     pub calibration: &'a CameraCalibration,
@@ -817,51 +819,6 @@ impl PoseUncertainty {
             tag_size_rel: 0.0,
             placement_m: 0.0,
             placement_rad: 0.0,
-        }
-    }
-}
-
-/// 1-sigma uncertainty of the calibration's parameters, in the units of
-/// [`eidos_calibration::CameraIntrinsics`] (pixels for the focal lengths and principal point,
-/// the distortion coefficients as they are). The calibration fit supplies
-/// these; [`IntrinsicsSigma::estimated`] gives the defaults.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct IntrinsicsSigma {
-    pub fx: f64,
-    pub fy: f64,
-    pub cx: f64,
-    pub cy: f64,
-    /// `k1` to `k4`.
-    pub k: [f64; 4],
-}
-
-impl IntrinsicsSigma {
-    /// No calibration error: the calibration is known exactly.
-    pub fn known() -> Self {
-        Self {
-            fx: 0.0,
-            fy: 0.0,
-            cx: 0.0,
-            cy: 0.0,
-            k: [0.0; 4],
-        }
-    }
-
-    /// The sigmas of a calibration estimated from the tags: focal lengths 2%
-    /// of the focal length, principal point 40 px, each distortion coefficient
-    /// 0.04. These are the spread a self-calibration from a few hundred views
-    /// of one fisheye camera leaves: the synthetic room's self-calibration
-    /// (250 views) was 36 px off in `cx` and 2% off in the focal length, and
-    /// the defaults give the consistent covariance on exact, perturbed and
-    /// self-calibrated intrinsics alike.
-    pub fn estimated(calibration: &CameraCalibration) -> Self {
-        let i = calibration.intrinsics;
-        Self {
-            fx: 0.02 * i.fx.abs(),
-            fy: 0.02 * i.fy.abs(),
-            cx: 40.0,
-            cy: 40.0,
-            k: [0.04; 4],
         }
     }
 }

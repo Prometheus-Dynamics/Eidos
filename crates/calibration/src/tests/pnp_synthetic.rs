@@ -916,3 +916,87 @@ fn tag_and_camera_frames_are_as_documented() {
         ) < 1e-6
     );
 }
+
+#[test]
+fn refined_pose_covariance_grows_with_each_error_source() {
+    // A pinhole camera 4 m from a 3x3 grid of points, pixels with a
+    // deterministic 0.3 px wobble; the covariance at the true pose.
+    let calibration = CameraCalibration {
+        intrinsics: CameraIntrinsics::new(600.0, 600.0, 320.0, 240.0),
+        distortion: DistortionCoefficients::default(),
+        undistort_iters: 5,
+        lens_model: LensModel::Pinhole,
+    };
+    let pose = Se3Transform {
+        rotation: RotationMatrix3 {
+            m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        },
+        translation: Translation3 {
+            x: 0.0,
+            y: 0.0,
+            z: 4.0,
+        },
+    };
+    let mut object = Vec::new();
+    for i in -1..=1 {
+        for j in -1..=1 {
+            object.push(Point3 {
+                x: 0.2 * f64::from(i),
+                y: 0.2 * f64::from(j),
+                z: 0.0,
+            });
+        }
+    }
+    let image: Vec<PixelCoordinate> = object
+        .iter()
+        .enumerate()
+        .map(|(k, o)| {
+            let p = project_camera_point_checked(transform_point(&pose, *o), &calibration)
+                .expect("visible");
+            let wobble = if k % 2 == 0 { 0.3 } else { -0.3 };
+            PixelCoordinate {
+                u: p.u + wobble,
+                v: p.v - wobble,
+            }
+        })
+        .collect();
+    let covariance =
+        |corner_floor_px: f64, point_sigma_m: f64, intrinsics: Option<IntrinsicsSigma>| {
+            refine_pose_covariance_with(
+                &object,
+                &image,
+                &calibration,
+                pose,
+                RobustLoss::L2,
+                &PoseCovarianceOptions {
+                    corner_floor_px,
+                    point_sigma_m,
+                    intrinsics,
+                },
+            )
+            .expect("covariance")
+            .covariance
+        };
+    let known = Some(IntrinsicsSigma::known());
+    let base = covariance(0.0, 0.0, known);
+    let floor = covariance(0.3, 0.0, known);
+    let points = covariance(0.0, 0.02, known);
+    let calibrated = covariance(0.0, 0.0, None);
+    let default = refine_pose_covariance(&object, &image, &calibration, pose, RobustLoss::L2)
+        .expect("covariance")
+        .covariance;
+    assert!(
+        calibrated
+            .iter()
+            .flatten()
+            .zip(base.iter().flatten())
+            .any(|(c, b)| c > b)
+    );
+    for k in 0..6 {
+        assert!(floor[k][k] > base[k][k], "floor, diagonal {k}");
+        assert!(points[k][k] > base[k][k], "points, diagonal {k}");
+        // A principal-point shift does not move the roll of a symmetric grid.
+        assert!(calibrated[k][k] >= base[k][k], "calibration, diagonal {k}");
+        assert!(default[k][k] >= floor[k][k].max(points[k][k]).max(calibrated[k][k]));
+    }
+}
