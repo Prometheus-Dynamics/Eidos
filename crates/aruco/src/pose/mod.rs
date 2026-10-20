@@ -808,11 +808,13 @@ pub struct PoseUncertainty {
     /// of the side). Its error scales the whole pose along the view ray.
     pub tag_size_rel: f64,
     /// Placement of a known tag without its own [`eidos_calibration::KnownTag::placement`]
-    /// covariance (multi-tag only): the translation's 1-sigma, metres. A tag
-    /// that has one uses it instead.
+    /// covariance (multi-tag only): the translation's 1-sigma, metres, about
+    /// the tag's own centre and in its axes (the shorthand of
+    /// [`eidos_calibration::placement_sigma_covariance`]). A tag that has one
+    /// uses it instead.
     pub placement_m: f64,
     /// Placement of a known tag without its own covariance: the rotation's
-    /// 1-sigma, radians.
+    /// 1-sigma, radians, about the tag's centre.
     pub placement_rad: f64,
 }
 
@@ -1417,7 +1419,11 @@ pub fn multi_tag_covariance_with_scratch(
         tags.push((known.side, known.reference_from_tag));
         // A tag without its own placement covariance takes the default's.
         placements.push(known.placement.unwrap_or_else(|| {
-            placement_sigma_covariance(uncertainty.placement_m, uncertainty.placement_rad)
+            placement_sigma_covariance(
+                known.reference_from_tag,
+                uncertainty.placement_m,
+                uncertainty.placement_rad,
+            )
         }));
     }
     if tags.is_empty() {

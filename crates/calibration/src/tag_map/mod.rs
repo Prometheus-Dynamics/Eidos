@@ -41,8 +41,8 @@ use crate::{
     CalibrationStatus, CameraCalibration, PixelCoordinate, PnpRefineConfig, Point3, Quaternion,
     RobustLoss, RotationMatrix3, Se3Transform, SquarePoseSolution, Translation3,
     project_camera_point_checked, quaternion_from_rotation_matrix, refine_pose_lm,
-    rotation_angle_between, se3_compose, se3_identity, se3_inverse, solve_square_pnp,
-    square_object_corners, transform_point,
+    rotation_angle_between, se3_adjoint_covariance, se3_compose, se3_identity, se3_inverse,
+    solve_square_pnp, square_object_corners, transform_point,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -85,11 +85,15 @@ impl KnownTag {
         }
     }
 
-    /// The tag with a diagonal placement covariance: `sigma_rad` 1 sigma on
-    /// each rotation axis and `sigma_m` on each translation axis (the sigma
-    /// shorthand of [`Self::placement`]).
+    /// The tag with the placement covariance of [`placement_sigma_covariance`]:
+    /// `sigma_rad` 1 sigma on each rotation axis and `sigma_m` on each
+    /// translation axis, about the tag's own centre and axes.
     pub fn with_placement_sigma(mut self, sigma_m: f64, sigma_rad: f64) -> Self {
-        self.placement = Some(placement_sigma_covariance(sigma_m, sigma_rad));
+        self.placement = Some(placement_sigma_covariance(
+            self.reference_from_tag,
+            sigma_m,
+            sigma_rad,
+        ));
         self
     }
 
@@ -100,16 +104,25 @@ impl KnownTag {
     }
 }
 
-/// The diagonal placement covariance of [`KnownTag::placement`] for a
-/// placement error of `sigma_rad` per rotation axis and `sigma_m` per
-/// translation axis (1 sigma each).
-pub fn placement_sigma_covariance(sigma_m: f64, sigma_rad: f64) -> [[f64; 6]; 6] {
-    let mut covariance = [[0.0; 6]; 6];
-    for (axis, row) in covariance.iter_mut().enumerate() {
+/// The placement covariance of [`KnownTag::placement`] for a tag at
+/// `reference_from_tag`, given a placement error of `sigma_rad` per rotation
+/// axis and `sigma_m` per translation axis (1 sigma each), about the tag's own
+/// centre and in the tag's axes. That is a diagonal `Sigma_local` of right
+/// perturbations of the tag pose, mapped to the reference frame with the
+/// adjoint: `Sigma_ref = A Sigma_local A^T`, `A` = [`crate::se3_adjoint_wv`] of
+/// `reference_from_tag`. A diagonal in the reference frame would instead
+/// rotate the tag about the reference origin.
+pub fn placement_sigma_covariance(
+    reference_from_tag: Se3Transform,
+    sigma_m: f64,
+    sigma_rad: f64,
+) -> [[f64; 6]; 6] {
+    let mut local = [[0.0; 6]; 6];
+    for (axis, row) in local.iter_mut().enumerate() {
         let sigma = if axis < 3 { sigma_rad } else { sigma_m };
         row[axis] = sigma * sigma;
     }
-    covariance
+    se3_adjoint_covariance(reference_from_tag, &local)
 }
 
 /// The known tags: each id's edge length and pose in the caller's

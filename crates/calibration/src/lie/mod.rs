@@ -239,6 +239,46 @@ pub fn se3_adjoint(pose: Se3Transform) -> Matrix6 {
     out
 }
 
+/// The adjoint of a pose over `[w, v]` tangents, rotation first:
+/// `[[R, 0], [hat(t) R, R]]`, so that `T exp(eta) = exp(Ad eta) T` for every
+/// tangent `eta`. A right perturbation of `T` in its own frame becomes the
+/// left perturbation `Ad eta` in the frame `T` maps into; the rotation's
+/// centre is `T`'s origin, so `Ad` moves the translation by `hat(t) R w`.
+pub fn se3_adjoint_wv(pose: Se3Transform) -> Matrix6 {
+    let r = pose.rotation.m;
+    let t = pose.translation;
+    let tr = mat3_mul(so3_hat([t.x, t.y, t.z]), r);
+    let mut out = [[0.0; 6]; 6];
+    for i in 0..3 {
+        for j in 0..3 {
+            out[i][j] = r[i][j];
+            out[i + 3][j] = tr[i][j];
+            out[i + 3][j + 3] = r[i][j];
+        }
+    }
+    out
+}
+
+/// The covariance `A C A^T` of a `[w, v]` tangent `C` moved by the pose's
+/// adjoint `A` ([`se3_adjoint_wv`]): the covariance of the same perturbation
+/// expressed in the frame the pose maps into.
+pub fn se3_adjoint_covariance(pose: Se3Transform, covariance: &Matrix6) -> Matrix6 {
+    let a = se3_adjoint_wv(pose);
+    let mut ac = [[0.0; 6]; 6];
+    for i in 0..6 {
+        for j in 0..6 {
+            ac[i][j] = (0..6).map(|k| a[i][k] * covariance[k][j]).sum();
+        }
+    }
+    let mut out = [[0.0; 6]; 6];
+    for i in 0..6 {
+        for j in 0..6 {
+            out[i][j] = (0..6).map(|k| ac[i][k] * a[j][k]).sum();
+        }
+    }
+    out
+}
+
 /// The left Jacobian of SE(3), `[[J_l(phi), Q(rho, phi)], [0, J_l(phi)]]`.
 pub fn se3_left_jacobian(xi: Vector6) -> Matrix6 {
     let phi = [xi[3], xi[4], xi[5]];

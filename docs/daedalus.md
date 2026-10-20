@@ -255,7 +255,10 @@ tag frame as above). A tag may carry its placement error as well:
 `placement_covariance` (36 values, row-major, the 6 x 6 left perturbation
 `[rx, ry, rz, tx, ty, tz]` of `reference_from_tag` in the reference frame, as
 the pose outputs), or the shorthand `placement_sigma_m` and
-`placement_sigma_rad` (1 sigma, a diagonal). A tag without either is exact.
+`placement_sigma_rad` (1 sigma, about the tag's own centre and in the tag's
+axes: a rotation of the tag about its centre leaves the centre in place, and
+a translation moves it along the tag's axes; the covariance is the tag's
+adjoint applied to that local diagonal). A tag without either is exact.
 The joint covariance (`covariance` of `eidos:multi_tag_pose`) includes each
 tag's placement. Give it as a graph constant or build it in Rust
 (`types::KnownTagPoses`, `KnownTagPoses::from_known_tags`). The node
@@ -767,11 +770,12 @@ Config (each value a constant on its port): `tag_size_m` (0.1651),
 `dictionary` (`apriltag_36h11`), the tracker's `lk_window` (11), `lk_levels` (4),
 `target_tracks` (250) and `max_corners` (450), `snapshot_hz` (2.0),
 `calibration_frames` (150) and `map_budget_us` (accepted and not enforced until
-the mapper's stage 3). `placement_step_m` (0.001) and `placement_step_rad`
-(0.0003) are the per-frame steps of the chain's random walk: a tag placed at
-frame `f` carries the walk up to `f` as its `placement_covariance` (the
-mapper cannot see its own drift; these are a dead-reckoning model, fitted on
-the test video, and do not change the poses).
+the mapper's stage 3). `placement_step_m` (0.002) and `placement_step_rad`
+(0.0006) are the per-frame steps of the chain's random walk, in the camera frame:
+each frame's step is moved to the map frame by that frame's pose, and a tag
+placed at frame `f` carries the walk up to `f` as its `placement_covariance` (in
+the reference frame). The mapper cannot see its own drift; these are a
+dead-reckoning model, fitted on the test video, and do not change the poses.
 
 The points of a delta and of a snapshot are packed as byte arrays (`ids` u32,
 `xyz` f32, `observations` u16, `grey` u8, all little-endian), with `count` and

@@ -908,7 +908,11 @@ fn multi_tag_placement_covariance_adds_each_tags_own_placement() {
     let mut placed = known.clone();
     let first = placed.tags[0].id;
     let tag = placed.tags.iter_mut().find(|tag| tag.id == first).unwrap();
-    tag.placement = Some(eidos_aruco::placement_sigma_covariance(0.05, 0.0));
+    tag.placement = Some(eidos_aruco::placement_sigma_covariance(
+        tag.reference_from_tag,
+        0.05,
+        0.0,
+    ));
     let uncertain =
         eidos_aruco::multi_tag_covariance_with(&truth, &placed, &calibration, 0.5, &uncertainty)
             .expect("placed layout");
@@ -921,7 +925,8 @@ fn multi_tag_placement_covariance_adds_each_tags_own_placement() {
         );
     }
 
-    // The shorthand is the explicit diagonal.
+    // The shorthand is the local diagonal (about the tag's centre, in its
+    // axes) moved to the reference frame by the tag's adjoint.
     let mut explicit = known.clone();
     let tag = explicit
         .tags
@@ -932,7 +937,10 @@ fn multi_tag_placement_covariance_adds_each_tags_own_placement() {
     for (axis, row) in diagonal.iter_mut().enumerate() {
         row[axis] = if axis < 3 { 0.0 } else { 0.05 * 0.05 };
     }
-    tag.placement = Some(diagonal);
+    tag.placement = Some(eidos_calibration::se3_adjoint_covariance(
+        tag.reference_from_tag,
+        &diagonal,
+    ));
     let same =
         eidos_aruco::multi_tag_covariance_with(&truth, &explicit, &calibration, 0.5, &uncertainty)
             .expect("explicit layout");

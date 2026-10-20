@@ -23,8 +23,8 @@ use eidos_calibration::{
     RigPoseConfig, RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView,
     RobustLoss, Se3Transform, TagCorners, Translation3, calibrate_camera, calibrate_rig,
     calibrate_rig_warm, project_camera_point, refine_online, refine_online_from,
-    refine_pose_covariance, refine_pose_lm, se3_compose, se3_identity, se3_inverse,
-    so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
+    refine_pose_covariance, refine_pose_lm, se3_adjoint_covariance, se3_compose, se3_identity,
+    se3_inverse, so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
     triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
@@ -232,8 +232,9 @@ fn posed_sigma(
     }
 }
 
-/// One frame's step of the chain's random walk: the diagonal of the config's
-/// per-frame sigmas (rotation first).
+/// One frame's step of the chain's random walk in the camera frame: the
+/// diagonal of the config's per-frame sigmas (rotation first), a right
+/// perturbation of the camera pose.
 fn placement_step_covariance(sigma_rad: f64, sigma_m: f64) -> [[f64; 6]; 6] {
     let mut step = [[0.0; 6]; 6];
     for (axis, row) in step.iter_mut().enumerate() {
@@ -244,8 +245,11 @@ fn placement_step_covariance(sigma_rad: f64, sigma_m: f64) -> [[f64; 6]; 6] {
 }
 
 /// A tag's placement covariance in the reference frame, from its map-frame
-/// covariance (the rotation-only change of frame the pose outputs use). A tag
-/// without one has the loud default.
+/// covariance. The map-frame covariance is a left perturbation `exp(xi)` of
+/// the tag's pose, so the change of frame is the full adjoint of `to_ref`
+/// (`to_ref exp(xi) = exp(Ad xi) to_ref`): the translation moves with the
+/// rotation about `to_ref`'s origin too. A tag without one has the loud
+/// default.
 fn tag_covariance_reference(
     to_ref: &Se3Transform,
     covariance: Option<&[[f64; 6]; 6]>,
@@ -254,7 +258,7 @@ fn tag_covariance_reference(
     if *to_ref == se3_identity() {
         c
     } else {
-        rotate_covariance(&c, &to_ref.rotation.m)
+        se3_adjoint_covariance(*to_ref, &c)
     }
 }
 
@@ -988,11 +992,12 @@ struct MapState {
     /// Each placed tag's placement covariance, in the map frame (see
     /// [`TagRecord::covariance`]).
     tag_cov: BTreeMap<u32, [[f64; 6]; 6]>,
-    /// The chain's random walk, in the map frame: the sum of each committed
-    /// frame's step (see [`MapperConfig::placement_step_m`]). A tag placed now
+    /// The chain's random walk, in the map frame (a left perturbation): the
+    /// sum of each committed frame's step, moved to the map frame by that
+    /// frame's pose (see [`MapperConfig::placement_step_m`]). A tag placed now
     /// carries it, as its sightings' camera poses do.
     walk: [[f64; 6]; 6],
-    /// One frame's step covariance, from the config.
+    /// One frame's step covariance in the camera frame, from the config.
     step_cov: [[f64; 6]; 6],
     ba_ms: Vec<f64>,
     map_runs: Vec<(usize, f64, f64)>,
@@ -3023,7 +3028,9 @@ fn commit_job(
     dirty_poses.push(frame);
     sigma_of.insert(frame, committed.sigma);
     cov_of.insert(frame, committed.cov);
-    *walk = add_covariance(walk, step_cov);
+    // The step is a right perturbation of the committed camera pose: in the
+    // map frame it is the left perturbation `Ad(pose) step`.
+    *walk = add_covariance(walk, &se3_adjoint_covariance(pose, step_cov));
     // New tags: placed from six posed sightings at once. Each
     // sighting's camera is one camera of a "rig" whose frame is the
     // reference frame, and the tag is the one known tag at the

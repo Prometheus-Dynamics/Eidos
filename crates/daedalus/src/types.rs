@@ -1017,16 +1017,23 @@ pub struct KnownTagValue {
     /// tag is exact. A list of any other length is a loud default of 1 m and
     /// 90 degrees (an unknown covariance).
     pub placement_covariance: Option<Vec<f64>>,
-    /// Shorthand for a diagonal placement covariance: the translation's
-    /// 1 sigma, metres. Used when `placement_covariance` is absent.
+    /// Shorthand for the placement covariance of a 1 sigma error about the
+    /// tag's own centre and in its axes: the translation's 1 sigma, metres
+    /// ([`eidos_calibration::placement_sigma_covariance`]). Used when
+    /// `placement_covariance` is absent.
     pub placement_sigma_m: Option<f64>,
-    /// The rotation's 1 sigma, radians, with `placement_sigma_m`.
+    /// The rotation's 1 sigma, radians, about the tag's centre, with
+    /// `placement_sigma_m`.
     pub placement_sigma_rad: Option<f64>,
 }
 
 impl KnownTagValue {
-    /// The tag's placement covariance as the solver takes it.
-    pub fn placement(&self) -> Option<[[f64; 6]; 6]> {
+    /// The tag's placement covariance as the solver takes it, for the tag at
+    /// `reference_from_tag` (the shorthand's adjoint needs the pose).
+    pub fn placement(
+        &self,
+        reference_from_tag: eidos_calibration::Se3Transform,
+    ) -> Option<[[f64; 6]; 6]> {
         match &self.placement_covariance {
             Some(values) if values.len() == 36 => {
                 let mut covariance = [[0.0; 6]; 6];
@@ -1036,11 +1043,13 @@ impl KnownTagValue {
                 Some(covariance)
             }
             Some(_) => Some(eidos_calibration::placement_sigma_covariance(
+                reference_from_tag,
                 1.0,
                 90f64.to_radians(),
             )),
             None if self.placement_sigma_m.is_some() || self.placement_sigma_rad.is_some() => {
                 Some(eidos_calibration::placement_sigma_covariance(
+                    reference_from_tag,
                     self.placement_sigma_m.unwrap_or(0.0),
                     self.placement_sigma_rad.unwrap_or(0.0),
                 ))
@@ -1066,11 +1075,14 @@ impl KnownTagPoses {
         eidos_calibration::KnownTagPoses::new(
             self.tags
                 .iter()
-                .map(|tag| eidos_calibration::KnownTag {
-                    id: tag.id,
-                    side: tag.side,
-                    reference_from_tag: tag.reference_from_tag.to_se3(),
-                    placement: tag.placement(),
+                .map(|tag| {
+                    let reference_from_tag = tag.reference_from_tag.to_se3();
+                    eidos_calibration::KnownTag {
+                        id: tag.id,
+                        side: tag.side,
+                        reference_from_tag,
+                        placement: tag.placement(reference_from_tag),
+                    }
                 })
                 .collect(),
         )

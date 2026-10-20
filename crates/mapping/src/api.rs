@@ -124,10 +124,12 @@ pub struct MapperConfig {
     /// The chain's per-frame uncertainty, 1 sigma, in radians: each posed
     /// frame adds this step to a random walk of the chain's error, and a tag
     /// placed at frame `f` carries the walk up to `f` as its placement
-    /// covariance (see [`TagRecord::covariance`]). 0 leaves the tag's fit
-    /// alone. A dead-reckoning model: the mapper cannot see its own drift.
+    /// covariance (see [`TagRecord::covariance`]). The step is a right
+    /// perturbation of the frame's camera pose, so it enters the walk through
+    /// that pose's adjoint. 0 leaves the tag's fit alone. A dead-reckoning
+    /// model: the mapper cannot see its own drift.
     pub placement_step_rad: f64,
-    /// The same per-frame step in metres (translation).
+    /// The same per-frame step in metres (translation), in the camera frame.
     pub placement_step_m: f64,
 }
 
@@ -151,13 +153,14 @@ impl MapperConfig {
     }
 }
 
-/// The default per-frame placement step: 1 mm and 0.3 mrad. Chosen on the
-/// test video by the multi-tag NEES of the live layouts (the step whose
-/// coverage is nominal); the late tags' own errors (14-15 cm, 2-4 degrees)
-/// call for a larger step. The poses do not depend on it.
-pub const DEFAULT_PLACEMENT_STEP_M: f64 = 0.001;
+/// The default per-frame placement step, in the camera frame: 2 mm and 0.6
+/// mrad. Chosen on the test video: the step under which the two late tags
+/// (placed at frames 960 and 1141, 13.6-15.3 cm off) are covered at 1.5-1.8
+/// sigma, without making the early tags or the multi-tag NEES wildly
+/// conservative (see the CHANGELOG for the table). The poses do not depend on it.
+pub const DEFAULT_PLACEMENT_STEP_M: f64 = 0.002;
 /// See [`DEFAULT_PLACEMENT_STEP_M`].
-pub const DEFAULT_PLACEMENT_STEP_RAD: f64 = 0.0003;
+pub const DEFAULT_PLACEMENT_STEP_RAD: f64 = 0.0006;
 
 /// The result of a self-calibration from tag views.
 #[derive(Clone, Debug, PartialEq)]

@@ -131,14 +131,14 @@ pub struct MappingConfig {
     )]
     pub calibration_frames: u32,
     #[port(
-        default = 0.001,
+        default = 0.002,
         min = 0.0,
         max = 0.1,
         description = "Per-frame step of the chain's random walk, metres: the placement uncertainty of a tag placed at frame f grows with the walk up to f (0: the placement fit alone)."
     )]
     pub placement_step_m: f64,
     #[port(
-        default = 0.0003,
+        default = 0.0006,
         min = 0.0,
         max = 0.5,
         description = "The same per-frame step, radians (the rotation part of the walk)."
