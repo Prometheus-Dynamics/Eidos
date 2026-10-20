@@ -551,9 +551,17 @@ pub fn refine_online(
         }
         let dof = count.saturating_sub(total).max(1) as f64;
         let s2 = sum_sq / dof;
-        let mut factor = normal;
+        let mut factor = normal.clone();
         if !cholesky_factor_dense(&mut factor, total) {
-            return Err(CalibrationSolveError::DegenerateGeometry);
+            // A lens term the views barely pin: a small ridge on the diagonal.
+            let scale = (0..total).map(|i| normal[i * total + i]).sum::<f64>() / total as f64;
+            factor = normal;
+            for i in 0..total {
+                factor[i * total + i] += 1e-9 * scale;
+            }
+            if !cholesky_factor_dense(&mut factor, total) {
+                return Err(CalibrationSolveError::DegenerateGeometry);
+            }
         }
         // Only the intrinsics' variances: the first rows of the inverse.
         let mut var = vec![0.0; layout.intrinsics()];

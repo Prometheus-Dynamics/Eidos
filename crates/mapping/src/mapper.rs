@@ -17,12 +17,12 @@ use std::time::{Duration, Instant};
 
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
-    CameraIntrinsics, KnownTag, KnownTagPoses, LensModel, OnlineFrame, OnlineRefineConfig,
-    OnlineRefinement, PixelCoordinate, PnpRansacConfig, PnpRefineConfig, Point2, Point3,
-    ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCamera, RigPoseConfig, RigPoseEstimate,
-    RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RobustLoss, Se3Transform,
-    TagCorners, Translation3, calibrate_camera, calibrate_rig, refine_online,
-    refine_pose_covariance, refine_pose_lm, se3_compose, se3_identity, se3_inverse,
+    CameraIntrinsics, IntrinsicsSigma, KnownTag, KnownTagPoses, LensModel, OnlineFrame,
+    OnlineRefineConfig, OnlineRefinement, PixelCoordinate, PnpRansacConfig, PnpRefineConfig,
+    Point2, Point3, ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCamera, RigPoseConfig,
+    RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RobustLoss,
+    Se3Transform, TagCorners, Translation3, calibrate_camera, calibrate_rig, project_camera_point,
+    refine_online, refine_pose_covariance, refine_pose_lm, se3_compose, se3_identity, se3_inverse,
     solve_pnp_ransac, solve_square_pnp, square_object_corners, triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
@@ -933,6 +933,12 @@ struct MapState {
     map_runs: Vec<(usize, f64, f64)>,
     online_calibration: bool,
     online_runs: Vec<OnlineRun>,
+    /// 1-sigma of the intrinsics the map last moved to (`None` before the
+    /// first move): the prior of the next inverse-variance fusion.
+    online_sigma: Option<IntrinsicsSigma>,
+    /// The 1-sigma of the first refinement's covariance, held for the later
+    /// runs (the covariance is most of a call's cost).
+    online_fit_sigma: Option<IntrinsicsSigma>,
     delta: MapDelta,
     dirty_poses: Vec<usize>,
     dirty_points: Vec<usize>,
@@ -1106,6 +1112,8 @@ impl LiveMapper {
                 map_runs: Vec::new(),
                 online_calibration: config.online_calibration,
                 online_runs: Vec::new(),
+                online_sigma: None,
+                online_fit_sigma: None,
                 delta: MapDelta::default(),
                 dirty_poses: Vec::new(),
                 dirty_points: Vec::new(),
@@ -2505,8 +2513,149 @@ pub struct OnlineRun {
     pub keyframes: usize,
 }
 
+/// Fuses the refinement `fit` with the calibration the map has, by inverse
+/// variance: each intrinsic moves by its share of the precision of the two
+/// estimates (`prior` is the 1-sigma of the current intrinsics, or the fit's
+/// own sigma before the first move). The lens follows the refinement. Returns
+/// the calibration to apply and the posterior 1-sigma, which is the next prior.
+fn fuse_calibration(
+    current: &CameraCalibration,
+    fit: &OnlineRefinement,
+    sigma: &IntrinsicsSigma,
+    prior: Option<&IntrinsicsSigma>,
+) -> (CameraCalibration, IntrinsicsSigma) {
+    let prior = prior.copied().unwrap_or(*sigma);
+    let share = |p: f64, f: f64| (p * p) / (p * p + f * f);
+    let posterior = |p: f64, f: f64| (1.0 / (1.0 / (p * p) + 1.0 / (f * f))).sqrt();
+    let (a, b) = (current.intrinsics, fit.calibration.intrinsics);
+    let (wx, wy) = (share(prior.fx, sigma.fx), share(prior.fy, sigma.fy));
+    let (wu, wv) = (share(prior.cx, sigma.cx), share(prior.cy, sigma.cy));
+    let mut out = fit.calibration;
+    out.intrinsics = CameraIntrinsics {
+        fx: a.fx + wx * (b.fx - a.fx),
+        fy: a.fy + wy * (b.fy - a.fy),
+        cx: a.cx + wu * (b.cx - a.cx),
+        cy: a.cy + wv * (b.cy - a.cy),
+        skew: a.skew,
+    };
+    let posterior_sigma = IntrinsicsSigma {
+        fx: posterior(prior.fx, sigma.fx),
+        fy: posterior(prior.fy, sigma.fy),
+        cx: posterior(prior.cx, sigma.cx),
+        cy: posterior(prior.cy, sigma.cy),
+        k: sigma.k,
+    };
+    (out, posterior_sigma)
+}
+
+/// Solves a 3x3 linear system by Cramer's rule.
+fn solve3(a: [[f64; 3]; 3], b: [f64; 3]) -> Option<[f64; 3]> {
+    let det = |m: [[f64; 3]; 3]| {
+        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
+            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
+    };
+    let d = det(a);
+    if d.abs() < 1e-18 {
+        return None;
+    }
+    let mut out = [0.0; 3];
+    for (col, value) in out.iter_mut().enumerate() {
+        let mut m = a;
+        for r in 0..3 {
+            m[r][col] = b[r];
+        }
+        *value = det(m) / d;
+    }
+    Some(out)
+}
+
+/// Re-triangulates every tracked point under `calibration`, from its
+/// sightings and the poses they were seen at: the point nearest the sight
+/// rays in the least-squares sense. A point more than 8 px off one of its
+/// sightings is no longer shown; one more than 2 px off loses its confidence.
+/// (After the intrinsics move, the old positions no longer fit the sightings.)
+fn reanchor_points(
+    points: &mut [MapPoint],
+    tracks: &mut [Track],
+    poses: &BTreeMap<usize, Se3Transform>,
+    calibration: &CameraCalibration,
+    dirty: &mut Vec<usize>,
+) {
+    for t in tracks.iter_mut() {
+        let Some(p) = t.point else { continue };
+        let mut normal = [[0.0f64; 3]; 3];
+        let mut rhs = [0.0f64; 3];
+        let mut n = 0usize;
+        for o in &t.obs {
+            let Some(pose) = poses.get(&(o.frame as usize)) else {
+                continue;
+            };
+            let Some(q) = unproject_pixel(o.px(), calibration) else {
+                continue;
+            };
+            let w = apply(
+                pose,
+                Point3 {
+                    x: q.x,
+                    y: q.y,
+                    z: 1.0,
+                },
+            );
+            let c = [pose.translation.x, pose.translation.y, pose.translation.z];
+            let dir = [w.x - c[0], w.y - c[1], w.z - c[2]];
+            let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+            if len < 1e-12 {
+                continue;
+            }
+            let d = [dir[0] / len, dir[1] / len, dir[2] / len];
+            // The projector off the ray: (I - d d^T)(X - c) = 0 for the point.
+            for r in 0..3 {
+                for k in 0..3 {
+                    let m = f64::from(u8::from(r == k)) - d[r] * d[k];
+                    normal[r][k] += m;
+                    rhs[r] += m * c[k];
+                }
+            }
+            n += 1;
+        }
+        let Some([x, y, z]) = (if n >= 2 { solve3(normal, rhs) } else { None }) else {
+            points[p].valid = false;
+            dirty.push(p);
+            t.point = None;
+            continue;
+        };
+        let point = Point3 { x, y, z };
+        let mut worst = 0.0f64;
+        for o in &t.obs {
+            let Some(pose) = poses.get(&(o.frame as usize)) else {
+                continue;
+            };
+            let in_camera = apply(&se3_inverse(*pose), point);
+            let e = if in_camera.z <= 0.15 {
+                f64::INFINITY
+            } else {
+                project_camera_point(in_camera, *calibration).map_or(f64::INFINITY, |q| {
+                    let px = o.px();
+                    ((q.u - px.u).powi(2) + (q.v - px.v).powi(2)).sqrt()
+                })
+            };
+            worst = worst.max(e);
+        }
+        points[p].p = point;
+        dirty.push(p);
+        if worst >= 8.0 {
+            points[p].valid = false;
+            t.point = None;
+        } else if worst >= 2.0 {
+            points[p].confident = false;
+        }
+    }
+}
+
 /// The keyframes of the map as the online refinement takes them (those with
-/// a pose and sightings), refined from `calibration`.
+/// a pose and sightings), refined from `calibration`; with `covariance`, the
+/// intrinsics' 1-sigma comes with it.
 #[allow(clippy::too_many_arguments)]
 fn online_fit(
     calibration: &CameraCalibration,
@@ -2517,6 +2666,7 @@ fn online_fit(
     poses: &BTreeMap<usize, Se3Transform>,
     width: usize,
     height: usize,
+    covariance: bool,
 ) -> Option<OnlineRefinement> {
     let frames: Vec<OnlineFrame> = keyframes
         .iter()
@@ -2536,7 +2686,8 @@ fn online_fit(
             })
         })
         .collect();
-    let config = OnlineRefineConfig::new(width as f64, height as f64);
+    let mut config = OnlineRefineConfig::new(width as f64, height as f64);
+    config.covariance = covariance;
     refine_online(calibration, side, reference_tag, &frames, config).ok()
 }
 
@@ -3139,6 +3290,7 @@ fn tag_map(
     frame: usize,
 ) -> Result<Option<CameraCalibration>, BoxError> {
     let FrontEnd {
+        ref mut tracks,
         ref mut keyframe_sightings,
         ref mut stages,
         ..
@@ -3149,10 +3301,14 @@ fn tag_map(
         ref mut poses,
         ref mut keyframes,
         ref mut map_runs,
+        ref mut points,
         ref mut dirty_poses,
+        ref mut dirty_points,
         ref mut dirty_tags,
         online_calibration,
         ref mut online_runs,
+        ref mut online_sigma,
+        ref mut online_fit_sigma,
         ..
     } = *map;
     let MapCtx {
@@ -3165,7 +3321,7 @@ fn tag_map(
     let placed_now = tags.values().any(|&(_, placed)| placed == frame);
     let map_due =
         !tags.is_empty() && keyframes.len() >= 10 && (placed_now || frame.is_multiple_of(150));
-    if map_due && !online_calibration {
+    if map_due {
         let map_tick = Instant::now();
         let ids: Vec<u32> = tags.keys().copied().collect();
         let targets: Vec<RigTarget> = ids
@@ -3242,10 +3398,10 @@ fn tag_map(
         }
     }
 
-    // Online calibration (prototype, `MapperConfig::online_calibration`): the
-    // same trigger, but the intrinsics and lens are refined over the keyframes
-    // chosen by spread, and the calibration moves when the refinement is
-    // plausible. Points triangulated earlier keep their positions.
+    // Online calibration (`MapperConfig::online_calibration`): the same
+    // trigger, but the intrinsics and lens are refined over the keyframes
+    // chosen by spread. The intrinsics move by inverse-variance fusion with
+    // their current value, and the points are re-triangulated after a move.
     let mut new_calibration = None;
     if map_due && online_calibration {
         let map_tick = Instant::now();
@@ -3258,9 +3414,14 @@ fn tag_map(
             &*poses,
             width,
             height,
+            online_fit_sigma.is_none(),
         )
         .filter(|fit| calibration_plausible(&fit.calibration, &calibration))
+        .filter(|fit| fit.sigma.is_some() || online_fit_sigma.is_some())
         {
+            if online_fit_sigma.is_none() {
+                *online_fit_sigma = fit.sigma;
+            }
             let consistent =
                 fit.tags
                     .iter()
@@ -3287,8 +3448,12 @@ fn tag_map(
                     dirty_poses.push(*f);
                 }
             }
-            if calibration_moved(&fit.calibration, &calibration) {
-                new_calibration = Some(fit.calibration);
+            let sigma = online_fit_sigma.expect("set from the first refinement");
+            let (fused, posterior) =
+                fuse_calibration(&calibration, &fit, &sigma, online_sigma.as_ref());
+            *online_sigma = Some(posterior);
+            if calibration_moved(&fused, &calibration) {
+                new_calibration = Some(fused);
             }
             let ms = map_tick.elapsed().as_secs_f64() * 1e3;
             online_runs.push(OnlineRun {
@@ -3302,6 +3467,17 @@ fn tag_map(
             map_runs.push((frame, ms, fit.rms_px));
             stages.add(frame, "online calibration", map_tick);
         }
+    }
+    if let Some(calibration) = new_calibration.as_ref() {
+        let t_re = Instant::now();
+        reanchor_points(
+            &mut *points,
+            &mut *tracks,
+            &*poses,
+            calibration,
+            &mut *dirty_points,
+        );
+        stages.add(frame, "reanchor", t_re);
     }
     Ok(new_calibration)
 }
