@@ -185,6 +185,32 @@ impl SparseLucasKanade {
         )
     }
 
+    /// [`track_chained_into`](Self::track_chained_into) backwards, for a
+    /// forward-backward check: `args.prev` is the frame the last chained call
+    /// tracked into (generation `prev_generation`), whose packed pyramid and
+    /// gradients are swapped in rather than built again, and `args.current`
+    /// (the frame before it, not read while the chain holds) is the frame
+    /// the points are tracked into. When the workspace does not hold
+    /// `prev_generation`, both frames are packed as `track_into` does. The
+    /// held state is the same afterwards, so the next chained call continues
+    /// the chain. The caller guarantees the generation as above.
+    pub fn track_reversed_chained_into(
+        &mut self,
+        args: SparseLucasKanadeArgs<'_>,
+        prev_generation: FrameGeneration,
+        out: &mut Vec<SparseFlowObservation>,
+    ) -> EidosResult<()> {
+        self.track_impl(
+            args,
+            None,
+            Chain::Reversed {
+                prev: prev_generation,
+            },
+            false,
+            out,
+        )
+    }
+
     /// [`track_chained_into`](Self::track_chained_into) that takes each
     /// pyramid level from the frames' pyramid companions
     /// (`FrameLease::pyramid_level`) when one is attached at the level's size,
@@ -258,29 +284,43 @@ impl SparseLucasKanade {
                 validate_flow_points(args.points, width, height)?;
                 let path = luma_pair_path(prev_rows.kind(), current_rows.kind());
                 let levels = pyramid_level_count(config, width, height);
-                let reuse = match chain {
-                    Chain::Chained { prev, .. } => matches!(
-                        workspace.chain,
-                        Some(key) if key.generation == prev
+                let (chain_prev, reversed) = match chain {
+                    Chain::Chained { prev, .. } => (Some(prev), false),
+                    Chain::Reversed { prev } => (Some(prev), true),
+                    Chain::Untracked => (None, false),
+                };
+                let reuse = match (chain_prev, workspace.chain) {
+                    (Some(prev), Some(key)) => {
+                        key.generation == prev
                             && key.width == width
                             && key.height == height
                             && key.levels == levels
-                    ),
-                    Chain::Untracked => false,
+                    }
+                    _ => false,
                 };
+                let held = workspace.chain;
                 workspace.chain = None;
                 let mark = clock::mark();
-                let prev_for_build = if reuse { None } else { Some(args.prev) };
-                workspace.build(prev_for_build, args.current, levels, companions)?;
-                workspace.chain = match chain {
-                    Chain::Chained { current, .. } => Some(ChainKey {
-                        generation: current,
-                        width,
-                        height,
-                        levels,
-                    }),
-                    Chain::Untracked => None,
-                };
+                // A reversed call tracks the held frame: its levels are
+                // swapped in and out again, so the chain is left as it was.
+                let swapped = reuse && reversed;
+                if swapped {
+                    workspace.swap_frames();
+                    workspace.chain = held;
+                } else {
+                    let prev_for_build = if reuse { None } else { Some(args.prev) };
+                    let chained = matches!(chain, Chain::Chained { .. });
+                    workspace.build(prev_for_build, args.current, levels, companions, chained)?;
+                    workspace.chain = match chain {
+                        Chain::Chained { current, .. } => Some(ChainKey {
+                            generation: current,
+                            width,
+                            height,
+                            levels,
+                        }),
+                        Chain::Reversed { .. } | Chain::Untracked => None,
+                    };
+                }
                 workspace.stages.build_ns += clock::elapsed_ns(mark);
                 workspace.stages.calls += 1;
                 workspace.stages.points += args.points.len() as u64;
@@ -297,6 +337,9 @@ impl SparseLucasKanade {
                     }
                     let guess = guesses.map(|guesses| guesses[index]);
                     out.push(track_point(workspace, &window, config, point, guess));
+                }
+                if swapped {
+                    workspace.swap_frames();
                 }
                 let pixels = (width * height) as u64;
                 let mut run = CvRun::new(path, CvBackendKind::Scalar);
@@ -364,6 +407,11 @@ enum Chain {
         prev: FrameGeneration,
         current: FrameGeneration,
     },
+    /// Tracks the frame the workspace holds as `current` back into the frame
+    /// before it, swapping the held pyramids in place.
+    Reversed {
+        prev: FrameGeneration,
+    },
 }
 
 /// The frame whose packed pyramid a workspace keeps as its current levels,
@@ -404,6 +452,11 @@ struct Level {
     /// when `lazy_derivatives`).
     grad_x: Vec<i16>,
     grad_y: Vec<i16>,
+    /// The same for `current`, kept by a chained call so the frame needs no
+    /// second Scharr pass when it becomes `prev` (or when it is tracked back
+    /// by [`SparseLucasKanade::track_reversed_chained_into`]).
+    cur_grad_x: Vec<i16>,
+    cur_grad_y: Vec<i16>,
 }
 
 /// The previous window and its derivatives at one point and level, as
@@ -427,6 +480,16 @@ impl Patch {
 }
 
 impl LucasKanadeWorkspace {
+    /// Exchanges each level's previous and current frame, pixels and
+    /// gradients.
+    fn swap_frames(&mut self) {
+        for level in &mut self.levels {
+            core::mem::swap(&mut level.prev, &mut level.current);
+            core::mem::swap(&mut level.grad_x, &mut level.cur_grad_x);
+            core::mem::swap(&mut level.grad_y, &mut level.cur_grad_y);
+        }
+    }
+
     /// Packs `levels` levels of both frames. Level zero is the frames' luma;
     /// each further level is the 2x2 area reduction of the one above (the
     /// `(a + b + c + d + 2) / 4` of [`eidos_filter::ImagePyramid`], odd
@@ -438,13 +501,12 @@ impl LucasKanadeWorkspace {
         current: &FrameLease,
         levels: usize,
         companions: bool,
+        chained: bool,
     ) -> EidosResult<()> {
         self.levels.resize_with(levels, Level::default);
         if prev.is_none() {
             // The last build's current levels are the previous frame.
-            for level in &mut self.levels {
-                core::mem::swap(&mut level.prev, &mut level.current);
-            }
+            self.swap_frames();
         }
         let LucasKanadeWorkspace {
             levels: packed,
@@ -513,14 +575,28 @@ impl LucasKanadeWorkspace {
             }
             level.lazy_derivatives = index == 0;
             if !level.lazy_derivatives {
-                scharr_gradient(
-                    &level.prev,
-                    level.width,
-                    level.height,
-                    scharr,
-                    &mut level.grad_x,
-                    &mut level.grad_y,
-                );
+                // A reused previous frame kept its gradients from the call
+                // that packed it as current.
+                if prev.is_some() {
+                    scharr_gradient(
+                        &level.prev,
+                        level.width,
+                        level.height,
+                        scharr,
+                        &mut level.grad_x,
+                        &mut level.grad_y,
+                    );
+                }
+                if chained {
+                    scharr_gradient(
+                        &level.current,
+                        level.width,
+                        level.height,
+                        scharr,
+                        &mut level.cur_grad_x,
+                        &mut level.cur_grad_y,
+                    );
+                }
             }
         }
         Ok(())

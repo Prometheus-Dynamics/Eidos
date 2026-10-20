@@ -885,7 +885,6 @@ struct FrontEnd {
     estimate: RigPoseEstimate,
     good: GoodFeatures,
     flow: SparseLucasKanade,
-    flow_back: SparseLucasKanade,
     back_pts: Vec<MotionPoint>,
     back_out: Vec<SparseFlowObservation>,
     tracks: Vec<Track>,
@@ -1070,11 +1069,6 @@ impl LiveMapper {
                     quality_level: 0.01,
                     min_distance: f64::from(MIN_TRACK_SPACING),
                     ..GoodFeaturesConfig::default()
-                }),
-                flow_back: SparseLucasKanade::new(SparseLucasKanadeConfig {
-                    window_radius: config.tracker.lk_window / 2,
-                    pyramid_levels: config.tracker.lk_levels,
-                    ..SparseLucasKanadeConfig::default()
                 }),
                 flow: SparseLucasKanade::new(SparseLucasKanadeConfig {
                     window_radius: config.tracker.lk_window / 2,
@@ -1278,7 +1272,6 @@ impl LiveMapper {
             ref mut estimate,
             ref mut good,
             ref mut flow,
-            ref mut flow_back,
             ref mut back_pts,
             ref mut back_out,
             ref mut tracks,
@@ -1381,14 +1374,15 @@ impl LiveMapper {
                         *s
                     }
                 }));
-                flow_back.track_chained_into(
+                // Tracked back on the forward tracker: the frame's pyramid and
+                // gradients are the forward pass's, swapped in rather than built.
+                flow.track_reversed_chained_into(
                     SparseLucasKanadeArgs {
                         prev: &current,
                         current: prev,
                         points: &*back_pts,
                     },
                     FrameGeneration(frame as u64),
-                    FrameGeneration(frame as u64 - 1),
                     &mut *back_out,
                 )?;
                 for (k, (&i, o)) in alive_idx.iter().zip(&*flow_out).enumerate() {
