@@ -689,7 +689,7 @@ corners on its foreground, which is how a region of interest is given.
 | Node id | Inputs | Outputs | Config |
 | --- | --- | --- | --- |
 | `eidos:features.detect_points` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `points`: `eidos:image_points` | `detector` (`shi_tomasi` of shi_tomasi/harris/fast), `max_points` (200), `min_distance` (8), `quality_level` (0.01), `block_size` (3), `fast_threshold` (20), `cell_size` (32), `max_per_cell` (2) |
-| `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | the detection config above, plus the tracker's `window_radius` (7), `pyramid_levels` (3), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.0001) (as `motion.track_points`), and the replenish cadence `replenish_below` (0.8), `replenish_every` (5, 0 for never) |
+| `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | the detection config above, plus the tracker's `window_radius` (7), `pyramid_levels` (3), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.0001) (as `motion.track_points`), and the replenish cadence `replenish_below` (0.8), `replenish_every` (5, 0 for never) and `detect_cells` (48) |
 
 `eidos:image_points` is `{points: [{x, y}], image: {width, height}}`. Detection
 always sets `image` (the size of the frame the points are in). `image` is
@@ -717,8 +717,11 @@ every track (ids go on counting). The node is stateful and not `shareable`.
 Replenishing is paced: a tick detects when fewer than `replenish_below` of
 `max_points` are alive, or when `replenish_every` ticks have passed since the
 last detection (0 for never periodically). Detection runs only inside the empty
-grid cells, as a few rectangles (runs of empty cells in a row, each widened by
-the detector's margin), never on the whole frame unless no point is alive. The
+grid cells, as rectangles (runs of empty cells in a row, each widened by the
+detector's margin), and at most `detect_cells` cells a tick: the empty cells are
+taken round-robin from where the last tick stopped, so a tick's detection cost is
+bounded and every empty cell comes up in turn. Strided grey frames are read in
+place: the detector reads the frame's rows at its stride. The
 quality level of Shi-Tomasi and Harris is relative to the strongest corner of
 each rectangle, not of the frame. A full track set costs the tracker alone.
 
