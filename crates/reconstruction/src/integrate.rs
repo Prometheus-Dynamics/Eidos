@@ -3,7 +3,12 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use eidos_calibration::{CameraCalibration, Point3, Se3Transform, project_camera_point_checked};
+use eidos_calibration::{
+    CameraCalibration, LensModel, PixelCoordinate, Point3, Se3Transform,
+    project_camera_point_checked,
+};
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+use eidos_frame::vector::{F32Of, F32x, U8Kernel, U8x, dispatch};
 
 use crate::depth::{DepthImage, ReconstructionError, ReconstructionResult};
 use crate::rays::RayTable;
@@ -347,34 +352,36 @@ impl TsdfIntegrator {
             [r[0][2] * voxel, r[1][2] * voxel, r[2][2] * voxel],
         ];
 
+        let voxel_projection = VoxelProjection::new(calibration);
+        let mut centres = [[0.0f64; 3]; BLOCK_VOXELS];
+        let mut pixels = [None; BLOCK_VOXELS];
         for &block in &self.visit {
             let block = block as usize;
             let coords = volume.block_coords()[block];
             let origin = coords.map(|c| (f64::from(c) * BLOCK_SIDE as f64 + 0.5) * voxel);
             let origin = camera_from_reference.apply(origin);
             let base = block * BLOCK_VOXELS;
-            for local in 0..BLOCK_VOXELS {
+            // The voxel centres of the block, then their pixels: the lens
+            // projection runs over the whole block at once.
+            for (local, centre) in centres.iter_mut().enumerate() {
                 let (ix, iy, iz) = (
                     (local & 7) as f64,
                     ((local >> 3) & 7) as f64,
                     (local >> 6) as f64,
                 );
-                let p = [
+                *centre = [
                     origin[0] + ix * step[0][0] + iy * step[1][0] + iz * step[2][0],
                     origin[1] + ix * step[0][1] + iy * step[1][1] + iz * step[2][1],
                     origin[2] + ix * step[0][2] + iy * step[1][2] + iz * step[2][2],
                 ];
+            }
+            voxel_projection.project_block(&centres, &mut pixels);
+            for local in 0..BLOCK_VOXELS {
+                let p = centres[local];
                 if p[2] <= f64::from(config.min_depth) * 0.5 {
                     continue;
                 }
-                let Some(pixel) = project_camera_point_checked(
-                    Point3 {
-                        x: p[0],
-                        y: p[1],
-                        z: p[2],
-                    },
-                    calibration,
-                ) else {
+                let Some(pixel) = pixels[local] else {
                     continue;
                 };
                 let (u, v) = (floor_i32(pixel.u + 0.5), floor_i32(pixel.v + 0.5));
@@ -678,4 +685,366 @@ pub(crate) fn walk_blocks_for_test(a: [f64; 3], b: [f64; 3]) -> Vec<[i32; 3]> {
     let mut cells = Vec::new();
     walk_blocks(a, b, |c| cells.push(c));
     cells
+}
+
+/// The projection of the voxel loop. A fisheye calibration runs in `f32`
+/// with a polynomial arctangent ([`FisheyeF32`]); anything else takes the
+/// checked `f64` projection of the calibration.
+#[derive(Clone, Copy, Debug)]
+enum VoxelProjection<'a> {
+    Exact(&'a CameraCalibration),
+    Fisheye(FisheyeF32),
+}
+
+impl<'a> VoxelProjection<'a> {
+    fn new(calibration: &'a CameraCalibration) -> Self {
+        match calibration.lens_model {
+            LensModel::Fisheye => Self::Fisheye(FisheyeF32::new(calibration)),
+            LensModel::Pinhole => Self::Exact(calibration),
+        }
+    }
+
+    /// The pixels of the voxel centres `centres` (`None` where the lens
+    /// gives none) into `out`.
+    fn project_block(
+        &self,
+        centres: &[[f64; 3]; BLOCK_VOXELS],
+        out: &mut [Option<PixelCoordinate>; BLOCK_VOXELS],
+    ) {
+        match self {
+            Self::Exact(calibration) => {
+                for (p, pixel) in centres.iter().zip(out.iter_mut()) {
+                    *pixel = project_camera_point_checked(
+                        Point3 {
+                            x: p[0],
+                            y: p[1],
+                            z: p[2],
+                        },
+                        calibration,
+                    );
+                }
+            }
+            Self::Fisheye(fisheye) => fisheye.project_block(centres, out),
+        }
+    }
+}
+
+/// The equidistant (Kannala-Brandt) fisheye projection of camera points in
+/// `f32`: `theta = atan(r)`, `theta_d = theta (1 + k1 theta^2 + ...)`, the
+/// pixel at `theta_d / r` times the normalised point. The arctangent is
+/// [`atan_f32`], within about 2e-7 of `f64::atan`, so a pixel differs from
+/// the `f64` projection by well under a thousandth of a pixel. The vector
+/// kernel and the scalar one run the same operations in the same order, so
+/// they agree bit for bit.
+#[derive(Clone, Copy, Debug)]
+struct FisheyeF32 {
+    fx: f32,
+    fy: f32,
+    cx: f32,
+    cy: f32,
+    skew: f32,
+    k: [f32; 4],
+}
+
+impl FisheyeF32 {
+    fn new(calibration: &CameraCalibration) -> Self {
+        let (i, d) = (calibration.intrinsics, calibration.distortion);
+        Self {
+            fx: i.fx as f32,
+            fy: i.fy as f32,
+            cx: i.cx as f32,
+            cy: i.cy as f32,
+            skew: i.skew as f32,
+            k: [d.k1, d.k2, d.k3, d.k4].map(|k| k as f32),
+        }
+    }
+
+    /// The pixels of the block's centres into `out`: a voxel whose depth
+    /// is not positive (or whose pixel is not finite) gives `None`.
+    fn project_block(
+        &self,
+        centres: &[[f64; 3]; BLOCK_VOXELS],
+        out: &mut [Option<PixelCoordinate>; BLOCK_VOXELS],
+    ) {
+        // Structure of arrays: the lanes of a register are consecutive voxels.
+        let mut point = [[0.0f32; BLOCK_VOXELS]; 3];
+        for (i, p) in centres.iter().enumerate() {
+            point[0][i] = p[0] as f32;
+            point[1][i] = p[1] as f32;
+            point[2][i] = p[2] as f32;
+        }
+        let mut uv = [[0.0f32; BLOCK_VOXELS]; 2];
+        #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+        {
+            let [u, v] = &mut uv;
+            let _ = dispatch(KbBlock {
+                fisheye: self,
+                point: &point,
+                u,
+                v,
+            });
+        }
+        #[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
+        for i in 0..BLOCK_VOXELS {
+            [uv[0][i], uv[1][i]] = self.uv(point[0][i], point[1][i], point[2][i]);
+        }
+        for (i, pixel) in out.iter_mut().enumerate() {
+            let (u, v) = (uv[0][i], uv[1][i]);
+            *pixel =
+                (point[2][i] > 1e-9 && u.is_finite() && v.is_finite()).then_some(PixelCoordinate {
+                    u: f64::from(u),
+                    v: f64::from(v),
+                });
+        }
+    }
+
+    /// The pixel `[u, v]` of the camera point `(x, y, z)` (`f32`, `z` is
+    /// taken as given; see [`FisheyeF32::project_block`]).
+    #[inline(always)]
+    fn uv(&self, px: f32, py: f32, pz: f32) -> [f32; 2] {
+        let x = px / pz;
+        let y = py / pz;
+        let r = (x * x + y * y).sqrt();
+        let scale = if r.is_finite() && r > 1e-6 {
+            let theta = atan_f32(r);
+            let t2 = theta * theta;
+            let t4 = t2 * t2;
+            let t6 = t4 * t2;
+            let t8 = t4 * t4;
+            let [k1, k2, k3, k4] = self.k;
+            let theta_d = theta * (1.0 + k1 * t2 + k2 * t4 + k3 * t6 + k4 * t8);
+            theta_d / r
+        } else {
+            1.0
+        };
+        let (xs, ys) = (x * scale, y * scale);
+        [
+            self.fx * xs + self.skew * ys + self.cx,
+            self.fy * ys + self.cy,
+        ]
+    }
+}
+
+/// The fisheye pixels of a block's centres on the vector lanes: the same
+/// operations as [`FisheyeF32::uv`], lane by lane.
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+struct KbBlock<'a> {
+    fisheye: &'a FisheyeF32,
+    point: &'a [[f32; BLOCK_VOXELS]; 3],
+    u: &'a mut [f32; BLOCK_VOXELS],
+    v: &'a mut [f32; BLOCK_VOXELS],
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+impl U8Kernel for KbBlock<'_> {
+    type Output = ();
+    #[inline(always)]
+    fn run<V: U8x>(self) {
+        let KbBlock {
+            fisheye,
+            point,
+            u,
+            v,
+        } = self;
+        kb_lanes::<F32Of<V>>(fisheye, point, u, v);
+    }
+}
+
+/// [`FisheyeF32::uv`] over a block on the lanes of `F`.
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[inline(always)]
+fn kb_lanes<F: F32x>(
+    f: &FisheyeF32,
+    point: &[[f32; BLOCK_VOXELS]; 3],
+    u_out: &mut [f32; BLOCK_VOXELS],
+    v_out: &mut [f32; BLOCK_VOXELS],
+) {
+    let lanes = F::LANES;
+    let c = F::splat;
+    let (fx, fy, cx, cy, skew) = (c(f.fx), c(f.fy), c(f.cx), c(f.cy), c(f.skew));
+    let [k1, k2, k3, k4] = f.k.map(c);
+    let (t1, t3) = (c(TAN_PI_8), c(TAN_3PI_8));
+    let (one, half_pi, quarter_pi, tiny) = (
+        c(1.0),
+        c(core::f32::consts::FRAC_PI_2),
+        c(core::f32::consts::FRAC_PI_4),
+        c(1e-6),
+    );
+    let [px, py, pz] = point;
+    let mut lo = 0;
+    while lo + lanes <= BLOCK_VOXELS {
+        let (x, y) = (
+            F::load(&px[lo..]).div(F::load(&pz[lo..])),
+            F::load(&py[lo..]).div(F::load(&pz[lo..])),
+        );
+        let r = x.mul(x).add(y.mul(y)).sqrt();
+        // `atan_f32`: every reduction evaluated, the right one selected.
+        let big = r.gt_mask(t3);
+        let mid = r.gt_mask(t1);
+        let poly = |a: F| {
+            let z = a.mul(a);
+            let p = c(8.053_744_5e-2)
+                .mul(z)
+                .sub(c(1.387_768_6e-1))
+                .mul(z)
+                .add(c(1.997_771_1e-1))
+                .mul(z)
+                .sub(c(3.333_295e-1));
+            a.add(a.mul(z).mul(p))
+        };
+        let arg_big = one.div(r.max(t3));
+        let rm = r.min(t3);
+        let arg_mid = rm.sub(one).div(rm.add(one));
+        let arg_small = r.min(t1);
+        let theta = F::select(
+            big,
+            half_pi.sub(poly(arg_big)),
+            F::select(mid, quarter_pi.add(poly(arg_mid)), poly(arg_small)),
+        );
+        let t2 = theta.mul(theta);
+        let t4 = t2.mul(t2);
+        let t6 = t4.mul(t2);
+        let t8 = t4.mul(t4);
+        let series = one
+            .add(k1.mul(t2))
+            .add(k2.mul(t4))
+            .add(k3.mul(t6))
+            .add(k4.mul(t8));
+        let theta_d = theta.mul(series);
+        let scale = F::select(r.gt_mask(tiny), theta_d.div(r.max(tiny)), one);
+        let (xs, ys) = (x.mul(scale), y.mul(scale));
+        fx.mul(xs).add(skew.mul(ys)).add(cx).store(&mut u_out[lo..]);
+        fy.mul(ys).add(cy).store(&mut v_out[lo..]);
+        lo += lanes;
+    }
+    for i in lo..BLOCK_VOXELS {
+        [u_out[i], v_out[i]] = f.uv(px[i], py[i], pz[i]);
+    }
+}
+
+const TAN_PI_8: f32 = 0.414_213_56;
+const TAN_3PI_8: f32 = 2.414_213_6;
+
+/// `atan(x)` for `x >= 0` (finite or infinite) in `f32`: the argument is
+/// reduced to at most `tan(pi / 8)` (through `1 / x` and `(x - 1) / (x + 1)`)
+/// and a degree-9 odd polynomial is evaluated there.
+#[inline(always)]
+fn atan_f32(x: f32) -> f32 {
+    if x > TAN_3PI_8 {
+        core::f32::consts::FRAC_PI_2 - atan_reduced(1.0 / x)
+    } else if x > TAN_PI_8 {
+        core::f32::consts::FRAC_PI_4 + atan_reduced((x - 1.0) / (x + 1.0))
+    } else {
+        atan_reduced(x)
+    }
+}
+
+/// `atan(x)` for `0 <= x <= tan(pi / 8)`.
+#[inline(always)]
+fn atan_reduced(x: f32) -> f32 {
+    let z = x * x;
+    let poly = ((8.053_744_5e-2 * z - 1.387_768_6e-1) * z + 1.997_771_1e-1) * z - 3.333_295e-1;
+    x + x * z * poly
+}
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    use eidos_calibration::{CameraIntrinsics, DistortionCoefficients};
+
+    fn fisheye() -> CameraCalibration {
+        CameraCalibration {
+            intrinsics: CameraIntrinsics {
+                fx: 569.07,
+                fy: 567.11,
+                cx: 616.95,
+                cy: 356.22,
+                skew: 0.0,
+            },
+            distortion: DistortionCoefficients {
+                k1: -0.0211,
+                k2: 0.0402,
+                k3: -0.0124,
+                k4: -0.0022,
+                ..Default::default()
+            },
+            undistort_iters: 0,
+            lens_model: LensModel::Fisheye,
+        }
+    }
+
+    #[test]
+    fn atan_f32_tracks_f64() {
+        let mut worst = 0.0f64;
+        for i in 0..=200_000 {
+            let x = 10f64.powf(-4.0 + 8.0 * f64::from(i) / 200_000.0) as f32;
+            let err = (f64::from(atan_f32(x)) - f64::from(x).atan()).abs();
+            worst = worst.max(err);
+        }
+        assert!(worst < 2e-7, "worst atan error {worst}");
+        assert_eq!(atan_f32(0.0), 0.0);
+    }
+
+    #[test]
+    fn fisheye_block_matches_f64_projection_and_scalar() {
+        let calibration = fisheye();
+        let f = FisheyeF32::new(&calibration);
+        let mut seed = 0x51f1_5eed_0000_0001u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 11) as f64 / (1u64 << 53) as f64
+        };
+        for round in 0..20 {
+            let mut centres = [[0.0f64; 3]; BLOCK_VOXELS];
+            for c in centres.iter_mut() {
+                // Points in front, some near the optical axis, some far off it
+                // (wide fisheye angles), a few behind or on the plane.
+                let z = if round % 5 == 0 {
+                    next() * 0.2 - 0.05
+                } else {
+                    0.1 + next() * 6.0
+                };
+                let spread = if round % 3 == 0 { 3.0 } else { 0.8 };
+                *c = [
+                    (next() * 2.0 - 1.0) * spread * z,
+                    (next() * 2.0 - 1.0) * spread * z,
+                    z,
+                ];
+            }
+            let mut out = [None; BLOCK_VOXELS];
+            f.project_block(&centres, &mut out);
+            for (c, pixel) in centres.iter().zip(&out) {
+                let [px, py, pz] = [c[0] as f32, c[1] as f32, c[2] as f32];
+                let expected = (pz > 1e-9).then(|| {
+                    let [u, v] = f.uv(px, py, pz);
+                    (u, v)
+                });
+                match (expected, pixel) {
+                    (Some((u, v)), Some(p)) if u.is_finite() && v.is_finite() => {
+                        assert_eq!((f64::from(u), f64::from(v)), (p.u, p.v));
+                        // Within a thousandth of a pixel of the f64 projection.
+                        let exact = eidos_calibration::project_camera_point_checked(
+                            Point3 {
+                                x: c[0],
+                                y: c[1],
+                                z: c[2],
+                            },
+                            &calibration,
+                        )
+                        .expect("in front");
+                        assert!(
+                            (exact.u - p.u).abs() < 2e-3 && (exact.v - p.v).abs() < 2e-3,
+                            "pixel {:?} vs exact {:?}",
+                            p,
+                            exact
+                        );
+                    }
+                    (_, None) => {}
+                    other => panic!("mismatch {other:?}"),
+                }
+            }
+        }
+    }
 }
