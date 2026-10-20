@@ -13,7 +13,7 @@
 //!                     [--max-points N] [--min-distance PX] [--cell PX]
 //!                     [--max-per-cell N] [--detector shi_tomasi|harris|fast]
 //!                     [--window-radius R] [--pyramid-levels L]
-//!                     [--max-iter N] [--epsilon E] [--replenish-below F]
+//!                     [--max-iter N] [--epsilon E] [--dump TRACKS.csv] [--replenish-below F]
 //!                     [--replenish-every N] [--detect-cells N] [--stride BYTES]
 //!                     [--companions N]
 //! ```
@@ -26,7 +26,7 @@
 use std::error::Error;
 use std::fs::File;
 use std::hint::black_box;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
@@ -53,12 +53,14 @@ struct Args {
     /// Half-size pyramid companions attached to each frame (0 for none); built
     /// before the timed call.
     companions: u8,
+    /// Where to write every tick's tracks as `frame,id,x,y,age` lines.
+    dump: Option<PathBuf>,
 }
 
 const USAGE: &str = "feature_track_bench RAW[,RAW...] WIDTH HEIGHT [--frames N] [--warmup N] \
 [--max-points N] [--min-distance PX] [--cell PX] [--max-per-cell N] \
 [--detector shi_tomasi|harris|fast] [--window-radius R] [--pyramid-levels L] \
-[--max-iter N] [--epsilon E] [--replenish-below F] [--replenish-every N] [--detect-cells N] [--stride BYTES] [--companions N]";
+[--max-iter N] [--epsilon E] [--dump TRACKS.csv] [--replenish-below F] [--replenish-every N] [--detect-cells N] [--stride BYTES] [--companions N]";
 
 fn parse_args() -> BenchResult<Args> {
     let mut words = std::env::args().skip(1);
@@ -77,6 +79,7 @@ fn parse_args() -> BenchResult<Args> {
         replenish: ReplenishConfig::default(),
         stride: 0,
         companions: 0,
+        dump: None,
     };
     while let Some(flag) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -104,6 +107,7 @@ fn parse_args() -> BenchResult<Args> {
             "--detect-cells" => args.replenish.detect_cells = value()?.parse()?,
             "--stride" => args.stride = value()?.parse()?,
             "--companions" => args.companions = value()?.parse()?,
+            "--dump" => args.dump = Some(PathBuf::from(value()?)),
             other => return Err(format!("unknown flag {other}\n{USAGE}").into()),
         }
     }
@@ -225,6 +229,10 @@ fn main() -> BenchResult<()> {
     let mut lk_calls = 0u64;
     let mut counted = 0usize;
 
+    let mut dump = match &args.dump {
+        Some(path) => Some(std::io::BufWriter::new(std::fs::File::create(path)?)),
+        None => None,
+    };
     let mut index = 0u64;
     while index < (args.frames + args.warmup) as u64 {
         if !frames.read(&mut pixels)? {
@@ -244,6 +252,15 @@ fn main() -> BenchResult<()> {
         .map_err(|error| format!("tick {index}: {error}"))?;
         let total = started.elapsed();
         black_box(&out);
+        if let Some(dump) = dump.as_mut() {
+            for track in &out.tracks {
+                writeln!(
+                    dump,
+                    "{index},{},{:.2},{:.2},{}",
+                    track.id, track.x, track.y, track.age
+                )?;
+            }
+        }
         let after = state.follow_stats();
         if index as usize >= args.warmup {
             let s = state.stages;
