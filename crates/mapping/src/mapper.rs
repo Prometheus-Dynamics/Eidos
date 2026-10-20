@@ -11,8 +11,9 @@ use crate::api::{
     KeyframeMove, LoopCorrection, MapDelta, MapError, MapSnapshot, MapperConfig, PointBuffer,
     PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status, TagRecord, TrackingState,
 };
-use std::collections::{BTreeMap, HashMap};
-use std::time::Instant;
+use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
@@ -30,8 +31,8 @@ use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
 use eidos_estimation::{
     FactorGraph, LandmarkId, PixelObservation, PoseId, PoseSigma, RigCamera as GraphCamera,
-    Sim3Config, Sim3Constraint, Sim3NodeId, Sim3PoseGraph, Solver, SolverConfig, Timestamp,
-    pose_sigma, reference_pose_covariance, sim3_from_se3,
+    Sim3Config, Sim3Constraint, Sim3NodeId, Sim3PoseGraph, Solver, SolverConfig, Termination,
+    Timestamp, pose_sigma, reference_pose_covariance, sim3_from_se3,
 };
 
 use eidos_features::{
@@ -46,6 +47,10 @@ use eidos_motion::{
 type BoxError = Box<dyn std::error::Error>;
 
 const KEYFRAME_EVERY: usize = 5;
+/// Bundle-adjustment iterations of a keyframe window.
+const BA_ITERATIONS: u32 = 8;
+/// Commits queued beyond which the map work runs regardless of the budget.
+const MAX_QUEUED_COMMITS: usize = 3;
 const WINDOW_KEYFRAMES: usize = 8;
 const MIN_TRACK_SPACING: f32 = 14.0;
 /// Frames without an unambiguous tag view after which seeing tags again
@@ -375,7 +380,10 @@ impl StageLog {
     }
 
     fn add(&mut self, frame: usize, name: &'static str, since: Instant) {
-        let ms = since.elapsed().as_secs_f64() * 1e3;
+        self.add_ms(frame, name, since.elapsed().as_secs_f64() * 1e3);
+    }
+
+    fn add_ms(&mut self, frame: usize, name: &'static str, ms: f64) {
         self.current.push((name, ms));
         match self.names.iter().position(|n| *n == name) {
             Some(i) => self.ms[i].push((frame, ms)),
@@ -869,7 +877,7 @@ struct FrontEnd {
     tracks: Vec<Track>,
     live: Vec<TrajectoryRecord>,
     keyframe_sightings: BTreeMap<usize, Vec<Sighting>>,
-    prev: Option<FrameLease>,
+    prev: Option<Rc<FrameLease>>,
     corners_buf: Vec<KeyPoint>,
     alive_idx: Vec<usize>,
     gate: GateScratch,
@@ -935,6 +943,11 @@ struct MapState {
     alignment: AlignmentState,
     seq: u64,
     run_id: u64,
+    jobs: VecDeque<MapJob>,
+    ba_left: u32,
+    ba_built: bool,
+    ba_ms_run: f64,
+    pending_calibration: Option<CameraCalibration>,
 }
 
 /// The mapper: its configuration, the front end and the map.
@@ -951,24 +964,30 @@ pub struct LiveMapper {
     refine: PnpRefineConfig,
     evidence_ranges: Vec<(usize, usize)>,
     camera_from_rig: Option<Se3Transform>,
+    map_budget: Option<Duration>,
     front: FrontEnd,
     map: MapState,
 }
 
-/// What the frame path hands the map work: the frame's image and sightings,
-/// the committed pose (when the frame has one) and the camera.
-struct MapInputs<'a> {
+/// What the frame path hands the map work.
+struct MapInputs {
     frame: usize,
-    grey: GreyView<'a>,
-    current: &'a FrameLease,
+    current: Rc<FrameLease>,
     sightings: Vec<Sighting>,
     committed: Option<Committed>,
+    ctx: MapCtx,
+}
+
+/// The camera and sizes the map work needs, and the solver's slice per step.
+#[derive(Clone, Copy)]
+struct MapCtx {
     calibration: CameraCalibration,
     camera: RigCamera,
     k: CameraIntrinsics,
     side: f64,
     width: usize,
     height: usize,
+    ba_slice: u32,
 }
 
 /// A frame's committed pose with its sigma and covariance.
@@ -980,7 +999,7 @@ struct Committed {
 
 /// What the frame path leaves for the map work and the frame's tail.
 struct FrameSolve {
-    current: FrameLease,
+    current: Rc<FrameLease>,
     sightings: Vec<Sighting>,
     tick: Instant,
     committed: Option<Committed>,
@@ -1012,6 +1031,7 @@ impl LiveMapper {
             },
             evidence_ranges: config.evidence_ranges,
             camera_from_rig: config.rig_from_camera.map(se3_inverse),
+            map_budget: config.map_budget_us.map(Duration::from_micros),
             front: FrontEnd {
                 pool: BufferPool::with_limits(6, size, 6),
                 detector: params.detector(),
@@ -1100,6 +1120,11 @@ impl LiveMapper {
                 },
                 seq: 0,
                 run_id: run_id(),
+                jobs: VecDeque::new(),
+                ba_left: 0,
+                ba_built: false,
+                ba_ms_run: 0.0,
+                pending_calibration: None,
             },
         }
     }
@@ -1146,20 +1171,29 @@ impl LiveMapper {
             tick,
             committed,
         } = self.track_and_solve(frame, t_ns, grey, external, priors)?;
-        let inputs = MapInputs {
-            frame,
-            grey,
-            current: &current,
-            sightings,
-            committed,
+        let ctx = MapCtx {
             calibration: self.calibration,
             camera: self.camera,
             k: self.k,
             side: self.side,
             width: self.width,
             height: self.height,
+            ba_slice: if self.map_budget.is_some() {
+                1
+            } else {
+                BA_ITERATIONS
+            },
         };
-        if let Some(calibration) = map_work(&mut self.map, &mut self.front, inputs)? {
+        let inputs = MapInputs {
+            frame,
+            current: Rc::clone(&current),
+            sightings,
+            committed,
+            ctx,
+        };
+        if let Some(calibration) =
+            map_work(&mut self.map, &mut self.front, inputs, self.map_budget)?
+        {
             self.calibration = calibration;
             self.k = calibration.intrinsics;
             self.camera.calibration = calibration;
@@ -1232,6 +1266,10 @@ impl LiveMapper {
             ..
         } = *front;
         let MapState {
+            ref mut jobs,
+            ref mut ba_left,
+            ref mut ba_built,
+            ref mut ba_ms_run,
             ref mut tags,
             ref mut reference_tag,
             ref mut points,
@@ -1616,6 +1654,19 @@ impl LiveMapper {
                     loop_edges.push((last, frame, c.accepted, c.probability));
                 }
                 if let Some(fix) = fix {
+                    // The loop correction moves the window's poses: a window
+                    // adjustment in flight is dropped (the next keyframe starts one).
+                    jobs.retain(|j| {
+                        !matches!(
+                            j,
+                            MapJob::WindowBuild { .. }
+                                | MapJob::WindowSolve { .. }
+                                | MapJob::WindowApply { .. }
+                        )
+                    });
+                    *ba_left = 0;
+                    *ba_built = false;
+                    *ba_ms_run = 0.0;
                     // The keyframe each frame hangs from.
                     let node_of = |f: usize| nodes.iter().rposition(|&n| n <= f).unwrap_or(0);
                     let moved = |k: usize, world: Point3| -> Point3 {
@@ -2082,7 +2133,7 @@ impl LiveMapper {
             cov: frame_cov.unwrap_or_else(unknown_covariance),
         });
         Ok(FrameSolve {
-            current,
+            current: Rc::new(current),
             sightings,
             tick,
             committed,
@@ -2094,7 +2145,7 @@ impl LiveMapper {
     fn finish_frame(
         &mut self,
         frame: usize,
-        current: FrameLease,
+        current: Rc<FrameLease>,
         tick: Instant,
     ) -> Result<(), BoxError> {
         let Self {
@@ -2278,6 +2329,7 @@ impl LiveMapper {
             stage_ms: &self.front.stages.current,
             total_ms: self.front.frame_ms.last().copied().unwrap_or(0.0),
             map_ms,
+            pending_map: self.map.jobs.len(),
             delta: &self.map.delta,
         }
     }
@@ -2333,6 +2385,7 @@ impl LiveMapper {
     /// The whole map now, in the reference frame: plain data, cheap to
     /// produce (a copy of the map, so its cost is the map's size, not the
     /// run's length). Applying every delta up to `seq` gives the same map.
+    /// Map work still queued (see [`FrameOutput::pending_map`]) is not in it.
     pub fn snapshot(&self) -> MapSnapshot {
         let to_ref = self.map.reference_from_map;
         let trajectory = self
@@ -2387,7 +2440,17 @@ impl LiveMapper {
 
     /// Ends the run and returns the whole record, with the offline outputs
     /// (the refined trajectory, the map, the timings) that a replay writes.
-    pub fn finish(self) -> MapRun {
+    pub fn finish(mut self) -> MapRun {
+        let ctx = MapCtx {
+            calibration: self.calibration,
+            camera: self.camera,
+            k: self.k,
+            side: self.side,
+            width: self.width,
+            height: self.height,
+            ba_slice: BA_ITERATIONS,
+        };
+        run_map_jobs(&mut self.map, &mut self.front, &ctx, None).expect("map work finishes");
         let snap = self.snapshot();
         let points = self
             .map
@@ -2428,8 +2491,6 @@ impl LiveMapper {
         }
     }
 }
-/// The map work of one frame: the committed pose's new tags, new points and
-/// keyframe window adjustment, then the tag map's optimization.
 /// One online calibration refinement, for the run record.
 #[derive(Clone, Debug)]
 pub struct OnlineRun {
@@ -2503,27 +2564,118 @@ fn calibration_moved(new: &CameraCalibration, old: &CameraCalibration) -> bool {
         || (new.distortion.k1 - old.distortion.k1).abs() > 5e-4
 }
 
+/// One step of the map work, run in order by [`run_map_jobs`].
+enum MapJob {
+    /// The solved pose's commit: poses, new tags and points, descriptors, and
+    /// the keyframe entry when the frame is one.
+    Commit {
+        frame: usize,
+        committed: Box<Committed>,
+        sightings: Vec<Sighting>,
+        current: Rc<FrameLease>,
+    },
+    /// The keyframe window's graph.
+    WindowBuild { frame: usize },
+    /// One slice of the window's solve.
+    WindowSolve { frame: usize },
+    /// The window's results: poses, points and the cull.
+    WindowApply { frame: usize },
+    /// The tag map's optimization, when due.
+    TagMap { frame: usize },
+}
+
+/// The map work of one frame: queues its steps, then runs the queue within the
+/// budget (all of it when there is none).
 fn map_work(
     map: &mut MapState,
     front: &mut FrontEnd,
-    inputs: MapInputs<'_>,
+    inputs: MapInputs,
+    budget: Option<Duration>,
 ) -> Result<Option<CameraCalibration>, BoxError> {
     let MapInputs {
         frame,
-        grey,
         current,
         sightings,
         committed,
-        calibration,
-        camera,
-        k,
-        side,
-        width,
-        height,
+        ctx,
     } = inputs;
+    if let Some(committed) = committed {
+        map.jobs.push_back(MapJob::Commit {
+            frame,
+            committed: Box::new(committed),
+            sightings,
+            current,
+        });
+        if frame.is_multiple_of(KEYFRAME_EVERY) {
+            map.jobs.push_back(MapJob::WindowBuild { frame });
+            for _ in 0..BA_ITERATIONS {
+                map.jobs.push_back(MapJob::WindowSolve { frame });
+            }
+            map.jobs.push_back(MapJob::WindowApply { frame });
+        }
+    }
+    map.jobs.push_back(MapJob::TagMap { frame });
+    run_map_jobs(map, front, &ctx, budget)?;
+    Ok(map.pending_calibration.take())
+}
+
+/// Runs queued map steps in order. With a budget, steps run until it is spent
+/// (at least one always runs); the queue is drained further than that when too
+/// many frames' commits wait, since each holds its frame.
+fn run_map_jobs(
+    map: &mut MapState,
+    front: &mut FrontEnd,
+    ctx: &MapCtx,
+    budget: Option<Duration>,
+) -> Result<(), BoxError> {
+    let start = Instant::now();
+    let mut first = true;
+    while let Some(job) = map.jobs.front() {
+        let _ = job;
+        let commits = map
+            .jobs
+            .iter()
+            .filter(|j| matches!(j, MapJob::Commit { .. }))
+            .count();
+        let spent = budget.is_some_and(|b| start.elapsed() >= b);
+        if !first && spent && commits <= MAX_QUEUED_COMMITS {
+            break;
+        }
+        first = false;
+        let Some(job) = map.jobs.pop_front() else {
+            break;
+        };
+        match job {
+            MapJob::Commit {
+                frame,
+                committed,
+                sightings,
+                current,
+            } => commit_job(map, front, ctx, frame, *committed, sightings, current)?,
+            MapJob::WindowBuild { frame } => window_build(map, front, ctx, frame)?,
+            MapJob::WindowSolve { frame } => window_solve(map, front, ctx, frame)?,
+            MapJob::WindowApply { frame } => window_apply(map, front, ctx, frame)?,
+            MapJob::TagMap { frame } => {
+                if let Some(c) = tag_map(map, front, ctx, frame)? {
+                    map.pending_calibration = Some(c);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn commit_job(
+    map: &mut MapState,
+    front: &mut FrontEnd,
+    ctx: &MapCtx,
+    frame: usize,
+    committed: Committed,
+    sightings: Vec<Sighting>,
+    current: Rc<FrameLease>,
+) -> Result<(), BoxError> {
     let FrontEnd {
         ref mut tracks,
-        ref mut live,
         ref mut keyframe_sightings,
         ref mut stages,
         ref mut brief,
@@ -2534,365 +2686,482 @@ fn map_work(
     } = *front;
     let MapState {
         ref mut tags,
-        ref mut reference_tag,
         ref mut pending,
         ref mut points,
         ref mut poses,
         ref mut keyframes,
         ref mut map_desc,
         ref mut desc_point,
-        ref mut ba_graph,
-        ref mut ba_poses,
-        ref mut ba_points,
-        ref mut solver,
         ref mut sigma_of,
         ref mut cov_of,
-        ref mut ba_ms,
-        ref mut map_runs,
-        ref mut online_runs,
-        online_calibration,
         ref mut delta,
         ref mut dirty_poses,
         ref mut dirty_points,
         ref mut dirty_tags,
         ..
     } = *map;
+    let MapCtx {
+        calibration,
+        k,
+        side,
+        width,
+        height,
+        ..
+    } = *ctx;
     let t_map = Instant::now();
-    if let Some(committed) = committed {
-        let pose = committed.pose;
-        poses.insert(frame, pose);
-        dirty_poses.push(frame);
-        sigma_of.insert(frame, committed.sigma);
-        cov_of.insert(frame, committed.cov);
-        // New tags: placed from six posed sightings at once. Each
-        // sighting's camera is one camera of a "rig" whose frame is the
-        // reference frame, and the tag is the one known tag at the
-        // identity: the solved rig pose is the tag's pose seen from the
-        // reference frame (`tag_from_reference`), fitted to every
-        // sighting together with RANSAC over them.
-        for s in &sightings {
-            if tags.contains_key(&s.id) || side_px(&s.corners) < 20.0 {
-                continue;
-            }
-            let seen = pending.entry(s.id).or_default();
-            if seen
-                .last()
-                .is_some_and(|(p, _)| distance(p.translation, pose.translation) < 0.02)
-            {
-                continue;
-            }
-            seen.push((pose, s.corners));
-            if seen.len() < 6 {
-                continue;
-            }
-            let cameras: Vec<RigCamera> = seen
-                .iter()
-                .map(|(reference_from_camera, _)| {
-                    RigCamera::new(calibration, se3_inverse(*reference_from_camera))
-                })
-                .collect();
-            let sighting_rig = Rig::new(cameras);
-            let observations: Vec<RigTagObservation> = seen
-                .iter()
-                .enumerate()
-                .map(|(camera, (_, corners))| RigTagObservation {
-                    camera,
-                    tag: TagCorners {
-                        id: s.id,
-                        corners: *corners,
-                    },
-                })
-                .collect();
-            let single = KnownTagPoses::new(vec![KnownTag {
-                id: s.id,
-                side,
-                reference_from_tag: se3_identity(),
-            }]);
-            let mut fit = RigPoseEstimate::default();
-            let mut placer = RigPoseSolver::new(RigPoseConfig {
-                min_inlier_tags: 4,
-                ..RigPoseConfig::default()
-            });
-            if placer.solve_into(
-                &observations,
-                &sighting_rig,
-                &single,
-                frame as u64,
-                &mut fit,
-            ) && fit.rms_px < 2.0
-            {
-                tags.insert(s.id, (se3_inverse(fit.pose.reference_from_rig), frame));
-                dirty_tags.push(s.id);
-                pending.remove(&s.id);
-            } else if seen.len() > 12 {
-                seen.remove(0);
-            }
+    let image = GreyImage::from_frame(&current)?;
+    let pose = committed.pose;
+    poses.insert(frame, pose);
+    dirty_poses.push(frame);
+    sigma_of.insert(frame, committed.sigma);
+    cov_of.insert(frame, committed.cov);
+    // New tags: placed from six posed sightings at once. Each
+    // sighting's camera is one camera of a "rig" whose frame is the
+    // reference frame, and the tag is the one known tag at the
+    // identity: the solved rig pose is the tag's pose seen from the
+    // reference frame (`tag_from_reference`), fitted to every
+    // sighting together with RANSAC over them.
+    for s in &sightings {
+        if tags.contains_key(&s.id) || side_px(&s.corners) < 20.0 {
+            continue;
         }
+        let seen = pending.entry(s.id).or_default();
+        if seen
+            .last()
+            .is_some_and(|(p, _)| distance(p.translation, pose.translation) < 0.02)
+        {
+            continue;
+        }
+        seen.push((pose, s.corners));
+        if seen.len() < 6 {
+            continue;
+        }
+        let cameras: Vec<RigCamera> = seen
+            .iter()
+            .map(|(reference_from_camera, _)| {
+                RigCamera::new(calibration, se3_inverse(*reference_from_camera))
+            })
+            .collect();
+        let sighting_rig = Rig::new(cameras);
+        let observations: Vec<RigTagObservation> = seen
+            .iter()
+            .enumerate()
+            .map(|(camera, (_, corners))| RigTagObservation {
+                camera,
+                tag: TagCorners {
+                    id: s.id,
+                    corners: *corners,
+                },
+            })
+            .collect();
+        let single = KnownTagPoses::new(vec![KnownTag {
+            id: s.id,
+            side,
+            reference_from_tag: se3_identity(),
+        }]);
+        let mut fit = RigPoseEstimate::default();
+        let mut placer = RigPoseSolver::new(RigPoseConfig {
+            min_inlier_tags: 4,
+            ..RigPoseConfig::default()
+        });
+        if placer.solve_into(
+            &observations,
+            &sighting_rig,
+            &single,
+            frame as u64,
+            &mut fit,
+        ) && fit.rms_px < 2.0
+        {
+            tags.insert(s.id, (se3_inverse(fit.pose.reference_from_rig), frame));
+            dirty_tags.push(s.id);
+            pending.remove(&s.id);
+        } else if seen.len() > 12 {
+            seen.remove(0);
+        }
+    }
 
-        // New points: tracks seen from two posed frames far enough apart.
-        for t in tracks.iter_mut() {
-            if !t.alive || t.point.is_some() || t.obs.len() < 6 {
-                continue;
+    // New points: tracks seen from two posed frames far enough apart.
+    for t in tracks.iter_mut() {
+        if !t.alive || t.point.is_some() || t.obs.len() < 6 {
+            continue;
+        }
+        let last = *t.obs.last().expect("observed");
+        let (f1, p1) = (last.frame as usize, last.px());
+        if f1 != frame {
+            continue;
+        }
+        let Some((f0, p0)) = t
+            .obs
+            .iter()
+            .map(|o| (o.frame as usize, o.px()))
+            .find(|o| poses.contains_key(&o.0))
+        else {
+            continue;
+        };
+        let (a, b) = (poses[&f0], pose);
+        if distance(a.translation, b.translation) < 0.04 {
+            continue;
+        }
+        let (Some(r0), Some(r1)) = (
+            unproject_pixel(p0, &calibration),
+            unproject_pixel(p1, &calibration),
+        ) else {
+            continue;
+        };
+        let Ok(tri) = triangulate_point(projection(&a), projection(&b), r0, r1) else {
+            continue;
+        };
+        if tri.mean_reprojection_error > 1.5 / k.fx {
+            continue;
+        }
+        let point = tri.point;
+        let (in_a, in_b) = (apply(&se3_inverse(a), point), apply(&se3_inverse(b), point));
+        if in_a.z < 0.15 || in_b.z < 0.15 || in_a.z > 10.0 || in_b.z > 10.0 {
+            continue;
+        }
+        let dir = |c: &Se3Transform| {
+            let (x, y, z) = (
+                point.x - c.translation.x,
+                point.y - c.translation.y,
+                point.z - c.translation.z,
+            );
+            let n = (x * x + y * y + z * z).sqrt();
+            [x / n, y / n, z / n]
+        };
+        let (da, db) = (dir(&a), dir(&b));
+        let cos_parallax = da[0] * db[0] + da[1] * db[1] + da[2] * db[2];
+        if cos_parallax > (3.0f64).to_radians().cos() {
+            continue;
+        }
+        let confident =
+            cos_parallax <= (5.0f64).to_radians().cos() && in_a.z <= 6.0 && in_b.z <= 6.0;
+        let (x, y) = (p1.u as usize, p1.v as usize);
+        points.push(MapPoint {
+            observations: 0,
+            p: point,
+            created: frame,
+            grey: image.data()[y.min(height - 1) * image.stride() + x.min(width - 1)],
+            valid: true,
+            confident,
+        });
+        t.point = Some(points.len() - 1);
+        dirty_points.push(points.len() - 1);
+        pending_desc.push(KeyPoint {
+            x: p1.u as f32,
+            y: p1.v as f32,
+            size: 31.0,
+            angle: -1.0,
+            response: 0.0,
+            octave: 0,
+            class_id: (points.len() - 1) as i32,
+        });
+    }
+    if !pending_desc.is_empty() {
+        brief.compute(
+            GreyImage::from_frame(&current)?,
+            &mut *pending_desc,
+            &mut *described,
+        )?;
+        for (k, kp) in pending_desc.iter().enumerate() {
+            described.row_bytes(k, &mut *row);
+            map_desc.push_bytes(&*row)?;
+            desc_point.push(kp.class_id as usize);
+        }
+        pending_desc.clear();
+    }
+
+    stages.add(frame, "map update", t_map);
+    if frame.is_multiple_of(KEYFRAME_EVERY) {
+        keyframes.push(frame);
+        delta.new_keyframes.push(frame);
+        keyframe_sightings.insert(frame, sightings);
+    }
+    Ok(())
+}
+
+fn window_build(
+    map: &mut MapState,
+    front: &mut FrontEnd,
+    ctx: &MapCtx,
+    frame: usize,
+) -> Result<(), BoxError> {
+    let FrontEnd {
+        ref mut tracks,
+        ref mut keyframe_sightings,
+        ref mut stages,
+        ..
+    } = *front;
+    let MapState {
+        ref mut tags,
+        ref mut points,
+        ref mut poses,
+        ref mut keyframes,
+        ref mut ba_graph,
+        ref mut ba_poses,
+        ref mut ba_points,
+        ref mut dirty_points,
+        ref mut ba_left,
+        ref mut ba_built,
+        ref mut ba_ms_run,
+        ..
+    } = *map;
+    let MapCtx {
+        calibration, side, ..
+    } = *ctx;
+    let ba_start = Instant::now();
+    let window: Vec<usize> = keyframes
+        .iter()
+        .rev()
+        .take(WINDOW_KEYFRAMES)
+        .rev()
+        .copied()
+        .collect();
+    *ba_built = window.len() >= 3;
+    *ba_left = if *ba_built { BA_ITERATIONS } else { 0 };
+    if *ba_built {
+        ba_graph.clear();
+        let graph = &mut *ba_graph;
+        let cam = graph.add_camera(GraphCamera::at_body_origin(calibration));
+        ba_poses.clear();
+        for (n, &f) in window.iter().enumerate() {
+            let id = graph.add_pose(poses[&f]);
+            if n == 0 {
+                graph.set_pose_fixed(id, true)?;
             }
-            let last = *t.obs.last().expect("observed");
-            let (f1, p1) = (last.frame as usize, last.px());
-            if f1 != frame {
-                continue;
-            }
-            let Some((f0, p0)) = t
+            ba_poses.push((f, id));
+        }
+        ba_points.clear();
+        ba_points.resize(points.len(), None);
+        for t in tracks.iter() {
+            let Some(p) = t.point else { continue };
+            let seen = t
                 .obs
                 .iter()
-                .map(|o| (o.frame as usize, o.px()))
-                .find(|o| poses.contains_key(&o.0))
-            else {
-                continue;
-            };
-            let (a, b) = (poses[&f0], pose);
-            if distance(a.translation, b.translation) < 0.04 {
+                .filter(|o| ba_pose(&*ba_poses, o.frame as usize).is_some())
+                .count();
+            if seen < 2 {
                 continue;
             }
-            let (Some(r0), Some(r1)) = (
-                unproject_pixel(p0, &calibration),
-                unproject_pixel(p1, &calibration),
-            ) else {
-                continue;
-            };
-            let Ok(tri) = triangulate_point(projection(&a), projection(&b), r0, r1) else {
-                continue;
-            };
-            if tri.mean_reprojection_error > 1.5 / k.fx {
-                continue;
-            }
-            let point = tri.point;
-            let (in_a, in_b) = (apply(&se3_inverse(a), point), apply(&se3_inverse(b), point));
-            if in_a.z < 0.15 || in_b.z < 0.15 || in_a.z > 10.0 || in_b.z > 10.0 {
-                continue;
-            }
-            let dir = |c: &Se3Transform| {
-                let (x, y, z) = (
-                    point.x - c.translation.x,
-                    point.y - c.translation.y,
-                    point.z - c.translation.z,
-                );
-                let n = (x * x + y * y + z * z).sqrt();
-                [x / n, y / n, z / n]
-            };
-            let (da, db) = (dir(&a), dir(&b));
-            let cos_parallax = da[0] * db[0] + da[1] * db[1] + da[2] * db[2];
-            if cos_parallax > (3.0f64).to_radians().cos() {
-                continue;
-            }
-            let confident =
-                cos_parallax <= (5.0f64).to_radians().cos() && in_a.z <= 6.0 && in_b.z <= 6.0;
-            let (x, y) = (p1.u as usize, p1.v as usize);
-            points.push(MapPoint {
-                observations: 0,
-                p: point,
-                created: frame,
-                grey: grey.data[y.min(height - 1) * grey.stride + x.min(width - 1)],
-                valid: true,
-                confident,
-            });
-            t.point = Some(points.len() - 1);
-            dirty_points.push(points.len() - 1);
-            pending_desc.push(KeyPoint {
-                x: p1.u as f32,
-                y: p1.v as f32,
-                size: 31.0,
-                angle: -1.0,
-                response: 0.0,
-                octave: 0,
-                class_id: (points.len() - 1) as i32,
-            });
-        }
-        if !pending_desc.is_empty() {
-            brief.compute(
-                GreyImage::from_frame(current)?,
-                &mut *pending_desc,
-                &mut *described,
-            )?;
-            for (k, kp) in pending_desc.iter().enumerate() {
-                described.row_bytes(k, &mut *row);
-                map_desc.push_bytes(&*row)?;
-                desc_point.push(kp.class_id as usize);
-            }
-            pending_desc.clear();
-        }
-
-        stages.add(frame, "map update", t_map);
-        // The back end: bundle-adjust the recent keyframes.
-        if frame.is_multiple_of(KEYFRAME_EVERY) {
-            keyframes.push(frame);
-            delta.new_keyframes.push(frame);
-            keyframe_sightings.insert(frame, sightings.clone());
-            let ba_tick = Instant::now();
-            let window: Vec<usize> = keyframes
-                .iter()
-                .rev()
-                .take(WINDOW_KEYFRAMES)
-                .rev()
-                .copied()
-                .collect();
-            if window.len() >= 3 {
-                ba_graph.clear();
-                let graph = &mut *ba_graph;
-                let cam = graph.add_camera(GraphCamera::at_body_origin(calibration));
-                ba_poses.clear();
-                for (n, &f) in window.iter().enumerate() {
-                    let id = graph.add_pose(poses[&f]);
-                    if n == 0 {
-                        graph.set_pose_fixed(id, true)?;
-                    }
-                    ba_poses.push((f, id));
+            points[p].observations = seen.min(usize::from(u16::MAX)) as u16;
+            dirty_points.push(p);
+            let id = match ba_points[p] {
+                Some(id) => id,
+                None => {
+                    let id = graph.add_landmark(points[p].p);
+                    ba_points[p] = Some(id);
+                    id
                 }
-                ba_points.clear();
-                ba_points.resize(points.len(), None);
-                for t in tracks.iter() {
-                    let Some(p) = t.point else { continue };
-                    let seen = t
-                        .obs
-                        .iter()
-                        .filter(|o| ba_pose(&*ba_poses, o.frame as usize).is_some())
-                        .count();
-                    if seen < 2 {
-                        continue;
-                    }
-                    points[p].observations = seen.min(usize::from(u16::MAX)) as u16;
-                    dirty_points.push(p);
-                    let id = match ba_points[p] {
-                        Some(id) => id,
-                        None => {
-                            let id = graph.add_landmark(points[p].p);
-                            ba_points[p] = Some(id);
-                            id
-                        }
-                    };
-                    for o in &t.obs {
-                        let f = o.frame as usize;
-                        let Some(pose) = ba_pose(&*ba_poses, f) else {
-                            continue;
-                        };
+            };
+            for o in &t.obs {
+                let f = o.frame as usize;
+                let Some(pose) = ba_pose(&*ba_poses, f) else {
+                    continue;
+                };
+                graph.add_reprojection(
+                    pose,
+                    cam,
+                    id,
+                    PixelObservation::isotropic(Timestamp::from_nanos(f as i64), o.px(), 1.0),
+                    RobustLoss::Huber { delta: 2.0 },
+                )?;
+            }
+        }
+        // The tags' corners, seen from every keyframe of the window,
+        // all fixed: they hold the window's frame and scale, and the
+        // map optimization below refines them.
+        let mut tag_corner_ids = HashMap::new();
+        for (&id, (reference_from_tag, _)) in &*tags {
+            let mut ids = Vec::with_capacity(4);
+            for c in square_object_corners(side) {
+                let at = apply(reference_from_tag, c);
+                let l = graph.add_landmark(at);
+                // Fixed: the multi-view placement and the map
+                // optimization are the tag's best estimate, and
+                // fixed tags hold the window's scale and frame.
+                graph.set_landmark_fixed(l, true)?;
+                ids.push(l);
+            }
+            tag_corner_ids.insert(id, ids);
+        }
+        for &f in &window {
+            let Some(seen) = keyframe_sightings.get(&f) else {
+                continue;
+            };
+            for s in seen {
+                if let Some(ids) = tag_corner_ids.get(&s.id) {
+                    for (px, &l) in s.corners.iter().zip(ids) {
                         graph.add_reprojection(
-                            pose,
+                            ba_pose(&*ba_poses, f).expect("window pose"),
                             cam,
-                            id,
-                            PixelObservation::isotropic(
-                                Timestamp::from_nanos(f as i64),
-                                o.px(),
-                                1.0,
-                            ),
+                            l,
+                            PixelObservation::isotropic(Timestamp::from_nanos(f as i64), *px, 1.0),
                             RobustLoss::Huber { delta: 2.0 },
                         )?;
                     }
                 }
-                // The tags' corners, seen from every keyframe of the window,
-                // all fixed: they hold the window's frame and scale, and the
-                // map optimization below refines them.
-                let mut tag_corner_ids = HashMap::new();
-                for (&id, (reference_from_tag, _)) in &*tags {
-                    let mut ids = Vec::with_capacity(4);
-                    for c in square_object_corners(side) {
-                        let at = apply(reference_from_tag, c);
-                        let l = graph.add_landmark(at);
-                        // Fixed: the multi-view placement and the map
-                        // optimization are the tag's best estimate, and
-                        // fixed tags hold the window's scale and frame.
-                        graph.set_landmark_fixed(l, true)?;
-                        ids.push(l);
-                    }
-                    tag_corner_ids.insert(id, ids);
-                }
-                for &f in &window {
-                    let Some(seen) = keyframe_sightings.get(&f) else {
-                        continue;
-                    };
-                    for s in seen {
-                        if let Some(ids) = tag_corner_ids.get(&s.id) {
-                            for (px, &l) in s.corners.iter().zip(ids) {
-                                graph.add_reprojection(
-                                    ba_pose(&*ba_poses, f).expect("window pose"),
-                                    cam,
-                                    l,
-                                    PixelObservation::isotropic(
-                                        Timestamp::from_nanos(f as i64),
-                                        *px,
-                                        1.0,
-                                    ),
-                                    RobustLoss::Huber { delta: 2.0 },
-                                )?;
-                            }
-                        }
-                    }
-                }
-                stages.add(frame, "BA graph", ba_tick);
-                let solve_tick = Instant::now();
-                solver.solve(
-                    graph,
-                    &SolverConfig {
-                        max_iterations: 8,
-                        ..SolverConfig::default()
-                    },
-                );
-                stages.add(frame, "BA solve", solve_tick);
-                for &(f, id) in &*ba_poses {
-                    if let Some(p) = graph.pose(id) {
-                        poses.insert(f, p);
-                        dirty_poses.push(f);
-                    }
-                }
-                for (p, id) in ba_points.iter().enumerate() {
-                    if let Some(v) = id.and_then(|id| graph.landmark(id)) {
-                        points[p].p = v;
-                        dirty_points.push(p);
-                    }
-                }
-                // Cull what the adjustment left behind a camera of the
-                // window or more than 8 px off one of its sightings there;
-                // anything more than 2 px off is no longer shown.
-                for t in tracks.iter_mut() {
-                    let Some(p) = t.point else { continue };
-                    if ba_points[p].is_none() {
-                        continue;
-                    }
-                    let point = points[p].p;
-                    let worst = t
-                        .obs
-                        .iter()
-                        .filter(|o| ba_pose(&*ba_poses, o.frame as usize).is_some())
-                        .map(|o| {
-                            let (f, px) = (o.frame as usize, o.px());
-                            let in_camera = apply(&se3_inverse(poses[&f]), point);
-                            if in_camera.z <= 0.15 {
-                                return f64::INFINITY;
-                            }
-                            camera.project(in_camera).map_or(f64::INFINITY, |q| {
-                                ((q.u - px.u).powi(2) + (q.v - px.v).powi(2)).sqrt()
-                            })
-                        })
-                        .fold(0.0, f64::max);
-                    if worst >= 2.0 {
-                        points[p].confident = false;
-                        dirty_points.push(p);
-                    }
-                    if worst >= 8.0 {
-                        points[p].valid = false;
-                        dirty_points.push(p);
-                        t.point = None;
-                    }
-                }
-                if let Some(last) = live.last_mut() {
-                    last.pose = poses[&frame];
-                }
             }
-            ba_ms.push(ba_tick.elapsed().as_secs_f64() * 1e3);
-            stages.add(frame, "window BA", ba_tick);
+        }
+        stages.add(frame, "BA graph", ba_start);
+    }
+    *ba_ms_run = ba_start.elapsed().as_secs_f64() * 1e3;
+    Ok(())
+}
+
+fn window_solve(
+    map: &mut MapState,
+    front: &mut FrontEnd,
+    ctx: &MapCtx,
+    frame: usize,
+) -> Result<(), BoxError> {
+    let FrontEnd { ref mut stages, .. } = *front;
+    let MapState {
+        ref mut ba_graph,
+        ref mut solver,
+        ref mut ba_left,
+        ref mut ba_ms_run,
+        ..
+    } = *map;
+    if *ba_left == 0 {
+        return Ok(());
+    }
+    let n = (*ba_left).min(ctx.ba_slice);
+    let solve_tick = Instant::now();
+    let report = solver.solve(
+        &mut *ba_graph,
+        &SolverConfig {
+            max_iterations: n,
+            ..SolverConfig::default()
+        },
+    );
+    *ba_left = if report.termination == Termination::MaxIterations {
+        *ba_left - n
+    } else {
+        0
+    };
+    *ba_ms_run += solve_tick.elapsed().as_secs_f64() * 1e3;
+    stages.add(frame, "BA solve", solve_tick);
+    Ok(())
+}
+
+fn window_apply(
+    map: &mut MapState,
+    front: &mut FrontEnd,
+    ctx: &MapCtx,
+    frame: usize,
+) -> Result<(), BoxError> {
+    let FrontEnd {
+        ref mut tracks,
+        ref mut live,
+        ref mut stages,
+        ..
+    } = *front;
+    let MapState {
+        ref mut points,
+        ref mut poses,
+        ref mut ba_graph,
+        ref mut ba_poses,
+        ref mut ba_points,
+        ref mut ba_ms,
+        ref mut dirty_poses,
+        ref mut dirty_points,
+        ref mut ba_left,
+        ref mut ba_built,
+        ref mut ba_ms_run,
+        ..
+    } = *map;
+    let MapCtx { camera, .. } = *ctx;
+    let apply_tick = Instant::now();
+    if *ba_built {
+        let graph = &*ba_graph;
+        for &(f, id) in &*ba_poses {
+            if let Some(p) = graph.pose(id) {
+                poses.insert(f, p);
+                dirty_poses.push(f);
+            }
+        }
+        for (p, id) in ba_points.iter().enumerate() {
+            if let Some(v) = id.and_then(|id| graph.landmark(id)) {
+                points[p].p = v;
+                dirty_points.push(p);
+            }
+        }
+        // Cull what the adjustment left behind a camera of the
+        // window or more than 8 px off one of its sightings there;
+        // anything more than 2 px off is no longer shown.
+        for t in tracks.iter_mut() {
+            let Some(p) = t.point else { continue };
+            if ba_points[p].is_none() {
+                continue;
+            }
+            let point = points[p].p;
+            let worst = t
+                .obs
+                .iter()
+                .filter(|o| ba_pose(&*ba_poses, o.frame as usize).is_some())
+                .map(|o| {
+                    let (f, px) = (o.frame as usize, o.px());
+                    let in_camera = apply(&se3_inverse(poses[&f]), point);
+                    if in_camera.z <= 0.15 {
+                        return f64::INFINITY;
+                    }
+                    camera.project(in_camera).map_or(f64::INFINITY, |q| {
+                        ((q.u - px.u).powi(2) + (q.v - px.v).powi(2)).sqrt()
+                    })
+                })
+                .fold(0.0, f64::max);
+            if worst >= 2.0 {
+                points[p].confident = false;
+                dirty_points.push(p);
+            }
+            if worst >= 8.0 {
+                points[p].valid = false;
+                dirty_points.push(p);
+                t.point = None;
+            }
+        }
+        if let Some(l) = live.iter_mut().rev().find(|l| l.frame == frame) {
+            l.pose = poses[&frame];
         }
     }
-    // Map optimization: when a tag was just placed, and every 150
-    // frames, the whole tag map is bundle-adjusted over the keyframes so
-    // far (thinned to 150), every tag a rigid square (`calibrate_rig`,
-    // as offline), the reference tag fixed. A running system does this
-    // on a second thread; here it runs inline and its time is reported.
+    *ba_built = false;
+    *ba_left = 0;
+    let total = *ba_ms_run + apply_tick.elapsed().as_secs_f64() * 1e3;
+    *ba_ms_run = 0.0;
+    ba_ms.push(total);
+    stages.add_ms(frame, "window BA", total);
+    Ok(())
+}
+
+fn tag_map(
+    map: &mut MapState,
+    front: &mut FrontEnd,
+    ctx: &MapCtx,
+    frame: usize,
+) -> Result<Option<CameraCalibration>, BoxError> {
+    let FrontEnd {
+        ref mut keyframe_sightings,
+        ref mut stages,
+        ..
+    } = *front;
+    let MapState {
+        ref mut tags,
+        ref mut reference_tag,
+        ref mut poses,
+        ref mut keyframes,
+        ref mut map_runs,
+        ref mut dirty_poses,
+        ref mut dirty_tags,
+        online_calibration,
+        ref mut online_runs,
+        ..
+    } = *map;
+    let MapCtx {
+        calibration,
+        side,
+        width,
+        height,
+        ..
+    } = *ctx;
     let placed_now = tags.values().any(|&(_, placed)| placed == frame);
     let map_due =
         !tags.is_empty() && keyframes.len() >= 10 && (placed_now || frame.is_multiple_of(150));

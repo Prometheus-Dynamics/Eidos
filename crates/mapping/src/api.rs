@@ -115,6 +115,12 @@ pub struct MapperConfig {
     /// Refine the camera's intrinsics and lens during the map optimization,
     /// from the keyframes chosen by spread (prototype; off by default).
     pub online_calibration: bool,
+    /// The map work's time per frame, in microseconds. `None` (the default):
+    /// the map work runs in full inside each frame. `Some(us)`: it is cut into
+    /// steps (one bundle-adjustment iteration, one keyframe's commit) and each
+    /// frame runs steps until `us` are spent; the rest waits for the next
+    /// frame. [`FrameOutput::pending_map`] counts the steps still waiting.
+    pub map_budget_us: Option<u64>,
 }
 
 impl MapperConfig {
@@ -130,6 +136,7 @@ impl MapperConfig {
             rig_from_camera: None,
             evidence_ranges: Vec::new(),
             online_calibration: false,
+            map_budget_us: None,
         }
     }
 }
@@ -602,6 +609,9 @@ pub struct FrameOutput<'a> {
     /// work runs inside `process` today and can take about 14 ms per frame on
     /// the CM5 in a bad frame; the frame path is `total_ms - map_ms`.
     pub map_ms: f64,
+    /// Map work steps still waiting after this frame (always zero without a
+    /// [`MapperConfig::map_budget_us`]).
+    pub pending_map: usize,
     /// Map changes this frame.
     pub delta: &'a MapDelta,
 }

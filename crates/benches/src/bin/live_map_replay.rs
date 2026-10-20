@@ -60,6 +60,8 @@ struct Args {
     tags_off: Option<(usize, usize)>,
     /// Refine the intrinsics and lens online (the mapper's prototype hook).
     online_calib: bool,
+    /// The map work's budget per frame, microseconds (see `MapperConfig::map_budget_us`).
+    map_budget_us: Option<u64>,
 }
 
 /// Parses the replay's command line.
@@ -93,6 +95,7 @@ fn parse() -> Result<Args, BoxError> {
         tags_until: usize::MAX,
         tags_off: None,
         online_calib: false,
+        map_budget_us: None,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -108,6 +111,7 @@ fn parse() -> Result<Args, BoxError> {
             "--corners" => args.max_corners = value.parse()?,
             "--tags-until" => args.tags_until = value.parse()?,
             "--online-calib" => args.online_calib = value == "1",
+            "--map-budget-us" => args.map_budget_us = Some(value.parse()?),
             "--tags-off" => {
                 let (a, b) = value.split_once('-').ok_or("--tags-off A-B")?;
                 args.tags_off = Some((a.parse()?, b.parse()?));
@@ -246,6 +250,7 @@ fn run(args: Args) -> Result<(), BoxError> {
     config.tracker.max_corners = args.max_corners;
     config.evidence_ranges = parse_ranges(std::env::var("LIVE_EVIDENCE").ok().as_deref());
     config.online_calibration = args.online_calib;
+    config.map_budget_us = args.map_budget_us;
     let mut mapper = LiveMapper::new(config, setup);
     let mut reader = FrameReader::open(&args)?;
     let mut pixels = vec![0u8; size];
