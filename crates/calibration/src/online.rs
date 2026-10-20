@@ -19,9 +19,10 @@ use crate::pnp::square_object_corners;
 use crate::rig::{cholesky_factor_dense, cholesky_substitute_dense};
 use crate::{
     CalibrationSolveError, CameraCalibration, IntrinsicsSigma, LensModel, PixelCoordinate, Point3,
-    RigCalibrationConfig, RigTarget, RigTargetView, RobustLoss, Se3Transform, TagCorners,
-    calibrate_rig, project_camera_point_checked, robust_loss_weight, se3_compose, se3_identity,
-    se3_inverse, se3_retract, transform_point,
+    Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera, RigFramePose, RigStaticTargetPose,
+    RigTarget, RigTargetView, RobustLoss, Se3Transform, TagCorners, calibrate_rig,
+    calibrate_rig_warm, project_camera_point_checked, robust_loss_weight, se3_compose,
+    se3_identity, se3_inverse, se3_retract, transform_point,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -282,6 +283,58 @@ fn residuals(
     Some(out)
 }
 
+/// The previous refinement as the start of a solve over the `chosen` frames
+/// and the tags `ids`: keyframes by frame number, tags by id; the rest is
+/// initialised by the solve.
+fn warm_start(
+    previous: &OnlineRefinement,
+    chosen: &[usize],
+    frames: &[OnlineFrame],
+    ids: &[u32],
+) -> RigCalibrationFit {
+    RigCalibrationFit {
+        rig: Rig::new(vec![RigCamera::new(previous.calibration, se3_identity())]),
+        target_poses: Vec::new(),
+        frame_poses: chosen
+            .iter()
+            .enumerate()
+            .filter_map(|(k, &i)| {
+                let frame = frames[i].frame;
+                previous
+                    .poses
+                    .iter()
+                    .find(|(f, _)| *f == frame)
+                    .map(|(_, pose)| RigFramePose {
+                        frame: k,
+                        reference_from_rig: *pose,
+                    })
+            })
+            .collect(),
+        static_targets: ids
+            .iter()
+            .enumerate()
+            .filter_map(|(t, &id)| {
+                previous
+                    .tags
+                    .iter()
+                    .find(|(tag, _)| *tag == id)
+                    .map(|(_, pose)| RigStaticTargetPose {
+                        target: t,
+                        reference_from_target: *pose,
+                    })
+            })
+            .collect(),
+        camera_rms: Vec::new(),
+        camera_covariance: Vec::new(),
+        view_rms: Vec::new(),
+        rms: previous.rms_px,
+        used_views: previous.views,
+        rejected_points: previous.rejected,
+        iterations: previous.iterations,
+        converged: previous.converged,
+    }
+}
+
 /// Refines the camera from the tag observations of `frames`. See the module
 /// docs.
 ///
@@ -295,6 +348,40 @@ pub fn refine_online(
     reference_tag: u32,
     frames: &[OnlineFrame],
     config: OnlineRefineConfig,
+) -> Result<OnlineRefinement, CalibrationSolveError> {
+    solve_online(calibration, tag_size_m, reference_tag, frames, config, None)
+}
+
+/// [`refine_online`] started from `previous`, an earlier refinement of the
+/// same camera: its intrinsics and lens, its keyframe poses (matched by frame
+/// number) and its tag poses (by id) are the starting point, so a few
+/// iterations a call keep refining while the keyframes grow. Set
+/// `config.max_iterations` to the iterations this call should run.
+pub fn refine_online_from(
+    calibration: &CameraCalibration,
+    tag_size_m: f64,
+    reference_tag: u32,
+    frames: &[OnlineFrame],
+    config: OnlineRefineConfig,
+    previous: &OnlineRefinement,
+) -> Result<OnlineRefinement, CalibrationSolveError> {
+    solve_online(
+        calibration,
+        tag_size_m,
+        reference_tag,
+        frames,
+        config,
+        Some(previous),
+    )
+}
+
+fn solve_online(
+    calibration: &CameraCalibration,
+    tag_size_m: f64,
+    reference_tag: u32,
+    frames: &[OnlineFrame],
+    config: OnlineRefineConfig,
+    previous: Option<&OnlineRefinement>,
 ) -> Result<OnlineRefinement, CalibrationSolveError> {
     let chosen = select_views(
         frames,
@@ -333,20 +420,22 @@ pub fn refine_online(
             }
         }
     }
-    let fit = calibrate_rig(
-        &[*calibration],
-        &targets,
-        &views,
-        RigCalibrationConfig {
-            reference_camera: 0,
-            reference_camera_from_rig: se3_identity(),
-            refine_intrinsics: true,
-            loss: config.loss,
-            max_iterations: config.max_iterations,
-            min_points_per_view: 4,
-            outlier_threshold_px: config.outlier_threshold_px,
-        },
-    )?;
+    let rig_config = RigCalibrationConfig {
+        reference_camera: 0,
+        reference_camera_from_rig: se3_identity(),
+        refine_intrinsics: true,
+        loss: config.loss,
+        max_iterations: config.max_iterations,
+        min_points_per_view: 4,
+        outlier_threshold_px: config.outlier_threshold_px,
+    };
+    let fit = match previous {
+        Some(previous) => {
+            let start = warm_start(previous, &chosen, frames, &ids);
+            calibrate_rig_warm(&[*calibration], &targets, &views, rig_config, &start)?
+        }
+        None => calibrate_rig(&[*calibration], &targets, &views, rig_config)?,
+    };
     let fitted = fit.rig.cameras[0].calibration;
 
     // The solved keyframe poses by chosen index, and the tags' by id index.
@@ -800,5 +889,44 @@ mod tests {
         let sigma = fit.sigma.expect("covariance requested");
         assert!(sigma.cx.is_finite() && sigma.cx > 0.0);
         assert!(fit.tags.iter().any(|t| t.0 == 0));
+    }
+
+    #[test]
+    #[allow(clippy::print_stderr)]
+    fn a_warm_refinement_keeps_refining_a_few_iterations_a_call() {
+        let frames = scene(120, 0.2);
+        let truth = truth();
+        let mut config = OnlineRefineConfig::new(W, H);
+        config.max_views = 60;
+        config.max_iterations = 50;
+        let tick = std::time::Instant::now();
+        let cold = refine_online(&start(), SIDE, 0, &frames, config).expect("cold");
+        let cold_ms = tick.elapsed().as_secs_f64() * 1e3;
+        // Two iterations a call, each warm from the last.
+        config.max_iterations = 2;
+        let mut fit = refine_online(&start(), SIDE, 0, &frames, config).expect("first");
+        let tick = std::time::Instant::now();
+        let mut warm_ms = 0.0;
+        for call in 0..8 {
+            fit = refine_online_from(&start(), SIDE, 0, &frames, config, &fit).expect("warm");
+            let k = fit.calibration.intrinsics;
+            eprintln!(
+                "warm call {call}: cx {:.3} px off, fx {:.4} px off, rms {:.4} px",
+                (k.cx - truth.intrinsics.cx).abs(),
+                (k.fx - truth.intrinsics.fx).abs(),
+                fit.rms_px
+            );
+        }
+        warm_ms += tick.elapsed().as_secs_f64() * 1e3;
+        let k = fit.calibration.intrinsics;
+        let c = cold.calibration.intrinsics;
+        eprintln!(
+            "cold 50 iterations {cold_ms:.1} ms; warm 8 calls of 2 iterations {:.1} ms ({:.1} ms a call)",
+            warm_ms,
+            warm_ms / 8.0
+        );
+        assert!((k.cx - c.cx).abs() < 0.5, "cx {} vs cold {}", k.cx, c.cx);
+        assert!((k.fx - c.fx).abs() < 1.0, "fx {} vs cold {}", k.fx, c.fx);
+        assert!((k.cx - truth.intrinsics.cx).abs() < 1.0);
     }
 }
