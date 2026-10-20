@@ -76,7 +76,10 @@ fn grid() -> ImagePoints {
             });
         }
     }
-    ImagePoints { points }
+    ImagePoints {
+        points,
+        image: None,
+    }
 }
 
 #[test]
@@ -148,6 +151,7 @@ fn bad_points_are_reported_per_point_and_do_not_stop_the_tracking() {
                 y: f64::INFINITY,
             },
         ],
+        image: None,
     };
     let config = TrackPointsConfig::default();
     let mut state = TrackPointsState::default();
@@ -164,6 +168,7 @@ fn bad_points_are_reported_per_point_and_do_not_stop_the_tracking() {
                 .iter()
                 .map(|p| ImagePoint { x: p.x, y: p.y })
                 .collect(),
+            image: None,
         };
         outputs.push(out);
     }

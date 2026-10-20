@@ -21,11 +21,11 @@
 //! | `eidos:bytes` | [`Bytes`] | opaque; inspected as its length |
 //! | `eidos:lut` | [`LookupTable`] | opaque; inspected as its table |
 //! | `eidos:draw_primitives` | [`DrawPrimitives`] | opaque; inspected as its count |
-//! | `eidos:image_points` | [`ImagePoints`] | structured; a list of `{x, y}` pixels |
+//! | `eidos:image_points` | [`ImagePoints`] | structured; `points` (`{x, y}` pixels) and `image` (`{width, height}`, optional on input) |
 //! | `eidos:object_points` | [`ObjectPoints`] | structured; a list of `{x, y, z}` |
 //! | `eidos:pnp_pose` | [`PnpPose`] | structured; `valid`, the pose, its error, ambiguity and inliers |
 //! | `eidos:tracked_points` | [`TrackedPoints`] | structured; a list of `{x, y, status, error}` |
-//! | `eidos:feature_tracks` | [`FeatureTracks`] | structured; a list of `{id, x, y, age, status}` and a `summary` of counts |
+//! | `eidos:feature_tracks` | [`FeatureTracks`] | structured; a list of `{id, x, y, age, status}`, a `summary` of counts and the `image` size |
 //! | `eidos:sim3_graph` | [`Sim3Graph`] | structured; keyframe similarities, edges and anchors |
 //! | `eidos:sim3_solution` | [`Sim3Solution`] | structured; the corrected similarities and the solve's report |
 //!
@@ -1070,12 +1070,45 @@ pub struct ImagePoint {
     pub y: f64,
 }
 
+/// The size of an image, in pixels (`{width, height}`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ImageSize {
+    pub width: u32,
+    pub height: u32,
+}
+
 /// Points in an image (`eidos:image_points`): detected corners, features,
-/// or the points a tracker follows. A graph constant is a list of `{x, y}`.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
+/// or the points a tracker follows. `image` is the size of the image they are
+/// in: detection always sets it, a graph constant may leave it out.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize)]
 pub struct ImagePoints {
     pub points: Vec<ImagePoint>,
+    pub image: Option<ImageSize>,
+}
+
+/// The two shapes of an `ImagePoints` constant: the list of points every
+/// graph written so far uses, and the struct with `image`.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum ImagePointsWire {
+    List(Vec<ImagePoint>),
+    Full {
+        points: Vec<ImagePoint>,
+        #[serde(default)]
+        image: Option<ImageSize>,
+    },
+}
+
+impl<'de> serde::Deserialize<'de> for ImagePoints {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Ok(match ImagePointsWire::deserialize(deserializer)? {
+            ImagePointsWire::List(points) => Self {
+                points,
+                image: None,
+            },
+            ImagePointsWire::Full { points, image } => Self { points, image },
+        })
+    }
 }
 
 /// A point in the caller's reference frame, or in a camera's frame.
@@ -1207,6 +1240,8 @@ pub struct FeatureTrackSummary {
 pub struct FeatureTracks {
     pub tracks: Vec<FeatureTrack>,
     pub summary: FeatureTrackSummary,
+    /// The size of the frame the tracks are in.
+    pub image: ImageSize,
 }
 
 /// An isotropic standard deviation per Sim(3) component: translation
@@ -1394,27 +1429,47 @@ fn sigma_value(sigma: &Sigma3) -> Value {
     ])
 }
 
+fn image_size_type() -> TypeExpr {
+    struct_type(&[("width", int()), ("height", int())])
+}
+
+fn image_size_value(size: ImageSize) -> Value {
+    Value::Struct(vec![
+        field("width", Value::Int(i64::from(size.width))),
+        field("height", Value::Int(i64::from(size.height))),
+    ])
+}
+
 impl DaedalusTypeExpr for ImagePoints {
     const TYPE_KEY: &'static str = IMAGE_POINTS_TYPE_KEY;
 
     fn type_expr() -> TypeExpr {
-        list(point_type(float()))
+        struct_type(&[
+            ("points", list(point_type(float()))),
+            ("image", TypeExpr::optional(image_size_type())),
+        ])
     }
 }
 
 impl ToValue for ImagePoints {
     fn to_value(&self) -> Value {
-        Value::List(
-            self.points
-                .iter()
-                .map(|p| {
-                    Value::Struct(vec![
-                        field("x", Value::Float(p.x)),
-                        field("y", Value::Float(p.y)),
-                    ])
-                })
-                .collect(),
-        )
+        Value::Struct(vec![
+            field(
+                "points",
+                Value::List(
+                    self.points
+                        .iter()
+                        .map(|p| {
+                            Value::Struct(vec![
+                                field("x", Value::Float(p.x)),
+                                field("y", Value::Float(p.y)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            field("image", self.image.map_or(Value::Unit, image_size_value)),
+        ])
     }
 }
 
@@ -1536,6 +1591,7 @@ impl DaedalusTypeExpr for FeatureTracks {
                     ("lost", int()),
                 ]),
             ),
+            ("image", image_size_type()),
         ])
     }
 }
@@ -1569,6 +1625,7 @@ impl ToValue for FeatureTracks {
                     field("lost", Value::Int(i64::from(self.summary.lost))),
                 ]),
             ),
+            field("image", image_size_value(self.image)),
         ])
     }
 }

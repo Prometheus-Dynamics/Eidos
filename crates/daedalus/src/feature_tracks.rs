@@ -44,7 +44,7 @@ use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_compl
 use crate::tracking::TrackPointsConfig;
 use crate::types::{
     FeatureTrack, FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, ImagePoint, ImagePoints,
-    Mask,
+    ImageSize, Mask,
 };
 
 /// The corner measure of the feature detector.
@@ -407,6 +407,7 @@ pub fn features_detect_points(
     outputs.fill(
         || Ok::<_, NodeError>(ImagePoints::default()),
         |out| {
+            out.image = Some(ImageSize { width, height });
             out.points.clear();
             out.points.extend(chosen.iter().map(|&(x, y)| ImagePoint {
                 x: f64::from(x),
@@ -598,6 +599,7 @@ pub fn features_track(
                     FeatureTrackStatus::Tracked
                 },
             }));
+            out.image = ImageSize { width, height };
             out.summary = FeatureTrackSummary {
                 count: out.tracks.len() as u32,
                 tracked,

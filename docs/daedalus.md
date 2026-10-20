@@ -691,7 +691,11 @@ corners on its foreground, which is how a region of interest is given.
 | `eidos:features.detect_points` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `points`: `eidos:image_points` | `detector` (`shi_tomasi` of shi_tomasi/harris/fast), `max_points` (200), `min_distance` (8), `quality_level` (0.01), `block_size` (3), `fast_threshold` (20), `cell_size` (32), `max_per_cell` (2) |
 | `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | the detection config above, plus the tracker's `window_radius` (7), `pyramid_levels` (3), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.0001) (as `motion.track_points`) |
 
-`features.detect_points` takes the detector's corners (Shi-Tomasi or Harris
+`eidos:image_points` is `{points: [{x, y}], image: {width, height}}`. Detection
+always sets `image` (the size of the frame the points are in). `image` is
+optional on input: a graph constant may still be a plain list of `{x, y}`, as
+`motion.track_points` and the PnP nodes have always read it. `features.detect_points`
+takes the detector's corners (Shi-Tomasi or Harris
 through the features crate's `GoodFeatures`, or FAST 9/16 through
 `FastDetector`), strongest first, and keeps them at least `min_distance` apart.
 It then spreads them over a grid of `cell_size` pixel cells: a first pass
@@ -714,7 +718,8 @@ Detection runs only on ticks with fewer than `max_points` tracks, so a
 full track set costs the tracker alone.
 
 `eidos:feature_tracks` is `{tracks: [{id, x, y, age, status}], summary:
-{count, tracked, new, lost}}`. `status` is `new` (age 0, detected this tick)
+{count, tracked, new, lost}, image: {width, height}}`, where `image` is the
+size of the frame the tracks are in. `status` is `new` (age 0, detected this tick)
 or `tracked` (followed from the previous frame); `count` is the number of
 tracks listed, `tracked` and `new` split it, and `lost` counts the previous
 tick's tracks that did not follow.
@@ -1007,7 +1012,8 @@ converting.
 | `eidos:camera_extrinsics` | `types::CameraExtrinsics` | structured | `rig_from_camera`, the camera's pose on its rig; graph constants and host pushes |
 | `eidos:known_tag_poses` | `types::KnownTagPoses` | structured | A list of `{id, side, reference_from_tag}`; graph constants deserialize into it |
 | `eidos:multi_tag_pose` | `types::MultiTagPose` | structured | `status`, whether a pose was found, `camera_from_reference`, `reference_from_camera`, `reference_from_rig` (with `has_rig`), inlier error and count, ambiguity, and each seen tag's own and joint pose |
-| `eidos:feature_tracks` | `types::FeatureTracks` | structured | Live tracks with `id`, `x`, `y`, `age` (ticks, 0 when new) and `status` (`new` or `tracked`), and the `summary` counts (`count`, `tracked`, `new`, `lost`) |
+| `eidos:feature_tracks` | `types::FeatureTracks` | structured | Live tracks with `id`, `x`, `y`, `age` (ticks, 0 when new) and `status` (`new` or `tracked`), the `summary` counts (`count`, `tracked`, `new`, `lost`) and the frame's `image` size |
+| `eidos:image_points` | `types::ImagePoints` | structured | `points` (`{x, y}`) and `image` (`{width, height}`, optional on input; a plain list constant still parses) |
 | `eidos:feature_detector` | `feature_tracks::FeatureDetector` | enum | `shi_tomasi`, `harris` or `fast` |
 | `eidos:lens_model` | `aruco::Lens` | enum | `pinhole` or `fisheye` |
 | `eidos:aruco_dictionary`, `eidos:aruco_sampler` | `aruco::Dictionary`, `aruco::Sampler` | enum | ArUco config enums |
