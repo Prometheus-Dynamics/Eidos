@@ -88,6 +88,8 @@ fn parse_args() -> BenchResult<Args> {
             "--epsilon" => args.follow.epsilon = value()?.parse()?,
             "--detect-cells" => args.replenish.detect_cells = value()?.parse()?,
             "--companions" => args.companions = value()?.parse()?,
+            "--quality" => args.detect.quality_level = value()?.parse()?,
+            "--min-eigen" => args.follow.min_eigenvalue = value()?.parse()?,
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
@@ -295,6 +297,7 @@ fn main() -> BenchResult<()> {
     // Anchor the tracks of each depth frame and follow them with the truth.
     let mut drift: Vec<f64> = Vec::new();
     let mut lag1: Vec<f64> = Vec::new();
+    let mut lag1_signed: Vec<(f64, f64)> = Vec::new();
     let mut anchored = 0usize;
     let mut lost = 0usize;
     let mut depth_frames = 0usize;
@@ -309,9 +312,10 @@ fn main() -> BenchResult<()> {
         // Each live track: its world point from the depth and the frame's pose.
         let mut world = Vec::new();
         for (&id, &(u, v)) in &tracks_at[depth_index] {
+            // The renderer samples each depth cell at its centre, full-size pixel 4q + 1.5.
             let (qu, qv) = (
-                ((u / 4.0) as usize).min(DEPTH_W - 1),
-                ((v / 4.0) as usize).min(DEPTH_H - 1),
+                (((u - 1.5) / 4.0).round().max(0.0) as usize).min(DEPTH_W - 1),
+                (((v - 1.5) / 4.0).round().max(0.0) as usize).min(DEPTH_H - 1),
             );
             let z = f64::from(depth[qv * DEPTH_W + qu]);
             if z <= 0.05 {
@@ -335,6 +339,7 @@ fn main() -> BenchResult<()> {
                 let d = ((u - pu).powi(2) + (v - pv).powi(2)).sqrt();
                 if lag == 1 {
                     lag1.push(d);
+                    lag1_signed.push((u - pu, v - pv));
                 }
                 drift.push(d);
             }
@@ -346,6 +351,21 @@ fn main() -> BenchResult<()> {
 
     drift.sort_by(f64::total_cmp);
     lag1.sort_by(f64::total_cmp);
+    if !lag1_signed.is_empty() {
+        let mut dx: Vec<f64> = lag1_signed.iter().map(|p| p.0).collect();
+        let mut dy: Vec<f64> = lag1_signed.iter().map(|p| p.1).collect();
+        dx.sort_by(f64::total_cmp);
+        dy.sort_by(f64::total_cmp);
+        println!(
+            "  lag 1 signed residual (track - GT): median dx {:.3}, dy {:.3} px; p10..p90 dx {:.2}..{:.2}, dy {:.2}..{:.2}",
+            percentile(&dx, 50.0),
+            percentile(&dy, 50.0),
+            percentile(&dx, 10.0),
+            percentile(&dx, 90.0),
+            percentile(&dy, 10.0),
+            percentile(&dy, 90.0)
+        );
+    }
     println!(
         "  lag 1: n {}, drift median {:.3} px, p90 {:.3} px, < 0.5 px {:.1} %",
         lag1.len(),
