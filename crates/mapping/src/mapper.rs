@@ -95,6 +95,9 @@ const MOTION_SIGMA_M: f64 = 0.05;
 const LEAD_CAP: f64 = 3.0;
 /// EM rounds for a frame's inlier share and scale.
 const EM_ROUNDS: usize = 5;
+/// Forward-backward LK check: a track whose backward flow misses its start by
+/// more than this (pixels) is dropped.
+const FB_PX: f32 = 0.5;
 
 /// The sightings of a frame from the internal detector.
 pub(crate) fn detect_tags(
@@ -882,6 +885,9 @@ struct FrontEnd {
     estimate: RigPoseEstimate,
     good: GoodFeatures,
     flow: SparseLucasKanade,
+    flow_back: SparseLucasKanade,
+    back_pts: Vec<MotionPoint>,
+    back_out: Vec<SparseFlowObservation>,
     tracks: Vec<Track>,
     live: Vec<TrajectoryRecord>,
     keyframe_sightings: BTreeMap<usize, Vec<Sighting>>,
@@ -1065,6 +1071,11 @@ impl LiveMapper {
                     min_distance: f64::from(MIN_TRACK_SPACING),
                     ..GoodFeaturesConfig::default()
                 }),
+                flow_back: SparseLucasKanade::new(SparseLucasKanadeConfig {
+                    window_radius: config.tracker.lk_window / 2,
+                    pyramid_levels: config.tracker.lk_levels,
+                    ..SparseLucasKanadeConfig::default()
+                }),
                 flow: SparseLucasKanade::new(SparseLucasKanadeConfig {
                     window_radius: config.tracker.lk_window / 2,
                     pyramid_levels: config.tracker.lk_levels,
@@ -1082,6 +1093,8 @@ impl LiveMapper {
                 alternates: Vec::new(),
                 starts: Vec::new(),
                 flow_out: Vec::new(),
+                back_pts: Vec::new(),
+                back_out: Vec::new(),
                 frame_ms: Vec::new(),
                 stages: StageLog::new(),
                 brief: Brief::new(BriefConfig::default()),
@@ -1265,6 +1278,9 @@ impl LiveMapper {
             ref mut estimate,
             ref mut good,
             ref mut flow,
+            ref mut flow_back,
+            ref mut back_pts,
+            ref mut back_out,
             ref mut tracks,
             ref mut live,
             ref mut prev,
@@ -1351,11 +1367,41 @@ impl LiveMapper {
                     FrameGeneration(frame as u64),
                     &mut *flow_out,
                 )?;
-                for (&i, o) in alive_idx.iter().zip(&*flow_out) {
+                // Forward-backward check: the forward ends are tracked back to
+                // the previous frame; a track that does not return to its start
+                // within FB_PX is dropped.
+                back_pts.clear();
+                back_pts.extend(flow_out.iter().zip(&*starts).map(|(o, s)| {
                     let (x, y) = (o.flow.end.x, o.flow.end.y);
                     let inside =
                         x >= 4.0 && y >= 4.0 && x < width as f32 - 4.0 && y < height as f32 - 4.0;
-                    if o.status == SparseFlowStatus::Tracked && o.error < 25.0 && inside {
+                    if o.status == SparseFlowStatus::Tracked && inside {
+                        MotionPoint { x, y }
+                    } else {
+                        *s
+                    }
+                }));
+                flow_back.track_chained_into(
+                    SparseLucasKanadeArgs {
+                        prev: &current,
+                        current: prev,
+                        points: &*back_pts,
+                    },
+                    FrameGeneration(frame as u64),
+                    FrameGeneration(frame as u64 - 1),
+                    &mut *back_out,
+                )?;
+                for (k, (&i, o)) in alive_idx.iter().zip(&*flow_out).enumerate() {
+                    let (x, y) = (o.flow.end.x, o.flow.end.y);
+                    let inside =
+                        x >= 4.0 && y >= 4.0 && x < width as f32 - 4.0 && y < height as f32 - 4.0;
+                    let returned = back_out.get(k).is_some_and(|b| {
+                        b.status == SparseFlowStatus::Tracked
+                            && (b.flow.end.x - starts[k].x).hypot(b.flow.end.y - starts[k].y)
+                                <= FB_PX
+                    });
+                    if o.status == SparseFlowStatus::Tracked && o.error < 25.0 && inside && returned
+                    {
                         tracks[i].obs.push(Obs::new(
                             frame,
                             PixelCoordinate {
