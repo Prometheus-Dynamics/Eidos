@@ -5,7 +5,8 @@ use crate::{
     Matrix3, Matrix6, RotationMatrix3, Se3Transform, Vector3, Vector6, se3_adjoint, se3_compose,
     se3_exp, se3_inverse, se3_left_jacobian, se3_left_jacobian_inverse, se3_log,
     se3_right_jacobian, se3_right_jacobian_inverse, so3_exp, so3_left_jacobian,
-    so3_left_jacobian_inverse, so3_log, so3_right_jacobian, so3_right_jacobian_inverse,
+    so3_left_jacobian_inverse, so3_log, so3_orthonormalize, so3_right_jacobian,
+    so3_right_jacobian_inverse,
 };
 use core::f64::consts::PI;
 
@@ -262,4 +263,68 @@ fn se3_jacobians_and_adjoint_match_finite_differences() {
         assert!(max_abs6(&jl, &identity6()) < 1e-10, "{xi:?}");
         assert!(max_abs6(&jr, &identity6()) < 1e-10, "{xi:?}");
     }
+}
+
+/// The largest entry of `R^T R - I`.
+fn orthonormality_error(r: RotationMatrix3) -> f64 {
+    max_abs3(
+        mul3(transpose(r).m, r.m),
+        [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    )
+}
+
+#[test]
+fn constant_velocity_prediction_stays_a_rotation_when_projected() {
+    // A prediction `p1 * (inverse(p0) * p1)` with the inverse a transpose
+    // squares a scale error each step: from 1e-12 it leaves SO(3) within a
+    // few dozen steps unless each prediction is projected back.
+    let tilt = |r: RotationMatrix3| {
+        let mut m = r.m;
+        m[0][0] *= 1.0 + 1e-12;
+        RotationMatrix3 { m }
+    };
+    let step = so3_exp([0.01, -0.02, 0.005]);
+    let pose = |rotation| Se3Transform {
+        rotation,
+        translation: crate::Translation3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        },
+    };
+    for project in [false, true] {
+        let mut p0 = pose(tilt(so3_exp([0.2, 0.1, -0.3])));
+        let mut p1 = se3_compose(p0, pose(step));
+        let mut worst = 0.0f64;
+        for _ in 0..200 {
+            let mut next = se3_compose(p1, se3_compose(se3_inverse(p0), p1));
+            if project {
+                next.rotation = so3_orthonormalize(next.rotation);
+            }
+            worst = worst.max(orthonormality_error(next.rotation));
+            if !worst.is_finite() || worst > 1.0 {
+                break;
+            }
+            (p0, p1) = (p1, next);
+        }
+        if project {
+            assert!(worst < 1e-12, "projected: {worst}");
+        } else {
+            assert!(worst > 1e-6, "unprojected stayed on SO(3): {worst}");
+        }
+    }
+}
+
+#[test]
+fn so3_orthonormalize_returns_the_nearest_rotation() {
+    let r = so3_exp([0.4, -0.7, 1.1]);
+    let mut m = r.m;
+    for (i, row) in m.iter_mut().enumerate() {
+        for (j, v) in row.iter_mut().enumerate() {
+            *v *= 1.0 + 1e-3 * ((i * 3 + j) as f64 - 4.0) / 4.0;
+        }
+    }
+    let fixed = so3_orthonormalize(RotationMatrix3 { m });
+    assert!(orthonormality_error(fixed) < 1e-14);
+    assert!(angle_between(fixed, r) < 2e-3);
 }

@@ -24,7 +24,8 @@ use eidos_calibration::{
     RobustLoss, Se3Transform, TagCorners, Translation3, calibrate_camera, calibrate_rig,
     calibrate_rig_warm, project_camera_point, refine_online, refine_online_from,
     refine_pose_covariance, refine_pose_lm, se3_compose, se3_identity, se3_inverse,
-    solve_pnp_ransac, solve_square_pnp, square_object_corners, triangulate_point, unproject_pixel,
+    so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
+    triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
@@ -1396,6 +1397,10 @@ impl LiveMapper {
                 for _ in 0..((frame - f1) / (f1 - f0).max(1)).clamp(1, COAST) {
                     pose = se3_compose(pose, step);
                 }
+                // `se3_inverse` transposes, so the step squares any scale
+                // error in the last poses and the prediction compounds it
+                // frame to frame; projecting keeps the rotation on SO(3).
+                pose.rotation = so3_orthonormalize(pose.rotation);
                 Some(pose)
             }
             [(f1, p1), ..] if frame - f1 <= COAST => Some(*p1),

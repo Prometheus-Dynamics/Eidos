@@ -60,6 +60,13 @@ pub fn so3_vee(m: Matrix3) -> Vector3 {
     ]
 }
 
+/// The nearest rotation to a near-rotation matrix (polar projection). Long
+/// chains of products, and a transpose used as an inverse, let a rotation's
+/// small scale and skew error grow; projecting keeps it on SO(3).
+pub fn so3_orthonormalize(rotation: RotationMatrix3) -> RotationMatrix3 {
+    crate::rig::orthonormalize(rotation.m)
+}
+
 /// The rotation `exp(hat(phi))`: Rodrigues' formula, a turn of `|phi|`
 /// radians about `phi`'s direction.
 pub fn so3_exp(phi: Vector3) -> RotationMatrix3 {
