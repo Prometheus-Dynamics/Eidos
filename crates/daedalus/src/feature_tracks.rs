@@ -25,6 +25,7 @@
 //! frame, as the tracked detector's do.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use daedalus::macros::node;
 use daedalus::runtime::NodeError;
@@ -428,9 +429,44 @@ struct TrackRecord {
     age: u32,
 }
 
+/// Where one tick of `features.track` spent its time, and what it did
+/// (`FeatureTracksState::stages`). The times are nanoseconds of this tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeatureTrackStages {
+    /// Following the live tracks: the LK pyramid build and the iterations.
+    pub follow_ns: u64,
+    /// Sorting out the followed points: finite, inside the frame, tracked.
+    pub survive_ns: u64,
+    /// Corner detection, on the ticks that replenish.
+    pub detect_ns: u64,
+    /// Occupying the live points in the grid and choosing the new ones.
+    pub spread_ns: u64,
+    /// Building the output tracks.
+    pub output_ns: u64,
+    /// Live tracks in this tick's output.
+    pub alive: u32,
+    /// Tracks detected this tick.
+    pub born: u32,
+    /// Previous tracks that did not follow.
+    pub lost: u32,
+}
+
+impl FeatureTracksState {
+    /// The LK tracker's work so far (the build and iteration times need the
+    /// `stage-timing` feature of eidos-motion). Zero before the first tick.
+    pub fn follow_stats(&self) -> eidos_motion::SparseLucasKanadeStages {
+        self.tracker
+            .peek()
+            .map(|lk| lk.stage_stats())
+            .unwrap_or_default()
+    }
+}
+
 /// `features.track`: the detector, the LK tracker and the live tracks.
 #[derive(Default)]
 pub struct FeatureTracksState {
+    /// The last tick's stage times and counts.
+    pub stages: FeatureTrackStages,
     detector: CachedStage<FeaturePointsConfig, Detector>,
     tracker: CachedStage<TrackPointsConfig, SparseLucasKanade>,
     previous: PreviousLuma,
@@ -472,7 +508,9 @@ pub fn features_track(
     wait_complete(&frame)?;
     let (width, height) = frame_size(&frame);
     let mask = mask_image(mask, width, height)?;
+    let started = Instant::now();
     let FeatureTracksState {
+        stages,
         detector,
         tracker,
         previous,
@@ -526,6 +564,7 @@ pub fn features_track(
     }
     previous.store(&frame).map_err(node_error)?;
     *previous_generation = Some(current);
+    let after_follow = Instant::now();
     if observations.len() != tracks.len() {
         return Err(NodeError::Handler(
             "point tracker returned a different number of points than it was given".to_owned(),
@@ -553,6 +592,7 @@ pub fn features_track(
     }
     let tracked = survivors.len() as u32;
     let lost = tracks.len() as u32 - tracked;
+    let after_survive = Instant::now();
 
     // Replenish: corners in the empty cells, then in the cells with room,
     // each at least the minimum distance from every live track.
@@ -562,8 +602,11 @@ pub fn features_track(
     }
     let budget = (detect.max_points as usize).saturating_sub(survivors.len());
     let mut new = 0u32;
+    let mut detect_ns = 0;
     if budget > 0 {
+        let detecting = Instant::now();
         corners(detector, detect, &frame, candidates)?;
+        detect_ns = detecting.elapsed().as_nanos() as u64;
         selection.fill(
             candidates,
             mask.as_ref(),
@@ -583,8 +626,9 @@ pub fn features_track(
         }
     }
     std::mem::swap(tracks, survivors);
+    let after_spread = Instant::now();
 
-    outputs.fill(
+    let output = outputs.fill(
         || Ok::<_, NodeError>(FeatureTracks::default()),
         |out| {
             out.tracks.clear();
@@ -608,5 +652,17 @@ pub fn features_track(
             };
             Ok::<(), NodeError>(())
         },
-    )
+    )?;
+    let done = Instant::now();
+    *stages = FeatureTrackStages {
+        follow_ns: (after_follow - started).as_nanos() as u64,
+        survive_ns: (after_survive - after_follow).as_nanos() as u64,
+        detect_ns,
+        spread_ns: (after_spread - after_survive).as_nanos() as u64 - detect_ns,
+        output_ns: (done - after_spread).as_nanos() as u64,
+        alive: output.tracks.len() as u32,
+        born: new,
+        lost,
+    };
+    Ok(output)
 }
