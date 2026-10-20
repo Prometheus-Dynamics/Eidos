@@ -22,9 +22,9 @@ use eidos_calibration::{
     Point2, Point3, ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera,
     RigPoseConfig, RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView,
     RobustLoss, Se3Transform, TagCorners, Translation3, calibrate_camera, calibrate_rig,
-    calibrate_rig_warm, project_camera_point, refine_online, refine_pose_covariance,
-    refine_pose_lm, se3_compose, se3_identity, se3_inverse, solve_pnp_ransac, solve_square_pnp,
-    square_object_corners, triangulate_point, unproject_pixel,
+    calibrate_rig_warm, project_camera_point, refine_online, refine_online_from,
+    refine_pose_covariance, refine_pose_lm, se3_compose, se3_identity, se3_inverse,
+    solve_pnp_ransac, solve_square_pnp, square_object_corners, triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
@@ -948,6 +948,8 @@ struct MapState {
     /// The 1-sigma of the first refinement's covariance, held for the later
     /// runs (the covariance is most of a call's cost).
     online_fit_sigma: Option<IntrinsicsSigma>,
+    /// The last online refinement whose poses and tags were applied.
+    online_last: Option<OnlineRefinement>,
     delta: MapDelta,
     dirty_poses: Vec<usize>,
     dirty_points: Vec<usize>,
@@ -1127,6 +1129,7 @@ impl LiveMapper {
                 online_runs: Vec::new(),
                 online_sigma: None,
                 online_fit_sigma: None,
+                online_last: None,
                 delta: MapDelta::default(),
                 dirty_poses: Vec::new(),
                 dirty_points: Vec::new(),
@@ -2688,6 +2691,8 @@ fn online_fit(
     width: usize,
     height: usize,
     covariance: bool,
+    previous: Option<&OnlineRefinement>,
+    iterations: u32,
 ) -> Option<OnlineRefinement> {
     let frames: Vec<OnlineFrame> = keyframes
         .iter()
@@ -2709,7 +2714,13 @@ fn online_fit(
         .collect();
     let mut config = OnlineRefineConfig::new(width as f64, height as f64);
     config.covariance = covariance;
-    refine_online(calibration, side, reference_tag, &frames, config).ok()
+    config.max_iterations = iterations;
+    match previous {
+        Some(previous) => {
+            refine_online_from(calibration, side, reference_tag, &frames, config, previous).ok()
+        }
+        None => refine_online(calibration, side, reference_tag, &frames, config).ok(),
+    }
 }
 
 /// Whether a refinement's calibration is plausible next to the one it started
@@ -3359,6 +3370,7 @@ fn tag_map(
         ref mut online_runs,
         ref mut online_sigma,
         ref mut online_fit_sigma,
+        ref mut online_last,
         ..
     } = *map;
     let MapCtx {
@@ -3468,6 +3480,10 @@ fn tag_map(
     let mut new_calibration = None;
     if map_due && online_calibration {
         let map_tick = Instant::now();
+        // With a budget the refinement starts from the last applied one (its
+        // iterations stay uncapped: a cap of a few cost accuracy, and the warm
+        // start alone saves little); by default each call starts cold.
+        let previous = if warm { online_last.as_ref() } else { None };
         if let Some(fit) = online_fit(
             &calibration,
             side,
@@ -3478,6 +3494,8 @@ fn tag_map(
             width,
             height,
             online_fit_sigma.is_none(),
+            previous,
+            TAG_MAP_ITERATIONS,
         )
         .filter(|fit| calibration_plausible(&fit.calibration, &calibration))
         .filter(|fit| fit.sigma.is_some() || online_fit_sigma.is_some())
@@ -3505,6 +3523,7 @@ fn tag_map(
                     dirty_tags.push(*id);
                 }
             }
+            *online_last = consistent.then(|| fit.clone());
             if consistent {
                 for (f, pose) in &fit.poses {
                     poses.insert(*f, *pose);
