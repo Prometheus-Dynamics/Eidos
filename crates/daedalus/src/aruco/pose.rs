@@ -579,7 +579,8 @@ pub fn multi_tag_pose(
                     out.pose.status = status;
                 }
                 // The joint pose's covariance from the inlier corners' noise
-                // (`rms` per corner distance, so `sqrt 2 rms` per coordinate).
+                // (`corner_sigma_px`: the residuals' unbiased per-coordinate
+                // sigma over the inliers' degrees of freedom).
                 // The solver's covariance is of camera_from_reference; the
                 // output is reference_from_camera's (first order, through the
                 // estimation crate's inverse).
@@ -588,7 +589,7 @@ pub fn multi_tag_pose(
                         &out.pose,
                         built.estimator.known_tags(),
                         &calibration,
-                        out.pose.rms_px * std::f64::consts::SQRT_2,
+                        out.pose.corner_sigma_px(),
                         &uncertainty,
                         covariance,
                     )

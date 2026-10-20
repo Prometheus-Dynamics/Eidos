@@ -682,7 +682,7 @@ fn main() -> Result<(), BoxError> {
             && let Some(cam) = gt
         {
             let estimated = IntrinsicsSigma::estimated(&calibration);
-            let sigma = multi_out.rms_px * std::f64::consts::SQRT_2;
+            let sigma = multi_out.corner_sigma_px();
             let truth = se3_inverse(cam);
             for (name, base, scale) in &args.models {
                 let mut uncertainty = *base;

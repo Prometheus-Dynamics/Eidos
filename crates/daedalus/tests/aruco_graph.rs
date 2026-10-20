@@ -1283,7 +1283,7 @@ fn multi_tag_covariance_is_the_stage_covariance_with_the_configured_uncertainty(
             let known =
                 eidos_calibration::KnownTagPoses::new(known_tags.to_known_tags().tags.clone());
             let expected_covariance = if expected_pose.valid {
-                let sigma = expected_pose.rms_px * std::f64::consts::SQRT_2;
+                let sigma = expected_pose.corner_sigma_px();
                 let camera_from_reference = match setting {
                     CalibrationUncertainty::Known => multi_tag_covariance_with(
                         &expected_pose,

@@ -305,6 +305,18 @@ impl MultiTagPose {
     pub fn used_tag_ids(&self) -> impl Iterator<Item = u32> + '_ {
         self.tags.iter().filter(|tag| tag.inlier).map(|tag| tag.id)
     }
+
+    /// The corner noise this joint pose's residuals imply, in pixels per
+    /// corner coordinate: the unbiased estimate. `rms_px` is the RMS corner
+    /// distance over the `4k` inlier corners, so the squared coordinate
+    /// residuals sum to `4k rms_px^2` over `8k - 6` degrees of freedom (six
+    /// pose parameters). With one tag this is the single tag's
+    /// `sqrt(2) rms` (the aruco crate's `residual_corner_sigma_px`); more
+    /// tags give less, as the residuals are shared by more corners.
+    pub fn corner_sigma_px(&self) -> f64 {
+        let k = f64::from(self.inlier_tags.max(1));
+        self.rms_px * (4.0 * k / (8.0 * k - 6.0)).sqrt()
+    }
 }
 
 impl Default for MultiTagPose {
