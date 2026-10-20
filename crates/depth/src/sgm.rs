@@ -29,6 +29,8 @@ use alloc::vec::Vec;
 
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+use eidos_frame::vector::I16x;
 
 /// The sentinel beyond the first and last label of a path row.
 pub(crate) const MAX_COST: i16 = i16::MAX;
@@ -85,6 +87,11 @@ pub(crate) struct PathRows {
     minima: [Vec<i16>; 2],
     sums: Vec<i32>,
     current: usize,
+    /// The lane kernels' per-column costs and direction sums (`i16`).
+    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+    costs: Vec<i16>,
+    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+    lane_sums: Vec<i16>,
 }
 
 impl PathRows {
@@ -233,10 +240,171 @@ fn path_step<C: Copy + Into<i32>>(
     minimum as i16
 }
 
+/// The largest penalty the lane kernels take: with the costs at most 255,
+/// every direction value lies in `[-P2, 255]`, so a pass's sums stay within
+/// `i16` (8 directions of at most `P2`) and the sentinels cannot wrap.
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+pub(crate) const LANE_PENALTY_MAX: i32 = 2048;
+
+/// [`path_step`] on the lanes of `V`, the same values: `out[1..=n]` from
+/// `prev` (sentinels at both ends), `delta` = the previous minimum + P2,
+/// added into `sums`, returns the minimum.
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[inline(always)]
+fn path_step_lanes<V: I16x>(
+    costs: &[i16],
+    prev: &[i16],
+    out: &mut [i16],
+    sums: &mut [i16],
+    delta: i16,
+    p1: i16,
+) -> i16 {
+    let n = costs.len();
+    let (lower, same, upper) = (&prev[..n], &prev[1..n + 1], &prev[2..n + 2]);
+    let out = &mut out[1..n + 1];
+    let sums = &mut sums[..n];
+    // A sentinel `i16::MAX` plus `p1` would wrap: capping it first keeps the
+    // sum at `i16::MAX`, where the scalar code's larger value never wins.
+    let cap = V::splat(i16::MAX - p1);
+    let (p1v, dv) = (V::splat(p1), V::splat(delta));
+    let mut lowest = V::splat(i16::MAX);
+    let mut d = 0;
+    while d + V::LANES <= n {
+        let best = V::load(&same[d..])
+            .min(V::load(&lower[d..]).min(cap).wrapping_add(p1v))
+            .min(V::load(&upper[d..]).min(cap).wrapping_add(p1v))
+            .min(dv);
+        let value = V::load(&costs[d..]).wrapping_add(best).wrapping_sub(dv);
+        value.store(&mut out[d..]);
+        lowest = lowest.min(value);
+        V::load(&sums[d..])
+            .wrapping_add(value)
+            .store(&mut sums[d..]);
+        d += V::LANES;
+    }
+    let mut lanes = [i16::MAX; 32];
+    lowest.store(&mut lanes);
+    let mut minimum = lanes[..V::LANES].iter().fold(i16::MAX, |m, &v| m.min(v));
+    for d in d..n {
+        let best = same[d]
+            .min((lower[d].min(i16::MAX - p1)) + p1)
+            .min((upper[d].min(i16::MAX - p1)) + p1)
+            .min(delta);
+        let value = costs[d] + best - delta;
+        out[d] = value;
+        minimum = minimum.min(value);
+        sums[d] += value;
+    }
+    minimum
+}
+
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+impl PathRows {
+    /// [`PathRows::row`] on the lanes of `V`: the same values, byte for
+    /// byte, under the bounds of [`LANE_PENALTY_MAX`].
+    pub(crate) fn row_lanes<V: I16x>(
+        &mut self,
+        cost: &[u8],
+        sums: &mut [i16],
+        forward: bool,
+        directions: Directions,
+        p1: i32,
+        p2: i32,
+    ) {
+        let (width, labels) = (self.width, self.labels);
+        let stride = labels + 2;
+        let column = 4 * stride;
+        let (current, previous) = if self.current == 0 {
+            let [a, b] = &mut self.rows;
+            (a, &*b)
+        } else {
+            let [a, b] = &mut self.rows;
+            (b, &*a)
+        };
+        let (minima, previous_minima) = if self.current == 0 {
+            let [a, b] = &mut self.minima;
+            (a, &*b)
+        } else {
+            let [a, b] = &mut self.minima;
+            (b, &*a)
+        };
+        for border in [0, width + 1] {
+            for slot in current[border * column..(border + 1) * column].chunks_exact_mut(stride) {
+                slot[1..stride - 1].fill(0);
+            }
+            minima[border * 4..border * 4 + 4].fill(0);
+        }
+        let (p1, p2) = (p1 as i16, p2 as i16);
+        let step: isize = if forward { 1 } else { -1 };
+        for i in 0..width {
+            let x = if forward { i } else { width - 1 - i };
+            let at = x + 1;
+            let costs = &cost[x * labels..(x + 1) * labels];
+            self.costs.resize(labels, 0);
+            for (wide, &c) in self.costs.iter_mut().zip(costs) {
+                *wide = i16::from(c);
+            }
+            self.lane_sums.resize(labels, 0);
+            self.lane_sums.fill(0);
+            for (k, enabled) in directions.0.into_iter().enumerate() {
+                if !enabled {
+                    continue;
+                }
+                let out_start = (at * 4 + k) * stride;
+                let minimum = if k == 0 {
+                    let from = (at as isize - step) as usize;
+                    let prev_start = (from * 4) * stride;
+                    let delta = minima[from * 4] + p2;
+                    let (prev, out) = two_slots(current, prev_start, out_start, stride);
+                    path_step_lanes::<V>(&self.costs, prev, out, &mut self.lane_sums, delta, p1)
+                } else {
+                    let from = at + k - 2;
+                    let prev_start = (from * 4 + k) * stride;
+                    let delta = previous_minima[from * 4 + k] + p2;
+                    let prev = &previous[prev_start..prev_start + stride];
+                    let out = &mut current[out_start..out_start + stride];
+                    path_step_lanes::<V>(&self.costs, prev, out, &mut self.lane_sums, delta, p1)
+                };
+                minima[at * 4 + k] = minimum;
+            }
+            let s = &mut sums[x * labels..(x + 1) * labels];
+            // Within the bounds of `LANE_PENALTY_MAX` the sums never leave
+            // `i16`, so the scalar clamp is a no-op and this is the same add.
+            for (value, &add) in s.iter_mut().zip(&self.lane_sums) {
+                *value += add;
+            }
+        }
+    }
+}
+
 /// The semi-global aggregation of a whole cost volume (`height` rows of
 /// `width * labels`, labels innermost) into `sums` (same layout, offset
-/// form: see the module docs), both passes.
-pub(crate) fn aggregate<C: Copy + Into<i32>>(
+/// form: see the module docs), both passes. The vector kernels when the
+/// build has them and the penalties are within [`LANE_PENALTY_MAX`].
+pub(crate) fn aggregate(
+    cost: &[u8],
+    width: usize,
+    height: usize,
+    labels: usize,
+    paths: SgmPaths,
+    p1: i32,
+    p2: i32,
+    rows: &mut PathRows,
+    sums: &mut Vec<i16>,
+) {
+    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+    if (0..=LANE_PENALTY_MAX).contains(&p1) && (0..=LANE_PENALTY_MAX).contains(&p2) {
+        return crate::vector::aggregate(cost, width, height, labels, paths, p1, p2, rows, sums);
+    }
+    aggregate_scalar(cost, width, height, labels, paths, p1, p2, rows, sums);
+}
+
+/// The scalar [`aggregate`].
+#[cfg_attr(
+    any(feature = "simd", feature = "x86", feature = "neon"),
+    allow(dead_code)
+)]
+pub(crate) fn aggregate_scalar<C: Copy + Into<i32>>(
     cost: &[C],
     width: usize,
     height: usize,

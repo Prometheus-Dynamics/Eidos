@@ -10,6 +10,8 @@ use alloc::vec::Vec;
 
 use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
 
+use crate::sgm::{Directions, PathRows, SgmPaths};
+
 use crate::census::{MAX_CENSUS_RADIUS, census_bits};
 
 /// The census window's neighbours at the largest radius.
@@ -151,6 +153,80 @@ impl CensusJob<'_> {
     }
 }
 
+/// [`crate::sgm::aggregate_scalar`] on the vector lanes (`i16`, see
+/// `PathRows::row_lanes`): the same sums, byte for byte.
+pub(crate) fn aggregate(
+    cost: &[u8],
+    width: usize,
+    height: usize,
+    labels: usize,
+    paths: SgmPaths,
+    p1: i32,
+    p2: i32,
+    rows: &mut PathRows,
+    sums: &mut Vec<i16>,
+) {
+    struct Job<'a> {
+        cost: &'a [u8],
+        width: usize,
+        height: usize,
+        labels: usize,
+        directions: Directions,
+        p1: i32,
+        p2: i32,
+        rows: &'a mut PathRows,
+        sums: &'a mut Vec<i16>,
+    }
+    impl U8Kernel for Job<'_> {
+        type Output = ();
+        #[inline(always)]
+        fn run<V: U8x>(self) {
+            let Job {
+                cost,
+                width,
+                height,
+                labels,
+                directions,
+                p1,
+                p2,
+                rows,
+                sums,
+            } = self;
+            let row_len = width * labels;
+            sums.clear();
+            sums.resize(row_len * height, 0);
+            for forward in [true, false] {
+                rows.begin(width, labels);
+                for i in 0..height {
+                    let y = if forward { i } else { height - 1 - i };
+                    let range = y * row_len..(y + 1) * row_len;
+                    rows.row_lanes::<V::I16>(
+                        &cost[range.clone()],
+                        &mut sums[range],
+                        forward,
+                        directions,
+                        p1,
+                        p2,
+                    );
+                    rows.next_row();
+                }
+            }
+        }
+    }
+    let job = Job {
+        cost,
+        width,
+        height,
+        labels,
+        directions: paths.directions(),
+        p1,
+        p2,
+        rows,
+        sums,
+    };
+    let _ = dispatch(job);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -162,6 +238,54 @@ mod tests {
         *seed ^= *seed >> 7;
         *seed ^= *seed << 17;
         (*seed >> 24) as u8
+    }
+
+    #[test]
+    fn aggregate_matches_scalar() {
+        use crate::sgm::{PathRows, SgmPaths, aggregate_scalar};
+        let mut seed = 0x2545_f491_4f6c_dd1du64;
+        for &(width, height, labels) in &[
+            (13usize, 9usize, 48usize),
+            (7, 4, 17),
+            (3, 3, 5),
+            (20, 6, 64),
+        ] {
+            for paths in [SgmPaths::Four, SgmPaths::Eight] {
+                for &(p1, p2) in &[(12i32, 96i32), (12, 240), (0, 2048), (255, 1)] {
+                    let cost: Vec<u8> = (0..width * height * labels)
+                        .map(|_| noise(&mut seed))
+                        .collect();
+                    let (mut rows_a, mut rows_b) = (PathRows::default(), PathRows::default());
+                    let (mut sums_a, mut sums_b) = (Vec::new(), Vec::new());
+                    aggregate_scalar(
+                        &cost,
+                        width,
+                        height,
+                        labels,
+                        paths,
+                        p1,
+                        p2,
+                        &mut rows_a,
+                        &mut sums_a,
+                    );
+                    aggregate(
+                        &cost,
+                        width,
+                        height,
+                        labels,
+                        paths,
+                        p1,
+                        p2,
+                        &mut rows_b,
+                        &mut sums_b,
+                    );
+                    assert_eq!(
+                        sums_a, sums_b,
+                        "{width}x{height}x{labels} {paths:?} p1 {p1} p2 {p2}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
