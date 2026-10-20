@@ -6,7 +6,7 @@
 //! ```text
 //! let mut mapper = LiveMapper::new(MapperConfig::new(tag_m, w, h), CameraSetup::Known(cal));
 //! for frame in frames {
-//!     let out = mapper.process(FrameInput { t_ns, grey, tags: None })?;
+//!     let out = mapper.process(FrameInput::new(t_ns, grey))?;
 //!     // out.status, out.pose, out.delta
 //! }
 //! let snapshot = mapper.snapshot();

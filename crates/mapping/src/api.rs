@@ -232,18 +232,92 @@ impl GreyView<'_> {
     }
 }
 
-/// One frame given to the mapper.
+/// A pose known from outside the images, at one time: the rig's pose in the
+/// reference frame, with its covariance (`[rx, ry, rz, tx, ty, tz]`, as for
+/// [`PoseEstimate::covariance`]). The caller's sensor layer makes it; the
+/// mapper uses it as a prior on the pose at `t_ns`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PosePrior {
+    pub t_ns: i64,
+    pub reference_from_rig: Se3Transform,
+    pub covariance: [[f64; 6]; 6],
+}
+
+/// The motion between two times, from outside the images: the rig's pose at
+/// `t1_ns` in the rig's frame at `t0_ns` (`rig0_from_rig1`), with its
+/// covariance. Accepted in v1 and passed through unused (see the crate docs).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RelativeMotion {
+    pub t0_ns: i64,
+    pub t1_ns: i64,
+    pub rig0_from_rig1: Se3Transform,
+    pub covariance: [[f64; 6]; 6],
+}
+
+/// One frame given to the mapper. Build it with [`FrameInput::new`] and the
+/// `with_*` methods; it is `#[non_exhaustive]` so new inputs can be added.
 #[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
 pub struct FrameInput<'a> {
-    /// Capture time, nanoseconds.
+    /// Capture time, nanoseconds: the frame's mid-exposure on the caller's
+    /// CLOCK_MONOTONIC. The mapper never interprets it except to order
+    /// constraints against frames.
     pub t_ns: i64,
     /// The frame. Its size must match [`MapperConfig`]'s `width x height`.
     pub grey: GreyView<'a>,
     /// Tags seen in this frame, from the caller's detector: the detector's
     /// own output (its validated detections and their refined corners, in the
-    /// detector's marker order). `None` runs the mapper's own detector;
-    /// `Some(&TrackedTagOutput::default())` says no tag is in view.
+    /// detector's marker order). `None` runs the mapper's own detector.
     pub tags: Option<&'a eidos_detectors::aruco::TrackedTagOutput>,
+    /// Optional coarser levels of the frame (half size each, as strided
+    /// views, finest first) for the tracker to use instead of building its
+    /// own pyramid. Accepted; the tracker builds its pyramid until it can use
+    /// these.
+    pub pyramid: Option<&'a [GreyView<'a>]>,
+    /// Pose priors whose time is this frame's (or earlier, and not yet used).
+    pub pose_priors: &'a [PosePrior],
+    /// Relative motions ending at this frame. Accepted and passed through in
+    /// v1: the mapper does not use them yet.
+    pub relative_motions: &'a [RelativeMotion],
+}
+
+impl<'a> FrameInput<'a> {
+    /// A frame with the mapper's own detector and no constraints.
+    pub fn new(t_ns: i64, grey: GreyView<'a>) -> Self {
+        Self {
+            t_ns,
+            grey,
+            tags: None,
+            pyramid: None,
+            pose_priors: &[],
+            relative_motions: &[],
+        }
+    }
+
+    /// The caller's tag detections for this frame (`Some(&TrackedTagOutput::default())`
+    /// says no tag is in view).
+    pub fn with_tags(mut self, tags: &'a eidos_detectors::aruco::TrackedTagOutput) -> Self {
+        self.tags = Some(tags);
+        self
+    }
+
+    /// Coarser pyramid levels of the frame, finest first.
+    pub fn with_pyramid(mut self, levels: &'a [GreyView<'a>]) -> Self {
+        self.pyramid = Some(levels);
+        self
+    }
+
+    /// Pose priors for this frame.
+    pub fn with_pose_priors(mut self, priors: &'a [PosePrior]) -> Self {
+        self.pose_priors = priors;
+        self
+    }
+
+    /// Relative motions ending at this frame.
+    pub fn with_relative_motion(mut self, motions: &'a [RelativeMotion]) -> Self {
+        self.relative_motions = motions;
+        self
+    }
 }
 
 /// Tracking state of a frame.
