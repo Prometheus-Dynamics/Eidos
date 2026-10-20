@@ -10,7 +10,9 @@ use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, square_object_corners,
 };
 use eidos_detectors::aruco::TrackedTagOutput;
-use eidos_mapping::{CameraSetup, FrameInput, GreyView, LiveMapper, MapSnapshot, MapperConfig};
+use eidos_mapping::{
+    CameraSetup, FrameInput, GreyView, LiveMapper, MapSnapshot, MapperConfig, TrackingState,
+};
 
 const W: usize = 640;
 const H: usize = 480;
@@ -252,4 +254,46 @@ fn a_correct_pose_prior_keeps_a_tracked_camera_on_track() {
     }
     let (x, est) = last.expect("posed");
     assert!((est - x).abs() < 0.05, "estimate {est} vs truth {x}");
+}
+
+#[test]
+fn the_state_reads_coasting_for_the_whole_tagless_coast() {
+    // Tags pose the camera, then vanish: with no mapped tag in view the
+    // prediction is carried for `COAST_FEATURES` (50) frames, and the state
+    // says so for all of them before it turns lost.
+    let mut mapper = LiveMapper::new(
+        MapperConfig::new(TAG_SIDE, W, H),
+        CameraSetup::Known(camera()),
+    );
+    let pixels = blank();
+    let none = TrackedTagOutput::default();
+    let view = || GreyView {
+        data: &pixels,
+        width: W,
+        height: H,
+        stride: W,
+    };
+    let mut last_posed = 0;
+    for k in 0..30usize {
+        let tags = detections(-0.5 + 0.01 * k as f64, &[(7, 0.0)]);
+        let out = mapper
+            .process(FrameInput::new(k as i64 * 33_333_333, view()).with_tags(&tags))
+            .expect("a valid frame");
+        if out.pose.is_some() {
+            last_posed = k;
+        }
+    }
+    assert_eq!(last_posed, 29, "the tag poses the camera");
+    for k in 30..100usize {
+        let out = mapper
+            .process(FrameInput::new(k as i64 * 33_333_333, view()).with_tags(&none))
+            .expect("a valid frame");
+        assert!(out.pose.is_none(), "frame {k}: blank frames give no pose");
+        let expected = if k - last_posed <= 50 {
+            TrackingState::Coasting
+        } else {
+            TrackingState::Lost
+        };
+        assert_eq!(out.status.state, expected, "frame {k}");
+    }
 }

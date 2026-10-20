@@ -926,6 +926,9 @@ struct FrontEnd {
     detected: Vec<KeyPoint>,
     detected_frame: Option<usize>,
     last_reason: &'static str,
+    /// The coast limit of the last frame (`COAST`, or `COAST_FEATURES`
+    /// while no mapped tag is in view): how long its state reads coasting.
+    coast_limit: usize,
     prior_used_until: i64,
 }
 
@@ -1116,6 +1119,7 @@ impl LiveMapper {
                 detected: Vec::new(),
                 detected_frame: None,
                 last_reason: "no starting pose",
+                coast_limit: COAST,
                 prior_used_until: i64::MIN,
             },
             map: MapState {
@@ -1305,6 +1309,7 @@ impl LiveMapper {
             ref mut detected,
             ref mut detected_frame,
             ref mut last_reason,
+            ref mut coast_limit,
             ref mut prior_used_until,
             ..
         } = *front;
@@ -1432,11 +1437,12 @@ impl LiveMapper {
             .first()
             .filter(|(f, _)| frame - f <= COAST)
             .map(|(_, p)| *p);
-        let coast_limit = if sightings.iter().any(|s| tags.contains_key(&s.id)) {
+        *coast_limit = if sightings.iter().any(|s| tags.contains_key(&s.id)) {
             COAST
         } else {
             COAST_FEATURES
         };
+        let coast_limit = *coast_limit;
         let mut predicted = match previous {
             [(f1, p1), (f0, p0)] if frame - f1 <= coast_limit && f1 - f0 <= 3 => {
                 // The last motion per frame, carried over the frames since.
@@ -2388,7 +2394,9 @@ impl LiveMapper {
             None => Status {
                 state: match self.front.live.last() {
                     None => TrackingState::Bootstrapping,
-                    Some(l) if frame.saturating_sub(l.frame) <= COAST => TrackingState::Coasting,
+                    Some(l) if frame.saturating_sub(l.frame) <= self.front.coast_limit => {
+                        TrackingState::Coasting
+                    }
                     Some(_) => TrackingState::Lost,
                 },
                 reason: self.front.last_reason,
