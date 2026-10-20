@@ -25,7 +25,7 @@
 use std::collections::HashMap;
 use std::error::Error;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -46,6 +46,7 @@ const DEPTH_H: usize = 200;
 struct Args {
     scene: PathBuf,
     frames: usize,
+    start: usize,
     lag: usize,
     detect: FeaturePointsConfig,
     follow: TrackPointsConfig,
@@ -59,6 +60,7 @@ fn parse_args() -> BenchResult<Args> {
     let mut args = Args {
         scene,
         frames: 600,
+        start: 0,
         lag: 30,
         detect: FeaturePointsConfig::default(),
         follow: TrackPointsConfig::default(),
@@ -70,6 +72,7 @@ fn parse_args() -> BenchResult<Args> {
         match flag.as_str() {
             "--frames" => args.frames = value()?.parse()?,
             "--lag" => args.lag = value()?.parse()?,
+            "--start" => args.start = value()?.parse()?,
             "--detector" => {
                 args.detect.detector = match value()?.as_str() {
                     "shi_tomasi" => FeatureDetector::ShiTomasi,
@@ -268,8 +271,13 @@ fn main() -> BenchResult<()> {
     let pool = BufferPool::with_limits(8, WIDTH * HEIGHT, 8);
     let mut state = FeatureTracksState::default();
     let mut pixels = vec![0u8; WIDTH * HEIGHT];
-    let mut tracks_at: Vec<HashMap<u64, (f64, f64)>> = Vec::with_capacity(frames);
-    for index in 0..frames {
+    // Frames before `start` are skipped; the tracks index frames by number,
+    // so the earlier entries stay empty.
+    let mut tracks_at: Vec<HashMap<u64, (f64, f64)>> = vec![HashMap::new(); args.start];
+    raw.seek(std::io::SeekFrom::Start(
+        (args.start * WIDTH * HEIGHT) as u64,
+    ))?;
+    for index in args.start..frames {
         raw.read_exact(&mut pixels)?;
         let frame = Arc::new(lease(&pixels, index as u64, &pool, args.companions)?);
         let out = features_track_impl(
@@ -286,10 +294,11 @@ fn main() -> BenchResult<()> {
 
     // Anchor the tracks of each depth frame and follow them with the truth.
     let mut drift: Vec<f64> = Vec::new();
+    let mut lag1: Vec<f64> = Vec::new();
     let mut anchored = 0usize;
     let mut lost = 0usize;
     let mut depth_frames = 0usize;
-    for depth_index in (0..frames).step_by(6) {
+    for depth_index in (args.start..frames).step_by(6) {
         let depth_path = args.scene.join(format!("gt_depth/{depth_index:06}.f32"));
         if !depth_path.exists() || depth_index + args.lag >= frames {
             continue;
@@ -323,7 +332,11 @@ fn main() -> BenchResult<()> {
                     break;
                 };
                 let (pu, pv) = camera.project(to_camera(&poses[t], point));
-                drift.push(((u - pu).powi(2) + (v - pv).powi(2)).sqrt());
+                let d = ((u - pu).powi(2) + (v - pv).powi(2)).sqrt();
+                if lag == 1 {
+                    lag1.push(d);
+                }
+                drift.push(d);
             }
             if ended {
                 lost += 1;
@@ -332,6 +345,14 @@ fn main() -> BenchResult<()> {
     }
 
     drift.sort_by(f64::total_cmp);
+    lag1.sort_by(f64::total_cmp);
+    println!(
+        "  lag 1: n {}, drift median {:.3} px, p90 {:.3} px, < 0.5 px {:.1} %",
+        lag1.len(),
+        percentile(&lag1, 50.0),
+        percentile(&lag1, 90.0),
+        100.0 * lag1.iter().filter(|&&d| d < 0.5).count() as f64 / lag1.len().max(1) as f64
+    );
     let over =
         |px: f64| drift.iter().filter(|&&d| d > px).count() as f64 / drift.len().max(1) as f64;
     println!(
