@@ -19,11 +19,12 @@ use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
     CameraIntrinsics, IntrinsicsSigma, KnownTag, KnownTagPoses, LensModel, OnlineFrame,
     OnlineRefineConfig, OnlineRefinement, PixelCoordinate, PnpRansacConfig, PnpRefineConfig,
-    Point2, Point3, ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCamera, RigPoseConfig,
-    RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RobustLoss,
-    Se3Transform, TagCorners, Translation3, calibrate_camera, calibrate_rig, project_camera_point,
-    refine_online, refine_pose_covariance, refine_pose_lm, se3_compose, se3_identity, se3_inverse,
-    solve_pnp_ransac, solve_square_pnp, square_object_corners, triangulate_point, unproject_pixel,
+    Point2, Point3, ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera,
+    RigPoseConfig, RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView,
+    RobustLoss, Se3Transform, TagCorners, Translation3, calibrate_camera, calibrate_rig,
+    calibrate_rig_warm, project_camera_point, refine_online, refine_pose_covariance,
+    refine_pose_lm, se3_compose, se3_identity, se3_inverse, solve_pnp_ransac, solve_square_pnp,
+    square_object_corners, triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
@@ -31,8 +32,8 @@ use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
 use eidos_estimation::{
     FactorGraph, LandmarkId, PixelObservation, PoseId, PoseSigma, RigCamera as GraphCamera,
-    Sim3Config, Sim3Constraint, Sim3NodeId, Sim3PoseGraph, Solver, SolverConfig, Termination,
-    Timestamp, pose_sigma, reference_pose_covariance, sim3_from_se3,
+    Sim3Config, Sim3Constraint, Sim3NodeId, Sim3PoseGraph, Solver, SolverConfig, Timestamp,
+    pose_sigma, reference_pose_covariance, sim3_from_se3,
 };
 
 use eidos_features::{
@@ -49,6 +50,12 @@ type BoxError = Box<dyn std::error::Error>;
 const KEYFRAME_EVERY: usize = 5;
 /// Bundle-adjustment iterations of a keyframe window.
 const BA_ITERATIONS: u32 = 8;
+/// Levenberg-Marquardt iterations of the tag map's calibration, which starts
+/// from the previous one.
+const TAG_MAP_ITERATIONS: u32 = 50;
+/// The same per frame when a map budget is set: the calibration then runs
+/// a few iterations of each call instead of all of them at once.
+const TAG_MAP_BUDGET_ITERATIONS: u32 = 4;
 /// Commits queued beyond which the map work runs regardless of the budget.
 const MAX_QUEUED_COMMITS: usize = 3;
 const WINDOW_KEYFRAMES: usize = 8;
@@ -931,6 +938,8 @@ struct MapState {
     cov_of: BTreeMap<usize, [[f64; 6]; 6]>,
     ba_ms: Vec<f64>,
     map_runs: Vec<(usize, f64, f64)>,
+    /// The tag map's last calibration with the tag ids its targets were.
+    rig_fit: Option<(Vec<u32>, RigCalibrationFit)>,
     online_calibration: bool,
     online_runs: Vec<OnlineRun>,
     /// 1-sigma of the intrinsics the map last moved to (`None` before the
@@ -994,6 +1003,9 @@ struct MapCtx {
     width: usize,
     height: usize,
     ba_slice: u32,
+    tag_iterations: u32,
+    /// Whether the tag map's calibration starts from its last solution.
+    warm: bool,
 }
 
 /// A frame's committed pose with its sigma and covariance.
@@ -1110,6 +1122,7 @@ impl LiveMapper {
                 cov_of: BTreeMap::new(),
                 ba_ms: Vec::new(),
                 map_runs: Vec::new(),
+                rig_fit: None,
                 online_calibration: config.online_calibration,
                 online_runs: Vec::new(),
                 online_sigma: None,
@@ -1191,6 +1204,12 @@ impl LiveMapper {
             } else {
                 BA_ITERATIONS
             },
+            tag_iterations: if self.map_budget.is_some() {
+                TAG_MAP_BUDGET_ITERATIONS
+            } else {
+                TAG_MAP_ITERATIONS
+            },
+            warm: self.map_budget.is_some(),
         };
         let inputs = MapInputs {
             frame,
@@ -2457,6 +2476,8 @@ impl LiveMapper {
             width: self.width,
             height: self.height,
             ba_slice: BA_ITERATIONS,
+            tag_iterations: TAG_MAP_ITERATIONS,
+            warm: false,
         };
         run_map_jobs(&mut self.map, &mut self.front, &ctx, None).expect("map work finishes");
         let snap = self.snapshot();
@@ -3048,6 +3069,7 @@ fn window_build(
         ref mut poses,
         ref mut keyframes,
         ref mut ba_graph,
+        ref mut solver,
         ref mut ba_poses,
         ref mut ba_points,
         ref mut dirty_points,
@@ -3152,10 +3174,20 @@ fn window_build(
                 }
             }
         }
+        solver.begin(&*ba_graph, &window_config());
         stages.add(frame, "BA graph", ba_start);
     }
     *ba_ms_run = ba_start.elapsed().as_secs_f64() * 1e3;
     Ok(())
+}
+
+/// The window BA's solver settings: its iterations are the ones it runs
+/// across the window's slices.
+fn window_config() -> SolverConfig {
+    SolverConfig {
+        max_iterations: BA_ITERATIONS,
+        ..SolverConfig::default()
+    }
 }
 
 fn window_solve(
@@ -3177,18 +3209,8 @@ fn window_solve(
     }
     let n = (*ba_left).min(ctx.ba_slice);
     let solve_tick = Instant::now();
-    let report = solver.solve(
-        &mut *ba_graph,
-        &SolverConfig {
-            max_iterations: n,
-            ..SolverConfig::default()
-        },
-    );
-    *ba_left = if report.termination == Termination::MaxIterations {
-        *ba_left - n
-    } else {
-        0
-    };
+    solver.resume(&mut *ba_graph, &window_config(), n);
+    *ba_left = if solver.finished() { 0 } else { *ba_left - n };
     *ba_ms_run += solve_tick.elapsed().as_secs_f64() * 1e3;
     stages.add(frame, "BA solve", solve_tick);
     Ok(())
@@ -3283,6 +3305,33 @@ fn window_apply(
     Ok(())
 }
 
+/// `fit` with its targets' indices moved from the tag ids `from` to the ids
+/// `to` (the targets that are gone are dropped): the warm start of a solve
+/// whose tag ids changed.
+fn remap_fit(fit: &RigCalibrationFit, from: &[u32], to: &[u32]) -> RigCalibrationFit {
+    let index = |target: usize| from.get(target).and_then(|id| to.binary_search(id).ok());
+    let mut start = fit.clone();
+    start
+        .static_targets
+        .retain_mut(|pose| match index(pose.target) {
+            Some(target) => {
+                pose.target = target;
+                true
+            }
+            None => false,
+        });
+    start
+        .target_poses
+        .retain_mut(|pose| match index(pose.target) {
+            Some(target) => {
+                pose.target = target;
+                true
+            }
+            None => false,
+        });
+    start
+}
+
 fn tag_map(
     map: &mut MapState,
     front: &mut FrontEnd,
@@ -3302,6 +3351,7 @@ fn tag_map(
         ref mut keyframes,
         ref mut map_runs,
         ref mut points,
+        ref mut rig_fit,
         ref mut dirty_poses,
         ref mut dirty_points,
         ref mut dirty_tags,
@@ -3316,6 +3366,8 @@ fn tag_map(
         side,
         width,
         height,
+        tag_iterations,
+        warm,
         ..
     } = *ctx;
     let placed_now = tags.values().any(|&(_, placed)| placed == frame);
@@ -3354,17 +3406,25 @@ fn tag_map(
             }
         }
         stages.add(frame, "map views", map_tick);
-        if let Ok(fit) = calibrate_rig(
-            &[calibration],
-            &targets,
-            &views,
-            RigCalibrationConfig {
-                loss: RobustLoss::Huber { delta: 1.5 },
-                max_iterations: 50,
-                outlier_threshold_px: 3.0,
-                ..RigCalibrationConfig::default()
-            },
-        ) {
+        // The last solution starts this one; the tags and frames it lacks
+        // are initialised as a cold solve would.
+        let config = RigCalibrationConfig {
+            loss: RobustLoss::Huber { delta: 1.5 },
+            max_iterations: tag_iterations,
+            outlier_threshold_px: 3.0,
+            ..RigCalibrationConfig::default()
+        };
+        // Warm starts only with a budget: by default each solve starts cold, as
+        // before (a warm start moves the tracked trajectory; see the notes).
+        let start = rig_fit
+            .as_ref()
+            .filter(|_| warm)
+            .map(|(old, fit)| remap_fit(fit, old, &ids));
+        let solved = match &start {
+            Some(start) => calibrate_rig_warm(&[calibration], &targets, &views, config, start),
+            None => calibrate_rig(&[calibration], &targets, &views, config),
+        };
+        if let Ok(fit) = solved {
             // A tag the optimization moves far from its current pose had
             // too few sightings to pin it: it keeps its pose, and the
             // keyframe poses are left alone, until more sightings come.
@@ -3376,6 +3436,9 @@ fn tag_map(
                     ) < 0.15
                 })
             });
+            // Only an accepted solution starts the next one; after a rejected
+            // one the next solve starts cold.
+            *rig_fit = consistent.then(|| (ids.clone(), fit.clone()));
             for target in &fit.static_targets {
                 if let Some(entry) = tags.get_mut(&ids[target.target])
                     && distance(
