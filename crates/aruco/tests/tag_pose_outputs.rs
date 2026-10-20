@@ -636,10 +636,15 @@ fn pose_covariance_predicts_the_spread_of_noisy_solutions() {
     let truth = pose(rotation([0.0, 1.0, 0.0], 0.3), [0.05, -0.02, 1.2]);
     let clean = render(&truth, &calibration).expect("visible tag");
     let sigma = 0.5;
-    let predicted = eidos_aruco::pose_covariance(truth, SIDE, &calibration, sigma)
-        .expect("a well-posed tag has a covariance");
+    // Corner noise alone: the default also covers the floor, calibration and
+    // tag size, which this spread check does not model.
+    let noise_only = eidos_aruco::PoseUncertainty::corner_noise_only();
+    let predicted =
+        eidos_aruco::pose_covariance_with(truth, SIDE, &calibration, sigma, &noise_only)
+            .expect("a well-posed tag has a covariance");
     let scaled =
-        eidos_aruco::pose_covariance(truth, SIDE, &calibration, 2.0 * sigma).expect("covariance");
+        eidos_aruco::pose_covariance_with(truth, SIDE, &calibration, 2.0 * sigma, &noise_only)
+            .expect("covariance");
     for i in 0..6 {
         for j in 0..6 {
             assert!(
@@ -671,7 +676,48 @@ fn pose_covariance_predicts_the_spread_of_noisy_solutions() {
 }
 
 #[test]
+fn default_pose_covariance_covers_a_calibration_offset_the_corner_noise_does_not() {
+    // The pose is solved with an assumed calibration that is off by a
+    // self-calibration's usual amount, from exact corners: the error is all
+    // calibration error, which the corner noise alone does not cover.
+    let calibration = pinhole();
+    let mut assumed = calibration;
+    assumed.intrinsics.cx += 10.0;
+    assumed.intrinsics.fx *= 1.005;
+    let truth = pose(rotation([0.0, 1.0, 0.0], 0.3), [0.05, -0.02, 1.2]);
+    let clean = render(&truth, &calibration).expect("visible tag");
+    let solution = solve_tag(3, &clean, &assumed);
+    let estimate = solution.camera_from_tag_best();
+    let sigma = solution.residual_corner_sigma_px();
+    let honest = solution
+        .covariance_best(&assumed, SIDE as f32, sigma)
+        .expect("a covariance");
+    let noise_only = eidos_aruco::pose_covariance_with(
+        estimate,
+        SIDE,
+        &assumed,
+        sigma,
+        &eidos_aruco::PoseUncertainty::corner_noise_only(),
+    )
+    .expect("a covariance");
+    let error = [
+        truth.translation.x - estimate.translation.x,
+        truth.translation.y - estimate.translation.y,
+        truth.translation.z - estimate.translation.z,
+    ];
+    let within =
+        |cov: &[[f64; 6]; 6]| (0..3).all(|i| error[i].abs() <= 3.0 * cov[3 + i][3 + i].sqrt());
+    assert!(within(&honest), "default: error {error:?}, cov {honest:?}");
+    assert!(
+        !within(&noise_only),
+        "the corner noise alone should not cover the calibration error {error:?}"
+    );
+}
+
+#[test]
 fn multi_tag_covariance_predicts_the_spread_of_the_joint_pose() {
+    // Corner noise alone; the default also covers the calibration, tag size
+    // and placement, which this spread check does not model.
     let mut rng = Rng(0x7a9_0004);
     let known = wall_tags();
     let calibration = pinhole();
@@ -683,11 +729,12 @@ fn multi_tag_covariance_predicts_the_spread_of_the_joint_pose() {
     let clean = wall_view(&known, &reference_from_camera, &calibration);
     assert_eq!(clean.len(), 4, "all wall tags visible");
     let sigma = 0.5;
-    let predicted = eidos_aruco::multi_tag_covariance(
+    let predicted = eidos_aruco::multi_tag_covariance_with(
         &joint_truth(&known, &camera_from_reference, &calibration),
         &known,
         &calibration,
         sigma,
+        &eidos_aruco::PoseUncertainty::corner_noise_only(),
     )
     .expect("a joint covariance");
     let mut estimator = MultiTagPoseEstimator::new(known.clone(), MultiTagPoseConfig::default());
