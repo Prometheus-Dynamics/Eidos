@@ -1,6 +1,491 @@
-//! Replays a recorded video through the live mapper (`eidos-mapping`). The
-//! usage and the output are described in `crates/mapping/src/live.rs`.
+//! Replays a recorded video through the live mapper (`eidos-mapping`): the
+//! camera is calibrated from the opening frames (or read from a file), then
+//! every frame goes through `LiveMapper::process`, and the run's record is
+//! written as JSON.
+//!
+//! ```text
+//! live_map_replay RAW[,RAW...] WIDTH HEIGHT --tag-size METRES
+//!     [--dict 16h5|36h11] [--lens pinhole|fisheye] [--calib-frames N]
+//!     [--frames N] [--intrinsics FILE] [--out live.json]
+//! ```
+//!
+//! `--intrinsics FILE` holds a fixed camera (`fx`, `fy`, `cx`, `cy`, `k`:
+//! four distortion terms, as a live output's `camera` object) and skips the
+//! self-calibration. The mapper's behaviour is documented in `eidos-mapping`.
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    eidos_mapping::live::run(eidos_mapping::live::parse()?)
+use std::fs::File;
+use std::io::{BufReader, Read, Write};
+use std::time::Instant;
+
+use eidos_aruco::ArucoDictionaryKind;
+use eidos_calibration::{
+    CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, Point3, Se3Transform,
+    square_object_corners,
+};
+use eidos_detectors::aruco::TrackedTagOutput;
+use eidos_mapping::{
+    CalibrationConfig, CameraSetup, FrameInput, GreyView, LiveMapper, MapRun, MapperConfig,
+    TagCalibrator,
+};
+
+type BoxError = Box<dyn std::error::Error>;
+
+fn main() -> Result<(), BoxError> {
+    run(parse()?)
+}
+
+struct Args {
+    raws: Vec<String>,
+    width: usize,
+    height: usize,
+    tag_size: f64,
+    dictionary: ArucoDictionaryKind,
+    lens: LensModel,
+    calib_frames: usize,
+    /// A fixed camera from a JSON file, instead of calibrating from the tags.
+    intrinsics: Option<String>,
+    frames: usize,
+    out: String,
+    /// Lucas-Kanade window size (OpenCV's `winSize`), pyramid levels, the
+    /// number of tracks kept alive and the corners detected to top them up.
+    lk_window: u32,
+    lk_levels: u8,
+    target_tracks: usize,
+    max_corners: u32,
+    /// Tags are used up to this frame only; after it the camera is tracked
+    /// on features alone (the tags already mapped stay in the map).
+    tags_until: usize,
+    /// Frames `A-B` (inclusive) in which tags are ignored, to test a stretch
+    /// on features alone followed by tags coming back.
+    tags_off: Option<(usize, usize)>,
+}
+
+/// Parses the replay's command line.
+fn parse() -> Result<Args, BoxError> {
+    let mut it = std::env::args().skip(1);
+    let raws = it
+        .next()
+        .ok_or("RAW")?
+        .split(',')
+        .map(str::to_owned)
+        .collect();
+    let width = it.next().ok_or("WIDTH")?.parse()?;
+    let height = it.next().ok_or("HEIGHT")?.parse()?;
+    let mut args = Args {
+        raws,
+        width,
+        height,
+        tag_size: 0.0,
+        dictionary: ArucoDictionaryKind::AprilTag36h11,
+        lens: LensModel::Fisheye,
+        calib_frames: 600,
+        intrinsics: None,
+        frames: usize::MAX,
+        out: "live_map.json".into(),
+        // 11x11 windows and 250 tracks pose as many frames as 21x21 and 350
+        // on the test video, as close to the offline path, in half the time.
+        lk_window: 11,
+        lk_levels: 4,
+        target_tracks: 250,
+        max_corners: 450,
+        tags_until: usize::MAX,
+        tags_off: None,
+    };
+    while let Some(flag) = it.next() {
+        let value = it.next().ok_or("flag value")?;
+        match flag.as_str() {
+            "--tag-size" => args.tag_size = value.parse()?,
+            "--frames" => args.frames = value.parse()?,
+            "--calib-frames" => args.calib_frames = value.parse()?,
+            "--intrinsics" => args.intrinsics = Some(value),
+            "--out" => args.out = value,
+            "--lk-window" => args.lk_window = value.parse()?,
+            "--lk-levels" => args.lk_levels = value.parse()?,
+            "--tracks" => args.target_tracks = value.parse()?,
+            "--corners" => args.max_corners = value.parse()?,
+            "--tags-until" => args.tags_until = value.parse()?,
+            "--tags-off" => {
+                let (a, b) = value.split_once('-').ok_or("--tags-off A-B")?;
+                args.tags_off = Some((a.parse()?, b.parse()?));
+            }
+            "--lens" => {
+                args.lens = match value.as_str() {
+                    "pinhole" => LensModel::Pinhole,
+                    "fisheye" => LensModel::Fisheye,
+                    other => return Err(format!("unknown lens model {other}").into()),
+                }
+            }
+            "--dict" => {
+                args.dictionary = match value.as_str() {
+                    "16h5" => ArucoDictionaryKind::AprilTag16h5,
+                    "36h11" => ArucoDictionaryKind::AprilTag36h11,
+                    other => return Err(format!("unknown dictionary {other}").into()),
+                }
+            }
+            other => return Err(format!("unknown flag {other}").into()),
+        }
+    }
+    if args.tag_size.is_nan() || args.tag_size <= 0.0 {
+        return Err("--tag-size METRES is required".into());
+    }
+    Ok(args)
+}
+
+/// The input files' frames, in order.
+struct FrameReader {
+    readers: Vec<BufReader<File>>,
+    current: usize,
+}
+
+impl FrameReader {
+    fn open(args: &Args) -> Result<Self, BoxError> {
+        let size = args.width * args.height;
+        let readers = args
+            .raws
+            .iter()
+            .map(|p| File::open(p).map(|f| BufReader::with_capacity(size * 2, f)))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            readers,
+            current: 0,
+        })
+    }
+
+    fn next(&mut self, pixels: &mut [u8]) -> bool {
+        while self.current < self.readers.len() {
+            if self.readers[self.current].read_exact(pixels).is_ok() {
+                return true;
+            }
+            self.current += 1;
+        }
+        false
+    }
+}
+
+/// A fixed camera from `path`: its `camera` object if it has one, else the
+/// file's own `fx`, `fy`, `cx`, `cy` and `k` (four distortion terms).
+fn load_intrinsics(path: &str, lens: LensModel) -> Result<CameraCalibration, BoxError> {
+    let json: serde_json::Value =
+        serde_json::from_reader(std::io::BufReader::new(File::open(path)?))?;
+    let camera = json.get("camera").unwrap_or(&json);
+    let number = |v: &serde_json::Value| v.as_f64().ok_or("intrinsics value");
+    let k = camera["k"].as_array().ok_or("intrinsics k")?;
+    Ok(CameraCalibration {
+        intrinsics: CameraIntrinsics {
+            fx: number(&camera["fx"])?,
+            fy: number(&camera["fy"])?,
+            cx: number(&camera["cx"])?,
+            cy: number(&camera["cy"])?,
+            skew: 0.0,
+        },
+        distortion: DistortionCoefficients {
+            k1: number(&k[0])?,
+            k2: number(&k[1])?,
+            k3: number(&k[2])?,
+            k4: number(&k[3])?,
+            ..Default::default()
+        },
+        undistort_iters: 20,
+        lens_model: lens,
+    })
+}
+
+/// Replays the video through the live mapper and writes the JSON record.
+fn run(args: Args) -> Result<(), BoxError> {
+    let size = args.width * args.height;
+
+    // The camera: fixed from a file, or estimated from the opening frames
+    // (replayed below, since the live run starts again from frame 0).
+    let setup = match &args.intrinsics {
+        Some(path) => {
+            let calibration = load_intrinsics(path, args.lens)?;
+            let k = calibration.intrinsics;
+            eprintln!(
+                "fixed intrinsics from {path} ({:?}): fx {:.1} fy {:.1} cx {:.1} cy {:.1}",
+                args.lens, k.fx, k.fy, k.cx, k.cy
+            );
+            CameraSetup::Known(calibration)
+        }
+        None => {
+            let mut calibrator = TagCalibrator::new(CalibrationConfig {
+                tag_size_m: args.tag_size,
+                dictionary: args.dictionary,
+                lens: args.lens,
+                width: args.width,
+                height: args.height,
+            });
+            let mut reader = FrameReader::open(&args)?;
+            let mut pixels = vec![0u8; size];
+            for _ in 0..args.calib_frames {
+                if !reader.next(&mut pixels) {
+                    break;
+                }
+                calibrator.observe(grey_view(&pixels, args.width, args.height), None)?;
+            }
+            let fit = calibrator.finish()?;
+            let k = fit.calibration.intrinsics;
+            eprintln!(
+                "calibrated ({:?}) from {} tag views of the first {} frames: fx {:.1} fy {:.1} cx {:.1} cy {:.1}, rms {:.3} px",
+                args.lens, fit.views, args.calib_frames, k.fx, k.fy, k.cx, k.cy, fit.rms_px
+            );
+            CameraSetup::Estimated(fit)
+        }
+    };
+    let calibration = setup.calibration();
+
+    // The live run, from the first frame again.
+    let mut config = MapperConfig::new(args.tag_size, args.width, args.height);
+    config.tracker.dictionary = args.dictionary;
+    config.tracker.lk_window = args.lk_window;
+    config.tracker.lk_levels = args.lk_levels;
+    config.tracker.target_tracks = args.target_tracks;
+    config.tracker.max_corners = args.max_corners;
+    config.evidence_ranges = parse_ranges(std::env::var("LIVE_EVIDENCE").ok().as_deref());
+    let mut mapper = LiveMapper::new(config, setup);
+    let mut reader = FrameReader::open(&args)?;
+    let mut pixels = vec![0u8; size];
+    let started = Instant::now();
+    let mut frame = 0usize;
+    // Tags are the mapper's own detections, or none (an empty detector output).
+    let no_tags = TrackedTagOutput::default();
+    while frame < args.frames && reader.next(&mut pixels) {
+        let tags_off = args.tags_off.is_some_and(|(a, b)| (a..=b).contains(&frame));
+        let tags = if frame > args.tags_until || tags_off {
+            Some(&no_tags)
+        } else {
+            None
+        };
+        mapper.process(FrameInput {
+            t_ns: frame as i64 * 33_333_333,
+            grey: grey_view(&pixels, args.width, args.height),
+            tags,
+        })?;
+        frame += 1;
+    }
+    let total_s = started.elapsed().as_secs_f64();
+    let run = mapper.finish();
+    let MapRun {
+        ba_ms,
+        frame_ms,
+        live,
+        loop_closures,
+        loop_edges,
+        map_runs,
+        points_tracked,
+        points_culled,
+        points,
+        refined,
+        tags: map_tags,
+        stage_ms,
+        evidence,
+        failures,
+        relocalized,
+        calibration: calibration_info,
+        ..
+    } = run;
+    let mut sorted = frame_ms.clone();
+    sorted.sort_by(f64::total_cmp);
+    let pct = |p: f64| sorted[((sorted.len() as f64 - 1.0) * p) as usize];
+    let by_source = |name: &str| live.iter().filter(|l| l.source == name).count();
+    eprintln!(
+        "live run: {frame} frames in {total_s:.1} s; per frame p50 {:.1} ms p90 {:.1} ms ({}, one core)",
+        pct(0.5),
+        pct(0.9),
+        std::env::consts::ARCH
+    );
+    eprintln!(
+        "posed {} of {frame} frames: tags {}, tags and features {}, features only {}, relocalized on tags {}, on features {} ({relocalized} attempts kept)",
+        live.len(),
+        by_source("tags"),
+        by_source("tags and features"),
+        by_source("features only"),
+        by_source("tags (relocalized)"),
+        by_source("features (relocalized)")
+    );
+    eprintln!(
+        "map: {} tags, {} points shown ({} tracked, {} culled)",
+        map_tags.len(),
+        points.len(),
+        points_tracked,
+        points_culled
+    );
+    eprintln!("failures: {failures:?}");
+    eprintln!("stages ({}, one core):", std::env::consts::ARCH);
+    stage_ms.report(frame);
+    let map_total: f64 = map_runs.iter().map(|m| m.1).sum();
+    eprintln!(
+        "map optimizations: {} runs, {:.1} s in total, last rms {:.3} px",
+        map_runs.len(),
+        map_total / 1e3,
+        map_runs.last().map_or(0.0, |m| m.2)
+    );
+
+    // Streamed record by record: the whole document is never held as one
+    // value tree. Keys are written in the order a sorted object would have.
+    let side = args.tag_size;
+    let mut out = std::io::BufWriter::new(File::create(&args.out)?);
+    out.write_all(b"{")?;
+    let mut sep = "";
+    let mut field = |out: &mut std::io::BufWriter<File>, key: &str| -> Result<(), BoxError> {
+        out.write_all(format!("{sep}\"{key}\":").as_bytes())?;
+        sep = ",";
+        Ok(())
+    };
+    field(&mut out, "ba_ms")?;
+    serde_json::to_writer(&mut out, &ba_ms)?;
+    field(&mut out, "camera")?;
+    serde_json::to_writer(
+        &mut out,
+        &serde_json::json!({
+            "fx": calibration.intrinsics.fx, "fy": calibration.intrinsics.fy,
+            "cx": calibration.intrinsics.cx, "cy": calibration.intrinsics.cy,
+            "k": [calibration.distortion.k1, calibration.distortion.k2, calibration.distortion.k3, calibration.distortion.k4],
+            "calibration_rms_px": calibration_info.rms_px,
+            "calib_frames": calibration_info.frames,
+        }),
+    )?;
+    field(&mut out, "evidence")?;
+    serde_json::to_writer(&mut out, &evidence)?;
+    field(&mut out, "frame_ms")?;
+    serde_json::to_writer(&mut out, &frame_ms)?;
+    field(&mut out, "frames")?;
+    serde_json::to_writer(&mut out, &frame)?;
+    field(&mut out, "height")?;
+    serde_json::to_writer(&mut out, &args.height)?;
+    field(&mut out, "live")?;
+    out.write_all(b"[")?;
+    for (n, l) in live.iter().enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        let mut entry = serde_json::json!({
+            "frame": l.frame,
+            "rotation": l.pose.rotation.m,
+            "position": [l.pose.translation.x, l.pose.translation.y, l.pose.translation.z],
+            "tags": l.tags,
+            "points": l.points,
+            "rms_px": l.rms_px,
+            "source": l.source,
+            "sigma_pos": l.sigma.position_m,
+            "sigma_rot_deg": l.sigma.rotation_deg,
+        });
+        if l.hyps.len() >= 2 {
+            entry["hyps"] = l.hyps.iter().map(|h| serde_json::json!({
+                "position": [h.pose.translation.x, h.pose.translation.y, h.pose.translation.z],
+                "rotation": h.pose.rotation.m,
+                "weight": h.weight,
+                "rms_px": h.rms_px,
+                "kept": h.kept,
+                "source": h.source,
+            })).collect::<Vec<_>>().into();
+        }
+        if !l.why.is_empty() {
+            entry["chosen"] = l.chosen.into();
+            entry["why"] = l.why.clone().into();
+        }
+        serde_json::to_writer(&mut out, &entry)?;
+    }
+    out.write_all(b"]")?;
+    field(&mut out, "loop_closures")?;
+    serde_json::to_writer(&mut out, &loop_closures)?;
+    field(&mut out, "loop_edges")?;
+    serde_json::to_writer(
+        &mut out,
+        &loop_edges
+            .iter()
+            .map(|&(from, to, accepted, weight)| {
+                serde_json::json!({"from": from, "to": to, "accepted": accepted, "weight": weight})
+            })
+            .collect::<Vec<_>>(),
+    )?;
+    field(&mut out, "map_runs")?;
+    serde_json::to_writer(&mut out, &map_runs)?;
+    field(&mut out, "platform")?;
+    serde_json::to_writer(&mut out, std::env::consts::ARCH)?;
+    field(&mut out, "points")?;
+    out.write_all(b"[")?;
+    for (n, p) in points.iter().enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(
+            &mut out,
+            &[p.p.x, p.p.y, p.p.z, f64::from(p.grey), p.created as f64],
+        )?;
+    }
+    out.write_all(b"]")?;
+    field(&mut out, "refined")?;
+    out.write_all(b"[")?;
+    for (n, p) in refined.iter().enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(
+            &mut out,
+            &serde_json::json!({
+                "frame": p.frame,
+                "position": [p.pose.translation.x, p.pose.translation.y, p.pose.translation.z],
+                "rotation": p.pose.rotation.m,
+                "sigma_pos": p.sigma.position_m,
+                "sigma_rot_deg": p.sigma.rotation_deg,
+            }),
+        )?;
+    }
+    out.write_all(b"]")?;
+    field(&mut out, "stage_ms")?;
+    stage_ms.write_json(&mut out)?;
+    field(&mut out, "tag_size")?;
+    serde_json::to_writer(&mut out, &side)?;
+    field(&mut out, "tags")?;
+    out.write_all(b"[")?;
+    for (n, t) in map_tags.iter().enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(
+            &mut out,
+            &serde_json::json!({
+                "id": t.id,
+                "placed": t.placed,
+                "corners": square_object_corners(side).map(|c| apply(&t.pose, c)).iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>(),
+            }),
+        )?;
+    }
+    out.write_all(b"]")?;
+    field(&mut out, "width")?;
+    serde_json::to_writer(&mut out, &args.width)?;
+    out.write_all(b"}")?;
+    out.flush()?;
+    eprintln!("wrote {}", args.out);
+    Ok(())
+}
+
+fn apply(t: &Se3Transform, p: Point3) -> Point3 {
+    let m = t.rotation.m;
+    Point3 {
+        x: m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z + t.translation.x,
+        y: m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z + t.translation.y,
+        z: m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z + t.translation.z,
+    }
+}
+
+/// The replay's frames are dense: stride equals width.
+fn grey_view(pixels: &[u8], width: usize, height: usize) -> GreyView<'_> {
+    GreyView {
+        data: pixels,
+        width,
+        height,
+        stride: width,
+    }
+}
+
+/// Parses `LIVE_EVIDENCE` ("1299,1865,400-1100") into inclusive frame ranges.
+fn parse_ranges(spec: Option<&str>) -> Vec<(usize, usize)> {
+    spec.unwrap_or("")
+        .split(',')
+        .filter_map(|part| {
+            let (a, b) = part.split_once('-').unwrap_or((part, part));
+            Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
+        })
+        .collect()
 }

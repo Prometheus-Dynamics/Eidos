@@ -1,0 +1,217 @@
+//! The mapper on a synthetic sequence: a pinhole camera slides past one tag
+//! and the tag's corners are given as external detections. The frames are
+//! blank: tags alone pose the camera.
+
+use eidos_aruco::{
+    ArucoDetection2d, ArucoDetections, ArucoQuad, PointF, PointI, RefinedCorners, RefinedQuad,
+    ValidatedDetections,
+};
+use eidos_calibration::{
+    CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, square_object_corners,
+};
+use eidos_detectors::aruco::TrackedTagOutput;
+use eidos_mapping::{CameraSetup, FrameInput, GreyView, LiveMapper, MapSnapshot, MapperConfig};
+
+const W: usize = 640;
+const H: usize = 480;
+const TAG_SIDE: f64 = 0.2;
+
+fn camera() -> CameraCalibration {
+    CameraCalibration {
+        intrinsics: CameraIntrinsics {
+            fx: 500.0,
+            fy: 500.0,
+            cx: 320.0,
+            cy: 240.0,
+            skew: 0.0,
+        },
+        distortion: DistortionCoefficients::default(),
+        undistort_iters: 20,
+        lens_model: LensModel::Pinhole,
+    }
+}
+
+/// The detections seen from the camera at `x` (the camera one metre in front of
+/// the tags at z = 0, looking along +z). Each tag is `(id, x offset)`.
+fn detections(x: f64, tags: &[(u32, f64)]) -> TrackedTagOutput {
+    let intrinsics = camera().intrinsics;
+    let mut kept = Vec::new();
+    let mut refined = Vec::new();
+    for &(id, offset) in tags {
+        let corners = square_object_corners(TAG_SIDE).map(|c| {
+            let (dx, dy, dz) = (c.x + offset - x, c.y, c.z + 1.0);
+            PointF {
+                x: (intrinsics.fx * dx / dz + intrinsics.cx) as f32,
+                y: (intrinsics.fy * dy / dz + intrinsics.cy) as f32,
+            }
+        });
+        let pixels = corners.map(|p| PointI {
+            x: p.x.round() as i32,
+            y: p.y.round() as i32,
+        });
+        kept.push(ArucoDetection2d {
+            id,
+            rotation: 0,
+            hamming_distance: 0,
+            quad: ArucoQuad { corners: pixels },
+        });
+        refined.push(RefinedQuad {
+            corners,
+            refined: true,
+        });
+    }
+    TrackedTagOutput {
+        validated: ValidatedDetections {
+            kept: ArucoDetections { items: kept },
+            rejected: Vec::new(),
+        },
+        corners: RefinedCorners::default(),
+        refined: RefinedCorners { items: refined },
+    }
+}
+
+fn blank() -> Vec<u8> {
+    vec![0u8; W * H]
+}
+
+#[test]
+fn deltas_apply_to_the_snapshot_and_the_pose_is_found() {
+    let cal = camera();
+    let mut mapper = LiveMapper::new(MapperConfig::new(TAG_SIDE, W, H), CameraSetup::Known(cal));
+    let pixels = blank();
+    let mut deltas = Vec::new();
+    let mut last_x = 0.0;
+    for k in 0..30 {
+        let x = -0.5 + 0.03 * k as f64;
+        last_x = x;
+        let tags = detections(x, &[(7, 0.0)]);
+        let out = mapper
+            .process(FrameInput {
+                t_ns: k * 33_333_333,
+                grey: GreyView {
+                    data: &pixels,
+                    width: W,
+                    height: H,
+                    stride: W,
+                },
+                tags: Some(&tags),
+            })
+            .expect("a valid frame");
+        deltas.push(out.delta.clone());
+        if k == 29 {
+            let pose = out.pose.expect("the tag poses every frame");
+            let t = pose.reference_from_camera.translation;
+            assert!((t.x - x).abs() < 0.05, "x {} vs {x}", t.x);
+            assert!((t.z + 1.0).abs() < 0.05, "z {}", t.z);
+        }
+    }
+    let _ = last_x;
+    let snapshot: MapSnapshot = mapper.snapshot();
+    assert_eq!(snapshot.seq, 30);
+    let mut replay = MapSnapshot::empty(snapshot.calibration, snapshot.camera, snapshot.tag_size_m);
+    for d in &deltas {
+        replay.apply(d);
+    }
+    assert_eq!(replay, snapshot, "the deltas rebuild the snapshot");
+    assert_eq!(snapshot.tags.len(), 1);
+    assert_eq!(snapshot.trajectory.len(), 30);
+}
+
+#[test]
+fn bad_frames_are_recoverable_and_the_mapper_stays_usable() {
+    let mut mapper = LiveMapper::new(
+        MapperConfig::new(TAG_SIDE, W, H),
+        CameraSetup::Known(camera()),
+    );
+    let pixels = blank();
+    let tags = detections(0.0, &[(7, 0.0)]);
+    let short = GreyView {
+        data: &pixels[..W],
+        width: W,
+        height: H,
+        stride: W,
+    };
+    let err = mapper
+        .process(FrameInput {
+            t_ns: 0,
+            grey: short,
+            tags: Some(&tags),
+        })
+        .expect_err("a short buffer is refused");
+    assert!(err.is_recoverable());
+    let ok = GreyView {
+        data: &pixels,
+        width: W,
+        height: H,
+        stride: W,
+    };
+    assert!(
+        mapper
+            .process(FrameInput {
+                t_ns: 0,
+                grey: ok,
+                tags: Some(&tags)
+            })
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_known_layout_puts_the_outputs_in_its_frame() {
+    use eidos_calibration::{KnownTag, KnownTagPoses, Se3Transform, Translation3, se3_identity};
+    // Two tags 0.5 m apart on the map; the layout puts them 1 m along x.
+    let layout_at = |x: f64| {
+        let mut pose = se3_identity();
+        pose.translation = Translation3 { x, y: 0.0, z: 0.0 };
+        pose
+    };
+    let layout = KnownTagPoses::new(vec![
+        KnownTag {
+            id: 7,
+            side: TAG_SIDE,
+            reference_from_tag: layout_at(1.0),
+        },
+        KnownTag {
+            id: 8,
+            side: TAG_SIDE,
+            reference_from_tag: layout_at(1.5),
+        },
+    ]);
+    let mut config = MapperConfig::new(TAG_SIDE, W, H);
+    config.reference = Some(layout);
+    let mut mapper = LiveMapper::new(config, CameraSetup::Known(camera()));
+    let pixels = blank();
+    let mut last = None;
+    for k in 0..40 {
+        let x = -0.4 + 0.02 * k as f64;
+        let tags = detections(x, &[(7, 0.0), (8, 0.5)]);
+        let out = mapper
+            .process(FrameInput {
+                t_ns: k * 33_333_333,
+                grey: GreyView {
+                    data: &pixels,
+                    width: W,
+                    height: H,
+                    stride: W,
+                },
+                tags: Some(&tags),
+            })
+            .expect("a valid frame");
+        last = Some((x, out.alignment, out.pose.map(|p| p.reference_from_camera)));
+    }
+    let (x, alignment, pose) = last.expect("frames ran");
+    assert!(alignment.aligned, "two placed tags align the map");
+    assert_eq!(alignment.matched_tags, 2);
+    assert!(
+        alignment.residual_m < 0.05,
+        "residual {}",
+        alignment.residual_m
+    );
+    let pose: Se3Transform = pose.expect("posed");
+    // The camera is at x in the map, which is x + 1 in the layout's frame.
+    assert!(
+        (pose.translation.x - (x + 1.0)).abs() < 0.05,
+        "layout x {}",
+        pose.translation.x
+    );
+}
