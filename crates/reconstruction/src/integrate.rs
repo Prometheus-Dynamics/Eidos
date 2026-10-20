@@ -390,12 +390,19 @@ impl TsdfIntegrator {
                 if !(weight > 0.0 && weight.is_finite()) {
                     continue;
                 }
+                let z = p[2] as f32;
+                // The interpolated depth lies within `depth_tolerance` of
+                // the nearest one, and `range_per_depth` is at least 1, so
+                // a voxel this far behind the surface is always skipped
+                // below: stop before the interpolation and the square root.
+                if depth + depth_tolerance - z < -truncation {
+                    continue;
+                }
                 if let Some(smooth) =
                     bilinear_depth(image, pixel.u, pixel.v, depth_tolerance, &config)
                 {
                     depth = smooth;
                 }
-                let z = p[2] as f32;
                 let range_per_depth =
                     ((p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt() / p[2]) as f32;
                 let sdf = (depth - z) * range_per_depth;
