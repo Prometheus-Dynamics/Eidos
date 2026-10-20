@@ -605,6 +605,39 @@ fn pyramid_companions_track_like_reduced_levels() {
 }
 
 #[test]
+fn tracks_follow_a_large_shift_per_frame() {
+    // About 20 px per frame: the LK pyramid covers it, and most tracks follow.
+    let (width, height) = (240u32, 160u32);
+    let config = detect_config();
+    let follow = TrackPointsConfig::default();
+    let mut state = FeatureTracksState::default();
+    for tick in 0..4 {
+        let frame = shifted(width, height, 20.0 * tick as f32, 0.0);
+        let out = features_track_impl(
+            frame,
+            None,
+            config,
+            follow,
+            ReplenishConfig::default(),
+            &mut state,
+        )
+        .expect("tick");
+        if tick > 0 {
+            let followed = out
+                .tracks
+                .iter()
+                .filter(|t| t.status.name() == "tracked")
+                .count();
+            assert!(
+                followed * 10 >= out.tracks.len() * 7,
+                "tick {tick}: {followed} of {} tracked",
+                out.tracks.len()
+            );
+        }
+    }
+}
+
+#[test]
 fn the_mask_limits_new_tracks() {
     let (width, height) = (240u32, 160u32);
     let frame = Arc::new(grey(width, height, texture));
