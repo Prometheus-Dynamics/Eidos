@@ -1,0 +1,610 @@
+//! Feature points and feature tracks: `features.detect_points` and
+//! `features.track`.
+//!
+//! `features.detect_points` takes the corners of a frame (Shi-Tomasi or
+//! Harris through `GoodFeatures`, or FAST through `FastDetector`), keeps the
+//! strongest ones at least `min_distance` apart, and spreads them over a grid
+//! of `cell_size` pixel cells: at most `max_per_cell` in a cell, and the
+//! cells without a point are filled first. The points come out as
+//! `eidos:image_points`. A `mask` (a frame-size `eidos:mask`) keeps only the
+//! corners on its foreground, which is how a region of interest is given.
+//!
+//! `features.track` keeps tracks across frames. Each tick it follows the
+//! previous tick's points into this frame with the pyramidal Lucas-Kanade
+//! tracker of `motion.track_points` (the same `TrackPointsConfig`), drops
+//! the points that failed, left the frame or came out non-finite, and, when
+//! fewer than `max_points` are left, detects corners and adds them: first in
+//! grid cells with no track, then in cells below `max_per_cell`, and always
+//! at least `min_distance` from every live track. A track keeps its id for
+//! its whole life; ids count up and are never reused. The output is
+//! `eidos:feature_tracks`.
+//!
+//! Both nodes keep their detector, tracker and buffers in their state, and
+//! reuse their output values, so a steady stream allocates nothing per tick.
+//! `features.track` is stateful and not `shareable`: its tracks outlive the
+//! frame, as the tracked detector's do.
+
+use std::sync::Arc;
+
+use daedalus::macros::node;
+use daedalus::runtime::NodeError;
+use daedalus::{DaedalusToValue, DaedalusTypeExpr, NodeConfig};
+use eidos_core::{EidosResult, FrameLease};
+use eidos_features::{
+    FastConfig, FastDetector, FastType, GoodFeatures, GoodFeaturesConfig, GreyImage, KeyPoint,
+};
+use eidos_motion::catalog::PreviousLuma;
+use eidos_motion::{
+    FlowVector, FrameGeneration, MotionPoint, SparseFlowObservation, SparseFlowStatus,
+    SparseLucasKanade, SparseLucasKanadeArgs,
+};
+use serde::{Deserialize, Serialize};
+
+use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
+use crate::tracking::TrackPointsConfig;
+use crate::types::{
+    FeatureTrack, FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, ImagePoint, ImagePoints,
+    Mask,
+};
+
+/// The corner measure of the feature detector.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    DaedalusTypeExpr,
+    DaedalusToValue,
+    Serialize,
+    Deserialize,
+)]
+#[daedalus(type_key = "eidos:feature_detector")]
+pub enum FeatureDetector {
+    /// Shi-Tomasi: the smaller eigenvalue of the gradient matrix. The default.
+    #[serde(rename = "shi_tomasi")]
+    ShiTomasi,
+    /// The Harris measure (`k` = 0.04).
+    #[serde(rename = "harris")]
+    Harris,
+    /// FAST 9/16 with non-maximum suppression, ranked by its score.
+    #[serde(rename = "fast")]
+    Fast,
+}
+
+/// Detection and spread of `features.detect_points` and `features.track`.
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct FeaturePointsConfig {
+    #[port(
+        default = "shi_tomasi",
+        description = "Corner measure: Shi-Tomasi, Harris or FAST."
+    )]
+    pub detector: FeatureDetector,
+    #[port(
+        default = 200,
+        min = 1,
+        max = 100000,
+        description = "Most points kept (the target count of features.track)."
+    )]
+    pub max_points: u32,
+    #[port(
+        default = 8.0,
+        min = 1.0,
+        max = 4096.0,
+        description = "Points are at least this far apart, in pixels."
+    )]
+    pub min_distance: f64,
+    #[port(
+        default = 0.01,
+        min = 0.000001,
+        max = 1.0,
+        description = "Shi-Tomasi and Harris: corners weaker than this fraction of the strongest are dropped."
+    )]
+    pub quality_level: f64,
+    #[port(
+        default = 3,
+        min = 1,
+        max = 31,
+        description = "Shi-Tomasi and Harris: side of the gradient-sum window."
+    )]
+    pub block_size: u32,
+    #[port(
+        default = 20,
+        min = 0,
+        max = 255,
+        description = "FAST: brightness difference a circle pixel needs."
+    )]
+    pub fast_threshold: u8,
+    #[port(
+        default = 32,
+        min = 1,
+        max = 4096,
+        description = "Side of the grid cells the points are spread over, in pixels."
+    )]
+    pub cell_size: u32,
+    #[port(
+        default = 2,
+        min = 1,
+        max = 256,
+        description = "Most points in one grid cell; cells without a point are filled first."
+    )]
+    pub max_per_cell: u32,
+}
+
+impl Default for FeaturePointsConfig {
+    fn default() -> Self {
+        Self {
+            detector: FeatureDetector::ShiTomasi,
+            max_points: 200,
+            min_distance: 8.0,
+            quality_level: 0.01,
+            block_size: 3,
+            fast_threshold: 20,
+            cell_size: 32,
+            max_per_cell: 2,
+        }
+    }
+}
+
+/// The Harris `k` of `FeatureDetector::Harris`.
+const HARRIS_K: f32 = 0.04;
+
+/// A corner detector built from a [`FeaturePointsConfig`].
+enum Detector {
+    // Boxed: a detector is built once per configuration, not per tick.
+    Corners(Box<GoodFeatures>),
+    Fast(Box<FastDetector>),
+}
+
+impl Detector {
+    fn new(config: &FeaturePointsConfig) -> Self {
+        match config.detector {
+            FeatureDetector::Fast => Self::Fast(Box::new(FastDetector::new(FastConfig {
+                threshold: config.fast_threshold,
+                nonmax_suppression: true,
+                kind: FastType::Type9_16,
+            }))),
+            detector => Self::Corners(Box::new(GoodFeatures::new(GoodFeaturesConfig {
+                // Every corner: the spread below picks from all of them.
+                max_corners: 0,
+                quality_level: config.quality_level,
+                min_distance: config.min_distance,
+                block_size: config.block_size,
+                use_harris: detector == FeatureDetector::Harris,
+                harris_k: HARRIS_K,
+            }))),
+        }
+    }
+
+    fn detect(&mut self, frame: &FrameLease, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
+        match self {
+            Self::Corners(detector) => detector.detect_frame(frame, out),
+            Self::Fast(detector) => detector.detect_frame(frame, out),
+        }
+    }
+}
+
+/// The corners of `frame`, strongest first, into `candidates`.
+fn corners(
+    stage: &mut CachedStage<FeaturePointsConfig, Detector>,
+    config: FeaturePointsConfig,
+    frame: &FrameLease,
+    candidates: &mut Vec<KeyPoint>,
+) -> Result<(), NodeError> {
+    let detector = stage.get(config, Detector::new);
+    detector.detect(frame, candidates).map_err(node_error)?;
+    // Unstable: the stable sort allocates a scratch buffer. Equal responses
+    // come out in a fixed order all the same.
+    candidates.sort_unstable_by(|a, b| b.response.total_cmp(&a.response));
+    Ok(())
+}
+
+/// `mask` as a grey image of the frame's size; a mask of another size is an
+/// error.
+fn mask_image(
+    mask: Option<&Mask>,
+    width: u32,
+    height: u32,
+) -> Result<Option<GreyImage<'_>>, NodeError> {
+    let Some(mask) = mask else {
+        return Ok(None);
+    };
+    if frame_size(mask.mask.as_frame()) != (width, height) {
+        return Err(NodeError::Handler(
+            "the feature mask must cover the frame at full size".to_owned(),
+        ));
+    }
+    GreyImage::from_frame(mask.mask.as_frame())
+        .map(Some)
+        .map_err(node_error)
+}
+
+const NO_LINK: u32 = u32::MAX;
+
+/// What is already taken in a frame, and the grid selection over it: a
+/// distance grid for the minimum distance and a spread grid counting the
+/// points per cell.
+#[derive(Default)]
+pub struct Selection {
+    min_distance_sq: f32,
+    distance_cell: usize,
+    distance_width: usize,
+    distance_height: usize,
+    /// Per distance cell, the last point taken into it; then a link per point.
+    heads: Vec<u32>,
+    links: Vec<u32>,
+    points: Vec<(f32, f32)>,
+    spread_cell: usize,
+    spread_width: usize,
+    spread_height: usize,
+    spread: Vec<u32>,
+    /// Which candidates the current fill took.
+    accepted: Vec<bool>,
+}
+
+impl Selection {
+    /// Empties the selection for a `width` x `height` frame.
+    fn begin(&mut self, width: u32, height: u32, min_distance: f64, spread_cell: u32) {
+        // Cells of at least the minimum distance, so a point that is too near
+        // lies in one of the 3x3 cells around.
+        self.distance_cell = min_distance.ceil().max(1.0) as usize;
+        self.min_distance_sq = (min_distance * min_distance) as f32;
+        self.distance_width = (width as usize).div_ceil(self.distance_cell);
+        self.distance_height = (height as usize).div_ceil(self.distance_cell);
+        self.heads.clear();
+        self.heads
+            .resize(self.distance_width * self.distance_height, NO_LINK);
+        self.links.clear();
+        self.points.clear();
+        self.spread_cell = spread_cell as usize;
+        self.spread_width = (width as usize).div_ceil(self.spread_cell);
+        self.spread_height = (height as usize).div_ceil(self.spread_cell);
+        self.spread.clear();
+        self.spread
+            .resize(self.spread_width * self.spread_height, 0);
+    }
+
+    fn distance_cell_of(&self, x: f32, y: f32) -> (usize, usize) {
+        let cell = self.distance_cell as f32;
+        (
+            ((x / cell) as usize).min(self.distance_width - 1),
+            ((y / cell) as usize).min(self.distance_height - 1),
+        )
+    }
+
+    fn spread_index(&self, x: f32, y: f32) -> usize {
+        let cell = self.spread_cell as f32;
+        let sx = ((x / cell) as usize).min(self.spread_width - 1);
+        let sy = ((y / cell) as usize).min(self.spread_height - 1);
+        sy * self.spread_width + sx
+    }
+
+    /// Whether no taken point lies closer than the minimum distance to (x, y).
+    fn clear_of(&self, x: f32, y: f32) -> bool {
+        let (cx, cy) = self.distance_cell_of(x, y);
+        for gy in cy.saturating_sub(1)..=(cy + 1).min(self.distance_height - 1) {
+            for gx in cx.saturating_sub(1)..=(cx + 1).min(self.distance_width - 1) {
+                let mut link = self.heads[gy * self.distance_width + gx];
+                while link != NO_LINK {
+                    let (px, py) = self.points[link as usize];
+                    let (dx, dy) = (x - px, y - py);
+                    if dx * dx + dy * dy < self.min_distance_sq {
+                        return false;
+                    }
+                    link = self.links[link as usize];
+                }
+            }
+        }
+        true
+    }
+
+    /// Takes the point (x, y) as occupied.
+    fn occupy(&mut self, x: f32, y: f32) {
+        let (cx, cy) = self.distance_cell_of(x, y);
+        let cell = cy * self.distance_width + cx;
+        let index = self.points.len() as u32;
+        self.links.push(self.heads[cell]);
+        self.heads[cell] = index;
+        self.points.push((x, y));
+        let spread = self.spread_index(x, y);
+        self.spread[spread] += 1;
+    }
+
+    /// Takes candidates in order, up to `budget` of them and at most
+    /// `max_per_cell` per spread cell: a first pass takes the candidates whose
+    /// cell has no point yet, a second the ones whose cell is below
+    /// `max_per_cell`. Candidates off the `mask` foreground, or within the
+    /// minimum distance of a taken point, are skipped. The taken positions
+    /// go to `chosen`.
+    fn fill(
+        &mut self,
+        candidates: &[KeyPoint],
+        mask: Option<&GreyImage<'_>>,
+        budget: usize,
+        max_per_cell: u32,
+        chosen: &mut Vec<(f32, f32)>,
+    ) {
+        chosen.clear();
+        self.accepted.clear();
+        self.accepted.resize(candidates.len(), false);
+        for pass in 0..2 {
+            for (i, candidate) in candidates.iter().enumerate() {
+                if chosen.len() >= budget {
+                    return;
+                }
+                if self.accepted[i] {
+                    continue;
+                }
+                let (x, y) = (candidate.x, candidate.y);
+                if mask.is_some_and(|mask| mask.at(x as usize, y as usize) == 0) {
+                    continue;
+                }
+                let spread = self.spread[self.spread_index(x, y)];
+                let room = if pass == 0 {
+                    spread == 0
+                } else {
+                    spread < max_per_cell
+                };
+                if !room || !self.clear_of(x, y) {
+                    continue;
+                }
+                self.occupy(x, y);
+                self.accepted[i] = true;
+                chosen.push((x, y));
+            }
+        }
+    }
+}
+
+/// `features.detect_points`: the state of the detector and the selection.
+#[derive(Default)]
+pub struct DetectPointsState {
+    detector: CachedStage<FeaturePointsConfig, Detector>,
+    candidates: Vec<KeyPoint>,
+    selection: Selection,
+    chosen: Vec<(f32, f32)>,
+    outputs: OutputPool<ImagePoints>,
+}
+
+/// Grid-spread corners of the frame as image points (`eidos:image_points`):
+/// the points are in the order they were taken, strongest first within each
+/// of the two passes that spread them over the grid. `mask` keeps only the
+/// corners on its foreground.
+#[node(
+    id = "features.detect_points",
+    summary = "Grid-spread corners of the frame (Shi-Tomasi, Harris or FAST) as image points, at least a minimum distance apart",
+    inputs("frame", "mask", config = FeaturePointsConfig),
+    outputs("points"),
+    state(DetectPointsState),
+    shareable
+)]
+pub fn features_detect_points(
+    frame: Arc<FrameLease>,
+    mask: Option<&Mask>,
+    config: FeaturePointsConfig,
+    state: &mut DetectPointsState,
+) -> Result<Arc<ImagePoints>, NodeError> {
+    wait_complete(&frame)?;
+    let (width, height) = frame_size(&frame);
+    let mask = mask_image(mask, width, height)?;
+    let DetectPointsState {
+        detector,
+        candidates,
+        selection,
+        chosen,
+        outputs,
+    } = state;
+    corners(detector, config, &frame, candidates)?;
+    selection.begin(width, height, config.min_distance, config.cell_size);
+    selection.fill(
+        candidates,
+        mask.as_ref(),
+        config.max_points as usize,
+        config.max_per_cell,
+        chosen,
+    );
+    outputs.fill(
+        || Ok::<_, NodeError>(ImagePoints::default()),
+        |out| {
+            out.points.clear();
+            out.points.extend(chosen.iter().map(|&(x, y)| ImagePoint {
+                x: f64::from(x),
+                y: f64::from(y),
+            }));
+            Ok::<(), NodeError>(())
+        },
+    )
+}
+
+/// A live track as the node keeps it between ticks.
+#[derive(Clone, Copy, Debug)]
+struct TrackRecord {
+    id: u64,
+    x: f32,
+    y: f32,
+    /// Ticks since it was detected; 0 in the tick it was.
+    age: u32,
+}
+
+/// `features.track`: the detector, the LK tracker and the live tracks.
+#[derive(Default)]
+pub struct FeatureTracksState {
+    detector: CachedStage<FeaturePointsConfig, Detector>,
+    tracker: CachedStage<TrackPointsConfig, SparseLucasKanade>,
+    previous: PreviousLuma,
+    /// The generation of the frame `previous` holds.
+    previous_generation: Option<u64>,
+    /// The last generation handed out; each call takes the next.
+    generation: u64,
+    next_id: u64,
+    tracks: Vec<TrackRecord>,
+    survivors: Vec<TrackRecord>,
+    motion_points: Vec<MotionPoint>,
+    observations: Vec<SparseFlowObservation>,
+    candidates: Vec<KeyPoint>,
+    selection: Selection,
+    chosen: Vec<(f32, f32)>,
+    outputs: OutputPool<FeatureTracks>,
+}
+
+/// `features.track`: the tracks of the frame. Each tick follows the previous
+/// tick's tracks with `follow` (the LK tracker), keeps the ones that
+/// followed into the frame, and when fewer than `max_points` are left,
+/// detects corners with `detect` and adds them in empty grid cells first. The
+/// output lists the live tracks with their ids, ages and status
+/// (`new` or `tracked`), and the counts of the tick.
+#[node(
+    id = "features.track",
+    summary = "Feature tracks: LK-tracked corners with stable ids, failed points dropped, empty grid cells replenished",
+    inputs("frame", "mask", config = FeaturePointsConfig, config = TrackPointsConfig),
+    outputs("tracks"),
+    state(FeatureTracksState)
+)]
+pub fn features_track(
+    frame: Arc<FrameLease>,
+    mask: Option<&Mask>,
+    detect: FeaturePointsConfig,
+    follow: TrackPointsConfig,
+    state: &mut FeatureTracksState,
+) -> Result<Arc<FeatureTracks>, NodeError> {
+    wait_complete(&frame)?;
+    let (width, height) = frame_size(&frame);
+    let mask = mask_image(mask, width, height)?;
+    let FeatureTracksState {
+        detector,
+        tracker,
+        previous,
+        previous_generation,
+        generation,
+        next_id,
+        tracks,
+        survivors,
+        motion_points,
+        observations,
+        candidates,
+        selection,
+        chosen,
+        outputs,
+    } = state;
+
+    // Follow the live tracks into this frame, as `motion.track_points` does
+    // with its previous frame's pyramid.
+    let lk = tracker.get(follow, TrackPointsConfig::tracker);
+    motion_points.clear();
+    motion_points.extend(tracks.iter().map(|track| MotionPoint {
+        x: track.x,
+        y: track.y,
+    }));
+    *generation += 1;
+    let current = *generation;
+    observations.clear();
+    match (previous.of_size(&frame), *previous_generation) {
+        (Some(prev), Some(prev_generation)) if !motion_points.is_empty() => lk
+            .track_chained_into(
+                SparseLucasKanadeArgs {
+                    prev,
+                    current: &frame,
+                    points: motion_points.as_slice(),
+                },
+                FrameGeneration(prev_generation),
+                FrameGeneration(current),
+                observations,
+            )
+            .map_err(node_error)?,
+        _ => observations.extend(motion_points.iter().map(|&start| SparseFlowObservation {
+            flow: FlowVector {
+                start,
+                end: start,
+                dx: 0.0,
+                dy: 0.0,
+            },
+            status: SparseFlowStatus::Pending,
+            error: 0.0,
+        })),
+    }
+    previous.store(&frame).map_err(node_error)?;
+    *previous_generation = Some(current);
+    if observations.len() != tracks.len() {
+        return Err(NodeError::Handler(
+            "point tracker returned a different number of points than it was given".to_owned(),
+        ));
+    }
+
+    // Keep the tracks that followed to a finite position inside the frame.
+    survivors.clear();
+    let (frame_w, frame_h) = (width as f32, height as f32);
+    for (track, observation) in tracks.iter().zip(observations.iter()) {
+        let (x, y) = (observation.flow.end.x, observation.flow.end.y);
+        let followed = matches!(observation.status, SparseFlowStatus::Tracked)
+            && x.is_finite()
+            && y.is_finite()
+            && (0.0..frame_w).contains(&x)
+            && (0.0..frame_h).contains(&y);
+        if followed {
+            survivors.push(TrackRecord {
+                id: track.id,
+                x,
+                y,
+                age: track.age + 1,
+            });
+        }
+    }
+    let tracked = survivors.len() as u32;
+    let lost = tracks.len() as u32 - tracked;
+
+    // Replenish: corners in the empty cells, then in the cells with room,
+    // each at least the minimum distance from every live track.
+    selection.begin(width, height, detect.min_distance, detect.cell_size);
+    for track in survivors.iter() {
+        selection.occupy(track.x, track.y);
+    }
+    let budget = (detect.max_points as usize).saturating_sub(survivors.len());
+    let mut new = 0u32;
+    if budget > 0 {
+        corners(detector, detect, &frame, candidates)?;
+        selection.fill(
+            candidates,
+            mask.as_ref(),
+            budget,
+            detect.max_per_cell,
+            chosen,
+        );
+        for &(x, y) in chosen.iter() {
+            survivors.push(TrackRecord {
+                id: *next_id,
+                x,
+                y,
+                age: 0,
+            });
+            *next_id += 1;
+            new += 1;
+        }
+    }
+    std::mem::swap(tracks, survivors);
+
+    outputs.fill(
+        || Ok::<_, NodeError>(FeatureTracks::default()),
+        |out| {
+            out.tracks.clear();
+            out.tracks.extend(tracks.iter().map(|track| FeatureTrack {
+                id: track.id,
+                x: f64::from(track.x),
+                y: f64::from(track.y),
+                age: track.age,
+                status: if track.age == 0 {
+                    FeatureTrackStatus::New
+                } else {
+                    FeatureTrackStatus::Tracked
+                },
+            }));
+            out.summary = FeatureTrackSummary {
+                count: out.tracks.len() as u32,
+                tracked,
+                new,
+                lost,
+            };
+            Ok::<(), NodeError>(())
+        },
+    )
+}

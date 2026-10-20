@@ -84,7 +84,7 @@ impl Default for TrackPointsConfig {
 
 impl TrackPointsConfig {
     /// The tracker's configuration.
-    fn tracker(&self) -> SparseLucasKanade {
+    pub(crate) fn tracker(&self) -> SparseLucasKanade {
         SparseLucasKanade::new(SparseLucasKanadeConfig {
             window_radius: self.window_radius,
             pyramid_levels: self.pyramid_levels,

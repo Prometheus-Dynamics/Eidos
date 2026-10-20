@@ -121,6 +121,8 @@ pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "calibration.pnp_ransac",
     "calibration.pnp_refine",
     "motion.track_points",
+    "features.detect_points",
+    "features.track",
     "estimation.sim3_pose_graph",
     "detectors.track_plan",
     "detectors.track_windows",

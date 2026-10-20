@@ -19,6 +19,8 @@
 //!   `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
 //! - [`pnp`]: calibration PnP nodes (square, general, RANSAC, refinement).
 //! - [`tracking`]: pyramidal Lucas-Kanade point tracking (`motion.track_points`).
+//! - [`feature_tracks`]: grid-spread corner detection (`features.detect_points`)
+//!   and feature tracks with stable ids that replenish empty cells (`features.track`).
 //! - [`sim3`]: the Sim(3) keyframe pose graph (`estimation.sim3_pose_graph`).
 //! - [`types`]: the hand-off types and their type keys (`eidos:mask`,
 //!   `eidos:runs`, `eidos:quads`, `eidos:detections`, ...).
@@ -32,6 +34,7 @@
 
 pub mod aruco;
 pub mod catalog;
+pub mod feature_tracks;
 pub mod palette;
 pub mod pnp;
 pub mod sim3;
@@ -43,6 +46,10 @@ pub mod types;
 use daedalus::plugin;
 use daedalus::registry::capability::PluginManifest;
 use daedalus::runtime::plugins::{Plugin, PluginInstallContext, PluginRegistry, PluginResult};
+use feature_tracks::{
+    FeatureDetector, FeaturesDetectPointsNode, FeaturesDetectPointsNodeHandle, FeaturesTrackNode,
+    FeaturesTrackNodeHandle,
+};
 use pnp::{
     PnpAlgorithm, PnpNode, PnpNodeHandle, PnpRansacNode, PnpRansacNodeHandle, PnpRefineNode,
     PnpRefineNodeHandle, PnpSquareNode, PnpSquareNodeHandle, RansacSample,
@@ -62,9 +69,10 @@ use aruco::{
     TrackedDetectNode, TrackedDetectNodeHandle, ValidateNode, ValidateNodeHandle,
 };
 use types::{
-    Bytes, CameraCalibration, CameraExtrinsics, Detections, DrawPrimitives, ImagePoints,
-    KnownTagPoses, LookupTable, Mask, MultiTagPose, ObjectPoints, PnpPose, Quads, RefinedCorners,
-    RejectedMarkers, Runs, Sim3Graph, Sim3Solution, TagPoseSolutions, TagPoses, TrackedPoints,
+    Bytes, CameraCalibration, CameraExtrinsics, Detections, DrawPrimitives, FeatureTracks,
+    ImagePoints, KnownTagPoses, LookupTable, Mask, MultiTagPose, ObjectPoints, PnpPose, Quads,
+    RefinedCorners, RejectedMarkers, Runs, Sim3Graph, Sim3Solution, TagPoseSolutions, TagPoses,
+    TrackedPoints,
 };
 
 /// Re-exports [`export_eidos_plugin!`] expands to.
@@ -142,7 +150,8 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         TrackState,
         TrackWindows,
         PnpAlgorithm,
-        RansacSample
+        RansacSample,
+        FeatureDetector
     ),
     values(
         Quads,
@@ -160,7 +169,8 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         PnpPose,
         TrackedPoints,
         Sim3Graph,
-        Sim3Solution
+        Sim3Solution,
+        FeatureTracks
     ),
     nodes(
         mask_prep,
@@ -185,7 +195,9 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         pnp_ransac,
         pnp_refine,
         track_points,
-        sim3_pose_graph
+        sim3_pose_graph,
+        features_detect_points,
+        features_track
     )
 )]
 pub struct EidosNodes;
