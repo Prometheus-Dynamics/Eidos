@@ -58,6 +58,8 @@ struct Args {
     /// Frames `A-B` (inclusive) in which tags are ignored, to test a stretch
     /// on features alone followed by tags coming back.
     tags_off: Option<(usize, usize)>,
+    /// Refine the intrinsics and lens online (the mapper's prototype hook).
+    online_calib: bool,
 }
 
 /// Parses the replay's command line.
@@ -90,6 +92,7 @@ fn parse() -> Result<Args, BoxError> {
         max_corners: 450,
         tags_until: usize::MAX,
         tags_off: None,
+        online_calib: false,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -104,6 +107,7 @@ fn parse() -> Result<Args, BoxError> {
             "--tracks" => args.target_tracks = value.parse()?,
             "--corners" => args.max_corners = value.parse()?,
             "--tags-until" => args.tags_until = value.parse()?,
+            "--online-calib" => args.online_calib = value == "1",
             "--tags-off" => {
                 let (a, b) = value.split_once('-').ok_or("--tags-off A-B")?;
                 args.tags_off = Some((a.parse()?, b.parse()?));
@@ -241,6 +245,7 @@ fn run(args: Args) -> Result<(), BoxError> {
     config.tracker.target_tracks = args.target_tracks;
     config.tracker.max_corners = args.max_corners;
     config.evidence_ranges = parse_ranges(std::env::var("LIVE_EVIDENCE").ok().as_deref());
+    config.online_calibration = args.online_calib;
     let mut mapper = LiveMapper::new(config, setup);
     let mut reader = FrameReader::open(&args)?;
     let mut pixels = vec![0u8; size];
@@ -275,6 +280,7 @@ fn run(args: Args) -> Result<(), BoxError> {
         loop_closures,
         loop_edges,
         map_runs,
+        online_runs,
         points_tracked,
         points_culled,
         points,
@@ -404,6 +410,23 @@ fn run(args: Args) -> Result<(), BoxError> {
     )?;
     field(&mut out, "map_runs")?;
     serde_json::to_writer(&mut out, &map_runs)?;
+    field(&mut out, "online_runs")?;
+    serde_json::to_writer(
+        &mut out,
+        &online_runs
+            .iter()
+            .map(|r| {
+                let i = r.calibration.intrinsics;
+                let d = r.calibration.distortion;
+                serde_json::json!({
+                    "frame": r.frame, "ms": r.ms, "rms_px": r.rms_px, "views": r.views,
+                    "keyframes": r.keyframes,
+                    "fx": i.fx, "fy": i.fy, "cx": i.cx, "cy": i.cy,
+                    "k": [d.k1, d.k2, d.k3, d.k4], "p": [d.p1, d.p2],
+                })
+            })
+            .collect::<Vec<_>>(),
+    )?;
     field(&mut out, "platform")?;
     serde_json::to_writer(&mut out, std::env::consts::ARCH)?;
     field(&mut out, "points")?;

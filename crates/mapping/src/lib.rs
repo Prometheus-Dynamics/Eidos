@@ -21,4 +21,4 @@ mod mapper;
 
 pub use api::*;
 pub use calibrate::{CalibrationConfig, TagCalibrator};
-pub use mapper::{LiveMapper, MapRun, StageLog, TrajectoryRecord};
+pub use mapper::{LiveMapper, MapRun, OnlineRun, StageLog, TrajectoryRecord};

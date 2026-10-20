@@ -16,10 +16,11 @@ use std::time::Instant;
 
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
-    CameraIntrinsics, KnownTag, KnownTagPoses, LensModel, PixelCoordinate, PnpRansacConfig,
-    PnpRefineConfig, Point2, Point3, ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCamera,
-    RigPoseConfig, RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView,
-    RobustLoss, Se3Transform, TagCorners, Translation3, calibrate_camera, calibrate_rig,
+    CameraIntrinsics, KnownTag, KnownTagPoses, LensModel, OnlineFrame, OnlineRefineConfig,
+    OnlineRefinement, PixelCoordinate, PnpRansacConfig, PnpRefineConfig, Point2, Point3,
+    ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCamera, RigPoseConfig, RigPoseEstimate,
+    RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RobustLoss, Se3Transform,
+    TagCorners, Translation3, calibrate_camera, calibrate_rig, refine_online,
     refine_pose_covariance, refine_pose_lm, se3_compose, se3_identity, se3_inverse,
     solve_pnp_ransac, solve_square_pnp, square_object_corners, triangulate_point, unproject_pixel,
 };
@@ -922,6 +923,8 @@ struct MapState {
     cov_of: BTreeMap<usize, [[f64; 6]; 6]>,
     ba_ms: Vec<f64>,
     map_runs: Vec<(usize, f64, f64)>,
+    online_calibration: bool,
+    online_runs: Vec<OnlineRun>,
     delta: MapDelta,
     dirty_poses: Vec<usize>,
     dirty_points: Vec<usize>,
@@ -1081,6 +1084,8 @@ impl LiveMapper {
                 cov_of: BTreeMap::new(),
                 ba_ms: Vec::new(),
                 map_runs: Vec::new(),
+                online_calibration: config.online_calibration,
+                online_runs: Vec::new(),
                 delta: MapDelta::default(),
                 dirty_poses: Vec::new(),
                 dirty_points: Vec::new(),
@@ -1154,7 +1159,12 @@ impl LiveMapper {
             width: self.width,
             height: self.height,
         };
-        map_work(&mut self.map, &mut self.front, inputs)?;
+        if let Some(calibration) = map_work(&mut self.map, &mut self.front, inputs)? {
+            self.calibration = calibration;
+            self.k = calibration.intrinsics;
+            self.camera.calibration = calibration;
+            self.rig.cameras[0].calibration = calibration;
+        }
         self.finish_frame(frame, current, tick)
     }
 
@@ -2400,6 +2410,7 @@ impl LiveMapper {
             loop_closures: self.front.loop_closures,
             loop_edges: self.front.loop_edges,
             map_runs: self.map.map_runs,
+            online_runs: self.map.online_runs,
             points_tracked: self.map.points.iter().filter(|p| p.valid).count(),
             points_culled: self.map.points.iter().filter(|p| !p.valid).count(),
             points,
@@ -2419,11 +2430,84 @@ impl LiveMapper {
 }
 /// The map work of one frame: the committed pose's new tags, new points and
 /// keyframe window adjustment, then the tag map's optimization.
+/// One online calibration refinement, for the run record.
+#[derive(Clone, Debug)]
+pub struct OnlineRun {
+    pub frame: usize,
+    /// Milliseconds of the refinement.
+    pub ms: f64,
+    pub calibration: CameraCalibration,
+    /// RMS corner error of the refinement, pixels.
+    pub rms_px: f64,
+    /// Tag views and keyframes the refinement used.
+    pub views: usize,
+    pub keyframes: usize,
+}
+
+/// The keyframes of the map as the online refinement takes them (those with
+/// a pose and sightings), refined from `calibration`.
+#[allow(clippy::too_many_arguments)]
+fn online_fit(
+    calibration: &CameraCalibration,
+    side: f64,
+    reference_tag: u32,
+    keyframes: &[usize],
+    sightings: &BTreeMap<usize, Vec<Sighting>>,
+    poses: &BTreeMap<usize, Se3Transform>,
+    width: usize,
+    height: usize,
+) -> Option<OnlineRefinement> {
+    let frames: Vec<OnlineFrame> = keyframes
+        .iter()
+        .filter_map(|&f| {
+            let reference_from_camera = *poses.get(&f)?;
+            let seen = sightings.get(&f)?;
+            Some(OnlineFrame {
+                frame: f,
+                reference_from_camera,
+                tags: seen
+                    .iter()
+                    .map(|s| TagCorners {
+                        id: s.id,
+                        corners: s.corners,
+                    })
+                    .collect(),
+            })
+        })
+        .collect();
+    let config = OnlineRefineConfig::new(width as f64, height as f64);
+    refine_online(calibration, side, reference_tag, &frames, config).ok()
+}
+
+/// Whether a refinement's calibration is plausible next to the one it started
+/// from: principal point within 30 px, focal lengths within 3 %, each
+/// distortion coefficient within 0.5. A refinement outside these bounds (a
+/// keyframe set too small to pin the lens) is dropped with its poses and tags.
+fn calibration_plausible(new: &CameraCalibration, old: &CameraCalibration) -> bool {
+    let (a, b) = (new.intrinsics, old.intrinsics);
+    let d = new.distortion;
+    (a.cx - b.cx).abs() < 30.0
+        && (a.cy - b.cy).abs() < 30.0
+        && (a.fx / b.fx - 1.0).abs() < 0.03
+        && (a.fy / b.fy - 1.0).abs() < 0.03
+        && [d.k1, d.k2, d.k3, d.k4].iter().all(|k| k.abs() < 0.5)
+}
+
+/// Whether a plausible refinement moved the calibration by more than a
+/// pixel-level step.
+fn calibration_moved(new: &CameraCalibration, old: &CameraCalibration) -> bool {
+    let (a, b) = (new.intrinsics, old.intrinsics);
+    (a.cx - b.cx).hypot(a.cy - b.cy) > 0.1
+        || (a.fx - b.fx).abs() > 5e-4 * b.fx
+        || (a.fy - b.fy).abs() > 5e-4 * b.fy
+        || (new.distortion.k1 - old.distortion.k1).abs() > 5e-4
+}
+
 fn map_work(
     map: &mut MapState,
     front: &mut FrontEnd,
     inputs: MapInputs<'_>,
-) -> Result<(), BoxError> {
+) -> Result<Option<CameraCalibration>, BoxError> {
     let MapInputs {
         frame,
         grey,
@@ -2465,6 +2549,8 @@ fn map_work(
         ref mut cov_of,
         ref mut ba_ms,
         ref mut map_runs,
+        ref mut online_runs,
+        online_calibration,
         ref mut delta,
         ref mut dirty_poses,
         ref mut dirty_points,
@@ -2808,7 +2894,9 @@ fn map_work(
     // as offline), the reference tag fixed. A running system does this
     // on a second thread; here it runs inline and its time is reported.
     let placed_now = tags.values().any(|&(_, placed)| placed == frame);
-    if !tags.is_empty() && keyframes.len() >= 10 && (placed_now || frame.is_multiple_of(150)) {
+    let map_due =
+        !tags.is_empty() && keyframes.len() >= 10 && (placed_now || frame.is_multiple_of(150));
+    if map_due && !online_calibration {
         let map_tick = Instant::now();
         let ids: Vec<u32> = tags.keys().copied().collect();
         let targets: Vec<RigTarget> = ids
@@ -2885,7 +2973,68 @@ fn map_work(
         }
     }
 
-    Ok(())
+    // Online calibration (prototype, `MapperConfig::online_calibration`): the
+    // same trigger, but the intrinsics and lens are refined over the keyframes
+    // chosen by spread, and the calibration moves when the refinement is
+    // plausible. Points triangulated earlier keep their positions.
+    let mut new_calibration = None;
+    if map_due && online_calibration {
+        let map_tick = Instant::now();
+        if let Some(fit) = online_fit(
+            &calibration,
+            side,
+            *reference_tag,
+            &keyframes[..],
+            &*keyframe_sightings,
+            &*poses,
+            width,
+            height,
+        )
+        .filter(|fit| calibration_plausible(&fit.calibration, &calibration))
+        {
+            let consistent =
+                fit.tags
+                    .iter()
+                    .filter(|(id, _)| *id != *reference_tag)
+                    .all(|(id, pose)| {
+                        tags.get(id).is_some_and(|(current, _)| {
+                            distance(current.translation, pose.translation) < 0.15
+                        })
+                    });
+            for (id, pose) in &fit.tags {
+                if *id == *reference_tag {
+                    continue;
+                }
+                if let Some(entry) = tags.get_mut(id)
+                    && distance(entry.0.translation, pose.translation) < 0.15
+                {
+                    entry.0 = *pose;
+                    dirty_tags.push(*id);
+                }
+            }
+            if consistent {
+                for (f, pose) in &fit.poses {
+                    poses.insert(*f, *pose);
+                    dirty_poses.push(*f);
+                }
+            }
+            if calibration_moved(&fit.calibration, &calibration) {
+                new_calibration = Some(fit.calibration);
+            }
+            let ms = map_tick.elapsed().as_secs_f64() * 1e3;
+            online_runs.push(OnlineRun {
+                frame,
+                ms,
+                calibration: fit.calibration,
+                rms_px: fit.rms_px,
+                views: fit.views,
+                keyframes: fit.poses.len(),
+            });
+            map_runs.push((frame, ms, fit.rms_px));
+            stages.add(frame, "online calibration", map_tick);
+        }
+    }
+    Ok(new_calibration)
 }
 
 /// The whole run as a replay writes it (see [`LiveMapper::finish`]).
@@ -2902,6 +3051,8 @@ pub struct MapRun {
     pub loop_edges: Vec<(usize, usize, bool, f64)>,
     /// `(frame, ms, rms)` per map optimization.
     pub map_runs: Vec<(usize, f64, f64)>,
+    /// Each online calibration refinement (empty unless enabled).
+    pub online_runs: Vec<OnlineRun>,
     /// Points that are valid, and those culled.
     pub points_tracked: usize,
     pub points_culled: usize,

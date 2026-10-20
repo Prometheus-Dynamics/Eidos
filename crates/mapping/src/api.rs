@@ -112,6 +112,9 @@ pub struct MapperConfig {
     /// Frames `A..=B` whose candidate evidence is recorded in the run
     /// record (a debugging aid; empty by default).
     pub evidence_ranges: Vec<(usize, usize)>,
+    /// Refine the camera's intrinsics and lens during the map optimization,
+    /// from the keyframes chosen by spread (prototype; off by default).
+    pub online_calibration: bool,
 }
 
 impl MapperConfig {
@@ -126,6 +129,7 @@ impl MapperConfig {
             tracker: TrackerConfig::default(),
             rig_from_camera: None,
             evidence_ranges: Vec::new(),
+            online_calibration: false,
         }
     }
 }
