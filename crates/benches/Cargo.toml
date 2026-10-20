@@ -252,3 +252,7 @@ required-features = ["graph"]
 [[bin]]
 name = "lk_known_shift"
 path = "src/bin/lk_known_shift.rs"
+
+[[bin]]
+name = "mesh_post"
+path = "src/bin/mesh_post.rs"

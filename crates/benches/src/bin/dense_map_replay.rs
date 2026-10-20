@@ -59,9 +59,9 @@ use eidos_depth::{
     downsample_half, fit_planes, half_calibration,
 };
 use eidos_reconstruction::{
-    CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlyFormat,
-    PointCloud, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume, extract_surface_points,
-    remove_small_components, write_mesh_ply,
+    CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlanarConfig,
+    PlyFormat, PointCloud, PostConfig, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume,
+    extract_surface_points, post_process, write_mesh_ply,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -127,6 +127,10 @@ struct Args {
     views: usize,
     /// `--min-component N`: connected mesh pieces of fewer triangles go (0: keep all; default 30).
     min_component: usize,
+    /// Mesh post-processing (`post_process`): see `--dup`, `--planar`, `--smooth`, `--fill`.
+    post: PostConfig,
+    /// `--raw-mesh PATH`: the mesh before cleanup, with normals and each vertex's submap, as JSON for mesh_post.
+    raw_mesh: String,
     /// `--plane-prior`: fills the depth still empty after the sweep and fill
     /// from planes fitted to the map's sparse points, where photo-consistent.
     plane_prior: bool,
@@ -215,6 +219,8 @@ fn parse_args() -> Result<Args, BoxError> {
         temporal_low: 0.25,
         temporal_fixed: false,
         min_component: 30,
+        post: PostConfig::default(),
+        raw_mesh: String::new(),
         plane_prior: false,
         plane_tol: 12.0,
     };
@@ -307,6 +313,34 @@ fn parse_args() -> Result<Args, BoxError> {
             "--carve-every" => args.carve_every = value.parse()?,
             "--end" => args.end = value.parse()?,
             "--min-component" => args.min_component = value.parse()?,
+            "--raw-mesh" => args.raw_mesh = value.clone(),
+            "--dup" => args.post.duplicate_voxels = value.parse()?,
+            "--dup-cos" => args.post.duplicate_cos = value.parse()?,
+            "--planar" => {
+                let tolerance: f32 = value.parse()?;
+                args.post.planar = (tolerance > 0.0).then(|| PlanarConfig {
+                    tolerance,
+                    ..args.post.planar.unwrap_or_default()
+                });
+            }
+            "--planar-cos" => {
+                let min_cos: f32 = value.parse()?;
+                args.post.planar = Some(PlanarConfig {
+                    min_cos,
+                    ..args.post.planar.unwrap_or_default()
+                });
+            }
+            "--planar-min" => {
+                let min_triangles: usize = value.parse()?;
+                args.post.planar = Some(PlanarConfig {
+                    min_triangles,
+                    ..args.post.planar.unwrap_or_default()
+                });
+            }
+            "--smooth" => args.post.smooth.iterations = value.parse()?,
+            "--smooth-lambda" => args.post.smooth.lambda = value.parse()?,
+            "--smooth-mu" => args.post.smooth.mu = value.parse()?,
+            "--fill" => args.post.fill_edges = value.parse()?,
             "--temporal-low" => args.temporal_low = value.parse()?,
             "--plane-tol" => args.plane_tol = value.parse()?,
             "--temporal-rel" => {
@@ -797,6 +831,8 @@ fn main() -> Result<(), BoxError> {
     let mut cloud = PointCloud::default();
     let mut extractor = MeshExtractor::new();
     let (mut frozen, mut piece) = (TriangleMesh::default(), TriangleMesh::default());
+    // Each frozen vertex's submap.
+    let mut frozen_submap: Vec<u32> = Vec::new();
     let mut submaps = 0usize;
     let mut surface: Vec<[f64; 6]> = Vec::new();
     let mut seen: HashMap<[i32; 3], usize> = HashMap::new();
@@ -1054,6 +1090,7 @@ fn main() -> Result<(), BoxError> {
                     &mut piece,
                 );
                 append_mesh(&mut frozen, &piece);
+                frozen_submap.resize(frozen.positions.len(), submaps as u32);
                 // The submap's volume is done: give its memory back.
                 volume.release();
                 seen.clear();
@@ -1084,14 +1121,27 @@ fn main() -> Result<(), BoxError> {
         },
         &mut mesh,
     );
+    let final_vertices = mesh.positions.len();
     append_mesh(&mut mesh, &frozen);
-    if args.min_component > 0 {
-        let removed = remove_small_components(&mut mesh, args.min_component);
-        eprintln!(
-            "removed {removed} triangles in components under {} triangles",
-            args.min_component
-        );
+    // Each vertex's submap, for the duplicate-surface steps and the raw dump.
+    let mut submap = vec![submaps as u32; final_vertices];
+    submap.extend_from_slice(&frozen_submap);
+    if !args.raw_mesh.is_empty() {
+        write_raw_mesh(&args.raw_mesh, &mesh, &submap)?;
     }
+    let post = PostConfig {
+        min_component: args.min_component,
+        ..args.post
+    };
+    let report = post_process(&mut mesh, &mut submap, args.voxel, &post);
+    eprintln!(
+        "post-process: {} duplicate, {} small-piece triangles removed; planar {} regions ({} vertices); {} holes filled",
+        report.duplicate_triangles,
+        report.component_triangles,
+        report.planar.regions,
+        report.planar.snapped,
+        report.fill.filled,
+    );
     if submaps > 0 {
         eprintln!(
             "{} submaps of {} keyframes",
@@ -1173,6 +1223,13 @@ fn main() -> Result<(), BoxError> {
         }
         serde_json::to_writer(&mut out, &[r3(p[0]), r3(p[1]), r3(p[2])])?;
     }
+    out.write_all(b"],\"normals\":[")?;
+    for (n, v) in mesh.normals.iter().enumerate() {
+        if n > 0 {
+            out.write_all(b",")?;
+        }
+        serde_json::to_writer(&mut out, &[r3(v[0]), r3(v[1]), r3(v[2])])?;
+    }
     out.write_all(b"],\"triangles\":")?;
     serde_json::to_writer(&mut out, &mesh.triangles)?;
     out.write_all(b"}")?;
@@ -1213,6 +1270,24 @@ fn main() -> Result<(), BoxError> {
     out.flush()?;
     rss_checkpoint("after JSON", keyframe_count);
     eprintln!("wrote {}", args.out);
+    Ok(())
+}
+
+/// Writes the mesh as JSON (positions, normals, grey, triangles and each
+/// vertex's submap), for `mesh_post`.
+fn write_raw_mesh(path: &str, mesh: &TriangleMesh, submap: &[u32]) -> Result<(), BoxError> {
+    let mut out = std::io::BufWriter::new(File::create(path)?);
+    out.write_all(b"{\"positions\":")?;
+    serde_json::to_writer(&mut out, &mesh.positions)?;
+    out.write_all(b",\"normals\":")?;
+    serde_json::to_writer(&mut out, &mesh.normals)?;
+    out.write_all(b",\"grey\":")?;
+    serde_json::to_writer(&mut out, &mesh.grey)?;
+    out.write_all(b",\"triangles\":")?;
+    serde_json::to_writer(&mut out, &mesh.triangles)?;
+    out.write_all(b",\"submap\":")?;
+    serde_json::to_writer(&mut out, submap)?;
+    out.write_all(b"}")?;
     Ok(())
 }
 
