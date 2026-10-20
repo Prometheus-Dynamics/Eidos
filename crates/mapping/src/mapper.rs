@@ -66,6 +66,9 @@ const MIN_TRACK_SPACING: f32 = 14.0;
 const LOOP_GAP: usize = 60;
 /// Frames a pose prediction outlives the last posed frame.
 const COAST: usize = 10;
+/// Coasting while no mapped tag is in view: relocalizing on features alone
+/// rarely succeeds, so the prediction carries the camera through longer gaps.
+const COAST_FEATURES: usize = 50;
 const INLIER_PX: f64 = 4.0;
 /// Shadow alternates kept at once, and the frames an alternate must lead over
 /// the committed pose before it takes over.
@@ -1429,12 +1432,17 @@ impl LiveMapper {
             .first()
             .filter(|(f, _)| frame - f <= COAST)
             .map(|(_, p)| *p);
+        let coast_limit = if sightings.iter().any(|s| tags.contains_key(&s.id)) {
+            COAST
+        } else {
+            COAST_FEATURES
+        };
         let mut predicted = match previous {
-            [(f1, p1), (f0, p0)] if frame - f1 <= COAST && f1 - f0 <= 3 => {
+            [(f1, p1), (f0, p0)] if frame - f1 <= coast_limit && f1 - f0 <= 3 => {
                 // The last motion per frame, carried over the frames since.
                 let step = se3_compose(se3_inverse(*p0), *p1);
                 let mut pose = *p1;
-                for _ in 0..((frame - f1) / (f1 - f0).max(1)).clamp(1, COAST) {
+                for _ in 0..((frame - f1) / (f1 - f0).max(1)).clamp(1, coast_limit) {
                     pose = se3_compose(pose, step);
                 }
                 // `se3_inverse` transposes, so the step squares any scale
@@ -1443,7 +1451,7 @@ impl LiveMapper {
                 pose.rotation = so3_orthonormalize(pose.rotation);
                 Some(pose)
             }
-            [(f1, p1), ..] if frame - f1 <= COAST => Some(*p1),
+            [(f1, p1), ..] if frame - f1 <= coast_limit => Some(*p1),
             _ => None,
         };
         let mapped = KnownTagPoses::new(
