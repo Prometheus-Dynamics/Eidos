@@ -111,6 +111,13 @@ impl<C, S> Default for CachedStage<C, S> {
     }
 }
 
+impl<C, S> CachedStage<C, S> {
+    /// The stage object last built, if any.
+    pub(crate) fn peek(&self) -> Option<&S> {
+        self.built.as_ref().map(|(_, stage)| stage)
+    }
+}
+
 impl<C: Copy + PartialEq, S> CachedStage<C, S> {
     pub(crate) fn get(&mut self, config: C, build: impl FnOnce(&C) -> S) -> &mut S {
         let built = match self.built.take() {
