@@ -189,47 +189,94 @@ fn point_to_reference(t: &Se3Transform, p: Point3) -> Point3 {
     if *t == se3_identity() { p } else { apply(t, p) }
 }
 
-/// A 6x6 covariance in the map frame, expressed in the reference frame: both
-/// the rotation and the translation increments turn by the rotation `r`.
-fn rotate_covariance(c: &[[f64; 6]; 6], r: &[[f64; 3]; 3]) -> [[f64; 6]; 6] {
-    let j = |a: usize, k: usize| -> f64 {
-        if (a < 3) == (k < 3) {
-            r[a % 3][k % 3]
-        } else {
-            0.0
+/// The solver's pose covariance in the library's convention: the covariance
+/// of the left perturbation `exp([w, v]^) pose` (rotation first, `w` and `v`
+/// in the pose's target frame). The solver perturbs the rotation on the left
+/// and adds the translation, `t' = t + u`; to first order the same motion is
+/// `v = u + t x w`, so the covariance is `M C M^T` with `M` the identity plus
+/// the cross-product block `[t]x` in the translation rows (as
+/// `eidos_aruco::left_perturbation_covariance`). The loud default is kept.
+fn left_perturbation_covariance(pose: &Se3Transform, c: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
+    if *c == unknown_covariance() {
+        return *c;
+    }
+    let t = pose.translation;
+    let mut m = [[0.0; 6]; 6];
+    for (i, row) in m.iter_mut().enumerate() {
+        row[i] = 1.0;
+    }
+    m[3][1] = -t.z;
+    m[3][2] = t.y;
+    m[4][0] = t.z;
+    m[4][2] = -t.x;
+    m[5][0] = -t.y;
+    m[5][1] = t.x;
+    let mut mc = [[0.0; 6]; 6];
+    for a in 0..6 {
+        for b in 0..6 {
+            mc[a][b] = (0..6).map(|k| m[a][k] * c[k][b]).sum();
         }
-    };
+    }
     let mut out = [[0.0; 6]; 6];
     for a in 0..6 {
         for b in 0..6 {
-            let mut sum = 0.0;
-            for k in 0..6 {
-                for l in 0..6 {
-                    sum += j(a, k) * c[k][l] * j(b, l);
-                }
-            }
-            out[a][b] = sum;
+            out[a][b] = (0..6).map(|k| mc[a][k] * m[b][k]).sum();
         }
     }
     out
 }
 
-/// A pose's sigma in the reference frame: the stored one when the map is in
-/// its own frame, else the sigma of the rotated covariance.
+/// A map-frame covariance (a left perturbation, see
+/// [`left_perturbation_covariance`]) in the reference frame: the full adjoint
+/// of `to_ref`, since `to_ref exp(xi) = exp(Ad xi) to_ref` moves the
+/// translation with the rotation too. The identity and the loud default keep
+/// it bit for bit.
+fn reference_covariance(to_ref: &Se3Transform, c: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
+    if *to_ref == se3_identity() || *c == unknown_covariance() {
+        *c
+    } else {
+        se3_adjoint_covariance(*to_ref, c)
+    }
+}
+
+/// A pose's standard deviations from its covariance in the convention of
+/// [`left_perturbation_covariance`], the pose's position `t`: the rotation's
+/// are the diagonal's. The position's are the spread of the position itself.
+/// A left perturbation moves the position by `v - t x w`, not by `v`, so the
+/// translation block alone would overstate it by the lever arm of the
+/// rotation. The loud default gives [`UNKNOWN_SIGMA`].
+fn sigma_of_covariance(c: &[[f64; 6]; 6], t: &Translation3) -> PoseSigma {
+    if *c == unknown_covariance() {
+        return UNKNOWN_SIGMA;
+    }
+    let mut sigma = pose_sigma(c);
+    let [x, y, z] = [t.x, t.y, t.z];
+    // [t]x: the rows of `t x w` over the rotation increment.
+    let cross = [[0.0, -z, y], [z, 0.0, -x], [-y, x, 0.0]];
+    for (i, position) in sigma.position_m.iter_mut().enumerate() {
+        // The displacement's row: `v_i - (t x w)_i`.
+        let mut row = [0.0; 6];
+        for k in 0..3 {
+            row[k] = -cross[i][k];
+        }
+        row[3 + i] = 1.0;
+        let variance: f64 = (0..6)
+            .map(|a| (0..6).map(|b| row[a] * c[a][b] * row[b]).sum::<f64>())
+            .sum();
+        *position = variance.max(0.0).sqrt();
+    }
+    sigma
+}
+
+/// A pose's sigma in the reference frame: `pose` is the map-frame pose, and
+/// `cov` its covariance in the map frame (see [`sigma_of_covariance`]).
 fn posed_sigma(
-    t: &Se3Transform,
-    stored: Option<PoseSigma>,
+    to_ref: &Se3Transform,
+    pose: &Se3Transform,
     cov: Option<&[[f64; 6]; 6]>,
 ) -> PoseSigma {
-    if *t == se3_identity() {
-        stored.unwrap_or(UNKNOWN_SIGMA)
-    } else {
-        let c = rotate_covariance(
-            &cov.copied().unwrap_or_else(unknown_covariance),
-            &t.rotation.m,
-        );
-        pose_sigma(&c)
-    }
+    let c = reference_covariance(to_ref, &cov.copied().unwrap_or_else(unknown_covariance));
+    sigma_of_covariance(&c, &to_reference(to_ref, pose).translation)
 }
 
 /// One frame's step of the chain's random walk in the camera frame: the
@@ -912,6 +959,8 @@ pub struct TrajectoryRecord {
     pub points: usize,
     pub rms_px: f64,
     pub source: &'static str,
+    /// Its standard deviations in the map frame, from the covariance in the
+    /// library's convention (see `left_perturbation_covariance`).
     pub sigma: PoseSigma,
     /// The committed pose and the alternates, when there were two or more
     /// hypotheses; `chosen` indexes them and `why` says what decided.
@@ -987,7 +1036,6 @@ struct MapState {
     ba_poses: Vec<(usize, PoseId)>,
     ba_points: Vec<Option<LandmarkId>>,
     solver: Solver,
-    sigma_of: BTreeMap<usize, PoseSigma>,
     cov_of: BTreeMap<usize, [[f64; 6]; 6]>,
     /// Each placed tag's placement covariance, in the map frame (see
     /// [`TagRecord::covariance`]).
@@ -1073,10 +1121,9 @@ struct MapCtx {
     warm: bool,
 }
 
-/// A frame's committed pose with its sigma and covariance.
+/// A frame's committed pose with its covariance.
 struct Committed {
     pose: Se3Transform,
-    sigma: PoseSigma,
     cov: [[f64; 6]; 6],
 }
 
@@ -1186,7 +1233,6 @@ impl LiveMapper {
                 ba_poses: Vec::new(),
                 ba_points: Vec::new(),
                 solver: Solver::new(),
-                sigma_of: BTreeMap::new(),
                 cov_of: BTreeMap::new(),
                 tag_cov: BTreeMap::new(),
                 walk: [[0.0; 6]; 6],
@@ -1899,10 +1945,6 @@ impl LiveMapper {
         let mut solved = None;
         let mut why: (&'static str, f64, usize) = ("no starting pose", 0.0, 0);
         let mut frame_cov: Option<[[f64; 6]; 6]> = None;
-        let mut frame_sigma = PoseSigma {
-            position_m: [1.0; 3],
-            rotation_deg: [90.0; 3],
-        };
         // The committed pose's hypotheses for the viewer, and the alternate
         // that took over this frame, if any.
         let mut frame_hyps: Vec<Hypothesis> = Vec::new();
@@ -2041,7 +2083,6 @@ impl LiveMapper {
                         .count();
                     let solution = solution_of(&problem, pose, rms, keep);
                     frame_cov = solution.covariance;
-                    frame_sigma = solution.sigma.unwrap_or(UNKNOWN_SIGMA);
                     if rms < 4.0 {
                         solved = Some((pose, rms, used_points));
                     }
@@ -2233,7 +2274,6 @@ impl LiveMapper {
         {
             let a = alternates_carried[w].clone();
             solved = Some((a.pose, a.solution.rms_px, a.solution.kept));
-            frame_sigma = a.solution.sigma.unwrap_or(UNKNOWN_SIGMA);
             frame_cov = a.solution.covariance;
             frame_chosen = 1 + w;
             frame_why = format!(
@@ -2270,7 +2310,13 @@ impl LiveMapper {
                 points: used_points,
                 rms_px: rms,
                 source,
-                sigma: frame_sigma,
+                sigma: sigma_of_covariance(
+                    &left_perturbation_covariance(
+                        &pose,
+                        &frame_cov.unwrap_or_else(unknown_covariance),
+                    ),
+                    &pose.translation,
+                ),
                 hyps: frame_hyps.clone(),
                 chosen: frame_chosen,
                 why: frame_why.clone(),
@@ -2278,7 +2324,6 @@ impl LiveMapper {
         }
         let committed = solved.map(|(pose, _, _)| Committed {
             pose,
-            sigma: frame_sigma,
             cov: frame_cov.unwrap_or_else(unknown_covariance),
         });
         Ok(FrameSolve {
@@ -2321,7 +2366,6 @@ impl LiveMapper {
             ref mut points,
             ref mut poses,
             ref mut keyframes,
-            ref mut sigma_of,
             ref mut cov_of,
             ref mut delta,
             ref mut dirty_poses,
@@ -2394,7 +2438,7 @@ impl LiveMapper {
         dirty_poses.dedup();
         for &f in dirty_poses.iter() {
             if let Some(&pose) = poses.get(&f) {
-                let sigma = posed_sigma(&to_ref, sigma_of.get(&f).copied(), cov_of.get(&f));
+                let sigma = posed_sigma(&to_ref, &pose, cov_of.get(&f));
                 let keyframe = keyframes.binary_search(&f).is_ok();
                 delta.poses.push(PosedFrame {
                     frame: f,
@@ -2497,16 +2541,8 @@ impl LiveMapper {
             .get(&l.frame)
             .copied()
             .unwrap_or_else(unknown_covariance);
-        let covariance = if to_ref == se3_identity() {
-            stored
-        } else {
-            rotate_covariance(&stored, &to_ref.rotation.m)
-        };
-        let sigma = if to_ref == se3_identity() {
-            l.sigma
-        } else {
-            pose_sigma(&covariance)
-        };
+        let covariance = reference_covariance(&to_ref, &stored);
+        let sigma = sigma_of_covariance(&covariance, &reference_from_camera.translation);
         let rig = self.camera_from_rig.map(|camera_from_rig| RigPose {
             reference_from_rig: se3_compose(reference_from_camera, camera_from_rig),
             covariance,
@@ -2548,11 +2584,7 @@ impl LiveMapper {
             .map(|(&frame, &pose)| PosedFrame {
                 frame,
                 pose: to_reference(&to_ref, &pose),
-                sigma: posed_sigma(
-                    &to_ref,
-                    self.map.sigma_of.get(&frame).copied(),
-                    self.map.cov_of.get(&frame),
-                ),
+                sigma: posed_sigma(&to_ref, &pose, self.map.cov_of.get(&frame)),
                 keyframe: self.map.keyframes.binary_search(&frame).is_ok(),
             })
             .collect();
@@ -3003,7 +3035,6 @@ fn commit_job(
         ref mut keyframes,
         ref mut map_desc,
         ref mut desc_point,
-        ref mut sigma_of,
         ref mut cov_of,
         ref mut walk,
         ref step_cov,
@@ -3026,8 +3057,9 @@ fn commit_job(
     let pose = committed.pose;
     poses.insert(frame, pose);
     dirty_poses.push(frame);
-    sigma_of.insert(frame, committed.sigma);
-    cov_of.insert(frame, committed.cov);
+    // The pose's covariance is stored in the library's convention (see
+    // `left_perturbation_covariance`); the export only moves it to the reference.
+    cov_of.insert(frame, left_perturbation_covariance(&pose, &committed.cov));
     // The step is a right perturbation of the committed camera pose: in the
     // map frame it is the left perturbation `Ad(pose) step`.
     *walk = add_covariance(walk, &se3_adjoint_covariance(pose, step_cov));
@@ -3780,4 +3812,212 @@ pub(crate) fn calibrate_views(
     )
     .map_err(|error| format!("calibration failed: {error:?}"))?;
     Ok((fit.calibration, fit.rms, views.len()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use eidos_calibration::{se3_exp, se3_log, so3_exp};
+
+    /// Splitmix64 uniforms and Box-Muller normals: the test draws its samples
+    /// without a random-number crate.
+    struct Normals(u64);
+
+    impl Normals {
+        fn uniform(&mut self) -> f64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^= z >> 31;
+            ((z >> 11) as f64 + 0.5) / (1u64 << 53) as f64
+        }
+
+        fn normal(&mut self) -> f64 {
+            let (u, v) = (self.uniform(), self.uniform());
+            (-2.0 * u.ln()).sqrt() * (2.0 * std::f64::consts::PI * v).cos()
+        }
+    }
+
+    /// The lower Cholesky factor of a symmetric positive definite matrix.
+    fn cholesky(c: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
+        let mut l = [[0.0; 6]; 6];
+        for i in 0..6 {
+            for j in 0..=i {
+                let sum: f64 = (0..j).map(|k| l[i][k] * l[j][k]).sum();
+                l[i][j] = if i == j {
+                    (c[i][i] - sum).sqrt()
+                } else {
+                    (c[i][j] - sum) / l[j][j]
+                };
+            }
+        }
+        l
+    }
+
+    /// A correlated SPD covariance of a few degrees and centimetres.
+    fn internal_covariance() -> [[f64; 6]; 6] {
+        let mut b = [[0.0; 6]; 6];
+        for (i, row) in b.iter_mut().enumerate() {
+            for (j, value) in row.iter_mut().enumerate() {
+                *value = ((i * 7 + j * 3) % 5) as f64 - 2.0;
+            }
+        }
+        let sigmas = [0.01, 0.012, 0.008, 0.02, 0.015, 0.03];
+        let mut c = [[0.0; 6]; 6];
+        for i in 0..6 {
+            for j in 0..6 {
+                c[i][j] = 2.5e-5 * (0..6).map(|k| b[i][k] * b[j][k]).sum::<f64>();
+            }
+            c[i][i] += sigmas[i] * sigmas[i];
+        }
+        c
+    }
+
+    /// The largest entry gap between two covariances, each in units of the
+    /// geometric mean of the diagonal variances it touches.
+    fn worst_gap(a: &[[f64; 6]; 6], b: &[[f64; 6]; 6]) -> f64 {
+        let mut worst: f64 = 0.0;
+        for i in 0..6 {
+            for j in 0..6 {
+                let scale = (a[i][i] * a[j][j]).sqrt();
+                worst = worst.max((a[i][j] - b[i][j]).abs() / scale);
+            }
+        }
+        worst
+    }
+
+    #[test]
+    fn exported_covariance_matches_the_sampled_reference_perturbation() {
+        // The camera about 1.5 m from the map's origin; the reference frame 10 m
+        // from the map frame and turned.
+        let pose = se3_exp([0.9, -0.6, 0.7, 0.3, -0.25, 0.2]);
+        let to_ref = Se3Transform {
+            rotation: so3_exp([0.2, -0.1, 0.3]),
+            translation: Translation3 {
+                x: 10.0,
+                y: -4.0,
+                z: 2.5,
+            },
+        };
+        let internal = internal_covariance();
+        let exported =
+            reference_covariance(&to_ref, &left_perturbation_covariance(&pose, &internal));
+        // What the export would be without the convention step: the solver's
+        // increments moved to the reference frame as they are.
+        let unconverted = se3_adjoint_covariance(to_ref, &internal);
+
+        // Sample the solver's increments (rotation on the left, translation
+        // added) from the internal covariance, move each sample to the
+        // reference frame and take its left perturbation of the nominal pose.
+        let l = cholesky(&internal);
+        let nominal = to_reference(&to_ref, &pose);
+        let mut rng = Normals(7);
+        let n = 40_000;
+        let mut samples = Vec::with_capacity(n);
+        let mut positions = Vec::with_capacity(n);
+        for _ in 0..n {
+            let z: [f64; 6] = std::array::from_fn(|_| rng.normal());
+            let d: [f64; 6] = std::array::from_fn(|i| (0..=i).map(|k| l[i][k] * z[k]).sum());
+            let turned = se3_compose(
+                Se3Transform {
+                    rotation: so3_exp([d[0], d[1], d[2]]),
+                    translation: Translation3 {
+                        x: 0.0,
+                        y: 0.0,
+                        z: 0.0,
+                    },
+                },
+                pose,
+            );
+            let moved = Se3Transform {
+                rotation: turned.rotation,
+                translation: Translation3 {
+                    x: pose.translation.x + d[3],
+                    y: pose.translation.y + d[4],
+                    z: pose.translation.z + d[5],
+                },
+            };
+            let reference = to_reference(&to_ref, &moved);
+            let t = reference.translation;
+            positions.push([
+                t.x - nominal.translation.x,
+                t.y - nominal.translation.y,
+                t.z - nominal.translation.z,
+            ]);
+            let delta = se3_compose(reference, se3_inverse(nominal));
+            // `se3_log` is `[rho, phi]`; the covariance is `[w, v]`.
+            let log = se3_log(delta);
+            samples.push([log[3], log[4], log[5], log[0], log[1], log[2]]);
+        }
+        let mut mean = [0.0; 6];
+        for s in &samples {
+            for i in 0..6 {
+                mean[i] += s[i] / n as f64;
+            }
+        }
+        let mut sampled = [[0.0; 6]; 6];
+        for s in &samples {
+            for i in 0..6 {
+                for j in 0..6 {
+                    sampled[i][j] += (s[i] - mean[i]) * (s[j] - mean[j]) / (n - 1) as f64;
+                }
+            }
+        }
+
+        let gap = worst_gap(&exported, &sampled);
+        assert!(gap < 0.05, "exported vs sampled: worst gap {gap:.3}");
+        // The check can tell the two conventions apart.
+        assert!(worst_gap(&unconverted, &sampled) > 0.2);
+
+        // The sigma is the spread of the position itself.
+        let stored = left_perturbation_covariance(&pose, &internal);
+        let sigma = posed_sigma(&to_ref, &pose, Some(&stored));
+        for axis in 0..3 {
+            let mean = positions.iter().map(|p| p[axis]).sum::<f64>() / n as f64;
+            let var = positions
+                .iter()
+                .map(|p| (p[axis] - mean).powi(2))
+                .sum::<f64>()
+                / (n - 1) as f64;
+            let spread = sigma.position_m[axis];
+            assert!(
+                (var.sqrt() - spread).abs() < 0.05 * spread,
+                "position sigma on axis {axis}: sampled {} vs {spread}",
+                var.sqrt()
+            );
+        }
+    }
+
+    #[test]
+    fn an_identity_alignment_only_changes_the_convention() {
+        let internal = internal_covariance();
+        // At the origin the convention step is the identity.
+        assert_eq!(
+            left_perturbation_covariance(&se3_identity(), &internal),
+            internal
+        );
+        // Away from it, the identity alignment keeps the converted covariance
+        // bit for bit, and the sigma is its diagonal.
+        let pose = se3_exp([0.9, -0.6, 0.7, 0.3, -0.25, 0.2]);
+        let left = left_perturbation_covariance(&pose, &internal);
+        assert_eq!(reference_covariance(&se3_identity(), &left), left);
+        assert_eq!(
+            posed_sigma(&se3_identity(), &pose, Some(&left)),
+            sigma_of_covariance(&left, &pose.translation)
+        );
+        // The position's sigma is the solver's translation sigma, as before.
+        let raw = pose_sigma(&internal);
+        let sigma = sigma_of_covariance(&left, &pose.translation);
+        for axis in 0..3 {
+            assert!((sigma.position_m[axis] - raw.position_m[axis]).abs() < 1e-12);
+            assert!((sigma.rotation_deg[axis] - raw.rotation_deg[axis]).abs() < 1e-12);
+        }
+        // The loud default stays loud in any frame.
+        assert_eq!(
+            reference_covariance(&pose, &unknown_covariance()),
+            unknown_covariance()
+        );
+        assert_eq!(posed_sigma(&se3_identity(), &pose, None), UNKNOWN_SIGMA);
+    }
 }
