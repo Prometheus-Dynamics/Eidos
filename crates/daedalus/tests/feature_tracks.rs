@@ -15,11 +15,10 @@ use daedalus::registry::ids::NodeId;
 use daedalus::runtime::handles::PortHandle;
 use eidos_core::{FrameLease, MaskFrame};
 use eidos_daedalus::feature_tracks::{
-    DetectPointsState, FeatureDetector, FeaturePointsConfig, FeatureTracksState, ReplenishConfig,
-    features_detect_points_impl, features_track_impl,
+    DetectPointsState, FeatureDetector, FeatureLkConfig, FeaturePointsConfig, FeatureTracksState,
+    ReplenishConfig, features_detect_points_impl, features_track_impl,
 };
 use eidos_daedalus::templates::ports;
-use eidos_daedalus::tracking::TrackPointsConfig;
 use eidos_daedalus::types::{FeatureTracks, ImagePoints, Mask, PyramidPlacement};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 use styx_core::daedalus::shared_frame_payload;
@@ -196,7 +195,7 @@ fn outputs_carry_the_image_size() {
         frame,
         None,
         detect_config(),
-        TrackPointsConfig::default(),
+        FeatureLkConfig::default(),
         ReplenishConfig::default(),
         &mut state,
     )
@@ -258,7 +257,7 @@ fn tracks_follow_the_shift_and_keep_their_ids() {
         frames.push(shifted(width, height, sx, sy));
     }
     let config = detect_config();
-    let follow = TrackPointsConfig::default();
+    let follow = FeatureLkConfig::default();
     let mut state = FeatureTracksState::default();
     let mut previous: Option<Arc<FeatureTracks>> = None;
     for (tick, frame) in frames.iter().enumerate() {
@@ -356,7 +355,7 @@ fn empty_cells_are_replenished_with_new_ids() {
         max_points: 120,
         ..detect_config()
     };
-    let follow = TrackPointsConfig::default();
+    let follow = FeatureLkConfig::default();
     let mut state = FeatureTracksState::default();
     let first = features_track_impl(
         Arc::clone(&half),
@@ -427,7 +426,7 @@ fn replenishment_follows_its_cadence() {
         max_points: 120,
         ..detect_config()
     };
-    let follow = TrackPointsConfig::default();
+    let follow = FeatureLkConfig::default();
     // Never replenish: the left half stays empty even though the count is short.
     let never = ReplenishConfig {
         replenish_below: 0.0,
@@ -473,7 +472,7 @@ fn a_tick_detects_in_at_most_its_cell_budget() {
     let (width, height) = (240u32, 160u32);
     let frame = Arc::new(grey(width, height, texture));
     let config = detect_config();
-    let follow = TrackPointsConfig::default();
+    let follow = FeatureLkConfig::default();
     let budget = |cells: u32| ReplenishConfig {
         detect_cells: cells,
         ..ReplenishConfig::default()
@@ -507,7 +506,7 @@ fn round_robin_detection_fills_the_frame_over_ticks() {
     let (width, height) = (240u32, 160u32);
     let frame = Arc::new(grey(width, height, texture));
     let config = detect_config();
-    let follow = TrackPointsConfig::default();
+    let follow = FeatureLkConfig::default();
     let cadence = ReplenishConfig {
         replenish_below: 1.0,
         replenish_every: 1,
@@ -553,7 +552,7 @@ fn pyramid_companions_track_like_reduced_levels() {
     // levels, which the tracker reads in place) and without (it reduces them).
     let (width, height) = (240u32, 160u32);
     let config = detect_config();
-    let follow = TrackPointsConfig::default();
+    let follow = FeatureLkConfig::default();
     let frames = |companions: bool| -> Vec<Arc<FrameLease>> {
         (0..4)
             .map(|i| {
@@ -605,6 +604,39 @@ fn pyramid_companions_track_like_reduced_levels() {
 }
 
 #[test]
+fn tracks_follow_a_large_shift_per_frame() {
+    // About 20 px per frame: the LK pyramid covers it, and most tracks follow.
+    let (width, height) = (240u32, 160u32);
+    let config = detect_config();
+    let follow = FeatureLkConfig::default();
+    let mut state = FeatureTracksState::default();
+    for tick in 0..4 {
+        let frame = shifted(width, height, 20.0 * tick as f32, 0.0);
+        let out = features_track_impl(
+            frame,
+            None,
+            config,
+            follow,
+            ReplenishConfig::default(),
+            &mut state,
+        )
+        .expect("tick");
+        if tick > 0 {
+            let followed = out
+                .tracks
+                .iter()
+                .filter(|t| t.status.name() == "tracked")
+                .count();
+            assert!(
+                followed * 10 >= out.tracks.len() * 7,
+                "tick {tick}: {followed} of {} tracked",
+                out.tracks.len()
+            );
+        }
+    }
+}
+
+#[test]
 fn the_mask_limits_new_tracks() {
     let (width, height) = (240u32, 160u32);
     let frame = Arc::new(grey(width, height, texture));
@@ -614,7 +646,7 @@ fn the_mask_limits_new_tracks() {
         frame,
         Some(&right),
         detect_config(),
-        TrackPointsConfig::default(),
+        FeatureLkConfig::default(),
         ReplenishConfig::default(),
         &mut state,
     )
@@ -626,7 +658,7 @@ fn the_mask_limits_new_tracks() {
 #[test]
 fn a_frame_size_change_ends_the_tracks_and_ids_go_on() {
     let config = detect_config();
-    let follow = TrackPointsConfig::default();
+    let follow = FeatureLkConfig::default();
     let mut state = FeatureTracksState::default();
     let big = Arc::new(grey(240, 160, texture));
     let before = features_track_impl(
@@ -660,7 +692,7 @@ fn a_frame_size_change_ends_the_tracks_and_ids_go_on() {
 fn tracks_stay_finite_inside_the_frame_when_the_content_runs_off() {
     let (width, height) = (160u32, 120u32);
     let config = detect_config();
-    let follow = TrackPointsConfig::default();
+    let follow = FeatureLkConfig::default();
     let mut state = FeatureTracksState::default();
     let mut count = 0usize;
     // A quick drift: content leaves the frame on one side and tracks there
@@ -762,7 +794,7 @@ fn steady_ticks_allocate_nothing_in_the_nodes() {
         max_points: 30,
         ..detect_config()
     };
-    let follow = TrackPointsConfig::default();
+    let follow = FeatureLkConfig::default();
     let warm = 12;
     let frames: Vec<Arc<FrameLease>> = (0..warm + 8)
         .map(|i| shifted(width, height, 0.5 * i as f32, 0.25 * i as f32))

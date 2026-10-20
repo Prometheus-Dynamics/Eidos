@@ -1130,6 +1130,7 @@ struct Args {
     seed: u64,
     floor: Option<bool>,
     blur: f64,
+    noise: f64,
 }
 
 fn parse() -> Result<Args, BoxError> {
@@ -1141,6 +1142,7 @@ fn parse() -> Result<Args, BoxError> {
         seed: 1,
         floor: None,
         blur: 0.5,
+        noise: NOISE_SIGMA,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -1150,6 +1152,7 @@ fn parse() -> Result<Args, BoxError> {
             "--frames" => args.frames = Some(value.parse()?),
             "--seed" => args.seed = value.parse()?,
             "--blur" => args.blur = value.parse()?,
+            "--noise" => args.noise = value.parse()?,
             "--floor" => {
                 args.floor = Some(match value.as_str() {
                     "strong" => true,
@@ -1239,7 +1242,7 @@ fn main() -> Result<(), BoxError> {
             for x in 0..WIDTH {
                 let r2 = ((x as f64 - 639.5).powi(2) + (y as f64 - 399.5).powi(2)) / rmax2;
                 let v =
-                    image[y * WIDTH + x] as f64 * (1.0 - VIGNETTE * r2) + NOISE_SIGMA * rng.gauss();
+                    image[y * WIDTH + x] as f64 * (1.0 - VIGNETTE * r2) + args.noise * rng.gauss();
                 bytes.push(v.round().clamp(0.0, 255.0) as u8);
             }
         }

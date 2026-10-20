@@ -243,3 +243,12 @@ unimplemented = "deny"
 name = "feature_track_bench"
 path = "src/bin/feature_track_bench.rs"
 required-features = ["graph"]
+
+[[bin]]
+name = "feature_track_quality"
+path = "src/bin/feature_track_quality.rs"
+required-features = ["graph"]
+
+[[bin]]
+name = "lk_known_shift"
+path = "src/bin/lk_known_shift.rs"

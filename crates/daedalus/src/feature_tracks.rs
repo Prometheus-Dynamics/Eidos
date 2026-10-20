@@ -11,7 +11,7 @@
 //!
 //! `features.track` keeps tracks across frames. Each tick it follows the
 //! previous tick's points into this frame with the pyramidal Lucas-Kanade
-//! tracker of `motion.track_points` (the same `TrackPointsConfig`), drops
+//! tracker of `motion.track_points` (with `FeatureLkConfig`), drops
 //! the points that failed, left the frame or came out non-finite, and, when
 //! fewer than `max_points` are left, detects corners and adds them: first in
 //! grid cells with no track, then in cells below `max_per_cell`, and always
@@ -34,14 +34,14 @@ use eidos_core::{EidosResult, FrameLease};
 use eidos_features::{
     FastConfig, FastDetector, FastType, GoodFeatures, GoodFeaturesConfig, GreyImage, KeyPoint,
 };
+use eidos_frame::LumaPolicy;
 use eidos_motion::{
     FlowVector, FrameGeneration, MotionPoint, SparseFlowObservation, SparseFlowStatus,
-    SparseLucasKanade, SparseLucasKanadeArgs,
+    SparseLucasKanade, SparseLucasKanadeArgs, SparseLucasKanadeConfig,
 };
 use serde::{Deserialize, Serialize};
 
 use crate::support::{CachedStage, OutputPool, frame_size, node_error, wait_complete};
-use crate::tracking::TrackPointsConfig;
 use crate::types::{
     FeatureTrack, FeatureTrackStatus, FeatureTrackSummary, FeatureTracks, ImagePoint, ImagePoints,
     ImageSize, Mask,
@@ -182,6 +182,76 @@ impl Default for ReplenishConfig {
             replenish_every: 5,
             detect_cells: 48,
         }
+    }
+}
+
+/// The LK tracker of `features.track`: `motion.track_points`' window and
+/// iteration limits, with a `min_eigenvalue` of 1e-3. At 1e-4 the tracker
+/// follows windows of sensor noise and drifts on them (the synthetic room's
+/// lag-1 error); a stricter threshold loses more tracks, which replenishment
+/// makes up for.
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct FeatureLkConfig {
+    #[port(
+        default = 7,
+        min = 1,
+        max = 63,
+        description = "The tracking window is 2 * window_radius + 1 pixels square."
+    )]
+    pub window_radius: u32,
+    #[port(
+        default = 4,
+        min = 1,
+        max = 8,
+        description = "Pyramid levels including the full-size one."
+    )]
+    pub pyramid_levels: u8,
+    #[port(
+        default = 10,
+        min = 1,
+        max = 1000,
+        description = "Newton steps per pyramid level at most."
+    )]
+    pub max_iterations: u16,
+    #[port(
+        default = 0.01,
+        min = 0.000001,
+        max = 10.0,
+        description = "A step at most this long, in pixels, ends a level."
+    )]
+    pub epsilon: f64,
+    #[port(
+        default = 0.001,
+        min = 0.0,
+        max = 1.0,
+        description = "Windows with a weaker smallest gradient eigenvalue than this are low texture."
+    )]
+    pub min_eigenvalue: f64,
+}
+
+impl Default for FeatureLkConfig {
+    fn default() -> Self {
+        Self {
+            window_radius: 7,
+            pyramid_levels: 4,
+            max_iterations: 10,
+            epsilon: 0.01,
+            min_eigenvalue: 0.001,
+        }
+    }
+}
+
+impl FeatureLkConfig {
+    /// The tracker's configuration.
+    fn tracker(&self) -> SparseLucasKanade {
+        SparseLucasKanade::new(SparseLucasKanadeConfig {
+            window_radius: self.window_radius,
+            pyramid_levels: self.pyramid_levels,
+            max_iterations: self.max_iterations,
+            epsilon: self.epsilon as f32,
+            min_eigenvalue: self.min_eigenvalue as f32,
+            luma_policy: LumaPolicy::PreferNative,
+        })
     }
 }
 
@@ -621,7 +691,7 @@ pub struct FeatureTracksState {
     regions: Vec<Region>,
     local: Vec<KeyPoint>,
     detector: CachedStage<FeaturePointsConfig, Detector>,
-    tracker: CachedStage<TrackPointsConfig, SparseLucasKanade>,
+    tracker: CachedStage<FeatureLkConfig, SparseLucasKanade>,
     /// The previous frame itself: the LK tracker keeps its pyramid packed
     /// for the chain, so the frame is only read when that pyramid is not
     /// reusable. Holding it keeps its buffer, not a copy.
@@ -654,7 +724,7 @@ pub struct FeatureTracksState {
         "frame",
         "mask",
         config = FeaturePointsConfig,
-        config = TrackPointsConfig,
+        config = FeatureLkConfig,
         config = ReplenishConfig
     ),
     outputs("tracks"),
@@ -664,7 +734,7 @@ pub fn features_track(
     frame: Arc<FrameLease>,
     mask: Option<&Mask>,
     detect: FeaturePointsConfig,
-    follow: TrackPointsConfig,
+    follow: FeatureLkConfig,
     replenish: ReplenishConfig,
     state: &mut FeatureTracksState,
 ) -> Result<Arc<FeatureTracks>, NodeError> {
@@ -696,7 +766,7 @@ pub fn features_track(
 
     // Follow the live tracks into this frame, as `motion.track_points` does
     // with its previous frame's pyramid.
-    let lk = tracker.get(follow, TrackPointsConfig::tracker);
+    let lk = tracker.get(follow, FeatureLkConfig::tracker);
     motion_points.clear();
     motion_points.extend(tracks.iter().map(|track| MotionPoint {
         x: track.x,
