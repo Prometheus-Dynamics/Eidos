@@ -19,11 +19,25 @@ mod simd;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
-/// The two nearest four-word rows of `train` to `query` on x86 (see
-/// `x86::top2_words4`); `None` where POPCNT is missing.
-#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-pub(crate) fn x86_top2_words4(query: &[u64], train: &[u64]) -> Option<[(u32, u32); 2]> {
-    x86::top2_words4(query, train)
+/// The two nearest four-word rows of `train` to `query` on the route's vector
+/// backend, with the backend that counted; `None` where the route has none
+/// (the caller then counts every distance).
+pub(crate) fn top2_words4(
+    route: Route,
+    query: &[u64],
+    train: &[u64],
+) -> Option<([(u32, u32); 2], CvBackendKind)> {
+    match route {
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        Route::X86 => x86::top2_words4(query, train).map(|t| (t, CvBackendKind::X86Sse41)),
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        // SAFETY: NEON is part of the AArch64 baseline.
+        Route::Neon => Some((neon::top2_words4(query, train), CvBackendKind::Neon)),
+        _ => {
+            let _ = (query, train);
+            None
+        }
+    }
 }
 
 /// Hamming distances from `query` (`words` 64-bit words) to every row of

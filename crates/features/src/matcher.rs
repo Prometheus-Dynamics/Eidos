@@ -201,13 +201,12 @@ impl BruteForceMatcher {
                 out.clear();
                 distances.resize(train.len(), 0);
                 let mut backend = CvBackendKind::Scalar;
-                // Two-nearest of four-word rows on x86: one pass, no distance array.
-                #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
-                if k == 2 && query.words_per_row() == 4 && matches!(route, Route::X86) {
+                // Two-nearest of four-word rows on a vector route: one pass, no distance array.
+                if k == 2 && query.words_per_row() == 4 {
                     for q in 0..query.len() {
-                        match crate::distance::x86_top2_words4(query.row(q), train.words()) {
-                            Some(top) => {
-                                backend = CvBackendKind::X86Sse41;
+                        match crate::distance::top2_words4(route, query.row(q), train.words()) {
+                            Some((top, b)) => {
+                                backend = b;
                                 push_two_nearest(q, top, out);
                             }
                             None => {
@@ -464,12 +463,29 @@ fn k_nearest<T: Copy + PartialOrd + Into<f64>>(
 
 #[cfg(all(
     test,
-    feature = "x86",
-    any(target_arch = "x86", target_arch = "x86_64")
+    any(
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )
 ))]
-mod x86_two_nearest_tests {
+mod vector_two_nearest_tests {
     use super::*;
     use crate::route::Route;
+
+    /// The vector route this build has (its two-nearest kernel is under test).
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    fn vector_route() -> Route {
+        Route::Neon
+    }
+
+    #[cfg(all(
+        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "x86",
+        any(target_arch = "x86", target_arch = "x86_64")
+    ))]
+    fn vector_route() -> Route {
+        Route::X86
+    }
 
     /// The fused four-word x86 two-nearest agrees with the scalar path on
     /// random rows, including duplicated rows (ties resolve to the earlier row).
@@ -502,7 +518,7 @@ mod x86_two_nearest_tests {
         }
         let mut m = BruteForceMatcher::new(false);
         let (mut fused, mut scalar) = (KnnMatches::default(), KnnMatches::default());
-        m.knn_match_hamming_routed(&query, &train, 2, &mut fused, Route::X86)
+        m.knn_match_hamming_routed(&query, &train, 2, &mut fused, vector_route())
             .unwrap();
         m.knn_match_hamming_routed(&query, &train, 2, &mut scalar, Route::Scalar)
             .unwrap();

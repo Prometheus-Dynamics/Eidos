@@ -3,9 +3,9 @@
 //! 4-lane partials for L2 (separate multiplies and adds).
 
 use core::arch::aarch64::{
-    uint8x16_t, vaddq_f32, vaddq_u8, vaddvq_u16, vcntq_u8, vdupq_n_f32, vdupq_n_u8, veorq_u8,
-    vld1q_f32, vld1q_u8, vmulq_f32, vpaddlq_u8, vpaddlq_u16, vpaddq_u8, vst1q_f32, vst1q_u32,
-    vsubq_f32,
+    uint8x16_t, vaddlvq_u8, vaddq_f32, vaddq_u8, vaddvq_u16, vcntq_u8, vdupq_n_f32, vdupq_n_u8,
+    veorq_u8, vld1q_f32, vld1q_u8, vmulq_f32, vpaddlq_u8, vpaddlq_u16, vpaddq_u8, vst1q_f32,
+    vst1q_u32, vsubq_f32,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -128,4 +128,42 @@ unsafe fn l2_neon(query: &[f32], train: &[f32], out: &mut [f32]) {
         }
         *distance = combine8(s).sqrt();
     }
+}
+
+/// The two nearest four-word rows of `train` to a four-word `query`, as
+/// `(distance, row)` pairs, nearest first, ties in row order: the same pairs
+/// as counting every distance and scanning them (see `x86::top2_words4`).
+pub(crate) fn top2_words4(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
+    // SAFETY: NEON is part of the AArch64 baseline.
+    unsafe { top2_words4_neon(query, train) }
+}
+
+#[target_feature(enable = "neon")]
+unsafe fn top2_words4_neon(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
+    const NONE: (u32, u32) = (u32::MAX, u32::MAX);
+    let load = |words: &[u64]| -> uint8x16_t {
+        debug_assert!(words.len() >= 2);
+        // SAFETY: two words are 16 bytes, and AArch64 is little-endian, so
+        // the bytes are each word's in order.
+        unsafe { vld1q_u8(words.as_ptr() as *const u8) }
+    };
+    let (q0, q1) = (load(&query[..2]), load(&query[2..4]));
+    let (mut first, mut second) = (NONE, NONE);
+    for (row, t) in train.chunks_exact(4).enumerate() {
+        // Each byte of the sum is at most 16; the widening add gives the row's count.
+        let bytes = vaddq_u8(
+            vcntq_u8(veorq_u8(q0, load(&t[..2]))),
+            vcntq_u8(veorq_u8(q1, load(&t[2..]))),
+        );
+        let d = u32::from(vaddlvq_u8(bytes));
+        if d < second.0 {
+            if d < first.0 {
+                second = first;
+                first = (d, row as u32);
+            } else {
+                second = (d, row as u32);
+            }
+        }
+    }
+    [first, second]
 }
