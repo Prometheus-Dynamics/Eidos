@@ -1,0 +1,240 @@
+//! The vector kernels of the plane sweep, on eidos-frame's vector layer:
+//! AVX2 or SSE2 (runtime detected) on x86, NEON on AArch64, `wide` or
+//! portable arrays otherwise. Every kernel is integer arithmetic and returns
+//! what its scalar counterpart returns, bit for bit; only the speed differs.
+//!
+//! Compiled with the `simd`, `x86` or `neon` feature; the default build runs
+//! the scalar kernels in `census` and `sweep`.
+
+use alloc::vec::Vec;
+
+use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
+
+use crate::census::{MAX_CENSUS_RADIUS, census_bits};
+
+/// The census window's neighbours at the largest radius.
+const MAX_OFFSETS: usize = (2 * MAX_CENSUS_RADIUS + 1) * (2 * MAX_CENSUS_RADIUS + 1) - 1;
+
+/// The census distances of the pixels of the searched tiles (`tile_on`),
+/// the scalar `census::census_distances` result bit for bit.
+pub(crate) fn census_distances(
+    reference: &[u8],
+    padded: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    seen: &[bool],
+    bits: u16,
+    tile: usize,
+    tile_on: &[bool],
+    _acc: &mut Vec<u8>,
+    out: &mut Vec<u16>,
+) {
+    let stride = width + 2 * radius;
+    out.resize(width * height, 0);
+    // The census window as offsets from the centre pixel of the padded image.
+    let mut offsets = [0isize; MAX_OFFSETS];
+    let r = radius as isize;
+    let mut count = 0;
+    for dy in -r..=r {
+        for dx in -r..=r {
+            if dy != 0 || dx != 0 {
+                offsets[count] = dy * stride as isize + dx;
+                count += 1;
+            }
+        }
+    }
+    debug_assert_eq!(count, census_bits(radius) as usize);
+    let mut job = CensusJob {
+        reference,
+        padded,
+        width,
+        plane_len: width * height,
+        radius,
+        stride,
+        offsets,
+        planes: count,
+        seen,
+        bits,
+        out,
+        row: 0,
+        span: (0, 0),
+    };
+    let tiles_x = width.div_ceil(tile);
+    for y in 0..height {
+        job.row = y;
+        let on = &tile_on[(y / tile) * tiles_x..][..tiles_x];
+        let mut tx = 0;
+        while tx < tiles_x {
+            if !on[tx] {
+                tx += 1;
+                continue;
+            }
+            let first = tx;
+            while tx < tiles_x && on[tx] {
+                tx += 1;
+            }
+            job.span = (first * tile, (tx * tile).min(width));
+            dispatch_job(&mut job);
+        }
+    }
+}
+
+/// One call's inputs and output; the row and the span of pixels are set per
+/// run.
+struct CensusJob<'a> {
+    reference: &'a [u8],
+    padded: &'a [u8],
+    width: usize,
+    plane_len: usize,
+    radius: usize,
+    stride: usize,
+    offsets: [isize; MAX_OFFSETS],
+    planes: usize,
+    seen: &'a [bool],
+    bits: u16,
+    out: &'a mut Vec<u16>,
+    row: usize,
+    span: (usize, usize),
+}
+
+/// Runs the job's span of its row on the best backend: whole registers, then
+/// the scalar lane for the rest.
+fn dispatch_job(job: &mut CensusJob<'_>) {
+    struct Run<'a, 'b>(&'a mut CensusJob<'b>);
+    impl U8Kernel for Run<'_, '_> {
+        type Output = ();
+        fn run<V: U8x>(self) {
+            let job = self.0;
+            let (x0, x1) = job.span;
+            let mut x = x0;
+            while x + V::LANES <= x1 {
+                job.chunk::<V>(x);
+                x += V::LANES;
+            }
+            while x < x1 {
+                job.chunk::<Lane1>(x);
+                x += 1;
+            }
+        }
+    }
+    let _ = dispatch(Run(job));
+}
+
+impl CensusJob<'_> {
+    /// The distances of the `V::LANES` pixels from `x` in the job's row.
+    #[inline(always)]
+    fn chunk<V: U8x>(&mut self, x: usize) {
+        let centre = (self.row + self.radius) * self.stride + self.radius + x;
+        let ref_at = self.row * self.width + x;
+        let centre_lanes = V::load(&self.padded[centre..]);
+        let ones = V::splat(1);
+        let mut acc = V::splat(0);
+        for (plane, &offset) in self.offsets[..self.planes].iter().enumerate() {
+            let n = V::load(&self.padded[(centre as isize + offset) as usize..]);
+            let r = V::load(&self.reference[plane * self.plane_len + ref_at..]);
+            // 1 where the neighbour is darker than the centre (`n < c`).
+            let bit = centre_lanes.saturating_sub(n).min(ones);
+            acc = acc.saturating_add(r.xor(bit));
+        }
+        // At most 48 bits per census, so the byte sums are exact.
+        let mut lanes = [0u8; 32];
+        acc.store(&mut lanes);
+        for lane in 0..V::LANES {
+            let at = ref_at + lane;
+            self.out[at] = if self.seen[at] {
+                u16::from(lanes[lane])
+            } else {
+                self.bits
+            };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::census::{census_bits, census_distances_scalar, pad_into};
+
+    /// A pseudo-random byte stream (xorshift).
+    fn noise(seed: &mut u64) -> u8 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 7;
+        *seed ^= *seed << 17;
+        (*seed >> 24) as u8
+    }
+
+    #[test]
+    fn census_distances_match_scalar() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        for &(width, height, tile) in &[
+            (37usize, 19usize, 16usize),
+            (64, 40, 16),
+            (16, 3, 16),
+            (5, 7, 16),
+        ] {
+            for radius in 1..=MAX_CENSUS_RADIUS {
+                let image: Vec<u8> = (0..width * height).map(|_| noise(&mut seed)).collect();
+                let mut padded = Vec::new();
+                pad_into(&image, width, height, radius, &mut padded);
+                let mut reference = Vec::new();
+                let planes = census_bits(radius) as usize;
+                reference.resize(planes * width * height, 0);
+                for (plane, (dy, dx)) in (-(radius as isize)..=radius as isize)
+                    .flat_map(|dy| (-(radius as isize)..=radius as isize).map(move |dx| (dy, dx)))
+                    .filter(|&(dy, dx)| dy != 0 || dx != 0)
+                    .enumerate()
+                {
+                    for y in 0..height {
+                        for x in 0..width {
+                            let c = image[y * width + x];
+                            let n = image[(y as isize + dy).clamp(0, height as isize - 1) as usize
+                                * width
+                                + (x as isize + dx).clamp(0, width as isize - 1) as usize];
+                            reference[(plane * height + y) * width + x] = u8::from(n < c);
+                        }
+                    }
+                }
+                let tiles_x = width.div_ceil(tile);
+                let tiles_y = height.div_ceil(tile);
+                let tile_on: Vec<bool> = (0..tiles_x * tiles_y)
+                    .map(|_| noise(&mut seed) & 1 == 1)
+                    .collect();
+                let seen: Vec<bool> = (0..width * height)
+                    .map(|_| noise(&mut seed) & 3 != 0)
+                    .collect();
+                let bits = planes as u16;
+                let mut scalar_out = vec![7u16; width * height];
+                let mut vector_out = vec![7u16; width * height];
+                let (mut a, mut b) = (Vec::new(), Vec::new());
+                census_distances_scalar(
+                    &reference,
+                    &padded,
+                    width,
+                    height,
+                    radius,
+                    &seen,
+                    bits,
+                    tile,
+                    &tile_on,
+                    &mut a,
+                    &mut scalar_out,
+                );
+                census_distances(
+                    &reference,
+                    &padded,
+                    width,
+                    height,
+                    radius,
+                    &seen,
+                    bits,
+                    tile,
+                    &tile_on,
+                    &mut b,
+                    &mut vector_out,
+                );
+                assert_eq!(scalar_out, vector_out, "{width}x{height} radius {radius}");
+            }
+        }
+    }
+}

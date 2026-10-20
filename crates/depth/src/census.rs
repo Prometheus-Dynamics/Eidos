@@ -81,7 +81,11 @@ pub(crate) fn census_planes(
 /// of differing bits, `bits` where `seen` is false. Only the pixels of the
 /// `tile`-pixel tiles marked in `tile_on` (`tiles_x` across) are computed;
 /// the rest of `out` is left as it was.
-pub(crate) fn census_distances(
+#[cfg_attr(
+    any(feature = "simd", feature = "x86", feature = "neon"),
+    allow(dead_code)
+)]
+pub(crate) fn census_distances_scalar(
     reference: &[u8],
     padded: &[u8],
     width: usize,
@@ -129,6 +133,14 @@ pub(crate) fn census_distances(
         }
     }
 }
+
+/// The census distances (see [`census_distances_scalar`]) on the vector
+/// kernels when the build has them.
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+pub(crate) use crate::vector::census_distances;
+/// The census distances (see [`census_distances_scalar`]).
+#[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
+pub(crate) use census_distances_scalar as census_distances;
 
 /// The number of bits of a census window of `radius`.
 pub(crate) fn census_bits(radius: usize) -> u32 {

@@ -578,6 +578,7 @@ version = "1.0.0"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
+ "eidos-frame",
 ]
 
 [[package]]
