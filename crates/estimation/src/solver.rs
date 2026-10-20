@@ -265,6 +265,22 @@ pub struct Solver {
     trial_poses: Vec<eidos_calibration::Se3Transform>,
     trial_landmarks: Vec<[f64; 3]>,
     history: Vec<IterationRecord>,
+    /// The solve begun and not yet finished or dropped (see `resume`).
+    run: Option<Run>,
+}
+
+/// A solve in progress: what [`Solver::resume`] carries between calls.
+#[derive(Clone, Debug)]
+struct Run {
+    report: SolveReport,
+    lm: bool,
+    done: bool,
+    lambda: f64,
+    nu: f64,
+    cost: f64,
+    invalid: usize,
+    linearized: bool,
+    max_gradient: f64,
 }
 
 impl Solver {
@@ -277,8 +293,21 @@ impl Solver {
         &self.history
     }
 
+    /// Whether the solve begun has stopped (or none is in progress).
+    pub fn finished(&self) -> bool {
+        self.run.as_ref().is_none_or(|run| run.done)
+    }
+
     /// Optimises the graph's free variables in place.
     pub fn solve(&mut self, graph: &mut FactorGraph, config: &SolverConfig) -> SolveReport {
+        self.begin(graph, config);
+        self.resume(graph, config, config.max_iterations)
+    }
+
+    /// Starts a solve that [`Self::resume`] continues, replacing any solve in
+    /// progress. Until it finishes the graph must keep its structure, and
+    /// the config its method, damping and tolerances.
+    pub fn begin(&mut self, graph: &FactorGraph, config: &SolverConfig) {
         self.history.clear();
         let reused = self.prepare(graph, config);
         let unknowns = self.system.scalar_dim() + 3 * self.landmarks;
@@ -288,37 +317,79 @@ impl Solver {
             &graph.landmarks,
             &graph.cameras,
         );
-        let mut report = SolveReport {
-            termination: Termination::MaxIterations,
-            iterations: 0,
-            accepted_steps: 0,
-            initial_cost,
-            final_cost: initial_cost,
-            unknowns,
-            factored_unknowns: self.system.scalar_dim(),
-            factor_blocks: self.system.stored_blocks(),
-            landmarks_eliminated: self.schur,
-            dense: self.dense,
-            invalid_factors: initial_invalid,
-            reused_analysis: reused,
+        let lm = config.method == Method::LevenbergMarquardt;
+        let mut run = Run {
+            report: SolveReport {
+                termination: Termination::MaxIterations,
+                iterations: 0,
+                accepted_steps: 0,
+                initial_cost,
+                final_cost: initial_cost,
+                unknowns,
+                factored_unknowns: self.system.scalar_dim(),
+                factor_blocks: self.system.stored_blocks(),
+                landmarks_eliminated: self.schur,
+                dense: self.dense,
+                invalid_factors: initial_invalid,
+                reused_analysis: reused,
+            },
+            lm,
+            done: false,
+            lambda: if lm { config.initial_lambda } else { 0.0 },
+            nu: 2.0,
+            cost: initial_cost,
+            invalid: initial_invalid,
+            linearized: false,
+            max_gradient: 0.0,
         };
         if !initial_cost.is_finite() {
-            report.termination = Termination::NonFiniteCost;
-            return report;
+            run.report.termination = Termination::NonFiniteCost;
+            run.done = true;
+        } else if unknowns == 0 {
+            run.report.termination = Termination::NoVariables;
+            run.done = true;
         }
-        if unknowns == 0 {
-            report.termination = Termination::NoVariables;
-            return report;
-        }
+        self.run = Some(run);
+    }
 
-        let lm = config.method == Method::LevenbergMarquardt;
-        let mut lambda = if lm { config.initial_lambda } else { 0.0 };
-        let mut nu = 2.0;
-        let mut cost = initial_cost;
-        let mut invalid = initial_invalid;
-        let mut linearized = false;
-        let mut max_gradient = 0.0;
-        while report.iterations < config.max_iterations {
+    /// Runs at most `steps` more iterations of the solve begun by
+    /// [`Self::begin`] (begins one when none is in progress) and returns its
+    /// report so far. The iterations are the ones [`Self::solve`] runs, so
+    /// slicing a solve does not change its result: the damping,
+    /// linearization and buffers carry over between calls. The solve is
+    /// finished when [`Self::finished`] holds; until then the termination is
+    /// [`Termination::MaxIterations`].
+    pub fn resume(
+        &mut self,
+        graph: &mut FactorGraph,
+        config: &SolverConfig,
+        steps: u32,
+    ) -> SolveReport {
+        if self.run.is_none() {
+            self.begin(graph, config);
+        }
+        let Some(mut run) = self.run.take() else {
+            unreachable!("begin stores a run");
+        };
+        if run.done {
+            let report = run.report;
+            self.run = Some(run);
+            return report;
+        }
+        let limit = run
+            .report
+            .iterations
+            .saturating_add(steps)
+            .min(config.max_iterations);
+        let lm = run.lm;
+        let mut lambda = run.lambda;
+        let mut nu = run.nu;
+        let mut cost = run.cost;
+        let mut invalid = run.invalid;
+        let mut linearized = run.linearized;
+        let mut max_gradient = run.max_gradient;
+        let report = &mut run.report;
+        while report.iterations < limit {
             if !linearized {
                 self.linearize_all(graph);
                 linearized = true;
@@ -423,8 +494,18 @@ impl Solver {
                 break;
             }
         }
+        run.lambda = lambda;
+        run.nu = nu;
+        run.cost = cost;
+        run.invalid = invalid;
+        run.linearized = linearized;
+        run.max_gradient = max_gradient;
         report.final_cost = cost;
         report.invalid_factors = invalid;
+        run.done = run.report.termination != Termination::MaxIterations
+            || run.report.iterations >= config.max_iterations;
+        let report = run.report;
+        self.run = Some(run);
         report
     }
 

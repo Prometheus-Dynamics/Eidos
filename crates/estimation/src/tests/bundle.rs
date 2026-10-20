@@ -4,7 +4,7 @@
 use super::{Rng, fisheye, perturb, pinhole, pose, pose_error, rms};
 use crate::{
     FactorGraph, LandmarkId, LandmarkPrior, LinearSolver, PixelObservation, PoseId, RigCamera,
-    Solver, SolverConfig, Timestamp,
+    Solver, SolverConfig, Termination, Timestamp,
 };
 use eidos_calibration::{
     PixelCoordinate, Point3, RobustLoss, Se3Transform, project_camera_point_checked, se3_act,
@@ -404,4 +404,38 @@ fn repeated_solves_reuse_the_analysis() {
             .solve(&mut again, &SolverConfig::default())
             .reused_analysis
     );
+}
+
+#[test]
+fn a_sliced_solve_matches_the_one_shot_solve() {
+    let mut rng = Rng::new(31);
+    let scene = scene(&mut rng, 8, 120, stereo_rig());
+    let graph = build(&mut rng, &scene, 0.5, RobustLoss::L2);
+    let config = SolverConfig {
+        max_iterations: 60,
+        ..tight()
+    };
+    let mut whole_graph = graph.clone();
+    let mut whole_solver = Solver::new();
+    let whole = whole_solver.solve(&mut whole_graph, &config);
+    assert!(whole.converged() && whole.accepted_steps > 2, "{whole:?}");
+    for slice in [1, 2, 3, 7] {
+        let mut sliced = graph.clone();
+        let mut solver = Solver::new();
+        solver.begin(&sliced, &config);
+        assert!(!solver.finished());
+        let mut report;
+        loop {
+            report = solver.resume(&mut sliced, &config, slice);
+            if solver.finished() {
+                break;
+            }
+            assert_eq!(report.termination, Termination::MaxIterations);
+        }
+        assert_eq!(report, whole, "slice {slice}");
+        assert_eq!(sliced.poses(), whole_graph.poses(), "slice {slice}");
+        assert_eq!(solver.history(), whole_solver.history(), "slice {slice}");
+        // A finished solve stays finished, whatever the slices ask for.
+        assert_eq!(solver.resume(&mut sliced, &config, slice), whole);
+    }
 }
