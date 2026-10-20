@@ -166,11 +166,13 @@ fn a_known_layout_puts_the_outputs_in_its_frame() {
             id: 7,
             side: TAG_SIDE,
             reference_from_tag: layout_at(1.0),
+            placement: None,
         },
         KnownTag {
             id: 8,
             side: TAG_SIDE,
             reference_from_tag: layout_at(1.5),
+            placement: None,
         },
     ]);
     let mut config = MapperConfig::new(TAG_SIDE, W, H);

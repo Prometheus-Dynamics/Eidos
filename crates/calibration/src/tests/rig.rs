@@ -103,6 +103,7 @@ fn room_map(side: f64) -> KnownTagPoses {
                 id: (10 * wall + k) as u32,
                 side,
                 reference_from_tag: pose(rotation, [centre.x, centre.y, centre.z]),
+                placement: None,
             });
         }
     }

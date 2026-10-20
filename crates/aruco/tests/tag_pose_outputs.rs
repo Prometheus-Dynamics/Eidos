@@ -399,6 +399,7 @@ fn wall_tags() -> KnownTagPoses {
         id,
         side: SIDE,
         reference_from_tag: pose(rotation([0.0, 1.0, 0.0], 0.2 * x), [x, y, 3.0]),
+        placement: None,
     };
     KnownTagPoses::new(vec![
         tag(0, -1.2, -0.3),
@@ -883,5 +884,61 @@ fn joint_truth(
         unknown_tags: 0,
         unsolved_tags: 0,
         tags,
+    }
+}
+
+#[test]
+fn multi_tag_placement_covariance_adds_each_tags_own_placement() {
+    // The joint pose's covariance with the layout exact, then with one
+    // tag's placement uncertain: the translation grows, and the sigma
+    // shorthand is the same covariance as the explicit diagonal.
+    let known = wall_tags();
+    let calibration = pinhole();
+    let identity = RotationMatrix3 {
+        m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+    };
+    let reference_from_camera = pose(identity, [0.0, 0.0, 0.0]);
+    let camera_from_reference = se3_inverse(reference_from_camera);
+    let truth = joint_truth(&known, &camera_from_reference, &calibration);
+    let uncertainty = eidos_aruco::PoseUncertainty::corner_noise_only();
+    let exact =
+        eidos_aruco::multi_tag_covariance_with(&truth, &known, &calibration, 0.5, &uncertainty)
+            .expect("exact layout");
+
+    let mut placed = known.clone();
+    let first = placed.tags[0].id;
+    let tag = placed.tags.iter_mut().find(|tag| tag.id == first).unwrap();
+    tag.placement = Some(eidos_aruco::placement_sigma_covariance(0.05, 0.0));
+    let uncertain =
+        eidos_aruco::multi_tag_covariance_with(&truth, &placed, &calibration, 0.5, &uncertainty)
+            .expect("placed layout");
+    for k in 3..6 {
+        assert!(
+            uncertain[k][k] > exact[k][k] * 1.01,
+            "translation {k}: {} not above {}",
+            uncertain[k][k],
+            exact[k][k]
+        );
+    }
+
+    // The shorthand is the explicit diagonal.
+    let mut explicit = known.clone();
+    let tag = explicit
+        .tags
+        .iter_mut()
+        .find(|tag| tag.id == first)
+        .unwrap();
+    let mut diagonal = [[0.0; 6]; 6];
+    for (axis, row) in diagonal.iter_mut().enumerate() {
+        row[axis] = if axis < 3 { 0.0 } else { 0.05 * 0.05 };
+    }
+    tag.placement = Some(diagonal);
+    let same =
+        eidos_aruco::multi_tag_covariance_with(&truth, &explicit, &calibration, 0.5, &uncertainty)
+            .expect("explicit layout");
+    for a in 0..6 {
+        for b in 0..6 {
+            assert!((same[a][b] - uncertain[a][b]).abs() <= 1e-12 * (1.0 + same[a][b].abs()));
+        }
     }
 }

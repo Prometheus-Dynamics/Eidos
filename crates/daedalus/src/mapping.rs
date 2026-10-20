@@ -130,6 +130,20 @@ pub struct MappingConfig {
         description = "Frames fed to the self-calibration when no calibration input is connected."
     )]
     pub calibration_frames: u32,
+    #[port(
+        default = 0.001,
+        min = 0.0,
+        max = 0.1,
+        description = "Per-frame step of the chain's random walk, metres: the placement uncertainty of a tag placed at frame f grows with the walk up to f (0: the placement fit alone)."
+    )]
+    pub placement_step_m: f64,
+    #[port(
+        default = 0.0003,
+        min = 0.0,
+        max = 0.5,
+        description = "The same per-frame step, radians (the rotation part of the walk)."
+    )]
+    pub placement_step_rad: f64,
 }
 
 impl Default for MappingConfig {
@@ -144,6 +158,8 @@ impl Default for MappingConfig {
             snapshot_hz: 2.0,
             map_budget_us: 0,
             calibration_frames: 150,
+            placement_step_m: mapping::DEFAULT_PLACEMENT_STEP_M,
+            placement_step_rad: mapping::DEFAULT_PLACEMENT_STEP_RAD,
         }
     }
 }
@@ -378,8 +394,19 @@ fn posed_frame_value(p: &mapping::PosedFrame) -> Value {
     ])
 }
 
+/// A tag of the map: its pose in the reference frame, the frame that placed
+/// it, and its placement covariance (36 values, row-major, the left
+/// perturbation of `pose`: see `eidos_mapping::TagRecord::covariance`). A
+/// layout entry takes `pose` as its `reference_from_tag`, the snapshot's
+/// `tag_size_m` as its `side` and this covariance as its
+/// `placement_covariance`.
 fn tag_type() -> TypeExpr {
-    struct_type(&[("id", int()), ("pose", pose_type()), ("placed", int())])
+    struct_type(&[
+        ("id", int()),
+        ("pose", pose_type()),
+        ("placed", int()),
+        ("placement_covariance", list(float())),
+    ])
 }
 
 fn tag_value(tag: &mapping::TagRecord) -> Value {
@@ -387,6 +414,7 @@ fn tag_value(tag: &mapping::TagRecord) -> Value {
         entry("id", Value::Int(i64::from(tag.id))),
         entry("pose", pose_value(&tag.pose)),
         entry("placed", Value::Int(tag.placed as i64)),
+        entry("placement_covariance", covariance_value(&tag.covariance)),
     ])
 }
 
@@ -852,6 +880,8 @@ fn mapper_config(key: &BuildKey) -> mapping::MapperConfig {
     );
     config.tracker = tracker_config(&key.config);
     config.reference = key.layout.as_ref().map(KnownTagPoses::to_known_tags);
+    config.placement_step_m = key.config.placement_step_m;
+    config.placement_step_rad = key.config.placement_step_rad;
     config.rig_from_camera = key
         .extrinsics
         .as_ref()

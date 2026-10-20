@@ -52,6 +52,9 @@ fn scene_known_tags() -> KnownTagPoses {
             translation: Vector3 { x, y, z: 2.0 },
             rotation: UnitQuaternion::default(),
         },
+        placement_covariance: None,
+        placement_sigma_m: None,
+        placement_sigma_rad: None,
     };
     KnownTagPoses {
         tags: vec![tag(3, -0.6, 0.0), tag(10, -0.2, 0.1), tag(17, 0.2, 0.0)],
@@ -1579,4 +1582,75 @@ fn camera_calibration_round_trips_through_json() {
     let text = serde_json::to_string(&camera).expect("serialize");
     let back: CameraCalibration = serde_json::from_str(&text).expect("parse");
     assert_eq!(back, camera);
+}
+
+#[test]
+fn a_layout_tags_placement_reaches_the_joint_covariance_through_the_node() {
+    // The node's joint covariance with the layout's placement covariance
+    // (the sigma shorthand on every tag) is larger in translation than with
+    // the exact layout, and the same frame gives the same pose.
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    let camera = CameraCalibration {
+        lens: Lens::Fisheye,
+        k1: -0.01,
+        ..scene_camera()
+    };
+    let rig = CameraExtrinsics {
+        rig_from_camera: Pose3 {
+            translation: Vector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: UnitQuaternion {
+                w: 1.0,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        },
+    };
+    let exact = scene_known_tags();
+    let mut placed = scene_known_tags();
+    for tag in &mut placed.tags {
+        tag.placement_sigma_m = Some(0.05);
+    }
+    let mut covariances = Vec::new();
+    for known_tags in [exact, placed] {
+        let config = MultiTagPoseConfig::default();
+        let template = DetectorTemplate {
+            multi_tag_pose: Some(MultiTagPoseTemplate {
+                config,
+                known_tags,
+                extrinsics: StructuredInput::Constant(rig),
+            }),
+            camera: CameraInput::GraphInput,
+            ..DetectorTemplate::default()
+        };
+        let registry = registry();
+        let mut host = compile(
+            &registry,
+            detector_graph(&registry, &template).expect("graph"),
+        );
+        let _ = host.push(ports::CAMERA, camera);
+        let frame = synthetic_frames(kind, &[3]).remove(0);
+        run_graph(&mut host, &frame);
+        let output = host
+            .take_payload(ports::MULTI_TAG_POSE)
+            .expect("multi-tag pose output")
+            .get_ref::<MultiTagPose>()
+            .expect("multi-tag pose payload")
+            .clone();
+        assert!(output.pose.valid, "the frame should be posed");
+        covariances.push(output.covariance.expect("a covariance"));
+    }
+    let (exact, placed) = (covariances[0], covariances[1]);
+    for k in 3..6 {
+        assert!(
+            placed[k][k] > exact[k][k] * 1.01,
+            "translation {k}: placed {} not above exact {}",
+            placed[k][k],
+            exact[k][k]
+        );
+    }
 }

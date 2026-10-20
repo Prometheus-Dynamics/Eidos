@@ -1005,12 +1005,49 @@ impl CameraExtrinsics {
 /// One known tag: its id, edge length (in the reference frame's unit) and
 /// `reference_from_tag` (tag frame: origin at the marker centre, `x` right
 /// and `y` down the marker's face, `z` into the marker).
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct KnownTagValue {
     pub id: u32,
     pub side: f64,
     pub reference_from_tag: Pose3,
+    /// The placement covariance, 36 values row-major, the 6x6 left
+    /// perturbation of `reference_from_tag` in the reference frame
+    /// ([`eidos_calibration::KnownTag::placement`]). `None` (or absent): the
+    /// tag is exact. A list of any other length is a loud default of 1 m and
+    /// 90 degrees (an unknown covariance).
+    pub placement_covariance: Option<Vec<f64>>,
+    /// Shorthand for a diagonal placement covariance: the translation's
+    /// 1 sigma, metres. Used when `placement_covariance` is absent.
+    pub placement_sigma_m: Option<f64>,
+    /// The rotation's 1 sigma, radians, with `placement_sigma_m`.
+    pub placement_sigma_rad: Option<f64>,
+}
+
+impl KnownTagValue {
+    /// The tag's placement covariance as the solver takes it.
+    pub fn placement(&self) -> Option<[[f64; 6]; 6]> {
+        match &self.placement_covariance {
+            Some(values) if values.len() == 36 => {
+                let mut covariance = [[0.0; 6]; 6];
+                for (row, chunk) in covariance.iter_mut().zip(values.as_chunks::<6>().0) {
+                    row.copy_from_slice(chunk);
+                }
+                Some(covariance)
+            }
+            Some(_) => Some(eidos_calibration::placement_sigma_covariance(
+                1.0,
+                90f64.to_radians(),
+            )),
+            None if self.placement_sigma_m.is_some() || self.placement_sigma_rad.is_some() => {
+                Some(eidos_calibration::placement_sigma_covariance(
+                    self.placement_sigma_m.unwrap_or(0.0),
+                    self.placement_sigma_rad.unwrap_or(0.0),
+                ))
+            }
+            None => None,
+        }
+    }
 }
 
 /// The known tag poses (`eidos:known_tag_poses`), the graph-side form of
@@ -1033,6 +1070,7 @@ impl KnownTagPoses {
                     id: tag.id,
                     side: tag.side,
                     reference_from_tag: tag.reference_from_tag.to_se3(),
+                    placement: tag.placement(),
                 })
                 .collect(),
         )
@@ -1048,6 +1086,11 @@ impl KnownTagPoses {
                     id: tag.id,
                     side: tag.side,
                     reference_from_tag: Pose3::from_se3(&tag.reference_from_tag),
+                    placement_covariance: tag
+                        .placement
+                        .map(|covariance| covariance.iter().flatten().copied().collect()),
+                    placement_sigma_m: None,
+                    placement_sigma_rad: None,
                 })
                 .collect(),
         }
@@ -1343,6 +1386,9 @@ impl DaedalusTypeExpr for KnownTagPoses {
             ("id", int()),
             ("side", float()),
             ("reference_from_tag", pose_type()),
+            ("placement_covariance", TypeExpr::optional(list(float()))),
+            ("placement_sigma_m", TypeExpr::optional(float())),
+            ("placement_sigma_rad", TypeExpr::optional(float())),
         ]))
     }
 }
@@ -1357,6 +1403,22 @@ impl ToValue for KnownTagPoses {
                         field("id", Value::Int(i64::from(tag.id))),
                         field("side", Value::Float(tag.side)),
                         field("reference_from_tag", pose3_value(&tag.reference_from_tag)),
+                        field(
+                            "placement_covariance",
+                            tag.placement_covariance
+                                .as_ref()
+                                .map_or(Value::Unit, |values| {
+                                    Value::List(values.iter().map(|v| Value::Float(*v)).collect())
+                                }),
+                        ),
+                        field(
+                            "placement_sigma_m",
+                            tag.placement_sigma_m.map_or(Value::Unit, Value::Float),
+                        ),
+                        field(
+                            "placement_sigma_rad",
+                            tag.placement_sigma_rad.map_or(Value::Unit, Value::Float),
+                        ),
                     ])
                 })
                 .collect(),

@@ -64,14 +64,52 @@ pub struct KnownTag {
     /// right and `y` down the marker's face, `z` into the marker) is
     /// `reference_from_tag * point` in the reference frame.
     pub reference_from_tag: Se3Transform,
+    /// How far `reference_from_tag` may be from the tag's true placement, as
+    /// the 6x6 covariance of the left perturbation `exp([w, v]^) *
+    /// reference_from_tag` in the reference frame (rotation `w` in radians
+    /// first, then translation `v` in the reference's length unit; row-major,
+    /// the convention of the tag pose outputs). `None`: the layout is exact
+    /// for this tag. A tag placed by a live mapper carries its placement
+    /// error here, so the multi-tag covariance can use it.
+    pub placement: Option<[[f64; 6]; 6]>,
 }
 
 impl KnownTag {
+    /// A tag of the layout that is exact in the reference frame.
+    pub fn new(id: u32, side: f64, reference_from_tag: Se3Transform) -> Self {
+        Self {
+            id,
+            side,
+            reference_from_tag,
+            placement: None,
+        }
+    }
+
+    /// The tag with a diagonal placement covariance: `sigma_rad` 1 sigma on
+    /// each rotation axis and `sigma_m` on each translation axis (the sigma
+    /// shorthand of [`Self::placement`]).
+    pub fn with_placement_sigma(mut self, sigma_m: f64, sigma_rad: f64) -> Self {
+        self.placement = Some(placement_sigma_covariance(sigma_m, sigma_rad));
+        self
+    }
+
     /// The tag's corners in the reference frame, in marker corner order.
     pub fn reference_corners(&self) -> [Point3; 4] {
         square_object_corners(self.side)
             .map(|corner| transform_point(&self.reference_from_tag, corner))
     }
+}
+
+/// The diagonal placement covariance of [`KnownTag::placement`] for a
+/// placement error of `sigma_rad` per rotation axis and `sigma_m` per
+/// translation axis (1 sigma each).
+pub fn placement_sigma_covariance(sigma_m: f64, sigma_rad: f64) -> [[f64; 6]; 6] {
+    let mut covariance = [[0.0; 6]; 6];
+    for (axis, row) in covariance.iter_mut().enumerate() {
+        let sigma = if axis < 3 { sigma_rad } else { sigma_m };
+        row[axis] = sigma * sigma;
+    }
+    covariance
 }
 
 /// The known tags: each id's edge length and pose in the caller's

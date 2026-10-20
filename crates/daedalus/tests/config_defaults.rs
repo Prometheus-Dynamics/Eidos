@@ -32,6 +32,22 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
     ),
     ("eidos:calibration.pnp_refine", &["refine_iterations"]),
     (
+        "eidos:mapping.live_map",
+        &[
+            "tag_size_m",
+            "dictionary",
+            "lk_window",
+            "lk_levels",
+            "target_tracks",
+            "max_corners",
+            "snapshot_hz",
+            "map_budget_us",
+            "calibration_frames",
+            "placement_step_m",
+            "placement_step_rad",
+        ],
+    ),
+    (
         "eidos:motion.track_points",
         &[
             "window_radius",

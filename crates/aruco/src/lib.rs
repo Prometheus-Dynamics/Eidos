@@ -49,6 +49,7 @@ pub use eidos_calibration::{
     CalibrationStatus, CameraCalibration, CameraExtrinsics, CameraIntrinsics,
     DistortionCoefficients, KnownTag, KnownTagPoses, LensModel, MultiTagPose, MultiTagPoseConfig,
     MultiTagTagPose, PnpRefineConfig, PoseCandidate, SquarePoseSolution,
+    placement_sigma_covariance,
 };
 use eidos_core::EidosError;
 pub use eidos_geometry::{PointF, PointI};

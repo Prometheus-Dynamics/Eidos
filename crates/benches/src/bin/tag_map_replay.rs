@@ -453,6 +453,7 @@ fn known(map: &BTreeMap<u32, Se3Transform>, side: f64) -> KnownTagPoses {
                 id,
                 side,
                 reference_from_tag,
+                placement: None,
             })
             .collect(),
     )

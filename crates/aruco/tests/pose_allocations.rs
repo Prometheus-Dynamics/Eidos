@@ -118,6 +118,7 @@ fn wall_tags() -> KnownTagPoses {
             rotation: rotation([0.0, 1.0, 0.0], 0.2 * x),
             translation: Translation3 { x, y, z: 3.0 },
         },
+        placement: None,
     };
     KnownTagPoses::new(vec![
         tag(0, -1.2, -0.3),

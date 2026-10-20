@@ -381,6 +381,9 @@ fn pose_types_are_inspectable_and_take_constants() {
             id: 3,
             side: 0.1,
             reference_from_tag: types::Pose3::default(),
+            placement_covariance: None,
+            placement_sigma_m: None,
+            placement_sigma_rad: None,
         }],
     };
     let template = DetectorTemplate {

@@ -232,6 +232,43 @@ fn posed_sigma(
     }
 }
 
+/// One frame's step of the chain's random walk: the diagonal of the config's
+/// per-frame sigmas (rotation first).
+fn placement_step_covariance(sigma_rad: f64, sigma_m: f64) -> [[f64; 6]; 6] {
+    let mut step = [[0.0; 6]; 6];
+    for (axis, row) in step.iter_mut().enumerate() {
+        let sigma = if axis < 3 { sigma_rad } else { sigma_m };
+        row[axis] = sigma * sigma;
+    }
+    step
+}
+
+/// A tag's placement covariance in the reference frame, from its map-frame
+/// covariance (the rotation-only change of frame the pose outputs use). A tag
+/// without one has the loud default.
+fn tag_covariance_reference(
+    to_ref: &Se3Transform,
+    covariance: Option<&[[f64; 6]; 6]>,
+) -> [[f64; 6]; 6] {
+    let c = covariance.copied().unwrap_or_else(unknown_covariance);
+    if *to_ref == se3_identity() {
+        c
+    } else {
+        rotate_covariance(&c, &to_ref.rotation.m)
+    }
+}
+
+/// `a + b`, element-wise (covariances add along a random walk).
+fn add_covariance(a: &[[f64; 6]; 6], b: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
+    let mut out = *a;
+    for (row, other) in out.iter_mut().zip(b) {
+        for (value, term) in row.iter_mut().zip(other) {
+            *value += term;
+        }
+    }
+    out
+}
+
 /// The reference_from_map that puts the placed tags on the layout, and how it
 /// was found. Two placed tags in the layout align the map through the first
 /// one's candidate. Three or more: the candidate that the most tags agree with
@@ -948,6 +985,15 @@ struct MapState {
     solver: Solver,
     sigma_of: BTreeMap<usize, PoseSigma>,
     cov_of: BTreeMap<usize, [[f64; 6]; 6]>,
+    /// Each placed tag's placement covariance, in the map frame (see
+    /// [`TagRecord::covariance`]).
+    tag_cov: BTreeMap<u32, [[f64; 6]; 6]>,
+    /// The chain's random walk, in the map frame: the sum of each committed
+    /// frame's step (see [`MapperConfig::placement_step_m`]). A tag placed now
+    /// carries it, as its sightings' camera poses do.
+    walk: [[f64; 6]; 6],
+    /// One frame's step covariance, from the config.
+    step_cov: [[f64; 6]; 6],
     ba_ms: Vec<f64>,
     map_runs: Vec<(usize, f64, f64)>,
     /// The tag map's last calibration with the tag ids its targets were.
@@ -1137,6 +1183,12 @@ impl LiveMapper {
                 solver: Solver::new(),
                 sigma_of: BTreeMap::new(),
                 cov_of: BTreeMap::new(),
+                tag_cov: BTreeMap::new(),
+                walk: [[0.0; 6]; 6],
+                step_cov: placement_step_covariance(
+                    config.placement_step_rad,
+                    config.placement_step_m,
+                ),
                 ba_ms: Vec::new(),
                 map_runs: Vec::new(),
                 rig_fit: None,
@@ -1319,6 +1371,7 @@ impl LiveMapper {
             ref mut ba_built,
             ref mut ba_ms_run,
             ref mut tags,
+            ref mut tag_cov,
             ref mut reference_tag,
             ref mut points,
             ref mut poses,
@@ -1466,6 +1519,7 @@ impl LiveMapper {
                     id,
                     side,
                     reference_from_tag,
+                    placement: None,
                 })
                 .collect(),
         );
@@ -1555,6 +1609,7 @@ impl LiveMapper {
                 && sol.ambiguity < 0.5
             {
                 tags.insert(s.id, (se3_identity(), frame));
+                tag_cov.insert(s.id, [[0.0; 6]; 6]);
                 dirty_tags.push(s.id);
                 *reference_tag = s.id;
                 initial = Some(se3_inverse(sol.best.camera_from_object));
@@ -2257,6 +2312,7 @@ impl LiveMapper {
         } = *front;
         let MapState {
             ref mut tags,
+            ref mut tag_cov,
             ref mut points,
             ref mut poses,
             ref mut keyframes,
@@ -2370,6 +2426,7 @@ impl LiveMapper {
                     id,
                     pose: to_reference(&to_ref, &pose),
                     placed,
+                    covariance: tag_covariance_reference(&to_ref, tag_cov.get(&id)),
                 });
             }
         }
@@ -2524,6 +2581,7 @@ impl LiveMapper {
                     id,
                     pose: to_reference(&to_ref, &pose),
                     placed,
+                    covariance: tag_covariance_reference(&to_ref, self.map.tag_cov.get(&id)),
                 })
                 .collect(),
         }
@@ -2933,6 +2991,7 @@ fn commit_job(
     } = *front;
     let MapState {
         ref mut tags,
+        ref mut tag_cov,
         ref mut pending,
         ref mut points,
         ref mut poses,
@@ -2941,6 +3000,8 @@ fn commit_job(
         ref mut desc_point,
         ref mut sigma_of,
         ref mut cov_of,
+        ref mut walk,
+        ref step_cov,
         ref mut delta,
         ref mut dirty_poses,
         ref mut dirty_points,
@@ -2962,6 +3023,7 @@ fn commit_job(
     dirty_poses.push(frame);
     sigma_of.insert(frame, committed.sigma);
     cov_of.insert(frame, committed.cov);
+    *walk = add_covariance(walk, step_cov);
     // New tags: placed from six posed sightings at once. Each
     // sighting's camera is one camera of a "rig" whose frame is the
     // reference frame, and the tag is the one known tag at the
@@ -3005,6 +3067,7 @@ fn commit_job(
             id: s.id,
             side,
             reference_from_tag: se3_identity(),
+            placement: None,
         }]);
         let mut fit = RigPoseEstimate::default();
         let mut placer = RigPoseSolver::new(RigPoseConfig {
@@ -3020,6 +3083,7 @@ fn commit_job(
         ) && fit.rms_px < 2.0
         {
             tags.insert(s.id, (se3_inverse(fit.pose.reference_from_rig), frame));
+            tag_cov.insert(s.id, add_covariance(&fit.pose.covariance, walk));
             dirty_tags.push(s.id);
             pending.remove(&s.id);
         } else if seen.len() > 12 {

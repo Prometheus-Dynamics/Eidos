@@ -579,6 +579,7 @@ pub(super) fn room_tags() -> KnownTagPoses {
                     z: position[2],
                 },
             },
+            placement: None,
         }
     };
     KnownTagPoses::new(vec![
@@ -887,6 +888,7 @@ fn tag_and_camera_frames_are_as_documented() {
                 z: 0.0,
             },
         },
+        placement: None,
     };
     let reference_from_camera = Se3Transform {
         rotation: RotationMatrix3 {

@@ -749,6 +749,7 @@ fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
             translation: Vector3 { x, y: 0.0, z: 2.0 },
             ..Pose3::default()
         },
+        ..KnownTagValue::default()
     };
     let known_tags = KnownTagPoses {
         tags: vec![tag(3, -0.6), tag(10, -0.2), tag(17, 0.2), tag(24, 0.6)],

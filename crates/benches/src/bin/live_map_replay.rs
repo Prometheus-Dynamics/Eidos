@@ -62,6 +62,9 @@ struct Args {
     online_calib: bool,
     /// The map work's budget per frame, microseconds (see `MapperConfig::map_budget_us`).
     map_budget_us: Option<u64>,
+    /// The chain's per-frame placement step, metres and radians (see `MapperConfig::placement_step_m`).
+    placement_step_m: f64,
+    placement_step_rad: f64,
     /// Seeds a tiny deterministic image noise (the low bit of one pixel in
     /// 1024 flips per frame), to sample the run-to-run spread of a change.
     noise_seed: Option<u64>,
@@ -112,6 +115,8 @@ fn parse() -> Result<Args, BoxError> {
         tags_off: None,
         online_calib: false,
         map_budget_us: None,
+        placement_step_m: 0.0,
+        placement_step_rad: 0.0,
         noise_seed: None,
     };
     while let Some(flag) = it.next() {
@@ -129,6 +134,8 @@ fn parse() -> Result<Args, BoxError> {
             "--tags-until" => args.tags_until = value.parse()?,
             "--online-calib" => args.online_calib = value == "1",
             "--map-budget-us" => args.map_budget_us = Some(value.parse()?),
+            "--placement-step-m" => args.placement_step_m = value.parse()?,
+            "--placement-step-rad" => args.placement_step_rad = value.parse()?,
             "--noise-seed" => args.noise_seed = Some(value.parse()?),
             "--tags-off" => {
                 let (a, b) = value.split_once('-').ok_or("--tags-off A-B")?;
@@ -269,6 +276,8 @@ fn run(args: Args) -> Result<(), BoxError> {
     config.evidence_ranges = parse_ranges(std::env::var("LIVE_EVIDENCE").ok().as_deref());
     config.online_calibration = args.online_calib;
     config.map_budget_us = args.map_budget_us;
+    config.placement_step_m = args.placement_step_m;
+    config.placement_step_rad = args.placement_step_rad;
     let mut mapper = LiveMapper::new(config, setup);
     let mut reader = FrameReader::open(&args)?;
     let mut pixels = vec![0u8; size];
@@ -500,6 +509,7 @@ fn run(args: Args) -> Result<(), BoxError> {
             &serde_json::json!({
                 "id": t.id,
                 "placed": t.placed,
+                "placement_covariance": t.covariance.iter().flatten().copied().collect::<Vec<f64>>(),
                 "corners": square_object_corners(side).map(|c| apply(&t.pose, c)).iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>(),
             }),
         )?;

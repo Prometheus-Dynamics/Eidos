@@ -59,6 +59,13 @@ struct Args {
     self_calibrate: usize,
     out: String,
     models: Vec<(String, PoseUncertainty, Option<f64>)>,
+    /// The multi-tag layout, when not the reference's tags: a live map's
+    /// tags with their placement covariances.
+    layout: Option<String>,
+    /// Keeps the layout's tags placed at or before this frame.
+    layout_until: usize,
+    /// Drops the layout's placement covariances (the tags are taken exact).
+    no_placement: bool,
 }
 
 /// `NAME=FLOOR/INTRINSICS/SIZE[/PLACE_M/PLACE_RAD]`: the corner floor in px,
@@ -122,6 +129,9 @@ fn parse_args() -> Result<Args, BoxError> {
         self_calibrate: 0,
         out: String::new(),
         models: Vec::new(),
+        layout: None,
+        layout_until: usize::MAX,
+        no_placement: false,
     };
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -134,6 +144,9 @@ fn parse_args() -> Result<Args, BoxError> {
             "--self-calibrate" => args.self_calibrate = value()?.parse()?,
             "--out" => args.out = value()?,
             "--model" => args.models.push(parse_model(&value()?)?),
+            "--layout" => args.layout = Some(value()?),
+            "--layout-placed-until" => args.layout_until = value()?.parse()?,
+            "--no-placement" => args.no_placement = true,
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
@@ -244,6 +257,7 @@ fn load_reference(args: &Args) -> Result<Reference, BoxError> {
                 id,
                 side: distance(corners[0], corners[1]),
                 reference_from_tag: tag_from_corners(corners),
+                placement: None,
             });
         }
         let gt: serde_json::Value =
@@ -264,6 +278,7 @@ fn load_reference(args: &Args) -> Result<Reference, BoxError> {
                 id,
                 side: distance(corners[0], corners[1]),
                 reference_from_tag: tag_from_corners(corners),
+                placement: None,
             });
         }
         for pose in json["smoothed"].as_array().ok_or("smoothed")? {
@@ -275,6 +290,40 @@ fn load_reference(args: &Args) -> Result<Reference, BoxError> {
         }
     }
     Ok(Reference { tags, cameras })
+}
+
+/// The multi-tag layout of a live map's output: `tags` with `id`, the
+/// `corners` (in the map frame), `placed` (the frame that placed it) and
+/// `placement_covariance` (36 values, row-major). Tags placed after
+/// `layout_until` are left out.
+fn load_layout(path: &str, args: &Args) -> Result<Vec<KnownTag>, BoxError> {
+    let json: serde_json::Value = serde_json::from_reader(BufReader::new(File::open(path)?))?;
+    let mut tags = Vec::new();
+    for tag in json["tags"].as_array().ok_or("tags")? {
+        let placed = tag["placed"].as_u64().unwrap_or(0) as usize;
+        if placed > args.layout_until {
+            continue;
+        }
+        let id = tag["id"].as_u64().ok_or("id")? as u32;
+        let corners = corners3(&tag["corners"])?;
+        let placement = match tag.get("placement_covariance").and_then(|v| v.as_array()) {
+            Some(values) if !args.no_placement && values.len() == 36 => {
+                let mut covariance = [[0.0; 6]; 6];
+                for (k, value) in values.iter().enumerate() {
+                    covariance[k / 6][k % 6] = value.as_f64().ok_or("covariance")?;
+                }
+                Some(covariance)
+            }
+            _ => None,
+        };
+        tags.push(KnownTag {
+            id,
+            side: distance(corners[0], corners[1]),
+            reference_from_tag: tag_from_corners(corners),
+            placement,
+        });
+    }
+    Ok(tags)
 }
 
 /// The frames of the input files in order, read whole.
@@ -512,7 +561,10 @@ fn main() -> Result<(), BoxError> {
 
     let mut single = TagPoseEstimator::new(tag_size as f32);
     let mut solutions = TagPoseSolutions::default();
-    let known = KnownTagPoses::new(reference.tags.clone());
+    let known = match &args.layout {
+        Some(path) => KnownTagPoses::new(load_layout(path, &args)?),
+        None => KnownTagPoses::new(reference.tags.clone()),
+    };
     let mut multi = MultiTagPoseEstimator::new(known.clone(), MultiTagPoseConfig::default());
     let mut multi_out = MultiTagPose::default();
 

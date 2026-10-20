@@ -121,6 +121,14 @@ pub struct MapperConfig {
     /// frame runs steps until `us` are spent; the rest waits for the next
     /// frame. [`FrameOutput::pending_map`] counts the steps still waiting.
     pub map_budget_us: Option<u64>,
+    /// The chain's per-frame uncertainty, 1 sigma, in radians: each posed
+    /// frame adds this step to a random walk of the chain's error, and a tag
+    /// placed at frame `f` carries the walk up to `f` as its placement
+    /// covariance (see [`TagRecord::covariance`]). 0 leaves the tag's fit
+    /// alone. A dead-reckoning model: the mapper cannot see its own drift.
+    pub placement_step_rad: f64,
+    /// The same per-frame step in metres (translation).
+    pub placement_step_m: f64,
 }
 
 impl MapperConfig {
@@ -137,9 +145,19 @@ impl MapperConfig {
             evidence_ranges: Vec::new(),
             online_calibration: false,
             map_budget_us: None,
+            placement_step_rad: DEFAULT_PLACEMENT_STEP_RAD,
+            placement_step_m: DEFAULT_PLACEMENT_STEP_M,
         }
     }
 }
+
+/// The default per-frame placement step: 1 mm and 0.3 mrad. Chosen on the
+/// test video by the multi-tag NEES of the live layouts (the step whose
+/// coverage is nominal); the late tags' own errors (14-15 cm, 2-4 degrees)
+/// call for a larger step. The poses do not depend on it.
+pub const DEFAULT_PLACEMENT_STEP_M: f64 = 0.001;
+/// See [`DEFAULT_PLACEMENT_STEP_M`].
+pub const DEFAULT_PLACEMENT_STEP_RAD: f64 = 0.0003;
 
 /// The result of a self-calibration from tag views.
 #[derive(Clone, Debug, PartialEq)]
@@ -496,6 +514,16 @@ pub struct TagRecord {
     pub pose: Se3Transform,
     /// Frame index that placed it.
     pub placed: usize,
+    /// The placement error of `pose`: the 6x6 covariance of its left
+    /// perturbation in the reference frame (rotation radians first, then
+    /// translation metres), the convention of [`PoseEstimate::covariance`].
+    /// It is the uncertainty of the tag's pose itself, not of the detection:
+    /// the placing sightings' pose uncertainty, accumulated over the frames
+    /// the map has walked since its start. The tag that defines the map frame
+    /// is zero. Feed it to a layout as the tag's placement covariance
+    /// (`eidos_calibration::KnownTag::placement`) and the uncertainty
+    /// survives the round trip.
+    pub covariance: [[f64; 6]; 6],
 }
 
 /// A frame's pose in the trajectory.

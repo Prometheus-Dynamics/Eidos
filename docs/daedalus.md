@@ -251,7 +251,13 @@ status, return an error.
 reference_from_tag}`, each tag's id, edge length (in the reference frame's
 length unit) and pose in a reference frame the caller defines
 (`reference_from_tag: {translation: {x, y, z}, rotation: {w, x, y, z}}`,
-tag frame as above). Give it as a graph constant or build it in Rust
+tag frame as above). A tag may carry its placement error as well:
+`placement_covariance` (36 values, row-major, the 6 x 6 left perturbation
+`[rx, ry, rz, tx, ty, tz]` of `reference_from_tag` in the reference frame, as
+the pose outputs), or the shorthand `placement_sigma_m` and
+`placement_sigma_rad` (1 sigma, a diagonal). A tag without either is exact.
+The joint covariance (`covariance` of `eidos:multi_tag_pose`) includes each
+tag's placement. Give it as a graph constant or build it in Rust
 (`types::KnownTagPoses`, `KnownTagPoses::from_known_tags`). The node
 solves every known tag on its own, scores each tag's two poses as camera
 hypotheses against all tags, refines the best few on all tags with a
@@ -753,7 +759,7 @@ rate-limited snapshot of the whole map, and the tick's timing.
 | `extrinsics` | `eidos:camera_extrinsics` (optional) | `rig_from_camera`; adds `rig` to the pose |
 | `layout` | `eidos:known_tag_poses` (optional) | known tag poses; the map aligns to them once two placed tags match |
 | `pose` | `eidos:map_pose` | the frame's `state` and `reason`; `valid` and `pose` when posed |
-| `delta` | `eidos:map_delta` | this tick's point changes, removed ids, keyframes, trajectory and tag records, loop corrections |
+| `delta` | `eidos:map_delta` | this tick's point changes, removed ids, keyframes, trajectory and tag records (`id`, `pose`, `placed`, `placement_covariance`), loop corrections |
 | `snapshot` | `eidos:map_snapshot` | the whole map, at most `snapshot_hz` times a second on the frame timestamps (absent between) |
 | `timing` | `eidos:map_timing` | `frame_ms`, `map_ms` and the per-stage milliseconds of the tick |
 
@@ -761,7 +767,11 @@ Config (each value a constant on its port): `tag_size_m` (0.1651),
 `dictionary` (`apriltag_36h11`), the tracker's `lk_window` (11), `lk_levels` (4),
 `target_tracks` (250) and `max_corners` (450), `snapshot_hz` (2.0),
 `calibration_frames` (150) and `map_budget_us` (accepted and not enforced until
-the mapper's stage 3).
+the mapper's stage 3). `placement_step_m` (0.001) and `placement_step_rad`
+(0.0003) are the per-frame steps of the chain's random walk: a tag placed at
+frame `f` carries the walk up to `f` as its `placement_covariance` (the
+mapper cannot see its own drift; these are a dead-reckoning model, fitted on
+the test video, and do not change the poses).
 
 The points of a delta and of a snapshot are packed as byte arrays (`ids` u32,
 `xyz` f32, `observations` u16, `grey` u8, all little-endian), with `count` and
@@ -1056,7 +1066,7 @@ converting.
 | `eidos:tag_pose_solutions` | `types::TagPoseSolutions` | structured | `status` (`calibrated`, `uncalibrated` or `image_size_mismatch`), and per tag the better pose and the alternative (`{translation: {x, y, z}, rotation: {w, x, y, z}}`), their reprojection errors in pixels, and the ambiguity |
 | `eidos:camera_calibration` | `types::CameraCalibration` | structured | Lens model, intrinsics, distortion and image size; graph constants and host pushes |
 | `eidos:camera_extrinsics` | `types::CameraExtrinsics` | structured | `rig_from_camera`, the camera's pose on its rig; graph constants and host pushes |
-| `eidos:known_tag_poses` | `types::KnownTagPoses` | structured | A list of `{id, side, reference_from_tag}`; graph constants deserialize into it |
+| `eidos:known_tag_poses` | `types::KnownTagPoses` | structured | A list of `{id, side, reference_from_tag}` with the optional `placement_covariance` (36 values) or `placement_sigma_m` and `placement_sigma_rad`; graph constants deserialize into it |
 | `eidos:multi_tag_pose` | `types::MultiTagPose` | structured | `status`, whether a pose was found, `camera_from_reference`, `reference_from_camera`, `reference_from_rig` (with `has_rig`), inlier error and count, ambiguity, and each seen tag's own and joint pose |
 | `eidos:feature_tracks` | `types::FeatureTracks` | structured | Live tracks with `id`, `x`, `y`, `age` (ticks, 0 when new) and `status` (`new` or `tracked`), the `summary` counts (`count`, `tracked`, `new`, `lost`) and the frame's `image` size |
 | `eidos:image_points` | `types::ImagePoints` | structured | `points` (`{x, y}`) and `image` (`{width, height}`, optional on input; a plain list constant still parses) |

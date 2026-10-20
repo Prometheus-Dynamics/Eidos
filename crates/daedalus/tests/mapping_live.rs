@@ -276,13 +276,21 @@ fn a_known_layout_aligns_the_map() {
         .snapshot
         .tags
         .clone();
+    assert!(
+        placed.iter().any(|record| record.covariance[3][3] > 0.0),
+        "the snapshot's tags carry no placement covariance"
+    );
     let mut tags: Vec<KnownTagValue> = Vec::new();
     for record in placed {
         if tags.iter().all(|tag| tag.id != record.id) {
+            // The snapshot's placement covariance goes back in with the pose.
             tags.push(KnownTagValue {
                 id: record.id,
                 side: config().tag_size_m,
                 reference_from_tag: Pose3::from_se3(&record.pose),
+                placement_covariance: Some(record.covariance.iter().flatten().copied().collect()),
+                placement_sigma_m: None,
+                placement_sigma_rad: None,
             });
         }
     }

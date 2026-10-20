@@ -54,8 +54,8 @@ use eidos_calibration::{
     INTRINSIC_PARAMETERS, KnownTagPoses, MultiTagPose, MultiTagPoseConfig, MultiTagPoseSolver,
     PixelCoordinate, PnpRefineConfig, Point2, Point3, RodriguesVector, RotationMatrix3,
     Se3Transform, SquarePoseSolution, TagCorners, Translation3, estimate_homography,
-    intrinsic_step, project_camera_point, rodrigues_to_matrix, se3_compose,
-    shift_intrinsic_parameter, solve_square_pnp, unproject_pixel,
+    intrinsic_step, placement_sigma_covariance, project_camera_point, rodrigues_to_matrix,
+    se3_compose, shift_intrinsic_parameter, solve_square_pnp, unproject_pixel,
 };
 use eidos_core::EidosError;
 
@@ -807,24 +807,26 @@ pub struct PoseUncertainty {
     /// The tag's edge length relative 1-sigma (the printed size, a fraction
     /// of the side). Its error scales the whole pose along the view ray.
     pub tag_size_rel: f64,
-    /// Placement of a known tag in the reference frame (multi-tag only): the
-    /// translation's 1-sigma, metres.
+    /// Placement of a known tag without its own [`eidos_calibration::KnownTag::placement`]
+    /// covariance (multi-tag only): the translation's 1-sigma, metres. A tag
+    /// that has one uses it instead.
     pub placement_m: f64,
-    /// Placement of a known tag: the rotation's 1-sigma, radians.
+    /// Placement of a known tag without its own covariance: the rotation's
+    /// 1-sigma, radians.
     pub placement_rad: f64,
 }
 
 impl Default for PoseUncertainty {
     /// Covers corner noise with a 0.3 px floor, the estimated calibration's
-    /// intrinsics, a 0.2% tag size error, and a known tag's placement of 1 cm
-    /// and 0.5 degrees.
+    /// intrinsics and a 0.2% tag size error. A known tag's placement is exact
+    /// unless the tag says otherwise ([`eidos_calibration::KnownTag::placement`]).
     fn default() -> Self {
         Self {
             corner_floor_px: 0.3,
             intrinsics: None,
             tag_size_rel: 0.002,
-            placement_m: 0.01,
-            placement_rad: 0.5f64.to_radians(),
+            placement_m: 0.0,
+            placement_rad: 0.0,
         }
     }
 }
@@ -1234,9 +1236,12 @@ pub fn multi_tag_covariance(
 #[derive(Clone, Debug, Default)]
 pub struct MultiTagCovarianceScratch {
     tags: Vec<(f64, Se3Transform)>,
+    placements: Vec<[[f64; 6]; 6]>,
     hi: Vec<f64>,
     lo: Vec<f64>,
     gradient: Vec<f64>,
+    /// The six placement columns of the tag in turn (`6 * rows`).
+    gradients: Vec<f64>,
     parameters: Vec<f64>,
     columns: Vec<f64>,
     residual: Vec<f64>,
@@ -1263,10 +1268,32 @@ fn perturbed_reference(camera_from_reference: Se3Transform, delta: [f64; 6]) -> 
     }
 }
 
+/// `pose` moved by the left perturbation `delta` (rotation `w` first, then
+/// translation `v`, in the reference frame): `exp([w, v]^) * pose` to first
+/// order, `R' = exp([w]x) R` and `t' = t + w x t + v`.
+fn left_perturbed(pose: Se3Transform, delta: [f64; 6]) -> Se3Transform {
+    let w = RodriguesVector {
+        x: delta[0],
+        y: delta[1],
+        z: delta[2],
+    };
+    let t = pose.translation;
+    Se3Transform {
+        rotation: RotationMatrix3 {
+            m: mat3_mul(rodrigues_to_matrix(w).m, pose.rotation.m),
+        },
+        translation: Translation3 {
+            x: t.x + delta[1] * t.z - delta[2] * t.y + delta[3],
+            y: t.y + delta[2] * t.x - delta[0] * t.z + delta[4],
+            z: t.z + delta[0] * t.y - delta[1] * t.x + delta[5],
+        },
+    }
+}
+
 /// The stacked corners of the tags (side, `reference_from_tag`) seen from
 /// `camera_from_reference`, into `out`. `placement` moves tag `k`'s known
-/// pose by `(delta_rot, delta_trans)` (rotation left-multiplied, as the pose
-/// steps); `size` scales tag `k`'s side by `1 + size`.
+/// pose by the left perturbation `(w, v)` ([`left_perturbed`]); `size` scales
+/// tag `k`'s side by `1 + size`.
 fn stacked_corners(
     tags: &[(f64, Se3Transform)],
     camera_from_reference: Se3Transform,
@@ -1281,25 +1308,7 @@ fn stacked_corners(
         if let Some((tag, delta)) = placement
             && tag == k
         {
-            let moved = perturbed_reference(
-                Se3Transform {
-                    rotation: tag_pose.rotation,
-                    translation: Translation3 {
-                        x: 0.0,
-                        y: 0.0,
-                        z: 0.0,
-                    },
-                },
-                delta,
-            );
-            tag_pose = Se3Transform {
-                rotation: moved.rotation,
-                translation: Translation3 {
-                    x: tag_pose.translation.x + delta[3],
-                    y: tag_pose.translation.y + delta[4],
-                    z: tag_pose.translation.z + delta[5],
-                },
-            };
+            tag_pose = left_perturbed(tag_pose, delta);
         }
         let scale = match size {
             Some((tag, relative)) if tag == k => 1.0 + relative,
@@ -1338,6 +1347,32 @@ fn add_intrinsic_terms(
     }
 }
 
+/// Adds `sum_pq C_pq g_p g_q^T` to the `rows`-square row-major `residual`,
+/// where `gradients[p * rows..(p + 1) * rows]` is the derivative of the
+/// corners with respect to the placement increment `p` and `covariance` the
+/// tag's placement covariance.
+fn add_placement_terms(
+    residual: &mut [f64],
+    rows: usize,
+    covariance: &[[f64; 6]; 6],
+    gradients: &[f64],
+) {
+    for p in 0..6 {
+        for q in 0..6 {
+            let c_pq = covariance[p][q];
+            if c_pq == 0.0 {
+                continue;
+            }
+            for a in 0..rows {
+                let scaled = c_pq * gradients[p * rows + a];
+                for b in 0..rows {
+                    residual[a * rows + b] += scaled * gradients[q * rows + b];
+                }
+            }
+        }
+    }
+}
+
 /// Adds `variance * g g^T` to the `g.len()`-square row-major `residual`.
 fn add_rank_one(residual: &mut [f64], g: &[f64], variance: f64) {
     let rows = g.len();
@@ -1364,6 +1399,8 @@ pub fn multi_tag_covariance_with_scratch(
     }
     let MultiTagCovarianceScratch {
         tags,
+        placements,
+        gradients,
         hi,
         lo,
         gradient,
@@ -1374,9 +1411,14 @@ pub fn multi_tag_covariance_with_scratch(
     } = scratch;
     // Each inlier tag's square, in the reference frame's own tag poses.
     tags.clear();
+    placements.clear();
     for tag in pose.tags.iter().filter(|tag| tag.inlier) {
         let known = known_tags.tag(tag.id)?;
         tags.push((known.side, known.reference_from_tag));
+        // A tag without its own placement covariance takes the default's.
+        placements.push(known.placement.unwrap_or_else(|| {
+            placement_sigma_covariance(uncertainty.placement_m, uncertainty.placement_rad)
+        }));
     }
     if tags.is_empty() {
         return None;
@@ -1458,28 +1500,26 @@ pub fn multi_tag_covariance_with_scratch(
                 uncertainty.tag_size_rel * uncertainty.tag_size_rel,
             );
         }
-        // Each known tag's placement: rotation axes first, as the pose.
-        let sigmas = [
-            uncertainty.placement_rad,
-            uncertainty.placement_rad,
-            uncertainty.placement_rad,
-            uncertainty.placement_m,
-            uncertainty.placement_m,
-            uncertainty.placement_m,
-        ];
-        for (axis, &sigma) in sigmas.iter().enumerate() {
-            if sigma <= 0.0 {
-                continue;
+        // Each known tag's placement: the Jacobian of its corners with
+        // respect to the six placement increments, then the tag's covariance
+        // (its own rows only: the placements are independent per tag).
+        let covariance = placements[k];
+        if covariance.iter().flatten().any(|&value| value != 0.0) {
+            let placement_step = STEP * 1e3;
+            gradients.clear();
+            gradients.resize(6 * rows, 0.0);
+            for axis in 0..6 {
+                let mut plus = [0.0; 6];
+                let mut minus = [0.0; 6];
+                plus[axis] = placement_step;
+                minus[axis] = -placement_step;
+                stacked_corners(tags, camera, *calibration, Some((k, plus)), None, hi)?;
+                stacked_corners(tags, camera, *calibration, Some((k, minus)), None, lo)?;
+                for r in 0..rows {
+                    gradients[axis * rows + r] = (hi[r] - lo[r]) / (2.0 * placement_step);
+                }
             }
-            let mut plus = [0.0; 6];
-            let mut minus = [0.0; 6];
-            plus[axis] = STEP * 1e3;
-            minus[axis] = -STEP * 1e3;
-            stacked_corners(tags, camera, *calibration, Some((k, plus)), None, hi)?;
-            stacked_corners(tags, camera, *calibration, Some((k, minus)), None, lo)?;
-            gradient.clear();
-            gradient.extend((0..rows).map(|r| (hi[r] - lo[r]) / (2.0 * STEP * 1e3)));
-            add_rank_one(residual, gradient, sigma * sigma);
+            add_placement_terms(residual, rows, &covariance, gradients);
         }
     }
     // The calibration's error, shared by all the tags: the stacked corners'
