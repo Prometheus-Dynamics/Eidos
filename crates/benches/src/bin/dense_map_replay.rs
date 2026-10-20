@@ -55,7 +55,7 @@ use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFor
 use eidos_depth::{
     ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap, FamilyCombine,
     FillReport, GreyImage, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig, PlanePrior,
-    PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SweepView,
+    PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SgmPaths, SweepView,
     downsample_half, fit_planes, half_calibration,
 };
 use eidos_reconstruction::{
@@ -84,6 +84,16 @@ struct Args {
     consistency: f64,
     confidence_weight: bool,
     census_radius: usize,
+    /// `--sgm-eight`: aggregate along the four axes and the diagonals (the
+    /// default aggregates along the four axes only).
+    sgm_eight: bool,
+    /// `--depth-weight M`: fusion weight `(M / depth)^2` (capped at 1), normalized
+    /// to a mean of 1 per keyframe (3 m by default; 0 for none).
+    depth_weight: f32,
+    /// `--grazing-weight`: fusion weight `|cos|` of the angle between the
+    /// surface normal (from the depth gradient) and the ray, normalized like
+    /// `--depth-weight`.
+    grazing_weight: bool,
     cost_radius: usize,
     p2: u16,
     min_margin: f32,
@@ -170,7 +180,10 @@ fn parse_args() -> Result<Args, BoxError> {
         min_weight: 2.0,
         consistency: 0.0,
         confidence_weight: false,
-        census_radius: 2,
+        census_radius: 3,
+        sgm_eight: false,
+        depth_weight: 3.0,
+        grazing_weight: false,
         cost_radius: 2,
         p2: 240,
         min_margin: 0.25,
@@ -220,6 +233,14 @@ fn parse_args() -> Result<Args, BoxError> {
         }
         if flag == "--confidence-weight" {
             args.confidence_weight = true;
+            continue;
+        }
+        if flag == "--grazing-weight" {
+            args.grazing_weight = true;
+            continue;
+        }
+        if flag == "--sgm-eight" {
+            args.sgm_eight = true;
             continue;
         }
         if flag == "--fill-planes" {
@@ -276,6 +297,7 @@ fn parse_args() -> Result<Args, BoxError> {
             "--min-weight" => args.min_weight = value.parse()?,
             "--consistency" => args.consistency = value.parse()?,
             "--census-radius" => args.census_radius = value.parse()?,
+            "--depth-weight" => args.depth_weight = value.parse()?,
             "--cost-radius" => args.cost_radius = value.parse()?,
             "--p2" => args.p2 = value.parse()?,
             "--min-margin" => args.min_margin = value.parse()?,
@@ -429,6 +451,70 @@ fn grey_lease(
 
 /// A depth map at half size again, as inverse depth in 8 bits (near is
 /// bright, no depth is black), for a viewer.
+/// The per-pixel fusion weights of a keyframe's depth (see `--depth-weight`,
+/// `--grazing-weight`, and `--confidence-weight` for the confidence factor),
+/// zero where there is no depth.
+fn fusion_weights(
+    map: &DepthMap,
+    calibration: &CameraCalibration,
+    width: usize,
+    height: usize,
+    args: &Args,
+) -> Vec<f32> {
+    let f = calibration.intrinsics.fx as f32;
+    let mut out = vec![0.0f32; width * height];
+    let depth = |x: usize, y: usize| map.depth[y * width + x];
+    for y in 0..height {
+        for x in 0..width {
+            let z = depth(x, y);
+            if z.is_nan() || z <= 0.0 {
+                continue;
+            }
+            let mut w = if args.confidence_weight {
+                map.confidence[y * width + x]
+            } else {
+                1.0
+            };
+            if args.depth_weight > 0.0 {
+                w *= ((args.depth_weight / z).powi(2)).min(1.0);
+            }
+            if args.grazing_weight {
+                // Depth slopes in metres per metre, with X = z u / f: dz/dX = dz/du f / z.
+                let slope = |a: f32, b: f32| {
+                    if a > 0.0 && b > 0.0 {
+                        (b - a) / 2.0
+                    } else {
+                        0.0
+                    }
+                };
+                let (zl, zr) = (
+                    if x > 0 { depth(x - 1, y) } else { 0.0 },
+                    if x + 1 < width { depth(x + 1, y) } else { 0.0 },
+                );
+                let (zu, zd) = (
+                    if y > 0 { depth(x, y - 1) } else { 0.0 },
+                    if y + 1 < height { depth(x, y + 1) } else { 0.0 },
+                );
+                let sx = slope(zl, zr) * f / z;
+                let sy = slope(zu, zd) * f / z;
+                w *= 1.0 / (1.0 + sx * sx + sy * sy).sqrt();
+            }
+            out[y * width + x] = w;
+        }
+    }
+    // Normalize to a mean of 1 over the valid pixels, so the TSDF's weight
+    // thresholds keep their meaning.
+    let (sum, count) = out
+        .iter()
+        .filter(|w| **w > 0.0)
+        .fold((0.0f64, 0usize), |(s, n), &w| (s + f64::from(w), n + 1));
+    if count > 0 && sum > 0.0 {
+        let scale = (count as f64 / sum) as f32;
+        out.iter_mut().for_each(|w| *w *= scale);
+    }
+    out
+}
+
 fn depth_preview(map: &DepthMap, max_depth: f64) -> (Vec<u8>, usize, usize) {
     let (w, h) = (map.width() / 2, map.height() / 2);
     let mut out = vec![0u8; w * h];
@@ -620,6 +706,11 @@ fn main() -> Result<(), BoxError> {
         min_margin: args.min_margin,
         directions,
         combine: args.sweep_combine,
+        paths: Some(if args.sgm_eight {
+            SgmPaths::Eight
+        } else {
+            SgmPaths::Four
+        }),
         ..PlaneSweepConfig::default()
     });
     let mut filler = PlaneFill::new(PlaneFillConfig::default());
@@ -884,9 +975,13 @@ fn main() -> Result<(), BoxError> {
             sweep_ms.push(best_ms);
             let key_grey = &kept.iter().find(|k| k.frame == key).ok_or("key")?.grey;
             let tick = Instant::now();
+            let fused = (args.depth_weight > 0.0 || args.grazing_weight)
+                .then(|| fusion_weights(&map, &half, hw, hh, &args));
             let depth = DepthImage::tight(&map.depth, hw, hh)
                 .and_then(|d| {
-                    if args.confidence_weight || args.temporal.is_some() {
+                    if let Some(w) = &fused {
+                        d.with_weight(w)
+                    } else if args.confidence_weight || args.temporal.is_some() {
                         d.with_weight(&map.confidence)
                     } else {
                         Ok(d)
