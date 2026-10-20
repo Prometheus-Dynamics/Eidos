@@ -13,7 +13,8 @@
 //!                     [--max-points N] [--min-distance PX] [--cell PX]
 //!                     [--max-per-cell N] [--detector shi_tomasi|harris|fast]
 //!                     [--window-radius R] [--pyramid-levels L]
-//!                     [--max-iter N] [--epsilon E]
+//!                     [--max-iter N] [--epsilon E] [--replenish-below F]
+//!                     [--replenish-every N]
 //! ```
 //!
 //! `RAW` files are consecutive grey frames of `WIDTH x HEIGHT` bytes; several
@@ -31,7 +32,7 @@ use std::time::Instant;
 
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
 use eidos_daedalus::feature_tracks::{
-    FeatureDetector, FeaturePointsConfig, FeatureTracksState, features_track_impl,
+    FeatureDetector, FeaturePointsConfig, FeatureTracksState, ReplenishConfig, features_track_impl,
 };
 use eidos_daedalus::tracking::TrackPointsConfig;
 
@@ -45,12 +46,13 @@ struct Args {
     warmup: usize,
     detect: FeaturePointsConfig,
     follow: TrackPointsConfig,
+    replenish: ReplenishConfig,
 }
 
 const USAGE: &str = "feature_track_bench RAW[,RAW...] WIDTH HEIGHT [--frames N] [--warmup N] \
 [--max-points N] [--min-distance PX] [--cell PX] [--max-per-cell N] \
 [--detector shi_tomasi|harris|fast] [--window-radius R] [--pyramid-levels L] \
-[--max-iter N] [--epsilon E]";
+[--max-iter N] [--epsilon E] [--replenish-below F] [--replenish-every N]";
 
 fn parse_args() -> BenchResult<Args> {
     let mut words = std::env::args().skip(1);
@@ -66,6 +68,7 @@ fn parse_args() -> BenchResult<Args> {
         warmup: 20,
         detect: FeaturePointsConfig::default(),
         follow: TrackPointsConfig::default(),
+        replenish: ReplenishConfig::default(),
     };
     while let Some(flag) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -88,6 +91,8 @@ fn parse_args() -> BenchResult<Args> {
             "--pyramid-levels" => args.follow.pyramid_levels = value()?.parse()?,
             "--max-iter" => args.follow.max_iterations = value()?.parse()?,
             "--epsilon" => args.follow.epsilon = value()?.parse()?,
+            "--replenish-below" => args.replenish.replenish_below = value()?.parse()?,
+            "--replenish-every" => args.replenish.replenish_every = value()?.parse()?,
             other => return Err(format!("unknown flag {other}\n{USAGE}").into()),
         }
     }
@@ -212,8 +217,15 @@ fn main() -> BenchResult<()> {
         let frame = Arc::new(lease(&args, &pool, &pixels, index)?);
         let before = state.follow_stats();
         let started = Instant::now();
-        let out = features_track_impl(frame, None, args.detect, args.follow, &mut state)
-            .map_err(|error| format!("tick {index}: {error}"))?;
+        let out = features_track_impl(
+            frame,
+            None,
+            args.detect,
+            args.follow,
+            args.replenish,
+            &mut state,
+        )
+        .map_err(|error| format!("tick {index}: {error}"))?;
         let total = started.elapsed();
         black_box(&out);
         let after = state.follow_stats();

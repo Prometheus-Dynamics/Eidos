@@ -148,6 +148,36 @@ impl Default for FeaturePointsConfig {
     }
 }
 
+/// When `features.track` replenishes its tracks: when fewer than
+/// `replenish_below` of `max_points` are alive, and every `replenish_every`
+/// ticks at least (0 for never periodically).
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct ReplenishConfig {
+    #[port(
+        default = 0.8,
+        min = 0.0,
+        max = 1.0,
+        description = "Replenish when fewer than this fraction of max_points are alive."
+    )]
+    pub replenish_below: f64,
+    #[port(
+        default = 5,
+        min = 0,
+        max = 1000,
+        description = "Also replenish every this many ticks (0 for never)."
+    )]
+    pub replenish_every: u32,
+}
+
+impl Default for ReplenishConfig {
+    fn default() -> Self {
+        Self {
+            replenish_below: 0.8,
+            replenish_every: 5,
+        }
+    }
+}
+
 /// The Harris `k` of `FeatureDetector::Harris`.
 const HARRIS_K: f32 = 0.04;
 
@@ -178,23 +208,50 @@ impl Detector {
         }
     }
 
-    fn detect(&mut self, frame: &FrameLease, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
+    fn detect(&mut self, image: GreyImage<'_>, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
         match self {
-            Self::Corners(detector) => detector.detect_frame(frame, out),
-            Self::Fast(detector) => detector.detect_frame(frame, out),
+            Self::Corners(detector) => detector.detect(image, out),
+            Self::Fast(detector) => detector.detect(image, out),
         }
     }
 }
 
-/// The corners of `frame`, strongest first, into `candidates`.
+/// A rectangle of pixels, `x0..x1` by `y0..y1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Region {
+    x0: usize,
+    y0: usize,
+    x1: usize,
+    y1: usize,
+}
+
+/// The corners of `frame` inside `regions`, strongest first, into
+/// `candidates`. Each region is detected as its own image, so its corners
+/// are relative to its own strongest one, and positions are frame positions.
 fn corners(
     stage: &mut CachedStage<FeaturePointsConfig, Detector>,
     config: FeaturePointsConfig,
     frame: &FrameLease,
+    regions: &[Region],
+    local: &mut Vec<KeyPoint>,
     candidates: &mut Vec<KeyPoint>,
 ) -> Result<(), NodeError> {
     let detector = stage.get(config, Detector::new);
-    detector.detect(frame, candidates).map_err(node_error)?;
+    let image = GreyImage::from_frame(frame).map_err(node_error)?;
+    let (data, stride) = (image.data(), image.stride());
+    candidates.clear();
+    for region in regions {
+        let (w, h) = (region.x1 - region.x0, region.y1 - region.y0);
+        let sub = GreyImage::new(&data[region.y0 * stride + region.x0..], w, h, stride)
+            .map_err(node_error)?;
+        detector.detect(sub, local).map_err(node_error)?;
+        candidates.extend(local.iter().map(|keypoint| {
+            let mut keypoint = *keypoint;
+            keypoint.x += region.x0 as f32;
+            keypoint.y += region.y0 as f32;
+            keypoint
+        }));
+    }
     // Unstable: the stable sort allocates a scratch buffer. Equal responses
     // come out in a fixed order all the same.
     candidates.sort_unstable_by(|a, b| b.response.total_cmp(&a.response));
@@ -219,6 +276,12 @@ fn mask_image(
     GreyImage::from_frame(mask.mask.as_frame())
         .map(Some)
         .map_err(node_error)
+}
+
+/// Pixels a region is widened by on each side, so the detector sees the
+/// neighbourhood of its cells (a gradient window and FAST's circle).
+fn detect_margin(config: &FeaturePointsConfig) -> usize {
+    (config.block_size / 2) as usize + 4
 }
 
 const NO_LINK: u32 = u32::MAX;
@@ -312,6 +375,45 @@ impl Selection {
         self.spread[spread] += 1;
     }
 
+    /// The frame's empty spread cells as regions: runs of empty cells in a
+    /// row, each widened by `margin` pixels (clipped to the frame). A frame
+    /// without any point is one region, the whole frame.
+    fn empty_regions(&self, width: u32, height: u32, margin: usize, out: &mut Vec<Region>) {
+        out.clear();
+        let (width, height) = (width as usize, height as usize);
+        if self.points.is_empty() {
+            out.push(Region {
+                x0: 0,
+                y0: 0,
+                x1: width,
+                y1: height,
+            });
+            return;
+        }
+        let cell = self.spread_cell;
+        for row in 0..self.spread_height {
+            let mut column = 0;
+            while column < self.spread_width {
+                if self.spread[row * self.spread_width + column] != 0 {
+                    column += 1;
+                    continue;
+                }
+                let start = column;
+                while column < self.spread_width
+                    && self.spread[row * self.spread_width + column] == 0
+                {
+                    column += 1;
+                }
+                out.push(Region {
+                    x0: (start * cell).saturating_sub(margin),
+                    y0: (row * cell).saturating_sub(margin),
+                    x1: (column * cell + margin).min(width),
+                    y1: ((row + 1) * cell + margin).min(height),
+                });
+            }
+        }
+    }
+
     /// Takes candidates in order, up to `budget` of them and at most
     /// `max_per_cell` per spread cell: a first pass takes the candidates whose
     /// cell has no point yet, a second the ones whose cell is below
@@ -363,6 +465,8 @@ impl Selection {
 pub struct DetectPointsState {
     detector: CachedStage<FeaturePointsConfig, Detector>,
     candidates: Vec<KeyPoint>,
+    local: Vec<KeyPoint>,
+    regions: Vec<Region>,
     selection: Selection,
     chosen: Vec<(f32, f32)>,
     outputs: OutputPool<ImagePoints>,
@@ -392,12 +496,15 @@ pub fn features_detect_points(
     let DetectPointsState {
         detector,
         candidates,
+        local,
+        regions,
         selection,
         chosen,
         outputs,
     } = state;
-    corners(detector, config, &frame, candidates)?;
     selection.begin(width, height, config.min_distance, config.cell_size);
+    selection.empty_regions(width, height, detect_margin(&config), regions);
+    corners(detector, config, &frame, regions, local, candidates)?;
     selection.fill(
         candidates,
         mask.as_ref(),
@@ -467,6 +574,10 @@ impl FeatureTracksState {
 pub struct FeatureTracksState {
     /// The last tick's stage times and counts.
     pub stages: FeatureTrackStages,
+    /// Ticks since the last detection.
+    since_detect: u32,
+    regions: Vec<Region>,
+    local: Vec<KeyPoint>,
     detector: CachedStage<FeaturePointsConfig, Detector>,
     tracker: CachedStage<TrackPointsConfig, SparseLucasKanade>,
     previous: PreviousLuma,
@@ -503,6 +614,7 @@ pub fn features_track(
     mask: Option<&Mask>,
     detect: FeaturePointsConfig,
     follow: TrackPointsConfig,
+    replenish: ReplenishConfig,
     state: &mut FeatureTracksState,
 ) -> Result<Arc<FeatureTracks>, NodeError> {
     wait_complete(&frame)?;
@@ -511,6 +623,9 @@ pub fn features_track(
     let started = Instant::now();
     let FeatureTracksState {
         stages,
+        since_detect,
+        regions,
+        local,
         detector,
         tracker,
         previous,
@@ -600,12 +715,17 @@ pub fn features_track(
     for track in survivors.iter() {
         selection.occupy(track.x, track.y);
     }
-    let budget = (detect.max_points as usize).saturating_sub(survivors.len());
+    let target = detect.max_points as usize;
+    let budget = target.saturating_sub(survivors.len());
+    let short = (survivors.len() as f64) < replenish.replenish_below * target as f64;
+    let periodic = replenish.replenish_every > 0 && *since_detect >= replenish.replenish_every;
     let mut new = 0u32;
     let mut detect_ns = 0;
-    if budget > 0 {
+    if budget > 0 && (short || periodic) {
+        *since_detect = 0;
         let detecting = Instant::now();
-        corners(detector, detect, &frame, candidates)?;
+        selection.empty_regions(width, height, detect_margin(&detect), regions);
+        corners(detector, detect, &frame, regions, local, candidates)?;
         detect_ns = detecting.elapsed().as_nanos() as u64;
         selection.fill(
             candidates,
@@ -625,6 +745,7 @@ pub fn features_track(
             new += 1;
         }
     }
+    *since_detect = since_detect.saturating_add(1);
     std::mem::swap(tracks, survivors);
     let after_spread = Instant::now();
 

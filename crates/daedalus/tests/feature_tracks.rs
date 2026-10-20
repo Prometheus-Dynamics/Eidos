@@ -14,7 +14,7 @@ use std::sync::Arc;
 use daedalus::registry::ids::NodeId;
 use eidos_core::{FrameLease, MaskFrame};
 use eidos_daedalus::feature_tracks::{
-    DetectPointsState, FeatureDetector, FeaturePointsConfig, FeatureTracksState,
+    DetectPointsState, FeatureDetector, FeaturePointsConfig, FeatureTracksState, ReplenishConfig,
     features_detect_points_impl, features_track_impl,
 };
 use eidos_daedalus::tracking::TrackPointsConfig;
@@ -167,6 +167,7 @@ fn outputs_carry_the_image_size() {
         None,
         detect_config(),
         TrackPointsConfig::default(),
+        ReplenishConfig::default(),
         &mut state,
     )
     .expect("track");
@@ -231,8 +232,15 @@ fn tracks_follow_the_shift_and_keep_their_ids() {
     let mut state = FeatureTracksState::default();
     let mut previous: Option<Arc<FeatureTracks>> = None;
     for (tick, frame) in frames.iter().enumerate() {
-        let out = features_track_impl(Arc::clone(frame), None, config, follow, &mut state)
-            .expect("track");
+        let out = features_track_impl(
+            Arc::clone(frame),
+            None,
+            config,
+            follow,
+            ReplenishConfig::default(),
+            &mut state,
+        )
+        .expect("track");
         let summary = out.summary;
         assert_eq!(summary.count as usize, out.tracks.len());
         assert_eq!(summary.tracked + summary.new, summary.count);
@@ -320,8 +328,15 @@ fn empty_cells_are_replenished_with_new_ids() {
     };
     let follow = TrackPointsConfig::default();
     let mut state = FeatureTracksState::default();
-    let first =
-        features_track_impl(Arc::clone(&half), None, config, follow, &mut state).expect("first");
+    let first = features_track_impl(
+        Arc::clone(&half),
+        None,
+        config,
+        follow,
+        ReplenishConfig::default(),
+        &mut state,
+    )
+    .expect("first");
     assert!(first.tracks.len() < 120, "first tick has room to fill");
     assert!(
         first.tracks.iter().all(|t| t.x >= 118.0),
@@ -329,7 +344,15 @@ fn empty_cells_are_replenished_with_new_ids() {
     );
     let max_first = first.tracks.iter().map(|t| t.id).max().unwrap_or(0);
 
-    let second = features_track_impl(full, None, config, follow, &mut state).expect("second");
+    let second = features_track_impl(
+        full,
+        None,
+        config,
+        follow,
+        ReplenishConfig::default(),
+        &mut state,
+    )
+    .expect("second");
     let kept: HashSet<u64> = second
         .tracks
         .iter()
@@ -364,6 +387,56 @@ fn empty_cells_are_replenished_with_new_ids() {
 }
 
 #[test]
+fn replenishment_follows_its_cadence() {
+    let (width, height) = (240u32, 160u32);
+    let half = Arc::new(grey(width, height, |x, y| {
+        if x >= 120.0 { texture(x, y) } else { 128.0 }
+    }));
+    let full = Arc::new(grey(width, height, texture));
+    let config = FeaturePointsConfig {
+        max_points: 120,
+        ..detect_config()
+    };
+    let follow = TrackPointsConfig::default();
+    // Never replenish: the left half stays empty even though the count is short.
+    let never = ReplenishConfig {
+        replenish_below: 0.0,
+        replenish_every: 0,
+    };
+    let mut state = FeatureTracksState::default();
+    let first = features_track_impl(half, None, config, follow, never, &mut state).expect("first");
+    assert!(first.tracks.len() < 120);
+    for _ in 0..3 {
+        let out = features_track_impl(Arc::clone(&full), None, config, follow, never, &mut state)
+            .expect("tick");
+        assert!(out.tracks.iter().all(|t| t.status.name() == "tracked"));
+    }
+    // Every tick: the empty cells are filled on the next tick.
+    let every = ReplenishConfig {
+        replenish_below: 0.0,
+        replenish_every: 1,
+    };
+    let mut state = FeatureTracksState::default();
+    features_track_impl(
+        Arc::new(grey(width, height, |x, y| {
+            if x >= 120.0 { texture(x, y) } else { 128.0 }
+        })),
+        None,
+        config,
+        follow,
+        every,
+        &mut state,
+    )
+    .expect("first");
+    let out = features_track_impl(full, None, config, follow, every, &mut state).expect("tick");
+    assert!(
+        out.tracks
+            .iter()
+            .any(|t| t.status.name() == "new" && t.x < 120.0)
+    );
+}
+
+#[test]
 fn the_mask_limits_new_tracks() {
     let (width, height) = (240u32, 160u32);
     let frame = Arc::new(grey(width, height, texture));
@@ -374,6 +447,7 @@ fn the_mask_limits_new_tracks() {
         Some(&right),
         detect_config(),
         TrackPointsConfig::default(),
+        ReplenishConfig::default(),
         &mut state,
     )
     .expect("track");
@@ -387,9 +461,25 @@ fn a_frame_size_change_ends_the_tracks_and_ids_go_on() {
     let follow = TrackPointsConfig::default();
     let mut state = FeatureTracksState::default();
     let big = Arc::new(grey(240, 160, texture));
-    let before = features_track_impl(big, None, config, follow, &mut state).expect("big");
+    let before = features_track_impl(
+        big,
+        None,
+        config,
+        follow,
+        ReplenishConfig::default(),
+        &mut state,
+    )
+    .expect("big");
     let small = Arc::new(grey(120, 80, texture));
-    let after = features_track_impl(small, None, config, follow, &mut state).expect("small");
+    let after = features_track_impl(
+        small,
+        None,
+        config,
+        follow,
+        ReplenishConfig::default(),
+        &mut state,
+    )
+    .expect("small");
     assert_eq!(after.summary.tracked, 0);
     assert_eq!(after.summary.lost as usize, before.tracks.len());
     assert!(after.tracks.iter().all(|t| t.status.name() == "new"));
@@ -409,7 +499,15 @@ fn tracks_stay_finite_inside_the_frame_when_the_content_runs_off() {
     // must end rather than sit outside it.
     for tick in 0..8u32 {
         let frame = shifted(width, height, 5.0 * tick as f32, 0.0);
-        let out = features_track_impl(frame, None, config, follow, &mut state).expect("tick");
+        let out = features_track_impl(
+            frame,
+            None,
+            config,
+            follow,
+            ReplenishConfig::default(),
+            &mut state,
+        )
+        .expect("tick");
         let ids: HashSet<u64> = out.tracks.iter().map(|t| t.id).collect();
         assert_eq!(ids.len(), out.tracks.len(), "ids are unique in a tick");
         for t in out.tracks.iter() {
@@ -505,7 +603,15 @@ fn steady_ticks_allocate_nothing_in_the_nodes() {
     let mut points_state = DetectPointsState::default();
     for frame in &frames[..warm] {
         drop(
-            features_track_impl(Arc::clone(frame), None, config, follow, &mut state).expect("warm"),
+            features_track_impl(
+                Arc::clone(frame),
+                None,
+                config,
+                follow,
+                ReplenishConfig::default(),
+                &mut state,
+            )
+            .expect("warm"),
         );
         drop(
             features_detect_points_impl(Arc::clone(frame), None, config, &mut points_state)
@@ -516,7 +622,14 @@ fn steady_ticks_allocate_nothing_in_the_nodes() {
     for frame in &frames[warm..] {
         ALLOCATIONS.with(|n| n.set(0));
         COUNTING.with(|c| c.set(true));
-        let track = features_track_impl(Arc::clone(frame), None, config, follow, &mut state);
+        let track = features_track_impl(
+            Arc::clone(frame),
+            None,
+            config,
+            follow,
+            ReplenishConfig::default(),
+            &mut state,
+        );
         let points =
             features_detect_points_impl(Arc::clone(frame), None, config, &mut points_state);
         COUNTING.with(|c| c.set(false));
