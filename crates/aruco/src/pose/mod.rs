@@ -54,7 +54,7 @@ use eidos_calibration::{
     KnownTagPoses, MultiTagPose, MultiTagPoseConfig, MultiTagPoseSolver, PixelCoordinate,
     PnpRefineConfig, Point2, Point3, RodriguesVector, RotationMatrix3, Se3Transform,
     SquarePoseSolution, TagCorners, Translation3, estimate_homography, project_camera_point,
-    rodrigues_to_matrix, solve_square_pnp, unproject_pixel,
+    rodrigues_to_matrix, se3_compose, solve_square_pnp, unproject_pixel,
 };
 use eidos_core::EidosError;
 
@@ -156,21 +156,70 @@ impl TagPoseSolution {
         self.solution.ambiguity
     }
 
-    /// The covariance of the better pose from the corners' noise, for
-    /// `corner_sigma_px` standard deviation of each corner coordinate (see
-    /// [`pose_covariance`]); `None` when the pose is degenerate.
+    /// The covariance of the better pose: the honest default, for
+    /// `corner_sigma_px` standard deviation of each corner coordinate. It
+    /// covers the corner noise and floor, the calibration, the tag size and
+    /// the other IPPE solution (see [`Self::covariance_best_with`]). `None`
+    /// when the pose is degenerate.
     pub fn covariance_best(
         &self,
         calibration: &CameraCalibration,
         tag_size_meters: f32,
         corner_sigma_px: f64,
     ) -> Option<PoseCovariance> {
-        pose_covariance(
-            self.solution.best.camera_from_object,
-            f64::from(tag_size_meters),
+        self.covariance_best_with(
             calibration,
+            tag_size_meters,
             corner_sigma_px,
+            &PoseUncertainty::default(),
         )
+    }
+
+    /// The covariance of the better pose about its own estimate, with the
+    /// error sources given.
+    ///
+    /// The square's two IPPE poses fit the corners about equally when the
+    /// tag is seen nearly head-on, and the better one is then sometimes the
+    /// wrong one. The error is therefore the mixture of the two: with the
+    /// alternative's weight `w = 1 / (1 + exp((SSE_alt - SSE_best) / (2 v)))`
+    /// (the corners' residual sums of squares, `SSE = 4 rms^2`, and `v` the
+    /// corner variance `corner_sigma^2 + floor^2`), the covariance about the
+    /// better pose is `(1 - w) S_best + w (S_alt + d d^T)`, where `d` is the
+    /// alternative's increment from the better pose in the covariance's own
+    /// parameterisation. With no alternative this is the covariance of the
+    /// better pose alone ([`pose_covariance_with`]).
+    pub fn covariance_best_with(
+        &self,
+        calibration: &CameraCalibration,
+        tag_size_meters: f32,
+        corner_sigma_px: f64,
+        uncertainty: &PoseUncertainty,
+    ) -> Option<PoseCovariance> {
+        let side = f64::from(tag_size_meters);
+        let best = self.solution.best.camera_from_object;
+        let own = pose_covariance_with(best, side, calibration, corner_sigma_px, uncertainty)?;
+        let Some(alternative) = self.solution.alternative else {
+            return Some(own);
+        };
+        let other_pose = alternative.camera_from_object;
+        let Some(other) =
+            pose_covariance_with(other_pose, side, calibration, corner_sigma_px, uncertainty)
+        else {
+            return Some(own);
+        };
+        let floor = uncertainty.corner_floor_px;
+        let v = corner_sigma_px * corner_sigma_px + floor * floor;
+        let sse_best = 4.0 * self.solution.best.rms_px * self.solution.best.rms_px;
+        let sse_other = 4.0 * alternative.rms_px * alternative.rms_px;
+        let weight = 1.0 / (1.0 + ((sse_other - sse_best) / (2.0 * v)).min(700.0).exp());
+        let d = relative_increment(other_pose, best);
+        let mut out = [[0.0f64; 6]; 6];
+        for a in 0..6 {
+            for b in 0..6 {
+                out[a][b] = (1.0 - weight) * own[a][b] + weight * (other[a][b] + d[a] * d[b]);
+            }
+        }
+        Some(out)
     }
 
     /// The covariance of the other pose; see [`Self::covariance_best`].
@@ -718,27 +767,152 @@ fn transform_point(rotation: RotationMatrix3, translation: [f32; 3], point: Poin
 /// perturbed as `exp([w]x) R`), then the translation in metres.
 pub type PoseCovariance = [[f64; 6]; 6];
 
+/// The error sources a tag pose covariance covers beyond the corners' own
+/// noise. The default is the honest model for a calibration that was
+/// estimated from the same camera's tags; a pure corner-noise covariance is
+/// [`PoseUncertainty::corner_noise_only`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PoseUncertainty {
+    /// Systematic corner error, pixels per corner coordinate (1 sigma): the
+    /// corner detector's bias, which does not average out over frames. It
+    /// adds in quadrature to the corner noise.
+    pub corner_floor_px: f64,
+    /// The calibration's 1-sigma uncertainty, the projection's dependence on
+    /// the intrinsics propagated through the corners. `None`: the sigmas of
+    /// an estimated calibration ([`IntrinsicsSigma::estimated`]); a known
+    /// calibration is `Some(IntrinsicsSigma::known())`.
+    pub intrinsics: Option<IntrinsicsSigma>,
+    /// The tag's edge length relative 1-sigma (the printed size, a fraction
+    /// of the side). Its error scales the whole pose along the view ray.
+    pub tag_size_rel: f64,
+    /// Placement of a known tag in the reference frame (multi-tag only): the
+    /// translation's 1-sigma, metres.
+    pub placement_m: f64,
+    /// Placement of a known tag: the rotation's 1-sigma, radians.
+    pub placement_rad: f64,
+}
+
+impl Default for PoseUncertainty {
+    /// Covers corner noise with a 0.3 px floor, the estimated calibration's
+    /// intrinsics, a 0.2% tag size error, and a known tag's placement of 1 cm
+    /// and 0.5 degrees.
+    fn default() -> Self {
+        Self {
+            corner_floor_px: 0.3,
+            intrinsics: None,
+            tag_size_rel: 0.002,
+            placement_m: 0.01,
+            placement_rad: 0.5f64.to_radians(),
+        }
+    }
+}
+
+impl PoseUncertainty {
+    /// Only the corners' noise, as the first versions of the covariance
+    /// modelled it.
+    pub fn corner_noise_only() -> Self {
+        Self {
+            corner_floor_px: 0.0,
+            intrinsics: Some(IntrinsicsSigma::known()),
+            tag_size_rel: 0.0,
+            placement_m: 0.0,
+            placement_rad: 0.0,
+        }
+    }
+}
+
+/// 1-sigma uncertainty of the calibration's parameters, in the units of
+/// [`eidos_calibration::CameraIntrinsics`] (pixels for the focal lengths and principal point,
+/// the distortion coefficients as they are). The calibration fit supplies
+/// these; [`IntrinsicsSigma::estimated`] gives the defaults.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct IntrinsicsSigma {
+    pub fx: f64,
+    pub fy: f64,
+    pub cx: f64,
+    pub cy: f64,
+    /// `k1` to `k4`.
+    pub k: [f64; 4],
+}
+
+impl IntrinsicsSigma {
+    /// No calibration error: the calibration is known exactly.
+    pub fn known() -> Self {
+        Self {
+            fx: 0.0,
+            fy: 0.0,
+            cx: 0.0,
+            cy: 0.0,
+            k: [0.0; 4],
+        }
+    }
+
+    /// The sigmas of a calibration estimated from the tags: focal lengths 2%
+    /// of the focal length, principal point 40 px, each distortion coefficient
+    /// 0.04. These are the spread a self-calibration from a few hundred views
+    /// of one fisheye camera leaves: the synthetic room's self-calibration
+    /// (250 views) was 36 px off in `cx` and 2% off in the focal length, and
+    /// the defaults give the consistent covariance on exact, perturbed and
+    /// self-calibrated intrinsics alike.
+    pub fn estimated(calibration: &CameraCalibration) -> Self {
+        let i = calibration.intrinsics;
+        Self {
+            fx: 0.02 * i.fx.abs(),
+            fy: 0.02 * i.fy.abs(),
+            cx: 40.0,
+            cy: 40.0,
+            k: [0.04; 4],
+        }
+    }
+}
+
 /// The covariance of `camera_from_tag` (the tag's `side_m` square, in
-/// `calibration`'s lens model) from the corners' noise: the eight corner
-/// coordinates are independent with standard deviation `corner_sigma_px`,
-/// so the pose's covariance is `sigma^2 (J^T J)^-1` for the Jacobian `J` of
-/// the projected corners with respect to the six pose parameters, taken by
-/// central differences. The corners' own errors, not the pose's
-/// residuals, set the scale, so [`TagPoseSolution::residual_corner_sigma_px`]
-/// is the natural `corner_sigma_px` when nothing better is known. `None`
-/// for a corner behind the camera or a singular `J^T J` (a tag seen edge-on
-/// along an axis it cannot be resolved along).
+/// `calibration`'s lens model) from the corners' noise, with the default
+/// [`PoseUncertainty`]: corner noise of `corner_sigma_px` standard deviation
+/// per corner coordinate, a systematic corner floor, the calibration's
+/// intrinsics uncertainty and the tag size error. See [`pose_covariance_with`]
+/// for the model and for the inputs. `corner_sigma_px` is the noise the
+/// residuals imply ([`TagPoseSolution::residual_corner_sigma_px`]), and `None`
+/// for a corner behind the camera or a singular Jacobian.
 pub fn pose_covariance(
     camera_from_tag: Se3Transform,
     side_m: f64,
     calibration: &CameraCalibration,
     corner_sigma_px: f64,
 ) -> Option<PoseCovariance> {
+    pose_covariance_with(
+        camera_from_tag,
+        side_m,
+        calibration,
+        corner_sigma_px,
+        &PoseUncertainty::default(),
+    )
+}
+
+/// [`pose_covariance`] with the error sources given.
+///
+/// The eight corner coordinates are `h(pose, K, s) + e`, with `h` the
+/// projection, `K` the intrinsics, `s` the tag size, and `e` the errors: the
+/// corner noise and floor (independent per coordinate, variance
+/// `corner_sigma^2 + floor^2`), the intrinsics error `dh/dK dK` and the size
+/// error `dh/ds ds`. With `J = dh/dpose` (8 x 6), `R` the covariance of the
+/// errors (8 x 8) and the estimate the least-squares pose, the pose error is
+/// `(J^T J)^-1 J^T e`, so the covariance is `(J^T J)^-1 J^T R J (J^T J)^-1`.
+/// With only the corner noise, `R = sigma^2 I` and this is `sigma^2
+/// (J^T J)^-1`. The Jacobians are taken by central differences. The result
+/// is in the pose's own parameterisation (rotation first, then translation,
+/// the same as [`PoseCovariance`]).
+pub fn pose_covariance_with(
+    camera_from_tag: Se3Transform,
+    side_m: f64,
+    calibration: &CameraCalibration,
+    corner_sigma_px: f64,
+    uncertainty: &PoseUncertainty,
+) -> Option<PoseCovariance> {
     if !(side_m.is_finite() && side_m > 0.0 && corner_sigma_px.is_finite()) {
         return None;
     }
     const STEP: f64 = 1e-6;
-    let objects = eidos_calibration::square_object_corners(side_m);
     let project = |delta: [f64; 6]| -> Option<[f64; 8]> {
         let w = RodriguesVector {
             x: delta[0],
@@ -754,16 +928,7 @@ pub fn pose_covariance(
                 z: camera_from_tag.translation.z + delta[5],
             },
         };
-        let mut out = [0.0; 8];
-        for (k, object) in objects.iter().enumerate() {
-            let pixel = project_camera_point(
-                eidos_calibration::transform_point(&pose, *object),
-                *calibration,
-            )?;
-            out[2 * k] = pixel.u;
-            out[2 * k + 1] = pixel.v;
-        }
-        Some(out)
+        project_square(pose, side_m, *calibration)
     };
     // J is 8 x 6, stored by column.
     let mut columns = [[0.0f64; 8]; 6];
@@ -784,8 +949,192 @@ pub fn pose_covariance(
         }
     }
     let inverse = invert6(normal)?;
-    let variance = corner_sigma_px * corner_sigma_px;
-    Some(inverse.map(|row| row.map(|value| value * variance)))
+
+    // R, the covariance of the corner errors.
+    let mut residual = [[0.0f64; 8]; 8];
+    let floor_variance = uncertainty.corner_floor_px * uncertainty.corner_floor_px;
+    let corner_variance = corner_sigma_px * corner_sigma_px + floor_variance;
+    for (k, row) in residual.iter_mut().enumerate() {
+        row[k] = corner_variance;
+    }
+    let add_rank_one = |residual: &mut [[f64; 8]; 8], g: &[f64; 8], variance: f64| {
+        for a in 0..8 {
+            for b in 0..8 {
+                residual[a][b] += variance * g[a] * g[b];
+            }
+        }
+    };
+    if uncertainty.tag_size_rel > 0.0 {
+        // Relative size: the corners at side (1 +- h).
+        const SIZE_STEP: f64 = 1e-4;
+        let (hi, lo) = (
+            project_square(camera_from_tag, side_m * (1.0 + SIZE_STEP), *calibration)?,
+            project_square(camera_from_tag, side_m * (1.0 - SIZE_STEP), *calibration)?,
+        );
+        let g: [f64; 8] = std::array::from_fn(|k| (hi[k] - lo[k]) / (2.0 * SIZE_STEP));
+        add_rank_one(
+            &mut residual,
+            &g,
+            uncertainty.tag_size_rel * uncertainty.tag_size_rel,
+        );
+    }
+    let intrinsics = uncertainty
+        .intrinsics
+        .unwrap_or_else(|| IntrinsicsSigma::estimated(calibration));
+    let sigmas = [
+        intrinsics.fx,
+        intrinsics.fy,
+        intrinsics.cx,
+        intrinsics.cy,
+        intrinsics.k[0],
+        intrinsics.k[1],
+        intrinsics.k[2],
+        intrinsics.k[3],
+    ];
+    for (param, &sigma) in sigmas.iter().enumerate() {
+        if sigma <= 0.0 {
+            continue;
+        }
+        let step = if param < 4 { 0.5 } else { 1e-4 };
+        let shifted = |sign: f64| {
+            let mut c = *calibration;
+            let d = sign * step;
+            match param {
+                0 => c.intrinsics.fx += d,
+                1 => c.intrinsics.fy += d,
+                2 => c.intrinsics.cx += d,
+                3 => c.intrinsics.cy += d,
+                4 => c.distortion.k1 += d,
+                5 => c.distortion.k2 += d,
+                6 => c.distortion.k3 += d,
+                _ => c.distortion.k4 += d,
+            }
+            project_square(camera_from_tag, side_m, c)
+        };
+        let (hi, lo) = (shifted(1.0)?, shifted(-1.0)?);
+        let g: [f64; 8] = std::array::from_fn(|k| (hi[k] - lo[k]) / (2.0 * step));
+        add_rank_one(&mut residual, &g, sigma * sigma);
+    }
+
+    // J^T R J, then the two-sided inverse.
+    let mut rj = [[0.0f64; 6]; 8];
+    for (k, row) in rj.iter_mut().enumerate() {
+        for (c, value) in row.iter_mut().enumerate() {
+            *value = (0..8).map(|l| residual[k][l] * columns[c][l]).sum();
+        }
+    }
+    let mut sandwich = [[0.0f64; 6]; 6];
+    for (a, row) in sandwich.iter_mut().enumerate() {
+        for (b, value) in row.iter_mut().enumerate() {
+            *value = (0..8).map(|k| columns[a][k] * rj[k][b]).sum();
+        }
+    }
+    let mut out = [[0.0f64; 6]; 6];
+    for (a, row) in out.iter_mut().enumerate() {
+        for (b, value) in row.iter_mut().enumerate() {
+            *value = (0..6)
+                .map(|k| {
+                    (0..6)
+                        .map(|l| inverse[a][k] * sandwich[k][l] * inverse[l][b])
+                        .sum::<f64>()
+                })
+                .sum();
+        }
+    }
+    Some(out)
+}
+
+/// The 8 pixel coordinates of the tag's corners (marker order) with the tag
+/// of edge `side_m` at `camera_from_tag`, through `calibration`.
+fn project_square(
+    camera_from_tag: Se3Transform,
+    side_m: f64,
+    calibration: CameraCalibration,
+) -> Option<[f64; 8]> {
+    let objects = eidos_calibration::square_object_corners(side_m);
+    let mut out = [0.0; 8];
+    for (k, object) in objects.iter().enumerate() {
+        let pixel = project_camera_point(
+            eidos_calibration::transform_point(&camera_from_tag, *object),
+            calibration,
+        )?;
+        out[2 * k] = pixel.u;
+        out[2 * k + 1] = pixel.v;
+    }
+    Some(out)
+}
+
+/// The increment `(w, u)` that takes `from` to `to` in the covariance's
+/// parameterisation: `to.R = exp([w]x) from.R` and `to.t - from.t = u`.
+fn relative_increment(to: Se3Transform, from: Se3Transform) -> [f64; 6] {
+    let r = mat3_mul(to.rotation.m, transpose3(from.rotation.m));
+    let w = rotation_log(r);
+    [
+        w[0],
+        w[1],
+        w[2],
+        to.translation.x - from.translation.x,
+        to.translation.y - from.translation.y,
+        to.translation.z - from.translation.z,
+    ]
+}
+
+fn transpose3(m: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
+    [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ]
+}
+
+/// The rotation vector of a rotation matrix (`exp` inverse), in radians.
+fn rotation_log(r: [[f64; 3]; 3]) -> [f64; 3] {
+    let c = ((r[0][0] + r[1][1] + r[2][2] - 1.0) / 2.0).clamp(-1.0, 1.0);
+    let angle = c.acos();
+    if angle < 1e-9 {
+        return [0.0; 3];
+    }
+    if std::f64::consts::PI - angle < 1e-6 {
+        // Near pi the skew part vanishes: the axis from the diagonal.
+        let b = [
+            [
+                (r[0][0] + 1.0) / 2.0,
+                (r[0][1] + r[1][0]) / 4.0,
+                (r[0][2] + r[2][0]) / 4.0,
+            ],
+            [
+                (r[1][0] + r[0][1]) / 4.0,
+                (r[1][1] + 1.0) / 2.0,
+                (r[1][2] + r[2][1]) / 4.0,
+            ],
+            [
+                (r[2][0] + r[0][2]) / 4.0,
+                (r[2][1] + r[1][2]) / 4.0,
+                (r[2][2] + 1.0) / 2.0,
+            ],
+        ];
+        let mut axis = [
+            b[0][0].max(0.0).sqrt(),
+            b[1][1].max(0.0).sqrt(),
+            b[2][2].max(0.0).sqrt(),
+        ];
+        let k = (0..3)
+            .max_by(|&i, &j| axis[i].total_cmp(&axis[j]))
+            .unwrap_or(0);
+        for j in 0..3 {
+            if j != k && b[k][j] < 0.0 {
+                axis[j] = -axis[j];
+            }
+        }
+        let n = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        return axis.map(|a| angle * a / n);
+    }
+    let scale = angle / (2.0 * angle.sin());
+    [
+        scale * (r[2][1] - r[1][2]),
+        scale * (r[0][2] - r[2][0]),
+        scale * (r[1][0] - r[0][1]),
+    ]
 }
 
 fn mat3_mul(a: [[f64; 3]; 3], b: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
@@ -844,36 +1193,97 @@ fn invert6(mut m: [[f64; 6]; 6]) -> Option<[[f64; 6]; 6]> {
 
 /// The covariance of the joint camera pose of a [`MultiTagPose`] (its
 /// `camera_from_reference`, in the same order as [`pose_covariance`]) from
-/// the corner noise of its inlier tags: the corners of every inlier tag
-/// (`camera_from_reference * reference_from_tag` applied to its square) are
-/// stacked, each coordinate with standard deviation `corner_sigma_px`, and
-/// the covariance is `sigma^2 (J^T J)^-1` for their Jacobian. The joint
-/// solve's Huber loss is not modelled: this is the Gauss-Newton covariance
-/// at the solution, exact when no inlier is an outlier. `None` when the pose
-/// is not valid, an inlier has no known tag, or the system is singular.
+/// the corners' noise alone: the corners of every inlier tag, each coordinate
+/// with `corner_sigma_px`. [`multi_tag_covariance_with`] adds the other error
+/// sources. `None` when the pose is not valid, an inlier has no known tag, or
+/// the system is singular.
 pub fn multi_tag_covariance(
     pose: &MultiTagPose,
     known_tags: &KnownTagPoses,
     calibration: &CameraCalibration,
     corner_sigma_px: f64,
 ) -> Option<PoseCovariance> {
+    multi_tag_covariance_with(
+        pose,
+        known_tags,
+        calibration,
+        corner_sigma_px,
+        &PoseUncertainty::corner_noise_only(),
+    )
+}
+
+/// [`multi_tag_covariance`] with the error sources given. The joint solve
+/// fits `h(camera_from_reference, reference_from_tag_k, K, s_k) + e` to the
+/// corners of the inlier tags, where `K` is shared by all tags (so their
+/// intrinsics errors are correlated), `s_k` is each tag's own size and
+/// `reference_from_tag_k` is each known tag's placement, its error
+/// independent per tag. The error covariance `R` is therefore block
+/// diagonal in the tags' corner noise and size and placement terms, plus
+/// the intrinsics term across all tags. The covariance is
+/// `(J^T J)^-1 J^T R J (J^T J)^-1` over the stacked Jacobian `J`, as for one
+/// tag ([`pose_covariance_with`]). The joint solve's Huber loss is not
+/// modelled: this is the Gauss-Newton covariance at the solution, exact when
+/// no inlier is an outlier.
+pub fn multi_tag_covariance_with(
+    pose: &MultiTagPose,
+    known_tags: &KnownTagPoses,
+    calibration: &CameraCalibration,
+    corner_sigma_px: f64,
+    uncertainty: &PoseUncertainty,
+) -> Option<PoseCovariance> {
     if !pose.valid || !(corner_sigma_px.is_finite() && corner_sigma_px > 0.0) {
         return None;
     }
     // Each inlier tag's square, in the reference frame's own tag poses.
-    let mut squares = Vec::new();
+    let mut tags = Vec::new();
     for tag in pose.tags.iter().filter(|tag| tag.inlier) {
         let known = known_tags.tag(tag.id)?;
-        squares.push((
-            eidos_calibration::square_object_corners(known.side),
-            known.reference_from_tag,
-        ));
+        tags.push((known.side, known.reference_from_tag));
     }
-    if squares.is_empty() {
+    if tags.is_empty() {
         return None;
     }
-    const STEP: f64 = 1e-6;
-    let rows = 8 * squares.len();
+    let rows = 8 * tags.len();
+    // The stacked corners of the tags; `placement` moves tag `k`'s known pose
+    // by `(delta_rot, delta_trans)` (rotation left-multiplied, as the pose
+    // steps), `size` scales every side by `1 + size`, `side_scale` is per tag.
+    let stacked = |camera_from_reference: Se3Transform,
+                   calibration: CameraCalibration,
+                   placement: Option<(usize, [f64; 6])>,
+                   size: Option<(usize, f64)>|
+     -> Option<Vec<f64>> {
+        let mut out = Vec::with_capacity(rows);
+        for (k, (side, reference_from_tag)) in tags.iter().enumerate() {
+            let mut tag_pose = *reference_from_tag;
+            if let Some((tag, delta)) = placement
+                && tag == k
+            {
+                let w = RodriguesVector {
+                    x: delta[0],
+                    y: delta[1],
+                    z: delta[2],
+                };
+                tag_pose = Se3Transform {
+                    rotation: RotationMatrix3 {
+                        m: mat3_mul(rodrigues_to_matrix(w).m, tag_pose.rotation.m),
+                    },
+                    translation: Translation3 {
+                        x: tag_pose.translation.x + delta[3],
+                        y: tag_pose.translation.y + delta[4],
+                        z: tag_pose.translation.z + delta[5],
+                    },
+                };
+            }
+            let scale = match size {
+                Some((tag, relative)) if tag == k => 1.0 + relative,
+                _ => 1.0,
+            };
+            let camera_from_tag = se3_compose(camera_from_reference, tag_pose);
+            let corners = project_square(camera_from_tag, side * scale, calibration)?;
+            out.extend_from_slice(&corners);
+        }
+        Some(out)
+    };
     let project = |delta: [f64; 6]| -> Option<Vec<f64>> {
         let w = RodriguesVector {
             x: delta[0],
@@ -892,21 +1302,9 @@ pub fn multi_tag_covariance(
                 z: pose.camera_from_reference.translation.z + delta[5],
             },
         };
-        let mut out = Vec::with_capacity(rows);
-        for (objects, reference_from_tag) in &squares {
-            let camera_from_tag =
-                eidos_calibration::se3_compose(camera_from_reference, *reference_from_tag);
-            for object in objects {
-                let pixel = project_camera_point(
-                    eidos_calibration::transform_point(&camera_from_tag, *object),
-                    *calibration,
-                )?;
-                out.push(pixel.u);
-                out.push(pixel.v);
-            }
-        }
-        Some(out)
+        stacked(camera_from_reference, *calibration, None, None)
     };
+    const STEP: f64 = 1e-6;
     let mut columns = vec![vec![0.0f64; rows]; 6];
     for (j, column) in columns.iter_mut().enumerate() {
         let mut plus = [0.0; 6];
@@ -925,6 +1323,144 @@ pub fn multi_tag_covariance(
         }
     }
     let inverse = invert6(normal)?;
-    let variance = corner_sigma_px * corner_sigma_px;
-    Some(inverse.map(|row| row.map(|value| value * variance)))
+
+    // R: corner noise and floor on the diagonal, then the error sources.
+    let mut residual = vec![vec![0.0f64; rows]; rows];
+    let floor_variance = uncertainty.corner_floor_px * uncertainty.corner_floor_px;
+    let corner_variance = corner_sigma_px * corner_sigma_px + floor_variance;
+    for (k, row) in residual.iter_mut().enumerate() {
+        row[k] = corner_variance;
+    }
+    let add_outer = |residual: &mut Vec<Vec<f64>>, g: &[f64], variance: f64| {
+        for a in 0..rows {
+            for b in 0..rows {
+                residual[a][b] += variance * g[a] * g[b];
+            }
+        }
+    };
+    let relative_step = 1e-4;
+    for k in 0..tags.len() {
+        if uncertainty.tag_size_rel > 0.0 {
+            let hi = stacked(
+                pose.camera_from_reference,
+                *calibration,
+                None,
+                Some((k, relative_step)),
+            )?;
+            let lo = stacked(
+                pose.camera_from_reference,
+                *calibration,
+                None,
+                Some((k, -relative_step)),
+            )?;
+            let g: Vec<f64> = (0..rows)
+                .map(|r| (hi[r] - lo[r]) / (2.0 * relative_step))
+                .collect();
+            add_outer(
+                &mut residual,
+                &g,
+                uncertainty.tag_size_rel * uncertainty.tag_size_rel,
+            );
+        }
+        if uncertainty.placement_m > 0.0 || uncertainty.placement_rad > 0.0 {
+            // Each placement axis's sigma; rotation axes first, as the pose.
+            let sigmas = [
+                uncertainty.placement_rad,
+                uncertainty.placement_rad,
+                uncertainty.placement_rad,
+                uncertainty.placement_m,
+                uncertainty.placement_m,
+                uncertainty.placement_m,
+            ];
+            for (axis, &sigma) in sigmas.iter().enumerate() {
+                if sigma <= 0.0 {
+                    continue;
+                }
+                let mut plus = [0.0; 6];
+                let mut minus = [0.0; 6];
+                plus[axis] = STEP * 1e3;
+                minus[axis] = -STEP * 1e3;
+                let hi = stacked(
+                    pose.camera_from_reference,
+                    *calibration,
+                    Some((k, plus)),
+                    None,
+                )?;
+                let lo = stacked(
+                    pose.camera_from_reference,
+                    *calibration,
+                    Some((k, minus)),
+                    None,
+                )?;
+                let g: Vec<f64> = (0..rows)
+                    .map(|r| (hi[r] - lo[r]) / (2.0 * STEP * 1e3))
+                    .collect();
+                add_outer(&mut residual, &g, sigma * sigma);
+            }
+        }
+    }
+    let intrinsics = uncertainty
+        .intrinsics
+        .unwrap_or_else(|| IntrinsicsSigma::estimated(calibration));
+    let sigmas = [
+        intrinsics.fx,
+        intrinsics.fy,
+        intrinsics.cx,
+        intrinsics.cy,
+        intrinsics.k[0],
+        intrinsics.k[1],
+        intrinsics.k[2],
+        intrinsics.k[3],
+    ];
+    for (param, &sigma) in sigmas.iter().enumerate() {
+        if sigma <= 0.0 {
+            continue;
+        }
+        let step = if param < 4 { 0.5 } else { 1e-4 };
+        let shifted = |sign: f64| {
+            let mut c = *calibration;
+            let d = sign * step;
+            match param {
+                0 => c.intrinsics.fx += d,
+                1 => c.intrinsics.fy += d,
+                2 => c.intrinsics.cx += d,
+                3 => c.intrinsics.cy += d,
+                4 => c.distortion.k1 += d,
+                5 => c.distortion.k2 += d,
+                6 => c.distortion.k3 += d,
+                _ => c.distortion.k4 += d,
+            }
+            stacked(pose.camera_from_reference, c, None, None)
+        };
+        let (hi, lo) = (shifted(1.0)?, shifted(-1.0)?);
+        let g: Vec<f64> = (0..rows).map(|r| (hi[r] - lo[r]) / (2.0 * step)).collect();
+        add_outer(&mut residual, &g, sigma * sigma);
+    }
+
+    // J^T R J, then the two-sided inverse.
+    let mut rj = vec![[0.0f64; 6]; rows];
+    for (k, row) in rj.iter_mut().enumerate() {
+        for (c, value) in row.iter_mut().enumerate() {
+            *value = (0..rows).map(|l| residual[k][l] * columns[c][l]).sum();
+        }
+    }
+    let mut sandwich = [[0.0f64; 6]; 6];
+    for (a, row) in sandwich.iter_mut().enumerate() {
+        for (b, value) in row.iter_mut().enumerate() {
+            *value = (0..rows).map(|k| columns[a][k] * rj[k][b]).sum();
+        }
+    }
+    let mut out = [[0.0f64; 6]; 6];
+    for (a, row) in out.iter_mut().enumerate() {
+        for (b, value) in row.iter_mut().enumerate() {
+            *value = (0..6)
+                .map(|k| {
+                    (0..6)
+                        .map(|l| inverse[a][k] * sandwich[k][l] * inverse[l][b])
+                        .sum::<f64>()
+                })
+                .sum();
+        }
+    }
+    Some(out)
 }
