@@ -710,7 +710,7 @@ pub fn features_track(
         .filter(|prev| frame_size(prev) == (width, height));
     match (previous_frame, *previous_generation) {
         (Some(prev), Some(prev_generation)) if !motion_points.is_empty() => lk
-            .track_chained_into(
+            .track_chained_pyramid_into(
                 SparseLucasKanadeArgs {
                     prev,
                     current: &frame,

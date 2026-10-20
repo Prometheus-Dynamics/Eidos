@@ -57,6 +57,7 @@ use eidos_core::{
     CvBackendKind, CvDimensions, CvMetricsState, CvOperationId, CvRun, EidosError, FourCc,
     FrameLease,
 };
+use eidos_frame::catalog::frame_size;
 use eidos_frame::{LumaPolicy, luma_source};
 
 use super::planning::{
@@ -153,7 +154,7 @@ impl SparseLucasKanade {
         args: SparseLucasKanadeArgs<'_>,
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
-        self.track_impl(args, None, Chain::Untracked, out)
+        self.track_impl(args, None, Chain::Untracked, false, out)
     }
 
     /// [`track_into`](Self::track_into) for a sequence of frames. The frame
@@ -179,6 +180,31 @@ impl SparseLucasKanade {
                 prev: prev_generation,
                 current: current_generation,
             },
+            false,
+            out,
+        )
+    }
+
+    /// [`track_chained_into`](Self::track_chained_into) that takes each
+    /// pyramid level from the frames' pyramid companions
+    /// (`FrameLease::pyramid_level`) when one is attached at the level's size,
+    /// and packs it from the level above only when none is. A frame's levels
+    /// are then never built here when the producer attached them.
+    pub fn track_chained_pyramid_into(
+        &mut self,
+        args: SparseLucasKanadeArgs<'_>,
+        prev_generation: FrameGeneration,
+        current_generation: FrameGeneration,
+        out: &mut Vec<SparseFlowObservation>,
+    ) -> EidosResult<()> {
+        self.track_impl(
+            args,
+            None,
+            Chain::Chained {
+                prev: prev_generation,
+                current: current_generation,
+            },
+            true,
             out,
         )
     }
@@ -202,7 +228,7 @@ impl SparseLucasKanade {
                 reason: "sparse Lucas-Kanade guesses must be finite",
             });
         }
-        self.track_impl(args, Some(guesses), Chain::Untracked, out)
+        self.track_impl(args, Some(guesses), Chain::Untracked, false, out)
     }
 
     fn track_impl(
@@ -210,6 +236,7 @@ impl SparseLucasKanade {
         args: SparseLucasKanadeArgs<'_>,
         guesses: Option<&[MotionPoint]>,
         chain: Chain,
+        companions: bool,
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
         let config = self.config;
@@ -244,7 +271,7 @@ impl SparseLucasKanade {
                 workspace.chain = None;
                 let mark = clock::mark();
                 let prev_for_build = if reuse { None } else { Some(args.prev) };
-                workspace.build(prev_for_build, args.current, levels)?;
+                workspace.build(prev_for_build, args.current, levels, companions)?;
                 workspace.chain = match chain {
                     Chain::Chained { current, .. } => Some(ChainKey {
                         generation: current,
@@ -405,6 +432,7 @@ impl LucasKanadeWorkspace {
         prev: Option<&FrameLease>,
         current: &FrameLease,
         levels: usize,
+        companions: bool,
     ) -> EidosResult<()> {
         self.levels.resize_with(levels, Level::default);
         if prev.is_none() {
@@ -426,13 +454,18 @@ impl LucasKanadeWorkspace {
                 Some(parent) => {
                     level.width = parent.width / 2;
                     level.height = parent.height / 2;
-                    reduce_2x2(
-                        &parent.current,
-                        parent.width,
-                        &mut level.current,
-                        level.width,
-                        level.height,
-                    );
+                    match companion_level(current, index, companions, level.width, level.height) {
+                        Some(companion) => {
+                            pack_luma(companion, &mut level.current)?;
+                        }
+                        None => reduce_2x2(
+                            &parent.current,
+                            parent.width,
+                            &mut level.current,
+                            level.width,
+                            level.height,
+                        ),
+                    }
                 }
                 None => {
                     (level.width, level.height) = pack_luma(current, &mut level.current)?;
@@ -440,13 +473,20 @@ impl LucasKanadeWorkspace {
             }
             if let Some(prev) = prev {
                 match parent {
-                    Some(parent) => reduce_2x2(
-                        &parent.prev,
-                        parent.width,
-                        &mut level.prev,
-                        level.width,
-                        level.height,
-                    ),
+                    Some(parent) => {
+                        match companion_level(prev, index, companions, level.width, level.height) {
+                            Some(companion) => {
+                                pack_luma(companion, &mut level.prev)?;
+                            }
+                            None => reduce_2x2(
+                                &parent.prev,
+                                parent.width,
+                                &mut level.prev,
+                                level.width,
+                                level.height,
+                            ),
+                        }
+                    }
                     None => {
                         pack_luma(prev, &mut level.prev)?;
                     }
@@ -463,6 +503,23 @@ impl LucasKanadeWorkspace {
         }
         Ok(())
     }
+}
+
+/// Pyramid level `index` of `frame` when the producer attached it at
+/// `width` x `height` (`companions` on): a companion is read in place, with
+/// no reduction.
+fn companion_level(
+    frame: &FrameLease,
+    index: usize,
+    companions: bool,
+    width: usize,
+    height: usize,
+) -> Option<&FrameLease> {
+    if !companions {
+        return None;
+    }
+    let companion = frame.pyramid_level(u8::try_from(index).ok()?)?;
+    (frame_size(companion) == (width as u32, height as u32)).then_some(companion)
 }
 
 /// Copies a luma frame's visible pixels into `dst`, row after row.

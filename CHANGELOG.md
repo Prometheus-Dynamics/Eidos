@@ -6,6 +6,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Motion: Lucas-Kanade reads a frame's pyramid companions.** `SparseLucasKanade::track_chained_pyramid_into` takes each level from the frame's `pyramid_level(k)` companion when it is attached at that level's size, and packs it from the level above only when none is. `features.track` uses it, so the producer's half-size levels are never rebuilt in the node. The gain at 200 tracks on the 1280x800 clip is about 0.1 ms (x86 one core, under load); `pyramid_companions_track_like_reduced_levels` checks that companion and reduced pyramids give the same tracks.
 - **Daedalus: `features.track` runs with no config set again.** The replenish settings (`replenish_below`, `replenish_every`) are declared as a config input with defaults, so graphs that set no config (and pipelines stored before the cadence was added) run on the defaults. Before, every tick failed with "missing replenish". A test now runs `features.track` and `features.detect_points` through a graph with no config set.
 
 - **Daedalus: feature tracks detect in at most `detect_cells` empty cells a tick.** Detection now takes the empty grid cells round-robin, `detect_cells` (48) a tick, so its cost is bounded (p90 0.47 ms on the 1280x800 clip, x86 one core, down from a full-frame 14-18 ms detection on CM5 whenever it ran). Padded (strided) grey frames give the same points as tight ones (`padded_rows_give_the_same_points_as_tight_rows`); the bench takes `--stride`.

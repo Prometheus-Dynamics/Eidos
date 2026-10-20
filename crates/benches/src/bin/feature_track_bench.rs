@@ -15,6 +15,7 @@
 //!                     [--window-radius R] [--pyramid-levels L]
 //!                     [--max-iter N] [--epsilon E] [--replenish-below F]
 //!                     [--replenish-every N] [--detect-cells N] [--stride BYTES]
+//!                     [--companions N]
 //! ```
 //!
 //! `RAW` files are consecutive grey frames of `WIDTH x HEIGHT` bytes; several
@@ -49,12 +50,15 @@ struct Args {
     replenish: ReplenishConfig,
     /// Row stride in bytes; the width when it is not larger.
     stride: usize,
+    /// Half-size pyramid companions attached to each frame (0 for none); built
+    /// before the timed call.
+    companions: u8,
 }
 
 const USAGE: &str = "feature_track_bench RAW[,RAW...] WIDTH HEIGHT [--frames N] [--warmup N] \
 [--max-points N] [--min-distance PX] [--cell PX] [--max-per-cell N] \
 [--detector shi_tomasi|harris|fast] [--window-radius R] [--pyramid-levels L] \
-[--max-iter N] [--epsilon E] [--replenish-below F] [--replenish-every N] [--detect-cells N] [--stride BYTES]";
+[--max-iter N] [--epsilon E] [--replenish-below F] [--replenish-every N] [--detect-cells N] [--stride BYTES] [--companions N]";
 
 fn parse_args() -> BenchResult<Args> {
     let mut words = std::env::args().skip(1);
@@ -72,6 +76,7 @@ fn parse_args() -> BenchResult<Args> {
         follow: TrackPointsConfig::default(),
         replenish: ReplenishConfig::default(),
         stride: 0,
+        companions: 0,
     };
     while let Some(flag) = words.next() {
         let mut value = || words.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -98,6 +103,7 @@ fn parse_args() -> BenchResult<Args> {
             "--replenish-every" => args.replenish.replenish_every = value()?.parse()?,
             "--detect-cells" => args.replenish.detect_cells = value()?.parse()?,
             "--stride" => args.stride = value()?.parse()?,
+            "--companions" => args.companions = value()?.parse()?,
             other => return Err(format!("unknown flag {other}\n{USAGE}").into()),
         }
     }
@@ -148,12 +154,11 @@ fn lease(args: &Args, pool: &BufferPool, pixels: &[u8], index: u64) -> BenchResu
         Resolution::new(args.width as u32, args.height as u32).ok_or("size")?,
         ColorSpace::Unknown,
     );
-    Ok(FrameLease::single_plane(
-        FrameMeta::new(format, index),
-        buffer,
-        len,
-        stride,
-    ))
+    let frame = FrameLease::single_plane(FrameMeta::new(format, index), buffer, len, stride);
+    if args.companions == 0 {
+        return Ok(frame);
+    }
+    Ok(frame.with_box_pyramid(args.companions, 1)?)
 }
 
 /// Nearest-rank percentile of `sorted` (ascending), in the same unit.
