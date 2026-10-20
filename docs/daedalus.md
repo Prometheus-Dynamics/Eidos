@@ -689,7 +689,7 @@ corners on its foreground, which is how a region of interest is given.
 | Node id | Inputs | Outputs | Config |
 | --- | --- | --- | --- |
 | `eidos:features.detect_points` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `points`: `eidos:image_points` | `detector` (`shi_tomasi` of shi_tomasi/harris/fast), `max_points` (200), `min_distance` (8), `quality_level` (0.01), `block_size` (3), `fast_threshold` (20), `cell_size` (32), `max_per_cell` (2) |
-| `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | the detection config above, plus the tracker's `window_radius` (7), `pyramid_levels` (3), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.0001) (as `motion.track_points`), and the replenish cadence `replenish_below` (0.8), `replenish_every` (5, 0 for never) and `detect_cells` (48) |
+| `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | the detection config above, plus the tracker's `window_radius` (7), `pyramid_levels` (4), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.001) (`motion.track_points`' window and iteration limits, with a stricter threshold, see below), and the replenish cadence `replenish_below` (0.8), `replenish_every` (5, 0 for never) and `detect_cells` (48) |
 
 `eidos:image_points` is `{points: [{x, y}], image: {width, height}}`. Detection
 always sets `image` (the size of the frame the points are in). `image` is
@@ -724,6 +724,12 @@ bounded and every empty cell comes up in turn. Strided grey frames are read in
 place: the detector reads the frame's rows at its stride. The
 quality level of Shi-Tomasi and Harris is relative to the strongest corner of
 each rectangle, not of the frame. A full track set costs the tracker alone.
+
+`features.track` follows its tracks with `FeatureLkConfig` (not the
+`motion.track_points` config, whose defaults are unchanged). Its
+`min_eigenvalue` of 1e-3 rejects the windows of sensor noise that 1e-4 followed:
+on a noisy synthetic room a 1e-4 threshold drifts a median 82 px in 30 frames,
+1e-3 0.6 px, with more tracks lost (replenishment makes up for them).
 
 `eidos:feature_tracks` is `{tracks: [{id, x, y, age, status}], summary:
 {count, tracked, new, lost}, image: {width, height}}`, where `image` is the

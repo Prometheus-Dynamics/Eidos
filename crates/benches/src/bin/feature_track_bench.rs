@@ -33,9 +33,9 @@ use std::time::Instant;
 
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
 use eidos_daedalus::feature_tracks::{
-    FeatureDetector, FeaturePointsConfig, FeatureTracksState, ReplenishConfig, features_track_impl,
+    FeatureDetector, FeatureLkConfig, FeaturePointsConfig, FeatureTracksState, ReplenishConfig,
+    features_track_impl,
 };
-use eidos_daedalus::tracking::TrackPointsConfig;
 
 type BenchResult<T> = Result<T, Box<dyn Error>>;
 
@@ -46,7 +46,7 @@ struct Args {
     frames: usize,
     warmup: usize,
     detect: FeaturePointsConfig,
-    follow: TrackPointsConfig,
+    follow: FeatureLkConfig,
     replenish: ReplenishConfig,
     /// Row stride in bytes; the width when it is not larger.
     stride: usize,
@@ -73,7 +73,7 @@ fn parse_args() -> BenchResult<Args> {
         frames: 300,
         warmup: 20,
         detect: FeaturePointsConfig::default(),
-        follow: TrackPointsConfig::default(),
+        follow: FeatureLkConfig::default(),
         replenish: ReplenishConfig::default(),
         stride: 0,
         companions: 0,

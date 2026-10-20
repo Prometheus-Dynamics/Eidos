@@ -31,9 +31,9 @@ use std::sync::Arc;
 
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
 use eidos_daedalus::feature_tracks::{
-    FeatureDetector, FeaturePointsConfig, FeatureTracksState, ReplenishConfig, features_track_impl,
+    FeatureDetector, FeatureLkConfig, FeaturePointsConfig, FeatureTracksState, ReplenishConfig,
+    features_track_impl,
 };
-use eidos_daedalus::tracking::TrackPointsConfig;
 use serde_json::Value;
 
 type BenchResult<T> = Result<T, Box<dyn Error>>;
@@ -49,7 +49,7 @@ struct Args {
     start: usize,
     lag: usize,
     detect: FeaturePointsConfig,
-    follow: TrackPointsConfig,
+    follow: FeatureLkConfig,
     replenish: ReplenishConfig,
     companions: u8,
 }
@@ -63,7 +63,7 @@ fn parse_args() -> BenchResult<Args> {
         start: 0,
         lag: 30,
         detect: FeaturePointsConfig::default(),
-        follow: TrackPointsConfig::default(),
+        follow: FeatureLkConfig::default(),
         replenish: ReplenishConfig::default(),
         companions: 0,
     };
