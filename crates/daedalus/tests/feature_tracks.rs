@@ -18,7 +18,7 @@ use eidos_daedalus::feature_tracks::{
     features_detect_points_impl, features_track_impl,
 };
 use eidos_daedalus::tracking::TrackPointsConfig;
-use eidos_daedalus::types::{FeatureTracks, Mask, PyramidPlacement};
+use eidos_daedalus::types::{FeatureTracks, ImagePoints, Mask, PyramidPlacement};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 /// Three octaves of smooth value noise: corners everywhere, no period.
@@ -147,6 +147,49 @@ fn detected_corners_are_spread_and_spaced() {
             per_cell.len()
         );
     }
+}
+
+#[test]
+fn outputs_carry_the_image_size() {
+    let (width, height) = (240u32, 160u32);
+    let frame = Arc::new(grey(width, height, texture));
+    let mut points_state = DetectPointsState::default();
+    let points =
+        features_detect_points_impl(Arc::clone(&frame), None, detect_config(), &mut points_state)
+            .expect("detect");
+    assert_eq!(
+        points.image,
+        Some(eidos_daedalus::types::ImageSize { width, height })
+    );
+    let mut state = FeatureTracksState::default();
+    let tracks = features_track_impl(
+        frame,
+        None,
+        detect_config(),
+        TrackPointsConfig::default(),
+        &mut state,
+    )
+    .expect("track");
+    assert_eq!(
+        tracks.image,
+        eidos_daedalus::types::ImageSize { width, height }
+    );
+    // A list constant (the shape graphs already use) still parses, without
+    // an image; the struct form parses with one.
+    let list: ImagePoints = serde_json::from_str(r#"[{"x": 1.5, "y": 2.0}]"#).expect("list");
+    assert_eq!(list.points.len(), 1);
+    assert_eq!(list.image, None);
+    let full: ImagePoints = serde_json::from_str(
+        r#"{"points": [{"x": 1.0, "y": 2.0}], "image": {"width": 640, "height": 480}}"#,
+    )
+    .expect("struct");
+    assert_eq!(
+        full.image,
+        Some(eidos_daedalus::types::ImageSize {
+            width: 640,
+            height: 480
+        })
+    );
 }
 
 #[test]

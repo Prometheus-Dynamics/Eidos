@@ -121,6 +121,7 @@ fn to_pixels(pixels: &[eidos_calibration::PixelCoordinate]) -> ImagePoints {
             .iter()
             .map(|p| ImagePoint { x: p.u, y: p.v })
             .collect(),
+        image: None,
     }
 }
 
