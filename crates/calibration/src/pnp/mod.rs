@@ -21,12 +21,12 @@
 //! Nothing here allocates: the square solver works on arrays and the
 //! refinement streams its normal equations over the caller's slices.
 
-use crate::types::mat3_mul;
+use crate::types::{intrinsic_step, mat3_mul, shift_intrinsic_parameter};
 use crate::{
-    CameraCalibration, IntrinsicsSigma, PixelCoordinate, Point2, Point3, RobustLoss,
-    RodriguesVector, RotationMatrix3, Se3Transform, Translation3, homography::solve_linear_8x8,
-    project_camera_point_checked, project_camera_point_with_jacobian, rodrigues_to_matrix,
-    unproject_pixel,
+    CameraCalibration, INTRINSIC_PARAMETERS, IntrinsicsSigma, PixelCoordinate, Point2, Point3,
+    RobustLoss, RodriguesVector, RotationMatrix3, Se3Transform, Translation3,
+    homography::solve_linear_8x8, project_camera_point_checked, project_camera_point_with_jacobian,
+    rodrigues_to_matrix, unproject_pixel,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -573,28 +573,17 @@ pub fn refine_pose_covariance_with(
             }
         }
     }
-    // The calibration's error, shared by all points.
+    // The calibration's error, shared by all points: each parameter's
+    // sensitivity a_p = sum_i w_i J_i^T g_ip, and meat += sum_pq S_pq a_p a_q^T.
     let intrinsics = options
         .intrinsics
         .unwrap_or_else(|| IntrinsicsSigma::estimated(calibration));
-    let sigmas = [
-        intrinsics.fx,
-        intrinsics.fy,
-        intrinsics.cx,
-        intrinsics.cy,
-        intrinsics.k[0],
-        intrinsics.k[1],
-        intrinsics.k[2],
-        intrinsics.k[3],
-    ];
-    for (param, &sigma) in sigmas.iter().enumerate() {
-        if sigma <= 0.0 {
-            continue;
-        }
-        let step = if param < 4 { 0.5 } else { 1e-4 };
-        let shifted = |sign: f64| shift_intrinsic(calibration, param, sign * step);
-        let (hi_cal, lo_cal) = (shifted(1.0), shifted(-1.0));
-        let mut a = [0.0f64; 6];
+    let sigma = intrinsics.covariance_matrix();
+    let mut sensitivities = [[0.0f64; 6]; INTRINSIC_PARAMETERS];
+    for (param, a) in sensitivities.iter_mut().enumerate() {
+        let step = intrinsic_step(param);
+        let hi_cal = shift_intrinsic_parameter(calibration, param, step);
+        let lo_cal = shift_intrinsic_parameter(calibration, param, -step);
         for (weight, camera, jac, _) in &terms {
             let hi = project_camera_point_checked(*camera, &hi_cal)?;
             let lo = project_camera_point_checked(*camera, &lo_cal)?;
@@ -603,9 +592,16 @@ pub fn refine_pose_covariance_with(
                 a[c] += weight * (jac[0][c] * g[0] + jac[1][c] * g[1]);
             }
         }
-        for p in 0..6 {
-            for q in 0..6 {
-                meat[p][q] += sigma * sigma * a[p] * a[q];
+    }
+    for p in 0..INTRINSIC_PARAMETERS {
+        for q in 0..INTRINSIC_PARAMETERS {
+            if sigma[p][q] == 0.0 {
+                continue;
+            }
+            for a in 0..6 {
+                for b in 0..6 {
+                    meat[a][b] += sigma[p][q] * sensitivities[p][a] * sensitivities[q][b];
+                }
             }
         }
     }
@@ -639,23 +635,6 @@ pub fn refine_pose_covariance_with(
         covariance,
         residual_variance_px2,
     })
-}
-
-/// The calibration with one intrinsic parameter moved by `delta`: `fx`, `fy`,
-/// `cx`, `cy`, then the distortion `k1` to `k4`, in [`IntrinsicsSigma`]'s order.
-fn shift_intrinsic(calibration: &CameraCalibration, param: usize, delta: f64) -> CameraCalibration {
-    let mut c = *calibration;
-    match param {
-        0 => c.intrinsics.fx += delta,
-        1 => c.intrinsics.fy += delta,
-        2 => c.intrinsics.cx += delta,
-        3 => c.intrinsics.cy += delta,
-        4 => c.distortion.k1 += delta,
-        5 => c.distortion.k2 += delta,
-        6 => c.distortion.k3 += delta,
-        _ => c.distortion.k4 += delta,
-    }
-    c
 }
 
 /// `rho(|r|)` summed over the points (`|r|^2` inside the loss's inlier

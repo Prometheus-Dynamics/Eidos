@@ -77,6 +77,89 @@ impl Lens {
     }
 }
 
+/// Where the pose nodes' covariance takes the calibration's uncertainty
+/// from: the `camera` input's `uncertainty` (`from_calibration`, the default;
+/// an absent uncertainty is estimated), or the node's override: `estimated`,
+/// `known`, or `custom` with the sigmas the node's `focal_sigma_px`,
+/// `principal_sigma_px` and `distortion_sigma` give.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    DaedalusTypeExpr,
+    DaedalusToValue,
+    Serialize,
+    Deserialize,
+)]
+#[daedalus(type_key = "eidos:calibration_uncertainty")]
+pub enum CalibrationUncertainty {
+    /// The camera's `uncertainty` (`eidos:camera_calibration`); estimated when
+    /// it has none.
+    #[default]
+    #[serde(rename = "from_calibration")]
+    FromCalibration,
+    /// The sigmas of an estimated calibration, whatever the camera says.
+    #[serde(rename = "estimated")]
+    Estimated,
+    /// The calibration is exact, whatever the camera says.
+    #[serde(rename = "known")]
+    Known,
+    /// The sigmas of the node's `focal_sigma_px`, `principal_sigma_px` and
+    /// `distortion_sigma`.
+    #[serde(rename = "custom")]
+    Custom,
+}
+
+/// A library covariance (rotation left, translation additive) as the output
+/// convention: a left perturbation in the pose's target frame, for the pose
+/// `pose` (see [`eidos_aruco::left_perturbation_covariance`]).
+fn left_in_target(
+    covariance: eidos_aruco::PoseCovariance,
+    pose: eidos_calibration::Se3Transform,
+) -> eidos_aruco::PoseCovariance {
+    let t = pose.translation;
+    eidos_aruco::left_perturbation_covariance(&covariance, [t.x, t.y, t.z])
+}
+
+/// The covariance's intrinsics uncertainty for a pose node: the node's
+/// override, or the camera's own (see [`CalibrationUncertainty`]). An error
+/// when the camera's distortion sigmas do not match its lens.
+fn pose_uncertainty(
+    setting: CalibrationUncertainty,
+    focal_sigma_px: f64,
+    principal_sigma_px: f64,
+    distortion_sigma: f64,
+    camera: Option<&CameraCalibration>,
+    calibration: &eidos_calibration::CameraCalibration,
+) -> Result<eidos_aruco::PoseUncertainty, NodeError> {
+    let intrinsics = match setting {
+        CalibrationUncertainty::Estimated => None,
+        CalibrationUncertainty::Known => Some(eidos_aruco::IntrinsicsSigma::known()),
+        CalibrationUncertainty::Custom => Some(eidos_aruco::IntrinsicsSigma {
+            fx: focal_sigma_px,
+            fy: focal_sigma_px,
+            cx: principal_sigma_px,
+            cy: principal_sigma_px,
+            distortion: [distortion_sigma; 8],
+            covariance: None,
+        }),
+        CalibrationUncertainty::FromCalibration => match camera.and_then(|c| c.uncertainty) {
+            None => None,
+            Some(uncertainty) => uncertainty
+                .intrinsics(calibration.lens_model, calibration)
+                .map_err(|message| NodeError::Handler(format!("camera uncertainty: {message}")))?,
+        },
+    };
+    Ok(eidos_aruco::PoseUncertainty {
+        intrinsics,
+        ..eidos_aruco::PoseUncertainty::default()
+    })
+}
+
 /// The calibration a pose node solves with for `detections`, and the
 /// status it reports when it cannot use the camera: none given
 /// (uncalibrated, which the solvers report on their own), or a camera for
@@ -114,6 +197,32 @@ pub struct PoseConfig {
         description = "Levenberg-Marquardt steps refining each pose in the distorted image; 0 keeps the IPPE poses."
     )]
     pub refine_iterations: u32,
+    #[port(
+        default = "from_calibration",
+        description = "Where the covariance's calibration uncertainty comes from: from_calibration (the camera's uncertainty, estimated when it has none), or estimated, known, custom (the sigmas below) as an override."
+    )]
+    pub calibration_uncertainty: CalibrationUncertainty,
+    #[port(
+        default = 0.0,
+        min = 0.0,
+        max = 1000.0,
+        description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels."
+    )]
+    pub focal_sigma_px: f64,
+    #[port(
+        default = 0.0,
+        min = 0.0,
+        max = 1000.0,
+        description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels."
+    )]
+    pub principal_sigma_px: f64,
+    #[port(
+        default = 0.0,
+        min = 0.0,
+        max = 10.0,
+        description = "With calibration_uncertainty = custom: each distortion coefficient's 1-sigma."
+    )]
+    pub distortion_sigma: f64,
 }
 
 impl Default for PoseConfig {
@@ -121,6 +230,10 @@ impl Default for PoseConfig {
         Self {
             tag_size_m: 0.1,
             refine_iterations: 20,
+            calibration_uncertainty: CalibrationUncertainty::FromCalibration,
+            focal_sigma_px: 0.0,
+            principal_sigma_px: 0.0,
+            distortion_sigma: 0.0,
         }
     }
 }
@@ -132,6 +245,22 @@ impl PoseConfig {
             max_iterations: self.refine_iterations,
             ..PnpRefineConfig::default()
         }
+    }
+
+    /// The covariance's error sources (see the pose node uncertainty rules).
+    pub fn uncertainty(
+        &self,
+        camera: Option<&CameraCalibration>,
+        calibration: &eidos_calibration::CameraCalibration,
+    ) -> Result<eidos_aruco::PoseUncertainty, NodeError> {
+        pose_uncertainty(
+            self.calibration_uncertainty,
+            self.focal_sigma_px,
+            self.principal_sigma_px,
+            self.distortion_sigma,
+            camera,
+            calibration,
+        )
     }
 
     /// The stage this node runs.
@@ -178,6 +307,8 @@ pub fn pose(
     } = state;
     let estimator = stage.get(config, PoseConfig::estimator);
     let (calibration, status) = resolve_camera(camera, detections);
+    let uncertainty = config.uncertainty(camera.as_ref(), &resolve_camera(camera, detections).0)?;
+    let tag_size = config.tag_size_m as f32;
     let solutions = solutions
         .fill(
             || Ok(TagPoseSolutions::default()),
@@ -193,6 +324,29 @@ pub fn pose(
                 if let Some(status) = status {
                     out.solutions.status = status;
                 }
+                out.covariances.clear();
+                out.covariances
+                    .extend(out.solutions.items.iter().map(|item| {
+                        item.covariance_best_with(
+                            &calibration,
+                            tag_size,
+                            item.residual_corner_sigma_px(),
+                            &uncertainty,
+                        )
+                        .map(|covariance| left_in_target(covariance, item.camera_from_tag_best()))
+                    }));
+                out.alternative_covariances.clear();
+                out.alternative_covariances
+                    .extend(out.solutions.items.iter().map(|item| {
+                        let alternative = item.camera_from_tag_alternative()?;
+                        item.covariance_alternative_with(
+                            &calibration,
+                            tag_size,
+                            item.residual_corner_sigma_px(),
+                            &uncertainty,
+                        )
+                        .map(|covariance| left_in_target(covariance, alternative))
+                    }));
                 Ok::<(), EidosError>(())
             },
         )
@@ -205,6 +359,11 @@ pub fn pose(
                 out.poses
                     .items
                     .extend(solutions.solutions.items.iter().map(|s| s.tag_pose()));
+                // Parallel to the poses: each pose's covariance is its
+                // solution's (`camera_from_tag`, the same frame).
+                out.covariances.clear();
+                out.covariances
+                    .extend(solutions.covariances.iter().cloned());
                 Ok::<(), EidosError>(())
             },
         )
@@ -251,6 +410,32 @@ pub struct MultiTagPoseConfig {
         description = "Fewest inlier tags of a valid pose."
     )]
     pub min_inlier_tags: u32,
+    #[port(
+        default = "from_calibration",
+        description = "Where the covariance's calibration uncertainty comes from: from_calibration (the camera's uncertainty, estimated when it has none), or estimated, known, custom (the sigmas below) as an override."
+    )]
+    pub calibration_uncertainty: CalibrationUncertainty,
+    #[port(
+        default = 0.0,
+        min = 0.0,
+        max = 1000.0,
+        description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels."
+    )]
+    pub focal_sigma_px: f64,
+    #[port(
+        default = 0.0,
+        min = 0.0,
+        max = 1000.0,
+        description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels."
+    )]
+    pub principal_sigma_px: f64,
+    #[port(
+        default = 0.0,
+        min = 0.0,
+        max = 10.0,
+        description = "With calibration_uncertainty = custom: each distortion coefficient's 1-sigma."
+    )]
+    pub distortion_sigma: f64,
 }
 
 impl Default for MultiTagPoseConfig {
@@ -261,11 +446,31 @@ impl Default for MultiTagPoseConfig {
             huber_delta_px: 2.0,
             inlier_threshold_px: 4.0,
             min_inlier_tags: 1,
+            calibration_uncertainty: CalibrationUncertainty::FromCalibration,
+            focal_sigma_px: 0.0,
+            principal_sigma_px: 0.0,
+            distortion_sigma: 0.0,
         }
     }
 }
 
 impl MultiTagPoseConfig {
+    /// The covariance's error sources (see the pose node uncertainty rules).
+    pub fn uncertainty(
+        &self,
+        camera: Option<&CameraCalibration>,
+        calibration: &eidos_calibration::CameraCalibration,
+    ) -> Result<eidos_aruco::PoseUncertainty, NodeError> {
+        pose_uncertainty(
+            self.calibration_uncertainty,
+            self.focal_sigma_px,
+            self.principal_sigma_px,
+            self.distortion_sigma,
+            camera,
+            calibration,
+        )
+    }
+
     /// The solver's parameters.
     pub fn solver_config(&self) -> eidos_aruco::MultiTagPoseConfig {
         eidos_aruco::MultiTagPoseConfig {
@@ -292,6 +497,7 @@ struct BuiltMultiTagPose {
 pub struct MultiTagPoseState {
     built: Option<BuiltMultiTagPose>,
     outputs: OutputPool<MultiTagPose>,
+    covariance: eidos_aruco::MultiTagCovarianceScratch,
 }
 
 /// Solves one camera pose in the reference frame of `known_tags`
@@ -328,7 +534,11 @@ pub fn multi_tag_pose(
     config: MultiTagPoseConfig,
     state: &mut MultiTagPoseState,
 ) -> Result<Arc<MultiTagPose>, NodeError> {
-    let MultiTagPoseState { built, outputs } = state;
+    let MultiTagPoseState {
+        built,
+        outputs,
+        covariance,
+    } = state;
     let stale = built
         .as_ref()
         .is_none_or(|built| built.config != config || built.known_tags != *known_tags);
@@ -349,6 +559,7 @@ pub fn multi_tag_pose(
     };
     let (calibration, status) = resolve_camera(camera, detections);
     let extrinsics = extrinsics.map(|extrinsics| extrinsics.extrinsics());
+    let uncertainty = config.uncertainty(camera.as_ref(), &resolve_camera(camera, detections).0)?;
     outputs
         .fill(
             || Ok(MultiTagPose::default()),
@@ -367,6 +578,33 @@ pub fn multi_tag_pose(
                 if let Some(status) = status {
                     out.pose.status = status;
                 }
+                // The joint pose's covariance from the inlier corners' noise
+                // (`rms` per corner distance, so `sqrt 2 rms` per coordinate).
+                // The solver's covariance is of camera_from_reference; the
+                // output is reference_from_camera's (first order, through the
+                // estimation crate's inverse).
+                out.covariance = if out.pose.valid {
+                    eidos_aruco::multi_tag_covariance_with_scratch(
+                        &out.pose,
+                        built.estimator.known_tags(),
+                        &calibration,
+                        out.pose.rms_px * std::f64::consts::SQRT_2,
+                        &uncertainty,
+                        covariance,
+                    )
+                    .map(|camera_from_reference| {
+                        let reference_from_camera = out.pose.reference_from_camera;
+                        left_in_target(
+                            eidos_estimation::reference_pose_covariance(
+                                &camera_from_reference,
+                                &reference_from_camera,
+                            ),
+                            reference_from_camera,
+                        )
+                    })
+                } else {
+                    None
+                };
                 Ok::<(), EidosError>(())
             },
         )

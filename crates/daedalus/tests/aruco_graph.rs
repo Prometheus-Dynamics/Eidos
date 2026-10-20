@@ -11,11 +11,14 @@ use common::{
     webcam_case, with_half_level,
 };
 use eidos_aruco::{
-    ArucoDictionaryKind, MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs, RefinedPoseArgs,
-    TagCornersArgs, TagPoseEstimator,
+    ArucoDictionaryKind, IntrinsicsSigma, MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs,
+    PoseUncertainty, RefinedPoseArgs, TagCornersArgs, TagPoseEstimator, multi_tag_covariance,
+    multi_tag_covariance_with,
 };
 use eidos_core::FrameLease;
-use eidos_daedalus::aruco::{Dictionary, Lens, MultiTagPoseConfig, PoseConfig};
+use eidos_daedalus::aruco::{
+    CalibrationUncertainty, Dictionary, Lens, MultiTagPoseConfig, PoseConfig,
+};
 use eidos_daedalus::templates::{
     CameraInput, DetectorTemplate, MaskRoute, MultiTagPoseTemplate, SearchMode, StructuredInput,
     TrackedDetectorTemplate, TrackingOverrides, detector_document, detector_graph,
@@ -1063,4 +1066,517 @@ fn tracked_template_matches_the_default_detector_on_a_real_frame() {
         );
         assert!(other.rejected.is_empty(), "pass {pass}: 36h11 rejections");
     }
+}
+
+/// A covariance as the output convention: a left perturbation in the pose's
+/// target frame (see `eidos_aruco::left_perturbation_covariance`).
+fn left(
+    covariance: eidos_aruco::PoseCovariance,
+    pose: &eidos_calibration::Se3Transform,
+) -> eidos_aruco::PoseCovariance {
+    let t = pose.translation;
+    eidos_aruco::left_perturbation_covariance(&covariance, [t.x, t.y, t.z])
+}
+
+/// The uncertainty a `calibration_uncertainty` setting means for the tests.
+fn uncertainty_for(setting: CalibrationUncertainty) -> PoseUncertainty {
+    match setting {
+        CalibrationUncertainty::FromCalibration | CalibrationUncertainty::Estimated => {
+            PoseUncertainty::default()
+        }
+        CalibrationUncertainty::Known => PoseUncertainty {
+            intrinsics: Some(IntrinsicsSigma::known()),
+            ..PoseUncertainty::default()
+        },
+        CalibrationUncertainty::Custom => PoseUncertainty {
+            intrinsics: Some(IntrinsicsSigma {
+                fx: 3.0,
+                fy: 3.0,
+                cx: 5.0,
+                cy: 5.0,
+                distortion: [0.01; 8],
+                covariance: None,
+            }),
+            ..PoseUncertainty::default()
+        },
+    }
+}
+
+#[test]
+fn pose_covariances_are_the_stage_covariances_with_the_configured_uncertainty() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    for setting in [
+        CalibrationUncertainty::Estimated,
+        CalibrationUncertainty::Known,
+        CalibrationUncertainty::Custom,
+    ] {
+        let pose = PoseConfig {
+            calibration_uncertainty: setting,
+            focal_sigma_px: 3.0,
+            principal_sigma_px: 5.0,
+            distortion_sigma: 0.01,
+            ..PoseConfig::default()
+        };
+        let uncertainty = uncertainty_for(setting);
+        let template = DetectorTemplate {
+            pose: Some(pose),
+            camera: CameraInput::Constant(scene_camera()),
+            ..DetectorTemplate::default()
+        };
+        let registry = registry();
+        let mut host = compile(
+            &registry,
+            detector_graph(&registry, &template).expect("graph"),
+        );
+        let mut direct = DirectChain::new(kind);
+        let mut estimator = TagPoseEstimator::new(pose.tag_size_m as f32);
+        let calibration = scene_camera().calibration();
+        let mut covered = 0;
+        for frame in synthetic_frames(kind, &[3, 10, 17]) {
+            let expected = direct.run(
+                &frame,
+                frame.pyramid_level(1).expect("half"),
+                MaskRoute::Runs,
+            );
+            run_graph(&mut host, &frame);
+            let solutions = host
+                .take_payload(ports::POSE_SOLUTIONS)
+                .expect("solutions output")
+                .get_ref::<TagPoseSolutions>()
+                .expect("solutions payload")
+                .clone();
+            let mut expected_solutions = eidos_aruco::TagPoseSolutions::default();
+            estimator
+                .apply_solutions_into(
+                    TagCornersArgs {
+                        detections: &expected.detections,
+                        corners: Some(&expected.refined),
+                        calibration: &calibration,
+                    },
+                    &mut expected_solutions,
+                )
+                .expect("solutions");
+            assert_eq!(solutions.solutions, expected_solutions);
+            let expected_covariances: Vec<_> = expected_solutions
+                .items
+                .iter()
+                .map(|item| {
+                    item.covariance_best_with(
+                        &calibration,
+                        pose.tag_size_m as f32,
+                        item.residual_corner_sigma_px(),
+                        &uncertainty,
+                    )
+                    .map(|c| left(c, &item.camera_from_tag_best()))
+                })
+                .collect();
+            assert_eq!(solutions.covariances, expected_covariances, "{setting:?}");
+            if setting == CalibrationUncertainty::Estimated {
+                // The default is the library's own covariance_best.
+                for (item, covariance) in
+                    expected_solutions.items.iter().zip(&solutions.covariances)
+                {
+                    assert_eq!(
+                        *covariance,
+                        item.covariance_best(
+                            &calibration,
+                            pose.tag_size_m as f32,
+                            item.residual_corner_sigma_px()
+                        )
+                        .map(|c| left(c, &item.camera_from_tag_best()))
+                    );
+                }
+            }
+            covered += solutions.covariances.iter().flatten().count();
+        }
+        assert!(
+            covered > 0,
+            "{setting:?}: the scene should give covariances"
+        );
+    }
+}
+
+#[test]
+fn multi_tag_covariance_is_the_stage_covariance_with_the_configured_uncertainty() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    let known_tags = scene_known_tags();
+    let camera = CameraCalibration {
+        lens: Lens::Fisheye,
+        k1: -0.01,
+        ..scene_camera()
+    };
+    let calibration = camera.calibration();
+    let rig = CameraExtrinsics {
+        rig_from_camera: Pose3 {
+            translation: Vector3 {
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+            rotation: UnitQuaternion {
+                w: 1.0,
+                x: 0.0,
+                y: 0.0,
+                z: 0.0,
+            },
+        },
+    };
+    let extrinsics = rig.extrinsics();
+    for setting in [
+        CalibrationUncertainty::Estimated,
+        CalibrationUncertainty::Known,
+    ] {
+        let config = MultiTagPoseConfig {
+            calibration_uncertainty: setting,
+            ..MultiTagPoseConfig::default()
+        };
+        let template = DetectorTemplate {
+            multi_tag_pose: Some(MultiTagPoseTemplate {
+                config,
+                known_tags: known_tags.clone(),
+                extrinsics: StructuredInput::Constant(rig),
+            }),
+            camera: CameraInput::GraphInput,
+            ..DetectorTemplate::default()
+        };
+        let registry = registry();
+        let mut host = compile(
+            &registry,
+            detector_graph(&registry, &template).expect("graph"),
+        );
+        let _ = host.push(ports::CAMERA, camera);
+        let mut direct = DirectChain::new(kind);
+        let mut estimator =
+            MultiTagPoseEstimator::new(known_tags.to_known_tags(), config.solver_config());
+        let mut solved = 0;
+        for frame in synthetic_frames(kind, &[3, 10, 17]) {
+            let expected = direct.run(
+                &frame,
+                frame.pyramid_level(1).expect("half"),
+                MaskRoute::Runs,
+            );
+            let mut expected_pose = eidos_calibration::MultiTagPose::default();
+            estimator
+                .apply_into(
+                    MultiTagPoseArgs {
+                        tags: TagCornersArgs {
+                            detections: &expected.detections,
+                            corners: Some(&expected.refined),
+                            calibration: &calibration,
+                        },
+                        extrinsics: Some(&extrinsics),
+                    },
+                    &mut expected_pose,
+                )
+                .expect("multi-tag pose");
+            run_graph(&mut host, &frame);
+            let output = host
+                .take_payload(ports::MULTI_TAG_POSE)
+                .expect("multi-tag pose output")
+                .get_ref::<MultiTagPose>()
+                .expect("multi-tag pose payload")
+                .clone();
+            assert_eq!(output.pose, expected_pose);
+            let known =
+                eidos_calibration::KnownTagPoses::new(known_tags.to_known_tags().tags.clone());
+            let expected_covariance = if expected_pose.valid {
+                let sigma = expected_pose.rms_px * std::f64::consts::SQRT_2;
+                let camera_from_reference = match setting {
+                    CalibrationUncertainty::Known => multi_tag_covariance_with(
+                        &expected_pose,
+                        &known,
+                        &calibration,
+                        sigma,
+                        &uncertainty_for(setting),
+                    ),
+                    _ => multi_tag_covariance(&expected_pose, &known, &calibration, sigma),
+                };
+                // The output is reference_from_camera's.
+                camera_from_reference.map(|covariance| {
+                    left(
+                        eidos_estimation::reference_pose_covariance(
+                            &covariance,
+                            &expected_pose.reference_from_camera,
+                        ),
+                        &expected_pose.reference_from_camera,
+                    )
+                })
+            } else {
+                None
+            };
+            assert_eq!(output.covariance, expected_covariance, "{setting:?}");
+            solved += usize::from(expected_pose.valid);
+        }
+        assert!(solved > 0, "the scene should give a joint pose");
+    }
+}
+
+/// The camera's own uncertainty drives the covariance: absent is estimated,
+/// `known` is exact, and a `solved` camera's covariance (given as a JSON
+/// string, the consumer's form) is the one the fit reported.
+#[test]
+fn camera_uncertainty_drives_the_pose_covariance() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    let base = CameraCalibration {
+        lens: Lens::Fisheye,
+        ..scene_camera()
+    };
+    let n = 8;
+    let mut covariance_values = vec![0.0f64; n * n];
+    for k in 0..n {
+        covariance_values[k * n + k] = 1.0 + k as f64;
+    }
+    // The solved camera: fx and fy sigmas, the covariance (as a string).
+    let mut solved_covariance = [0.0f64; 64];
+    solved_covariance.copy_from_slice(&covariance_values);
+    let solved = CameraCalibration {
+        uncertainty: Some(eidos_daedalus::types::CameraUncertainty {
+            kind: eidos_daedalus::types::UncertaintyKind::Solved,
+            rms_px: 0.3,
+            views: 60,
+            sigma_fx: 1.0,
+            sigma_fy: 1.0,
+            sigma_cx: 2.0,
+            sigma_cy: 2.0,
+            sigma_distortion: [0.1, 0.1, 0.1, 0.1, 0.0],
+            distortion_count: 4,
+            covariance: {
+                let mut full = [0.0f64; 81];
+                full[..n * n].copy_from_slice(&covariance_values);
+                full
+            },
+            covariance_count: 64,
+        }),
+        ..base
+    };
+    let known = CameraCalibration {
+        uncertainty: Some(eidos_daedalus::types::CameraUncertainty {
+            kind: eidos_daedalus::types::UncertaintyKind::Known,
+            ..Default::default()
+        }),
+        ..base
+    };
+    let calibration = base.calibration();
+    let solved_sigma = IntrinsicsSigma::from_fit(
+        eidos_aruco::LensModel::Fisheye,
+        1.0,
+        1.0,
+        2.0,
+        2.0,
+        &[0.1, 0.1, 0.1, 0.1],
+        Some(&covariance_values),
+    )
+    .expect("a sigma");
+    let cases: [(Option<CameraCalibration>, PoseUncertainty); 3] = [
+        (Some(base), PoseUncertainty::default()),
+        (
+            Some(known),
+            PoseUncertainty {
+                intrinsics: Some(IntrinsicsSigma::known()),
+                ..PoseUncertainty::default()
+            },
+        ),
+        (
+            Some(solved),
+            PoseUncertainty {
+                intrinsics: Some(solved_sigma),
+                ..PoseUncertainty::default()
+            },
+        ),
+    ];
+    for (case, (camera, uncertainty)) in cases.into_iter().enumerate() {
+        let camera = camera.expect("a camera");
+        let pose = PoseConfig::default();
+        let template = DetectorTemplate {
+            pose: Some(pose),
+            camera: CameraInput::Constant(camera),
+            ..DetectorTemplate::default()
+        };
+        let registry = registry();
+        let mut host = compile(
+            &registry,
+            detector_graph(&registry, &template).expect("graph"),
+        );
+        let mut direct = DirectChain::new(kind);
+        let mut estimator = TagPoseEstimator::new(pose.tag_size_m as f32);
+        let mut covered = 0;
+        for frame in synthetic_frames(kind, &[3, 10, 17]) {
+            let expected = direct.run(
+                &frame,
+                frame.pyramid_level(1).expect("half"),
+                MaskRoute::Runs,
+            );
+            run_graph(&mut host, &frame);
+            let solutions = host
+                .take_payload(ports::POSE_SOLUTIONS)
+                .expect("solutions output")
+                .get_ref::<TagPoseSolutions>()
+                .expect("solutions payload")
+                .clone();
+            let mut expected_solutions = eidos_aruco::TagPoseSolutions::default();
+            estimator
+                .apply_solutions_into(
+                    TagCornersArgs {
+                        detections: &expected.detections,
+                        corners: Some(&expected.refined),
+                        calibration: &calibration,
+                    },
+                    &mut expected_solutions,
+                )
+                .expect("solutions");
+            let expected_covariances: Vec<_> = expected_solutions
+                .items
+                .iter()
+                .map(|item| {
+                    item.covariance_best_with(
+                        &calibration,
+                        pose.tag_size_m as f32,
+                        item.residual_corner_sigma_px(),
+                        &uncertainty,
+                    )
+                    .map(|c| left(c, &item.camera_from_tag_best()))
+                })
+                .collect();
+            assert_eq!(solutions.covariances, expected_covariances, "case {case}");
+            covered += solutions.covariances.iter().flatten().count();
+        }
+        assert!(covered > 0);
+    }
+}
+
+/// The calibration's JSON: the old form (no `uncertainty`) parses as an
+/// estimated camera, and the consumer's form, with the covariance as an
+/// array or as a JSON string of the array, parses to the same value.
+#[test]
+fn camera_calibration_json_accepts_the_uncertainty_forms() {
+    let old: CameraCalibration = serde_json::from_str(
+        r#"{"lens": "fisheye", "fx": 600.0, "fy": 600.0, "cx": 320.0, "cy": 200.0,
+            "k1": -0.01, "width": 640, "height": 400}"#,
+    )
+    .expect("old form");
+    assert!(old.uncertainty.is_none());
+    // An 8 x 8 diagonal covariance, row-major (4 intrinsics, 4 coefficients).
+    let cov = {
+        let mut values = vec!["0.0".to_owned(); 64];
+        for k in 0..8 {
+            values[k * 8 + k] = "1.0".to_owned();
+        }
+        format!("[{}]", values.join(","))
+    };
+    let array_form = format!(
+        r#"{{"lens": "fisheye", "fx": 600.0, "fy": 600.0, "cx": 320.0, "cy": 200.0,
+            "k1": -0.01, "width": 640, "height": 400,
+            "uncertainty": {{"kind": "solved", "rms_px": 0.3, "views": 60,
+              "sigma": {{"fx": 1.0, "fy": 1.0, "cx": 2.0, "cy": 2.0, "distortion": [0.1, 0.1, 0.1, 0.1]}},
+              "covariance": {cov}}}}}"#
+    );
+    let string_form = format!(
+        r#"{{"lens": "fisheye", "fx": 600.0, "fy": 600.0, "cx": 320.0, "cy": 200.0,
+            "k1": -0.01, "width": 640, "height": 400,
+            "uncertainty": {{"kind": "solved", "rms_px": 0.3, "views": 60,
+              "sigma": {{"fx": 1.0, "fy": 1.0, "cx": 2.0, "cy": 2.0, "distortion": [0.1, 0.1, 0.1, 0.1]}},
+              "covariance": "{cov}"}}}}"#
+    );
+    let from_array: CameraCalibration = serde_json::from_str(&array_form).expect("array form");
+    let from_string: CameraCalibration = serde_json::from_str(&string_form).expect("string form");
+    assert_eq!(from_array, from_string);
+    assert_eq!(
+        from_array
+            .uncertainty
+            .expect("uncertainty")
+            .covariance_count,
+        64
+    );
+    // A distortion list of the wrong length for the lens is an error.
+    let wrong = array_form
+        .replace(
+            r#""distortion": [0.1, 0.1, 0.1, 0.1]"#,
+            r#""distortion": [0.1, 0.1]"#,
+        )
+        .replace(&format!(r#""covariance": {cov}"#), r#""covariance": []"#);
+    let parsed: CameraCalibration = serde_json::from_str(&wrong).expect("parses");
+    assert!(
+        parsed
+            .uncertainty
+            .expect("uncertainty")
+            .intrinsics(eidos_aruco::LensModel::Fisheye, &parsed.calibration())
+            .is_err()
+    );
+}
+
+/// The pose output's covariances: each pose carries its solution's
+/// `camera_from_tag` covariance, and the alternative's, at the library's
+/// defaults.
+#[test]
+fn pose_output_covariances_are_the_library_defaults() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    let pose = PoseConfig::default();
+    let calibration = scene_camera().calibration();
+    let template = DetectorTemplate {
+        pose: Some(pose),
+        camera: CameraInput::Constant(scene_camera()),
+        ..DetectorTemplate::default()
+    };
+    let registry = registry();
+    let mut host = compile(
+        &registry,
+        detector_graph(&registry, &template).expect("graph"),
+    );
+    let mut direct = DirectChain::new(kind);
+    let mut estimator = TagPoseEstimator::new(pose.tag_size_m as f32);
+    let mut covered = 0;
+    for frame in synthetic_frames(kind, &[3, 10, 17]) {
+        let expected = direct.run(
+            &frame,
+            frame.pyramid_level(1).expect("half"),
+            MaskRoute::Runs,
+        );
+        run_graph(&mut host, &frame);
+        let poses = host
+            .take_payload(ports::POSES)
+            .expect("poses output")
+            .get_ref::<TagPoses>()
+            .expect("poses payload")
+            .clone();
+        let mut expected_solutions = eidos_aruco::TagPoseSolutions::default();
+        estimator
+            .apply_solutions_into(
+                TagCornersArgs {
+                    detections: &expected.detections,
+                    corners: Some(&expected.refined),
+                    calibration: &calibration,
+                },
+                &mut expected_solutions,
+            )
+            .expect("solutions");
+        assert_eq!(poses.covariances.len(), poses.poses.items.len());
+        for (index, item) in expected_solutions.items.iter().enumerate() {
+            let sigma = item.residual_corner_sigma_px();
+            assert_eq!(
+                poses.covariances[index],
+                item.covariance_best(&calibration, pose.tag_size_m as f32, sigma)
+                    .map(|c| left(c, &item.camera_from_tag_best())),
+                "tag {index}"
+            );
+        }
+        covered += poses.covariances.iter().flatten().count();
+    }
+    assert!(covered > 0, "the scene should give pose covariances");
+}
+
+/// Camera calibrations round-trip through their JSON form, with and without
+/// an uncertainty.
+#[test]
+fn camera_calibration_round_trips_through_json() {
+    let mut camera = scene_camera();
+    let text = serde_json::to_string(&camera).expect("serialize");
+    let back: CameraCalibration = serde_json::from_str(&text).expect("parse");
+    assert_eq!(back, camera);
+    camera.uncertainty = Some(eidos_daedalus::types::CameraUncertainty {
+        kind: eidos_daedalus::types::UncertaintyKind::Known,
+        ..Default::default()
+    });
+    let text = serde_json::to_string(&camera).expect("serialize");
+    let back: CameraCalibration = serde_json::from_str(&text).expect("parse");
+    assert_eq!(back, camera);
 }

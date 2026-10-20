@@ -11,7 +11,7 @@
 //! The object points are planar (`z = 0`); each [`crate::CalibrationView`]
 //! gives its object `(x, y)` in the target's metres and the observed pixels.
 
-use crate::types::mat3_mul;
+use crate::types::{IntrinsicsSigma, mat3_mul};
 use crate::{
     CalibrationSolveError, CalibrationView, CameraCalibration, CameraIntrinsics,
     DistortionCoefficients, LensModel, RodriguesVector, RotationMatrix3, Translation3,
@@ -65,6 +65,36 @@ pub struct CameraCalibrationFit {
     pub rms: f64,
     pub iterations: u32,
     pub converged: bool,
+    /// The covariance of the intrinsics and lens coefficients at the solution,
+    /// `sigma^2` times the inverse of their Schur-complemented normal matrix
+    /// (the poses are marginalised view by view), `4 + n` square row-major, in
+    /// the order `fx`, `fy`, `cx`, `cy`, then the distortion coefficients as
+    /// [`crate::distortion_order`] gives them for the lens: pinhole `k1`, `k2`, `p1`,
+    /// `p2`, `k3`; fisheye `k1` to `k4`. `sigma^2` is the residual sum of
+    /// squares over the degrees of freedom. Empty when it could not be formed.
+    pub covariance: Vec<f64>,
+}
+
+impl CameraCalibrationFit {
+    /// The fit's uncertainty as [`IntrinsicsSigma`], for
+    /// for the pose covariances (`None` when there is no covariance).
+    pub fn intrinsics_sigma(&self) -> Option<IntrinsicsSigma> {
+        let n = (self.covariance.len() as f64).sqrt().round() as usize;
+        if n < 4 || n * n != self.covariance.len() {
+            return None;
+        }
+        let sigma = |i: usize| self.covariance[i * n + i].max(0.0).sqrt();
+        let distortion: Vec<f64> = (4..n).map(sigma).collect();
+        IntrinsicsSigma::from_fit(
+            self.calibration.lens_model,
+            sigma(0),
+            sigma(1),
+            sigma(2),
+            sigma(3),
+            &distortion,
+            Some(&self.covariance),
+        )
+    }
 }
 
 /// Calibrates intrinsics, lens coefficients and per-view poses from planar
@@ -159,6 +189,7 @@ pub fn calibrate_camera(
         });
     }
     let (view_rms, rms) = rms_per_view(views, &calibration, &fitted_poses);
+    let covariance = intrinsic_covariance(&problem, &params, views.len(), nd).unwrap_or_default();
 
     Ok(CameraCalibrationFit {
         calibration,
@@ -167,7 +198,108 @@ pub fn calibrate_camera(
         rms,
         iterations: outcome.iterations,
         converged: outcome.converged,
+        covariance,
     })
+}
+
+/// The covariance of the intrinsics and lens coefficients at `params`
+/// (see [`CameraCalibrationFit::covariance`]). Each view's poses are
+/// eliminated by their own Schur complement: a view's residuals depend on
+/// the shared parameters and its own six alone, so the marginal normal matrix
+/// is `A - sum_v B_v D_v^-1 B_v^T` over the shared block `A`, the view's
+/// coupling `B_v` and its pose block `D_v`. Forward differences, as the
+/// solver's Jacobian. `None` when a matrix is singular.
+fn intrinsic_covariance(
+    problem: &BundleProblem<'_>,
+    params: &[f64],
+    views: usize,
+    nd: usize,
+) -> Option<Vec<f64>> {
+    let nk = 4 + nd;
+    let mut normal = vec![0.0; nk * nk];
+    let mut ssr = 0.0;
+    let mut block = Vec::new();
+    let mut plus = Vec::new();
+    let mut perturbed = params.to_vec();
+    let mut residual_count = 0;
+    for v in 0..views {
+        problem.block_residuals(params, v, &mut block);
+        residual_count += block.len();
+        ssr += sum_squares(&block);
+        let rows = block.len();
+        let mut jk = vec![0.0; rows * nk];
+        let mut jp = vec![0.0; rows * 6];
+        for j in 0..nk + 6 {
+            let index = if j < nk { j } else { nk + 6 * v + (j - nk) };
+            let step = 1e-7 * params[index].abs().max(1.0);
+            perturbed[index] = params[index] + step;
+            problem.block_residuals(&perturbed, v, &mut plus);
+            perturbed[index] = params[index];
+            for i in 0..rows {
+                let d = (plus[i] - block[i]) / step;
+                if j < nk {
+                    jk[i * nk + j] = d;
+                } else {
+                    jp[i * 6 + (j - nk)] = d;
+                }
+            }
+        }
+        for a in 0..nk {
+            for b in 0..nk {
+                normal[a * nk + b] += (0..rows)
+                    .map(|i| jk[i * nk + a] * jk[i * nk + b])
+                    .sum::<f64>();
+            }
+        }
+        // D = Jp^T Jp (6 x 6), B = Jk^T Jp (nk x 6).
+        let mut d = vec![0.0; 36];
+        for a in 0..6 {
+            for b in 0..6 {
+                d[a * 6 + b] = (0..rows).map(|i| jp[i * 6 + a] * jp[i * 6 + b]).sum();
+            }
+        }
+        let mut b_matrix = vec![0.0; nk * 6];
+        for a in 0..nk {
+            for c in 0..6 {
+                b_matrix[a * 6 + c] = (0..rows).map(|i| jk[i * nk + a] * jp[i * 6 + c]).sum();
+            }
+        }
+        // The columns of D^-1.
+        let mut d_inverse = vec![0.0; 36];
+        for c in 0..6 {
+            let mut unit = vec![0.0; 6];
+            unit[c] = 1.0;
+            let column = solve_dense(&mut d.clone(), 6, unit)?;
+            for r in 0..6 {
+                d_inverse[r * 6 + c] = column[r];
+            }
+        }
+        // normal -= B D^-1 B^T.
+        for a in 0..nk {
+            for b in 0..nk {
+                let mut contribution = 0.0;
+                for c in 0..6 {
+                    for e in 0..6 {
+                        contribution +=
+                            b_matrix[a * 6 + c] * d_inverse[c * 6 + e] * b_matrix[b * 6 + e];
+                    }
+                }
+                normal[a * nk + b] -= contribution;
+            }
+        }
+    }
+    let dof = residual_count.saturating_sub(params.len()).max(1) as f64;
+    let sigma2 = ssr / dof;
+    let mut covariance = vec![0.0; nk * nk];
+    for c in 0..nk {
+        let mut unit = vec![0.0; nk];
+        unit[c] = 1.0;
+        let column = solve_dense(&mut normal.clone(), nk, unit)?;
+        for r in 0..nk {
+            covariance[r * nk + c] = sigma2 * column[r];
+        }
+    }
+    Some(covariance)
 }
 
 pub(crate) fn distortion_from(values: &[f64], lens_model: LensModel) -> DistortionCoefficients {

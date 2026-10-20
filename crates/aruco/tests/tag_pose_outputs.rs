@@ -715,6 +715,51 @@ fn default_pose_covariance_covers_a_calibration_offset_the_corner_noise_does_not
 }
 
 #[test]
+fn left_perturbation_covariance_predicts_the_spread_of_noisy_solutions() {
+    // The solutions' errors as left perturbations in the camera frame,
+    // `exp([w, v]^) A_from_B = A_hat`, re-expressed from the library's
+    // covariance by `left_perturbation_covariance`: the Monte Carlo spread
+    // of the noisy solutions must match the predicted diagonal.
+    let mut rng = Rng(0x7a9_0005);
+    let calibration = pinhole();
+    let truth = pose(rotation([0.0, 1.0, 0.0], 0.3), [0.05, -0.02, 1.2]);
+    let clean = render(&truth, &calibration).expect("visible tag");
+    let sigma = 0.5;
+    let noise_only = eidos_aruco::PoseUncertainty::corner_noise_only();
+    let t = truth.translation;
+    let predicted = eidos_aruco::left_perturbation_covariance(
+        &eidos_aruco::pose_covariance_with(truth, SIDE, &calibration, sigma, &noise_only)
+            .expect("covariance"),
+        [t.x, t.y, t.z],
+    );
+    let mut samples: Vec<[f64; 6]> = Vec::new();
+    for _ in 0..400 {
+        let mut corners = clean;
+        add_noise(&mut corners, &mut rng, sigma);
+        let estimate = solve_tag(3, &corners, &calibration).camera_from_tag_best();
+        // A_hat A^-1 = exp([w, v]^): the log, rotation first.
+        let relative =
+            eidos_calibration::se3_compose(estimate, eidos_calibration::se3_inverse(truth));
+        let xi = eidos_calibration::se3_log(relative);
+        samples.push([xi[3], xi[4], xi[5], xi[0], xi[1], xi[2]]);
+    }
+    let n = samples.len() as f64;
+    let mean: [f64; 6] = std::array::from_fn(|k| samples.iter().map(|x| x[k]).sum::<f64>() / n);
+    for k in 0..6 {
+        let variance = samples
+            .iter()
+            .map(|x| (x[k] - mean[k]).powi(2))
+            .sum::<f64>()
+            / (n - 1.0);
+        let ratio = variance / predicted[k][k];
+        assert!(
+            (0.7..1.4).contains(&ratio),
+            "diagonal {k}: spread ratio {ratio}"
+        );
+    }
+}
+
+#[test]
 fn multi_tag_covariance_predicts_the_spread_of_the_joint_pose() {
     // Corner noise alone; the default also covers the calibration, tag size
     // and placement, which this spread check does not model.

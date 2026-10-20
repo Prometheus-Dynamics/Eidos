@@ -667,7 +667,10 @@ fn solve_online(
             fy: var[1],
             cx: var[2],
             cy: var[3],
-            k: [var[4], var[5], var[6], var[7]],
+            // k1 to k4 (the fisheye model's coefficients); k5, k6, p1, p2 are
+            // not solved here, so they carry no uncertainty.
+            distortion: [var[4], var[5], var[6], var[7], 0.0, 0.0, 0.0, 0.0],
+            covariance: None,
         })
     };
 

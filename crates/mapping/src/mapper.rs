@@ -2618,7 +2618,10 @@ fn fuse_calibration(
         fy: posterior(prior.fy, sigma.fy),
         cx: posterior(prior.cx, sigma.cx),
         cy: posterior(prior.cy, sigma.cy),
-        k: sigma.k,
+        // The distortion sigmas carry over; the posterior is diagonal, so
+        // an input's correlations are not propagated here.
+        distortion: sigma.distortion,
+        covariance: None,
     };
     (out, posterior_sigma)
 }

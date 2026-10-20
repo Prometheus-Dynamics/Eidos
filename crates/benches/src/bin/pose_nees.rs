@@ -566,7 +566,8 @@ fn main() -> Result<(), BoxError> {
                         fy: f * estimated.fy,
                         cx: f * estimated.cx,
                         cy: f * estimated.cy,
-                        k: estimated.k.map(|k| f * k),
+                        distortion: estimated.distortion.map(|k| f * k),
+                        covariance: None,
                     },
                 });
                 let sigma = item.residual_corner_sigma_px();
@@ -640,7 +641,8 @@ fn main() -> Result<(), BoxError> {
                         fy: f * estimated.fy,
                         cx: f * estimated.cx,
                         cy: f * estimated.cy,
-                        k: estimated.k.map(|k| f * k),
+                        distortion: estimated.distortion.map(|k| f * k),
+                        covariance: None,
                     },
                 });
                 let cov = multi_tag_covariance_with(

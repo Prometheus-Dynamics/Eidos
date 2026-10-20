@@ -19,7 +19,10 @@ use eidos_daedalus::feature_tracks::{
     ReplenishConfig, features_detect_points_impl, features_track_impl,
 };
 use eidos_daedalus::templates::ports;
-use eidos_daedalus::types::{FeatureTracks, ImagePoints, Mask, PyramidPlacement};
+use eidos_daedalus::types::{
+    Detections, FeatureTracks, ImagePoints, KnownTagPoses, Mask, MultiTagPose, PyramidPlacement,
+    TagPoseSolutions,
+};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 use styx_core::daedalus::shared_frame_payload;
 
@@ -841,6 +844,58 @@ fn steady_ticks_allocate_nothing_in_the_nodes() {
 
 /// A graph that sets no config input runs each node on its defaults: a graph
 /// stored before a config was added keeps working.
+/// The pose nodes take detections (and the known tags), not a frame: with no
+/// config set and no camera they run and report uncalibrated, with empty
+/// poses and covariances.
+#[test]
+fn the_pose_nodes_run_in_a_graph_with_no_config_set() {
+    let registry = common::registry();
+    let node = |port: &str| PortHandle::new("node", port);
+    let builder = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<Detections>(ports::DETECTIONS)
+        .and_then(|builder| builder.try_node_id("eidos:aruco.pose", "node"))
+        .and_then(|builder| builder.try_connect(ports::DETECTIONS, &node(ports::DETECTIONS)))
+        .and_then(|builder| builder.try_connect(&node("solutions"), "solutions"))
+        .expect("pose graph");
+    let mut host = common::compile(&registry, builder.build());
+    host.push(ports::DETECTIONS, Detections::default());
+    host.tick()
+        .unwrap_or_else(|error| panic!("aruco.pose with no config: {error}"));
+    let solutions = host
+        .take_payload("solutions")
+        .expect("solutions output")
+        .get_ref::<TagPoseSolutions>()
+        .expect("solutions type")
+        .clone();
+    assert!(solutions.covariances.is_empty());
+
+    let builder = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<Detections>(ports::DETECTIONS)
+        .and_then(|builder| builder.input_typed::<KnownTagPoses>("known_tags"))
+        .and_then(|builder| builder.try_node_id("eidos:aruco.multi_tag_pose", "node"))
+        .and_then(|builder| builder.try_connect(ports::DETECTIONS, &node(ports::DETECTIONS)))
+        .and_then(|builder| builder.try_connect("known_tags", &node("known_tags")))
+        .and_then(|builder| builder.try_connect(&node("camera_pose"), "camera_pose"))
+        .expect("multi-tag graph");
+    let mut host = common::compile(&registry, builder.build());
+    host.push(ports::DETECTIONS, Detections::default());
+    host.push("known_tags", KnownTagPoses::default());
+    host.tick()
+        .unwrap_or_else(|error| panic!("aruco.multi_tag_pose with no config: {error}"));
+    let pose = host
+        .take_payload("camera_pose")
+        .expect("pose output")
+        .get_ref::<MultiTagPose>()
+        .expect("pose type")
+        .clone();
+    assert!(!pose.pose.valid);
+    assert!(pose.covariance.is_none());
+}
+
 #[test]
 fn the_nodes_run_in_a_graph_with_no_config_set() {
     let registry = common::registry();

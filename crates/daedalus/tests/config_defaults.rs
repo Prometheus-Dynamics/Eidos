@@ -167,7 +167,17 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "max_side_samples",
         ],
     ),
-    ("eidos:aruco.pose", &["tag_size_m", "refine_iterations"]),
+    (
+        "eidos:aruco.pose",
+        &[
+            "tag_size_m",
+            "refine_iterations",
+            "calibration_uncertainty",
+            "focal_sigma_px",
+            "principal_sigma_px",
+            "distortion_sigma",
+        ],
+    ),
     (
         "eidos:aruco.multi_tag_pose",
         &[
@@ -176,6 +186,10 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "huber_delta_px",
             "inlier_threshold_px",
             "min_inlier_tags",
+            "calibration_uncertainty",
+            "focal_sigma_px",
+            "principal_sigma_px",
+            "distortion_sigma",
         ],
     ),
     (

@@ -263,3 +263,74 @@ fn calibrate_camera_rejects_too_few_views() {
         }
     );
 }
+
+#[test]
+fn fit_covariance_is_symmetric_and_covers_the_estimate_error() {
+    // Noisy views of the pinhole board: the fit's parameter covariance (order
+    // fx, fy, cx, cy, then k1, k2, p1, p2, k3) brackets the true intrinsics
+    // within a few of its standard deviations.
+    for lens_model in [LensModel::Pinhole, LensModel::Fisheye] {
+        let truth = ground_truth(lens_model);
+        let grid = planar_grid(9, 6, 0.03);
+        let mut state = 0x2545_f491_4f6c_dd1du64;
+        let mut noise = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            ((state >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 0.6
+        };
+        let views: Vec<CalibrationView> = poses(20)
+            .into_iter()
+            .map(|pose| {
+                let mut view = synth_view(&grid, pose, truth);
+                for pair in &mut view.points {
+                    pair.image.x += noise();
+                    pair.image.y += noise();
+                }
+                view
+            })
+            .collect();
+        let fit = calibrate_matching_dense(
+            &views,
+            CameraCalibrationConfig {
+                lens_model,
+                ..CameraCalibrationConfig::default()
+            },
+        )
+        .expect("calibrates");
+        let n = match lens_model {
+            LensModel::Pinhole => 9,
+            LensModel::Fisheye => 8,
+        };
+        assert_eq!(fit.covariance.len(), n * n, "{lens_model:?}");
+        for a in 0..n {
+            assert!(
+                fit.covariance[a * n + a] > 0.0,
+                "{lens_model:?} diagonal {a}"
+            );
+            for b in 0..n {
+                let (x, y) = (fit.covariance[a * n + b], fit.covariance[b * n + a]);
+                assert!((x - y).abs() <= 1e-6 * (1.0 + x.abs()), "symmetric");
+            }
+        }
+        let sigma = fit.intrinsics_sigma().expect("a sigma");
+        let k = fit.calibration.intrinsics;
+        assert!(
+            (k.fx - truth.intrinsics.fx).abs() < 3.0 * sigma.fx.max(1e-9) + 1.0,
+            "fx"
+        );
+        assert!(
+            (k.fy - truth.intrinsics.fy).abs() < 3.0 * sigma.fy.max(1e-9) + 1.0,
+            "fy"
+        );
+        assert!(
+            (k.cx - truth.intrinsics.cx).abs() < 3.0 * sigma.cx.max(1e-9) + 1.0,
+            "cx"
+        );
+        assert!(
+            (k.cy - truth.intrinsics.cy).abs() < 3.0 * sigma.cy.max(1e-9) + 1.0,
+            "cy"
+        );
+        assert!(sigma.covariance.is_some());
+    }
+}

@@ -106,13 +106,14 @@ pub use types::{
     CircleGridLayout, CircleGridObservation, CircleGridPattern, DevicePose, DistortionCoefficients,
     DistortionModelCoverage, EssentialMatrix3, FixedIntrinsicsSolver, FundamentalMatrix3,
     Homography3, HomographyDecomposition, HomographyDegeneracyReport, HomographyRansacConfig,
-    HomographyRansacResult, IntrinsicsSigma, LengthUnit, LensModel, MarkerDefinition, MarkerMap,
-    MarkerObservation, PixelCoordinate, PlanarPnpConfig, PlanarPnpRansacConfig, PlanarPnpResult,
-    PnpMethodDecision, Point2, Point3, PoseEstimationError, PoseEstimationMethod,
-    PoseQualityReport, PoseUnits, ProjectionJacobian, ProjectionMatrix3x4, Quaternion,
-    ReprojectionResiduals, RobustLoss, RodriguesVector, Rotation2, Rotation3, RotationMatrix3,
-    Se3Transform, Sim3Transform, SolverDiagnostics, StereoCalibrationProblem, StereoCameraModel,
-    StereoObservationPair, Translation2, Translation3, TriangulatedPoint,
+    HomographyRansacResult, INTRINSIC_PARAMETERS, IntrinsicsSigma, LengthUnit, LensModel,
+    MarkerDefinition, MarkerMap, MarkerObservation, PixelCoordinate, PlanarPnpConfig,
+    PlanarPnpRansacConfig, PlanarPnpResult, PnpMethodDecision, Point2, Point3, PoseEstimationError,
+    PoseEstimationMethod, PoseQualityReport, PoseUnits, ProjectionJacobian, ProjectionMatrix3x4,
+    Quaternion, ReprojectionResiduals, RobustLoss, RodriguesVector, Rotation2, Rotation3,
+    RotationMatrix3, Se3Transform, Sim3Transform, SolverDiagnostics, StereoCalibrationProblem,
+    StereoCameraModel, StereoObservationPair, Translation2, Translation3, TriangulatedPoint,
+    distortion_order, intrinsic_step, shift_intrinsic_parameter,
 };
 pub use undistort_remap::{NewCamera, UndistortRemap, distort_points, undistort_points};
 pub use units::{convert_angle, convert_length};

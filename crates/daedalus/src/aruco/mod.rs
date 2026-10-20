@@ -62,8 +62,8 @@ pub use mask::{
 };
 pub use params::{Dictionary, LossSearch, Sampler};
 pub use pose::{
-    Lens, MultiTagPoseConfig, MultiTagPoseNode, MultiTagPoseNodeHandle, MultiTagPoseState,
-    PoseConfig, PoseNode, PoseNodeHandle, PoseState,
+    CalibrationUncertainty, Lens, MultiTagPoseConfig, MultiTagPoseNode, MultiTagPoseNodeHandle,
+    MultiTagPoseState, PoseConfig, PoseNode, PoseNodeHandle, PoseState,
 };
 pub use quads::{
     QuadConfig, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsFromRunsState, QuadsNode,

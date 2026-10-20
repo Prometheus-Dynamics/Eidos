@@ -167,10 +167,25 @@ pub struct RefinedCorners {
     pub corners: eidos_aruco::RefinedCorners,
 }
 
-/// Tag poses in the camera frame (`eidos:tag_poses`).
+/// Tag poses in the camera frame (`eidos:tag_poses`): each entry is the
+/// tag's pose `camera_from_tag` (the tag's frame in the camera's optical
+/// frame, `x` right, `y` down, `z` forward; translation in metres).
+///
+/// `covariances` is parallel to `poses.items` (empty entries when not
+/// solved). Each covariance is 6 x 6 row-major (36 values) in the order
+/// `[rx, ry, rz, tx, ty, tz]`, for the convention every Eidos pose
+/// covariance uses: a **left perturbation expressed in the pose's target
+/// frame**. For `camera_from_tag` that is the camera's optical frame:
+/// `camera_from_tag' = exp([w, v]^) camera_from_tag`, with `w` the rotation
+/// increment in radians and `v` the translation increment in metres, both
+/// in the camera frame (`exp([w, v]^)` the SE(3) exponential, so the
+/// translation moves by `w x t + v`). It is the honest default
+/// (`covariance_best_with` with `PoseUncertainty::default()`, converted by
+/// `left_perturbation_covariance`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TagPoses {
     pub poses: eidos_aruco::TagPoses,
+    pub covariances: Vec<Option<eidos_aruco::PoseCovariance>>,
 }
 
 /// An encoded file's bytes (`eidos:bytes`), for the decoders.
@@ -438,6 +453,8 @@ impl DaedalusTypeExpr for TagPoses {
             ("id", int()),
             ("translation", list(float())),
             ("rotation", list(float())),
+            // Optional for older producers: empty when not given.
+            ("covariance", list(float())),
         ]))
     }
 }
@@ -456,11 +473,16 @@ impl ToValue for TagPoses {
             self.poses
                 .items
                 .iter()
-                .map(|pose| {
+                .enumerate()
+                .map(|(index, pose)| {
                     Value::Struct(vec![
                         field("id", Value::Int(i64::from(pose.id))),
                         field("translation", floats(&pose.translation)),
                         field("rotation", floats(&pose.rotation)),
+                        field(
+                            "covariance",
+                            covariance_value(self.covariances.get(index).and_then(Option::as_ref)),
+                        ),
                     ])
                 })
                 .collect(),
@@ -500,6 +522,14 @@ pub fn runs_inspection(runs: &Runs) -> Value {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TagPoseSolutions {
     pub solutions: eidos_aruco::TagPoseSolutions,
+    /// Each solution's covariance of its better pose
+    /// (`covariance_best_with`), parallel to `solutions.items`. Convention as
+    /// [`TagPoses`]: `camera_from_tag`, left perturbation in the camera frame,
+    /// 6 x 6 row-major.
+    pub covariances: Vec<Option<eidos_aruco::PoseCovariance>>,
+    /// Each solution's covariance of the other IPPE pose (single branch), in
+    /// the same convention; empty when there is no alternative.
+    pub alternative_covariances: Vec<Option<eidos_aruco::PoseCovariance>>,
 }
 
 /// A position, in the frame's length unit.
@@ -581,6 +611,266 @@ impl Pose3 {
     }
 }
 
+/// How the calibration's own uncertainty is known (`uncertainty.kind`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UncertaintyKind {
+    /// The sigmas of an estimated calibration (the library's defaults). The
+    /// default when no uncertainty is given.
+    #[default]
+    Estimated,
+    /// The calibration is exact.
+    Known,
+    /// The calibration was solved from views: its sigmas or covariance (when
+    /// given), else a conservative mapping of `rms_px` and `views`.
+    Solved,
+}
+
+/// Most distortion coefficients a calibration's uncertainty can carry (the
+/// pinhole model's five).
+pub const MAX_DISTORTION_SIGMAS: usize = 5;
+
+/// The calibration's uncertainty (`eidos:camera_calibration`'s
+/// `uncertainty`): see [`CameraCalibration::uncertainty`]. The sigmas and the
+/// covariance follow the calibration's own distortion order (see
+/// [`eidos_calibration::distortion_order`]): pinhole `k1`, `k2`, `p1`, `p2`,
+/// `k3`; fisheye `k1` to `k4`. The covariance is `4 + n` square, row-major,
+/// in the order `fx`, `fy`, `cx`, `cy`, then the distortion coefficients.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraUncertainty {
+    pub kind: UncertaintyKind,
+    /// The fit's RMS reprojection error, pixels.
+    pub rms_px: f64,
+    /// The number of views the calibration was solved from.
+    pub views: u32,
+    pub sigma_fx: f64,
+    pub sigma_fy: f64,
+    pub sigma_cx: f64,
+    pub sigma_cy: f64,
+    /// The distortion sigmas; the first `distortion_count` are used.
+    pub sigma_distortion: [f64; MAX_DISTORTION_SIGMAS],
+    pub distortion_count: u8,
+    /// The covariance, `(4 + distortion_count)` square, row-major; the first
+    /// `covariance_count` entries are used (0 when not given).
+    pub covariance: [f64; (4 + MAX_DISTORTION_SIGMAS) * (4 + MAX_DISTORTION_SIGMAS)],
+    pub covariance_count: u8,
+}
+
+impl Default for CameraUncertainty {
+    fn default() -> Self {
+        Self {
+            kind: UncertaintyKind::Estimated,
+            rms_px: 0.0,
+            views: 0,
+            sigma_fx: 0.0,
+            sigma_fy: 0.0,
+            sigma_cx: 0.0,
+            sigma_cy: 0.0,
+            sigma_distortion: [0.0; MAX_DISTORTION_SIGMAS],
+            distortion_count: 0,
+            covariance: [0.0; (4 + MAX_DISTORTION_SIGMAS) * (4 + MAX_DISTORTION_SIGMAS)],
+            covariance_count: 0,
+        }
+    }
+}
+
+/// The wire form of [`CameraUncertainty`]: lists, and the covariance as an
+/// array or as a JSON string of the array.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+struct CameraUncertaintyWire {
+    kind: UncertaintyKind,
+    rms_px: f64,
+    views: u32,
+    sigma: CameraSigmaWire,
+    #[serde(deserialize_with = "list_or_json_string")]
+    covariance: Vec<f64>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[serde(default)]
+struct CameraSigmaWire {
+    fx: f64,
+    fy: f64,
+    cx: f64,
+    cy: f64,
+    distortion: Vec<f64>,
+}
+
+/// A list of numbers, or a JSON string holding one (the consumer's flat
+/// context fields pass the covariance that way).
+fn list_or_json_string<'de, D>(deserializer: D) -> Result<Vec<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error;
+    #[derive(serde::Deserialize)]
+    #[serde(untagged)]
+    enum ListOrString {
+        List(Vec<f64>),
+        Text(String),
+    }
+    let value: ListOrString = serde::Deserialize::deserialize(deserializer)?;
+    match value {
+        ListOrString::List(values) => Ok(values),
+        ListOrString::Text(text) => {
+            // A JSON array of numbers, `[1.0, 2.0]`, possibly empty.
+            let inner = text.trim().trim_start_matches('[').trim_end_matches(']');
+            inner
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(|item| item.parse::<f64>().map_err(D::Error::custom))
+                .collect()
+        }
+    }
+}
+
+impl TryFrom<CameraUncertaintyWire> for CameraUncertainty {
+    type Error = String;
+
+    fn try_from(wire: CameraUncertaintyWire) -> Result<Self, String> {
+        let distortion = &wire.sigma.distortion;
+        if distortion.len() > MAX_DISTORTION_SIGMAS {
+            return Err(format!(
+                "uncertainty.sigma.distortion has {} entries, at most {MAX_DISTORTION_SIGMAS}",
+                distortion.len()
+            ));
+        }
+        let mut sigma_distortion = [0.0; MAX_DISTORTION_SIGMAS];
+        sigma_distortion[..distortion.len()].copy_from_slice(distortion);
+        let n = 4 + distortion.len();
+        if !wire.covariance.is_empty() && wire.covariance.len() != n * n {
+            return Err(format!(
+                "uncertainty.covariance has {} entries, expected {} ({n} x {n})",
+                wire.covariance.len(),
+                n * n
+            ));
+        }
+        let mut covariance = [0.0; (4 + MAX_DISTORTION_SIGMAS) * (4 + MAX_DISTORTION_SIGMAS)];
+        covariance[..wire.covariance.len()].copy_from_slice(&wire.covariance);
+        Ok(Self {
+            kind: wire.kind,
+            rms_px: wire.rms_px,
+            views: wire.views,
+            sigma_fx: wire.sigma.fx,
+            sigma_fy: wire.sigma.fy,
+            sigma_cx: wire.sigma.cx,
+            sigma_cy: wire.sigma.cy,
+            sigma_distortion,
+            distortion_count: distortion.len() as u8,
+            covariance,
+            covariance_count: wire.covariance.len() as u8,
+        })
+    }
+}
+
+impl From<CameraUncertainty> for CameraUncertaintyWire {
+    fn from(value: CameraUncertainty) -> Self {
+        let n = 4 + value.distortion_count as usize;
+        Self {
+            kind: value.kind,
+            rms_px: value.rms_px,
+            views: value.views,
+            sigma: CameraSigmaWire {
+                fx: value.sigma_fx,
+                fy: value.sigma_fy,
+                cx: value.sigma_cx,
+                cy: value.sigma_cy,
+                distortion: value.sigma_distortion[..value.distortion_count as usize].to_vec(),
+            },
+            covariance: value.covariance[..if value.covariance_count == 0 {
+                0
+            } else {
+                n * n
+            }]
+                .to_vec(),
+        }
+    }
+}
+
+impl serde::Serialize for CameraUncertainty {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        CameraUncertaintyWire::from(*self).serialize(serializer)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for CameraUncertainty {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+        let wire = CameraUncertaintyWire::deserialize(deserializer)?;
+        Self::try_from(wire).map_err(D::Error::custom)
+    }
+}
+
+impl CameraUncertainty {
+    /// The intrinsics' uncertainty this gives the pose covariances, for a
+    /// calibration of `lens`: `None` for `estimated` (the library's defaults),
+    /// `known` for exact, and for `solved` the sigmas or covariance (the fit's
+    /// own, in its distortion order), else, with neither, the estimated
+    /// defaults scaled by `max(1, rms_px / 0.5) * max(1, sqrt(250 / views))`
+    /// (a fit from few views or with a large residual is looser; the factor
+    /// is 1 for the 250-view, 0.5 px fit the defaults were measured on, and it
+    /// is never below 1, so a solved calibration is never tighter than the
+    /// estimated defaults). Errors when the distortion list does not match
+    /// the lens.
+    pub fn intrinsics(
+        &self,
+        lens: eidos_calibration::LensModel,
+        calibration: &eidos_calibration::CameraCalibration,
+    ) -> Result<Option<eidos_calibration::IntrinsicsSigma>, String> {
+        use eidos_calibration::IntrinsicsSigma;
+        let expected = eidos_calibration::distortion_order(lens).len();
+        match self.kind {
+            UncertaintyKind::Estimated => Ok(None),
+            UncertaintyKind::Known => Ok(Some(IntrinsicsSigma::known())),
+            UncertaintyKind::Solved => {
+                let given = self.distortion_count as usize;
+                let has_sigma = self.sigma_fx > 0.0
+                    || self.sigma_fy > 0.0
+                    || self.sigma_cx > 0.0
+                    || self.sigma_cy > 0.0
+                    || self.sigma_distortion[..given].iter().any(|&v| v > 0.0);
+                if self.covariance_count == 0 && !has_sigma {
+                    // rms and views only.
+                    let views = f64::from(self.views.max(1));
+                    let factor = (self.rms_px / 0.5).max(1.0) * (250.0 / views).sqrt().max(1.0);
+                    let base = IntrinsicsSigma::estimated(calibration);
+                    let distortion: Vec<f64> = base.distortion.iter().map(|v| v * factor).collect();
+                    let mut sigma = IntrinsicsSigma {
+                        fx: base.fx * factor,
+                        fy: base.fy * factor,
+                        cx: base.cx * factor,
+                        cy: base.cy * factor,
+                        distortion: [0.0; 8],
+                        covariance: None,
+                    };
+                    sigma.distortion.copy_from_slice(&distortion);
+                    return Ok(Some(sigma));
+                }
+                if given != expected {
+                    return Err(format!(
+                        "uncertainty.sigma.distortion has {given} entries; this lens's calibration has {expected}"
+                    ));
+                }
+                let n = 4 + given;
+                let covariance = (self.covariance_count != 0).then(|| &self.covariance[..n * n]);
+                IntrinsicsSigma::from_fit(
+                    lens,
+                    self.sigma_fx,
+                    self.sigma_fy,
+                    self.sigma_cx,
+                    self.sigma_cy,
+                    &self.sigma_distortion[..given],
+                    covariance,
+                )
+                .map(Some)
+                .ok_or_else(|| "uncertainty covariance does not match the calibration".to_owned())
+            }
+        }
+    }
+}
+
 /// A camera (`eidos:camera_calibration`): lens model, intrinsics,
 /// distortion and the image size they are for. The pose nodes read it on
 /// their `camera` input, from a host input or a graph constant
@@ -615,6 +905,9 @@ pub struct CameraCalibration {
     pub p2: f64,
     pub width: u32,
     pub height: u32,
+    /// The calibration's own uncertainty (see [`CameraUncertainty`]); `None`
+    /// is an estimated calibration.
+    pub uncertainty: Option<CameraUncertainty>,
 }
 
 impl CameraCalibration {
@@ -652,6 +945,7 @@ impl CameraCalibration {
         let k = calibration.intrinsics;
         let d = calibration.distortion;
         Self {
+            uncertainty: None,
             lens: match calibration.lens_model {
                 eidos_calibration::LensModel::Pinhole => crate::aruco::Lens::Pinhole,
                 eidos_calibration::LensModel::Fisheye => crate::aruco::Lens::Fisheye,
@@ -761,10 +1055,21 @@ impl KnownTagPoses {
 }
 
 /// The camera (and rig) pose in the reference frame of the known tags
-/// (`eidos:multi_tag_pose`).
+/// (`eidos:multi_tag_pose`); `pose.reference_from_camera` is the camera's
+/// optical frame in the reference frame, translation in metres.
+///
+/// `covariance` is for `reference_from_camera`, in the same convention as
+/// [`TagPoses`]: 6 x 6 row-major in the order `[rx, ry, rz, tx, ty, tz]`, the
+/// left perturbation `reference_from_camera' = exp([w, v]^)
+/// reference_from_camera` with `w` (radians) and `v` (metres) in the
+/// **reference frame**. It is the honest default (`multi_tag_covariance_with`
+/// with `PoseUncertainty::default()`, mapped to `reference_from_camera` and
+/// then converted to this convention). Empty (`None`) when the pose is not
+/// valid.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MultiTagPose {
     pub pose: eidos_calibration::MultiTagPose,
+    pub covariance: Option<eidos_aruco::PoseCovariance>,
 }
 
 fn bool_type() -> TypeExpr {
@@ -838,8 +1143,66 @@ impl DaedalusTypeExpr for CameraCalibration {
         }
         fields.push(("width", int()));
         fields.push(("height", int()));
+        fields.push((
+            "uncertainty",
+            struct_type(&[
+                ("kind", string_type()),
+                ("rms_px", float()),
+                ("views", int()),
+                (
+                    "sigma",
+                    struct_type(&[
+                        ("fx", float()),
+                        ("fy", float()),
+                        ("cx", float()),
+                        ("cy", float()),
+                        ("distortion", list(float())),
+                    ]),
+                ),
+                ("covariance", list(float())),
+            ]),
+        ));
         struct_type(&fields)
     }
+}
+
+/// The uncertainty as a value; an absent one is estimated, with no sigmas.
+fn uncertainty_value(uncertainty: Option<CameraUncertainty>) -> Value {
+    let u = uncertainty.unwrap_or_default();
+    let distortion: Vec<Value> = u.sigma_distortion[..u.distortion_count as usize]
+        .iter()
+        .map(|&v| Value::Float(v))
+        .collect();
+    let n = 4 + u.distortion_count as usize;
+    let covariance: Vec<Value> = if u.covariance_count == 0 {
+        Vec::new()
+    } else {
+        u.covariance[..n * n]
+            .iter()
+            .map(|&v| Value::Float(v))
+            .collect()
+    };
+    let kind = match u.kind {
+        UncertaintyKind::Estimated => "estimated",
+        UncertaintyKind::Known => "known",
+        UncertaintyKind::Solved => "solved",
+    };
+    Value::Struct(vec![
+        field("kind", Value::String(Cow::Borrowed(kind))),
+        field("rms_px", Value::Float(u.rms_px)),
+        field("views", Value::Int(i64::from(u.views))),
+        field(
+            "sigma",
+            Value::Struct(vec![
+                field("fx", Value::Float(u.sigma_fx)),
+                field("fy", Value::Float(u.sigma_fy)),
+                field("cx", Value::Float(u.sigma_cx)),
+                field("cy", Value::Float(u.sigma_cy)),
+                field("distortion", Value::List(distortion)),
+            ]),
+        ),
+        field("covariance", Value::List(covariance)),
+    ])
 }
 
 impl ToValue for CameraCalibration {
@@ -870,6 +1233,7 @@ impl ToValue for CameraCalibration {
         );
         fields.push(field("width", Value::Int(i64::from(self.width))));
         fields.push(field("height", Value::Int(i64::from(self.height))));
+        fields.push(field("uncertainty", uncertainty_value(self.uncertainty)));
         Value::Struct(fields)
     }
 }
@@ -907,10 +1271,24 @@ impl DaedalusTypeExpr for TagPoseSolutions {
                     ("alternative", pose_type()),
                     ("alternative_error_px", float()),
                     ("ambiguity", float()),
+                    ("covariance", list(float())),
+                    ("alternative_covariance", list(float())),
                 ])),
             ),
         ])
     }
+}
+
+/// A covariance as 36 row-major values, empty when there is none.
+fn covariance_value(covariance: Option<&eidos_aruco::PoseCovariance>) -> Value {
+    Value::List(match covariance {
+        Some(matrix) => matrix
+            .iter()
+            .flatten()
+            .map(|&value| Value::Float(value))
+            .collect(),
+        None => Vec::new(),
+    })
 }
 
 impl ToValue for TagPoseSolutions {
@@ -919,7 +1297,8 @@ impl ToValue for TagPoseSolutions {
             self.solutions
                 .items
                 .iter()
-                .map(|item| {
+                .enumerate()
+                .map(|(index, item)| {
                     let solution = &item.solution;
                     let alternative = solution.alternative.unwrap_or(solution.best);
                     Value::Struct(vec![
@@ -933,6 +1312,18 @@ impl ToValue for TagPoseSolutions {
                         field("alternative", pose_value(&alternative.camera_from_object)),
                         field("alternative_error_px", Value::Float(alternative.rms_px)),
                         field("ambiguity", Value::Float(solution.ambiguity)),
+                        field(
+                            "covariance",
+                            covariance_value(self.covariances.get(index).and_then(Option::as_ref)),
+                        ),
+                        field(
+                            "alternative_covariance",
+                            covariance_value(
+                                self.alternative_covariances
+                                    .get(index)
+                                    .and_then(Option::as_ref),
+                            ),
+                        ),
                     ])
                 })
                 .collect(),
@@ -1001,6 +1392,7 @@ impl DaedalusTypeExpr for MultiTagPose {
                     ("single_ambiguity", float()),
                 ])),
             ),
+            ("covariance", list(float())),
         ])
     }
 }
@@ -1048,6 +1440,7 @@ impl ToValue for MultiTagPose {
                         .collect(),
                 ),
             ),
+            field("covariance", covariance_value(self.covariance.as_ref())),
         ])
     }
 }

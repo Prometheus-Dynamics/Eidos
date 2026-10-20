@@ -366,10 +366,33 @@ macro_rules! wrapper_carrier {
     )*};
 }
 
+impl Carrier for TagPoses {
+    type Inner = eidos_aruco::TagPoses;
+
+    fn empty() -> EidosResult<Self> {
+        Ok(Self::default())
+    }
+
+    fn wrap(inner: eidos_aruco::TagPoses) -> Self {
+        // Without covariances (the node sets them).
+        Self {
+            poses: inner,
+            covariances: Vec::new(),
+        }
+    }
+
+    fn inner(&self) -> &Self::Inner {
+        &self.poses
+    }
+
+    fn inner_mut(&mut self) -> &mut Self::Inner {
+        &mut self.poses
+    }
+}
+
 wrapper_carrier! {
     RejectedMarkers, items: Vec<eidos_aruco::RejectedMarker>;
     RefinedCorners, corners: eidos_aruco::RefinedCorners;
-    TagPoses, poses: eidos_aruco::TagPoses;
     Bytes, bytes: Vec<u8>;
     LookupTable, table: [u8; 256];
     DrawPrimitives, primitives: Vec<eidos_draw::DrawPrimitive>;

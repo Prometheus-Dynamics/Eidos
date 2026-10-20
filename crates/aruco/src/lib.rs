@@ -181,12 +181,13 @@ pub use live_fastedge_runtime::{
 };
 pub use mask_prep::{ArucoMaskPrep, ArucoMaskPrepArgs, ArucoMaskPrepConfig};
 pub use pose::{
-    IntrinsicsSigma, MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs, PoseCovariance,
-    PoseUncertainty, RefinedPoseArgs, TagCornersArgs, TagPose, TagPoseEstimator, TagPoseSolution,
-    TagPoseSolutions, TagPoses, estimate_tag_homography, estimate_tag_homography_from_corners,
-    estimate_tag_pose, estimate_tag_pose_from_corners, estimate_tag_pose_solution,
-    multi_tag_covariance, multi_tag_covariance_with, pose_covariance, pose_covariance_with,
-    project_tag_corners,
+    IntrinsicsSigma, MultiTagCovarianceScratch, MultiTagPoseArgs, MultiTagPoseEstimator, PoseArgs,
+    PoseCovariance, PoseUncertainty, RefinedPoseArgs, TagCornersArgs, TagPose, TagPoseEstimator,
+    TagPoseSolution, TagPoseSolutions, TagPoses, estimate_tag_homography,
+    estimate_tag_homography_from_corners, estimate_tag_pose, estimate_tag_pose_from_corners,
+    estimate_tag_pose_solution, left_perturbation_covariance, multi_tag_covariance,
+    multi_tag_covariance_with, multi_tag_covariance_with_scratch, pose_covariance,
+    pose_covariance_with, project_tag_corners,
 };
 pub use predecode_pregate::{
     apriltag16h5_predecode_tables, build_dictionary_key_bits16, build_dictionary_min_hamming16,

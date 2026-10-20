@@ -86,17 +86,31 @@ pub struct CameraIntrinsics {
 
 /// 1-sigma uncertainty of the calibration's parameters, in the units of
 /// [`CameraIntrinsics`] (pixels for the focal lengths and principal point,
-/// the distortion coefficients as they are). The calibration fit supplies
-/// these; [`IntrinsicsSigma::estimated`] gives the defaults.
+/// the distortion coefficients as they are). A calibration fit supplies these
+/// ([`crate::CameraCalibrationFit::intrinsics_sigma`]), or
+/// [`IntrinsicsSigma::estimated`] gives the defaults of an estimated
+/// calibration.
+///
+/// The parameters are, in this order: `fx`, `fy`, `cx`, `cy`, then the
+/// distortion coefficients `k1` to `k6`, `p1`, `p2` (the fields of
+/// [`DistortionCoefficients`]; the lens model uses some of them). With
+/// `covariance` set, it is the full 12 x 12 covariance of those parameters
+/// (their correlations included) and the diagonal sigmas are ignored.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IntrinsicsSigma {
     pub fx: f64,
     pub fy: f64,
     pub cx: f64,
     pub cy: f64,
-    /// `k1` to `k4`.
-    pub k: [f64; 4],
+    /// `k1`, `k2`, `k3`, `k4`, `k5`, `k6`, `p1`, `p2`.
+    pub distortion: [f64; 8],
+    /// The full covariance of the 12 parameters in the order above, when it
+    /// is known.
+    pub covariance: Option<[[f64; 12]; 12]>,
 }
+
+/// The number of parameters of [`IntrinsicsSigma`].
+pub const INTRINSIC_PARAMETERS: usize = 12;
 
 impl IntrinsicsSigma {
     /// No calibration error: the calibration is known exactly.
@@ -106,17 +120,19 @@ impl IntrinsicsSigma {
             fy: 0.0,
             cx: 0.0,
             cy: 0.0,
-            k: [0.0; 4],
+            distortion: [0.0; 8],
+            covariance: None,
         }
     }
 
     /// The sigmas of a calibration estimated from the tags: focal lengths 2%
-    /// of the focal length, principal point 40 px, each distortion coefficient
-    /// 0.04. These are the spread a self-calibration from a few hundred views
-    /// of one fisheye camera leaves: the synthetic room's self-calibration
-    /// (250 views) was 36 px off in `cx` and 2% off in the focal length, and
-    /// the defaults give the consistent covariance on exact, perturbed and
-    /// self-calibrated intrinsics alike.
+    /// of the focal length, principal point 40 px, each radial coefficient
+    /// 0.04 and each tangential one 0.002. These are the spread a
+    /// self-calibration from a few hundred views of one fisheye camera
+    /// leaves: the synthetic room's self-calibration (250 views) was 36 px off
+    /// in `cx` and 2% off in the focal length. The fisheye model uses only
+    /// `k1` to `k4`, so its defaults are the same as before the tangential
+    /// terms were included.
     pub fn estimated(calibration: &CameraCalibration) -> Self {
         let i = calibration.intrinsics;
         Self {
@@ -124,9 +140,135 @@ impl IntrinsicsSigma {
             fy: 0.02 * i.fy.abs(),
             cx: 40.0,
             cy: 40.0,
-            k: [0.04; 4],
+            distortion: [0.04, 0.04, 0.04, 0.04, 0.04, 0.04, 0.002, 0.002],
+            covariance: None,
         }
     }
+
+    /// The full covariance of the 12 parameters: `covariance` when given,
+    /// else the diagonal of the sigmas.
+    pub fn covariance_matrix(&self) -> [[f64; 12]; 12] {
+        if let Some(covariance) = self.covariance {
+            return covariance;
+        }
+        let mut out = [[0.0f64; 12]; 12];
+        let sigmas = [
+            self.fx,
+            self.fy,
+            self.cx,
+            self.cy,
+            self.distortion[0],
+            self.distortion[1],
+            self.distortion[2],
+            self.distortion[3],
+            self.distortion[4],
+            self.distortion[5],
+            self.distortion[6],
+            self.distortion[7],
+        ];
+        for (k, sigma) in sigmas.iter().enumerate() {
+            out[k][k] = sigma * sigma;
+        }
+        out
+    }
+
+    /// The sigmas of a calibration whose parameters are known to the given
+    /// standard deviations, in the order of `lens`'s distortion coefficients
+    /// (see [`distortion_order`]): `distortion` lists one per coefficient of
+    /// that model. With `covariance` (the `4 + distortion.len()` square,
+    /// row-major, in the order `fx`, `fy`, `cx`, `cy`, then `distortion`), the
+    /// full covariance is used and the diagonal of `fx`... is taken from it.
+    /// `None` when `covariance` has the wrong size.
+    pub fn from_fit(
+        lens: LensModel,
+        fx: f64,
+        fy: f64,
+        cx: f64,
+        cy: f64,
+        distortion: &[f64],
+        covariance: Option<&[f64]>,
+    ) -> Option<Self> {
+        let order = distortion_order(lens);
+        if distortion.len() != order.len() {
+            return None;
+        }
+        let mut sigma = Self {
+            fx,
+            fy,
+            cx,
+            cy,
+            distortion: [0.0; 8],
+            covariance: None,
+        };
+        for (position, &value) in distortion.iter().enumerate() {
+            sigma.distortion[order[position] - 4] = value;
+        }
+        if let Some(values) = covariance {
+            let n = 4 + distortion.len();
+            if values.len() != n * n {
+                return None;
+            }
+            // Fit position to the 12-parameter index.
+            let index = |position: usize| {
+                if position < 4 {
+                    position
+                } else {
+                    order[position - 4]
+                }
+            };
+            let mut full = [[0.0f64; 12]; 12];
+            for a in 0..n {
+                for b in 0..n {
+                    full[index(a)][index(b)] = values[a * n + b];
+                }
+            }
+            sigma.covariance = Some(full);
+        }
+        Some(sigma)
+    }
+}
+
+/// Where each distortion coefficient of `lens` sits in
+/// [`IntrinsicsSigma`]'s parameter order (as index into its 12 parameters, 4
+/// to 11). These are the coefficients `calibrate_camera` fits, in its order:
+/// pinhole `k1`, `k2`, `p1`, `p2`, `k3`; fisheye `k1` to `k4`.
+pub fn distortion_order(lens: LensModel) -> &'static [usize] {
+    match lens {
+        // k1, k2, p1, p2, k3
+        LensModel::Pinhole => &[4, 5, 10, 11, 6],
+        LensModel::Fisheye => &[4, 5, 6, 7],
+    }
+}
+
+/// Moves intrinsic parameter `param` (in [`IntrinsicsSigma`]'s order, 0 to
+/// 11) of `calibration` by `delta`.
+pub fn shift_intrinsic_parameter(
+    calibration: &CameraCalibration,
+    param: usize,
+    delta: f64,
+) -> CameraCalibration {
+    let mut c = *calibration;
+    match param {
+        0 => c.intrinsics.fx += delta,
+        1 => c.intrinsics.fy += delta,
+        2 => c.intrinsics.cx += delta,
+        3 => c.intrinsics.cy += delta,
+        4 => c.distortion.k1 += delta,
+        5 => c.distortion.k2 += delta,
+        6 => c.distortion.k3 += delta,
+        7 => c.distortion.k4 += delta,
+        8 => c.distortion.k5 += delta,
+        9 => c.distortion.k6 += delta,
+        10 => c.distortion.p1 += delta,
+        _ => c.distortion.p2 += delta,
+    }
+    c
+}
+
+/// The finite-difference step of intrinsic parameter `param`: half a pixel
+/// for the focal lengths and principal point, 1e-4 for a coefficient.
+pub fn intrinsic_step(param: usize) -> f64 {
+    if param < 4 { 0.5 } else { 1e-4 }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
