@@ -147,6 +147,7 @@ rayon = [
     "dep:rayon",
 ]
 simd = [
+    "eidos-reconstruction/simd",
     "eidos-depth/simd",
     "eidos-daedalus?/simd",
     "eidos-color/simd",
@@ -162,6 +163,7 @@ simd = [
     "eidos-sampling/simd",
 ]
 neon = [
+    "eidos-reconstruction/neon",
     "eidos-depth/neon",
     "eidos-daedalus?/neon",
     "eidos-color/neon",
@@ -177,6 +179,7 @@ neon = [
     "eidos-sampling/neon",
 ]
 x86 = [
+    "eidos-reconstruction/x86",
     "eidos-depth/x86",
     "eidos-daedalus?/x86",
     "eidos-color/x86",

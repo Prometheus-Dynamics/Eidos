@@ -11,10 +11,16 @@ description = "Dense reconstruction for Eidos: TSDF fusion with voxel hashing, m
 [dependencies]
 eidos-calibration.workspace = true
 eidos-core.workspace = true
+eidos-frame = { workspace = true, optional = true }
 
 [features]
 default = ["std"]
-std = ["eidos-calibration/std", "eidos-core/std"]
+std = ["eidos-calibration/std", "eidos-core/std", "eidos-frame?/std"]
+# The voxel projection's vector kernel (eidos-frame's lanes): `simd` takes
+# the portable backend, `x86` and `neon` the architecture ones.
+simd = ["dep:eidos-frame", "eidos-frame/simd"]
+x86 = ["dep:eidos-frame", "eidos-frame/x86"]
+neon = ["dep:eidos-frame", "eidos-frame/neon"]
 
 [lints.rust]
 # `deny`, not the workspace's `forbid`: the allocation-counting test installs
