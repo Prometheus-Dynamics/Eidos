@@ -8,11 +8,10 @@
 
 use alloc::vec::Vec;
 
-use eidos_frame::vector::{Lane1, U8Kernel, U8x, dispatch};
+use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x, dispatch};
 
+use crate::census::{BoxScratch, MAX_CENSUS_RADIUS, census_bits};
 use crate::sgm::{Directions, PathRows, SgmPaths};
-
-use crate::census::{MAX_CENSUS_RADIUS, census_bits};
 
 /// The census window's neighbours at the largest radius.
 const MAX_OFFSETS: usize = (2 * MAX_CENSUS_RADIUS + 1) * (2 * MAX_CENSUS_RADIUS + 1) - 1;
@@ -227,6 +226,151 @@ pub(crate) fn aggregate(
     let _ = dispatch(job);
 }
 
+/// One list slot of the best-cost merge (see `PlaneSweep::view_cost`) on the
+/// lanes of `V`: `best` takes the smaller of itself and `carry`, `carry` the
+/// larger. The values are `i16` (the costs are at most 255, the unseen
+/// marker `i16::MAX`), so the signed min and max order them as `u16` would.
+pub(crate) fn merge_slot(carry: &mut [i16], best: &mut [i16]) {
+    struct Job<'a> {
+        carry: &'a mut [i16],
+        best: &'a mut [i16],
+    }
+    impl U8Kernel for Job<'_> {
+        type Output = ();
+        #[inline(always)]
+        fn run<V: U8x>(self) {
+            let (carry, best) = (self.carry, self.best);
+            let len = carry.len().min(best.len());
+            let lanes = <V::I16 as I16x>::LANES;
+            let full = len / lanes * lanes;
+            for (c, b) in carry[..full]
+                .chunks_exact_mut(lanes)
+                .zip(best[..full].chunks_exact_mut(lanes))
+            {
+                let (cv, bv) = (<V::I16 as I16x>::load(c), <V::I16 as I16x>::load(b));
+                cv.min(bv).store(b);
+                cv.max(bv).store(c);
+            }
+            for (c, b) in carry[full..len].iter_mut().zip(&mut best[full..len]) {
+                let low = (*c).min(*b);
+                *c = (*c).max(*b);
+                *b = low;
+            }
+        }
+    }
+    let _ = dispatch(Job { carry, best });
+}
+
+/// The `(2 radius + 1)^2` box sums of a tight `width x height` map of values
+/// at most `i16::MAX / (2 radius + 1)^2` (census distances are at most 48),
+/// on the lanes of `V` (see `census::box_sum_scalar`): each row is summed
+/// over its window across the padded row, then the rows over the window's
+/// height, both in whole registers with the scalar ends.
+pub(crate) fn box_sum(
+    src: &[u16],
+    width: usize,
+    height: usize,
+    radius: usize,
+    scratch: &mut BoxScratch,
+    out: &mut Vec<u16>,
+) {
+    out.clear();
+    out.resize(width * height, 0);
+    if radius == 0 {
+        out.copy_from_slice(&src[..width * height]);
+        return;
+    }
+    let side = 2 * radius + 1;
+    debug_assert!(src.iter().all(|&v| usize::from(v) * side * side <= 0x7FFF));
+    let _ = dispatch(BoxJob {
+        src,
+        width,
+        height,
+        radius,
+        scratch,
+        out,
+    });
+}
+
+/// One box sum's inputs and output (see [`box_sum`]).
+struct BoxJob<'a> {
+    src: &'a [u16],
+    width: usize,
+    height: usize,
+    radius: usize,
+    scratch: &'a mut BoxScratch,
+    out: &'a mut Vec<u16>,
+}
+
+impl U8Kernel for BoxJob<'_> {
+    type Output = ();
+    #[inline(always)]
+    fn run<V: U8x>(self) {
+        let BoxJob {
+            src,
+            width: w,
+            height: h,
+            radius,
+            scratch,
+            out,
+        } = self;
+        let side = 2 * radius + 1;
+        let lanes = <V::I16 as I16x>::LANES;
+        let BoxScratch {
+            wide_rows: rows,
+            wide_padded: padded,
+            wide_sums: sums,
+            ..
+        } = scratch;
+        // Each row's window sums, from the row padded by `radius` replicated
+        // pixels at both ends.
+        rows.clear();
+        rows.resize(w * h, 0);
+        padded.clear();
+        padded.resize(w + 2 * radius, 0);
+        for (src_row, dst_row) in src.chunks_exact(w).zip(rows.chunks_exact_mut(w)) {
+            for (i, p) in padded.iter_mut().enumerate() {
+                let x = (i as isize - radius as isize).clamp(0, w as isize - 1) as usize;
+                *p = src_row[x] as i16;
+            }
+            let mut x = 0;
+            while x + lanes <= w {
+                let mut acc = <V::I16 as I16x>::load(&padded[x..]);
+                for k in 1..side {
+                    acc = acc.wrapping_add(<V::I16 as I16x>::load(&padded[x + k..]));
+                }
+                acc.store(&mut dst_row[x..]);
+                x += lanes;
+            }
+            for x in x..w {
+                dst_row[x] = padded[x..x + side].iter().sum();
+            }
+        }
+        // The rows summed over the window's height, rows clamped at the
+        // border.
+        sums.clear();
+        sums.resize(w * h, 0);
+        for y in 0..h {
+            let row_at = |dy: usize| (y + dy).saturating_sub(radius).min(h - 1) * w;
+            let mut x = 0;
+            while x + lanes <= w {
+                let mut acc = <V::I16 as I16x>::load(&rows[row_at(0) + x..]);
+                for dy in 1..side {
+                    acc = acc.wrapping_add(<V::I16 as I16x>::load(&rows[row_at(dy) + x..]));
+                }
+                acc.store(&mut sums[y * w + x..]);
+                x += lanes;
+            }
+            for x in x..w {
+                sums[y * w + x] = (0..side).map(|dy| rows[row_at(dy) + x]).sum();
+            }
+        }
+        for (o, &s) in out.iter_mut().zip(sums.iter()) {
+            *o = s as u16;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +382,66 @@ mod tests {
         *seed ^= *seed >> 7;
         *seed ^= *seed << 17;
         (*seed >> 24) as u8
+    }
+
+    #[test]
+    fn box_sums_and_merge_match_scalar() {
+        use crate::census::{BoxScratch, box_sum_scalar};
+        let mut seed = 0x0bad_5eed_1234_5678u64;
+        for &(width, height) in &[(37usize, 19usize), (16, 5), (5, 7), (1, 3), (33, 1)] {
+            for radius in 0..=2usize {
+                let src: Vec<u16> = (0..width * height)
+                    .map(|_| u16::from(noise(&mut seed) % 49))
+                    .collect();
+                let (mut a, mut b) = (Vec::new(), Vec::new());
+                box_sum_scalar(
+                    &src,
+                    width,
+                    height,
+                    radius,
+                    &mut BoxScratch::default(),
+                    &mut a,
+                );
+                box_sum(
+                    &src,
+                    width,
+                    height,
+                    radius,
+                    &mut BoxScratch::default(),
+                    &mut b,
+                );
+                assert_eq!(a, b, "box {width}x{height} radius {radius}");
+            }
+        }
+        for len in [1usize, 7, 16, 37, 64] {
+            let carry0: Vec<i16> = (0..len)
+                .map(|_| {
+                    if noise(&mut seed) & 7 == 0 {
+                        i16::MAX
+                    } else {
+                        i16::from(noise(&mut seed))
+                    }
+                })
+                .collect();
+            let best0: Vec<i16> = (0..len)
+                .map(|_| {
+                    if noise(&mut seed) & 3 == 0 {
+                        i16::MAX
+                    } else {
+                        i16::from(noise(&mut seed))
+                    }
+                })
+                .collect();
+            let (mut ca, mut ba) = (carry0.clone(), best0.clone());
+            for (b, c) in ba.iter_mut().zip(ca.iter_mut()) {
+                let low = (*c).min(*b);
+                *c = (*c).max(*b);
+                *b = low;
+            }
+            let (mut cb, mut bb) = (carry0, best0);
+            merge_slot(&mut cb, &mut bb);
+            assert_eq!((ca, ba), (cb, bb), "merge len {len}");
+        }
     }
 
     #[test]

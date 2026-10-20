@@ -60,6 +60,10 @@ const TILE: usize = 16;
 /// The cost of a plane no neighbour sees (the highest cost).
 const UNSEEN_COST: u8 = u8::MAX;
 
+/// The list marker of a pixel's unseen views in the best-cost merge: above
+/// every cost (at most 255), as `i16`.
+const UNSEEN_LIST: i16 = i16::MAX;
+
 /// One image of the sweep and its camera pose.
 #[derive(Clone, Copy, Debug)]
 pub struct SweepView<'a> {
@@ -262,10 +266,10 @@ pub struct PlaneSweep {
     row_sums: Vec<u8>,
     /// Per box sum, its cost on the 0..255 scale.
     scale: Vec<u16>,
-    carry: Vec<u16>,
+    carry: Vec<i16>,
     boxed: Vec<u16>,
     box_scratch: BoxScratch,
-    best: Vec<u16>,
+    best: Vec<i16>,
     counts: Vec<u8>,
     mean: Vec<u32>,
     planar: Vec<u8>,
@@ -531,7 +535,7 @@ impl PlaneSweep {
                 0.0
             };
             self.best.clear();
-            self.best.resize(k * pixels, u16::MAX);
+            self.best.resize(k * pixels, UNSEEN_LIST);
             self.counts.clear();
             self.counts.resize(pixels, 0);
             self.tile_masks(plane, width, height);
@@ -547,7 +551,7 @@ impl PlaneSweep {
                 let row = &self.best[j * pixels..(j + 1) * pixels];
                 for ((sum, &b), &count) in self.mean.iter_mut().zip(row).zip(&self.counts) {
                     if j < usize::from(count) {
-                        *sum += u32::from(b);
+                        *sum += b as u32;
                     }
                 }
             }
@@ -925,9 +929,9 @@ impl PlaneSweep {
         {
             *n += u8::from(seen);
             *c = if seen {
-                self.scale[usize::from(sum)]
+                self.scale[usize::from(sum)] as i16
             } else {
-                u16::MAX
+                UNSEEN_LIST
             };
         }
         // Pixels outside the searched tiles offer the largest cost as well.
@@ -936,19 +940,38 @@ impl PlaneSweep {
             let (ty, tx) = (t / tiles_x, t % tiles_x);
             for y in ty * TILE..((ty + 1) * TILE).min(height) {
                 let (x0, x1) = (tx * TILE, ((tx + 1) * TILE).min(width));
-                self.carry[y * width + x0..y * width + x1].fill(u16::MAX);
+                self.carry[y * width + x0..y * width + x1].fill(UNSEEN_LIST);
             }
         }
         for j in 0..k {
-            let best = &mut self.best[j * pixels..(j + 1) * pixels];
-            for (b, c) in best.iter_mut().zip(self.carry.iter_mut()) {
-                let low = (*c).min(*b);
-                *c = (*c).max(*b);
-                *b = low;
-            }
+            merge_slot(
+                &mut self.carry,
+                &mut self.best[j * pixels..(j + 1) * pixels],
+            );
         }
     }
 }
+
+/// One list slot of the best-cost merge (see `view_cost`): `best` takes the
+/// smaller of itself and `carry`, `carry` keeps the larger.
+#[cfg_attr(
+    any(feature = "simd", feature = "x86", feature = "neon"),
+    allow(dead_code)
+)]
+fn merge_slot_scalar(carry: &mut [i16], best: &mut [i16]) {
+    for (b, c) in best.iter_mut().zip(carry.iter_mut()) {
+        let low = (*c).min(*b);
+        *c = (*c).max(*b);
+        *b = low;
+    }
+}
+
+/// The merge on the vector kernels when the build has them.
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+use crate::vector::merge_slot;
+/// The merge (see [`merge_slot_scalar`]).
+#[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
+use merge_slot_scalar as merge_slot;
 
 /// The unit normals of the plane families of a sweep, in the reference
 /// camera's frame: fronto-parallel first, then each direction and its

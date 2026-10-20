@@ -153,11 +153,30 @@ pub(crate) fn census_bits(radius: usize) -> u32 {
 pub(crate) struct BoxScratch {
     rows: Vec<u16>,
     sums: Vec<u32>,
+    /// The vector kernel's rows, padded row and sums (`i16` lanes).
+    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+    pub(crate) wide_rows: Vec<i16>,
+    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+    pub(crate) wide_padded: Vec<i16>,
+    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+    pub(crate) wide_sums: Vec<i16>,
 }
+
+/// The `(2 radius + 1)^2` box sums (see [`box_sum_scalar`]), on the vector
+/// kernels when the build has them.
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+pub(crate) use crate::vector::box_sum;
+/// The `(2 radius + 1)^2` box sums (see [`box_sum_scalar`]).
+#[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
+pub(crate) use box_sum_scalar as box_sum;
 
 /// The `(2 radius + 1)^2` box sums of a tight `width x height` map, rows
 /// and columns clamped at the border.
-pub(crate) fn box_sum(
+#[cfg_attr(
+    any(feature = "simd", feature = "x86", feature = "neon"),
+    allow(dead_code)
+)]
+pub(crate) fn box_sum_scalar(
     src: &[u16],
     width: usize,
     height: usize,
@@ -165,7 +184,7 @@ pub(crate) fn box_sum(
     scratch: &mut BoxScratch,
     out: &mut Vec<u16>,
 ) {
-    let BoxScratch { rows, sums } = scratch;
+    let BoxScratch { rows, sums, .. } = scratch;
     out.clear();
     out.resize(width * height, 0);
     if radius == 0 {
