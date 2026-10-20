@@ -329,10 +329,12 @@ impl U8Kernel for BoxJob<'_> {
         padded.clear();
         padded.resize(w + 2 * radius, 0);
         for (src_row, dst_row) in src.chunks_exact(w).zip(rows.chunks_exact_mut(w)) {
-            for (i, p) in padded.iter_mut().enumerate() {
-                let x = (i as isize - radius as isize).clamp(0, w as isize - 1) as usize;
-                *p = src_row[x] as i16;
+            for (p, &v) in padded[radius..radius + w].iter_mut().zip(src_row) {
+                *p = v as i16;
             }
+            let (first, last) = (padded[radius], padded[radius + w - 1]);
+            padded[..radius].fill(first);
+            padded[radius + w..].fill(last);
             let mut x = 0;
             while x + lanes <= w {
                 let mut acc = <V::I16 as I16x>::load(&padded[x..]);
