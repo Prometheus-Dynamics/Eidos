@@ -369,7 +369,12 @@ struct Level {
     height: usize,
     prev: Vec<u8>,
     current: Vec<u8>,
-    /// Scharr `dx` and `dy` per pixel of `prev`, at the kernel's scale.
+    /// The Scharr derivatives are not stored for the level: each window's
+    /// taps are computed from `prev` when it is sampled (the full-size level,
+    /// where a frame's derivatives cost more than the windows that read them).
+    lazy_derivatives: bool,
+    /// Scharr `dx` and `dy` per pixel of `prev`, at the kernel's scale (empty
+    /// when `lazy_derivatives`).
     grad_x: Vec<i16>,
     grad_y: Vec<i16>,
 }
@@ -452,14 +457,17 @@ impl LucasKanadeWorkspace {
                     }
                 }
             }
-            scharr_gradient(
-                &level.prev,
-                level.width,
-                level.height,
-                scharr,
-                &mut level.grad_x,
-                &mut level.grad_y,
-            );
+            level.lazy_derivatives = index == 0;
+            if !level.lazy_derivatives {
+                scharr_gradient(
+                    &level.prev,
+                    level.width,
+                    level.height,
+                    scharr,
+                    &mut level.grad_x,
+                    &mut level.grad_y,
+                );
+            }
         }
         Ok(())
     }
@@ -667,6 +675,15 @@ struct Gather {
     prev_dx: Vec<i16>,
     prev_dy: Vec<i16>,
     current_values: Vec<u8>,
+    /// A window's Scharr taps and their row and column passes (see
+    /// [`window_derivatives`]).
+    patch_pixels: Vec<u8>,
+    tile_smooth: Vec<i16>,
+    tile_diff: Vec<i16>,
+    tile_x: Vec<i16>,
+    tile_y: Vec<i16>,
+    tile_dx: Vec<i16>,
+    tile_dy: Vec<i16>,
 }
 
 /// The reflect-101 source index of each of `count` taps from `start`.
@@ -738,19 +755,12 @@ fn sample_prev_patch(
 ) -> (f32, f32, f32) {
     let (width, height, size) = (level.width, level.height, window.size);
     let taps = size + 1;
-    let (values, dx, dy, stride, origin) = if window_inside(x0, y0, size, width, height) {
-        (
-            &level.prev[..],
-            &level.grad_x[..],
-            &level.grad_y[..],
-            width,
-            y0 as usize * width + x0 as usize,
-        )
+    let inside = window_inside(x0, y0, size, width, height);
+    let (values, stride, origin) = if inside {
+        (&level.prev[..], width, y0 as usize * width + x0 as usize)
     } else {
         pixel_axis(x0, taps, width, &mut gather.pixel_cols);
         pixel_axis(y0, taps, height, &mut gather.pixel_rows);
-        derivative_axis(x0, taps, width, &mut gather.deriv_cols);
-        derivative_axis(y0, taps, height, &mut gather.deriv_rows);
         gather_pixels(
             &level.prev,
             width,
@@ -758,35 +768,123 @@ fn sample_prev_patch(
             &gather.pixel_rows,
             &mut gather.prev_values,
         );
-        gather_derivatives(
-            &level.grad_x,
-            width,
-            &gather.deriv_cols,
-            &gather.deriv_rows,
-            &mut gather.prev_dx,
-        );
-        gather_derivatives(
-            &level.grad_y,
-            width,
-            &gather.deriv_cols,
-            &gather.deriv_rows,
-            &mut gather.prev_dy,
-        );
-        (
-            &gather.prev_values[..],
-            &gather.prev_dx[..],
-            &gather.prev_dy[..],
-            taps,
-            0,
-        )
+        (&gather.prev_values[..], taps, 0)
     };
     kernel::interp_window_pixels(values, stride, origin, size, weights, &mut patch.values);
-    kernel::interp_window_planes(dx, stride, origin, size, weights, &mut patch.dx);
-    kernel::interp_window_planes(dy, stride, origin, size, weights, &mut patch.dy);
+    if level.lazy_derivatives {
+        window_derivatives(level, x0, y0, taps, gather);
+        kernel::interp_window_planes(&gather.tile_dx, taps, 0, size, weights, &mut patch.dx);
+        kernel::interp_window_planes(&gather.tile_dy, taps, 0, size, weights, &mut patch.dy);
+    } else {
+        if inside {
+            let origin = y0 as usize * width + x0 as usize;
+            kernel::interp_window_planes(
+                &level.grad_x,
+                width,
+                origin,
+                size,
+                weights,
+                &mut patch.dx,
+            );
+            kernel::interp_window_planes(
+                &level.grad_y,
+                width,
+                origin,
+                size,
+                weights,
+                &mut patch.dy,
+            );
+        } else {
+            derivative_axis(x0, taps, width, &mut gather.deriv_cols);
+            derivative_axis(y0, taps, height, &mut gather.deriv_rows);
+            gather_derivatives(
+                &level.grad_x,
+                width,
+                &gather.deriv_cols,
+                &gather.deriv_rows,
+                &mut gather.prev_dx,
+            );
+            gather_derivatives(
+                &level.grad_y,
+                width,
+                &gather.deriv_cols,
+                &gather.deriv_rows,
+                &mut gather.prev_dy,
+            );
+            kernel::interp_window_planes(&gather.prev_dx, taps, 0, size, weights, &mut patch.dx);
+            kernel::interp_window_planes(&gather.prev_dy, taps, 0, size, weights, &mut patch.dy);
+        }
+    }
     let a11 = kernel::dot(&patch.dx, &patch.dx) as f32 * GRADIENT_SCALE;
     let a12 = kernel::dot(&patch.dx, &patch.dy) as f32 * GRADIENT_SCALE;
     let a22 = kernel::dot(&patch.dy, &patch.dy) as f32 * GRADIENT_SCALE;
     (a11, a12, a22)
+}
+
+/// The Scharr derivatives of the `taps` x `taps` window taps with top-left
+/// `(x0, y0)` in `level.prev`, into `gather.tile_dx` and `gather.tile_dy`
+/// (row-major, stride `taps`). These are the values [`scharr_gradient`]
+/// gives the level, computed for the window alone: the window's pixels with
+/// one more row and column each side (reflected at the border, as the
+/// level's pixels are), then the same two passes. A tap outside the level
+/// reads zero, as [`derivative_axis`] has it.
+fn window_derivatives(level: &Level, x0: isize, y0: isize, taps: usize, gather: &mut Gather) {
+    let (width, height) = (level.width, level.height);
+    let n = taps + 2;
+    let inside =
+        x0 >= 1 && y0 >= 1 && (x0 as usize + taps) < width && (y0 as usize + taps) < height;
+    let Gather {
+        pixel_cols,
+        pixel_rows,
+        patch_pixels,
+        tile_smooth,
+        tile_diff,
+        tile_x,
+        tile_y,
+        tile_dx,
+        tile_dy,
+        ..
+    } = gather;
+    let (src, stride, origin) = if inside {
+        (
+            &level.prev[..],
+            width,
+            (y0 as usize - 1) * width + x0 as usize - 1,
+        )
+    } else {
+        pixel_axis(x0 - 1, n, width, pixel_cols);
+        pixel_axis(y0 - 1, n, height, pixel_rows);
+        gather_pixels(&level.prev, width, pixel_cols, pixel_rows, patch_pixels);
+        (&patch_pixels[..], n, 0)
+    };
+    tile_smooth.resize(n, 0);
+    tile_diff.resize(n, 0);
+    tile_x.resize(n, 0);
+    tile_y.resize(n, 0);
+    tile_dx.resize(taps * taps, 0);
+    tile_dy.resize(taps * taps, 0);
+    for r in 0..taps {
+        let above = &src[origin + r * stride..][..n];
+        let row = &src[origin + (r + 1) * stride..][..n];
+        let below = &src[origin + (r + 2) * stride..][..n];
+        kernel::scharr_vertical(above, row, below, tile_smooth, tile_diff);
+        kernel::scharr_horizontal(tile_smooth, tile_diff, tile_x, tile_y);
+        // Output column `c` of the window is patch column `c + 1`.
+        tile_dx[r * taps..][..taps].copy_from_slice(&tile_x[1..=taps]);
+        tile_dy[r * taps..][..taps].copy_from_slice(&tile_y[1..=taps]);
+    }
+    if !inside {
+        for r in 0..taps {
+            let y = y0 + r as isize;
+            for c in 0..taps {
+                let x = x0 + c as isize;
+                if x < 0 || y < 0 || x as usize >= width || y as usize >= height {
+                    tile_dx[r * taps + c] = 0;
+                    tile_dy[r * taps + c] = 0;
+                }
+            }
+        }
+    }
 }
 
 /// Fills `patch.diff` with the residual of the current window with top-left
@@ -872,8 +970,10 @@ fn prefetch_point(levels: &[Level], window: &Window, point: MotionPoint) {
             for index in [i + x_first, i + x_last] {
                 prefetch(level.prev[index..].as_ptr());
                 prefetch(level.current[index..].as_ptr());
-                prefetch(level.grad_x[index..].as_ptr().cast());
-                prefetch(level.grad_y[index..].as_ptr().cast());
+                if !level.lazy_derivatives {
+                    prefetch(level.grad_x[index..].as_ptr().cast());
+                    prefetch(level.grad_y[index..].as_ptr().cast());
+                }
             }
         }
     }
