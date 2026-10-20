@@ -62,6 +62,22 @@ struct Args {
     online_calib: bool,
     /// The map work's budget per frame, microseconds (see `MapperConfig::map_budget_us`).
     map_budget_us: Option<u64>,
+    /// Seeds a tiny deterministic image noise (the low bit of one pixel in
+    /// 1024 flips per frame), to sample the run-to-run spread of a change.
+    noise_seed: Option<u64>,
+}
+
+/// Flips the low bit of one pixel in every 1024, at an offset drawn from the
+/// seed and the frame, so seeded runs differ by sub-grey-level noise only.
+fn flip_low_bits(pixels: &mut [u8], seed: u64, frame: u64) {
+    let mut h = seed ^ frame.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^= h >> 33;
+    let start = (h % 1024) as usize;
+    for p in pixels.iter_mut().skip(start).step_by(1024) {
+        *p ^= 1;
+    }
 }
 
 /// Parses the replay's command line.
@@ -96,6 +112,7 @@ fn parse() -> Result<Args, BoxError> {
         tags_off: None,
         online_calib: false,
         map_budget_us: None,
+        noise_seed: None,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -112,6 +129,7 @@ fn parse() -> Result<Args, BoxError> {
             "--tags-until" => args.tags_until = value.parse()?,
             "--online-calib" => args.online_calib = value == "1",
             "--map-budget-us" => args.map_budget_us = Some(value.parse()?),
+            "--noise-seed" => args.noise_seed = Some(value.parse()?),
             "--tags-off" => {
                 let (a, b) = value.split_once('-').ok_or("--tags-off A-B")?;
                 args.tags_off = Some((a.parse()?, b.parse()?));
@@ -259,6 +277,9 @@ fn run(args: Args) -> Result<(), BoxError> {
     // Tags are the mapper's own detections, or none (an empty detector output).
     let no_tags = TrackedTagOutput::default();
     while frame < args.frames && reader.next(&mut pixels) {
+        if let Some(seed) = args.noise_seed {
+            flip_low_bits(&mut pixels, seed, frame as u64);
+        }
         let tags_off = args.tags_off.is_some_and(|(a, b)| (a..=b).contains(&frame));
         let tags = if frame > args.tags_until || tags_off {
             Some(&no_tags)
