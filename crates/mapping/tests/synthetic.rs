@@ -86,16 +86,18 @@ fn deltas_apply_to_the_snapshot_and_the_pose_is_found() {
         last_x = x;
         let tags = detections(x, &[(7, 0.0)]);
         let out = mapper
-            .process(FrameInput {
-                t_ns: k * 33_333_333,
-                grey: GreyView {
-                    data: &pixels,
-                    width: W,
-                    height: H,
-                    stride: W,
-                },
-                tags: Some(&tags),
-            })
+            .process(
+                FrameInput::new(
+                    k * 33_333_333,
+                    GreyView {
+                        data: &pixels,
+                        width: W,
+                        height: H,
+                        stride: W,
+                    },
+                )
+                .with_tags(&tags),
+            )
             .expect("a valid frame");
         deltas.push(out.delta.clone());
         if k == 29 {
@@ -132,11 +134,7 @@ fn bad_frames_are_recoverable_and_the_mapper_stays_usable() {
         stride: W,
     };
     let err = mapper
-        .process(FrameInput {
-            t_ns: 0,
-            grey: short,
-            tags: Some(&tags),
-        })
+        .process(FrameInput::new(0, short).with_tags(&tags))
         .expect_err("a short buffer is refused");
     assert!(err.is_recoverable());
     let ok = GreyView {
@@ -147,11 +145,7 @@ fn bad_frames_are_recoverable_and_the_mapper_stays_usable() {
     };
     assert!(
         mapper
-            .process(FrameInput {
-                t_ns: 0,
-                grey: ok,
-                tags: Some(&tags)
-            })
+            .process(FrameInput::new(0, ok).with_tags(&tags))
             .is_ok()
     );
 }
@@ -186,16 +180,18 @@ fn a_known_layout_puts_the_outputs_in_its_frame() {
         let x = -0.4 + 0.02 * k as f64;
         let tags = detections(x, &[(7, 0.0), (8, 0.5)]);
         let out = mapper
-            .process(FrameInput {
-                t_ns: k * 33_333_333,
-                grey: GreyView {
-                    data: &pixels,
-                    width: W,
-                    height: H,
-                    stride: W,
-                },
-                tags: Some(&tags),
-            })
+            .process(
+                FrameInput::new(
+                    k * 33_333_333,
+                    GreyView {
+                        data: &pixels,
+                        width: W,
+                        height: H,
+                        stride: W,
+                    },
+                )
+                .with_tags(&tags),
+            )
             .expect("a valid frame");
         last = Some((x, out.alignment, out.pose.map(|p| p.reference_from_camera)));
     }

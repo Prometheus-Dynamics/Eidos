@@ -255,11 +255,15 @@ fn run(args: Args) -> Result<(), BoxError> {
         } else {
             None
         };
-        mapper.process(FrameInput {
-            t_ns: frame as i64 * 33_333_333,
-            grey: grey_view(&pixels, args.width, args.height),
-            tags,
-        })?;
+        let input = FrameInput::new(
+            frame as i64 * 33_333_333,
+            grey_view(&pixels, args.width, args.height),
+        );
+        let input = match tags {
+            Some(detections) => input.with_tags(detections),
+            None => input,
+        };
+        mapper.process(input)?;
         frame += 1;
     }
     let total_s = started.elapsed().as_secs_f64();
