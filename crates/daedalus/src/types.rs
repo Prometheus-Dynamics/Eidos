@@ -25,6 +25,7 @@
 //! | `eidos:object_points` | [`ObjectPoints`] | structured; a list of `{x, y, z}` |
 //! | `eidos:pnp_pose` | [`PnpPose`] | structured; `valid`, the pose, its error, ambiguity and inliers |
 //! | `eidos:tracked_points` | [`TrackedPoints`] | structured; a list of `{x, y, status, error}` |
+//! | `eidos:feature_tracks` | [`FeatureTracks`] | structured; a list of `{id, x, y, age, status}` and a `summary` of counts |
 //! | `eidos:sim3_graph` | [`Sim3Graph`] | structured; keyframe similarities, edges and anchors |
 //! | `eidos:sim3_solution` | [`Sim3Solution`] | structured; the corrected similarities and the solve's report |
 //!
@@ -1059,6 +1060,7 @@ pub const PNP_POSE_TYPE_KEY: &str = "eidos:pnp_pose";
 pub const TRACKED_POINTS_TYPE_KEY: &str = "eidos:tracked_points";
 pub const SIM3_GRAPH_TYPE_KEY: &str = "eidos:sim3_graph";
 pub const SIM3_SOLUTION_TYPE_KEY: &str = "eidos:sim3_solution";
+pub const FEATURE_TRACKS_TYPE_KEY: &str = "eidos:feature_tracks";
 
 /// A point in image pixels (`x` right, `y` down).
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -1156,6 +1158,55 @@ pub struct TrackedPoint {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TrackedPoints {
     pub points: Vec<TrackedPoint>,
+}
+
+/// How a feature track stands in this frame (`eidos:feature_tracks`):
+/// `new` when it was detected this tick, `tracked` when it followed the
+/// previous frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FeatureTrackStatus {
+    New,
+    Tracked,
+}
+
+impl FeatureTrackStatus {
+    /// `new` or `tracked`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::New => "new",
+            Self::Tracked => "tracked",
+        }
+    }
+}
+
+/// One feature track: its id (assigned once, never reused), where it is in
+/// this frame, its age in ticks (0 when detected this tick) and its status.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FeatureTrack {
+    pub id: u64,
+    pub x: f64,
+    pub y: f64,
+    pub age: u32,
+    pub status: FeatureTrackStatus,
+}
+
+/// Counts of one tick's feature tracks: `count` tracks are output, of which
+/// `tracked` followed the previous frame and `new` were detected now; `lost`
+/// counts the previous tick's tracks that did not follow into this frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FeatureTrackSummary {
+    pub count: u32,
+    pub tracked: u32,
+    pub new: u32,
+    pub lost: u32,
+}
+
+/// The feature tracks of one tick (`eidos:feature_tracks`): the live tracks
+/// in order (tracks that followed first, then the new ones) and the summary.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct FeatureTracks {
+    pub tracks: Vec<FeatureTrack>,
+    pub summary: FeatureTrackSummary,
 }
 
 /// An isotropic standard deviation per Sim(3) component: translation
@@ -1458,6 +1509,67 @@ impl ToValue for TrackedPoints {
                 })
                 .collect(),
         )
+    }
+}
+
+impl DaedalusTypeExpr for FeatureTracks {
+    const TYPE_KEY: &'static str = FEATURE_TRACKS_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            (
+                "tracks",
+                list(struct_type(&[
+                    ("id", int()),
+                    ("x", float()),
+                    ("y", float()),
+                    ("age", int()),
+                    ("status", string_type()),
+                ])),
+            ),
+            (
+                "summary",
+                struct_type(&[
+                    ("count", int()),
+                    ("tracked", int()),
+                    ("new", int()),
+                    ("lost", int()),
+                ]),
+            ),
+        ])
+    }
+}
+
+impl ToValue for FeatureTracks {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            field(
+                "tracks",
+                Value::List(
+                    self.tracks
+                        .iter()
+                        .map(|t| {
+                            Value::Struct(vec![
+                                field("id", Value::Int(t.id as i64)),
+                                field("x", Value::Float(t.x)),
+                                field("y", Value::Float(t.y)),
+                                field("age", Value::Int(i64::from(t.age))),
+                                field("status", Value::String(Cow::Borrowed(t.status.name()))),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+            field(
+                "summary",
+                Value::Struct(vec![
+                    field("count", Value::Int(i64::from(self.summary.count))),
+                    field("tracked", Value::Int(i64::from(self.summary.tracked))),
+                    field("new", Value::Int(i64::from(self.summary.new))),
+                    field("lost", Value::Int(i64::from(self.summary.lost))),
+                ]),
+            ),
+        ])
     }
 }
 

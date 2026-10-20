@@ -680,6 +680,45 @@ log-scale) and plain least squares.
 Types in the table above are in `crates/daedalus/src/types.rs`; `Pose3`
 (`{translation, rotation}`) is the pose shape of `eidos:pnp_pose`.
 
+### Feature points and feature tracks
+
+Hand-written nodes (`crates/daedalus/src/feature_tracks.rs`). Both take an
+optional `mask` (an `eidos:mask` of the frame's full size) that keeps only the
+corners on its foreground, which is how a region of interest is given.
+
+| Node id | Inputs | Outputs | Config |
+| --- | --- | --- | --- |
+| `eidos:features.detect_points` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `points`: `eidos:image_points` | `detector` (`shi_tomasi` of shi_tomasi/harris/fast), `max_points` (200), `min_distance` (8), `quality_level` (0.01), `block_size` (3), `fast_threshold` (20), `cell_size` (32), `max_per_cell` (2) |
+| `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | the detection config above, plus the tracker's `window_radius` (7), `pyramid_levels` (3), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.0001) (as `motion.track_points`) |
+
+`features.detect_points` takes the detector's corners (Shi-Tomasi or Harris
+through the features crate's `GoodFeatures`, or FAST 9/16 through
+`FastDetector`), strongest first, and keeps them at least `min_distance` apart.
+It then spreads them over a grid of `cell_size` pixel cells: a first pass
+takes one per cell that has none, a second fills the cells up to
+`max_per_cell`, and the output stops at `max_points`. The points come out in
+that order. The features crate's catalog ops (`eidos:features.good_features`,
+`eidos:features.fast`, ...) hand out keypoints (`eidos:keypoints`), which do not
+chain into `motion.track_points`; `detect_points` is the step that gives
+`eidos:image_points`.
+
+`features.track` keeps tracks across frames. Each tick it follows the previous
+tick's points into the frame with the LK tracker of `motion.track_points`, and
+drops the ones that did not track, left the frame, or are not finite. When fewer
+than `max_points` are left it detects corners and adds them, first in grid cells
+with no track and then in cells below `max_per_cell`, each at least
+`min_distance` from every live track. A track keeps its id for its whole life
+and ids are never reused. The first frame, and a frame of another size, end
+every track (ids go on counting). The node is stateful and not `shareable`.
+Detection runs only on ticks with fewer than `max_points` tracks, so a
+full track set costs the tracker alone.
+
+`eidos:feature_tracks` is `{tracks: [{id, x, y, age, status}], summary:
+{count, tracked, new, lost}}`. `status` is `new` (age 0, detected this tick)
+or `tracked` (followed from the previous frame); `count` is the number of
+tracks listed, `tracked` and `new` split it, and `lost` counts the previous
+tick's tracks that did not follow.
+
 ## Catalog nodes
 
 Every other operation is a node generated from the op crates' catalogs. Each
@@ -722,6 +761,10 @@ the detector are in the catalogs too, with hand-written nodes (above).
 `FrameLumaAccess`, the telemetry of a luma read, is the one operation id with
 no node; the flow planners report under the ids of `motion.sparse_flow` and
 `motion.block_flow`.
+
+The catalog's detectors above hand out keypoints (`eidos:keypoints`). For image
+points that chain into `motion.track_points`, see `eidos:features.detect_points`
+below.
 
 <!-- catalog:start -->
 
@@ -964,6 +1007,8 @@ converting.
 | `eidos:camera_extrinsics` | `types::CameraExtrinsics` | structured | `rig_from_camera`, the camera's pose on its rig; graph constants and host pushes |
 | `eidos:known_tag_poses` | `types::KnownTagPoses` | structured | A list of `{id, side, reference_from_tag}`; graph constants deserialize into it |
 | `eidos:multi_tag_pose` | `types::MultiTagPose` | structured | `status`, whether a pose was found, `camera_from_reference`, `reference_from_camera`, `reference_from_rig` (with `has_rig`), inlier error and count, ambiguity, and each seen tag's own and joint pose |
+| `eidos:feature_tracks` | `types::FeatureTracks` | structured | Live tracks with `id`, `x`, `y`, `age` (ticks, 0 when new) and `status` (`new` or `tracked`), and the `summary` counts (`count`, `tracked`, `new`, `lost`) |
+| `eidos:feature_detector` | `feature_tracks::FeatureDetector` | enum | `shi_tomasi`, `harris` or `fast` |
 | `eidos:lens_model` | `aruco::Lens` | enum | `pinhole` or `fisheye` |
 | `eidos:aruco_dictionary`, `eidos:aruco_sampler` | `aruco::Dictionary`, `aruco::Sampler` | enum | ArUco config enums |
 | `eidos:bytes` | `types::Bytes` | opaque, inspected | Encoded bytes (PGM, PPM, raw pixels) |

@@ -222,6 +222,8 @@ const ENTRIES: &[Entry] = &[
     node("features.orb", "ORB features", "features"),
     node("features.brief", "BRIEF descriptors", "features"),
     node("features.match", "Descriptor matching", "features"),
+    node("features.detect_points", "Detect points", "features"),
+    node("features.track", "Feature tracks", "features"),
     // Filters.
     node("filter.apply_lut", "Apply LUT", "filter"),
     node("filter.bilateral", "Bilateral filter", "filter"),
