@@ -1,6 +1,24 @@
 //! The live mapper: one causal estimator of the camera's pose and of a map
 //! from fiducial tags and image features.
 //!
-//! Stage 1: the `live_map_replay` driver's code, moved here unchanged.
+//! Use it per frame:
+//!
+//! ```text
+//! let mut mapper = LiveMapper::new(MapperConfig::new(tag_m, w, h), CameraSetup::Known(cal));
+//! for frame in frames {
+//!     let out = mapper.process(FrameInput { t_ns, grey, tags: None })?;
+//!     // out.status, out.pose, out.delta
+//! }
+//! let snapshot = mapper.snapshot();
+//! ```
+//!
+//! The mapper is single-threaded and owns all its state; the caller owns the
+//! frames and decides when to snapshot. See `api` for the frame conventions.
 
-pub mod live;
+mod api;
+mod calibrate;
+mod mapper;
+
+pub use api::*;
+pub use calibrate::{CalibrationConfig, TagCalibrator};
+pub use mapper::{LiveMapper, MapRun, StageLog, TrajectoryRecord};

@@ -1,55 +1,27 @@
-//! Replays a recorded single-camera video through a live (causal) tag and
-//! feature mapper: every frame is processed once, in order, using only
-//! itself and the frames before it, as a camera in a running system would.
-//!
-//! ```text
-//! live_map_replay RAW[,RAW...] WIDTH HEIGHT --tag-size METRES
-//!     [--dict 16h5|36h11] [--lens pinhole|fisheye] [--calib-frames N]
-//!     [--frames N] [--intrinsics FILE] [--out live.json]
-//! ```
-//!
-//! `--intrinsics FILE` holds a fixed camera (`fx`, `fy`, `cx`, `cy`, `k`:
-//! four distortion terms, as a live output's `camera` object) and skips the
-//! self-calibration, so no opening frames are read for it.
-//!
-//! - **Calibration.** The camera is calibrated once from the tags of the
-//!   first `--calib-frames` frames (600 by default), then held fixed, the
-//!   way a deployed camera is calibrated before it runs.
-//! - **Front end, every frame.** Corners are tracked from the previous frame
-//!   (pyramidal Lucas-Kanade) and topped up with new good features where
-//!   the image has few. The pose is predicted at constant velocity and
-//!   refined (`refine_pose_lm`, Huber) against every mapped tag corner and
-//!   every tracked corner with a triangulated point; points left more than
-//!   4 px off are dropped and the pose refined again. With mapped tags in
-//!   view and no usable prediction, the pose comes from the tags alone
-//!   (`RigPoseSolver`), which relocalizes a lost camera.
-//! - **Mapping.** The first clear tag is the reference frame. A tag that is
-//!   not yet mapped is placed once five sightings from posed frames agree on
-//!   its position. A track gets a 3D point once two posed sightings of it
-//!   see it from directions at least 3 degrees apart.
-//! - **Back end, every 5th frame.** The last 8 keyframes and the points
-//!   they see are bundle-adjusted together (`eidos-estimation`, the tags'
-//!   corners fixed, the oldest keyframe fixed), and the points kept.
-//!
-//! The output JSON holds the live trajectory (one pose per frame, with what
-//! it used), the tag map as it grew (each tag's placing frame), the point
-//! map (each point's creating frame and observation count) and per-frame
-//! timings, for a viewer.
+//! The per-frame estimator behind [`crate::LiveMapper`].
+
+/// One tag's sighting in a frame: its id and its four refined corners.
+#[derive(Clone, Copy)]
+pub(crate) struct Sighting {
+    pub(crate) id: u32,
+    pub(crate) corners: [PixelCoordinate; 4],
+}
+use crate::api::{
+    AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, GreyView, Hypothesis,
+    KeyframeMove, LoopCorrection, MapDelta, MapError, MapSnapshot, MapperConfig, PointBuffer,
+    PointRecord, PoseEstimate, PosedFrame, RigPose, Status, TagRecord, TrackingState,
+};
 use std::collections::{BTreeMap, HashMap};
-use std::fs::File;
-use std::io::{BufReader, Read, Write};
 use std::time::Instant;
 
-use eidos_aruco::ArucoDictionaryKind;
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
-    CameraIntrinsics, DistortionCoefficients, KnownTag, KnownTagPoses, LensModel, PixelCoordinate,
-    PnpRansacConfig, PnpRefineConfig, Point2, Point3, ProjectionMatrix3x4, Rig,
-    RigCalibrationConfig, RigCamera, RigPoseConfig, RigPoseEstimate, RigPoseSolver,
-    RigTagObservation, RigTarget, RigTargetView, RobustLoss, Se3Transform, TagCorners,
-    Translation3, calibrate_camera, calibrate_rig, refine_pose_covariance, refine_pose_lm,
-    se3_compose, se3_identity, se3_inverse, solve_pnp_ransac, solve_square_pnp,
-    square_object_corners, triangulate_point, unproject_pixel,
+    CameraIntrinsics, KnownTag, KnownTagPoses, LensModel, PixelCoordinate, PnpRansacConfig,
+    PnpRefineConfig, Point2, Point3, ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCamera,
+    RigPoseConfig, RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView,
+    RobustLoss, Se3Transform, TagCorners, Translation3, calibrate_camera, calibrate_rig,
+    refine_pose_covariance, refine_pose_lm, se3_compose, se3_identity, se3_inverse,
+    solve_pnp_ransac, solve_square_pnp, square_object_corners, triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
@@ -110,164 +82,248 @@ const LEAD_CAP: f64 = 3.0;
 /// EM rounds for a frame's inlier share and scale.
 const EM_ROUNDS: usize = 5;
 
-pub struct Args {
-    raws: Vec<String>,
-    width: usize,
-    height: usize,
-    tag_size: f64,
-    dictionary: ArucoDictionaryKind,
-    lens: LensModel,
-    calib_frames: usize,
-    /// A fixed camera from a JSON file, instead of calibrating from the tags.
-    intrinsics: Option<String>,
-    frames: usize,
-    out: String,
-    /// Lucas-Kanade window size (OpenCV's `winSize`), pyramid levels, the
-    /// number of tracks kept alive and the corners detected to top them up.
-    lk_window: u32,
-    lk_levels: u8,
-    target_tracks: usize,
-    max_corners: u32,
-    /// Tags are used up to this frame only; after it the camera is tracked
-    /// on features alone (the tags already mapped stay in the map).
-    tags_until: usize,
-    /// Frames `A-B` (inclusive) in which tags are ignored, to test a stretch
-    /// on features alone followed by tags coming back.
-    tags_off: Option<(usize, usize)>,
+/// The sightings of a frame from the internal detector.
+pub(crate) fn detect_tags(
+    detector: &mut eidos_detectors::aruco::TrackedTagDetector,
+    out: &mut TrackedTagOutput,
+    frame: &FrameLease,
+) -> Result<Vec<Sighting>, BoxError> {
+    let level = frame.pyramid_level(1).ok_or("level")?;
+    detector.apply_into(TrackedTagArgs { frame, level }, out)?;
+    Ok(sightings_of(out))
 }
 
-/// Parses the replay's command line.
-pub fn parse() -> Result<Args, BoxError> {
-    let mut it = std::env::args().skip(1);
-    let raws = it
-        .next()
-        .ok_or("RAW")?
-        .split(',')
-        .map(str::to_owned)
-        .collect();
-    let width = it.next().ok_or("WIDTH")?.parse()?;
-    let height = it.next().ok_or("HEIGHT")?.parse()?;
-    let mut args = Args {
-        raws,
-        width,
-        height,
-        tag_size: 0.0,
-        dictionary: ArucoDictionaryKind::AprilTag36h11,
-        lens: LensModel::Fisheye,
-        calib_frames: 600,
-        intrinsics: None,
-        frames: usize::MAX,
-        out: "live_map.json".into(),
-        // 11x11 windows and 250 tracks pose as many frames as 21x21 and 350
-        // on the test video, as close to the offline path, in half the time.
-        lk_window: 11,
-        lk_levels: 4,
-        target_tracks: 250,
-        max_corners: 450,
-        tags_until: usize::MAX,
-        tags_off: None,
-    };
-    while let Some(flag) = it.next() {
-        let value = it.next().ok_or("flag value")?;
-        match flag.as_str() {
-            "--tag-size" => args.tag_size = value.parse()?,
-            "--frames" => args.frames = value.parse()?,
-            "--calib-frames" => args.calib_frames = value.parse()?,
-            "--intrinsics" => args.intrinsics = Some(value),
-            "--out" => args.out = value,
-            "--lk-window" => args.lk_window = value.parse()?,
-            "--lk-levels" => args.lk_levels = value.parse()?,
-            "--tracks" => args.target_tracks = value.parse()?,
-            "--corners" => args.max_corners = value.parse()?,
-            "--tags-until" => args.tags_until = value.parse()?,
-            "--tags-off" => {
-                let (a, b) = value.split_once('-').ok_or("--tags-off A-B")?;
-                args.tags_off = Some((a.parse()?, b.parse()?));
-            }
-            "--lens" => {
-                args.lens = match value.as_str() {
-                    "pinhole" => LensModel::Pinhole,
-                    "fisheye" => LensModel::Fisheye,
-                    other => return Err(format!("unknown lens model {other}").into()),
-                }
-            }
-            "--dict" => {
-                args.dictionary = match value.as_str() {
-                    "16h5" => ArucoDictionaryKind::AprilTag16h5,
-                    "36h11" => ArucoDictionaryKind::AprilTag36h11,
-                    other => return Err(format!("unknown dictionary {other}").into()),
-                }
-            }
-            other => return Err(format!("unknown flag {other}").into()),
-        }
-    }
-    if args.tag_size.is_nan() || args.tag_size <= 0.0 {
-        return Err("--tag-size METRES is required".into());
-    }
-    Ok(args)
-}
-
-/// The input files' frames, in order.
-struct FrameReader {
-    readers: Vec<BufReader<File>>,
-    current: usize,
-    size: usize,
-}
-
-impl FrameReader {
-    fn open(args: &Args) -> Result<Self, BoxError> {
-        let size = args.width * args.height;
-        let readers = args
-            .raws
-            .iter()
-            .map(|p| File::open(p).map(|f| BufReader::with_capacity(size * 2, f)))
-            .collect::<Result<_, _>>()?;
-        Ok(Self {
-            readers,
-            current: 0,
-            size,
+/// The sightings of a detector output: its kept detections with their
+/// refined corners, in the detector's marker order.
+pub(crate) fn sightings_of(out: &TrackedTagOutput) -> Vec<Sighting> {
+    out.validated
+        .kept
+        .items
+        .iter()
+        .zip(&out.refined.items)
+        .map(|(d, r)| Sighting {
+            id: d.id,
+            corners: r.corners.map(|p| PixelCoordinate {
+                u: f64::from(p.x),
+                v: f64::from(p.y),
+            }),
         })
-    }
-
-    fn next(&mut self, pixels: &mut [u8]) -> bool {
-        while self.current < self.readers.len() {
-            if self.readers[self.current].read_exact(pixels).is_ok() {
-                return true;
-            }
-            self.current += 1;
-        }
-        false
-    }
+        .collect()
 }
 
-fn lease(
-    args: &Args,
-    pixels: &[u8],
+/// Copies one strided grey view into a pooled frame (the one copy per frame)
+/// and wraps it with its pyramid. The view must be validated.
+pub(crate) fn lease(
+    view: GreyView<'_>,
     pool: &BufferPool,
     frame: usize,
 ) -> Result<FrameLease, BoxError> {
-    let size = args.width * args.height;
+    let (width, height) = (view.width, view.height);
+    let size = width * height;
     let mut buffer = pool.lease();
     buffer.resize(size);
-    buffer.as_mut_slice().copy_from_slice(pixels);
+    {
+        let dst = buffer.as_mut_slice();
+        for y in 0..height {
+            let src = &view.data[y * view.stride..y * view.stride + width];
+            dst[y * width..(y + 1) * width].copy_from_slice(src);
+        }
+    }
     let format = MediaFormat::new(
         FourCc::GREY,
-        Resolution::new(args.width as u32, args.height as u32).ok_or("size")?,
+        Resolution::new(width as u32, height as u32).ok_or("size")?,
         ColorSpace::Unknown,
     );
-    Ok(FrameLease::single_plane(
-        FrameMeta::new(format, frame as u64),
-        buffer,
-        size,
-        args.width,
+    Ok(
+        FrameLease::single_plane(FrameMeta::new(format, frame as u64), buffer, size, width)
+            .with_box_pyramid(1, 1)?,
     )
-    .with_box_pyramid(1, 1)?)
 }
 
-#[derive(Clone, Copy)]
-struct Sighting {
-    id: u32,
-    corners: [PixelCoordinate; 4],
+/// The standard deviations of a pose without a usable covariance (1 m and
+/// 90 deg), as a covariance: the variances of those sigmas.
+fn unknown_covariance() -> [[f64; 6]; 6] {
+    let mut c = [[0.0; 6]; 6];
+    for (i, row) in c.iter_mut().enumerate() {
+        row[i] = if i < 3 {
+            (std::f64::consts::FRAC_PI_2).powi(2)
+        } else {
+            1.0
+        };
+    }
+    c
+}
+
+/// `t * p` in the reference frame: the pose `p` (`reference_from_camera` in
+/// the map frame) moved by `t` (`reference_from_map`). The identity keeps `p`
+/// bit for bit.
+fn to_reference(t: &Se3Transform, p: &Se3Transform) -> Se3Transform {
+    if *t == se3_identity() {
+        *p
+    } else {
+        se3_compose(*t, *p)
+    }
+}
+
+fn point_to_reference(t: &Se3Transform, p: Point3) -> Point3 {
+    if *t == se3_identity() { p } else { apply(t, p) }
+}
+
+/// A 6x6 covariance in the map frame, expressed in the reference frame: both
+/// the rotation and the translation increments turn by the rotation `r`.
+fn rotate_covariance(c: &[[f64; 6]; 6], r: &[[f64; 3]; 3]) -> [[f64; 6]; 6] {
+    let j = |a: usize, k: usize| -> f64 {
+        if (a < 3) == (k < 3) {
+            r[a % 3][k % 3]
+        } else {
+            0.0
+        }
+    };
+    let mut out = [[0.0; 6]; 6];
+    for a in 0..6 {
+        for b in 0..6 {
+            let mut sum = 0.0;
+            for k in 0..6 {
+                for l in 0..6 {
+                    sum += j(a, k) * c[k][l] * j(b, l);
+                }
+            }
+            out[a][b] = sum;
+        }
+    }
+    out
+}
+
+/// A pose's sigma in the reference frame: the stored one when the map is in
+/// its own frame, else the sigma of the rotated covariance.
+fn posed_sigma(
+    t: &Se3Transform,
+    stored: Option<PoseSigma>,
+    cov: Option<&[[f64; 6]; 6]>,
+) -> PoseSigma {
+    if *t == se3_identity() {
+        stored.unwrap_or(UNKNOWN_SIGMA)
+    } else {
+        let c = rotate_covariance(
+            &cov.copied().unwrap_or_else(unknown_covariance),
+            &t.rotation.m,
+        );
+        pose_sigma(&c)
+    }
+}
+
+/// The reference_from_map that puts the placed tags on the layout, and how it
+/// was found. Two placed tags in the layout align the map through the first
+/// one's candidate. Three or more: the candidate that the most tags agree with
+/// (tag centres within 5 cm), refined to the mean translation of those tags.
+/// Fewer than two: the identity, not aligned.
+fn align_to_layout(
+    reference: Option<&KnownTagPoses>,
+    tags: &BTreeMap<u32, (Se3Transform, usize)>,
+) -> (Se3Transform, AlignmentState) {
+    let unaligned = |matched_tags: usize| {
+        (
+            se3_identity(),
+            AlignmentState {
+                aligned: false,
+                matched_tags,
+                residual_m: 0.0,
+            },
+        )
+    };
+    let Some(layout) = reference else {
+        return unaligned(0);
+    };
+    let pairs: Vec<(Se3Transform, Se3Transform)> = tags
+        .iter()
+        .filter_map(|(id, (map_pose, _))| {
+            layout
+                .tags
+                .iter()
+                .find(|k| k.id == *id)
+                .map(|k| (*map_pose, k.reference_from_tag))
+        })
+        .collect();
+    let matched = pairs.len();
+    if matched < 2 {
+        return unaligned(matched);
+    }
+    let centre = |t: &Se3Transform| Point3 {
+        x: t.translation.x,
+        y: t.translation.y,
+        z: t.translation.z,
+    };
+    let dist = |a: Point3, b: Point3| {
+        ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
+    };
+    let candidates: Vec<Se3Transform> = pairs
+        .iter()
+        .map(|(map, lay)| se3_compose(*lay, se3_inverse(*map)))
+        .collect();
+    let agree = |i: usize, j: usize| {
+        dist(
+            apply(&candidates[i], centre(&pairs[j].0)),
+            centre(&pairs[j].1),
+        ) < 0.05
+    };
+    let mut transform = candidates[0];
+    if matched >= 3 {
+        let (mut best, mut best_count) = (0, 0);
+        for i in 0..matched {
+            let count = (0..matched).filter(|&j| agree(i, j)).count();
+            if count > best_count {
+                best = i;
+                best_count = count;
+            }
+        }
+        if best_count < 2 {
+            let residual = (0..matched)
+                .map(|j| dist(centre(&pairs[j].0), centre(&pairs[j].1)))
+                .fold(0.0, f64::max);
+            return (
+                se3_identity(),
+                AlignmentState {
+                    aligned: false,
+                    matched_tags: matched,
+                    residual_m: residual,
+                },
+            );
+        }
+        // The mean translation of the agreeing tags, under the chosen rotation.
+        let mut rotation_only = candidates[best];
+        rotation_only.translation = Translation3 {
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+        };
+        let (mut sum, mut n) = ([0.0f64; 3], 0usize);
+        for j in (0..matched).filter(|&j| agree(best, j)) {
+            let rotated = apply(&rotation_only, centre(&pairs[j].0));
+            let lay = centre(&pairs[j].1);
+            sum[0] += lay.x - rotated.x;
+            sum[1] += lay.y - rotated.y;
+            sum[2] += lay.z - rotated.z;
+            n += 1;
+        }
+        let n = n as f64;
+        transform = rotation_only;
+        transform.translation = Translation3 {
+            x: sum[0] / n,
+            y: sum[1] / n,
+            z: sum[2] / n,
+        };
+    }
+    let residual = (0..matched)
+        .map(|j| dist(apply(&transform, centre(&pairs[j].0)), centre(&pairs[j].1)))
+        .fold(0.0, f64::max);
+    (
+        transform,
+        AlignmentState {
+            aligned: true,
+            matched_tags: matched,
+            residual_m: residual,
+        },
+    )
 }
 
 fn side_px(corners: &[PixelCoordinate; 4]) -> f64 {
@@ -278,82 +334,6 @@ fn side_px(corners: &[PixelCoordinate; 4]) -> f64 {
         })
         .sum::<f64>()
         / 4.0
-}
-
-/// A fixed camera from `path`: its `camera` object if it has one, else the
-/// file's own `fx`, `fy`, `cx`, `cy` and `k` (four distortion terms).
-fn load_intrinsics(path: &str, lens: LensModel) -> Result<CameraCalibration, BoxError> {
-    let json: serde_json::Value =
-        serde_json::from_reader(std::io::BufReader::new(File::open(path)?))?;
-    let camera = json.get("camera").unwrap_or(&json);
-    let number = |v: &serde_json::Value| v.as_f64().ok_or("intrinsics value");
-    let k = camera["k"].as_array().ok_or("intrinsics k")?;
-    Ok(CameraCalibration {
-        intrinsics: CameraIntrinsics {
-            fx: number(&camera["fx"])?,
-            fy: number(&camera["fy"])?,
-            cx: number(&camera["cx"])?,
-            cy: number(&camera["cy"])?,
-            skew: 0.0,
-        },
-        distortion: DistortionCoefficients {
-            k1: number(&k[0])?,
-            k2: number(&k[1])?,
-            k3: number(&k[2])?,
-            k4: number(&k[3])?,
-            ..Default::default()
-        },
-        undistort_iters: 20,
-        lens_model: lens,
-    })
-}
-
-/// Intrinsics from the tag sightings of the opening frames.
-fn calibrate(
-    args: &Args,
-    sightings: &[(usize, Sighting)],
-) -> Result<(CameraCalibration, f64, usize), BoxError> {
-    let object = square_object_corners(args.tag_size);
-    let mut picked: Vec<&(usize, Sighting)> = sightings
-        .iter()
-        .filter(|(_, s)| side_px(&s.corners) >= 40.0)
-        .collect();
-    picked.sort_by(|a, b| side_px(&b.1.corners).total_cmp(&side_px(&a.1.corners)));
-    let mut last: BTreeMap<u32, usize> = BTreeMap::new();
-    let mut views = Vec::new();
-    for (frame, s) in picked {
-        if last.get(&s.id).is_some_and(|&f| f.abs_diff(*frame) < 6) {
-            continue;
-        }
-        last.insert(s.id, *frame);
-        views.push(CalibrationView {
-            points: (0..4)
-                .map(|i| CalibrationPointPair {
-                    object: Point2 {
-                        x: object[i].x,
-                        y: object[i].y,
-                    },
-                    image: Point2 {
-                        x: s.corners[i].u,
-                        y: s.corners[i].v,
-                    },
-                })
-                .collect(),
-        });
-        if views.len() >= 250 {
-            break;
-        }
-    }
-    let fit = calibrate_camera(
-        &views,
-        CameraCalibrationConfig {
-            lens_model: args.lens,
-            min_points_per_view: 4,
-            ..CameraCalibrationConfig::default()
-        },
-    )
-    .map_err(|error| format!("calibration failed: {error:?}"))?;
-    Ok((fit.calibration, fit.rms, views.len()))
 }
 
 fn apply(t: &Se3Transform, p: Point3) -> Point3 {
@@ -379,20 +359,23 @@ fn projection(reference_from_camera: &Se3Transform) -> ProjectionMatrix3x4 {
     ])
 }
 
-/// Time per frame in each stage, for the breakdown.
+/// Time per frame in each stage: the log for the breakdown, and the
+/// current frame's stages (for [`FrameOutput::stage_ms`]).
 #[derive(Default)]
-struct Stages {
-    names: Vec<&'static str>,
-    ms: Vec<Vec<(usize, f64)>>,
+pub struct StageLog {
+    pub names: Vec<&'static str>,
+    pub ms: Vec<Vec<(usize, f64)>>,
+    pub current: Vec<(&'static str, f64)>,
 }
 
-impl Stages {
+impl StageLog {
     fn new() -> Self {
         Self::default()
     }
 
     fn add(&mut self, frame: usize, name: &'static str, since: Instant) {
         let ms = since.elapsed().as_secs_f64() * 1e3;
+        self.current.push((name, ms));
         match self.names.iter().position(|n| *n == name) {
             Some(i) => self.ms[i].push((frame, ms)),
             None => {
@@ -402,7 +385,8 @@ impl Stages {
         }
     }
 
-    fn report(&self, frames: usize) {
+    /// Prints each stage's mean and median (stderr).
+    pub fn report(&self, frames: usize) {
         for (name, ms) in self.names.iter().zip(&self.ms) {
             let mut sorted: Vec<f64> = ms.iter().map(|m| m.1).collect();
             sorted.sort_by(f64::total_cmp);
@@ -418,7 +402,7 @@ impl Stages {
 
     /// Writes each stage's times as `[frame, ms]` pairs, as an object with
     /// its keys sorted.
-    fn write_json(&self, out: &mut impl std::io::Write) -> Result<(), BoxError> {
+    pub fn write_json(&self, out: &mut impl std::io::Write) -> Result<(), BoxError> {
         let mut order: Vec<usize> = (0..self.names.len()).collect();
         order.sort_by_key(|&i| self.names[i]);
         out.write_all(b"{")?;
@@ -536,6 +520,8 @@ fn prune_tracks(tracks: &mut Vec<Track>, frame: usize) {
 
 /// One triangulated map point.
 struct MapPoint {
+    /// Window observations counted at the last bundle adjustment.
+    observations: u16,
     p: Point3,
     created: usize,
     grey: u8,
@@ -554,6 +540,31 @@ struct Solution {
     rms_px: f64,
     kept: usize,
     sigma: Option<PoseSigma>,
+    /// The pose's covariance in the reference frame, when it was computed.
+    covariance: Option<[[f64; 6]; 6]>,
+}
+
+/// The stages that are map work (run inside `process`).
+const MAP_STAGES: [&str; 7] = [
+    "map update",
+    "BA graph",
+    "BA solve",
+    "window BA",
+    "map views",
+    "map optimize",
+    "loop correction",
+];
+
+/// A random id for a mapper instance (process-random hashing state, mixed
+/// with the time): deltas from different runs are told apart by it.
+fn run_id() -> u64 {
+    use std::hash::{BuildHasher, Hasher};
+    let mut h = std::collections::hash_map::RandomState::new().build_hasher();
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos());
+    h.write_u128(nanos);
+    h.finish()
 }
 
 /// The standard deviations of a pose without a usable covariance: a loud
@@ -573,16 +584,6 @@ struct Alternate {
     lead: f64,
     frames: usize,
     solution: Solution,
-}
-
-/// One scored hypothesis, as the viewer shows it.
-#[derive(Clone)]
-struct HypRecord {
-    pose: Se3Transform,
-    weight: f64,
-    rms_px: f64,
-    kept: usize,
-    source: &'static str,
 }
 
 /// One start's refinement this frame.
@@ -781,17 +782,6 @@ fn motion_text(pose: &Se3Transform, predicted: Option<Se3Transform>) -> &'static
     }
 }
 
-/// Parses `LIVE_EVIDENCE` ("1299,1865,400-1100") into inclusive frame ranges.
-fn parse_ranges(spec: Option<&str>) -> Vec<(usize, usize)> {
-    spec.unwrap_or("")
-        .split(',')
-        .filter_map(|part| {
-            let (a, b) = part.split_once('-').unwrap_or((part, part));
-            Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
-        })
-        .collect()
-}
-
 /// Log-likelihood of a pose under the motion prior (nothing without a
 /// prediction).
 fn motion_loglik(predicted: Option<Se3Transform>, pose: &Se3Transform) -> f64 {
@@ -822,17 +812,16 @@ fn solution_of(problem: &PoseProblem, pose: Se3Transform, rms_px: f64, keep: &[b
         .filter(|&n| keep[n])
         .map(|n| (problem.object[n], problem.image[n]))
         .unzip();
-    let sigma = refine_pose_covariance(
+    let covariance = refine_pose_covariance(
         &o,
         &i,
         problem.calibration,
         se3_inverse(pose),
         problem.refine.loss,
     )
-    .map_or(UNKNOWN_SIGMA, |cov| {
-        pose_sigma(&reference_pose_covariance(&cov.covariance, &pose))
-    });
-    solution.sigma = Some(sigma);
+    .map(|cov| reference_pose_covariance(&cov.covariance, &pose));
+    solution.sigma = Some(covariance.map_or(UNKNOWN_SIGMA, |c| pose_sigma(&c)));
+    solution.covariance = covariance;
     solution
 }
 
@@ -844,193 +833,344 @@ fn kept_solution(problem: &PoseProblem, rms_px: f64, keep: &[bool]) -> Solution 
             .filter(|&n| keep[n])
             .count(),
         sigma: None,
+        covariance: None,
     }
 }
 
-/// What the live system knew about frame `frame` when it processed it.
-struct LivePose {
-    frame: usize,
-    pose: Se3Transform,
-    tags: Vec<u32>,
-    points: usize,
-    rms_px: f64,
-    source: &'static str,
-    sigma: PoseSigma,
+/// One frame's record in the live trajectory, in the map's own frame (as
+/// the run record writes it; [`PoseEstimate`] is the reference-frame output).
+#[derive(Debug)]
+pub struct TrajectoryRecord {
+    pub frame: usize,
+    pub pose: Se3Transform,
+    pub tags: Vec<u32>,
+    pub points: usize,
+    pub rms_px: f64,
+    pub source: &'static str,
+    pub sigma: PoseSigma,
     /// The committed pose and the alternates, when there were two or more
     /// hypotheses; `chosen` indexes them and `why` says what decided.
-    hyps: Vec<HypRecord>,
-    chosen: usize,
-    why: String,
+    pub hyps: Vec<Hypothesis>,
+    pub chosen: usize,
+    pub why: String,
 }
 
-/// Runs the replay with the parsed arguments (the `live_map_replay` binary).
-pub fn run(args: Args) -> Result<(), BoxError> {
-    let side = args.tag_size;
-    let mut reader = FrameReader::open(&args)?;
-    let pool = BufferPool::with_limits(6, reader.size, 6);
-    let mut pixels = vec![0u8; reader.size];
+pub struct LiveMapper {
+    calibration: CameraCalibration,
+    calibration_info: CalibrationInfo,
+    camera: RigCamera,
+    rig: Rig,
+    k: CameraIntrinsics,
+    side: f64,
+    width: usize,
+    height: usize,
+    target_tracks: usize,
+    refine: PnpRefineConfig,
+    evidence_ranges: Vec<(usize, usize)>,
+    pool: BufferPool,
+    detector: eidos_detectors::aruco::TrackedTagDetector,
+    out: TrackedTagOutput,
+    tag_solver: RigPoseSolver,
+    estimate: RigPoseEstimate,
+    good: GoodFeatures,
+    flow: SparseLucasKanade,
+    tags: BTreeMap<u32, (Se3Transform, usize)>,
+    reference_tag: u32,
+    pending: HashMap<u32, Vec<(Se3Transform, [PixelCoordinate; 4])>>,
+    tracks: Vec<Track>,
+    points: Vec<MapPoint>,
+    poses: BTreeMap<usize, Se3Transform>,
+    live: Vec<TrajectoryRecord>,
+    keyframes: Vec<usize>,
+    keyframe_sightings: BTreeMap<usize, Vec<Sighting>>,
+    prev: Option<FrameLease>,
+    corners_buf: Vec<KeyPoint>,
+    alive_idx: Vec<usize>,
+    ba_graph: FactorGraph,
+    gate: GateScratch,
+    taken: Vec<PixelCoordinate>,
+    observations: Vec<RigTagObservation>,
+    alternates: Vec<(&'static str, Se3Transform)>,
+    ba_poses: Vec<(usize, PoseId)>,
+    ba_points: Vec<Option<LandmarkId>>,
+    starts: Vec<MotionPoint>,
+    flow_out: Vec<SparseFlowObservation>,
+    frame_ms: Vec<f64>,
+    stages: StageLog,
+    brief: Brief,
+    map_desc: BinaryDescriptors,
+    desc_point: Vec<usize>,
+    pending_desc: Vec<KeyPoint>,
+    reloc_corners: Vec<KeyPoint>,
+    reloc_desc: BinaryDescriptors,
+    described: BinaryDescriptors,
+    matcher: BruteForceMatcher,
+    knn: KnnMatches,
+    good_matches: Vec<DMatch>,
+    row: [u8; 32],
+    relocalized: usize,
+    doubted: usize,
+    alternates_carried: Vec<Alternate>,
+    sigma_of: BTreeMap<usize, PoseSigma>,
+    loop_edges: Vec<(usize, usize, bool, f64)>,
+    evidence: Vec<serde_json::Value>,
+    last_mapped_view: Option<usize>,
+    last_tag_frame: Option<usize>,
+    loop_closures: Vec<(usize, usize, f64)>,
+    ba_ms: Vec<f64>,
+    map_runs: Vec<(usize, f64, f64)>,
+    solver: Solver,
+    failures: BTreeMap<&'static str, usize>,
+    frame: usize,
+    detected: Vec<KeyPoint>,
+    detected_frame: Option<usize>,
+    last_reason: &'static str,
+    delta: MapDelta,
+    dirty_poses: Vec<usize>,
+    dirty_points: Vec<usize>,
+    dirty_tags: Vec<u32>,
+    reported: Vec<bool>,
+    reference: Option<KnownTagPoses>,
+    reference_from_map: Se3Transform,
+    alignment: AlignmentState,
+    cov_of: BTreeMap<usize, [[f64; 6]; 6]>,
+    camera_from_rig: Option<Se3Transform>,
+    seq: u64,
+    run_id: u64,
+}
 
-    // Calibration from the opening frames.
-    let mut params = TrackedDetectorParams::from_params(&[]);
-    params.dictionary = args.dictionary;
-    let mut detector = params.detector();
-    let mut out = TrackedTagOutput::default();
-    let detect = |detector: &mut eidos_detectors::aruco::TrackedTagDetector,
-                  out: &mut TrackedTagOutput,
-                  frame: &FrameLease|
-     -> Result<Vec<Sighting>, BoxError> {
-        let level = frame.pyramid_level(1).ok_or("level")?;
-        detector.apply_into(TrackedTagArgs { frame, level }, out)?;
-        Ok(out
-            .validated
-            .kept
-            .items
-            .iter()
-            .zip(&out.refined.items)
-            .map(|(d, r)| Sighting {
-                id: d.id,
-                corners: r.corners.map(|p| PixelCoordinate {
-                    u: f64::from(p.x),
-                    v: f64::from(p.y),
-                }),
-            })
-            .collect())
-    };
-    let mut opening = Vec::new();
-    let opening_frames = if args.intrinsics.is_some() {
-        0
-    } else {
-        args.calib_frames
-    };
-    for frame in 0..opening_frames {
-        if !reader.next(&mut pixels) {
-            break;
-        }
-        let lease = lease(&args, &pixels, &pool, frame)?;
-        for s in detect(&mut detector, &mut out, &lease)? {
-            opening.push((frame, s));
+impl LiveMapper {
+    /// A mapper for `config` and `camera`. Nothing is read or allocated per
+    /// frame beyond the map's growth.
+    pub fn new(config: MapperConfig, camera_setup: CameraSetup) -> Self {
+        let calibration = camera_setup.calibration();
+        let rig = Rig::new(vec![RigCamera::new(calibration, se3_identity())]);
+        let camera = rig.camera(0).copied().expect("the rig has one camera");
+        let mut params = TrackedDetectorParams::from_params(&[]);
+        params.dictionary = config.tracker.dictionary;
+        let size = config.width * config.height;
+        Self {
+            calibration,
+            calibration_info: camera_setup.info(),
+            camera,
+            rig,
+            k: calibration.intrinsics,
+            side: config.tag_size_m,
+            width: config.width,
+            height: config.height,
+            target_tracks: config.tracker.target_tracks,
+            refine: PnpRefineConfig {
+                max_iterations: 15,
+                loss: RobustLoss::Huber { delta: 2.0 },
+            },
+            evidence_ranges: config.evidence_ranges,
+            pool: BufferPool::with_limits(6, size, 6),
+            detector: params.detector(),
+            out: TrackedTagOutput::default(),
+            tag_solver: RigPoseSolver::new(RigPoseConfig::default()),
+            estimate: RigPoseEstimate::default(),
+            good: GoodFeatures::new(GoodFeaturesConfig {
+                max_corners: config.tracker.max_corners,
+                quality_level: 0.01,
+                min_distance: f64::from(MIN_TRACK_SPACING),
+                ..GoodFeaturesConfig::default()
+            }),
+            flow: SparseLucasKanade::new(SparseLucasKanadeConfig {
+                window_radius: config.tracker.lk_window / 2,
+                pyramid_levels: config.tracker.lk_levels,
+                ..SparseLucasKanadeConfig::default()
+            }),
+            tags: BTreeMap::new(),
+            reference_tag: u32::MAX,
+            pending: HashMap::new(),
+            tracks: Vec::new(),
+            points: Vec::new(),
+            poses: BTreeMap::new(),
+            live: Vec::new(),
+            keyframes: Vec::new(),
+            keyframe_sightings: BTreeMap::new(),
+            prev: None,
+            corners_buf: Vec::new(),
+            alive_idx: Vec::new(),
+            ba_graph: FactorGraph::new(),
+            gate: GateScratch::default(),
+            taken: Vec::new(),
+            observations: Vec::new(),
+            alternates: Vec::new(),
+            ba_poses: Vec::new(),
+            ba_points: Vec::new(),
+            starts: Vec::new(),
+            flow_out: Vec::new(),
+            frame_ms: Vec::new(),
+            stages: StageLog::new(),
+            brief: Brief::new(BriefConfig::default()),
+            map_desc: BinaryDescriptors::new(32),
+            desc_point: Vec::new(),
+            pending_desc: Vec::new(),
+            reloc_corners: Vec::new(),
+            reloc_desc: BinaryDescriptors::new(32),
+            described: BinaryDescriptors::new(32),
+            matcher: BruteForceMatcher::new(false),
+            knn: KnnMatches::default(),
+            good_matches: Vec::new(),
+            row: [0u8; 32],
+            relocalized: 0,
+            doubted: 0,
+            alternates_carried: Vec::new(),
+            sigma_of: BTreeMap::new(),
+            loop_edges: Vec::new(),
+            evidence: Vec::new(),
+            last_mapped_view: None,
+            last_tag_frame: None,
+            loop_closures: Vec::new(),
+            ba_ms: Vec::new(),
+            map_runs: Vec::new(),
+            solver: Solver::new(),
+            failures: BTreeMap::new(),
+            frame: 0,
+            detected: Vec::new(),
+            detected_frame: None,
+            last_reason: "no starting pose",
+            delta: MapDelta::default(),
+            dirty_poses: Vec::new(),
+            dirty_points: Vec::new(),
+            dirty_tags: Vec::new(),
+            reported: Vec::new(),
+            reference: config.reference.clone(),
+            reference_from_map: se3_identity(),
+            alignment: AlignmentState {
+                aligned: false,
+                matched_tags: 0,
+                residual_m: 0.0,
+            },
+            cov_of: BTreeMap::new(),
+            camera_from_rig: config.rig_from_camera.map(se3_inverse),
+            seq: 0,
+            run_id: run_id(),
         }
     }
-    let (calibration, calib_rms, views) = match &args.intrinsics {
-        Some(path) => (load_intrinsics(path, args.lens)?, 0.0, 0),
-        None => calibrate(&args, &opening)?,
-    };
-    let k = calibration.intrinsics;
-    match &args.intrinsics {
-        Some(path) => eprintln!(
-            "fixed intrinsics from {path} ({:?}): fx {:.1} fy {:.1} cx {:.1} cy {:.1}",
-            args.lens, k.fx, k.fy, k.cx, k.cy
-        ),
-        None => eprintln!(
-            "calibrated ({:?}) from {views} tag views of the first {} frames: fx {:.1} fy {:.1} cx {:.1} cy {:.1}, rms {calib_rms:.3} px",
-            args.lens, args.calib_frames, k.fx, k.fy, k.cx, k.cy
-        ),
+
+    /// Processes one frame: tracks, poses, maps, and reports what changed.
+    ///
+    /// Errors from the image or detector primitives are returned with the
+    /// mapper left usable for the next frame; the frame is skipped (no pose,
+    /// no map change). A frame of the wrong size is a caller error and fails
+    /// the same way.
+    pub fn process(&mut self, input: FrameInput<'_>) -> Result<FrameOutput<'_>, MapError> {
+        input.grey.validate()?;
+        if input.grey.width != self.width || input.grey.height != self.height {
+            return Err(MapError::InvalidInput(format!(
+                "frame is {}x{}, the mapper runs at {}x{}",
+                input.grey.width, input.grey.height, self.width, self.height
+            )));
+        }
+        let frame = self.frame;
+        self.stages.current.clear();
+        self.delta.clear();
+        self.advance(frame, input.grey, input.tags)
+            .map_err(MapError::internal)?;
+        self.frame = frame + 1;
+        self.seq += 1;
+        self.delta.seq = self.seq;
+        self.delta.run_id = self.run_id;
+        Ok(self.output(frame, input.t_ns))
     }
 
-    // The live run, from the first frame again.
-    let mut reader = FrameReader::open(&args)?;
-    let mut detector = params.detector();
-    let rig = Rig::new(vec![RigCamera::new(calibration, se3_identity())]);
-    let camera = *rig.camera(0).ok_or("camera")?;
-    let mut tag_solver = RigPoseSolver::new(RigPoseConfig::default());
-    let mut estimate = RigPoseEstimate::default();
-    let mut good = GoodFeatures::new(GoodFeaturesConfig {
-        max_corners: args.max_corners,
-        quality_level: 0.01,
-        min_distance: f64::from(MIN_TRACK_SPACING),
-        ..GoodFeaturesConfig::default()
-    });
-    let mut flow = SparseLucasKanade::new(SparseLucasKanadeConfig {
-        window_radius: args.lk_window / 2,
-        pyramid_levels: args.lk_levels,
-        ..SparseLucasKanadeConfig::default()
-    });
-    let refine = PnpRefineConfig {
-        max_iterations: 15,
-        loss: RobustLoss::Huber { delta: 2.0 },
-    };
+    /// Tracks and maps one frame: the frame path, then the map work and the
+    /// map's changes. Errors here are internal (the mapper is then discarded).
+    fn advance(
+        &mut self,
+        frame: usize,
+        grey: GreyView<'_>,
+        external: Option<&TrackedTagOutput>,
+    ) -> Result<(), BoxError> {
+        let LiveMapper {
+            ref reference,
+            ref mut reference_from_map,
+            ref mut alignment,
+            ref mut cov_of,
+            ref mut detector,
+            ref mut out,
+            ref mut tag_solver,
+            ref mut estimate,
+            ref mut good,
+            ref mut flow,
+            ref mut tags,
+            ref mut pending,
+            ref mut detected,
+            ref mut tracks,
+            ref mut points,
+            ref mut poses,
+            ref mut live,
+            ref mut keyframes,
+            ref mut keyframe_sightings,
+            ref mut corners_buf,
+            ref mut alive_idx,
+            ref mut ba_graph,
+            ref mut gate,
+            ref mut taken,
+            ref mut observations,
+            ref mut alternates,
+            ref mut ba_poses,
+            ref mut ba_points,
+            ref mut starts,
+            ref mut flow_out,
+            ref mut frame_ms,
+            ref mut stages,
+            ref mut brief,
+            ref mut map_desc,
+            ref mut desc_point,
+            ref mut pending_desc,
+            ref mut reloc_corners,
+            ref mut reloc_desc,
+            ref mut described,
+            ref mut matcher,
+            ref mut knn,
+            ref mut good_matches,
+            ref mut row,
+            ref mut alternates_carried,
+            ref mut sigma_of,
+            ref mut loop_edges,
+            ref mut evidence,
+            ref mut loop_closures,
+            ref mut ba_ms,
+            ref mut map_runs,
+            ref mut solver,
+            ref mut failures,
+            ref mut last_reason,
+            ref mut delta,
+            ref mut dirty_poses,
+            ref mut dirty_points,
+            ref mut dirty_tags,
+            ref mut reported,
+            ref evidence_ranges,
+            ref rig,
+            ref pool,
+            calibration,
+            camera,
+            k,
+            side,
+            width,
+            height,
+            target_tracks,
+            refine,
+            ..
+        } = *self;
 
-    let mut tags: BTreeMap<u32, (Se3Transform, usize)> = BTreeMap::new();
-    let mut reference_tag = u32::MAX;
-    let mut pending: HashMap<u32, Vec<(Se3Transform, [PixelCoordinate; 4])>> = HashMap::new();
-    let mut tracks: Vec<Track> = Vec::new();
-    let mut points: Vec<MapPoint> = Vec::new();
-    let mut poses: BTreeMap<usize, Se3Transform> = BTreeMap::new();
-    let mut live: Vec<LivePose> = Vec::new();
-    let mut keyframes: Vec<usize> = Vec::new();
-    let mut keyframe_sightings: BTreeMap<usize, Vec<Sighting>> = BTreeMap::new();
-    let mut prev: Option<FrameLease> = None;
-    let mut corners_buf: Vec<KeyPoint> = Vec::new();
-    let mut alive_idx: Vec<usize> = Vec::new();
-    let mut ba_graph = FactorGraph::new();
-    let mut gate = GateScratch::default();
-    let mut taken: Vec<PixelCoordinate> = Vec::new();
-    let mut observations: Vec<RigTagObservation> = Vec::new();
-    let mut alternates: Vec<(&'static str, Se3Transform)> = Vec::new();
-    let mut ba_poses: Vec<(usize, PoseId)> = Vec::new();
-    let mut ba_points: Vec<Option<LandmarkId>> = Vec::new();
-    let mut starts: Vec<MotionPoint> = Vec::new();
-    let mut flow_out: Vec<SparseFlowObservation> = Vec::new();
-    let mut frame_ms = Vec::new();
-    let mut stages = Stages::new();
-    // Relocalization: a BRIEF descriptor per map point, taken where the
-    // point was made; a lost camera matches the frame's corners to them and
-    // solves its pose with PnP and RANSAC.
-    let mut brief = Brief::new(BriefConfig::default());
-    let mut map_desc = BinaryDescriptors::new(32);
-    let mut desc_point: Vec<usize> = Vec::new();
-    let mut pending_desc: Vec<KeyPoint> = Vec::new();
-    let mut reloc_corners: Vec<KeyPoint> = Vec::new();
-    // The frame's raw detection, kept for the top-up when the reloc ran on it.
-    let mut detected: Vec<KeyPoint> = Vec::new();
-    let mut detected_frame: Option<usize> = None;
-    let mut reloc_desc = BinaryDescriptors::new(32);
-    let mut described = BinaryDescriptors::new(32);
-    let mut matcher = BruteForceMatcher::new(false);
-    let mut knn = KnnMatches::default();
-    let mut good_matches: Vec<DMatch> = Vec::new();
-    let mut row = [0u8; 32];
-    let mut relocalized = 0usize;
-    // Frames in a row whose pose was held back as a jump.
-    let mut doubted = 0usize;
-    // Shadow alternates, the standard deviations of each published pose, and
-    // the loop closures' edges.
-    let mut alternates_carried: Vec<Alternate> = Vec::new();
-    let mut sigma_of: BTreeMap<usize, PoseSigma> = BTreeMap::new();
-    let mut loop_edges: Vec<(usize, usize, bool, f64)> = Vec::new();
-    // Per-candidate evidence for the frames named by LIVE_EVIDENCE.
-    let evidence_ranges = parse_ranges(std::env::var("LIVE_EVIDENCE").ok().as_deref());
-    let mut evidence: Vec<serde_json::Value> = Vec::new();
-    // The last frame a mapped tag was in view: a takeover is only allowed in
-    // a feature-only stretch.
-    let mut last_mapped_view: Option<usize> = None;
-    // Loop closure: the last frame posed on an unambiguous tag view, and the
-    // corrections made when tags came back after a stretch without them.
-    let mut last_tag_frame: Option<usize> = None;
-    let mut loop_closures: Vec<(usize, usize, f64)> = Vec::new();
-    let mut ba_ms = Vec::new();
-    let mut map_runs: Vec<(usize, f64, f64)> = Vec::new();
-    let mut solver = Solver::new();
-    let mut frame = 0usize;
-    let mut failures: BTreeMap<&'static str, usize> = BTreeMap::new();
-    let started = Instant::now();
-    while frame < args.frames && reader.next(&mut pixels) {
         let tick = Instant::now();
         let t = Instant::now();
-        let current = lease(&args, &pixels, &pool, frame)?;
+        let current = lease(grey, pool, frame)?;
         stages.add(frame, "frame+level", t);
         let t = Instant::now();
-        let tags_off = args.tags_off.is_some_and(|(a, b)| (a..=b).contains(&frame));
-        let sightings = if frame <= args.tags_until && !tags_off {
-            detect(&mut detector, &mut out, &current)?
-        } else {
-            Vec::new()
+        let sightings: Vec<Sighting> = match external {
+            Some(found) => sightings_of(found),
+            None => detect_tags(detector, out, &current)?,
         };
         stages.add(frame, "tag detect", t);
         let t_track = Instant::now();
 
         // Track corners from the previous frame.
-        if let Some(prev) = prev.as_ref() {
+        if let Some(prev) = self.prev.as_ref() {
             alive_idx.clear();
             alive_idx.extend((0..tracks.len()).filter(|&i| tracks[i].alive));
             starts.clear();
@@ -1048,18 +1188,16 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                     SparseLucasKanadeArgs {
                         prev,
                         current: &current,
-                        points: &starts,
+                        points: &*starts,
                     },
                     FrameGeneration(frame as u64 - 1),
                     FrameGeneration(frame as u64),
-                    &mut flow_out,
+                    &mut *flow_out,
                 )?;
-                for (&i, o) in alive_idx.iter().zip(&flow_out) {
+                for (&i, o) in alive_idx.iter().zip(&*flow_out) {
                     let (x, y) = (o.flow.end.x, o.flow.end.y);
-                    let inside = x >= 4.0
-                        && y >= 4.0
-                        && x < args.width as f32 - 4.0
-                        && y < args.height as f32 - 4.0;
+                    let inside =
+                        x >= 4.0 && y >= 4.0 && x < width as f32 - 4.0 && y < height as f32 - 4.0;
                     if o.status == SparseFlowStatus::Tracked && o.error < 25.0 && inside {
                         tracks[i].obs.push(Obs::new(
                             frame,
@@ -1146,7 +1284,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                         },
                     }),
             );
-            if tag_solver.solve_into(&observations, &rig, &mapped, frame as u64, &mut estimate) {
+            if tag_solver.solve_into(observations, rig, &mapped, frame as u64, &mut *estimate) {
                 initial = Some(estimate.pose.reference_from_rig);
                 joint = initial;
                 if estimate.inlier_tags >= 2 || estimate.ambiguity < 0.25 {
@@ -1184,7 +1322,8 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                 && sol.ambiguity < 0.5
             {
                 tags.insert(s.id, (se3_identity(), frame));
-                reference_tag = s.id;
+                dirty_tags.push(s.id);
+                self.reference_tag = s.id;
                 initial = Some(se3_inverse(sol.best.camera_from_object));
                 bootstrap_pose = initial;
                 source = "bootstrap";
@@ -1192,19 +1331,19 @@ pub fn run(args: Args) -> Result<(), BoxError> {
         }
         if initial.is_none() && map_desc.len() >= 50 {
             let t_reloc = Instant::now();
-            good.detect_frame(&current, &mut detected)?;
-            detected_frame = Some(frame);
-            reloc_corners.clone_from(&detected);
+            good.detect_frame(&current, &mut *detected)?;
+            self.detected_frame = Some(frame);
+            reloc_corners.clone_from(&*detected);
             brief.compute(
                 GreyImage::from_frame(&current)?,
-                &mut reloc_corners,
-                &mut reloc_desc,
+                &mut *reloc_corners,
+                &mut *reloc_desc,
             )?;
             if !reloc_desc.is_empty() {
-                matcher.knn_match_hamming(&reloc_desc, &map_desc, 2, &mut knn)?;
-                ratio_test(&knn, 0.8, &mut good_matches);
+                matcher.knn_match_hamming(&*reloc_desc, &*map_desc, 2, &mut *knn)?;
+                ratio_test(&*knn, 0.8, &mut *good_matches);
                 let (mut object, mut image, mut owner) = (Vec::new(), Vec::new(), Vec::new());
-                for m in &good_matches {
+                for m in &*good_matches {
                     let point = desc_point[m.train_index as usize];
                     if !points[point].valid {
                         continue;
@@ -1234,7 +1373,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                     initial = Some(se3_inverse(found.camera_from_object));
                     reloc_pose = initial;
                     source = "features (relocalized)";
-                    relocalized += 1;
+                    self.relocalized += 1;
                     // The inliers become tracks of their points again.
                     for &i in &found.inliers {
                         tracks.push(Track {
@@ -1254,13 +1393,15 @@ pub fn run(args: Args) -> Result<(), BoxError> {
         // and tags made on the way move with their keyframes.
         // The tags' pose for the loop: an unambiguous one, else the
         // candidate of an ambiguous single tag nearest the prediction.
+        let t_loop = Instant::now();
         let closing = tag_pose.or_else(|| {
             let prediction = predicted?;
             alternates.iter().map(|a| a.1).min_by(|a, b| {
                 pose_distance(a, &prediction).total_cmp(&pose_distance(b, &prediction))
             })
         });
-        if let (Some(tag_pose), Some(last), Some(reached)) = (closing, last_tag_frame, predicted)
+        if let (Some(tag_pose), Some(last), Some(reached)) =
+            (closing, self.last_tag_frame, predicted)
             && visible_count > 0
             && frame - last > LOOP_GAP
             && let Some(&anchor) = poses.get(&last)
@@ -1365,7 +1506,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                     f.poses.iter().all(finite) && f.scales.iter().all(|s| s.is_finite() && *s > 0.0)
                 });
                 // The loop is closed once, whether or not this frame then solves.
-                last_tag_frame = Some(frame);
+                self.last_tag_frame = Some(frame);
                 if let Some(c) = choice {
                     loop_edges.push((last, frame, c.accepted, c.probability));
                 }
@@ -1384,6 +1525,20 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                             },
                         )
                     };
+                    delta.loop_corrections.push(LoopCorrection {
+                        from: last,
+                        to: frame,
+                        miss_m: miss,
+                        moved: (0..nodes.len())
+                            .map(|k| KeyframeMove {
+                                frame: nodes[k],
+                                from: old[k],
+                                to: fix.poses[k],
+                                scale: fix.scales[k],
+                            })
+                            .collect(),
+                    });
+                    dirty_poses.extend(last..=frame);
                     for (&f, p) in poses.range_mut(last..=frame) {
                         let k = node_of(f);
                         let relative = se3_compose(se3_inverse(old[k]), *p);
@@ -1401,14 +1556,17 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                             },
                         );
                     }
-                    for point in points
+                    for (idx, point) in points
                         .iter_mut()
-                        .filter(|p| p.created > last && p.created <= frame)
+                        .enumerate()
+                        .filter(|(_, p)| p.created > last && p.created <= frame)
                     {
                         point.p = moved(node_of(point.created), point.p);
+                        dirty_points.push(idx);
                     }
-                    for (tag, placed) in tags.values_mut() {
+                    for (&tid, (tag, placed)) in tags.iter_mut() {
                         if *placed > last && *placed <= frame {
+                            dirty_tags.push(tid);
                             let k = node_of(*placed);
                             let relative = se3_compose(se3_inverse(old[k]), *tag);
                             let s = fix.scales[k];
@@ -1432,15 +1590,17 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                 }
             }
         }
+        stages.add(frame, "loop correction", t_loop);
         let mut solved = None;
         let mut why: (&'static str, f64, usize) = ("no starting pose", 0.0, 0);
+        let mut frame_cov: Option<[[f64; 6]; 6]> = None;
         let mut frame_sigma = PoseSigma {
             position_m: [1.0; 3],
             rotation_deg: [90.0; 3],
         };
         // The committed pose's hypotheses for the viewer, and the alternate
         // that took over this frame, if any.
-        let mut frame_hyps: Vec<HypRecord> = Vec::new();
+        let mut frame_hyps: Vec<Hypothesis> = Vec::new();
         let mut frame_chosen = 0usize;
         let mut frame_why = String::new();
         if let Some(initial) = initial {
@@ -1485,7 +1645,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                     camera,
                     calibration: &calibration,
                     refine,
-                    area_px: (args.width * args.height) as f64,
+                    area_px: (width * height) as f64,
                 };
                 // The most points kept wins; then the error plus 5 px per
                 // metre away from the prediction, which decides between the
@@ -1522,7 +1682,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                         continue;
                     }
                     tried.push(start);
-                    let Some((pose, rms_px, keep)) = refine_start(&problem, start, &mut gate)
+                    let Some((pose, rms_px, keep)) = refine_start(&problem, start, &mut *gate)
                     else {
                         continue;
                     };
@@ -1573,9 +1733,9 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                         .zip(keep)
                         .filter(|(o, k)| o.is_some() && **k)
                         .count();
-                    frame_sigma = solution_of(&problem, pose, rms, keep)
-                        .sigma
-                        .unwrap_or(UNKNOWN_SIGMA);
+                    let solution = solution_of(&problem, pose, rms, keep);
+                    frame_cov = solution.covariance;
+                    frame_sigma = solution.sigma.unwrap_or(UNKNOWN_SIGMA);
                     if rms < 4.0 {
                         solved = Some((pose, rms, used_points));
                     }
@@ -1588,8 +1748,8 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                 // Carried alternates are re-scored every frame; their lead only
                 // grows on frames with a committed pose to compare against.
                 let mut carried: Vec<Alternate> = Vec::new();
-                for mut a in std::mem::take(&mut alternates_carried) {
-                    let Some((p, rms, keep)) = refine_start(&problem, a.pose, &mut gate) else {
+                for mut a in std::mem::take(&mut *alternates_carried) {
+                    let Some((p, rms, keep)) = refine_start(&problem, a.pose, &mut *gate) else {
                         continue;
                     };
                     if rms >= 4.0 {
@@ -1644,7 +1804,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                         .filter(|&n| cands[bi].keep[n])
                         .count();
                     let mut leads = vec![0.0];
-                    let mut records = vec![HypRecord {
+                    let mut records = vec![Hypothesis {
                         pose: main_pose,
                         weight: 0.0,
                         rms_px: cands[bi].rms_px,
@@ -1653,7 +1813,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                     }];
                     for a in &carried {
                         leads.push(a.lead);
-                        records.push(HypRecord {
+                        records.push(Hypothesis {
                             pose: a.pose,
                             weight: 0.0,
                             rms_px: a.solution.rms_px,
@@ -1720,7 +1880,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                         })).collect::<Vec<_>>(),
                     }));
                 }
-                alternates_carried = carried;
+                *alternates_carried = carried;
             }
         }
         stages.add(frame, "pose solve", t_pose);
@@ -1738,15 +1898,15 @@ pub fn run(args: Args) -> Result<(), BoxError> {
             && used_points < 15
         {
             let jump = pose_distance(&pose, &prediction);
-            if jump > 0.3 && doubted < 2 {
-                doubted += 1;
+            if jump > 0.3 && self.doubted < 2 {
+                self.doubted += 1;
                 solved = None;
                 why = ("jump not confirmed", jump, used_points);
             } else if jump <= 0.3 {
-                doubted = 0;
+                self.doubted = 0;
             }
         } else if solved.is_some() {
-            doubted = 0;
+            self.doubted = 0;
         }
         // An alternate that has led by COMMIT_RATIO for SWITCH_FRAMES frames
         // takes over: its own trail re-anchors the frames it was carried
@@ -1756,7 +1916,9 @@ pub fn run(args: Args) -> Result<(), BoxError> {
             .enumerate()
             .filter(|(_, a)| {
                 ALTERNATE_TAKEOVER
-                    && last_mapped_view.is_none_or(|f| frame - f > TAKEOVER_TAG_GAP)
+                    && self
+                        .last_mapped_view
+                        .is_none_or(|f| frame - f > TAKEOVER_TAG_GAP)
                     && solved.is_none()
                     && a.lead >= COMMIT_RATIO.ln()
                     && a.frames >= SWITCH_FRAMES
@@ -1768,6 +1930,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
             let a = alternates_carried[w].clone();
             solved = Some((a.pose, a.solution.rms_px, a.solution.kept));
             frame_sigma = a.solution.sigma.unwrap_or(UNKNOWN_SIGMA);
+            frame_cov = a.solution.covariance;
             frame_chosen = 1 + w;
             frame_why = format!(
                 "switch to {}: {} likelier over {} frames; {}",
@@ -1779,16 +1942,19 @@ pub fn run(args: Args) -> Result<(), BoxError> {
             alternates_carried.clear();
         }
         if !tags_in_view.is_empty() {
-            last_mapped_view = Some(frame);
+            self.last_mapped_view = Some(frame);
         }
+        *last_reason = why.0;
         if solved.is_none() {
             *failures.entry(why.0).or_default() += 1;
         }
         if let Some((pose, rms, used_points)) = solved {
             poses.insert(frame, pose);
+            dirty_poses.push(frame);
             sigma_of.insert(frame, frame_sigma);
+            cov_of.insert(frame, frame_cov.unwrap_or_else(unknown_covariance));
             if !tags_in_view.is_empty() {
-                last_tag_frame = Some(frame);
+                self.last_tag_frame = Some(frame);
             }
             if source == "predicted" {
                 source = match (tags_in_view.is_empty(), used_points) {
@@ -1797,7 +1963,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                     (true, _) => "features only",
                 };
             }
-            live.push(LivePose {
+            live.push(TrajectoryRecord {
                 frame,
                 pose,
                 tags: tags_in_view.clone(),
@@ -1868,6 +2034,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                 ) && fit.rms_px < 2.0
                 {
                     tags.insert(s.id, (se3_inverse(fit.pose.reference_from_rig), frame));
+                    dirty_tags.push(s.id);
                     pending.remove(&s.id);
                 } else if seen.len() > 12 {
                     seen.remove(0);
@@ -1931,13 +2098,15 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                     cos_parallax <= (5.0f64).to_radians().cos() && in_a.z <= 6.0 && in_b.z <= 6.0;
                 let (x, y) = (p1.u as usize, p1.v as usize);
                 points.push(MapPoint {
+                    observations: 0,
                     p: point,
                     created: frame,
-                    grey: pixels[y.min(args.height - 1) * args.width + x.min(args.width - 1)],
+                    grey: grey.data[y.min(height - 1) * grey.stride + x.min(width - 1)],
                     valid: true,
                     confident,
                 });
                 t.point = Some(points.len() - 1);
+                dirty_points.push(points.len() - 1);
                 pending_desc.push(KeyPoint {
                     x: p1.u as f32,
                     y: p1.v as f32,
@@ -1951,12 +2120,12 @@ pub fn run(args: Args) -> Result<(), BoxError> {
             if !pending_desc.is_empty() {
                 brief.compute(
                     GreyImage::from_frame(&current)?,
-                    &mut pending_desc,
-                    &mut described,
+                    &mut *pending_desc,
+                    &mut *described,
                 )?;
                 for (k, kp) in pending_desc.iter().enumerate() {
-                    described.row_bytes(k, &mut row);
-                    map_desc.push_bytes(&row)?;
+                    described.row_bytes(k, &mut *row);
+                    map_desc.push_bytes(&*row)?;
                     desc_point.push(kp.class_id as usize);
                 }
                 pending_desc.clear();
@@ -1966,6 +2135,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
             // The back end: bundle-adjust the recent keyframes.
             if frame.is_multiple_of(KEYFRAME_EVERY) {
                 keyframes.push(frame);
+                delta.new_keyframes.push(frame);
                 keyframe_sightings.insert(frame, sightings.clone());
                 let ba_tick = Instant::now();
                 let window: Vec<usize> = keyframes
@@ -1977,7 +2147,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                     .collect();
                 if window.len() >= 3 {
                     ba_graph.clear();
-                    let graph = &mut ba_graph;
+                    let graph = &mut *ba_graph;
                     let cam = graph.add_camera(GraphCamera::at_body_origin(calibration));
                     ba_poses.clear();
                     for (n, &f) in window.iter().enumerate() {
@@ -1994,11 +2164,13 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                         let seen = t
                             .obs
                             .iter()
-                            .filter(|o| ba_pose(&ba_poses, o.frame as usize).is_some())
+                            .filter(|o| ba_pose(&*ba_poses, o.frame as usize).is_some())
                             .count();
                         if seen < 2 {
                             continue;
                         }
+                        points[p].observations = seen.min(usize::from(u16::MAX)) as u16;
+                        dirty_points.push(p);
                         let id = match ba_points[p] {
                             Some(id) => id,
                             None => {
@@ -2009,7 +2181,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                         };
                         for o in &t.obs {
                             let f = o.frame as usize;
-                            let Some(pose) = ba_pose(&ba_poses, f) else {
+                            let Some(pose) = ba_pose(&*ba_poses, f) else {
                                 continue;
                             };
                             graph.add_reprojection(
@@ -2029,7 +2201,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                     // all fixed: they hold the window's frame and scale, and the
                     // map optimization below refines them.
                     let mut tag_corner_ids = HashMap::new();
-                    for (&id, (reference_from_tag, _)) in &tags {
+                    for (&id, (reference_from_tag, _)) in &*tags {
                         let mut ids = Vec::with_capacity(4);
                         for c in square_object_corners(side) {
                             let at = apply(reference_from_tag, c);
@@ -2050,7 +2222,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                             if let Some(ids) = tag_corner_ids.get(&s.id) {
                                 for (px, &l) in s.corners.iter().zip(ids) {
                                     graph.add_reprojection(
-                                        ba_pose(&ba_poses, f).expect("window pose"),
+                                        ba_pose(&*ba_poses, f).expect("window pose"),
                                         cam,
                                         l,
                                         PixelObservation::isotropic(
@@ -2074,14 +2246,16 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                         },
                     );
                     stages.add(frame, "BA solve", solve_tick);
-                    for &(f, id) in &ba_poses {
+                    for &(f, id) in &*ba_poses {
                         if let Some(p) = graph.pose(id) {
                             poses.insert(f, p);
+                            dirty_poses.push(f);
                         }
                     }
                     for (p, id) in ba_points.iter().enumerate() {
                         if let Some(v) = id.and_then(|id| graph.landmark(id)) {
                             points[p].p = v;
+                            dirty_points.push(p);
                         }
                     }
                     // Cull what the adjustment left behind a camera of the
@@ -2096,7 +2270,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                         let worst = t
                             .obs
                             .iter()
-                            .filter(|o| ba_pose(&ba_poses, o.frame as usize).is_some())
+                            .filter(|o| ba_pose(&*ba_poses, o.frame as usize).is_some())
                             .map(|o| {
                                 let (f, px) = (o.frame as usize, o.px());
                                 let in_camera = apply(&se3_inverse(poses[&f]), point);
@@ -2110,9 +2284,11 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                             .fold(0.0, f64::max);
                         if worst >= 2.0 {
                             points[p].confident = false;
+                            dirty_points.push(p);
                         }
                         if worst >= 8.0 {
                             points[p].valid = false;
+                            dirty_points.push(p);
                             t.point = None;
                         }
                     }
@@ -2137,7 +2313,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
             let targets: Vec<RigTarget> = ids
                 .iter()
                 .map(|&id| {
-                    if id == reference_tag {
+                    if id == self.reference_tag {
                         RigTarget::Known(se3_identity())
                     } else {
                         RigTarget::Static
@@ -2194,11 +2370,13 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                         ) < 0.15
                     {
                         entry.0 = target.reference_from_target;
+                        dirty_tags.push(ids[target.target]);
                     }
                 }
                 if consistent {
                     for frame_pose in &fit.frame_poses {
                         poses.insert(frame_pose.frame, frame_pose.reference_from_rig);
+                        dirty_poses.push(frame_pose.frame);
                     }
                 }
                 map_runs.push((frame, map_tick.elapsed().as_secs_f64() * 1e3, fit.rms));
@@ -2207,7 +2385,7 @@ pub fn run(args: Args) -> Result<(), BoxError> {
         }
 
         if frame.is_multiple_of(10) {
-            prune_tracks(&mut tracks, frame);
+            prune_tracks(&mut *tracks, frame);
         }
         // Top up the tracks where the image has few.
         taken.clear();
@@ -2218,15 +2396,15 @@ pub fn run(args: Args) -> Result<(), BoxError> {
                 .map(|t| t.obs.last().expect("observed").px()),
         );
         let t_new = Instant::now();
-        if taken.len() < args.target_tracks {
-            if detected_frame == Some(frame) {
-                corners_buf.clone_from(&detected);
+        if taken.len() < target_tracks {
+            if self.detected_frame == Some(frame) {
+                corners_buf.clone_from(&*detected);
             } else {
-                good.detect_frame(&current, &mut corners_buf)?;
+                good.detect_frame(&current, &mut *corners_buf)?;
             }
             let spacing = f64::from(MIN_TRACK_SPACING);
-            for kp in &corners_buf {
-                if taken.len() >= args.target_tracks + 100 {
+            for kp in &*corners_buf {
+                if taken.len() >= target_tracks + 100 {
                     break;
                 }
                 let p = PixelCoordinate {
@@ -2251,186 +2429,329 @@ pub fn run(args: Args) -> Result<(), BoxError> {
             }
         }
         stages.add(frame, "new corners", t_new);
-        prev = Some(current);
+        self.prev = Some(current);
         frame_ms.push(tick.elapsed().as_secs_f64() * 1e3);
-        frame += 1;
-    }
-    let total_s = started.elapsed().as_secs_f64();
-    let mut sorted = frame_ms.clone();
-    sorted.sort_by(f64::total_cmp);
-    let pct = |p: f64| sorted[((sorted.len() as f64 - 1.0) * p) as usize];
-    let by_source = |name: &str| live.iter().filter(|l| l.source == name).count();
-    eprintln!(
-        "live run: {frame} frames in {total_s:.1} s; per frame p50 {:.1} ms p90 {:.1} ms ({}, one core)",
-        pct(0.5),
-        pct(0.9),
-        std::env::consts::ARCH
-    );
-    eprintln!(
-        "posed {} of {frame} frames: tags {}, tags and features {}, features only {}, relocalized on tags {}, on features {} ({relocalized} attempts kept)",
-        live.len(),
-        by_source("tags"),
-        by_source("tags and features"),
-        by_source("features only"),
-        by_source("tags (relocalized)"),
-        by_source("features (relocalized)")
-    );
-    eprintln!(
-        "map: {} tags, {} points shown ({} tracked, {} culled)",
-        tags.len(),
-        points.iter().filter(|p| p.valid && p.confident).count(),
-        points.iter().filter(|p| p.valid).count(),
-        points.iter().filter(|p| !p.valid).count()
-    );
-    eprintln!("failures: {failures:?}");
-    eprintln!("stages ({}, one core):", std::env::consts::ARCH);
-    stages.report(frame);
-    let map_total: f64 = map_runs.iter().map(|m| m.1).sum();
-    eprintln!(
-        "map optimizations: {} runs, {:.1} s in total, last rms {:.3} px",
-        map_runs.len(),
-        map_total / 1e3,
-        map_runs.last().map_or(0.0, |m| m.2)
-    );
 
-    // Streamed record by record: the whole document is never held as one
-    // value tree. Keys are written in the order a sorted object would have.
-    let mut out = std::io::BufWriter::new(File::create(&args.out)?);
-    out.write_all(b"{")?;
-    let mut sep = "";
-    let mut field = |out: &mut std::io::BufWriter<File>, key: &str| -> Result<(), BoxError> {
-        out.write_all(format!("{sep}\"{key}\":").as_bytes())?;
-        sep = ",";
+        let (next, state) = align_to_layout(reference.as_ref(), tags);
+        if next != *reference_from_map {
+            *reference_from_map = next;
+            dirty_poses.extend(poses.keys().copied());
+            dirty_points.extend(0..points.len());
+            dirty_tags.extend(tags.keys().copied());
+        }
+        *alignment = state;
+        let to_ref = *reference_from_map;
+        dirty_poses.sort_unstable();
+        dirty_poses.dedup();
+        for &f in dirty_poses.iter() {
+            if let Some(&pose) = poses.get(&f) {
+                let sigma = posed_sigma(&to_ref, sigma_of.get(&f).copied(), cov_of.get(&f));
+                let keyframe = keyframes.binary_search(&f).is_ok();
+                delta.poses.push(PosedFrame {
+                    frame: f,
+                    pose: to_reference(&to_ref, &pose),
+                    sigma,
+                    keyframe,
+                });
+            }
+        }
+        dirty_poses.clear();
+        reported.resize(points.len(), false);
+        dirty_points.sort_unstable();
+        dirty_points.dedup();
+        for &id in dirty_points.iter() {
+            let point = &points[id];
+            if point.valid && point.confident {
+                let xyz = point_to_reference(&to_ref, point.p);
+                let xyz = [xyz.x as f32, xyz.y as f32, xyz.z as f32];
+                delta
+                    .points
+                    .upsert(id as u32, xyz, point.observations, point.grey);
+                reported[id] = true;
+            } else if reported[id] {
+                delta.removed_point_ids.push(id as u32);
+                reported[id] = false;
+            }
+        }
+        dirty_points.clear();
+        dirty_tags.sort_unstable();
+        dirty_tags.dedup();
+        for &id in dirty_tags.iter() {
+            if let Some(&(pose, placed)) = tags.get(&id) {
+                delta.tags.push(TagRecord {
+                    id,
+                    pose: to_reference(&to_ref, &pose),
+                    placed,
+                });
+            }
+        }
+        dirty_tags.clear();
+
         Ok(())
-    };
-    field(&mut out, "ba_ms")?;
-    serde_json::to_writer(&mut out, &ba_ms)?;
-    field(&mut out, "camera")?;
-    serde_json::to_writer(
-        &mut out,
-        &serde_json::json!({
-            "fx": k.fx, "fy": k.fy, "cx": k.cx, "cy": k.cy,
-            "k": [calibration.distortion.k1, calibration.distortion.k2, calibration.distortion.k3, calibration.distortion.k4],
-            "calibration_rms_px": calib_rms,
-            "calib_frames": opening_frames,
-        }),
-    )?;
-    field(&mut out, "evidence")?;
-    serde_json::to_writer(&mut out, &evidence)?;
-    field(&mut out, "frame_ms")?;
-    serde_json::to_writer(&mut out, &frame_ms)?;
-    field(&mut out, "frames")?;
-    serde_json::to_writer(&mut out, &frame)?;
-    field(&mut out, "height")?;
-    serde_json::to_writer(&mut out, &args.height)?;
-    field(&mut out, "live")?;
-    out.write_all(b"[")?;
-    for (n, l) in live.iter().enumerate() {
-        if n > 0 {
-            out.write_all(b",")?;
-        }
-        let mut entry = serde_json::json!({
-            "frame": l.frame,
-            "rotation": l.pose.rotation.m,
-            "position": [l.pose.translation.x, l.pose.translation.y, l.pose.translation.z],
-            "tags": l.tags,
-            "points": l.points,
-            "rms_px": l.rms_px,
-            "source": l.source,
-            "sigma_pos": l.sigma.position_m,
-            "sigma_rot_deg": l.sigma.rotation_deg,
-        });
-        if l.hyps.len() >= 2 {
-            entry["hyps"] = l.hyps.iter().map(|h| serde_json::json!({
-                "position": [h.pose.translation.x, h.pose.translation.y, h.pose.translation.z],
-                "rotation": h.pose.rotation.m,
-                "weight": h.weight,
-                "rms_px": h.rms_px,
-                "kept": h.kept,
-                "source": h.source,
-            })).collect::<Vec<_>>().into();
-        }
-        if !l.why.is_empty() {
-            entry["chosen"] = l.chosen.into();
-            entry["why"] = l.why.clone().into();
-        }
-        serde_json::to_writer(&mut out, &entry)?;
     }
-    out.write_all(b"]")?;
-    field(&mut out, "loop_closures")?;
-    serde_json::to_writer(&mut out, &loop_closures)?;
-    field(&mut out, "loop_edges")?;
-    serde_json::to_writer(
-        &mut out,
-        &loop_edges
+
+    /// The frame's output: its status, its pose in the reference frame, the
+    /// map's alignment, the timings and the delta.
+    fn output(&self, frame: usize, t_ns: i64) -> FrameOutput<'_> {
+        let live = self.live.last().filter(|l| l.frame == frame);
+        let status = match live {
+            Some(l) => Status {
+                state: if l.source.contains("relocalized") {
+                    TrackingState::Relocalized
+                } else {
+                    TrackingState::Tracking
+                },
+                reason: l.source,
+            },
+            None => Status {
+                state: match self.live.last() {
+                    None => TrackingState::Bootstrapping,
+                    Some(l) if frame.saturating_sub(l.frame) <= COAST => TrackingState::Coasting,
+                    Some(_) => TrackingState::Lost,
+                },
+                reason: self.last_reason,
+            },
+        };
+        let map_ms = self
+            .stages
+            .current
             .iter()
-            .map(|&(from, to, accepted, weight)| {
-                serde_json::json!({"from": from, "to": to, "accepted": accepted, "weight": weight})
-            })
-            .collect::<Vec<_>>(),
-    )?;
-    field(&mut out, "map_runs")?;
-    serde_json::to_writer(&mut out, &map_runs)?;
-    field(&mut out, "platform")?;
-    serde_json::to_writer(&mut out, std::env::consts::ARCH)?;
-    field(&mut out, "points")?;
-    out.write_all(b"[")?;
-    for (n, p) in points.iter().filter(|p| p.valid && p.confident).enumerate() {
-        if n > 0 {
-            out.write_all(b",")?;
+            .filter(|(name, _)| MAP_STAGES.contains(name))
+            .map(|(_, ms)| *ms)
+            .sum();
+        FrameOutput {
+            frame,
+            t_ns,
+            status,
+            pose: live.map(|l| self.pose_estimate(l)),
+            calibration: self.calibration_info,
+            alignment: self.alignment,
+            stage_ms: &self.stages.current,
+            total_ms: self.frame_ms.last().copied().unwrap_or(0.0),
+            map_ms,
+            delta: &self.delta,
         }
-        serde_json::to_writer(
-            &mut out,
-            &[p.p.x, p.p.y, p.p.z, f64::from(p.grey), p.created as f64],
-        )?;
     }
-    out.write_all(b"]")?;
-    field(&mut out, "refined")?;
-    out.write_all(b"[")?;
-    for (n, (f, p)) in poses.iter().enumerate() {
-        if n > 0 {
-            out.write_all(b",")?;
-        }
-        let sigma = sigma_of.get(f).copied().unwrap_or(PoseSigma {
-            position_m: [1.0; 3],
-            rotation_deg: [90.0; 3],
+
+    /// A trajectory record as the reference-frame pose output.
+    fn pose_estimate(&self, l: &TrajectoryRecord) -> PoseEstimate {
+        let to_ref = self.reference_from_map;
+        let reference_from_camera = to_reference(&to_ref, &l.pose);
+        let stored = self
+            .cov_of
+            .get(&l.frame)
+            .copied()
+            .unwrap_or_else(unknown_covariance);
+        let covariance = if to_ref == se3_identity() {
+            stored
+        } else {
+            rotate_covariance(&stored, &to_ref.rotation.m)
+        };
+        let sigma = if to_ref == se3_identity() {
+            l.sigma
+        } else {
+            pose_sigma(&covariance)
+        };
+        let rig = self.camera_from_rig.map(|camera_from_rig| RigPose {
+            reference_from_rig: se3_compose(reference_from_camera, camera_from_rig),
+            covariance,
         });
-        serde_json::to_writer(
-            &mut out,
-            &serde_json::json!({
-                "frame": f,
-                "position": [p.translation.x, p.translation.y, p.translation.z],
-                "rotation": p.rotation.m,
-                "sigma_pos": sigma.position_m,
-                "sigma_rot_deg": sigma.rotation_deg,
-            }),
-        )?;
-    }
-    out.write_all(b"]")?;
-    field(&mut out, "stage_ms")?;
-    stages.write_json(&mut out)?;
-    field(&mut out, "tag_size")?;
-    serde_json::to_writer(&mut out, &side)?;
-    field(&mut out, "tags")?;
-    out.write_all(b"[")?;
-    for (n, (id, (pose, placed))) in tags.iter().enumerate() {
-        if n > 0 {
-            out.write_all(b",")?;
+        PoseEstimate {
+            reference_from_camera,
+            covariance,
+            sigma,
+            source: l.source,
+            rms_px: l.rms_px,
+            points: l.points,
+            hypotheses: l
+                .hyps
+                .iter()
+                .map(|h| Hypothesis {
+                    pose: to_reference(&to_ref, &h.pose),
+                    weight: h.weight,
+                    rms_px: h.rms_px,
+                    kept: h.kept,
+                    source: h.source,
+                })
+                .collect(),
+            chosen: l.chosen,
+            why: l.why.clone(),
+            rig,
         }
-        serde_json::to_writer(
-            &mut out,
-            &serde_json::json!({
-                "id": id,
-                "placed": placed,
-                "corners": square_object_corners(side).map(|c| apply(pose, c)).iter().map(|p| [p.x, p.y, p.z]).collect::<Vec<_>>(),
-            }),
-        )?;
     }
-    out.write_all(b"]")?;
-    field(&mut out, "width")?;
-    serde_json::to_writer(&mut out, &args.width)?;
-    out.write_all(b"}")?;
-    out.flush()?;
-    eprintln!("wrote {}", args.out);
-    Ok(())
+
+    /// The whole map now, in the reference frame: plain data, cheap to
+    /// produce (a copy of the map, so its cost is the map's size, not the
+    /// run's length). Applying every delta up to `seq` gives the same map.
+    pub fn snapshot(&self) -> MapSnapshot {
+        let to_ref = self.reference_from_map;
+        let trajectory = self
+            .poses
+            .iter()
+            .map(|(&frame, &pose)| PosedFrame {
+                frame,
+                pose: to_reference(&to_ref, &pose),
+                sigma: posed_sigma(
+                    &to_ref,
+                    self.sigma_of.get(&frame).copied(),
+                    self.cov_of.get(&frame),
+                ),
+                keyframe: self.keyframes.binary_search(&frame).is_ok(),
+            })
+            .collect();
+        let mut points = PointBuffer::default();
+        for (id, p) in self.points.iter().enumerate() {
+            if p.valid && p.confident {
+                let xyz = point_to_reference(&to_ref, p.p);
+                points.ids.push(id as u32);
+                points
+                    .xyz
+                    .extend([xyz.x as f32, xyz.y as f32, xyz.z as f32]);
+                points.observations.push(p.observations);
+                points.grey.push(p.grey);
+            }
+        }
+        MapSnapshot {
+            seq: self.seq,
+            run_id: self.run_id,
+            calibration: self.calibration_info,
+            camera: self.calibration,
+            tag_size_m: self.side,
+            alignment: self.alignment,
+            trajectory,
+            keyframes: self.keyframes.clone(),
+            points,
+            tags: self
+                .tags
+                .iter()
+                .map(|(&id, &(pose, placed))| TagRecord {
+                    id,
+                    pose: to_reference(&to_ref, &pose),
+                    placed,
+                })
+                .collect(),
+        }
+    }
+
+    /// Ends the run and returns the whole record, with the offline outputs
+    /// (the refined trajectory, the map, the timings) that a replay writes.
+    pub fn finish(self) -> MapRun {
+        let snap = self.snapshot();
+        let points = self
+            .points
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| p.valid && p.confident)
+            .map(|(id, p)| PointRecord {
+                id,
+                p: p.p,
+                grey: p.grey,
+                created: p.created,
+            })
+            .collect();
+        MapRun {
+            frames: self.frame,
+            ba_ms: self.ba_ms,
+            frame_ms: self.frame_ms,
+            live: self.live,
+            loop_closures: self.loop_closures,
+            loop_edges: self.loop_edges,
+            map_runs: self.map_runs,
+            points_tracked: self.points.iter().filter(|p| p.valid).count(),
+            points_culled: self.points.iter().filter(|p| !p.valid).count(),
+            points,
+            refined: snap.trajectory,
+            tags: snap.tags,
+            stage_ms: self.stages,
+            evidence: self.evidence,
+            failures: self.failures,
+            relocalized: self.relocalized,
+            calibration: self.calibration_info,
+            camera: self.calibration,
+            tag_size_m: self.side,
+            width: self.width,
+            height: self.height,
+        }
+    }
+}
+
+/// The whole run as a replay writes it (see [`LiveMapper::finish`]).
+pub struct MapRun {
+    /// Frames processed.
+    pub frames: usize,
+    /// Milliseconds of each window bundle adjustment, and of each frame.
+    pub ba_ms: Vec<f64>,
+    pub frame_ms: Vec<f64>,
+    /// The live trajectory: one record per frame that got a pose.
+    pub live: Vec<TrajectoryRecord>,
+    /// `(from, to, miss_m)` per loop closure, and the pose-graph edges.
+    pub loop_closures: Vec<(usize, usize, f64)>,
+    pub loop_edges: Vec<(usize, usize, bool, f64)>,
+    /// `(frame, ms, rms)` per map optimization.
+    pub map_runs: Vec<(usize, f64, f64)>,
+    /// Points that are valid, and those culled.
+    pub points_tracked: usize,
+    pub points_culled: usize,
+    /// Shown points, tags, and the refined trajectory.
+    pub points: Vec<PointRecord>,
+    pub refined: Vec<PosedFrame>,
+    pub tags: Vec<TagRecord>,
+    pub stage_ms: StageLog,
+    pub evidence: Vec<serde_json::Value>,
+    pub failures: BTreeMap<&'static str, usize>,
+    pub relocalized: usize,
+    pub calibration: CalibrationInfo,
+    pub camera: CameraCalibration,
+    pub tag_size_m: f64,
+    pub width: usize,
+    pub height: usize,
+}
+
+/// Intrinsics from the tag sightings of the opening frames.
+pub(crate) fn calibrate_views(
+    tag_size: f64,
+    lens: LensModel,
+    sightings: &[(usize, Sighting)],
+) -> Result<(CameraCalibration, f64, usize), BoxError> {
+    let object = square_object_corners(tag_size);
+    let mut picked: Vec<&(usize, Sighting)> = sightings
+        .iter()
+        .filter(|(_, s)| side_px(&s.corners) >= 40.0)
+        .collect();
+    picked.sort_by(|a, b| side_px(&b.1.corners).total_cmp(&side_px(&a.1.corners)));
+    let mut last: BTreeMap<u32, usize> = BTreeMap::new();
+    let mut views = Vec::new();
+    for (frame, s) in picked {
+        if last.get(&s.id).is_some_and(|&f| f.abs_diff(*frame) < 6) {
+            continue;
+        }
+        last.insert(s.id, *frame);
+        views.push(CalibrationView {
+            points: (0..4)
+                .map(|i| CalibrationPointPair {
+                    object: Point2 {
+                        x: object[i].x,
+                        y: object[i].y,
+                    },
+                    image: Point2 {
+                        x: s.corners[i].u,
+                        y: s.corners[i].v,
+                    },
+                })
+                .collect(),
+        });
+        if views.len() >= 250 {
+            break;
+        }
+    }
+    let fit = calibrate_camera(
+        &views,
+        CameraCalibrationConfig {
+            lens_model: lens,
+            min_points_per_view: 4,
+            ..CameraCalibrationConfig::default()
+        },
+    )
+    .map_err(|error| format!("calibration failed: {error:?}"))?;
+    Ok((fit.calibration, fit.rms, views.len()))
 }
