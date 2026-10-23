@@ -474,6 +474,9 @@ pub struct WeakPose {
     pub view_deg: f64,
     /// Reprojection error of the tag's corners, pixels.
     pub rms_px: f64,
+    /// The rig's pose, when the rig's offset is configured (as
+    /// [`PoseEstimate::rig`]: the covariance is the camera's).
+    pub rig: Option<RigPose>,
 }
 
 /// The pose of one frame.

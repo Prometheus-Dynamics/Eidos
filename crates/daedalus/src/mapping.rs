@@ -583,6 +583,13 @@ fn weak_pose_type() -> TypeExpr {
         ("side_px", float()),
         ("view_deg", float()),
         ("rms_px", float()),
+        (
+            "rig",
+            struct_type(&[
+                ("reference_from_rig", pose_type()),
+                ("covariance", list(float())),
+            ]),
+        ),
     ])
 }
 
@@ -605,7 +612,23 @@ fn weak_pose_value(weak: &mapping::WeakPose) -> Value {
         entry("side_px", Value::Float(weak.side_px)),
         entry("view_deg", Value::Float(weak.view_deg)),
         entry("rms_px", Value::Float(weak.rms_px)),
+        entry("rig", rig_value(weak.rig.as_ref())),
     ])
+}
+
+/// The rig's pose (`rig` of a pose or a weak candidate); the identity with no
+/// covariance when the rig's offset is not configured.
+fn rig_value(rig: Option<&mapping::RigPose>) -> Value {
+    match rig {
+        Some(rig) => Value::Struct(vec![
+            entry("reference_from_rig", pose_value(&rig.reference_from_rig)),
+            entry("covariance", covariance_value(&rig.covariance)),
+        ]),
+        None => Value::Struct(vec![
+            entry("reference_from_rig", identity_pose_value()),
+            entry("covariance", Value::List(Vec::new())),
+        ]),
+    }
 }
 
 fn pose_estimate_value(estimate: &mapping::PoseEstimate) -> Value {
@@ -624,16 +647,7 @@ fn pose_estimate_value(estimate: &mapping::PoseEstimate) -> Value {
             ),
         ),
     ]);
-    let rig = match &estimate.rig {
-        Some(rig) => Value::Struct(vec![
-            entry("reference_from_rig", pose_value(&rig.reference_from_rig)),
-            entry("covariance", covariance_value(&rig.covariance)),
-        ]),
-        None => Value::Struct(vec![
-            entry("reference_from_rig", identity_pose_value()),
-            entry("covariance", Value::List(Vec::new())),
-        ]),
-    };
+    let rig = rig_value(estimate.rig.as_ref());
     Value::Struct(vec![
         entry(
             "reference_from_camera",
@@ -1550,6 +1564,7 @@ mod tests {
             side_px: 22.0,
             view_deg: 61.0,
             rms_px: 0.8,
+            rig: None,
         };
         let pose = MapPose {
             weak: Some(weak),
@@ -1568,6 +1583,62 @@ mod tests {
         };
         let weak_ty = &fields.iter().find(|f| f.name == "weak").expect("weak").ty;
         assert!(matches!(weak_ty, TypeExpr::Optional(_)));
+    }
+
+    /// `weak.rig` has the shape of `pose.rig`: the rig's pose and the camera's
+    /// covariance when the rig's offset is configured, else the identity with
+    /// no covariance.
+    #[test]
+    fn map_pose_weak_carries_the_rig_pose() {
+        let weak = |rig| mapping::WeakPose {
+            reference_from_camera: se3_identity_pose(),
+            covariance: [[0.25; 6]; 6],
+            sigma: eidos_estimation::PoseSigma {
+                position_m: [0.5, 0.5, 0.5],
+                rotation_deg: [2.0, 2.0, 2.0],
+            },
+            source: "small tags, not mapped",
+            tag: 3,
+            side_px: 20.0,
+            view_deg: 40.0,
+            rms_px: 0.6,
+            rig,
+        };
+        let rig_of = |value: &Value| field(field(value, "weak"), "rig").clone();
+        let with = MapPose {
+            weak: Some(weak(Some(mapping::RigPose {
+                reference_from_rig: se3_identity_pose(),
+                covariance: [[0.25; 6]; 6],
+            }))),
+            ..MapPose::default()
+        }
+        .to_value();
+        let Value::Struct(fields) = rig_of(&with) else {
+            panic!("rig is a struct")
+        };
+        assert_eq!(fields.len(), 2);
+        assert!(matches!(field(&rig_of(&with), "covariance"), Value::List(c) if c.len() == 36));
+        let without = MapPose {
+            weak: Some(weak(None)),
+            ..MapPose::default()
+        }
+        .to_value();
+        assert!(matches!(field(&rig_of(&without), "covariance"), Value::List(c) if c.is_empty()));
+        let TypeExpr::Struct(pose_fields) = MapPose::type_expr() else {
+            panic!("map_pose is a struct")
+        };
+        let weak_ty = &pose_fields
+            .iter()
+            .find(|f| f.name == "weak")
+            .expect("weak")
+            .ty;
+        let TypeExpr::Optional(inner) = weak_ty else {
+            panic!("weak is optional")
+        };
+        let TypeExpr::Struct(weak_fields) = inner.as_ref() else {
+            panic!("weak is a struct")
+        };
+        assert!(weak_fields.iter().any(|f| f.name == "rig"));
     }
 
     fn se3_identity_pose() -> Se3Transform {

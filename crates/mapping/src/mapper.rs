@@ -3255,6 +3255,10 @@ impl LiveMapper {
         let to_ref = self.map.reference_from_map;
         let reference_from_camera = to_reference(&to_ref, &w.pose);
         let covariance = reference_covariance(&to_ref, &self.map.alignment_cov, &w.covariance);
+        let rig = self.camera_from_rig.map(|camera_from_rig| RigPose {
+            reference_from_rig: se3_compose(reference_from_camera, camera_from_rig),
+            covariance,
+        });
         WeakPose {
             reference_from_camera,
             covariance,
@@ -3264,6 +3268,7 @@ impl LiveMapper {
             side_px: w.side_px,
             view_deg: w.view_deg,
             rms_px: w.rms_px,
+            rig,
         }
     }
 
