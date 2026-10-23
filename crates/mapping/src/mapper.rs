@@ -2025,6 +2025,8 @@ impl LiveMapper {
         let mut held: Option<WeakRecord> = None;
         // A frame whose tag-only pose is precise anchors the map: its drift is cleared.
         let mut anchored = false;
+        // The precise tag-only pose and its covariance, when the frame is anchored.
+        let mut anchor: Option<(Se3Transform, [[f64; 6]; 6])> = None;
         if visible_count > 0 {
             observations.clear();
             observations.extend(
@@ -2048,6 +2050,9 @@ impl LiveMapper {
                 let precise =
                     implied_position_sigma(&estimate.pose.covariance, dist) <= PRECISE_SIGMA_M;
                 anchored |= precise;
+                if precise {
+                    anchor = Some((estimate.pose.reference_from_rig, estimate.pose.covariance));
+                }
                 if visible_count == 1 {
                     lone_ambiguity = Some(if precise { estimate.ambiguity } else { 1.0 });
                 }
@@ -2534,6 +2539,28 @@ impl LiveMapper {
                     // tags in view, a pose whose drift-inclusive camera sigma
                     // exceeds MAIN_SIGMA_M is not the track: it goes to weak.
                     let drifted = solution.covariance.map(|c| with_drift(&c, map_drift));
+                    // On an anchored frame the joint pose must agree with the
+                    // precise tag-only pose; a gap beyond both covariances is
+                    // added to the joint covariance, so the frame reports it.
+                    let drifted = drifted.map(|mut c| {
+                        if let Some((tag_pose, tag_cov)) = anchor
+                            && let Some(d2) =
+                                position_mahalanobis_sq(&pose, &tag_pose, &c, &tag_cov)
+                            && d2 > DRIFT_MAHALANOBIS * DRIFT_MAHALANOBIS
+                        {
+                            let gap = [
+                                pose.translation.x - tag_pose.translation.x,
+                                pose.translation.y - tag_pose.translation.y,
+                                pose.translation.z - tag_pose.translation.z,
+                            ];
+                            for i in 0..3 {
+                                for j in 0..3 {
+                                    c[3 + i][3 + j] += gap[i] * gap[j];
+                                }
+                            }
+                        }
+                        c
+                    });
                     let tag_ids: Vec<u32> = sightings
                         .iter()
                         .filter(|s| tags.contains_key(&s.id))
