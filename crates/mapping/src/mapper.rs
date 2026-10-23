@@ -29,7 +29,9 @@ use eidos_calibration::{
     square_object_corners, triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
-use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_core::{
+    BufferPool, ColorSpace, CompanionKind, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution,
+};
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
 use eidos_estimation::{
@@ -149,13 +151,48 @@ pub(crate) fn sightings_of(out: &TrackedTagOutput) -> Vec<Sighting> {
         .collect()
 }
 
+/// Coarser levels the caller provided for a frame (see
+/// [`FrameInput::pyramid`]).
+#[derive(Clone, Copy)]
+pub(crate) struct Provided<'a> {
+    pub views: &'a [GreyView<'a>],
+    pub trusted: bool,
+}
+
 /// Copies one strided grey view into a pooled frame (the one copy per frame)
-/// and wraps it with its pyramid. The view must be validated.
+/// and wraps it with its pyramid: the provided levels that are exact (or
+/// trusted), then level 1 built from the frame if none was provided. The
+/// view must be validated.
 pub(crate) fn lease(
     view: GreyView<'_>,
     pool: &BufferPool,
     frame: usize,
+    provided: Option<Provided<'_>>,
 ) -> Result<FrameLease, BoxError> {
+    let mut lease = copy_grey(view, pool, frame)?;
+    if let Some(provided) = provided {
+        let mut parent = view;
+        for (k, level) in provided.views.iter().enumerate() {
+            let index = u8::try_from(k + 1)?;
+            if level.validate().is_err()
+                || level.width != parent.width / 2
+                || level.height != parent.height / 2
+                || (!provided.trusted && !is_box_reduction(parent, *level))
+            {
+                break;
+            }
+            lease = lease.with_companion(
+                CompanionKind::Pyramid { level: index },
+                copy_grey(*level, pool, frame)?,
+            )?;
+            parent = *level;
+        }
+    }
+    Ok(lease.with_box_pyramid(1, 1)?)
+}
+
+/// A copy of a strided grey view as a pooled frame, tight rows.
+fn copy_grey(view: GreyView<'_>, pool: &BufferPool, frame: usize) -> Result<FrameLease, BoxError> {
     let (width, height) = (view.width, view.height);
     let size = width * height;
     let mut buffer = pool.lease();
@@ -172,10 +209,32 @@ pub(crate) fn lease(
         Resolution::new(width as u32, height as u32).ok_or("size")?,
         ColorSpace::Unknown,
     );
-    Ok(
-        FrameLease::single_plane(FrameMeta::new(format, frame as u64), buffer, size, width)
-            .with_box_pyramid(1, 1)?,
-    )
+    Ok(FrameLease::single_plane(
+        FrameMeta::new(format, frame as u64),
+        buffer,
+        size,
+        width,
+    ))
+}
+
+/// Whether `child` is the 2x2 box reduction of `parent` (`(a + b + c + d +
+/// 2) / 4` per output, odd remainders dropped), checked on every 32nd row and
+/// the last one: a sampled test, about 1% of the reduction's work.
+fn is_box_reduction(parent: GreyView<'_>, child: GreyView<'_>) -> bool {
+    let rows = (0..child.height)
+        .step_by(32)
+        .chain(child.height.checked_sub(1));
+    rows.into_iter().all(|y| {
+        let top = &parent.data[2 * y * parent.stride..];
+        let bottom = &parent.data[(2 * y + 1) * parent.stride..];
+        (0..child.width).all(|x| {
+            let sum = u32::from(top[2 * x])
+                + u32::from(top[2 * x + 1])
+                + u32::from(bottom[2 * x])
+                + u32::from(bottom[2 * x + 1]);
+            u32::from(child.data[y * child.stride + x]) == (sum + 2) / 4
+        })
+    })
 }
 
 /// The standard deviations of a pose without a usable covariance (1 m and
@@ -1489,8 +1548,19 @@ impl LiveMapper {
         let frame = self.front.frame;
         self.front.stages.current.clear();
         self.map.delta.clear();
-        self.advance(frame, input.t_ns, input.grey, input.tags, input.pose_priors)
-            .map_err(MapError::internal)?;
+        let provided = input.pyramid.map(|views| Provided {
+            views,
+            trusted: input.pyramid_trusted,
+        });
+        self.advance(
+            frame,
+            input.t_ns,
+            input.grey,
+            input.tags,
+            input.pose_priors,
+            provided,
+        )
+        .map_err(MapError::internal)?;
         self.front.frame = frame + 1;
         self.map.seq += 1;
         self.map.delta.seq = self.map.seq;
@@ -1507,13 +1577,14 @@ impl LiveMapper {
         grey: GreyView<'_>,
         external: Option<&TrackedTagOutput>,
         priors: &[PosePrior],
+        provided: Option<Provided<'_>>,
     ) -> Result<(), BoxError> {
         let FrameSolve {
             current,
             sightings,
             tick,
             committed,
-        } = self.track_and_solve(frame, t_ns, grey, external, priors)?;
+        } = self.track_and_solve(frame, t_ns, grey, external, priors, provided)?;
         let ctx = MapCtx {
             calibration: self.calibration,
             camera: self.camera,
@@ -1560,6 +1631,7 @@ impl LiveMapper {
         grey: GreyView<'_>,
         external: Option<&TrackedTagOutput>,
         priors: &[PosePrior],
+        provided: Option<Provided<'_>>,
     ) -> Result<FrameSolve, BoxError> {
         let Self {
             ref rig,
@@ -1640,7 +1712,7 @@ impl LiveMapper {
         } = *map;
         let tick = Instant::now();
         let t = Instant::now();
-        let current = lease(grey, pool, frame)?;
+        let current = lease(grey, pool, frame, provided)?;
         stages.add(frame, "frame+level", t);
         let t = Instant::now();
         let sightings: Vec<Sighting> = match external {
@@ -1665,7 +1737,7 @@ impl LiveMapper {
             if !starts.is_empty() {
                 // The previous frame's pyramid is reused when it was this
                 // tracker's last current frame.
-                flow.track_chained_into(
+                flow.track_chained_pyramid_into(
                     SparseLucasKanadeArgs {
                         prev,
                         current: &current,
@@ -4497,5 +4569,182 @@ mod map_floor_tests {
     #[test]
     fn the_loud_default_stays_loud() {
         assert_eq!(map_floor(unknown_covariance()), unknown_covariance());
+    }
+}
+
+#[cfg(test)]
+mod pyramid_tests {
+    use super::*;
+
+    /// A `width` x `height` ramp with a stride wider than the rows.
+    fn ramp(width: usize, height: usize) -> (Vec<u8>, usize) {
+        let stride = width + 5;
+        let mut data = vec![0u8; stride * height];
+        for y in 0..height {
+            for x in 0..width {
+                data[y * stride + x] = ((x * 7 + y * 13 + (x * y) % 11) % 256) as u8;
+            }
+        }
+        (data, stride)
+    }
+
+    /// The 2x2 box reduction of a strided view, tight rows (the reference).
+    fn box_of(view: GreyView<'_>) -> Vec<u8> {
+        let (w, h) = (view.width / 2, view.height / 2);
+        let mut out = vec![0u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let at = |dx: usize, dy: usize| {
+                    u32::from(view.data[(2 * y + dy) * view.stride + 2 * x + dx])
+                };
+                out[y * w + x] = ((at(0, 0) + at(1, 0) + at(0, 1) + at(1, 1) + 2) / 4) as u8;
+            }
+        }
+        out
+    }
+
+    fn level_data(frame: &FrameLease, level: u8) -> Vec<u8> {
+        frame.pyramid_level(level).expect("level").planes()[0]
+            .data()
+            .to_vec()
+    }
+
+    #[test]
+    fn exact_provided_levels_are_attached_and_the_rest_built() {
+        let (data, stride) = ramp(64, 48);
+        let view = GreyView {
+            data: &data,
+            width: 64,
+            height: 48,
+            stride,
+        };
+        let half = box_of(view);
+        let quarter_src = GreyView {
+            data: &half,
+            width: 32,
+            height: 24,
+            stride: 32,
+        };
+        let quarter = box_of(quarter_src);
+        let levels = [
+            GreyView {
+                data: &half,
+                width: 32,
+                height: 24,
+                stride: 32,
+            },
+            GreyView {
+                data: &quarter,
+                width: 16,
+                height: 12,
+                stride: 16,
+            },
+        ];
+        let pool = BufferPool::lazy(0, 8);
+        let frame = lease(
+            view,
+            &pool,
+            3,
+            Some(Provided {
+                views: &levels,
+                trusted: false,
+            }),
+        )
+        .expect("lease");
+        assert_eq!(level_data(&frame, 1), half);
+        assert_eq!(level_data(&frame, 2), quarter);
+    }
+
+    #[test]
+    fn an_approximate_level_is_rejected_and_rebuilt_unless_trusted() {
+        let (data, stride) = ramp(64, 48);
+        let view = GreyView {
+            data: &data,
+            width: 64,
+            height: 48,
+            stride,
+        };
+        let exact = box_of(view);
+        // One output off by one, on a sampled row: not the box reduction.
+        let mut approx = exact.clone();
+        approx[0] = approx[0].wrapping_add(1);
+        let levels = [GreyView {
+            data: &approx,
+            width: 32,
+            height: 24,
+            stride: 32,
+        }];
+        let pool = BufferPool::lazy(0, 8);
+        let checked = lease(
+            view,
+            &pool,
+            0,
+            Some(Provided {
+                views: &levels,
+                trusted: false,
+            }),
+        )
+        .expect("lease");
+        assert_eq!(level_data(&checked, 1), exact, "rebuilt by the mapper");
+        let trusted = lease(
+            view,
+            &pool,
+            0,
+            Some(Provided {
+                views: &levels,
+                trusted: true,
+            }),
+        )
+        .expect("lease");
+        assert_eq!(level_data(&trusted, 1), approx, "used as provided");
+    }
+
+    #[test]
+    fn a_level_after_a_rejected_one_is_not_used() {
+        let (data, stride) = ramp(64, 48);
+        let view = GreyView {
+            data: &data,
+            width: 64,
+            height: 48,
+            stride,
+        };
+        let mut half = box_of(view);
+        half[5] = half[5].wrapping_add(2);
+        let quarter = box_of(GreyView {
+            data: &half,
+            width: 32,
+            height: 24,
+            stride: 32,
+        });
+        let levels = [
+            GreyView {
+                data: &half,
+                width: 32,
+                height: 24,
+                stride: 32,
+            },
+            GreyView {
+                data: &quarter,
+                width: 16,
+                height: 12,
+                stride: 16,
+            },
+        ];
+        let pool = BufferPool::lazy(0, 8);
+        let frame = lease(
+            view,
+            &pool,
+            0,
+            Some(Provided {
+                views: &levels,
+                trusted: false,
+            }),
+        )
+        .expect("lease");
+        assert!(
+            frame.pyramid_level(2).is_none(),
+            "nothing after a rejected level"
+        );
+        assert_ne!(level_data(&frame, 1), half);
     }
 }

@@ -73,6 +73,14 @@ struct Args {
     tags_off: Option<(usize, usize)>,
     /// Refine the intrinsics and lens online (the mapper's prototype hook).
     online_calib: bool,
+    /// Coarser levels given to the mapper (`--pyramid`): `none` lets the
+    /// mapper build its own; `box` and `bilinear` are CPU-built companions
+    /// (all levels the tracker uses), `box1` and `bilinear1` only level 1
+    /// (the rest built by the mapper). Built outside the mapper's timing.
+    pyramid: PyramidSource,
+    /// `--pyramid-trust 1`: the mapper uses the levels without its exactness
+    /// check.
+    pyramid_trust: bool,
     /// The map work's budget per frame, microseconds (see `MapperConfig::map_budget_us`).
     map_budget_us: Option<u64>,
     /// The chain's per-frame placement step, metres and radians (see `MapperConfig::placement_step_m`).
@@ -129,6 +137,8 @@ fn parse() -> Result<Args, BoxError> {
         tags_until: usize::MAX,
         tags_off: None,
         online_calib: false,
+        pyramid: PyramidSource::None,
+        pyramid_trust: false,
         map_budget_us: None,
         placement_step_m: 0.0,
         placement_step_rad: 0.0,
@@ -154,6 +164,17 @@ fn parse() -> Result<Args, BoxError> {
             "--placement-step-rad" => args.placement_step_rad = value.parse()?,
             "--noise-seed" => args.noise_seed = Some(value.parse()?),
             "--reference" => args.reference = Some(value),
+            "--pyramid" => {
+                args.pyramid = match value.as_str() {
+                    "none" => PyramidSource::None,
+                    "box" => PyramidSource::Box(usize::MAX),
+                    "box1" => PyramidSource::Box(1),
+                    "bilinear" => PyramidSource::Bilinear(usize::MAX),
+                    "bilinear1" => PyramidSource::Bilinear(1),
+                    _ => return Err("--pyramid none|box|box1|bilinear|bilinear1".into()),
+                }
+            }
+            "--pyramid-trust" => args.pyramid_trust = value == "1",
             "--tags-off" => {
                 let (a, b) = value.split_once('-').ok_or("--tags-off A-B")?;
                 args.tags_off = Some((a.parse()?, b.parse()?));
@@ -369,6 +390,7 @@ fn run(args: Args) -> Result<(), BoxError> {
     let mut reader = FrameReader::open(&args)?;
     let mut pixels = vec![0u8; size];
     let started = Instant::now();
+    let mut build_s = 0.0f64;
     let mut frame = 0usize;
     // Each posed frame's output as the mapper exports it (reference frame),
     // at the time it was made: the covariance a consumer would have had.
@@ -388,10 +410,34 @@ fn run(args: Args) -> Result<(), BoxError> {
         } else {
             None
         };
+        let levels = match args.pyramid {
+            PyramidSource::None => None,
+            source => {
+                let t = Instant::now();
+                let built = build_levels(source, &pixels, args.width, args.height, args.lk_levels)?;
+                build_s += t.elapsed().as_secs_f64();
+                Some(built)
+            }
+        };
+        let views: Vec<GreyView<'_>> = levels
+            .iter()
+            .flatten()
+            .map(|(data, width, height)| GreyView {
+                data,
+                width: *width,
+                height: *height,
+                stride: *width,
+            })
+            .collect();
         let input = FrameInput::new(
             frame as i64 * 33_333_333,
             grey_view(&pixels, args.width, args.height),
         );
+        let input = match (args.pyramid, args.pyramid_trust) {
+            (PyramidSource::None, _) => input,
+            (_, true) => input.with_trusted_pyramid(&views),
+            (_, false) => input.with_pyramid(&views),
+        };
         let input = match tags {
             Some(detections) => input.with_tags(detections),
             None => input,
@@ -422,7 +468,13 @@ fn run(args: Args) -> Result<(), BoxError> {
         }
         frame += 1;
     }
-    let total_s = started.elapsed().as_secs_f64();
+    let total_s = started.elapsed().as_secs_f64() - build_s;
+    if build_s > 0.0 {
+        eprintln!(
+            "companion build (CPU, outside the mapper's time): {:.1} ms per frame",
+            1e3 * build_s / frame as f64
+        );
+    }
     let run = mapper.finish();
     let MapRun {
         ba_ms,
@@ -663,6 +715,65 @@ fn apply(t: &Se3Transform, p: Point3) -> Point3 {
 }
 
 /// The replay's frames are dense: stride equals width.
+/// Which coarser levels a replay gives the mapper.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PyramidSource {
+    None,
+    /// The 2x2 box reduction, as the camera stack's exact companions.
+    Box(usize),
+    /// A bilinear 2x downscale with 8-bit intermediate rounding (not exact).
+    Bilinear(usize),
+}
+
+/// The companion levels (owned, tight rows) of one frame, finest first: at
+/// most `levels - 1` of them (the tracker's count, the full size included).
+fn build_levels(
+    source: PyramidSource,
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    levels: u8,
+) -> Result<Vec<(Vec<u8>, usize, usize)>, BoxError> {
+    let (count, filter) = match source {
+        PyramidSource::None => return Ok(Vec::new()),
+        PyramidSource::Box(count) => (count, true),
+        PyramidSource::Bilinear(count) => (count, false),
+    };
+    let count = count.min(usize::from(levels).saturating_sub(1));
+    let mut out: Vec<(Vec<u8>, usize, usize)> = Vec::with_capacity(count);
+    let (mut src, mut w, mut h): (Vec<u8>, usize, usize) =
+        (pixels[..width * height].to_vec(), width, height);
+    for _ in 0..count {
+        let (nw, nh) = (w / 2, h / 2);
+        let mut dst = vec![0u8; nw * nh];
+        for y in 0..nh {
+            let top = &src[2 * y * w..][..w];
+            let bottom = &src[(2 * y + 1) * w..][..w];
+            let out_row = &mut dst[y * nw..][..nw];
+            if filter {
+                for (x, o) in out_row.iter_mut().enumerate() {
+                    let sum = u32::from(top[2 * x])
+                        + u32::from(top[2 * x + 1])
+                        + u32::from(bottom[2 * x])
+                        + u32::from(bottom[2 * x + 1]);
+                    *o = ((sum + 2) / 4) as u8;
+                }
+            } else {
+                for (x, o) in out_row.iter_mut().enumerate() {
+                    let a = (u32::from(top[2 * x]) + u32::from(top[2 * x + 1])).div_ceil(2);
+                    let b = (u32::from(bottom[2 * x]) + u32::from(bottom[2 * x + 1])).div_ceil(2);
+                    *o = (a + b).div_ceil(2) as u8;
+                }
+            }
+        }
+        out.push((dst.clone(), nw, nh));
+        src = dst;
+        w = nw;
+        h = nh;
+    }
+    Ok(out)
+}
+
 fn grey_view(pixels: &[u8], width: usize, height: usize) -> GreyView<'_> {
     GreyView {
         data: pixels,

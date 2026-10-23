@@ -375,6 +375,54 @@ fn block_matching_reports_no_motion_on_flat_frames() {
     assert!(field.costs.iter().all(|&c| c == 0));
 }
 
+/// Tracks three frames with the pyramid companions attached (`levels` of them,
+/// `None` for none), and checks each step against `track_into` on the plain
+/// frames: a companion is read in place of the level it stands for, so the
+/// output must not change.
+#[test]
+fn companion_pyramids_track_identically_to_the_internal_pyramid() {
+    let frames = [
+        rendered(96, 96, |x, y| (x, y)),
+        rendered(96, 96, |x, y| (x - 1.5, y + 0.5)),
+        rendered(96, 96, |x, y| (x - 3.0, y + 1.0)),
+    ];
+    let points = grid(20.0, 76.0, 8.0);
+    let config = SparseLucasKanadeConfig::default();
+    let generation = |n| crate::FrameGeneration(n);
+    for levels in [1u8, 3] {
+        let companioned = || {
+            [
+                rendered(96, 96, |x, y| (x, y)),
+                rendered(96, 96, |x, y| (x - 1.5, y + 0.5)),
+                rendered(96, 96, |x, y| (x - 3.0, y + 1.0)),
+            ]
+            .map(|f| f.with_box_pyramid(levels, 1).expect("companions"))
+        };
+        let with = companioned();
+        let mut chained = SparseLucasKanade::new(config);
+        let mut out = Vec::new();
+        for step in 0..2 {
+            chained
+                .track_chained_pyramid_into(
+                    SparseLucasKanadeArgs {
+                        prev: &with[step],
+                        current: &with[step + 1],
+                        points: &points,
+                    },
+                    generation(step as u64 + 1),
+                    generation(step as u64 + 2),
+                    &mut out,
+                )
+                .expect("companions");
+            assert_eq!(
+                out,
+                track(&frames[step], &frames[step + 1], &points, config),
+                "levels {levels}, step {step}"
+            );
+        }
+    }
+}
+
 #[test]
 fn chained_tracking_reuses_the_pyramid_and_matches_track_into() {
     let a = rendered(96, 96, |x, y| (x, y));

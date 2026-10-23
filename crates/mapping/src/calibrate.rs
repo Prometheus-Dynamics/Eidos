@@ -65,7 +65,7 @@ impl TagCalibrator {
             )));
         }
         let frame = self.observed;
-        let image = lease(grey, &self.pool, frame).map_err(MapError::internal)?;
+        let image = lease(grey, &self.pool, frame, None).map_err(MapError::internal)?;
         let found: Vec<Sighting> = match tags {
             Some(out) => sightings_of(out),
             None => detect_tags(&mut self.detector, &mut self.out, &image)

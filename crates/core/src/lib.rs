@@ -17,11 +17,11 @@
 
 pub use styx_core::{
     buffer::{
-        BufferPool, CpuAccess, ExternalBacking, FrameAllocation, FrameLease, FrameLeaseDescriptor,
-        FrameMeta, FrameMutability, FramePlaneDescriptor, FramePlaneShape, FrameResidency,
-        FrameValidationError, MemoryRegion, Plane, PlaneLayout, PlaneMut, RegionHooks, VisibleRow,
-        VisibleRowMut, VisibleRows, VisibleRowsMut, box_downscale_luma_in, plane_layout_from_dims,
-        plane_layout_with_stride,
+        BufferPool, CompanionKind, CpuAccess, ExternalBacking, FrameAllocation, FrameLease,
+        FrameLeaseDescriptor, FrameMeta, FrameMutability, FramePlaneDescriptor, FramePlaneShape,
+        FrameResidency, FrameValidationError, MemoryRegion, Plane, PlaneLayout, PlaneMut,
+        RegionHooks, VisibleRow, VisibleRowMut, VisibleRows, VisibleRowsMut, box_downscale_luma_in,
+        plane_layout_from_dims, plane_layout_with_stride,
     },
     format::{
         BitDepth, Channel, ChromaSubsampling, ColorSpace, FourCc, FrameLayoutInfo,

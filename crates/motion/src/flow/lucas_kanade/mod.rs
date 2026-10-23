@@ -515,7 +515,18 @@ impl LucasKanadeWorkspace {
         } = self;
         // The first two current levels come from one pass over the frame's
         // rows: each pair of rows is packed and reduced while it is cached.
-        let fused = levels >= 2 && !companions;
+        // A level-1 companion replaces that reduction, so the rows are then
+        // packed alone.
+        let (frame_width, frame_height) = frame_size(current);
+        let half_companion = companion_level(
+            current,
+            1,
+            companions,
+            frame_width as usize / 2,
+            frame_height as usize / 2,
+        )
+        .is_some();
+        let fused = levels >= 2 && !half_companion;
         if fused {
             let (first, rest) = packed.split_at_mut(1);
             let (level0, level1) = (&mut first[0], &mut rest[0]);

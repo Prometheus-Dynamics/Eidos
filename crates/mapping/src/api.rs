@@ -306,9 +306,16 @@ pub struct FrameInput<'a> {
     pub tags: Option<&'a eidos_detectors::aruco::TrackedTagOutput>,
     /// Optional coarser levels of the frame (half size each, as strided
     /// views, finest first) for the tracker to use instead of building its
-    /// own pyramid. Accepted; the tracker builds its pyramid until it can use
-    /// these.
+    /// own pyramid. Each level is used only when it is the 2x2 box reduction
+    /// of the level above it (checked on sampled rows) unless
+    /// `pyramid_trusted` is set; the first level that fails the check and
+    /// every level after it are built by the mapper.
     pub pyramid: Option<&'a [GreyView<'a>]>,
+    /// The caller vouches that `pyramid` is exact (the 2x2 box reduction
+    /// above), so it is used without the sampled check. A provider with
+    /// another filter (its own scaler) gives different output; judge it with
+    /// the multi-seed gate.
+    pub pyramid_trusted: bool,
     /// Pose priors whose time is this frame's (or earlier, and not yet used).
     pub pose_priors: &'a [PosePrior],
     /// Relative motions ending at this frame. Accepted and passed through in
@@ -324,6 +331,7 @@ impl<'a> FrameInput<'a> {
             grey,
             tags: None,
             pyramid: None,
+            pyramid_trusted: false,
             pose_priors: &[],
             relative_motions: &[],
         }
@@ -336,9 +344,19 @@ impl<'a> FrameInput<'a> {
         self
     }
 
-    /// Coarser pyramid levels of the frame, finest first.
+    /// Coarser pyramid levels of the frame, finest first. Used where each is
+    /// the 2x2 box reduction of the one above (see [`FrameInput::pyramid`]).
     pub fn with_pyramid(mut self, levels: &'a [GreyView<'a>]) -> Self {
         self.pyramid = Some(levels);
+        self.pyramid_trusted = false;
+        self
+    }
+
+    /// [`FrameInput::with_pyramid`] without the exactness check (see
+    /// [`FrameInput::pyramid_trusted`]).
+    pub fn with_trusted_pyramid(mut self, levels: &'a [GreyView<'a>]) -> Self {
+        self.pyramid = Some(levels);
+        self.pyramid_trusted = true;
         self
     }
 
