@@ -75,6 +75,8 @@ struct Args {
     key_every: usize,
     window: usize,
     voxel: f32,
+    /// `--truncation M`: the TSDF truncation band in metres (0: four voxels).
+    truncation: f32,
     min_depth: f64,
     max_depth: f64,
     planes: usize,
@@ -176,6 +178,7 @@ fn parse_args() -> Result<Args, BoxError> {
         key_every: 6,
         window: 45,
         voxel: 0.04,
+        truncation: 0.0,
         min_depth: 0.3,
         max_depth: 12.0,
         planes: 48,
@@ -296,6 +299,7 @@ fn parse_args() -> Result<Args, BoxError> {
             "--key-every" => args.key_every = value.parse()?,
             "--window" => args.window = value.parse()?,
             "--voxel" => args.voxel = value.parse()?,
+            "--truncation" => args.truncation = value.parse()?,
             "--min-depth" => args.min_depth = value.parse()?,
             "--max-depth" => args.max_depth = value.parse()?,
             "--planes" => args.planes = value.parse()?,
@@ -788,6 +792,11 @@ fn main() -> Result<(), BoxError> {
     // overturn what earlier ones put there.
     let mut volume = TsdfVolume::new(TsdfConfig {
         max_weight: args.max_weight,
+        truncation: if args.truncation > 0.0 {
+            args.truncation
+        } else {
+            4.0 * args.voxel
+        },
         ..TsdfConfig::with_voxel_size(args.voxel)
     })
     .map_err(|e| format!("{e:?}"))?;
