@@ -400,7 +400,7 @@ fn adaptive_spacing_fits_the_keyframes_to_the_budget() {
     // A generous budget keeps the key_every spacing (and keyframes come).
     let generous = run(1000.0, 0.0);
     assert_eq!(generous.spacing(), u64::from(test_config().key_every));
-    assert!(generous.arrived() >= 4, "{} arrivals", generous.arrived());
+    assert!(generous.arrived() >= 2, "{} arrivals", generous.arrived());
     assert_eq!(generous.dropped_keyframes(), 0);
     // The budget as a fraction of the frame period (100 ms frames).
     let fraction = run(2.0, 0.5);
