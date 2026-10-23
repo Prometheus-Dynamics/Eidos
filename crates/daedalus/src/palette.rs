@@ -227,6 +227,7 @@ const ENTRIES: &[Entry] = &[
     node("features.track", "Feature tracks", "features"),
     // Mapping.
     node("mapping.live_map", "Live mapper", "mapping"),
+    node("dense.map", "Dense map", "mapping"),
     // Filters.
     node("filter.apply_lut", "Apply LUT", "filter"),
     node("filter.bilateral", "Bilateral filter", "filter"),

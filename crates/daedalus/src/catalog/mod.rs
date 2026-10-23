@@ -132,6 +132,7 @@ pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "detectors.track_fine_band",
     "detectors.track_update",
     "mapping.live_map",
+    "dense.map",
 ];
 
 fn install_error(message: impl Into<String>) -> PluginError {

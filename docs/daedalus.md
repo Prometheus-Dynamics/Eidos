@@ -747,6 +747,47 @@ or `tracked` (followed from the previous frame); `count` is the number of
 tracks listed, `tracked` and `new` split it, and `lost` counts the previous
 tick's tracks that did not follow.
 
+### Dense reconstruction (`dense.map`)
+
+`dense.map` wraps `DenseMapper` (`crates/daedalus/src/dense.rs`), the keyframe
+pipeline of `dense_map_replay`. Inputs: `frame` (GREY), `pose`
+(`eidos:map_pose`, one per tick from `mapping.live_map`; posed when
+`pose.valid`), `calibration` (`eidos:camera_calibration`, optional; without it
+`timing.state` is `waiting`). Outputs:
+
+- `mesh` (`eidos:dense_mesh`, optional, at most `mesh_hz` a second on frame
+  timestamps): `seq`, `frame`, `t_ns`, `keyframes`, `submaps`, `voxel_m`,
+  `vertices`, `triangles`, and `positions` (f32 LE xyz per vertex), `normals`
+  (f32 LE), `grey` (u8, empty if none), `indices` (u32 LE, three per triangle).
+  Frozen submaps are included; post-processing drops pieces under `min_component`.
+- `timing` (`eidos:dense_timing`, every tick): `state`, `processed`,
+  `keyframes`, `dropped_keyframes`, `pending`, `sweep_ms`, `fill_ms`,
+  `integrate_ms`, `mesh_ms`, `dropped_blocks`, `submaps`, `blocks`,
+  `volume_bytes`.
+- `depth` (`eidos:dense_depth`, optional, at most `depth_hz`, after a
+  keyframe): `frame`, `width`, `height`, `inverse_depth` (u8 bytes, half the
+  sweep size, near bright, 0 for none).
+
+Config: `key_every`, `window`, `causal`, `views`, `voxel_m`, `min_depth_m`,
+`max_depth_m`, `planes`, `halvings`, `coarse_band`, `coarse_halvings`,
+`coarse_planes`, `census_radius`, `sweep_up`, `fill_planes`, `depth_weight_m`,
+`silhouette_weight`, `max_weight`, `min_weight`, `submap_keyframes`,
+`max_blocks`, `min_component`, `mesh_hz`, `depth_hz`, `keyframes_per_tick`,
+`max_pending`. Defaults are the bench's quality run.
+
+Limits and costs. A keyframe is swept and integrated in one call (the depth
+code has no slicing), so a tick that processes a keyframe costs one keyframe:
+on one x86 core about 375 ms sweep and 88 ms integration (test video, 323
+keyframes, 2042 frames, 237 s wall with 63 mesh emits; longest tick 2.0 s).
+`keyframes_per_tick` caps keyframes per tick; `max_pending` caps the queue (keep
+it above `window / key_every` plus a few). Non-causal keyframes wait `window`
+frames for their neighbours and there is no end-of-stream flush, so the last
+keyframes of a clip are never processed. `max_blocks` caps the TSDF
+(default 49152, about 6.4 KB a block, so about 300 MB); integration past it
+skips new blocks (`dropped_blocks`) and the volume is frozen as a submap, so
+the next keyframe starts a fresh volume. The mesh grows with frozen submaps;
+the TSDF does not. Peak RSS on the test video: 360 MB.
+
 ### Live mapper (`mapping.live_map`)
 
 `mapping.live_map` wraps `eidos_mapping::LiveMapper`, the streaming pose and

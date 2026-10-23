@@ -64,6 +64,11 @@ path = "src/bin/aruco_graph_overhead.rs"
 required-features = ["graph"]
 
 [[bin]]
+name = "dense_map_node_bench"
+path = "src/bin/dense_map_node_bench.rs"
+required-features = ["graph"]
+
+[[bin]]
 name = "live_map_node_bench"
 path = "src/bin/live_map_node_bench.rs"
 required-features = ["graph"]

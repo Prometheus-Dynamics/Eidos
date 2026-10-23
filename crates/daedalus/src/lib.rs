@@ -20,6 +20,8 @@
 //! - [`pnp`]: calibration PnP nodes (square, general, RANSAC, refinement).
 //! - [`mapping`]: the live mapper (`mapping.live_map`): pose, map deltas and
 //!   snapshots from frames, tags and features.
+//! - [`dense`]: the dense reconstruction (`dense.map`): keyframe plane sweeps
+//!   from the posed frames, fused into a bounded TSDF with a rate-limited mesh.
 //! - [`tracking`]: pyramidal Lucas-Kanade point tracking (`motion.track_points`).
 //! - [`feature_tracks`]: grid-spread corner detection (`features.detect_points`)
 //!   and feature tracks with stable ids that replenish empty cells (`features.track`).
@@ -36,6 +38,7 @@
 
 pub mod aruco;
 pub mod catalog;
+pub mod dense;
 pub mod feature_tracks;
 pub mod mapping;
 pub mod palette;
@@ -49,6 +52,8 @@ pub mod types;
 use daedalus::plugin;
 use daedalus::registry::capability::PluginManifest;
 use daedalus::runtime::plugins::{Plugin, PluginInstallContext, PluginRegistry, PluginResult};
+use dense::{DenseDepth, DenseMesh, DenseTiming};
+use dense::{DenseMapNode, DenseMapNodeHandle};
 use feature_tracks::{
     FeatureDetector, FeaturesDetectPointsNode, FeaturesDetectPointsNodeHandle, FeaturesTrackNode,
     FeaturesTrackNodeHandle,
@@ -183,7 +188,10 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         MapDelta,
         MapDeltaLog,
         MapSnapshot,
-        MapTiming
+        MapTiming,
+        DenseMesh,
+        DenseTiming,
+        DenseDepth
     ),
     nodes(
         mask_prep,
@@ -211,7 +219,8 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         sim3_pose_graph,
         features_detect_points,
         features_track,
-        mapping_live_map
+        mapping_live_map,
+        dense_map
     )
 )]
 pub struct EidosNodes;

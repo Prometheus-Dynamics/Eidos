@@ -1,0 +1,1277 @@
+//! The dense reconstruction as a node: `dense.map`.
+//!
+//! One node wraps [`DenseMapper`], the keyframe pipeline of the dense bench
+//! (`dense_map_replay`): every `key_every`-th posed frame is a keyframe, its
+//! depth comes from a plane sweep against up to `views` posed neighbours
+//! within `window` frames, the depth is fused into a TSDF volume, and the
+//! surface is meshed.
+//!
+//! Inputs: `frame` (`styx:framelease`, GREY), `pose` (`eidos:map_pose`, the
+//! output of `mapping.live_map`, one per frame: its `pose.reference_from_camera`
+//! is used when `valid`) and `calibration` (`eidos:camera_calibration`,
+//! optional). Without a calibration the node waits and says so in `timing`.
+//!
+//! Outputs, all per tick unless noted:
+//! - `mesh` (`eidos:dense_mesh`, at most `mesh_hz` times a second on the frame
+//!   timestamps, `None` between): positions and normals as f32 little-endian
+//!   bytes (three floats per vertex), grey as bytes (empty when the volume keeps
+//!   none), triangle indices as u32 little-endian bytes (three per triangle).
+//! - `timing` (`eidos:dense_timing`): the tick's work and the volume's size.
+//! - `depth` (`eidos:dense_depth`, at most `depth_hz` times a second, after a
+//!   keyframe): inverse depth as 8-bit bytes at half the sweep size, for a
+//!   preview.
+//!
+//! Work per tick is bounded by `keyframes_per_tick`: a keyframe's sweep and
+//! integration run in one call (the depth code has no slicing), so a tick that
+//! processes a keyframe costs one full keyframe (see the docs for the measured
+//! cost). Keyframes wait in a queue of at most `max_pending`; the oldest one is
+//! dropped when the queue is full. A non-causal keyframe waits `window` frames
+//! for its later neighbours (`causal` uses only earlier frames and waits for
+//! none).
+//!
+//! The TSDF is bounded: `max_blocks` caps the allocated blocks. Integration
+//! past the cap skips the new blocks (reported as `dropped_blocks`), and the
+//! volume is then frozen as a submap, its mesh kept, and a fresh volume starts.
+//! `submap_keyframes` freezes a submap every so many keyframes, as the bench
+//! does. Frozen meshes stay in the output, so the mesh grows with the scene
+//! while the TSDF memory does not.
+//!
+//! The node is stateful and not `shareable`: the volume and the frames are its
+//! own. Single core: nothing in this module spawns threads.
+
+use std::borrow::Cow;
+use std::collections::VecDeque;
+use std::sync::Arc;
+
+use daedalus::data::daedalus_type::DaedalusTypeExpr;
+use daedalus::data::model::{StructField, StructFieldValue, TypeExpr, Value, ValueType};
+use daedalus::data::to_value::ToValue;
+use daedalus::macros::node;
+use daedalus::runtime::NodeError;
+use daedalus::{DaedalusToValue, NodeConfig};
+use eidos_calibration::{CameraCalibration as Calibration, Se3Transform};
+use eidos_core::FrameLease;
+use eidos_depth::{
+    DepthMap, FamilyCombine, GreyImage as DepthGrey, MAX_SWEEP_DIRECTIONS, PlaneFill,
+    PlaneFillConfig, PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView, downsample_half,
+    half_calibration,
+};
+use eidos_features::GreyImage;
+use eidos_reconstruction::{
+    DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PostConfig, TriangleMesh,
+    TsdfConfig, TsdfIntegrator, TsdfVolume, post_process,
+};
+
+use crate::mapping::MapPose;
+use crate::support::{OutputPool, node_error, wait_complete};
+use crate::types::CameraCalibration;
+
+pub const DENSE_MESH_TYPE_KEY: &str = "eidos:dense_mesh";
+pub const DENSE_TIMING_TYPE_KEY: &str = "eidos:dense_timing";
+pub const DENSE_DEPTH_TYPE_KEY: &str = "eidos:dense_depth";
+
+/// Settings of `dense.map`. The defaults are the quality settings of the
+/// bench run `--sweep-dirs up --fill-planes --max-depth 8` (quarter-size
+/// sweep, coarse-to-fine band 4, submaps of 20 keyframes), plus the work and
+/// memory limits.
+#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+pub struct DenseConfig {
+    #[port(
+        default = 6,
+        min = 1,
+        max = 100000,
+        description = "Every this-many-th posed frame is a keyframe."
+    )]
+    pub key_every: u32,
+    #[port(
+        default = 45,
+        min = 1,
+        max = 100000,
+        description = "Frames either side of a keyframe its neighbours come from (non-causal: the keyframe waits this long)."
+    )]
+    pub window: u32,
+    #[port(
+        default = false,
+        description = "Neighbours from earlier frames only, so a keyframe is swept at once."
+    )]
+    pub causal: bool,
+    #[port(
+        default = 2,
+        min = 1,
+        max = 16,
+        description = "Neighbour views per keyframe."
+    )]
+    pub views: u32,
+    #[port(
+        default = 0.04,
+        min = 0.001,
+        max = 1.0,
+        description = "Voxel edge length, metres."
+    )]
+    pub voxel_m: f64,
+    #[port(
+        default = 0.3,
+        min = 0.01,
+        max = 100.0,
+        description = "Nearest depth swept, metres."
+    )]
+    pub min_depth_m: f64,
+    #[port(
+        default = 8.0,
+        min = 0.1,
+        max = 1000.0,
+        description = "Farthest depth swept, metres."
+    )]
+    pub max_depth_m: f64,
+    #[port(
+        default = 48,
+        min = 3,
+        max = 512,
+        description = "Depth planes per family, evenly spaced in inverse depth."
+    )]
+    pub planes: u32,
+    #[port(
+        default = 2,
+        min = 0,
+        max = 3,
+        description = "Halvings of the frame before the sweep (2: quarter size)."
+    )]
+    pub halvings: u32,
+    #[port(
+        default = 4,
+        min = 0,
+        max = 16,
+        description = "Coarse-to-fine band in planes (0: a full search)."
+    )]
+    pub coarse_band: u32,
+    #[port(
+        default = 1,
+        min = 0,
+        max = 3,
+        description = "Halvings of the coarse sweep."
+    )]
+    pub coarse_halvings: u32,
+    #[port(
+        default = 12,
+        min = 3,
+        max = 512,
+        description = "Planes of the coarse sweep."
+    )]
+    pub coarse_planes: u32,
+    #[port(
+        default = 3,
+        min = 1,
+        max = 3,
+        description = "Census window radius (3 is 7x7)."
+    )]
+    pub census_radius: u32,
+    #[port(
+        default = true,
+        description = "Also sweep the plane family along the up axis (a floor and a ceiling)."
+    )]
+    pub sweep_up: bool,
+    #[port(
+        default = true,
+        description = "Fill textureless regions from a plane where the neighbours agree."
+    )]
+    pub fill_planes: bool,
+    #[port(
+        default = 3.0,
+        min = 0.0,
+        max = 100.0,
+        description = "Fusion weight (M / depth)^2, capped at 1, normalized per keyframe; 0 for none."
+    )]
+    pub depth_weight_m: f64,
+    #[port(
+        default = 1.0,
+        min = 0.0,
+        max = 1.0,
+        description = "Weight of observations near silhouettes (1: as any other)."
+    )]
+    pub silhouette_weight: f64,
+    #[port(
+        default = 16.0,
+        min = 0.1,
+        max = 255.0,
+        description = "Cap on a voxel's accumulated weight (a low cap follows changes faster)."
+    )]
+    pub max_weight: f64,
+    #[port(
+        default = 2.0,
+        min = 0.0,
+        max = 1000.0,
+        description = "Surface voxels need at least this weight to be meshed (2: seen by two keyframes)."
+    )]
+    pub min_weight: f64,
+    #[port(
+        default = 20,
+        min = 0,
+        max = 100000,
+        description = "Keyframes per submap; a submap is frozen and its volume released (0: one volume)."
+    )]
+    pub submap_keyframes: u32,
+    #[port(
+        default = 49152,
+        min = 0,
+        max = 1000000,
+        description = "Cap on the volume's blocks (0: none). Past it new blocks are skipped and the submap is frozen."
+    )]
+    pub max_blocks: u32,
+    #[port(
+        default = 30,
+        min = 0,
+        max = 1000000,
+        description = "Connected mesh pieces of fewer triangles are dropped (0: keep all)."
+    )]
+    pub min_component: u32,
+    #[port(
+        default = 1.0,
+        min = 0.0,
+        max = 30.0,
+        description = "Mesh outputs per second at most, on the frame timestamps (0: none)."
+    )]
+    pub mesh_hz: f64,
+    #[port(
+        default = 0.5,
+        min = 0.0,
+        max = 30.0,
+        description = "Depth preview outputs per second at most (0: none)."
+    )]
+    pub depth_hz: f64,
+    #[port(
+        default = 1,
+        min = 1,
+        max = 16,
+        description = "Keyframes swept and integrated per tick at most."
+    )]
+    pub keyframes_per_tick: u32,
+    #[port(
+        default = 16,
+        min = 1,
+        max = 100000,
+        description = "Keyframes waiting to be processed; the oldest is dropped beyond this."
+    )]
+    pub max_pending: u32,
+}
+
+impl Default for DenseConfig {
+    fn default() -> Self {
+        Self {
+            key_every: 6,
+            window: 45,
+            causal: false,
+            views: 2,
+            voxel_m: 0.04,
+            min_depth_m: 0.3,
+            max_depth_m: 8.0,
+            planes: 48,
+            halvings: 2,
+            coarse_band: 4,
+            coarse_halvings: 1,
+            coarse_planes: 12,
+            census_radius: 3,
+            sweep_up: true,
+            fill_planes: true,
+            depth_weight_m: 3.0,
+            silhouette_weight: 1.0,
+            max_weight: 16.0,
+            min_weight: 2.0,
+            submap_keyframes: 20,
+            max_blocks: 49152,
+            min_component: 30,
+            mesh_hz: 1.0,
+            depth_hz: 0.5,
+            keyframes_per_tick: 1,
+            max_pending: 16,
+        }
+    }
+}
+
+/// The mesh of the volume and the frozen submaps (`eidos:dense_mesh`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DenseMesh {
+    /// Mesh outputs so far (1 for the first).
+    pub seq: u64,
+    /// The tick's frame index and timestamp.
+    pub frame: u64,
+    pub t_ns: i64,
+    pub keyframes: u64,
+    pub submaps: u64,
+    pub voxel_m: f64,
+    pub vertices: u64,
+    pub triangles: u64,
+    /// `x, y, z` per vertex, f32 little-endian.
+    pub positions: Vec<u8>,
+    /// Unit normals, f32 little-endian, three per vertex.
+    pub normals: Vec<u8>,
+    /// Grey per vertex (empty when the volume keeps none).
+    pub grey: Vec<u8>,
+    /// Three u32 little-endian vertex indices per triangle.
+    pub indices: Vec<u8>,
+}
+
+/// One tick's work (`eidos:dense_timing`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DenseTiming {
+    pub frame: u64,
+    pub t_ns: i64,
+    /// `waiting` (no calibration), `running`, or `no_pose` (a frame with no
+    /// pose yet is kept but not posed).
+    pub state: &'static str,
+    /// Keyframes processed this tick (0 or `keyframes_per_tick` at most).
+    pub processed: u64,
+    /// Keyframes made, integrated and dropped so far.
+    pub keyframes: u64,
+    pub dropped_keyframes: u64,
+    /// Keyframes waiting for their neighbours or the tick limit.
+    pub pending: u64,
+    pub sweep_ms: f64,
+    pub fill_ms: f64,
+    pub integrate_ms: f64,
+    pub mesh_ms: f64,
+    /// Blocks the integration skipped past `max_blocks`, this tick.
+    pub dropped_blocks: u64,
+    pub submaps: u64,
+    pub blocks: u64,
+    pub volume_bytes: u64,
+}
+
+/// The inverse depth of a keyframe, 8 bits, half the sweep size
+/// (`eidos:dense_depth`): near is bright, no depth is 0.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DenseDepth {
+    pub frame: u64,
+    pub width: u64,
+    pub height: u64,
+    pub inverse_depth: Vec<u8>,
+}
+
+// ---------------------------------------------------------------- type keys
+
+fn entry(name: &str, value: Value) -> StructFieldValue {
+    StructFieldValue {
+        name: name.to_owned(),
+        value,
+    }
+}
+
+fn struct_type(fields: &[(&str, TypeExpr)]) -> TypeExpr {
+    TypeExpr::Struct(
+        fields
+            .iter()
+            .map(|(name, ty)| StructField {
+                name: (*name).to_owned(),
+                ty: ty.clone(),
+            })
+            .collect(),
+    )
+}
+
+fn int() -> TypeExpr {
+    TypeExpr::Scalar(ValueType::Int)
+}
+
+fn float() -> TypeExpr {
+    TypeExpr::Scalar(ValueType::Float)
+}
+
+fn string_type() -> TypeExpr {
+    TypeExpr::Scalar(ValueType::String)
+}
+
+fn bytes_type() -> TypeExpr {
+    TypeExpr::Scalar(ValueType::Bytes)
+}
+
+fn bytes(v: &[u8]) -> Value {
+    Value::Bytes(Cow::Owned(v.to_vec()))
+}
+
+impl DaedalusTypeExpr for DenseMesh {
+    const TYPE_KEY: &'static str = DENSE_MESH_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("seq", int()),
+            ("frame", int()),
+            ("t_ns", int()),
+            ("keyframes", int()),
+            ("submaps", int()),
+            ("voxel_m", float()),
+            ("vertices", int()),
+            ("triangles", int()),
+            ("positions", bytes_type()),
+            ("normals", bytes_type()),
+            ("grey", bytes_type()),
+            ("indices", bytes_type()),
+        ])
+    }
+}
+
+impl ToValue for DenseMesh {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            entry("seq", Value::Int(self.seq as i64)),
+            entry("frame", Value::Int(self.frame as i64)),
+            entry("t_ns", Value::Int(self.t_ns)),
+            entry("keyframes", Value::Int(self.keyframes as i64)),
+            entry("submaps", Value::Int(self.submaps as i64)),
+            entry("voxel_m", Value::Float(self.voxel_m)),
+            entry("vertices", Value::Int(self.vertices as i64)),
+            entry("triangles", Value::Int(self.triangles as i64)),
+            entry("positions", bytes(&self.positions)),
+            entry("normals", bytes(&self.normals)),
+            entry("grey", bytes(&self.grey)),
+            entry("indices", bytes(&self.indices)),
+        ])
+    }
+}
+
+impl DaedalusTypeExpr for DenseTiming {
+    const TYPE_KEY: &'static str = DENSE_TIMING_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("frame", int()),
+            ("t_ns", int()),
+            ("state", string_type()),
+            ("processed", int()),
+            ("keyframes", int()),
+            ("dropped_keyframes", int()),
+            ("pending", int()),
+            ("sweep_ms", float()),
+            ("fill_ms", float()),
+            ("integrate_ms", float()),
+            ("mesh_ms", float()),
+            ("dropped_blocks", int()),
+            ("submaps", int()),
+            ("blocks", int()),
+            ("volume_bytes", int()),
+        ])
+    }
+}
+
+impl ToValue for DenseTiming {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            entry("frame", Value::Int(self.frame as i64)),
+            entry("t_ns", Value::Int(self.t_ns)),
+            entry("state", Value::String(Cow::Borrowed(self.state))),
+            entry("processed", Value::Int(self.processed as i64)),
+            entry("keyframes", Value::Int(self.keyframes as i64)),
+            entry(
+                "dropped_keyframes",
+                Value::Int(self.dropped_keyframes as i64),
+            ),
+            entry("pending", Value::Int(self.pending as i64)),
+            entry("sweep_ms", Value::Float(self.sweep_ms)),
+            entry("fill_ms", Value::Float(self.fill_ms)),
+            entry("integrate_ms", Value::Float(self.integrate_ms)),
+            entry("mesh_ms", Value::Float(self.mesh_ms)),
+            entry("dropped_blocks", Value::Int(self.dropped_blocks as i64)),
+            entry("submaps", Value::Int(self.submaps as i64)),
+            entry("blocks", Value::Int(self.blocks as i64)),
+            entry("volume_bytes", Value::Int(self.volume_bytes as i64)),
+        ])
+    }
+}
+
+impl DaedalusTypeExpr for DenseDepth {
+    const TYPE_KEY: &'static str = DENSE_DEPTH_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("frame", int()),
+            ("width", int()),
+            ("height", int()),
+            ("inverse_depth", bytes_type()),
+        ])
+    }
+}
+
+impl ToValue for DenseDepth {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            entry("frame", Value::Int(self.frame as i64)),
+            entry("width", Value::Int(self.width as i64)),
+            entry("height", Value::Int(self.height as i64)),
+            entry("inverse_depth", bytes(&self.inverse_depth)),
+        ])
+    }
+}
+
+// ---------------------------------------------------------------- the core
+
+/// A kept frame: its grey at sweep size and its pose, if it has one.
+struct Kept {
+    frame: u64,
+    grey: Vec<u8>,
+    pose: Option<Se3Transform>,
+}
+
+/// Counts of one [`DenseMapper::push`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct PushReport {
+    pub processed: u64,
+    pub sweep_ms: f64,
+    pub fill_ms: f64,
+    pub integrate_ms: f64,
+    pub dropped_blocks: u64,
+}
+
+/// The keyframe pipeline without the graph: frames and poses in, a TSDF
+/// volume with its frozen submaps out. `DenseMapper` is what the node runs
+/// per tick, and what the parity test drives.
+pub struct DenseMapper {
+    config: DenseConfig,
+    width: usize,
+    height: usize,
+    /// The calibration at sweep size.
+    half: Calibration,
+    sweep: PlaneSweep,
+    filler: PlaneFill,
+    volume: TsdfVolume,
+    integrator: TsdfIntegrator,
+    extractor: MeshExtractor,
+    /// Frozen submaps: their meshes, with the volume's current mesh added on
+    /// each emit.
+    frozen: TriangleMesh,
+    kept: VecDeque<Kept>,
+    spare: Vec<Vec<u8>>,
+    scratch: Vec<u8>,
+    map: DepthMap,
+    fused: Vec<f32>,
+    pending: VecDeque<u64>,
+    /// Frames fed so far, keyframes made, keyframes dropped.
+    frames: u64,
+    keyframes: u64,
+    dropped_keyframes: u64,
+    /// Posed frames counted for the keyframe rule.
+    posed: u64,
+    keyframes_in_submap: u64,
+    submaps: u64,
+    /// Keyframes since the last mesh, and the time of the last one.
+    dirty: bool,
+    last_mesh_ns: Option<i64>,
+    last_depth_ns: Option<i64>,
+    mesh_count: u64,
+    /// The last keyframe's preview is ready for the node to take.
+    preview: Option<DepthMap>,
+    preview_frame: u64,
+}
+
+/// The fusion weights of a keyframe's depth: `(M / depth)^2` capped at 1,
+/// normalized to a mean of 1 over the valid pixels (`depth_weight_m` 0: none).
+fn fusion_weights(map: &DepthMap, width: usize, height: usize, m: f64, out: &mut Vec<f32>) {
+    out.clear();
+    out.resize(width * height, 0.0);
+    for (i, &z) in map.depth.iter().enumerate().take(width * height) {
+        if z.is_nan() || z <= 0.0 {
+            continue;
+        }
+        out[i] = ((m as f32 / z).powi(2)).min(1.0);
+    }
+    let (sum, count) = out
+        .iter()
+        .filter(|w| **w > 0.0)
+        .fold((0.0f64, 0usize), |(s, n), &w| (s + f64::from(w), n + 1));
+    if count > 0 && sum > 0.0 {
+        let scale = (count as f64 / sum) as f32;
+        out.iter_mut().for_each(|w| *w *= scale);
+    }
+}
+
+/// Up to `count` candidates, each 10 to 80 cm from the keyframe and within 25
+/// degrees of its view, the ones nearest 35 cm away first (as the bench).
+fn pick(key: &Se3Transform, candidates: &[(u64, Se3Transform)], count: usize) -> Vec<u64> {
+    let distance = |p: &Se3Transform| {
+        let (a, b) = (key.translation, p.translation);
+        ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt()
+    };
+    let angle = |p: &Se3Transform| {
+        let (ma, mb) = (key.rotation.m, p.rotation.m);
+        let cos = ma[0][2] * mb[0][2] + ma[1][2] * mb[1][2] + ma[2][2] * mb[2][2];
+        cos.clamp(-1.0, 1.0).acos().to_degrees()
+    };
+    let mut fit: Vec<(f64, u64)> = candidates
+        .iter()
+        .filter_map(|(frame, pose)| {
+            let d = distance(pose);
+            ((0.10..=0.80).contains(&d) && angle(pose) < 25.0).then_some(((d - 0.35).abs(), *frame))
+        })
+        .collect();
+    fit.sort_by(|a, b| a.0.total_cmp(&b.0));
+    fit.into_iter().take(count).map(|f| f.1).collect()
+}
+
+/// `pixels` (`width` x `height`, `stride` apart) halved `halvings` times,
+/// tight, into `out`.
+fn halve(
+    pixels: &[u8],
+    width: usize,
+    height: usize,
+    stride: usize,
+    halvings: usize,
+    out: &mut Vec<u8>,
+    scratch: &mut Vec<u8>,
+) -> Result<(), String> {
+    let full = DepthGrey::new(pixels, width, height, stride).map_err(|e| format!("{e:?}"))?;
+    if halvings == 0 {
+        out.clear();
+        for y in 0..height {
+            out.extend_from_slice(&pixels[y * stride..y * stride + width]);
+        }
+        return Ok(());
+    }
+    let (mut w, mut h) = downsample_half(full, out).map_err(|e| format!("{e:?}"))?;
+    for _ in 1..halvings {
+        core::mem::swap(out, scratch);
+        let src = DepthGrey::tight(scratch, w, h).map_err(|e| format!("{e:?}"))?;
+        (w, h) = downsample_half(src, out).map_err(|e| format!("{e:?}"))?;
+    }
+    Ok(())
+}
+
+impl DenseMapper {
+    /// A mapper for frames of `width` x `height` with `calibration` (the full
+    /// size one).
+    pub fn new(
+        config: DenseConfig,
+        calibration: &Calibration,
+        width: usize,
+        height: usize,
+    ) -> Result<Self, String> {
+        let mut half = *calibration;
+        for _ in 0..config.halvings {
+            half = half_calibration(&half);
+        }
+        let mut directions = [None; MAX_SWEEP_DIRECTIONS];
+        if config.sweep_up {
+            directions[0] = Some([0.0, 1.0, 0.0]);
+        }
+        let sweep = PlaneSweep::new(PlaneSweepConfig {
+            min_depth: config.min_depth_m,
+            max_depth: config.max_depth_m,
+            planes: config.planes as usize,
+            census_radius: config.census_radius as usize,
+            cost_radius: 2,
+            p2: 240,
+            min_margin: 0.25,
+            directions,
+            combine: FamilyCombine::Cost,
+            paths: Some(SgmPaths::Four),
+            ..PlaneSweepConfig::default()
+        });
+        let volume = TsdfVolume::new(TsdfConfig {
+            max_weight: config.max_weight as f32,
+            max_blocks: config.max_blocks as usize,
+            ..TsdfConfig::with_voxel_size(config.voxel_m as f32)
+        })
+        .map_err(|e| format!("{e:?}"))?;
+        let integrator = TsdfIntegrator::new(IntegrationConfig {
+            min_depth: config.min_depth_m as f32,
+            max_depth: config.max_depth_m as f32,
+            silhouette_weight: config.silhouette_weight as f32,
+            free_space_carving: false,
+            ..IntegrationConfig::default()
+        })
+        .map_err(|e| format!("{e:?}"))?;
+        Ok(Self {
+            config,
+            width,
+            height,
+            half,
+            sweep,
+            filler: PlaneFill::new(PlaneFillConfig::default()),
+            volume,
+            integrator,
+            extractor: MeshExtractor::new(),
+            frozen: TriangleMesh::default(),
+            kept: VecDeque::new(),
+            spare: Vec::new(),
+            scratch: Vec::new(),
+            map: DepthMap::new(),
+            fused: Vec::new(),
+            pending: VecDeque::new(),
+            frames: 0,
+            keyframes: 0,
+            dropped_keyframes: 0,
+            posed: 0,
+            keyframes_in_submap: 0,
+            submaps: 0,
+            dirty: false,
+            last_mesh_ns: None,
+            last_depth_ns: None,
+            mesh_count: 0,
+            preview: None,
+            preview_frame: 0,
+        })
+    }
+
+    pub fn config(&self) -> &DenseConfig {
+        &self.config
+    }
+
+    /// Frames fed so far.
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    /// Feeds one frame (its grey at full size) and its pose, if posed, then
+    /// processes up to `keyframes_per_tick` ready keyframes.
+    pub fn push(
+        &mut self,
+        grey: &GreyImage<'_>,
+        t_ns: i64,
+        pose: Option<Se3Transform>,
+    ) -> Result<PushReport, String> {
+        let frame = self.frames;
+        self.frames += 1;
+        let mut buffer = self.spare.pop().unwrap_or_default();
+        halve(
+            grey.data(),
+            self.width,
+            self.height,
+            grey.stride(),
+            self.config.halvings as usize,
+            &mut buffer,
+            &mut self.scratch,
+        )?;
+        let window = u64::from(self.config.window);
+        self.kept.push_back(Kept {
+            frame,
+            grey: buffer,
+            pose,
+        });
+        while self
+            .kept
+            .front()
+            .is_some_and(|k| k.frame + 2 * window + 1 < frame)
+        {
+            if let Some(old) = self.kept.pop_front() {
+                self.spare.push(old.grey);
+            }
+        }
+        if pose.is_some() {
+            if self.posed.is_multiple_of(u64::from(self.config.key_every)) {
+                self.pending.push_back(frame);
+            }
+            self.posed += 1;
+        }
+        while self.pending.len() > self.config.max_pending as usize {
+            self.pending.pop_front();
+            self.dropped_keyframes += 1;
+        }
+        let mut report = PushReport::default();
+        for _ in 0..self.config.keyframes_per_tick {
+            let Some(&key) = self.pending.front() else {
+                break;
+            };
+            let ready = self.config.causal || frame >= key + window;
+            if !ready {
+                break;
+            }
+            self.pending.pop_front();
+            self.process(key, t_ns, &mut report)?;
+        }
+        Ok(report)
+    }
+
+    /// Sweeps, fills, fuses and integrates keyframe `key`.
+    fn process(&mut self, key: u64, t_ns: i64, report: &mut PushReport) -> Result<(), String> {
+        let window = u64::from(self.config.window);
+        let Some(key_index) = self.kept.iter().position(|k| k.frame == key) else {
+            return Ok(());
+        };
+        let Some(key_pose) = self.kept[key_index].pose else {
+            return Ok(());
+        };
+        let candidates = |before: bool| -> Vec<(u64, Se3Transform)> {
+            self.kept
+                .iter()
+                .filter(|k| {
+                    k.frame != key
+                        && k.frame + window >= key
+                        && k.frame <= key + window
+                        && (k.frame < key) == before
+                })
+                .filter_map(|k| k.pose.map(|p| (k.frame, p)))
+                .collect()
+        };
+        let views = self.config.views as usize;
+        let chosen: Vec<u64> = if self.config.causal {
+            pick(&key_pose, &candidates(true), views)
+        } else {
+            let mut c = pick(&key_pose, &candidates(true), views.div_ceil(2));
+            c.extend(pick(&key_pose, &candidates(false), views / 2));
+            c
+        };
+        if chosen.is_empty() {
+            return Ok(());
+        }
+        let (hw, hh) = (
+            self.width >> self.config.halvings,
+            self.height >> self.config.halvings,
+        );
+        let neighbours = chosen
+            .iter()
+            .map(|&f| {
+                let pose = self.kept.iter().find(|k| k.frame == f).and_then(|k| k.pose);
+                Ok(SweepView {
+                    image: kept_image(&self.kept, f, hw, hh)?,
+                    reference_from_camera: pose.ok_or("neighbour pose")?,
+                })
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+        let key_view = SweepView {
+            image: kept_image(&self.kept, key, hw, hh)?,
+            reference_from_camera: key_pose,
+        };
+
+        let tick = std::time::Instant::now();
+        let band = self.config.coarse_band as usize;
+        if band > 0 {
+            self.sweep
+                .compute_coarse_to_fine(
+                    &self.half,
+                    key_view,
+                    &neighbours,
+                    &mut self.map,
+                    band,
+                    self.config.coarse_halvings as usize,
+                    self.config.coarse_planes as usize,
+                )
+                .map_err(|e| format!("{e:?}"))?;
+        } else {
+            self.sweep
+                .compute(&self.half, key_view, &neighbours, &mut self.map)
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let sweep_ms = tick.elapsed().as_secs_f64() * 1e3;
+
+        let tick = std::time::Instant::now();
+        if self.config.fill_planes {
+            self.filler
+                .fill(
+                    &self.half,
+                    key_view,
+                    &neighbours,
+                    (self.config.min_depth_m, self.config.max_depth_m),
+                    &mut self.map,
+                )
+                .map_err(|e| format!("{e:?}"))?;
+        }
+        let fill_ms = tick.elapsed().as_secs_f64() * 1e3;
+
+        let tick = std::time::Instant::now();
+        let depth = DepthImage::tight(&self.map.depth, hw, hh).map_err(|e| format!("{e:?}"))?;
+        let depth = if self.config.depth_weight_m > 0.0 {
+            fusion_weights(
+                &self.map,
+                hw,
+                hh,
+                self.config.depth_weight_m,
+                &mut self.fused,
+            );
+            depth
+                .with_weight(&self.fused)
+                .map_err(|e| format!("{e:?}"))?
+        } else {
+            depth
+        };
+        let depth = depth
+            .with_grey(&self.kept[key_index].grey, hw)
+            .map_err(|e| format!("{e:?}"))?;
+        let integrated = self
+            .integrator
+            .integrate(&mut self.volume, &depth, &self.half, &key_pose)
+            .map_err(|e| format!("{e:?}"))?;
+        let integrate_ms = tick.elapsed().as_secs_f64() * 1e3;
+
+        self.keyframes += 1;
+        self.keyframes_in_submap += 1;
+        self.dirty = true;
+        report.processed += 1;
+        report.sweep_ms += sweep_ms;
+        report.fill_ms += fill_ms;
+        report.integrate_ms += integrate_ms;
+        report.dropped_blocks += integrated.dropped_blocks as u64;
+
+        // The preview of this keyframe, at most `depth_hz` times a second.
+        let due = self.config.depth_hz > 0.0
+            && self
+                .last_depth_ns
+                .is_none_or(|last| (t_ns - last) as f64 >= 1e9 / self.config.depth_hz);
+        if due {
+            self.last_depth_ns = Some(t_ns);
+            self.preview = Some(self.map.clone());
+            self.preview_frame = key;
+        }
+
+        let full_submap = self.config.submap_keyframes > 0
+            && self.keyframes_in_submap >= u64::from(self.config.submap_keyframes);
+        let capped = self.config.max_blocks > 0
+            && self.volume.block_count() >= self.config.max_blocks as usize;
+        if full_submap || capped {
+            self.freeze_submap();
+        }
+        Ok(())
+    }
+
+    /// Freezes the volume's mesh as a submap, releases the volume and starts
+    /// a fresh one (and extractor).
+    fn freeze_submap(&mut self) {
+        let mut piece = TriangleMesh::default();
+        self.extractor.extract(
+            &self.volume,
+            &ExtractionConfig {
+                min_weight: self.config.min_weight as f32,
+            },
+            &mut piece,
+        );
+        append_mesh(&mut self.frozen, &piece);
+        self.volume.release();
+        self.extractor = MeshExtractor::new();
+        self.keyframes_in_submap = 0;
+        self.submaps += 1;
+    }
+
+    /// Whether a mesh is due at `t_ns`: keyframes were integrated since the
+    /// last one and `mesh_hz` allows it.
+    pub fn mesh_due(&self, t_ns: i64) -> bool {
+        if self.config.mesh_hz <= 0.0 || !self.dirty {
+            return false;
+        }
+        self.last_mesh_ns
+            .is_none_or(|last| (t_ns - last) as f64 >= 1e9 / self.config.mesh_hz)
+    }
+
+    /// Builds the mesh of the frozen submaps and the volume (post-processed)
+    /// into `out`, and marks it emitted at `t_ns`. Returns the milliseconds
+    /// it took and the volume's extraction count.
+    pub fn build_mesh(&mut self, t_ns: i64, out: &mut TriangleMesh) -> f64 {
+        let tick = std::time::Instant::now();
+        let mut piece = TriangleMesh::default();
+        self.extractor.extract(
+            &self.volume,
+            &ExtractionConfig {
+                min_weight: self.config.min_weight as f32,
+            },
+            &mut piece,
+        );
+        out.clear();
+        append_mesh(out, &self.frozen);
+        append_mesh(out, &piece);
+        post_process(
+            out,
+            &mut Vec::new(),
+            self.config.voxel_m as f32,
+            &PostConfig {
+                min_component: self.config.min_component as usize,
+                ..PostConfig::default()
+            },
+        );
+        self.dirty = false;
+        self.last_mesh_ns = Some(t_ns);
+        self.mesh_count += 1;
+        tick.elapsed().as_secs_f64() * 1e3
+    }
+
+    /// Mesh outputs so far.
+    pub fn mesh_count(&self) -> u64 {
+        self.mesh_count
+    }
+
+    /// The preview of the last keyframe, if one is ready: its frame and its
+    /// inverse depth at half the sweep size.
+    pub fn take_preview(&mut self, out: &mut Vec<u8>) -> Option<(u64, usize, usize)> {
+        let map = self.preview.take()?;
+        let (w, h) = (map.width() / 2, map.height() / 2);
+        out.clear();
+        out.resize(w * h, 0);
+        let max_depth = self.config.max_depth_m as f32;
+        let (far, near) = (1.0 / max_depth, 1.0f32 / 0.8);
+        for y in 0..h {
+            for x in 0..w {
+                let d = map.depth[(2 * y) * map.width() + 2 * x];
+                if d > 0.0 {
+                    out[y * w + x] =
+                        (1.0 + 254.0 * ((1.0 / d - far) / (near - far)).clamp(0.0, 1.0)) as u8;
+                }
+            }
+        }
+        Some((self.preview_frame, w, h))
+    }
+
+    /// The tick's state counts for the timing output.
+    pub fn volume_stats(&self) -> (usize, usize, u64) {
+        (
+            self.submaps as usize,
+            self.volume.block_count(),
+            self.volume.memory_bytes() as u64,
+        )
+    }
+
+    pub fn keyframes(&self) -> u64 {
+        self.keyframes
+    }
+
+    pub fn dropped_keyframes(&self) -> u64 {
+        self.dropped_keyframes
+    }
+
+    pub fn pending(&self) -> u64 {
+        self.pending.len() as u64
+    }
+
+    pub fn submaps(&self) -> u64 {
+        self.submaps
+    }
+}
+
+/// The kept frame `frame` at sweep size.
+fn kept_image(
+    kept: &VecDeque<Kept>,
+    frame: u64,
+    hw: usize,
+    hh: usize,
+) -> Result<DepthGrey<'_>, String> {
+    let k = kept
+        .iter()
+        .find(|k| k.frame == frame)
+        .ok_or("frame not kept")?;
+    DepthGrey::tight(&k.grey, hw, hh).map_err(|e| format!("{e:?}"))
+}
+
+fn append_mesh(mesh: &mut TriangleMesh, piece: &TriangleMesh) {
+    let offset = mesh.positions.len() as u32;
+    mesh.positions.extend_from_slice(&piece.positions);
+    mesh.normals.extend_from_slice(&piece.normals);
+    mesh.grey.extend_from_slice(&piece.grey);
+    mesh.triangles.extend(
+        piece
+            .triangles
+            .iter()
+            .map(|t| [t[0] + offset, t[1] + offset, t[2] + offset]),
+    );
+}
+
+/// Packs `mesh` into `out`'s byte buffers (f32 and u32 little-endian).
+fn pack_mesh(mesh: &TriangleMesh, out: &mut DenseMesh) {
+    out.positions.clear();
+    for p in &mesh.positions {
+        for v in p {
+            out.positions.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    out.normals.clear();
+    for n in &mesh.normals {
+        for v in n {
+            out.normals.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    out.grey.clear();
+    out.grey.extend_from_slice(&mesh.grey);
+    out.indices.clear();
+    for t in &mesh.triangles {
+        for v in t {
+            out.indices.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    out.vertices = mesh.positions.len() as u64;
+    out.triangles = mesh.triangles.len() as u64;
+}
+
+// ---------------------------------------------------------------- the node
+
+/// What the node builds the mapper from. A change of any of them starts the
+/// volume over.
+#[derive(Clone, Debug, PartialEq)]
+struct BuildKey {
+    config: DenseConfig,
+    width: u32,
+    height: u32,
+    calibration: Calibration,
+}
+
+/// `dense.map`'s state: the mapper, its build key and the reused outputs.
+#[derive(Default)]
+pub struct DenseState {
+    built: Option<BuildKey>,
+    mapper: Option<Box<DenseMapper>>,
+    mesh_buffers: TriangleMesh,
+    meshes: OutputPool<DenseMesh>,
+    depths: OutputPool<DenseDepth>,
+    timings: OutputPool<DenseTiming>,
+    preview: Vec<u8>,
+}
+
+/// `dense.map`: the dense reconstruction of the posed frames, with the mesh,
+/// timing and a depth preview of each tick.
+#[node(
+    id = "dense.map",
+    summary = "Dense reconstruction: keyframe plane sweeps from the posed frames, fused into a bounded TSDF with a rate-limited mesh",
+    inputs("frame", "pose", "calibration", config = DenseConfig),
+    outputs("mesh", "timing", "depth"),
+    state(DenseState)
+)]
+#[allow(clippy::type_complexity)]
+pub fn dense_map(
+    frame: Arc<FrameLease>,
+    pose: Arc<MapPose>,
+    calibration: Option<CameraCalibration>,
+    config: DenseConfig,
+    state: &mut DenseState,
+) -> Result<
+    (
+        Option<Arc<DenseMesh>>,
+        Arc<DenseTiming>,
+        Option<Arc<DenseDepth>>,
+    ),
+    NodeError,
+> {
+    wait_complete(&frame)?;
+    let image = GreyImage::from_frame(&frame).map_err(node_error)?;
+    let t_ns = frame.meta().timestamp as i64;
+
+    let Some(calibration) = calibration else {
+        state.built = None;
+        state.mapper = None;
+        let timing = timing_output(state, 0, t_ns, "waiting", None)?;
+        return Ok((None, timing, None));
+    };
+    let key = BuildKey {
+        config,
+        width: image.width() as u32,
+        height: image.height() as u32,
+        calibration: calibration.calibration(),
+    };
+    if state.built.as_ref() != Some(&key) {
+        let mapper = DenseMapper::new(
+            config,
+            &key.calibration,
+            key.width as usize,
+            key.height as usize,
+        )
+        .map_err(NodeError::Handler)?;
+        state.mapper = Some(Box::new(mapper));
+        state.built = Some(key);
+    }
+    let mapper = state.mapper.as_mut().expect("built above");
+    let posed = pose.estimate.as_ref().map(|e| e.reference_from_camera);
+    let report = mapper
+        .push(&image, t_ns, posed)
+        .map_err(NodeError::Handler)?;
+    let state_name = if posed.is_some() {
+        "running"
+    } else {
+        "no_pose"
+    };
+    let frame_index = mapper.frames() - 1;
+
+    let mut mesh_out = None;
+    let mut mesh_ms = 0.0;
+    if mapper.mesh_due(t_ns) {
+        mesh_ms = mapper.build_mesh(t_ns, &mut state.mesh_buffers);
+        let seq = mapper.mesh_count();
+        let (submaps, _, _) = mapper.volume_stats();
+        let keyframes = mapper.keyframes();
+        let (voxel_m, mesh_buffers) = (mapper.config().voxel_m, &state.mesh_buffers);
+        let out = state.meshes.fill(
+            || Ok::<_, NodeError>(DenseMesh::default()),
+            |out| {
+                out.seq = seq;
+                out.frame = frame_index;
+                out.t_ns = t_ns;
+                out.keyframes = keyframes;
+                out.submaps = submaps as u64;
+                out.voxel_m = voxel_m;
+                pack_mesh(mesh_buffers, out);
+                Ok::<(), NodeError>(())
+            },
+        )?;
+        mesh_out = Some(out);
+    }
+
+    let mut depth_out = None;
+    if let Some((preview_frame, w, h)) = mapper.take_preview(&mut state.preview) {
+        let out = state.depths.fill(
+            || Ok::<_, NodeError>(DenseDepth::default()),
+            |out| {
+                out.frame = preview_frame;
+                out.width = w as u64;
+                out.height = h as u64;
+                out.inverse_depth.clear();
+                out.inverse_depth.extend_from_slice(&state.preview);
+                Ok::<(), NodeError>(())
+            },
+        )?;
+        depth_out = Some(out);
+    }
+
+    let mapper = state.mapper.as_ref().expect("built above");
+    let (submaps, blocks, volume_bytes) = mapper.volume_stats();
+    let timing = timing_output(
+        state,
+        frame_index,
+        t_ns,
+        state_name,
+        Some(TimingCounts {
+            report,
+            mesh_ms,
+            submaps,
+            blocks,
+            volume_bytes,
+            keyframes: mapper.keyframes(),
+            dropped_keyframes: mapper.dropped_keyframes(),
+            pending: mapper.pending(),
+        }),
+    )?;
+    Ok((mesh_out, timing, depth_out))
+}
+
+struct TimingCounts {
+    report: PushReport,
+    mesh_ms: f64,
+    submaps: usize,
+    blocks: usize,
+    volume_bytes: u64,
+    keyframes: u64,
+    dropped_keyframes: u64,
+    pending: u64,
+}
+
+fn timing_output(
+    state: &mut DenseState,
+    frame: u64,
+    t_ns: i64,
+    name: &'static str,
+    counts: Option<TimingCounts>,
+) -> Result<Arc<DenseTiming>, NodeError> {
+    state.timings.fill(
+        || Ok::<_, NodeError>(DenseTiming::default()),
+        |timing| {
+            *timing = DenseTiming {
+                frame,
+                t_ns,
+                state: name,
+                ..DenseTiming::default()
+            };
+            if let Some(c) = &counts {
+                timing.processed = c.report.processed;
+                timing.sweep_ms = c.report.sweep_ms;
+                timing.fill_ms = c.report.fill_ms;
+                timing.integrate_ms = c.report.integrate_ms;
+                timing.dropped_blocks = c.report.dropped_blocks;
+                timing.mesh_ms = c.mesh_ms;
+                timing.submaps = c.submaps as u64;
+                timing.blocks = c.blocks as u64;
+                timing.volume_bytes = c.volume_bytes;
+                timing.keyframes = c.keyframes;
+                timing.dropped_keyframes = c.dropped_keyframes;
+                timing.pending = c.pending;
+            }
+            Ok::<(), NodeError>(())
+        },
+    )
+}
