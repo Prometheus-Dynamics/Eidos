@@ -356,6 +356,8 @@ pub struct PlaneSweep {
     tile_hi: Vec<usize>,
     tile_on: Vec<bool>,
     warp_on: Vec<bool>,
+    /// Per tile, whether any of its pixels has a ray (see `plane_ranges`).
+    tile_rays: Vec<bool>,
     /// Cost evaluations so far in this call (see [`SweepReport::plane_pairs`]).
     evaluated: usize,
     coarse_tmp: Vec<u8>,
@@ -412,10 +414,10 @@ impl PlaneSweep {
     /// A coarse-to-fine sweep: the sweep at half the resolution (the images
     /// and the calibration halved again) gives each pixel a depth, and this
     /// sweep then searches each tile of the family's planes only within
-    /// `band` planes of the coarse depth of its pixels. A pixel with no
-    /// coarse depth, or a tile with one, searches every plane. The depth
-    /// output is that of [`compute`](Self::compute) where the band holds the
-    /// true plane.
+    /// `band` planes of the coarse depth of its pixels. A tile none of whose
+    /// pixels has a coarse depth searches every plane. The depth output is
+    /// that of [`compute`](Self::compute) where the band holds the true
+    /// plane.
     pub fn compute_coarse_to_fine(
         &mut self,
         calibration: &CameraCalibration,
@@ -983,6 +985,8 @@ impl PlaneSweep {
         };
         self.tile_lo.fill(planes);
         self.tile_hi.fill(0);
+        self.tile_rays.clear();
+        self.tile_rays.resize(tiles, false);
         let (cw, ch) = (self.coarse_out.width(), self.coarse_out.height());
         let (far, near) = (1.0 / config.max_depth, 1.0 / config.min_depth);
         let scale = (planes - 1) as f64 / (near - far);
@@ -995,6 +999,7 @@ impl PlaneSweep {
                     continue;
                 }
                 let t = (y / TILE) * tiles_x + x / TILE;
+                self.tile_rays[t] = true;
                 let z = f64::from(self.coarse_out.depth[(y * ch / height) * cw + x * cw / width]);
                 let pos = (1.0 / (z * dot) - far) * scale;
                 let (lo, hi) = if z > 0.0 && pos.is_finite() {
@@ -1006,6 +1011,13 @@ impl PlaneSweep {
                 };
                 self.tile_lo[t] = self.tile_lo[t].min(lo);
                 self.tile_hi[t] = self.tile_hi[t].max(hi);
+            }
+        }
+        // A tile with rays but no coarse depth at all searches every plane.
+        for t in 0..tiles {
+            if self.tile_rays[t] && self.tile_lo[t] > self.tile_hi[t] {
+                self.tile_lo[t] = 0;
+                self.tile_hi[t] = last;
             }
         }
     }
