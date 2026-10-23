@@ -1678,16 +1678,15 @@ impl LiveMapper {
                 // Forward-backward check: the forward ends are tracked back to
                 // the previous frame; a track that does not return to its start
                 // within FB_PX is dropped.
+                // Only the forward tracks that could survive the check are
+                // tracked back; the others are dropped either way.
                 back_pts.clear();
-                back_pts.extend(flow_out.iter().zip(&*starts).map(|(o, s)| {
+                back_pts.extend(flow_out.iter().filter_map(|o| {
                     let (x, y) = (o.flow.end.x, o.flow.end.y);
                     let inside =
                         x >= 4.0 && y >= 4.0 && x < width as f32 - 4.0 && y < height as f32 - 4.0;
-                    if o.status == SparseFlowStatus::Tracked && inside {
-                        MotionPoint { x, y }
-                    } else {
-                        *s
-                    }
+                    (o.status == SparseFlowStatus::Tracked && o.error < 25.0 && inside)
+                        .then_some(MotionPoint { x, y })
                 }));
                 // Tracked back on the forward tracker: the frame's pyramid and
                 // gradients are the forward pass's, swapped in rather than built.
@@ -1700,17 +1699,21 @@ impl LiveMapper {
                     FrameGeneration(frame as u64),
                     &mut *back_out,
                 )?;
+                // The backward results are in the order of the eligible tracks.
+                let mut back = back_out.iter();
                 for (k, (&i, o)) in alive_idx.iter().zip(&*flow_out).enumerate() {
                     let (x, y) = (o.flow.end.x, o.flow.end.y);
                     let inside =
                         x >= 4.0 && y >= 4.0 && x < width as f32 - 4.0 && y < height as f32 - 4.0;
-                    let returned = back_out.get(k).is_some_and(|b| {
-                        b.status == SparseFlowStatus::Tracked
-                            && (b.flow.end.x - starts[k].x).hypot(b.flow.end.y - starts[k].y)
-                                <= FB_PX
-                    });
-                    if o.status == SparseFlowStatus::Tracked && o.error < 25.0 && inside && returned
-                    {
+                    let eligible =
+                        o.status == SparseFlowStatus::Tracked && o.error < 25.0 && inside;
+                    let returned = eligible
+                        && back.next().is_some_and(|b| {
+                            b.status == SparseFlowStatus::Tracked
+                                && (b.flow.end.x - starts[k].x).hypot(b.flow.end.y - starts[k].y)
+                                    <= FB_PX
+                        });
+                    if returned {
                         tracks[i].obs.push(Obs::new(
                             frame,
                             PixelCoordinate {
