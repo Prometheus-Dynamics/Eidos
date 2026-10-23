@@ -32,8 +32,15 @@
 //! - `delta` (`eidos:map_delta`): the map changes since the last tick, with the
 //!   point buffer packed as little-endian `ids` (u32), `xyz` (f32), `observations`
 //!   (u16) and `grey` (u8) byte arrays.
+//! - `delta_log` (`eidos:map_delta_log`): the deltas since the last snapshot
+//!   merged into one, every tick. A consumer that reads only the latest value
+//!   of a port takes the changes it missed from it: applied to the snapshot it
+//!   took at `from_seq - 1`, it gives the map at `to_seq`. Once the log holds
+//!   `delta_log_max_count` deltas or `delta_log_max_bytes` bytes it is
+//!   `truncated` until the next snapshot, and the consumer takes that snapshot.
 //! - `snapshot` (`eidos:map_snapshot`): the whole map, at most `snapshot_hz`
-//!   times a second on the frame timestamps (`None` between).
+//!   times a second on the frame timestamps (`None` between). A snapshot starts
+//!   a new log.
 //! - `timing` (`eidos:map_timing`): per-frame and per-stage milliseconds.
 //!
 //! The node is stateful and not `shareable`: the mapper owns its map.
@@ -64,6 +71,7 @@ pub const MAP_POSE_TYPE_KEY: &str = "eidos:map_pose";
 pub const MAP_DELTA_TYPE_KEY: &str = "eidos:map_delta";
 pub const MAP_SNAPSHOT_TYPE_KEY: &str = "eidos:map_snapshot";
 pub const MAP_TIMING_TYPE_KEY: &str = "eidos:map_timing";
+pub const MAP_DELTA_LOG_TYPE_KEY: &str = "eidos:map_delta_log";
 
 /// Settings of `mapping.live_map`: the tags, the tracker's knobs, the
 /// snapshot rate and the calibration length.
@@ -144,6 +152,20 @@ pub struct MappingConfig {
         description = "The same per-frame step, radians (the rotation part of the walk)."
     )]
     pub placement_step_rad: f64,
+    #[port(
+        default = 256,
+        min = 1,
+        max = 100000,
+        description = "Deltas the delta log merges since the last snapshot before it truncates (a consumer then takes a snapshot)."
+    )]
+    pub delta_log_max_count: u32,
+    #[port(
+        default = 1048576,
+        min = 1024,
+        max = 1073741824,
+        description = "Bytes of deltas the delta log merges since the last snapshot before it truncates."
+    )]
+    pub delta_log_max_bytes: u32,
 }
 
 impl Default for MappingConfig {
@@ -160,6 +182,8 @@ impl Default for MappingConfig {
             calibration_frames: 150,
             placement_step_m: mapping::DEFAULT_PLACEMENT_STEP_M,
             placement_step_rad: mapping::DEFAULT_PLACEMENT_STEP_RAD,
+            delta_log_max_count: mapping::DEFAULT_DELTA_LOG_DELTAS as u32,
+            delta_log_max_bytes: mapping::DEFAULT_DELTA_LOG_BYTES as u32,
         }
     }
 }
@@ -217,6 +241,22 @@ pub struct MapDelta {
     pub poses: Vec<mapping::PosedFrame>,
     pub tags: Vec<mapping::TagRecord>,
     pub loop_corrections: Vec<mapping::LoopCorrection>,
+}
+
+/// The deltas since the last snapshot, merged (`eidos:map_delta_log`).
+///
+/// `changes` holds the merged records with `changes.seq == to_seq`; its
+/// `run_id` is the log's. A log with `from_seq > to_seq` is empty.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct MapDeltaLog {
+    pub run_id: u64,
+    pub from_seq: u64,
+    pub to_seq: u64,
+    /// The log was cut short: take a snapshot before using it again.
+    pub truncated: bool,
+    /// The number of deltas merged.
+    pub count: u64,
+    pub changes: MapDelta,
 }
 
 /// The whole map at one moment (`eidos:map_snapshot`).
@@ -638,98 +678,143 @@ impl ToValue for MapPose {
     }
 }
 
+fn loop_correction_type() -> TypeExpr {
+    struct_type(&[
+        ("from", int()),
+        ("to", int()),
+        ("miss_m", float()),
+        (
+            "moved",
+            list(struct_type(&[
+                ("frame", int()),
+                ("from", pose_type()),
+                ("to", pose_type()),
+                ("scale", float()),
+            ])),
+        ),
+    ])
+}
+
+/// The fields of a delta that are not its sequence and run: the records.
+fn delta_content_types() -> Vec<(&'static str, TypeExpr)> {
+    vec![
+        ("points", points_type()),
+        ("removed_point_ids", list(int())),
+        ("keyframes", list(posed_frame_type())),
+        ("poses", list(posed_frame_type())),
+        ("tags", list(tag_type())),
+        ("loop_corrections", list(loop_correction_type())),
+    ]
+}
+
+fn delta_content_values(delta: &MapDelta) -> Vec<StructFieldValue> {
+    vec![
+        entry("points", points_value(&delta.points.points)),
+        entry(
+            "removed_point_ids",
+            Value::List(
+                delta
+                    .removed_point_ids
+                    .iter()
+                    .map(|id| Value::Int(i64::from(*id)))
+                    .collect(),
+            ),
+        ),
+        entry(
+            "keyframes",
+            Value::List(delta.keyframes.iter().map(posed_frame_value).collect()),
+        ),
+        entry(
+            "poses",
+            Value::List(delta.poses.iter().map(posed_frame_value).collect()),
+        ),
+        entry(
+            "tags",
+            Value::List(delta.tags.iter().map(tag_value).collect()),
+        ),
+        entry(
+            "loop_corrections",
+            Value::List(
+                delta
+                    .loop_corrections
+                    .iter()
+                    .map(|c| {
+                        Value::Struct(vec![
+                            entry("from", Value::Int(c.from as i64)),
+                            entry("to", Value::Int(c.to as i64)),
+                            entry("miss_m", Value::Float(c.miss_m)),
+                            entry(
+                                "moved",
+                                Value::List(
+                                    c.moved
+                                        .iter()
+                                        .map(|m| {
+                                            Value::Struct(vec![
+                                                entry("frame", Value::Int(m.frame as i64)),
+                                                entry("from", pose_value(&m.from)),
+                                                entry("to", pose_value(&m.to)),
+                                                entry("scale", Value::Float(m.scale)),
+                                            ])
+                                        })
+                                        .collect(),
+                                ),
+                            ),
+                        ])
+                    })
+                    .collect(),
+            ),
+        ),
+    ]
+}
+
 impl DaedalusTypeExpr for MapDelta {
     const TYPE_KEY: &'static str = MAP_DELTA_TYPE_KEY;
 
     fn type_expr() -> TypeExpr {
-        struct_type(&[
-            ("run_id", int()),
-            ("seq", int()),
-            ("points", points_type()),
-            ("removed_point_ids", list(int())),
-            ("keyframes", list(posed_frame_type())),
-            ("poses", list(posed_frame_type())),
-            ("tags", list(tag_type())),
-            (
-                "loop_corrections",
-                list(struct_type(&[
-                    ("from", int()),
-                    ("to", int()),
-                    ("miss_m", float()),
-                    (
-                        "moved",
-                        list(struct_type(&[
-                            ("frame", int()),
-                            ("from", pose_type()),
-                            ("to", pose_type()),
-                            ("scale", float()),
-                        ])),
-                    ),
-                ])),
-            ),
-        ])
+        let mut fields = vec![("run_id", int()), ("seq", int())];
+        fields.extend(delta_content_types());
+        struct_type(&fields)
     }
 }
 
 impl ToValue for MapDelta {
     fn to_value(&self) -> Value {
-        Value::Struct(vec![
+        let mut fields = vec![
             entry("run_id", Value::Int(self.run_id as i64)),
             entry("seq", Value::Int(self.seq as i64)),
-            entry("points", points_value(&self.points.points)),
-            entry(
-                "removed_point_ids",
-                Value::List(
-                    self.removed_point_ids
-                        .iter()
-                        .map(|id| Value::Int(i64::from(*id)))
-                        .collect(),
-                ),
-            ),
-            entry(
-                "keyframes",
-                Value::List(self.keyframes.iter().map(posed_frame_value).collect()),
-            ),
-            entry(
-                "poses",
-                Value::List(self.poses.iter().map(posed_frame_value).collect()),
-            ),
-            entry(
-                "tags",
-                Value::List(self.tags.iter().map(tag_value).collect()),
-            ),
-            entry(
-                "loop_corrections",
-                Value::List(
-                    self.loop_corrections
-                        .iter()
-                        .map(|c| {
-                            Value::Struct(vec![
-                                entry("from", Value::Int(c.from as i64)),
-                                entry("to", Value::Int(c.to as i64)),
-                                entry("miss_m", Value::Float(c.miss_m)),
-                                entry(
-                                    "moved",
-                                    Value::List(
-                                        c.moved
-                                            .iter()
-                                            .map(|m| {
-                                                Value::Struct(vec![
-                                                    entry("frame", Value::Int(m.frame as i64)),
-                                                    entry("from", pose_value(&m.from)),
-                                                    entry("to", pose_value(&m.to)),
-                                                    entry("scale", Value::Float(m.scale)),
-                                                ])
-                                            })
-                                            .collect(),
-                                    ),
-                                ),
-                            ])
-                        })
-                        .collect(),
-                ),
-            ),
-        ])
+        ];
+        fields.extend(delta_content_values(self));
+        Value::Struct(fields)
+    }
+}
+
+impl DaedalusTypeExpr for MapDeltaLog {
+    const TYPE_KEY: &'static str = MAP_DELTA_LOG_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        let mut fields = vec![
+            ("run_id", int()),
+            ("from_seq", int()),
+            ("to_seq", int()),
+            ("truncated", bool_type()),
+            ("count", int()),
+        ];
+        fields.extend(delta_content_types());
+        struct_type(&fields)
+    }
+}
+
+impl ToValue for MapDeltaLog {
+    fn to_value(&self) -> Value {
+        let mut fields = vec![
+            entry("run_id", Value::Int(self.run_id as i64)),
+            entry("from_seq", Value::Int(self.from_seq as i64)),
+            entry("to_seq", Value::Int(self.to_seq as i64)),
+            entry("truncated", Value::Bool(self.truncated)),
+            entry("count", Value::Int(self.count as i64)),
+        ];
+        fields.extend(delta_content_values(&self.changes));
+        Value::Struct(fields)
     }
 }
 
@@ -860,6 +945,11 @@ pub struct MappingState {
     poses: OutputPool<MapPose>,
     deltas: OutputPool<MapDelta>,
     timings: OutputPool<MapTiming>,
+    /// The deltas since the last snapshot, merged, and the buffer the merged
+    /// records are written to before they are copied to the output.
+    log: mapping::DeltaLog,
+    log_scratch: mapping::MapDelta,
+    logs: OutputPool<MapDeltaLog>,
 }
 
 fn tracker_config(config: &MappingConfig) -> mapping::TrackerConfig {
@@ -966,6 +1056,61 @@ fn state_name(state: mapping::TrackingState) -> &'static str {
     }
 }
 
+/// Copies the records of a mapper delta into `out` (`seq` and `run_id` too).
+/// The keyframes are the records of the new keyframe frames.
+fn fill_delta(out: &mut MapDelta, src: &mapping::MapDelta) {
+    out.run_id = src.run_id;
+    out.seq = src.seq;
+    let points = &mut out.points.points;
+    points.ids.clear();
+    points.ids.extend_from_slice(&src.points.ids);
+    points.xyz.clear();
+    points.xyz.extend_from_slice(&src.points.xyz);
+    points.observations.clear();
+    points
+        .observations
+        .extend_from_slice(&src.points.observations);
+    points.grey.clear();
+    points.grey.extend_from_slice(&src.points.grey);
+    out.removed_point_ids.clear();
+    out.removed_point_ids
+        .extend_from_slice(&src.removed_point_ids);
+    out.keyframes.clear();
+    for &frame in &src.new_keyframes {
+        if let Some(record) = src.poses.iter().find(|p| p.frame == frame) {
+            out.keyframes.push(*record);
+        }
+    }
+    out.poses.clear();
+    out.poses.extend_from_slice(&src.poses);
+    out.tags.clear();
+    out.tags.extend_from_slice(&src.tags);
+    out.loop_corrections.clear();
+    out.loop_corrections
+        .extend(src.loop_corrections.iter().cloned());
+}
+
+/// The delta log's output: the merged deltas since the last snapshot.
+fn log_output(
+    logs: &mut OutputPool<MapDeltaLog>,
+    log: &mapping::DeltaLog,
+    scratch: &mut mapping::MapDelta,
+) -> Result<Arc<MapDeltaLog>, NodeError> {
+    log.write_to(scratch);
+    logs.fill(
+        || Ok::<_, NodeError>(MapDeltaLog::default()),
+        |out| {
+            out.run_id = log.run_id();
+            out.from_seq = log.from_seq();
+            out.to_seq = log.to_seq();
+            out.truncated = log.truncated();
+            out.count = log.deltas() as u64;
+            fill_delta(&mut out.changes, scratch);
+            Ok::<(), NodeError>(())
+        },
+    )
+}
+
 /// `mapping.live_map`: the live mapper of the frames, with the pose, map
 /// delta, snapshot and timing of each tick.
 #[node(
@@ -981,7 +1126,7 @@ fn state_name(state: mapping::TrackingState) -> &'static str {
         "layout",
         config = MappingConfig
     ),
-    outputs("pose", "delta", "snapshot", "timing"),
+    outputs("pose", "delta", "snapshot", "timing", "delta_log"),
     state(MappingState)
 )]
 #[allow(clippy::type_complexity)]
@@ -1001,6 +1146,7 @@ pub fn mapping_live_map(
         Arc<MapDelta>,
         Option<Arc<MapSnapshot>>,
         Arc<MapTiming>,
+        Arc<MapDeltaLog>,
     ),
     NodeError,
 > {
@@ -1043,6 +1189,10 @@ pub fn mapping_live_map(
         state.built = Some(key);
         state.frame = 0;
         state.last_snapshot_ns = None;
+        state.log = mapping::DeltaLog::new(
+            config.delta_log_max_count as usize,
+            config.delta_log_max_bytes as usize,
+        );
     }
     let key = state.built.clone().expect("built above");
     let frame_index = state.frame;
@@ -1106,7 +1256,8 @@ pub fn mapping_live_map(
                     Ok::<(), NodeError>(())
                 },
             )?;
-            return Ok((pose, delta, None, timing));
+            let delta_log = log_output(&mut state.logs, &state.log, &mut state.log_scratch)?;
+            return Ok((pose, delta, None, timing, delta_log));
         }
         // The window is full: fit the camera, or start a new window.
         let Phase::Calibrating { calibrator, .. } = std::mem::take(&mut state.phase) else {
@@ -1154,7 +1305,8 @@ pub fn mapping_live_map(
                         Ok::<(), NodeError>(())
                     },
                 )?;
-                return Ok((pose, delta, None, timing));
+                let delta_log = log_output(&mut state.logs, &state.log, &mut state.log_scratch)?;
+                return Ok((pose, delta, None, timing, delta_log));
             }
         }
     }
@@ -1194,40 +1346,11 @@ pub fn mapping_live_map(
     let delta = state.deltas.fill(
         || Ok::<_, NodeError>(MapDelta::default()),
         |delta| {
-            delta.run_id = delta_in.run_id;
-            delta.seq = delta_in.seq;
-            let points = &mut delta.points.points;
-            points.ids.clear();
-            points.ids.extend_from_slice(&delta_in.points.ids);
-            points.xyz.clear();
-            points.xyz.extend_from_slice(&delta_in.points.xyz);
-            points.observations.clear();
-            points
-                .observations
-                .extend_from_slice(&delta_in.points.observations);
-            points.grey.clear();
-            points.grey.extend_from_slice(&delta_in.points.grey);
-            delta.removed_point_ids.clear();
-            delta
-                .removed_point_ids
-                .extend_from_slice(&delta_in.removed_point_ids);
-            delta.keyframes.clear();
-            for &frame in &delta_in.new_keyframes {
-                if let Some(record) = delta_in.poses.iter().find(|p| p.frame == frame) {
-                    delta.keyframes.push(*record);
-                }
-            }
-            delta.poses.clear();
-            delta.poses.extend_from_slice(&delta_in.poses);
-            delta.tags.clear();
-            delta.tags.extend_from_slice(&delta_in.tags);
-            delta.loop_corrections.clear();
-            delta
-                .loop_corrections
-                .extend(delta_in.loop_corrections.iter().cloned());
+            fill_delta(delta, delta_in);
             Ok::<(), NodeError>(())
         },
     )?;
+    state.log.push(delta_in);
     let timing = state.timings.fill(
         || Ok::<_, NodeError>(MapTiming::default()),
         |timing| {
@@ -1254,5 +1377,10 @@ pub fn mapping_live_map(
     } else {
         None
     };
-    Ok((pose, delta, snapshot, timing))
+    // The log is read before a snapshot starts a new one.
+    let delta_log = log_output(&mut state.logs, &state.log, &mut state.log_scratch)?;
+    if let Some(snapshot) = &snapshot {
+        state.log.reset(snapshot.snapshot.seq);
+    }
+    Ok((pose, delta, snapshot, timing, delta_log))
 }

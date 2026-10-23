@@ -18,6 +18,9 @@
 //! - Frame indices count the frames given to [`crate::LiveMapper::process`],
 //!   from 0.
 
+use std::collections::HashMap;
+use std::hash::Hash;
+
 use eidos_calibration::{CameraCalibration, KnownTagPoses, Point3, Se3Transform};
 use eidos_estimation::PoseSigma;
 
@@ -728,9 +731,301 @@ impl MapSnapshot {
     }
 }
 
+/// Default cap of a [`DeltaLog`]: deltas since the last snapshot.
+pub const DEFAULT_DELTA_LOG_DELTAS: usize = 256;
+/// Default cap of a [`DeltaLog`]: bytes of the deltas it merged (1 MiB).
+pub const DEFAULT_DELTA_LOG_BYTES: usize = 1 << 20;
+
+/// Packed size of one point of a delta: id, three positions, observations
+/// and grey.
+const POINT_BYTES: usize = 4 + 3 * 4 + 2 + 1;
+
+/// Rows keyed by an id: a vector in insertion order and an index by key.
+#[derive(Clone, Debug)]
+struct Rows<K, V> {
+    items: Vec<(K, V)>,
+    index: HashMap<K, usize>,
+}
+
+impl<K, V> Default for Rows<K, V> {
+    fn default() -> Self {
+        Self {
+            items: Vec::new(),
+            index: HashMap::new(),
+        }
+    }
+}
+
+impl<K: Hash + Eq + Copy, V> Rows<K, V> {
+    fn clear(&mut self) {
+        self.items.clear();
+        self.index.clear();
+    }
+
+    /// Inserts `value` under `key`, or replaces the row that has the key.
+    fn put(&mut self, key: K, value: V) {
+        match self.index.get(&key) {
+            Some(&i) => self.items[i].1 = value,
+            None => {
+                self.index.insert(key, self.items.len());
+                self.items.push((key, value));
+            }
+        }
+    }
+
+    /// Removes the row of `key`; `true` when there was one.
+    fn take(&mut self, key: K) -> bool {
+        let Some(i) = self.index.remove(&key) else {
+            return false;
+        };
+        self.items.swap_remove(i);
+        if let Some(&(moved, _)) = self.items.get(i) {
+            self.index.insert(moved, i);
+        }
+        true
+    }
+
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+}
+
+/// One point of a [`DeltaLog`]: its latest position and counts.
+#[derive(Clone, Copy, Debug)]
+struct PointRow {
+    xyz: [f32; 3],
+    observations: u16,
+    grey: u8,
+}
+
+/// Rough size of a delta's records in bytes, the unit of a log's byte cap.
+fn delta_bytes(delta: &MapDelta) -> usize {
+    delta.points.len() * POINT_BYTES
+        + delta.removed_point_ids.len() * 4
+        + delta.new_keyframes.len() * std::mem::size_of::<usize>()
+        + delta.poses.len() * std::mem::size_of::<PosedFrame>()
+        + delta.tags.len() * std::mem::size_of::<TagRecord>()
+        + delta
+            .loop_corrections
+            .iter()
+            .map(|c| {
+                std::mem::size_of::<LoopCorrection>()
+                    + c.moved.len() * std::mem::size_of::<KeyframeMove>()
+            })
+            .sum::<usize>()
+}
+
+/// The deltas of several ticks merged into one, for a consumer that reads
+/// only the latest value and may miss the ticks in between.
+///
+/// The log covers `from_seq ..= to_seq` of one run, starting after a snapshot
+/// ([`DeltaLog::reset`]). [`DeltaLog::write_to`] gives one delta that, applied
+/// to that snapshot with [`MapSnapshot::apply`], gives the same map as applying
+/// the deltas one by one. Within the log a later record wins: a point that was
+/// upserted and then removed is dropped from the points (its id goes to the
+/// removed list, which is harmless when the base did not have it), a point
+/// removed and then upserted is shown with its latest values, and poses and
+/// tags are overwritten by their latest record.
+///
+/// The log holds at most `max_deltas` deltas and `max_bytes` of their records.
+/// A delta that would go over either truncates the log: it stops merging and
+/// reports [`DeltaLog::truncated`] until the next reset, and the consumer must
+/// take a snapshot. A delta that does not follow the last one (another run, or
+/// a gap in the sequence) starts the log again at its own sequence number.
+#[derive(Clone, Debug)]
+pub struct DeltaLog {
+    run_id: u64,
+    from_seq: u64,
+    to_seq: u64,
+    deltas: usize,
+    bytes: usize,
+    truncated: bool,
+    max_deltas: usize,
+    max_bytes: usize,
+    points: Rows<u32, PointRow>,
+    removed: Rows<u32, ()>,
+    keyframes: Rows<usize, ()>,
+    poses: Rows<usize, PosedFrame>,
+    tags: Rows<u32, TagRecord>,
+    loop_corrections: Vec<LoopCorrection>,
+}
+
+impl Default for DeltaLog {
+    fn default() -> Self {
+        Self::new(DEFAULT_DELTA_LOG_DELTAS, DEFAULT_DELTA_LOG_BYTES)
+    }
+}
+
+impl DeltaLog {
+    /// An empty log with the given caps, from sequence number 1.
+    pub fn new(max_deltas: usize, max_bytes: usize) -> Self {
+        Self {
+            run_id: 0,
+            from_seq: 1,
+            to_seq: 0,
+            deltas: 0,
+            bytes: 0,
+            truncated: false,
+            max_deltas,
+            max_bytes,
+            points: Rows::default(),
+            removed: Rows::default(),
+            keyframes: Rows::default(),
+            poses: Rows::default(),
+            tags: Rows::default(),
+            loop_corrections: Vec::new(),
+        }
+    }
+
+    /// The run the log belongs to.
+    pub fn run_id(&self) -> u64 {
+        self.run_id
+    }
+
+    /// The first sequence number the log covers (`to_seq + 1` when empty).
+    pub fn from_seq(&self) -> u64 {
+        self.from_seq
+    }
+
+    /// The last sequence number the log covers.
+    pub fn to_seq(&self) -> u64 {
+        self.to_seq
+    }
+
+    /// Whether the log was cut short: its `from_seq` alone is not enough, and
+    /// the consumer must take a snapshot before it can use the log again.
+    pub fn truncated(&self) -> bool {
+        self.truncated
+    }
+
+    /// The number of deltas merged since the last reset.
+    pub fn deltas(&self) -> usize {
+        self.deltas
+    }
+
+    /// Starts the log after a snapshot that includes every delta up to `seq`:
+    /// the merged records are dropped, and a truncation is cleared.
+    pub fn reset(&mut self, seq: u64) {
+        self.clear_records();
+        self.truncated = false;
+        self.from_seq = seq + 1;
+        self.to_seq = seq;
+    }
+
+    /// Folds one tick's delta into the log.
+    pub fn push(&mut self, delta: &MapDelta) {
+        if delta.run_id != self.run_id || delta.seq != self.to_seq + 1 {
+            self.clear_records();
+            self.truncated = false;
+            self.run_id = delta.run_id;
+            self.from_seq = delta.seq;
+        }
+        self.to_seq = delta.seq;
+        if self.truncated {
+            return;
+        }
+        let bytes = delta_bytes(delta);
+        if self.deltas + 1 > self.max_deltas || self.bytes + bytes > self.max_bytes {
+            self.clear_records();
+            self.truncated = true;
+            return;
+        }
+        self.deltas += 1;
+        self.bytes += bytes;
+        // The same order as `MapSnapshot::apply`: upserts, then removals,
+        // then the records that overwrite.
+        let points = &delta.points;
+        for (row, &id) in points.ids.iter().enumerate() {
+            self.removed.take(id);
+            self.points.put(
+                id,
+                PointRow {
+                    xyz: [
+                        points.xyz[3 * row],
+                        points.xyz[3 * row + 1],
+                        points.xyz[3 * row + 2],
+                    ],
+                    observations: points.observations[row],
+                    grey: points.grey[row],
+                },
+            );
+        }
+        for &id in &delta.removed_point_ids {
+            self.points.take(id);
+            self.removed.put(id, ());
+        }
+        for &frame in &delta.new_keyframes {
+            self.keyframes.put(frame, ());
+        }
+        for pose in &delta.poses {
+            self.poses.put(pose.frame, *pose);
+        }
+        for tag in &delta.tags {
+            self.tags.put(tag.id, *tag);
+        }
+        self.loop_corrections
+            .extend(delta.loop_corrections.iter().cloned());
+    }
+
+    /// Writes the merged changes into `out` (its `seq` is `to_seq`, its
+    /// `run_id` the log's). Reuses the buffers of `out`.
+    pub fn write_to(&self, out: &mut MapDelta) {
+        out.seq = self.to_seq;
+        out.run_id = self.run_id;
+        out.points.ids.clear();
+        out.points.xyz.clear();
+        out.points.observations.clear();
+        out.points.grey.clear();
+        for (id, row) in self.points.items.iter() {
+            out.points.ids.push(*id);
+            out.points.xyz.extend_from_slice(&row.xyz);
+            out.points.observations.push(row.observations);
+            out.points.grey.push(row.grey);
+        }
+        out.removed_point_ids.clear();
+        out.removed_point_ids
+            .extend(self.removed.items.iter().map(|(id, _)| *id));
+        out.new_keyframes.clear();
+        out.new_keyframes
+            .extend(self.keyframes.items.iter().map(|(frame, _)| *frame));
+        out.poses.clear();
+        out.poses
+            .extend(self.poses.items.iter().map(|(_, pose)| *pose));
+        out.tags.clear();
+        out.tags.extend(self.tags.items.iter().map(|(_, tag)| *tag));
+        out.loop_corrections.clear();
+        out.loop_corrections
+            .extend(self.loop_corrections.iter().cloned());
+    }
+
+    /// Whether the log holds no record (a truncated log holds none either).
+    pub fn is_empty(&self) -> bool {
+        self.points.len() == 0
+            && self.removed.len() == 0
+            && self.keyframes.len() == 0
+            && self.poses.len() == 0
+            && self.tags.len() == 0
+            && self.loop_corrections.is_empty()
+    }
+
+    fn clear_records(&mut self) {
+        self.points.clear();
+        self.removed.clear();
+        self.keyframes.clear();
+        self.poses.clear();
+        self.tags.clear();
+        self.loop_corrections.clear();
+        self.deltas = 0;
+        self.bytes = 0;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eidos_calibration::{
+        CameraIntrinsics, DistortionCoefficients, LensModel, Translation3, se3_identity,
+    };
 
     #[test]
     fn empty_delta_changes_nothing() {
@@ -738,6 +1033,243 @@ mod tests {
         assert!(d.is_empty());
         d.new_keyframes.push(0);
         assert!(!d.is_empty());
+    }
+
+    /// A small deterministic generator for the test deltas.
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn next(&mut self, n: u64) -> u64 {
+            self.0 = self
+                .0
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (self.0 >> 33) % n
+        }
+    }
+
+    fn pose_at(frame: usize, step: f64) -> PosedFrame {
+        PosedFrame {
+            frame,
+            pose: Se3Transform {
+                translation: Translation3 {
+                    x: step,
+                    y: 0.0,
+                    z: 0.0,
+                },
+                ..se3_identity()
+            },
+            sigma: PoseSigma {
+                position_m: [0.01; 3],
+                rotation_deg: [0.1; 3],
+            },
+            keyframe: frame.is_multiple_of(3),
+        }
+    }
+
+    /// Delta `seq` of a run with overlapping ids, so that points are
+    /// upserted, removed, and upserted again across the sequence.
+    fn random_delta(rng: &mut Lcg, run_id: u64, seq: u64) -> MapDelta {
+        let mut delta = MapDelta {
+            seq,
+            run_id,
+            ..MapDelta::default()
+        };
+        for _ in 0..rng.next(6) {
+            let id = rng.next(12) as u32;
+            delta.points.ids.push(id);
+            delta.points.xyz.extend_from_slice(&[
+                id as f32,
+                seq as f32,
+                rng.next(100) as f32 / 10.0,
+            ]);
+            delta.points.observations.push(rng.next(9) as u16);
+            delta.points.grey.push(rng.next(255) as u8);
+        }
+        for _ in 0..rng.next(3) {
+            delta.removed_point_ids.push(rng.next(12) as u32);
+        }
+        if rng.next(2) == 0 {
+            let frame = (seq as usize) * 2;
+            delta.new_keyframes.push(frame);
+            delta.poses.push(pose_at(frame, seq as f64));
+        }
+        for _ in 0..rng.next(3) {
+            let frame = rng.next(20) as usize;
+            delta.poses.push(pose_at(frame, seq as f64 * 0.1));
+        }
+        if rng.next(3) == 0 {
+            delta.tags.push(TagRecord {
+                id: rng.next(4) as u32,
+                pose: Se3Transform {
+                    translation: Translation3 {
+                        x: seq as f64,
+                        y: 0.0,
+                        z: 0.0,
+                    },
+                    ..se3_identity()
+                },
+                placed: seq as usize,
+                covariance: [[0.0; 6]; 6],
+            });
+        }
+        delta
+    }
+
+    fn empty_map() -> MapSnapshot {
+        MapSnapshot::empty(
+            CalibrationInfo::default(),
+            CameraCalibration {
+                intrinsics: CameraIntrinsics {
+                    fx: 500.0,
+                    fy: 500.0,
+                    cx: 320.0,
+                    cy: 200.0,
+                    skew: 0.0,
+                },
+                distortion: DistortionCoefficients::default(),
+                undistort_iters: 5,
+                lens_model: LensModel::Pinhole,
+            },
+            0.1651,
+        )
+    }
+
+    /// The map as the consumer compares it: every record the deltas carry.
+    fn same_map(a: &MapSnapshot, b: &MapSnapshot) -> bool {
+        a.trajectory == b.trajectory
+            && a.keyframes == b.keyframes
+            && a.points == b.points
+            && a.tags == b.tags
+    }
+
+    /// Deltas `1..=count` of one run, with the snapshot after each: index
+    /// `i` is the map after delta `i` (index 0 is the empty map).
+    fn history(count: u64, seed: u64) -> (Vec<MapDelta>, Vec<MapSnapshot>) {
+        let mut rng = Lcg(seed);
+        let mut deltas = Vec::new();
+        let mut maps = vec![empty_map()];
+        for seq in 1..=count {
+            let delta = random_delta(&mut rng, 42, seq);
+            let mut next = maps.last().expect("a map").clone();
+            next.apply(&delta);
+            deltas.push(delta);
+            maps.push(next);
+        }
+        (deltas, maps)
+    }
+
+    #[test]
+    fn a_merged_log_applied_to_the_base_is_the_map_at_its_end() {
+        for seed in 1..=5 {
+            let (deltas, maps) = history(60, seed);
+            // A snapshot every 7 deltas: each log starts after one and
+            // covers the next 7.
+            for start in (0..60).step_by(7) {
+                let mut log = DeltaLog::new(usize::MAX, usize::MAX);
+                log.reset(start as u64);
+                let end = (start + 7).min(60);
+                for delta in &deltas[start..end] {
+                    log.push(delta);
+                }
+                assert!(!log.truncated());
+                assert_eq!(log.from_seq(), start as u64 + 1);
+                assert_eq!(log.to_seq(), end as u64);
+                let mut merged = MapDelta::default();
+                log.write_to(&mut merged);
+                let mut applied = maps[start].clone();
+                applied.apply(&merged);
+                assert!(
+                    same_map(&applied, &maps[end]),
+                    "seed {seed}, log {start}..{end}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_point_removed_after_it_was_added_is_not_shown() {
+        let mut log = DeltaLog::new(usize::MAX, usize::MAX);
+        log.reset(0);
+        let mut add = MapDelta {
+            seq: 1,
+            run_id: 1,
+            ..MapDelta::default()
+        };
+        add.points.upsert(5, [1.0, 2.0, 3.0], 2, 9);
+        let remove = MapDelta {
+            seq: 2,
+            run_id: 1,
+            removed_point_ids: vec![5],
+            ..MapDelta::default()
+        };
+        log.push(&add);
+        log.push(&remove);
+        let mut merged = MapDelta::default();
+        log.write_to(&mut merged);
+        assert!(merged.points.is_empty());
+        assert_eq!(merged.removed_point_ids, vec![5]);
+    }
+
+    #[test]
+    fn truncation_flags_the_log_until_a_reset_then_merges_again() {
+        let (deltas, maps) = history(20, 9);
+        let mut log = DeltaLog::new(3, usize::MAX);
+        log.reset(0);
+        for delta in &deltas[..3] {
+            log.push(delta);
+        }
+        assert!(!log.truncated());
+        // The fourth delta goes over the cap of three.
+        log.push(&deltas[3]);
+        assert!(log.truncated());
+        assert_eq!(log.to_seq(), 4);
+        assert!(log.is_empty());
+        for delta in &deltas[4..10] {
+            log.push(delta);
+        }
+        assert!(log.truncated(), "a truncated log stays flagged");
+        assert_eq!(log.to_seq(), 10);
+
+        // The consumer takes a snapshot at 10 and the log starts again.
+        log.reset(10);
+        assert!(!log.truncated());
+        assert_eq!(log.from_seq(), 11);
+        for delta in &deltas[10..13] {
+            log.push(delta);
+        }
+        assert!(!log.truncated());
+        let mut merged = MapDelta::default();
+        log.write_to(&mut merged);
+        let mut applied = maps[10].clone();
+        applied.apply(&merged);
+        assert!(same_map(&applied, &maps[13]));
+    }
+
+    #[test]
+    fn a_gap_or_another_run_starts_the_log_again() {
+        let (deltas, _) = history(4, 3);
+        let mut log = DeltaLog::new(usize::MAX, usize::MAX);
+        log.push(&deltas[0]);
+        log.push(&deltas[1]);
+        // Delta 3 without delta 2: the log starts at 3.
+        log.push(&deltas[2]);
+        assert_eq!(log.from_seq(), 1);
+        log.push(&deltas[3]);
+        log.reset(0);
+        log.push(&deltas[0]);
+        // Delta 4 without deltas 2 and 3: the log starts at 4 again.
+        log.push(&deltas[3]);
+        assert_eq!(log.from_seq(), 4);
+        let other = MapDelta {
+            seq: 1,
+            run_id: 99,
+            ..MapDelta::default()
+        };
+        log.push(&other);
+        assert_eq!(log.run_id(), 99);
+        assert_eq!(log.from_seq(), 1);
+        assert_eq!(log.to_seq(), 1);
     }
 
     #[test]

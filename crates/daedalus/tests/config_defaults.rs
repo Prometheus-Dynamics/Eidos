@@ -45,6 +45,8 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "calibration_frames",
             "placement_step_m",
             "placement_step_rad",
+            "delta_log_max_count",
+            "delta_log_max_bytes",
         ],
     ),
     (

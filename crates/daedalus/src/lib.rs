@@ -54,7 +54,7 @@ use feature_tracks::{
     FeaturesTrackNodeHandle,
 };
 use mapping::{
-    MapDelta, MapPoints, MapPose, MapSnapshot, MapTiming, MappingLiveMapNode,
+    MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTiming, MappingLiveMapNode,
     MappingLiveMapNodeHandle,
 };
 use pnp::{
@@ -181,6 +181,7 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         MapPoints,
         MapPose,
         MapDelta,
+        MapDeltaLog,
         MapSnapshot,
         MapTiming
     ),

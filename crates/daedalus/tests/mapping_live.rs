@@ -12,7 +12,8 @@ use daedalus::runtime::handles::PortHandle;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::mapping::{
-    MapDelta, MapPoints, MapPose, MapSnapshot, MappingConfig, MappingState, mapping_live_map_impl,
+    MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MappingConfig, MappingState,
+    mapping_live_map_impl,
 };
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::{
@@ -156,16 +157,22 @@ fn config() -> MappingConfig {
     }
 }
 
-/// One tick's pose, delta and snapshot, when the snapshot is due.
-type Tick = (Arc<MapPose>, Arc<MapDelta>, Option<Arc<MapSnapshot>>);
+/// One tick's pose, delta, snapshot (when due) and delta log.
+type Tick = (
+    Arc<MapPose>,
+    Arc<MapDelta>,
+    Option<Arc<MapSnapshot>>,
+    Arc<MapDeltaLog>,
+);
 
-/// Runs `frames` ticks with `calibration` set; returns the outputs of each.
-fn run(frames: usize, layout: Option<KnownTagPoses>) -> Vec<Tick> {
+/// Runs `frames` ticks with `calibration` set and `config`; returns the
+/// outputs of each.
+fn run_with(frames: usize, layout: Option<KnownTagPoses>, config: MappingConfig) -> Vec<Tick> {
     let mut state = MappingState::default();
     let calibration = Some(calibration());
     (0..frames)
         .map(|index| {
-            let (pose, delta, snapshot, _timing) = mapping_live_map_impl(
+            let (pose, delta, snapshot, _timing, log) = mapping_live_map_impl(
                 frame(index),
                 calibration,
                 None,
@@ -173,13 +180,74 @@ fn run(frames: usize, layout: Option<KnownTagPoses>) -> Vec<Tick> {
                 None,
                 None,
                 layout.clone(),
-                config(),
+                config,
                 &mut state,
             )
             .expect("tick");
-            (pose, delta, snapshot)
+            (pose, delta, snapshot, log)
         })
         .collect()
+}
+
+/// Runs `frames` ticks with the test config.
+fn run(frames: usize, layout: Option<KnownTagPoses>) -> Vec<Tick> {
+    run_with(frames, layout, config())
+}
+
+/// The mapper's delta of a node delta (the records, as the node emits them).
+fn mapper_delta(delta: &MapDelta) -> eidos_mapping::MapDelta {
+    eidos_mapping::MapDelta {
+        seq: delta.seq,
+        run_id: delta.run_id,
+        points: delta.points.points.clone(),
+        removed_point_ids: delta.removed_point_ids.clone(),
+        new_keyframes: delta.keyframes.iter().map(|k| k.frame).collect(),
+        poses: delta.poses.clone(),
+        tags: delta.tags.clone(),
+        loop_corrections: delta.loop_corrections.clone(),
+    }
+}
+
+/// Plays a consumer that holds the last snapshot and reads each tick's delta
+/// log: a log that is not truncated must start right after that snapshot, and
+/// on a snapshot tick the snapshot must equal the snapshot plus the log. The
+/// consumer starts from the empty map, so the first log is checked too.
+/// Returns the number of log checks made and of truncated logs seen.
+fn check_delta_logs(runs: &[Tick]) -> (usize, usize) {
+    let mut base = eidos_mapping::MapSnapshot::empty(
+        eidos_mapping::CalibrationInfo::default(),
+        calibration().calibration(),
+        config().tag_size_m,
+    );
+    let (mut checked, mut truncated) = (0, 0);
+    for (_, delta, snapshot, log) in runs {
+        if log.truncated {
+            truncated += 1;
+        } else {
+            assert_eq!(log.from_seq, base.seq + 1, "log does not follow the base");
+            assert_eq!(log.to_seq, delta.seq, "log does not end at this tick");
+            assert_eq!(log.run_id, delta.run_id);
+            checked += 1;
+        }
+        if let Some(snapshot) = snapshot {
+            if !log.truncated {
+                let mut applied = base.clone();
+                applied.apply(&mapper_delta(&log.changes));
+                let target = &snapshot.snapshot;
+                assert_eq!(applied.seq, target.seq);
+                assert_eq!(
+                    applied.points, target.points,
+                    "points at seq {}",
+                    target.seq
+                );
+                assert_eq!(applied.trajectory, target.trajectory);
+                assert_eq!(applied.keyframes, target.keyframes);
+                assert_eq!(applied.tags, target.tags);
+            }
+            base = snapshot.snapshot.clone();
+        }
+    }
+    (checked, truncated)
 }
 
 /// The no-config graph: a frame in, and the four outputs out, on the
@@ -195,7 +263,7 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
         .and_then(|builder| builder.try_node_id("eidos:mapping.live_map", "node"))
         .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
         .expect("graph");
-    for output in ["pose", "delta", "snapshot", "timing"] {
+    for output in ["pose", "delta", "snapshot", "timing", "delta_log"] {
         builder = builder
             .try_connect(&node(output), output)
             .expect("connect output");
@@ -212,6 +280,7 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
         assert!(pose.estimate.is_none());
         host.take_payload("delta").expect("delta");
         host.take_payload("timing").expect("timing");
+        host.take_payload("delta_log").expect("delta_log");
     }
 }
 
@@ -222,12 +291,12 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
 fn a_synthetic_run_tracks_and_its_snapshot_is_the_applied_deltas() {
     let runs = run(40, None);
     assert!(
-        runs.iter().any(|(pose, _, _)| pose.state == "tracking"),
+        runs.iter().any(|(pose, _, _, _)| pose.state == "tracking"),
         "the mapper never reached tracking"
     );
     let posed = runs
         .iter()
-        .filter(|(pose, _, _)| pose.estimate.is_some())
+        .filter(|(pose, _, _, _)| pose.estimate.is_some())
         .count();
     assert!(posed >= 20, "only {posed} of 40 frames posed");
 
@@ -238,7 +307,7 @@ fn a_synthetic_run_tracks_and_its_snapshot_is_the_applied_deltas() {
     );
     let mut last_seq = 0;
     let mut last_snapshot = None;
-    for (_, delta, snapshot) in &runs {
+    for (_, delta, snapshot, _) in &runs {
         assert_eq!(delta.seq, last_seq + 1, "delta sequence numbers jump");
         last_seq = delta.seq;
         applied.apply(&eidos_mapping::MapDelta {
@@ -271,7 +340,7 @@ fn a_known_layout_aligns_the_map() {
     let placed = first
         .iter()
         .rev()
-        .find_map(|(_, _, snapshot)| snapshot.clone())
+        .find_map(|(_, _, snapshot, _)| snapshot.clone())
         .expect("a snapshot")
         .snapshot
         .tags
@@ -297,7 +366,7 @@ fn a_known_layout_aligns_the_map() {
     assert!(tags.len() >= 2, "the first run placed {} tags", tags.len());
     let layout = KnownTagPoses { tags };
     let second = run(40, Some(layout));
-    let (pose, _, _) = second.last().expect("frames");
+    let (pose, _, _, _) = second.last().expect("frames");
     assert!(pose.alignment.aligned, "the map did not align");
     assert!(pose.alignment.matched_tags >= 2);
     assert!(
@@ -305,6 +374,42 @@ fn a_known_layout_aligns_the_map() {
         "residual {}",
         pose.alignment.residual_m
     );
+}
+
+/// The delta log on the default snapshot rate: a log merges the deltas since
+/// the previous snapshot (several per log), and every snapshot tick the
+/// consumer's last snapshot plus the log is the new snapshot.
+#[test]
+fn the_delta_log_merges_the_deltas_since_the_snapshot() {
+    // A snapshot every 4 frames (0.5 Hz on 0.5 s frames).
+    let config = MappingConfig {
+        snapshot_hz: 0.5,
+        ..config()
+    };
+    let runs = run_with(40, None, config);
+    let (checked, truncated) = check_delta_logs(&runs);
+    assert_eq!(truncated, 0, "a log truncated with the default caps");
+    assert!(checked >= 36, "only {checked} log checks");
+    let longest = runs.iter().map(|(_, _, _, log)| log.count).max();
+    assert!(longest >= Some(3), "logs never merged more than one delta");
+}
+
+/// A log that goes over its cap is flagged until the next snapshot, and the
+/// logs after that snapshot are checked again.
+#[test]
+fn a_full_delta_log_is_flagged_until_the_next_snapshot() {
+    let config = MappingConfig {
+        snapshot_hz: 0.5,
+        delta_log_max_count: 2,
+        ..config()
+    };
+    let runs = run_with(40, None, config);
+    let (checked, truncated) = check_delta_logs(&runs);
+    assert!(truncated > 0, "no log was truncated at a cap of 2");
+    assert!(checked > 0, "no log was checked after a snapshot");
+    for (_, _, _, log) in &runs {
+        assert!(log.count <= 2 || log.truncated);
+    }
 }
 
 /// Rejected or refined corners without the detections they belong to are

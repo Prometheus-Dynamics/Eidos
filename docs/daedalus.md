@@ -765,8 +765,31 @@ rate-limited snapshot of the whole map, and the tick's timing.
 | `delta` | `eidos:map_delta` | this tick's point changes, removed ids, keyframes, trajectory and tag records (`id`, `pose`, `placed`, `placement_covariance`), loop corrections |
 | `snapshot` | `eidos:map_snapshot` | the whole map, at most `snapshot_hz` times a second on the frame timestamps (absent between) |
 | `timing` | `eidos:map_timing` | `frame_ms`, `map_ms` and the per-stage milliseconds of the tick |
+| `delta_log` | `eidos:map_delta_log` | the deltas since the last snapshot, merged into one, every tick (see below) |
+
+`delta_log` is for a consumer that reads only the latest value of each port,
+so that it can miss ticks: the log holds every change since the snapshot it can
+start from. Its `from_seq` and `to_seq` are the first and last delta sequence
+numbers it covers, `count` the number of deltas merged, and `run_id` the run.
+A snapshot starts a new log, so the consumer applies a log to the snapshot with
+`seq` equal to `from_seq - 1`, and the result is the map at `to_seq`. The merge
+is the same as applying the deltas in order: a point upserted and then removed
+is dropped (its id stays in `removed_point_ids`), a point removed and then
+upserted is shown with its latest values, and poses and tags keep their last
+record. The `changes` fields have the same layout as `delta` (`points`,
+`removed_point_ids`, `keyframes`, `poses`, `tags`, `loop_corrections`).
+
+Once the log holds `delta_log_max_count` deltas or `delta_log_max_bytes`
+bytes of records (the deltas' records, counted by size), it is `truncated`: it
+holds no records and stays flagged until the next snapshot. The consumer then
+takes that snapshot and ignores the log until the log is not truncated again.
+A log that does not follow the previous delta (another run, or a gap in the
+sequence) starts again at its own `from_seq`. With `snapshot_hz` 0 there is no
+snapshot to restart from, so the log truncates for good once a cap is reached.
 
 Config (each value a constant on its port): `tag_size_m` (0.1651),
+`delta_log_max_count` (256) and `delta_log_max_bytes` (1048576), the caps of
+`delta_log`,
 `dictionary` (`apriltag_36h11`), the tracker's `lk_window` (11), `lk_levels` (4),
 `target_tracks` (250) and `max_corners` (450), `snapshot_hz` (2.0),
 `calibration_frames` (150) and `map_budget_us` (accepted and not enforced until
