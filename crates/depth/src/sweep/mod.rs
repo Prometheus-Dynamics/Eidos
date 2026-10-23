@@ -32,7 +32,7 @@ use eidos_core::prelude::*;
 
 use crate::EidosResult;
 use crate::census::{
-    BoxScratch, MAX_CENSUS_RADIUS, box_sum, census_bits, census_distances, census_planes, pad_into,
+    MAX_CENSUS_RADIUS, box_span_sums, census_bits, census_distances, census_planes, pad_into,
     replicate_border,
 };
 use crate::depth_map::{DepthMap, Rays};
@@ -41,7 +41,10 @@ use crate::image::{downsample_half, half_calibration};
 use crate::sgm::{PathRows, SgmPaths, aggregate_rows};
 
 mod fill;
+pub(crate) mod spans;
 pub use fill::{FillReport, PlaneFill, PlaneFillConfig};
+
+use spans::RowSpans;
 
 /// Most neighbour views one sweep takes.
 pub const MAX_SWEEP_VIEWS: usize = 16;
@@ -330,7 +333,6 @@ pub struct PlaneSweep {
     scale: Vec<u16>,
     carry: Vec<i16>,
     boxed: Vec<u16>,
-    box_scratch: BoxScratch,
     best: Vec<i16>,
     counts: Vec<u8>,
     mean: Vec<u32>,
@@ -355,9 +357,16 @@ pub struct PlaneSweep {
     tile_lo: Vec<usize>,
     tile_hi: Vec<usize>,
     tile_on: Vec<bool>,
-    warp_on: Vec<bool>,
     /// Per tile, whether any of its pixels has a ray (see `plane_ranges`).
     tile_rays: Vec<bool>,
+    /// The pixels searched at the current plane (`active`), the pixels whose
+    /// census distances the box sums read (`needed`), and the pixels whose
+    /// warps the census reads (`warp`).
+    active: RowSpans,
+    needed: RowSpans,
+    warp: RowSpans,
+    scratch_spans: Vec<(usize, usize)>,
+    box_cols: Vec<u32>,
     /// Cost evaluations so far in this call (see [`SweepReport::plane_pairs`]).
     evaluated: usize,
     coarse_tmp: Vec<u8>,
@@ -695,36 +704,56 @@ impl PlaneSweep {
                     } else {
                         0.0
                     };
-                    self.best.clear();
                     self.best.resize(k * pixels, UNSEEN_LIST);
-                    self.counts.clear();
                     self.counts.resize(pixels, 0);
-                    self.tile_masks(plane, width, height);
-                    for (v, neighbour) in neighbours.iter().enumerate() {
-                        self.view_cost(neighbour.image, v, grid_len, t, &config, k);
-                    }
-                    // The mean of each pixel's best views (the kept ones are first):
-                    // each best-list slot is summed over the pixels in turn, so the
-                    // reads run along the rows.
-                    self.mean.clear();
                     self.mean.resize(pixels, 0);
-                    for j in 0..k {
-                        let row = &self.best[j * pixels..(j + 1) * pixels];
-                        for ((sum, &b), &count) in self.mean.iter_mut().zip(row).zip(&self.counts) {
-                            if j < usize::from(count) {
-                                *sum += b as u32;
+                    self.plane_spans(plane, width, height, &config);
+                    if self.active.pixels() > 0 {
+                        for y in 0..height {
+                            for &(x0, x1) in self.active.row(y) {
+                                for j in 0..k {
+                                    self.best
+                                        [j * pixels + y * width + x0..j * pixels + y * width + x1]
+                                        .fill(UNSEEN_LIST);
+                                }
+                                self.counts[y * width + x0..y * width + x1].fill(0);
                             }
                         }
-                    }
-                    let out_row = &mut self.planar[plane * pixels..(plane + 1) * pixels];
-                    let min_views = config.min_views.max(1);
-                    for (i, (cost, &count)) in out_row.iter_mut().zip(&self.counts).enumerate() {
-                        if usize::from(count) < min_views {
-                            continue;
+                        for (v, neighbour) in neighbours.iter().enumerate() {
+                            self.view_cost(neighbour.image, v, grid_len, t, &config, k);
                         }
-                        let kept = usize::from(count).min(k);
-                        let mean = (self.mean[i] + kept as u32 / 2) / kept as u32;
-                        *cost = mean.min(u32::from(UNSEEN_COST)) as u8;
+                        // The mean of each searched pixel's best views (the kept ones
+                        // are first), then its cost on the plane.
+                        let min_views = config.min_views.max(1);
+                        let out_row = &mut self.planar[plane * pixels..(plane + 1) * pixels];
+                        for y in 0..height {
+                            for &(x0, x1) in self.active.row(y) {
+                                let range = y * width + x0..y * width + x1;
+                                self.mean[range.clone()].fill(0);
+                                for j in 0..k {
+                                    let row = &self.best
+                                        [j * pixels + range.start..j * pixels + range.end];
+                                    for ((sum, &b), &count) in self.mean[range.clone()]
+                                        .iter_mut()
+                                        .zip(row)
+                                        .zip(&self.counts[range.clone()])
+                                    {
+                                        if j < usize::from(count) {
+                                            *sum += b as u32;
+                                        }
+                                    }
+                                }
+                                for i in range {
+                                    let count = self.counts[i];
+                                    if usize::from(count) < min_views {
+                                        continue;
+                                    }
+                                    let kept = usize::from(count).min(k);
+                                    let mean = (self.mean[i] + kept as u32 / 2) / kept as u32;
+                                    out_row[i] = mean.min(u32::from(UNSEEN_COST)) as u8;
+                                }
+                            }
+                        }
                     }
                     self.run.plane += 1;
                     if self.run.plane == planes {
@@ -1022,34 +1051,49 @@ impl PlaneSweep {
         }
     }
 
-    /// The tiles searched at `plane` (`tile_on`), and the tiles whose warps
-    /// the census of a searched tile needs: those and their neighbours
-    /// (`warp_on`). Counts the searched pixels into `evaluated`.
-    fn tile_masks(&mut self, plane: usize, width: usize, height: usize) {
+    /// The tiles searched at `plane` (`tile_on`), and the pixels of the
+    /// plane's work: the searched pixels (`active`), those whose census
+    /// distances the box sums read (`needed`), and those whose warps the
+    /// census reads (`warp`). Counts the searched pixels into `evaluated`.
+    fn plane_spans(
+        &mut self,
+        plane: usize,
+        width: usize,
+        height: usize,
+        config: &PlaneSweepConfig,
+    ) {
         let (tiles_x, tiles_y) = (width.div_ceil(TILE), height.div_ceil(TILE));
         self.tile_on.clear();
         self.tile_on.extend(
             (0..tiles_x * tiles_y).map(|t| self.tile_lo[t] <= plane && plane <= self.tile_hi[t]),
         );
-        self.warp_on.clear();
-        self.warp_on.resize(tiles_x * tiles_y, false);
-        for (t, _) in self.tile_on.iter().enumerate().filter(|(_, on)| **on) {
-            let (ty, tx) = (t / tiles_x, t % tiles_x);
-            let rows = (height - ty * TILE).min(TILE);
-            let cols = (width - tx * TILE).min(TILE);
-            self.evaluated += rows * cols;
-            for ny in ty.saturating_sub(1)..=(ty + 1).min(tiles_y - 1) {
-                for nx in tx.saturating_sub(1)..=(tx + 1).min(tiles_x - 1) {
-                    self.warp_on[ny * tiles_x + nx] = true;
-                }
-            }
-        }
+        self.active
+            .set_tiles(&self.tile_on, tiles_x, TILE, width, height);
+        let (cost, census) = (config.cost_radius, config.census_radius);
+        self.needed.dilate_from(
+            &self.active,
+            cost,
+            cost,
+            width,
+            height,
+            &mut self.scratch_spans,
+        );
+        self.warp.dilate_from(
+            &self.needed,
+            census,
+            census,
+            width,
+            height,
+            &mut self.scratch_spans,
+        );
+        self.evaluated += self.active.pixels();
     }
 
-    /// The cost of every reference pixel against view `v` at the plane
-    /// `t` of the way from the lower to the upper control plane, into
+    /// The cost of every searched reference pixel against view `v` at the
+    /// plane `t` of the way from the lower to the upper control plane, into
     /// each pixel's `k` best costs (`best`, ascending) and its count of
-    /// views that see it (`counts`).
+    /// views that see it (`counts`). Only the plane's active pixels are
+    /// touched; the census reads the warps of the `warp` pixels.
     fn view_cost(
         &mut self,
         image: GreyImage<'_>,
@@ -1073,18 +1117,21 @@ impl PlaneSweep {
         );
         let radius = config.census_radius;
         let stride = width + 2 * radius;
-        // The warp lands in the padded image the census reads (zero where
-        // no ray lands, as the census of the zeroed image had it).
-        self.padded.clear();
-        self.padded.resize(stride * (height + 2 * radius), 0);
-        self.seen.clear();
         self.seen.resize(pixels, false);
         let (max_x, max_y) = ((width - 1) as f32, (height - 1) as f32);
         let (data, image_stride) = (image.raw(), image.stride());
+        // The warp lands in the padded image the census reads. Only the warp
+        // pixels are written: the census reads nothing else.
+        self.padded.resize(stride * (height + 2 * radius), 0);
+        let warp = core::mem::take(&mut self.warp);
         for y in 0..height {
-            let (j, ty) = self.ys.cell[y];
+            let spans = warp.row(y);
+            if spans.is_empty() {
+                continue;
+            }
             // The grid nodes interpolated to this row; along the row the
             // position is then linear within each cell.
+            let (j, ty) = self.ys.cell[y];
             self.row_nodes.clear();
             self.row_nodes.extend(
                 self.blended[j * gw..(j + 1) * gw]
@@ -1092,31 +1139,33 @@ impl PlaneSweep {
                     .zip(&self.blended[(j + 1) * gw..(j + 2) * gw])
                     .map(|(a, b)| [a[0] + (b[0] - a[0]) * ty, a[1] + (b[1] - a[1]) * ty]),
             );
-            let warped = &mut self.padded[(y + radius) * stride + radius..][..width];
-            let seen = &mut self.seen[y * width..(y + 1) * width];
-            let tile_row = (y / TILE) * width.div_ceil(TILE);
-            for i in 0..gw - 1 {
-                let (x0, x1) = (self.xs.nodes[i], self.xs.nodes[i + 1]);
-                // A grid cell lies within one tile (cells and tiles both start at
-                // multiples of the grid step, the tiles of 16 pixels).
-                if !self.warp_on[tile_row + x0 / TILE] {
-                    continue;
-                }
-                let last = if i + 2 == gw { x1 + 1 } else { x1 };
-                let (a, b) = (self.row_nodes[i], self.row_nodes[i + 1]);
-                let span = (x1 - x0).max(1) as f32;
-                let step = [(b[0] - a[0]) / span, (b[1] - a[1]) / span];
-                for x in x0..last {
-                    let t = (x - x0) as f32;
-                    let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
-                    // NaN fails every comparison.
-                    if px >= 0.0 && py >= 0.0 && px <= max_x && py <= max_y {
-                        warped[x] = sample_raw(data, image_stride, (width, height), px, py);
-                        seen[x] = true;
+            let warped_row = (y + radius) * stride + radius;
+            for &(x0, x1) in spans {
+                // The grid cells the span crosses, each cut to the span (the
+                // last cell takes its far node too).
+                for i in self.xs.cell[x0].0..=self.xs.cell[x1 - 1].0 {
+                    let (cell_x0, cell_x1) = (self.xs.nodes[i], self.xs.nodes[i + 1]);
+                    let last = if i + 2 == gw { cell_x1 + 1 } else { cell_x1 };
+                    let (xa, xb) = (x0.max(cell_x0), x1.min(last));
+                    let (a, b) = (self.row_nodes[i], self.row_nodes[i + 1]);
+                    let span = (cell_x1 - cell_x0).max(1) as f32;
+                    let step = [(b[0] - a[0]) / span, (b[1] - a[1]) / span];
+                    for x in xa..xb {
+                        let t = (x - cell_x0) as f32;
+                        let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
+                        // NaN fails every comparison.
+                        let inside = px >= 0.0 && py >= 0.0 && px <= max_x && py <= max_y;
+                        self.padded[warped_row + x] = if inside {
+                            sample_raw(data, image_stride, (width, height), px, py)
+                        } else {
+                            0
+                        };
+                        self.seen[y * width + x] = inside;
                     }
                 }
             }
         }
+        self.warp = warp;
         let bits = census_bits(config.census_radius) as u16;
         replicate_border(&mut self.padded, width, height, config.census_radius);
         census_distances(
@@ -1127,17 +1176,25 @@ impl PlaneSweep {
             config.census_radius,
             &self.seen,
             bits,
-            TILE,
-            &self.warp_on,
+            &self.needed,
             &mut self.row_sums,
             &mut self.distances,
         );
-        box_sum(
+        self.merge_costs(width, height, k, config.cost_radius);
+    }
+
+    /// The box sums of the census distances over the active pixels, and the
+    /// merge of view `v`'s costs into each active pixel's `k` best (see
+    /// `view_cost`).
+    fn merge_costs(&mut self, width: usize, height: usize, k: usize, cost_radius: usize) {
+        let pixels = width * height;
+        box_span_sums(
             &self.distances,
             width,
             height,
-            config.cost_radius,
-            &mut self.box_scratch,
+            cost_radius,
+            &self.active,
+            &mut self.box_cols,
             &mut self.boxed,
         );
         // Merge into each pixel's ascending list of its `k` best costs.
@@ -1145,34 +1202,23 @@ impl PlaneSweep {
         // it is. The costs go in `carry`, then each list slot takes the
         // smaller of its value and the carry, and keeps the larger.
         self.carry.resize(pixels, 0);
-        for (((c, &sum), &seen), n) in self
-            .carry
-            .iter_mut()
-            .zip(&self.boxed)
-            .zip(&self.seen)
-            .zip(&mut self.counts)
-        {
-            *n += u8::from(seen);
-            *c = if seen {
-                self.scale[usize::from(sum)] as i16
-            } else {
-                UNSEEN_LIST
-            };
-        }
-        // Pixels outside the searched tiles offer the largest cost as well.
-        let tiles_x = width.div_ceil(TILE);
-        for (t, _) in self.tile_on.iter().enumerate().filter(|(_, on)| !**on) {
-            let (ty, tx) = (t / tiles_x, t % tiles_x);
-            for y in ty * TILE..((ty + 1) * TILE).min(height) {
-                let (x0, x1) = (tx * TILE, ((tx + 1) * TILE).min(width));
-                self.carry[y * width + x0..y * width + x1].fill(UNSEEN_LIST);
+        for y in 0..height {
+            for &(x0, x1) in self.active.row(y) {
+                let range = y * width + x0..y * width + x1;
+                for i in range.clone() {
+                    let seen = self.seen[i];
+                    self.counts[i] += u8::from(seen);
+                    self.carry[i] = if seen {
+                        self.scale[usize::from(self.boxed[i])] as i16
+                    } else {
+                        UNSEEN_LIST
+                    };
+                }
+                for j in 0..k {
+                    let best = &mut self.best[j * pixels + range.start..j * pixels + range.end];
+                    merge_slot(&mut self.carry[range.clone()], best);
+                }
             }
-        }
-        for j in 0..k {
-            merge_slot(
-                &mut self.carry,
-                &mut self.best[j * pixels..(j + 1) * pixels],
-            );
         }
     }
 }

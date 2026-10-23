@@ -2,6 +2,8 @@
 
 use alloc::vec::Vec;
 
+use crate::sweep::spans::RowSpans;
+
 /// Largest census radius: a 7x7 window, 48 bits.
 pub const MAX_CENSUS_RADIUS: usize = 3;
 
@@ -78,9 +80,8 @@ pub(crate) fn census_planes(
 
 /// The census Hamming distance per pixel of a padded warped image against
 /// the reference's census planes ([`census_planes`]), into `out`: the number
-/// of differing bits, `bits` where `seen` is false. Only the pixels of the
-/// `tile`-pixel tiles marked in `tile_on` (`tiles_x` across) are computed;
-/// the rest of `out` is left as it was.
+/// of differing bits, `bits` where `seen` is false. Only the pixels of
+/// `spans` are computed; the rest of `out` is left as it was.
 #[cfg_attr(
     any(feature = "simd", feature = "x86", feature = "neon"),
     allow(dead_code)
@@ -93,25 +94,18 @@ pub(crate) fn census_distances_scalar(
     radius: usize,
     seen: &[bool],
     bits: u16,
-    tile: usize,
-    tile_on: &[bool],
+    spans: &RowSpans,
     acc: &mut Vec<u8>,
     out: &mut Vec<u16>,
 ) {
     let stride = width + 2 * radius;
     out.resize(width * height, 0);
     // The census has at most 48 bits, so a byte per row sum is exact.
-    acc.resize(width, 0);
-    let tiles_x = width.div_ceil(tile);
     for y in 0..height {
-        for tx in 0..tiles_x {
-            if !tile_on[(y / tile) * tiles_x + tx] {
-                continue;
-            }
-            let (x0, x1) = (tx * tile, ((tx + 1) * tile).min(width));
+        for &(x0, x1) in spans.row(y) {
             let len = x1 - x0;
-            let acc = &mut acc[..len];
-            acc.fill(0);
+            acc.clear();
+            acc.resize(len, 0);
             let centre = &padded[(y + radius) * stride + radius + x0..][..len];
             for (plane, (dy, dx)) in window_offsets(radius).enumerate() {
                 let at = (y as isize + radius as isize + dy) as usize * stride;
@@ -148,83 +142,126 @@ pub(crate) fn census_bits(radius: usize) -> u32 {
     side * side - 1
 }
 
-/// The kept buffers of [`box_sum`].
-#[derive(Clone, Debug, Default)]
-pub(crate) struct BoxScratch {
-    rows: Vec<u16>,
-    sums: Vec<u32>,
-    /// The vector kernel's rows, padded row and sums (`i16` lanes).
-    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
-    pub(crate) wide_rows: Vec<i16>,
-    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
-    pub(crate) wide_padded: Vec<i16>,
-    #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
-    pub(crate) wide_sums: Vec<i16>,
-}
-
-/// The `(2 radius + 1)^2` box sums (see [`box_sum_scalar`]), on the vector
-/// kernels when the build has them.
-#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
-pub(crate) use crate::vector::box_sum;
-/// The `(2 radius + 1)^2` box sums (see [`box_sum_scalar`]).
-#[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
-pub(crate) use box_sum_scalar as box_sum;
-
-/// The `(2 radius + 1)^2` box sums of a tight `width x height` map, rows
-/// and columns clamped at the border.
-#[cfg_attr(
-    any(feature = "simd", feature = "x86", feature = "neon"),
-    allow(dead_code)
-)]
-pub(crate) fn box_sum_scalar(
+/// The `(2 radius + 1)^2` box sums of `src` (a `width x height` map, rows and
+/// columns clamped at the border) at the pixels of `spans`, into `out`; the
+/// rest of `out` is left as it was. `cols` is scratch.
+pub(crate) fn box_span_sums(
     src: &[u16],
     width: usize,
     height: usize,
     radius: usize,
-    scratch: &mut BoxScratch,
+    spans: &RowSpans,
+    cols: &mut Vec<u32>,
     out: &mut Vec<u16>,
 ) {
-    let BoxScratch { rows, sums, .. } = scratch;
-    out.clear();
     out.resize(width * height, 0);
-    if radius == 0 {
-        out.copy_from_slice(&src[..width * height]);
-        return;
-    }
-    rows.clear();
-    rows.resize(width * height, 0);
-    let r = radius as isize;
     let (w, h) = (width as isize, height as isize);
-    for (src_row, dst_row) in src.chunks_exact(width).zip(rows.chunks_exact_mut(width)) {
-        let mut sum: u32 = (-r..=r)
-            .map(|dx| u32::from(src_row[dx.clamp(0, w - 1) as usize]))
-            .sum();
-        dst_row[0] = sum as u16;
-        for x in 1..w {
-            sum += u32::from(src_row[(x + r).min(w - 1) as usize]);
-            sum -= u32::from(src_row[(x - r - 1).max(0) as usize]);
-            dst_row[x as usize] = sum as u16;
+    let r = radius as isize;
+    for y in 0..height {
+        for &(x0, x1) in spans.row(y) {
+            if radius == 0 {
+                out[y * width + x0..y * width + x1]
+                    .copy_from_slice(&src[y * width + x0..y * width + x1]);
+                continue;
+            }
+            // Column sums over the window's rows, for the columns the window
+            // of the span reads (`x0 - r` to `x1 + r`, clamped).
+            let len = (x1 - x0) + 2 * radius;
+            cols.clear();
+            cols.resize(len, 0);
+            let inside = x0 >= radius && x1 + radius <= width;
+            for dy in -r..=r {
+                let row = (y as isize + dy).clamp(0, h - 1) as usize * width;
+                if inside {
+                    let window = &src[row + x0 - radius..row + x1 + radius];
+                    for (c, &v) in cols.iter_mut().zip(window) {
+                        *c += u32::from(v);
+                    }
+                } else {
+                    for (j, c) in cols.iter_mut().enumerate() {
+                        let x = (x0 as isize - r + j as isize).clamp(0, w - 1) as usize;
+                        *c += u32::from(src[row + x]);
+                    }
+                }
+            }
+            // The window's sum slides along the span.
+            let mut sum: u32 = cols[..2 * radius + 1].iter().sum();
+            for i in 0..x1 - x0 {
+                out[y * width + x0 + i] = sum as u16;
+                if i + 1 < x1 - x0 {
+                    sum = sum + cols[i + 2 * radius + 1] - cols[i];
+                }
+            }
         }
     }
-    sums.clear();
-    sums.resize(width, 0);
-    for dy in -r..=r {
-        let row = &rows[dy.clamp(0, h - 1) as usize * width..][..width];
-        for (s, &v) in sums.iter_mut().zip(row) {
-            *s += u32::from(v);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The box sums of `src` by direct summation over the clamped window.
+    fn naive(src: &[u16], width: usize, height: usize, radius: usize) -> Vec<u16> {
+        let r = radius as isize;
+        let mut out = vec![0u16; width * height];
+        for y in 0..height {
+            for x in 0..width {
+                let mut sum = 0u32;
+                for dy in -r..=r {
+                    for dx in -r..=r {
+                        let yy = (y as isize + dy).clamp(0, height as isize - 1) as usize;
+                        let xx = (x as isize + dx).clamp(0, width as isize - 1) as usize;
+                        sum += u32::from(src[yy * width + xx]);
+                    }
+                }
+                out[y * width + x] = sum as u16;
+            }
         }
+        out
     }
-    out[..width]
-        .iter_mut()
-        .zip(sums.iter())
-        .for_each(|(o, &s)| *o = s as u16);
-    for y in 1..h {
-        let add = &rows[(y + r).min(h - 1) as usize * width..][..width];
-        let sub = &rows[(y - r - 1).max(0) as usize * width..][..width];
-        let dst = &mut out[y as usize * width..][..width];
-        for (((s, &a), &b), o) in sums.iter_mut().zip(add).zip(sub).zip(dst) {
-            *s = *s + u32::from(a) - u32::from(b);
-            *o = *s as u16;
+
+    #[test]
+    fn span_box_sums_match_the_clamped_window() {
+        let mut seed = 0x1357_9bdf_2468_ace0u64;
+        for &(width, height) in &[(37usize, 19usize), (16, 5), (5, 7), (1, 3), (33, 1)] {
+            let src: Vec<u16> = (0..width * height)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    ((seed >> 24) % 49) as u16
+                })
+                .collect();
+            let expected_full = |radius| naive(&src, width, height, radius);
+            for radius in 0..=2usize {
+                // Every span of a row pattern: whole rows, and two pieces per row.
+                let mut spans = RowSpans::default();
+                spans.clear();
+                for _ in 0..height {
+                    if width >= 2 {
+                        spans.push((0, width / 2));
+                        spans.push((width / 2 + 1, width));
+                    } else {
+                        spans.push((0, width));
+                    }
+                    spans.end_row();
+                }
+                let mut out = vec![7u16; width * height];
+                let mut cols = Vec::new();
+                box_span_sums(&src, width, height, radius, &spans, &mut cols, &mut out);
+                let expected = expected_full(radius);
+                for y in 0..height {
+                    for &(x0, x1) in spans.row(y) {
+                        for x in x0..x1 {
+                            assert_eq!(
+                                out[y * width + x],
+                                expected[y * width + x],
+                                "{width}x{height} radius {radius} at ({x}, {y})"
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 }

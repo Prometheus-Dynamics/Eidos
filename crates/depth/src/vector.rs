@@ -10,14 +10,15 @@ use alloc::vec::Vec;
 
 use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x, dispatch};
 
-use crate::census::{BoxScratch, MAX_CENSUS_RADIUS, census_bits};
+use crate::census::{MAX_CENSUS_RADIUS, census_bits};
 use crate::sgm::{Directions, PathRows, SgmPaths};
+use crate::sweep::spans::RowSpans;
 
 /// The census window's neighbours at the largest radius.
 const MAX_OFFSETS: usize = (2 * MAX_CENSUS_RADIUS + 1) * (2 * MAX_CENSUS_RADIUS + 1) - 1;
 
-/// The census distances of the pixels of the searched tiles (`tile_on`),
-/// the scalar `census::census_distances` result bit for bit.
+/// The census distances of the pixels of `spans`, the scalar
+/// `census::census_distances_scalar` result bit for bit.
 pub(crate) fn census_distances(
     reference: &[u8],
     padded: &[u8],
@@ -26,8 +27,7 @@ pub(crate) fn census_distances(
     radius: usize,
     seen: &[bool],
     bits: u16,
-    tile: usize,
-    tile_on: &[bool],
+    spans: &RowSpans,
     _acc: &mut Vec<u8>,
     out: &mut Vec<u16>,
 ) {
@@ -61,21 +61,10 @@ pub(crate) fn census_distances(
         row: 0,
         span: (0, 0),
     };
-    let tiles_x = width.div_ceil(tile);
     for y in 0..height {
         job.row = y;
-        let on = &tile_on[(y / tile) * tiles_x..][..tiles_x];
-        let mut tx = 0;
-        while tx < tiles_x {
-            if !on[tx] {
-                tx += 1;
-                continue;
-            }
-            let first = tx;
-            while tx < tiles_x && on[tx] {
-                tx += 1;
-            }
-            job.span = (first * tile, (tx * tile).min(width));
+        for &span in spans.row(y) {
+            job.span = span;
             dispatch_job(&mut job);
         }
     }
@@ -276,118 +265,6 @@ pub(crate) fn merge_slot(carry: &mut [i16], best: &mut [i16]) {
     let _ = dispatch(Job { carry, best });
 }
 
-/// The `(2 radius + 1)^2` box sums of a tight `width x height` map of values
-/// at most `i16::MAX / (2 radius + 1)^2` (census distances are at most 48),
-/// on the lanes of `V` (see `census::box_sum_scalar`): each row is summed
-/// over its window across the padded row, then the rows over the window's
-/// height, both in whole registers with the scalar ends.
-pub(crate) fn box_sum(
-    src: &[u16],
-    width: usize,
-    height: usize,
-    radius: usize,
-    scratch: &mut BoxScratch,
-    out: &mut Vec<u16>,
-) {
-    out.clear();
-    out.resize(width * height, 0);
-    if radius == 0 {
-        out.copy_from_slice(&src[..width * height]);
-        return;
-    }
-    let side = 2 * radius + 1;
-    debug_assert!(src.iter().all(|&v| usize::from(v) * side * side <= 0x7FFF));
-    let _ = dispatch(BoxJob {
-        src,
-        width,
-        height,
-        radius,
-        scratch,
-        out,
-    });
-}
-
-/// One box sum's inputs and output (see [`box_sum`]).
-struct BoxJob<'a> {
-    src: &'a [u16],
-    width: usize,
-    height: usize,
-    radius: usize,
-    scratch: &'a mut BoxScratch,
-    out: &'a mut Vec<u16>,
-}
-
-impl U8Kernel for BoxJob<'_> {
-    type Output = ();
-    #[inline(always)]
-    fn run<V: U8x>(self) {
-        let BoxJob {
-            src,
-            width: w,
-            height: h,
-            radius,
-            scratch,
-            out,
-        } = self;
-        let side = 2 * radius + 1;
-        let lanes = <V::I16 as I16x>::LANES;
-        let BoxScratch {
-            wide_rows: rows,
-            wide_padded: padded,
-            wide_sums: sums,
-            ..
-        } = scratch;
-        // Each row's window sums, from the row padded by `radius` replicated
-        // pixels at both ends.
-        rows.clear();
-        rows.resize(w * h, 0);
-        padded.clear();
-        padded.resize(w + 2 * radius, 0);
-        for (src_row, dst_row) in src.chunks_exact(w).zip(rows.chunks_exact_mut(w)) {
-            for (p, &v) in padded[radius..radius + w].iter_mut().zip(src_row) {
-                *p = v as i16;
-            }
-            let (first, last) = (padded[radius], padded[radius + w - 1]);
-            padded[..radius].fill(first);
-            padded[radius + w..].fill(last);
-            let mut x = 0;
-            while x + lanes <= w {
-                let mut acc = <V::I16 as I16x>::load(&padded[x..]);
-                for k in 1..side {
-                    acc = acc.wrapping_add(<V::I16 as I16x>::load(&padded[x + k..]));
-                }
-                acc.store(&mut dst_row[x..]);
-                x += lanes;
-            }
-            for x in x..w {
-                dst_row[x] = padded[x..x + side].iter().sum();
-            }
-        }
-        // The rows summed over the window's height, rows clamped at the
-        // border.
-        sums.clear();
-        sums.resize(w * h, 0);
-        for y in 0..h {
-            let row_at = |dy: usize| (y + dy).saturating_sub(radius).min(h - 1) * w;
-            let mut x = 0;
-            while x + lanes <= w {
-                let mut acc = <V::I16 as I16x>::load(&rows[row_at(0) + x..]);
-                for dy in 1..side {
-                    acc = acc.wrapping_add(<V::I16 as I16x>::load(&rows[row_at(dy) + x..]));
-                }
-                acc.store(&mut sums[y * w + x..]);
-                x += lanes;
-            }
-            for x in x..w {
-                sums[y * w + x] = (0..side).map(|dy| rows[row_at(dy) + x]).sum();
-            }
-        }
-        for (o, &s) in out.iter_mut().zip(sums.iter()) {
-            *o = s as u16;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,34 +279,8 @@ mod tests {
     }
 
     #[test]
-    fn box_sums_and_merge_match_scalar() {
-        use crate::census::{BoxScratch, box_sum_scalar};
+    fn merge_matches_scalar() {
         let mut seed = 0x0bad_5eed_1234_5678u64;
-        for &(width, height) in &[(37usize, 19usize), (16, 5), (5, 7), (1, 3), (33, 1)] {
-            for radius in 0..=2usize {
-                let src: Vec<u16> = (0..width * height)
-                    .map(|_| u16::from(noise(&mut seed) % 49))
-                    .collect();
-                let (mut a, mut b) = (Vec::new(), Vec::new());
-                box_sum_scalar(
-                    &src,
-                    width,
-                    height,
-                    radius,
-                    &mut BoxScratch::default(),
-                    &mut a,
-                );
-                box_sum(
-                    &src,
-                    width,
-                    height,
-                    radius,
-                    &mut BoxScratch::default(),
-                    &mut b,
-                );
-                assert_eq!(a, b, "box {width}x{height} radius {radius}");
-            }
-        }
         for len in [1usize, 7, 16, 37, 64] {
             let carry0: Vec<i16> = (0..len)
                 .map(|_| {
@@ -565,6 +416,8 @@ mod tests {
                 let tile_on: Vec<bool> = (0..tiles_x * tiles_y)
                     .map(|_| noise(&mut seed) & 1 == 1)
                     .collect();
+                let mut spans = RowSpans::default();
+                spans.set_tiles(&tile_on, tiles_x, tile, width, height);
                 let seen: Vec<bool> = (0..width * height)
                     .map(|_| noise(&mut seed) & 3 != 0)
                     .collect();
@@ -580,8 +433,7 @@ mod tests {
                     radius,
                     &seen,
                     bits,
-                    tile,
-                    &tile_on,
+                    &spans,
                     &mut a,
                     &mut scalar_out,
                 );
@@ -593,8 +445,7 @@ mod tests {
                     radius,
                     &seen,
                     bits,
-                    tile,
-                    &tile_on,
+                    &spans,
                     &mut b,
                     &mut vector_out,
                 );
