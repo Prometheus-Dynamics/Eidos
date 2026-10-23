@@ -25,14 +25,19 @@
 //! - `--reference-kind synth`: FILE is a scene.json; the reference poses are
 //!   `gt_poses.json` next to it. `map`: FILE is an offline map with
 //!   `smoothed` camera poses and `tags` in the map frame.
+#![allow(unsafe_code)]
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
+use std::time::{Duration, Instant};
 
 use eidos_aruco::{
-    ArucoDictionaryKind, IntrinsicsSigma, MultiTagPoseArgs, MultiTagPoseEstimator, PoseUncertainty,
-    TagCornersArgs, TagPoseEstimator, TagPoseSolutions, multi_tag_covariance_with,
-    pose_covariance_with,
+    ArucoDictionaryKind, IntrinsicsSigma, MultiTagCovarianceScratch, MultiTagPoseArgs,
+    MultiTagPoseEstimator, PoseUncertainty, TagCornersArgs, TagPoseEstimator, TagPoseSolutions,
+    multi_tag_covariance_with, multi_tag_covariance_with_scratch, pose_covariance_with,
 };
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
@@ -66,6 +71,112 @@ struct Args {
     layout_until: usize,
     /// Drops the layout's placement covariances (the tags are taken exact).
     no_placement: bool,
+    /// Times each stage per frame (detect, single solve and covariance,
+    /// multi solve and covariance) with the node's calls and counts the heap
+    /// allocations of each; writes no rows.
+    timing: bool,
+}
+
+/// Counts heap allocation calls made on this thread.
+struct CountingAllocator;
+
+thread_local! {
+    static ALLOCATIONS: Cell<u64> = const { Cell::new(0) };
+}
+
+fn note_allocation() {
+    let _ = ALLOCATIONS.try_with(|count| count.set(count.get() + 1));
+}
+
+// Forwards every call to the system allocator, counting the allocating ones.
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        note_allocation();
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
+        note_allocation();
+        unsafe { System.alloc_zeroed(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        note_allocation();
+        unsafe { System.realloc(ptr, layout, new_size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static GLOBAL: CountingAllocator = CountingAllocator;
+
+fn allocations() -> u64 {
+    ALLOCATIONS.try_with(Cell::get).unwrap_or(0)
+}
+
+/// Per-stage wall times and allocation counts, one sample per frame.
+#[derive(Default)]
+struct StageTimes {
+    names: Vec<&'static str>,
+    micros: Vec<Vec<f64>>,
+    allocs: Vec<Vec<u64>>,
+}
+
+impl StageTimes {
+    fn new(names: &[&'static str]) -> Self {
+        Self {
+            names: names.to_vec(),
+            micros: vec![Vec::new(); names.len()],
+            allocs: vec![Vec::new(); names.len()],
+        }
+    }
+
+    /// Runs `body`, recording its time and allocations as stage `index`.
+    fn timed<R>(&mut self, index: usize, body: impl FnOnce() -> R) -> R {
+        let start = Instant::now();
+        let before = allocations();
+        let result = body();
+        let spent: Duration = start.elapsed();
+        self.micros[index].push(spent.as_secs_f64() * 1e6);
+        self.allocs[index].push(allocations() - before);
+        result
+    }
+
+    fn report(&self, warm: usize) {
+        println!(
+            "stage            n     p50 us     p90 us     p99 us     max us   allocs/frame mean  max"
+        );
+        for (i, name) in self.names.iter().enumerate() {
+            let mut times: Vec<f64> = self.micros[i].iter().skip(warm).copied().collect();
+            let allocs: Vec<u64> = self.allocs[i].iter().skip(warm).copied().collect();
+            if times.is_empty() {
+                continue;
+            }
+            times.sort_by(f64::total_cmp);
+            let pct = |q: f64| times[((times.len() - 1) as f64 * q).round() as usize];
+            let mean_allocs = allocs.iter().sum::<u64>() as f64 / allocs.len() as f64;
+            println!(
+                "{name:<14} {:>5} {:>10.1} {:>10.1} {:>10.1} {:>10.1} {:>12.2} {:>5}",
+                times.len(),
+                pct(0.5),
+                pct(0.9),
+                pct(0.99),
+                times[times.len() - 1],
+                mean_allocs,
+                allocs.iter().max().copied().unwrap_or(0),
+            );
+            // Allocation calls per 500-frame block: a steady state reads zero
+            // after the first blocks.
+            let blocks: Vec<u64> = self.allocs[i]
+                .chunks(500)
+                .map(|block| block.iter().sum())
+                .collect();
+            println!("{:<14} allocs per 500 frames: {blocks:?}", "");
+        }
+    }
 }
 
 /// `NAME=FLOOR/INTRINSICS/SIZE[/PLACE_M/PLACE_RAD]`: the corner floor in px,
@@ -132,6 +243,7 @@ fn parse_args() -> Result<Args, BoxError> {
         layout: None,
         layout_until: usize::MAX,
         no_placement: false,
+        timing: false,
     };
     while let Some(flag) = it.next() {
         let mut value = || it.next().ok_or_else(|| format!("{flag} needs a value"));
@@ -147,6 +259,7 @@ fn parse_args() -> Result<Args, BoxError> {
             "--layout" => args.layout = Some(value()?),
             "--layout-placed-until" => args.layout_until = value()?.parse()?,
             "--no-placement" => args.no_placement = true,
+            "--timing" => args.timing = true,
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
@@ -581,9 +694,80 @@ fn main() -> Result<(), BoxError> {
     let mut frame = 0usize;
     let mut detections = 0usize;
     let mut scored_single = 0usize;
+    const WARM_FRAMES: usize = 10;
+    let mut stages = StageTimes::new(&[
+        "detect",
+        "single_solve",
+        "single_cov",
+        "multi_solve",
+        "multi_cov",
+    ]);
+    let mut scratch = MultiTagCovarianceScratch::default();
+    let mut multi_cov_frames = 0usize;
     while frame < args.frames && source.next(&mut pixels) {
         let l = lease(&pixels, frame)?;
         let level = l.pyramid_level(1).ok_or("level")?;
+        if args.timing {
+            stages.timed(0, || {
+                detector.apply_into(TrackedTagArgs { frame: &l, level }, &mut out)
+            })?;
+            let detections_here = &out.validated.kept;
+            let refined = &out.refined;
+            stages.timed(1, || {
+                single.apply_solutions_into(
+                    TagCornersArgs {
+                        detections: detections_here,
+                        corners: Some(refined),
+                        calibration: &calibration,
+                    },
+                    &mut solutions,
+                )
+            })?;
+            let single_sigma: Vec<f64> = solutions
+                .items
+                .iter()
+                .map(|item| item.residual_corner_sigma_px())
+                .collect();
+            for (item, sigma) in solutions.items.iter().zip(single_sigma) {
+                stages.timed(2, || {
+                    std::hint::black_box(item.covariances_with(
+                        &calibration,
+                        tag_size as f32,
+                        sigma,
+                        &PoseUncertainty::default(),
+                    ))
+                });
+            }
+            stages.timed(3, || {
+                multi.apply_into(
+                    MultiTagPoseArgs {
+                        tags: TagCornersArgs {
+                            detections: detections_here,
+                            corners: Some(refined),
+                            calibration: &calibration,
+                        },
+                        extrinsics: None,
+                    },
+                    &mut multi_out,
+                )
+            })?;
+            if multi_out.valid {
+                let sigma = multi_out.corner_sigma_px();
+                multi_cov_frames += 1;
+                stages.timed(4, || {
+                    std::hint::black_box(multi_tag_covariance_with_scratch(
+                        &multi_out,
+                        &known,
+                        &calibration,
+                        sigma,
+                        &PoseUncertainty::default(),
+                        &mut scratch,
+                    ))
+                });
+            }
+            frame += 1;
+            continue;
+        }
         detector.apply_into(TrackedTagArgs { frame: &l, level }, &mut out)?;
         let detections_here = &out.validated.kept;
         let refined = &out.refined;
@@ -716,6 +900,13 @@ fn main() -> Result<(), BoxError> {
         frame += 1;
     }
     file.flush()?;
+    if args.timing {
+        println!(
+            "frames {frame} (warm-up {WARM_FRAMES} skipped), multi covariance frames {multi_cov_frames}"
+        );
+        stages.report(WARM_FRAMES);
+        return Ok(());
+    }
     eprintln!("frames {frame}, detections {detections}, scored single poses {scored_single}");
     Ok(())
 }
