@@ -198,17 +198,33 @@ impl TagPoseSolution {
         corner_sigma_px: f64,
         uncertainty: &PoseUncertainty,
     ) -> Option<PoseCovariance> {
+        self.covariances_with(calibration, tag_size_meters, corner_sigma_px, uncertainty)
+            .0
+    }
+
+    /// The better pose's covariance ([`Self::covariance_best_with`]) and the
+    /// other pose's single-branch covariance
+    /// ([`Self::covariance_alternative_with`]) from one pass over both poses:
+    /// the mixture needs the other pose's covariance, which is then not
+    /// computed twice.
+    pub fn covariances_with(
+        &self,
+        calibration: &CameraCalibration,
+        tag_size_meters: f32,
+        corner_sigma_px: f64,
+        uncertainty: &PoseUncertainty,
+    ) -> (Option<PoseCovariance>, Option<PoseCovariance>) {
         let side = f64::from(tag_size_meters);
         let best = self.solution.best.camera_from_object;
-        let own = pose_covariance_with(best, side, calibration, corner_sigma_px, uncertainty)?;
+        let own = pose_covariance_with(best, side, calibration, corner_sigma_px, uncertainty);
         let Some(alternative) = self.solution.alternative else {
-            return Some(own);
+            return (own, None);
         };
         let other_pose = alternative.camera_from_object;
-        let Some(other) =
-            pose_covariance_with(other_pose, side, calibration, corner_sigma_px, uncertainty)
-        else {
-            return Some(own);
+        let other =
+            pose_covariance_with(other_pose, side, calibration, corner_sigma_px, uncertainty);
+        let (Some(own), Some(other)) = (own, other) else {
+            return (own, other);
         };
         let floor = uncertainty.corner_floor_px;
         let v = corner_sigma_px * corner_sigma_px + floor * floor;
@@ -222,7 +238,7 @@ impl TagPoseSolution {
                 out[a][b] = (1.0 - weight) * own[a][b] + weight * (other[a][b] + d[a] * d[b]);
             }
         }
-        Some(out)
+        (Some(out), Some(other))
     }
 
     /// The covariance of the other pose; see [`Self::covariance_best`].

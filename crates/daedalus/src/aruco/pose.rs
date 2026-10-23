@@ -307,50 +307,48 @@ pub fn pose(
     } = state;
     let estimator = stage.get(config, PoseConfig::estimator);
     let (calibration, status) = resolve_camera(camera, detections);
-    let uncertainty = config.uncertainty(camera.as_ref(), &resolve_camera(camera, detections).0)?;
+    let uncertainty = config.uncertainty(camera.as_ref(), &calibration)?;
     let tag_size = config.tag_size_m as f32;
-    let solutions = solutions
-        .fill(
-            || Ok(TagPoseSolutions::default()),
-            |out| {
-                estimator.apply_solutions_into(
-                    TagCornersArgs {
-                        detections: &detections.detections,
-                        corners: refined_corners.map(|refined| &refined.corners),
-                        calibration: &calibration,
-                    },
-                    &mut out.solutions,
-                )?;
-                if let Some(status) = status {
-                    out.solutions.status = status;
-                }
-                out.covariances.clear();
-                out.covariances
-                    .extend(out.solutions.items.iter().map(|item| {
-                        item.covariance_best_with(
+    let solutions =
+        solutions
+            .fill(
+                || Ok(TagPoseSolutions::default()),
+                |out| {
+                    estimator.apply_solutions_into(
+                        TagCornersArgs {
+                            detections: &detections.detections,
+                            corners: refined_corners.map(|refined| &refined.corners),
+                            calibration: &calibration,
+                        },
+                        &mut out.solutions,
+                    )?;
+                    if let Some(status) = status {
+                        out.solutions.status = status;
+                    }
+                    // Both poses' covariances from one pass per detection (the
+                    // better pose's mixture needs the other's).
+                    out.covariances.clear();
+                    out.alternative_covariances.clear();
+                    for item in &out.solutions.items {
+                        let (best, alternative) = item.covariances_with(
                             &calibration,
                             tag_size,
                             item.residual_corner_sigma_px(),
                             &uncertainty,
-                        )
-                        .map(|covariance| left_in_target(covariance, item.camera_from_tag_best()))
-                    }));
-                out.alternative_covariances.clear();
-                out.alternative_covariances
-                    .extend(out.solutions.items.iter().map(|item| {
-                        let alternative = item.camera_from_tag_alternative()?;
-                        item.covariance_alternative_with(
-                            &calibration,
-                            tag_size,
-                            item.residual_corner_sigma_px(),
-                            &uncertainty,
-                        )
-                        .map(|covariance| left_in_target(covariance, alternative))
-                    }));
-                Ok::<(), EidosError>(())
-            },
-        )
-        .map_err(node_error)?;
+                        );
+                        out.covariances.push(best.map(|covariance| {
+                            left_in_target(covariance, item.camera_from_tag_best())
+                        }));
+                        out.alternative_covariances
+                            .push(alternative.and_then(|covariance| {
+                                item.camera_from_tag_alternative()
+                                    .map(|pose| left_in_target(covariance, pose))
+                            }));
+                    }
+                    Ok::<(), EidosError>(())
+                },
+            )
+            .map_err(node_error)?;
     let poses = poses
         .fill(
             || Ok(TagPoses::default()),
@@ -559,7 +557,7 @@ pub fn multi_tag_pose(
     };
     let (calibration, status) = resolve_camera(camera, detections);
     let extrinsics = extrinsics.map(|extrinsics| extrinsics.extrinsics());
-    let uncertainty = config.uncertainty(camera.as_ref(), &resolve_camera(camera, detections).0)?;
+    let uncertainty = config.uncertainty(camera.as_ref(), &calibration)?;
     outputs
         .fill(
             || Ok(MultiTagPose::default()),
