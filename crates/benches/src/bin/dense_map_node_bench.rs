@@ -183,6 +183,8 @@ fn map_pose(index: u64, pose: Option<Se3Transform>, t_ns: i64) -> MapPose {
         state: if pose.is_some() { "tracking" } else { "lost" },
         reason: String::new(),
         estimate,
+        weak: None,
+        camera: None,
         calibration: eidos_mapping::CalibrationInfo::default(),
         alignment: eidos_mapping::AlignmentState {
             aligned: false,
