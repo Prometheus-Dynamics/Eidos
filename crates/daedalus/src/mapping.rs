@@ -166,6 +166,11 @@ pub struct MappingConfig {
         description = "Bytes of deltas the delta log merges since the last snapshot before it truncates."
     )]
     pub delta_log_max_bytes: u32,
+    #[port(
+        default = false,
+        description = "Refine the camera's intrinsics and lens during the map optimization, from the keyframes chosen by spread (prototype; the calibration input, when connected, is the starting point)."
+    )]
+    pub online_calibration: bool,
 }
 
 impl Default for MappingConfig {
@@ -184,6 +189,7 @@ impl Default for MappingConfig {
             placement_step_rad: mapping::DEFAULT_PLACEMENT_STEP_RAD,
             delta_log_max_count: mapping::DEFAULT_DELTA_LOG_DELTAS as u32,
             delta_log_max_bytes: mapping::DEFAULT_DELTA_LOG_BYTES as u32,
+            online_calibration: false,
         }
     }
 }
@@ -972,6 +978,7 @@ fn mapper_config(key: &BuildKey) -> mapping::MapperConfig {
     config.reference = key.layout.as_ref().map(KnownTagPoses::to_known_tags);
     config.placement_step_m = key.config.placement_step_m;
     config.placement_step_rad = key.config.placement_step_rad;
+    config.online_calibration = key.config.online_calibration;
     config.rig_from_camera = key
         .extrinsics
         .as_ref()
@@ -1383,4 +1390,32 @@ pub fn mapping_live_map(
         state.log.reset(snapshot.snapshot.seq);
     }
     Ok((pose, delta, snapshot, timing, delta_log))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn key(config: MappingConfig) -> BuildKey {
+        BuildKey {
+            config,
+            width: 640,
+            height: 400,
+            calibration: None,
+            layout: None,
+            extrinsics: None,
+        }
+    }
+
+    /// `online_calibration` is off by default and reaches the mapper's config.
+    #[test]
+    fn online_calibration_reaches_the_mapper_config() {
+        assert!(!MappingConfig::default().online_calibration);
+        let on = MappingConfig {
+            online_calibration: true,
+            ..MappingConfig::default()
+        };
+        assert!(mapper_config(&key(on)).online_calibration);
+        assert!(!mapper_config(&key(MappingConfig::default())).online_calibration);
+    }
 }

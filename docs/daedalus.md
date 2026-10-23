@@ -830,7 +830,8 @@ snapshot to restart from, so the log truncates for good once a cap is reached.
 
 Config (each value a constant on its port): `tag_size_m` (0.1651),
 `delta_log_max_count` (256) and `delta_log_max_bytes` (1048576), the caps of
-`delta_log`,
+`delta_log`, `online_calibration` (false) to refine the intrinsics and lens during the
+map optimization (`MapperConfig::online_calibration`; a prototype, off by default),
 `dictionary` (`apriltag_36h11`), the tracker's `lk_window` (11), `lk_levels` (4),
 `target_tracks` (250) and `max_corners` (450), `snapshot_hz` (2.0),
 `calibration_frames` (150) and `map_budget_us` (accepted and not enforced until
