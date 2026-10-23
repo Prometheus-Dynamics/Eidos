@@ -636,7 +636,7 @@ impl TrackBench {
         if let Some(out) = log.as_mut() {
             writeln!(
                 out,
-                "frame,every,full,reason,rois,level_pixels,change,ms,detections,full_detections,matched,extra,missed,tracks"
+                "frame,every,full,reason,rois,level_pixels,change,ms,detections,full_detections,matched,extra,missed,tracks,tracked_pass,recovery_rois,recovered,coarse_pixels,coarse_added,fine_pixels,fine_band,fine_added,unreadable,candidate_quads"
             )?;
         }
         Ok(Self {
@@ -854,7 +854,7 @@ impl TrackBench {
             if let Some(out) = self.log.as_mut() {
                 writeln!(
                     out,
-                    "{index},{},{},{},{},{},{},{ms:.4},{},{},{matched},{extra},{missed},{}",
+                    "{index},{},{},{},{},{},{},{ms:.4},{},{},{matched},{extra},{missed},{},{},{},{},{},{},{},{},{},{},{}",
                     tracked.every,
                     u8::from(report.plan.full_search.is_some()),
                     report.plan.full_search.map_or("", FullSearchReason::name),
@@ -864,6 +864,16 @@ impl TrackBench {
                     tracked.out.validated.kept.items.len(),
                     full.len(),
                     report.tracks,
+                    u8::from(report.tracked_pass),
+                    report.recovery_rois,
+                    report.recovered,
+                    report.coarse_pixels,
+                    report.coarse_added,
+                    report.fine_pixels,
+                    report.fine_band.map_or(-1, |b| b as i64),
+                    report.fine_added,
+                    report.unreadable,
+                    report.candidate_quads,
                 )?;
             }
         }
