@@ -1752,6 +1752,8 @@ impl LiveMapper {
                 // within FB_PX is dropped.
                 // Only the forward tracks that could survive the check are
                 // tracked back; the others are dropped either way.
+                let t_back = Instant::now();
+                stages.add_ms(frame, "LK forward", (t_back - t_track).as_secs_f64() * 1e3);
                 back_pts.clear();
                 back_pts.extend(flow_out.iter().filter_map(|o| {
                     let (x, y) = (o.flow.end.x, o.flow.end.y);
@@ -1797,10 +1799,10 @@ impl LiveMapper {
                         tracks[i].alive = false;
                     }
                 }
+                stages.add(frame, "LK backward", t_back);
             }
         }
 
-        stages.add(frame, "track (LK)", t_track);
         let t_pose = Instant::now();
         // The pose: predicted at constant velocity, or from the tags when
         // there is no prediction; then refined on everything mapped in view.

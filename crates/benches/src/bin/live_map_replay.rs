@@ -38,7 +38,7 @@ use eidos_calibration::{
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_mapping::{
     CalibrationConfig, CameraSetup, FrameInput, GreyView, LiveMapper, MapRun, MapperConfig,
-    PoseEstimate, TagCalibrator,
+    PoseEstimate, StageLog, TagCalibrator,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -525,6 +525,7 @@ fn run(args: Args) -> Result<(), BoxError> {
     eprintln!("failures: {failures:?}");
     eprintln!("stages ({}, one core):", std::env::consts::ARCH);
     stage_ms.report(frame);
+    stage_table(&stage_ms, frame, &frame_ms);
     let map_total: f64 = map_runs.iter().map(|m| m.1).sum();
     eprintln!(
         "map optimizations: {} runs, {:.1} s in total, last rms {:.3} px",
@@ -792,4 +793,48 @@ fn parse_ranges(spec: Option<&str>) -> Vec<(usize, usize)> {
             Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
         })
         .collect()
+}
+
+/// The per-frame profile: each stage's milliseconds over every frame (a frame
+/// the stage does not run in counts 0) and over the frames it runs in, as
+/// p50, p90 and max, plus the frame total over the frames the mapper ran.
+fn stage_table(stages: &StageLog, frames: usize, frame_ms: &[f64]) {
+    fn pct(sorted: &[f64], p: f64) -> f64 {
+        if sorted.is_empty() {
+            return 0.0;
+        }
+        sorted[((sorted.len() - 1) as f64 * p) as usize]
+    }
+    let row = |name: &str, all: &mut Vec<f64>, when: &mut Vec<f64>| {
+        all.sort_by(f64::total_cmp);
+        when.sort_by(f64::total_cmp);
+        eprintln!(
+            "  {name:<18} {:>8.3} {:>8.3} {:>8.3}   {:>8.3} {:>8.3} {:>8.3}   {:>6}",
+            pct(all, 0.5),
+            pct(all, 0.9),
+            pct(all, 1.0),
+            pct(when, 0.5),
+            pct(when, 0.9),
+            pct(when, 1.0),
+            when.len()
+        );
+    };
+    eprintln!("per-frame profile, ms (all frames | when the stage runs, runs):");
+    eprintln!(
+        "  {:<18} {:>8} {:>8} {:>8}   {:>8} {:>8} {:>8}   {:>6}",
+        "stage", "p50", "p90", "max", "p50", "p90", "max", "runs"
+    );
+    let mut total_all = frame_ms.to_vec();
+    let mut total_when = frame_ms.to_vec();
+    row("frame total", &mut total_all, &mut total_when);
+    for (name, samples) in stages.names.iter().zip(&stages.ms) {
+        let mut all = vec![0.0; frames];
+        for (f, ms) in samples {
+            if let Some(slot) = all.get_mut(*f) {
+                *slot += ms;
+            }
+        }
+        let mut when: Vec<f64> = samples.iter().map(|s| s.1).collect();
+        row(name, &mut all, &mut when);
+    }
 }
