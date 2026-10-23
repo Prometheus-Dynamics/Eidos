@@ -6,26 +6,39 @@
 //! ```text
 //! live_map_replay RAW[,RAW...] WIDTH HEIGHT --tag-size METRES
 //!     [--dict 16h5|36h11] [--lens pinhole|fisheye] [--calib-frames N]
-//!     [--frames N] [--intrinsics FILE] [--out live.json]
+//!     [--frames N] [--intrinsics FILE] [--reference LAYOUT.json]
+//!     [--out live.json]
 //! ```
 //!
 //! `--intrinsics FILE` holds a fixed camera (`fx`, `fy`, `cx`, `cy`, `k`:
 //! four distortion terms, as a live output's `camera` object) and skips the
-//! self-calibration. The mapper's behaviour is documented in `eidos-mapping`.
+//! self-calibration. `--reference LAYOUT.json` gives the mapper a known tag
+//! layout (see [`load_reference`] for the format), so its output is in the
+//! layout's frame. The mapper's behaviour is documented in `eidos-mapping`.
+//!
+//! Each `live` entry carries `covariance`: the exported 6x6 covariance of its
+//! pose, 36 values row-major in the reference frame (the layout's frame, or
+//! the map's own frame without a layout), the left perturbation
+//! `exp([w, v]^) * reference_from_camera` with `w` (radians) first, then `v`
+//! (metres). With `--reference` the entry also carries `reference_position`
+//! and `reference_rotation`, the pose that covariance belongs to, and
+//! `aligned`: whether the map was aligned to the layout then (a frame before
+//! that is in the map's own frame); `position` and `rotation` stay in the map's frame.
 
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
 use std::time::Instant;
 
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_calibration::{
-    CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, Point3, Se3Transform,
-    square_object_corners,
+    CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, Point3, Quaternion,
+    Se3Transform, rotation_matrix_from_quaternion, square_object_corners,
 };
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_mapping::{
     CalibrationConfig, CameraSetup, FrameInput, GreyView, LiveMapper, MapRun, MapperConfig,
-    TagCalibrator,
+    PoseEstimate, TagCalibrator,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -68,6 +81,8 @@ struct Args {
     /// Seeds a tiny deterministic image noise (the low bit of one pixel in
     /// 1024 flips per frame), to sample the run-to-run spread of a change.
     noise_seed: Option<u64>,
+    /// A known tag layout from a JSON file (see [`load_reference`]).
+    reference: Option<String>,
 }
 
 /// Flips the low bit of one pixel in every 1024, at an offset drawn from the
@@ -118,6 +133,7 @@ fn parse() -> Result<Args, BoxError> {
         placement_step_m: 0.0,
         placement_step_rad: 0.0,
         noise_seed: None,
+        reference: None,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -137,6 +153,7 @@ fn parse() -> Result<Args, BoxError> {
             "--placement-step-m" => args.placement_step_m = value.parse()?,
             "--placement-step-rad" => args.placement_step_rad = value.parse()?,
             "--noise-seed" => args.noise_seed = Some(value.parse()?),
+            "--reference" => args.reference = Some(value),
             "--tags-off" => {
                 let (a, b) = value.split_once('-').ok_or("--tags-off A-B")?;
                 args.tags_off = Some((a.parse()?, b.parse()?));
@@ -223,6 +240,73 @@ fn load_intrinsics(path: &str, lens: LensModel) -> Result<CameraCalibration, Box
     })
 }
 
+/// A known tag layout from `path`, for `--reference`: a JSON array (or an
+/// object with a `tags` array) of tags, each
+///
+/// ```text
+/// {"id": 8, "side": 0.1651,
+///  "reference_from_tag": {"translation": {"x": 0, "y": 0, "z": 0},
+///                         "rotation": {"w": 1, "x": 0, "y": 0, "z": 0}},
+///  "placement_covariance": [36 values, optional, row-major]}
+/// ```
+///
+/// This is the daedalus `eidos:known_tag_poses` form: the tag's pose in the
+/// reference frame (a point of the tag, in the marker's frame of
+/// `square_object_corners`, goes to `reference_from_tag * point`), the side in
+/// the reference's length unit, and the rotation as a unit quaternion
+/// `(w, x, y, z)`. `placement_covariance` is the left perturbation's 6x6
+/// covariance (rotation first); absent means the tag is exact.
+fn load_reference(path: &str) -> Result<eidos_calibration::KnownTagPoses, BoxError> {
+    let json: serde_json::Value =
+        serde_json::from_reader(std::io::BufReader::new(File::open(path)?))?;
+    let list = json
+        .as_array()
+        .or_else(|| json["tags"].as_array())
+        .ok_or("layout: a tag array")?;
+    let number = |v: &serde_json::Value| v.as_f64().ok_or("layout: a number");
+    let mut tags = Vec::with_capacity(list.len());
+    for tag in list {
+        let pose = &tag["reference_from_tag"];
+        let t = &pose["translation"];
+        let q = &pose["rotation"];
+        let rotation = rotation_matrix_from_quaternion(Quaternion {
+            w: number(&q["w"])?,
+            x: number(&q["x"])?,
+            y: number(&q["y"])?,
+            z: number(&q["z"])?,
+        });
+        let placement = match tag.get("placement_covariance") {
+            None => None,
+            Some(v) if v.is_null() => None,
+            Some(v) => {
+                let values = v
+                    .as_array()
+                    .filter(|a| a.len() == 36)
+                    .ok_or("layout: 36 placement values")?;
+                let mut c = [[0.0; 6]; 6];
+                for (k, value) in values.iter().enumerate() {
+                    c[k / 6][k % 6] = number(value)?;
+                }
+                Some(c)
+            }
+        };
+        tags.push(eidos_calibration::KnownTag {
+            id: tag["id"].as_u64().ok_or("layout: id")? as u32,
+            side: number(&tag["side"])?,
+            reference_from_tag: Se3Transform {
+                rotation,
+                translation: eidos_calibration::Translation3 {
+                    x: number(&t["x"])?,
+                    y: number(&t["y"])?,
+                    z: number(&t["z"])?,
+                },
+            },
+            placement,
+        });
+    }
+    Ok(eidos_calibration::KnownTagPoses::new(tags))
+}
+
 /// Replays the video through the live mapper and writes the JSON record.
 fn run(args: Args) -> Result<(), BoxError> {
     let size = args.width * args.height;
@@ -278,11 +362,17 @@ fn run(args: Args) -> Result<(), BoxError> {
     config.map_budget_us = args.map_budget_us;
     config.placement_step_m = args.placement_step_m;
     config.placement_step_rad = args.placement_step_rad;
+    if let Some(path) = &args.reference {
+        config.reference = Some(load_reference(path)?);
+    }
     let mut mapper = LiveMapper::new(config, setup);
     let mut reader = FrameReader::open(&args)?;
     let mut pixels = vec![0u8; size];
     let started = Instant::now();
     let mut frame = 0usize;
+    // Each posed frame's output as the mapper exports it (reference frame),
+    // at the time it was made: the covariance a consumer would have had.
+    let mut estimates: BTreeMap<usize, (PoseEstimate, bool)> = BTreeMap::new();
     // Tags are the mapper's own detections, or none (an empty detector output).
     let no_tags = TrackedTagOutput::default();
     while frame < args.frames && reader.next(&mut pixels) {
@@ -303,7 +393,11 @@ fn run(args: Args) -> Result<(), BoxError> {
             Some(detections) => input.with_tags(detections),
             None => input,
         };
-        mapper.process(input)?;
+        let output = mapper.process(input)?;
+        let aligned = output.alignment.aligned;
+        if let Some(pose) = output.pose {
+            estimates.insert(frame, (pose, aligned));
+        }
         frame += 1;
     }
     let total_s = started.elapsed().as_secs_f64();
@@ -403,6 +497,9 @@ fn run(args: Args) -> Result<(), BoxError> {
         if n > 0 {
             out.write_all(b",")?;
         }
+        let (estimate, aligned) = estimates
+            .get(&l.frame)
+            .ok_or_else(|| format!("posed frame {} has no exported estimate", l.frame))?;
         let mut entry = serde_json::json!({
             "frame": l.frame,
             "rotation": l.pose.rotation.m,
@@ -413,7 +510,16 @@ fn run(args: Args) -> Result<(), BoxError> {
             "source": l.source,
             "sigma_pos": l.sigma.position_m,
             "sigma_rot_deg": l.sigma.rotation_deg,
+            "covariance": estimate.covariance.iter().flatten().copied().collect::<Vec<f64>>(),
         });
+        if args.reference.is_some() {
+            let r = &estimate.reference_from_camera;
+            entry["reference_rotation"] = r.rotation.m.into();
+            entry["reference_position"] =
+                serde_json::json!([r.translation.x, r.translation.y, r.translation.z]);
+            // Before the map is aligned to the layout the pose is in the map's own frame.
+            entry["aligned"] = (*aligned).into();
+        }
         if l.hyps.len() >= 2 {
             entry["hyps"] = l.hyps.iter().map(|h| serde_json::json!({
                 "position": [h.pose.translation.x, h.pose.translation.y, h.pose.translation.z],
