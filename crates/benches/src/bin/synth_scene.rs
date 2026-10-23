@@ -291,6 +291,8 @@ struct Tag {
 
 struct Scene {
     floor_strong: bool,
+    /// The walls carry the strong noise texture of the floor (`--walls strong`).
+    walls_strong: bool,
     /// A plain 1 m checker on the floor (black and white cells).
     floor_checker: bool,
     rects: Vec<Rect>,
@@ -382,6 +384,7 @@ fn loop_point(phi: f64) -> V3 {
 fn build_scene(name: &str, floor_strong: bool, rng: &mut Rng) -> Result<Scene, BoxError> {
     let mut scene = Scene {
         floor_strong,
+        walls_strong: false,
         floor_checker: false,
         rects: Vec::new(),
         boxes: Vec::new(),
@@ -456,7 +459,7 @@ fn build_scene(name: &str, floor_strong: bool, rng: &mut Rng) -> Result<Scene, B
         sub: 1,
     });
 
-    if name == "backoff" {
+    if name == "backoff" || name == "turnaway" {
         add_tag(
             &mut scene,
             7,
@@ -789,6 +792,12 @@ fn radiance(scene: &Scene, hit: &Hit, o: V3, d: V3) -> f64 {
                             + 0.4 * value_noise(p[0] * 300.0, p[1] * 300.0, 14))
             }
         }
+        CLASS_WALL if scene.walls_strong => {
+            128.0
+                + 70.0
+                    * (0.6 * value_noise(p[0] * 33.0 + p[1] * 33.0, p[2] * 33.0, 41)
+                        + 0.4 * value_noise(p[0] * 120.0 + p[1] * 120.0, p[2] * 120.0, 42))
+        }
         CLASS_WALL => 178.0 + 4.0 * value_noise(p[0] * 5.0 + p[1] * 5.0, p[2] * 5.0, 21),
         CLASS_BOX => {
             BOX_TONE[hit.sub as usize % 4]
@@ -874,6 +883,51 @@ fn trajectory_backoff(n: usize, fps: f64) -> Vec<Pose> {
             Pose {
                 c,
                 r: look_rotation(0.0, 0.0),
+            }
+        })
+        .collect()
+}
+
+/// The `turnaway` scene's loop (seconds, camera x, camera y, yaw in degrees),
+/// the tag on the east wall at x = ROOM_X: the camera backs from 1.5 m to
+/// 4 m, turns away 110 degrees for about 2 s, turns back, does the same the
+/// other way, and walks back. Ramps are smoothsteps of the stated length.
+const TURN_S: f64 = 28.0;
+const TURN_KEYS: [(f64, f64, f64, f64); 14] = [
+    (0.0, 1.5, 0.35, 0.0),
+    (2.0, 1.5, 0.35, 0.0),
+    (6.0, -1.0, 0.35, 0.0),
+    (8.0, -1.0, 0.35, 0.0),
+    (9.0, -1.0, 0.35, 110.0),
+    (11.0, -1.0, 0.35, 110.0),
+    (12.0, -1.0, 0.35, 0.0),
+    (16.0, -1.0, 0.35, 0.0),
+    (17.0, -1.0, 0.35, -110.0),
+    (19.0, -1.0, 0.35, -110.0),
+    (20.0, -1.0, 0.35, 0.0),
+    (23.0, -2.5, 0.35, 0.0),
+    (25.0, -2.5, 0.35, 0.0),
+    (28.0, 1.5, 0.35, 0.0),
+];
+
+/// Camera poses for the `turnaway` scene at `fps`, frames `0..n`.
+fn trajectory_turnaway(n: usize, fps: f64) -> Vec<Pose> {
+    (0..n)
+        .map(|i| {
+            let tau = (i as f64 / fps) % TURN_S;
+            let k = TURN_KEYS
+                .windows(2)
+                .find(|w| tau <= w[1].0)
+                .unwrap_or(&TURN_KEYS[TURN_KEYS.len() - 2..]);
+            let (t0, t1) = (k[0].0, k[1].0);
+            let u = ((tau - t0) / (t1 - t0)).clamp(0.0, 1.0);
+            let w = u * u * (3.0 - 2.0 * u);
+            let lerp = |a: f64, b: f64| a + (b - a) * w;
+            let (x, y) = (lerp(k[0].1, k[1].1), lerp(k[0].2, k[1].2));
+            let yaw = lerp(k[0].3, k[1].3).to_radians();
+            Pose {
+                c: [x, y, CAM_HEIGHT],
+                r: look_rotation(yaw, 0.0),
             }
         })
         .collect()
@@ -1172,6 +1226,7 @@ struct Args {
     noise: f64,
     fps: f64,
     checker: bool,
+    walls_strong: bool,
 }
 
 fn parse() -> Result<Args, BoxError> {
@@ -1186,6 +1241,7 @@ fn parse() -> Result<Args, BoxError> {
         noise: NOISE_SIGMA,
         fps: FPS,
         checker: false,
+        walls_strong: false,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -1198,6 +1254,13 @@ fn parse() -> Result<Args, BoxError> {
             "--noise" => args.noise = value.parse()?,
             "--fps" => args.fps = value.parse()?,
             "--checker" => args.checker = value == "1",
+            "--walls" => {
+                args.walls_strong = match value.as_str() {
+                    "strong" => true,
+                    "weak" => false,
+                    other => return Err(format!("unknown walls {other}").into()),
+                }
+            }
             "--floor" => {
                 args.floor = Some(match value.as_str() {
                     "strong" => true,
@@ -1208,8 +1271,11 @@ fn parse() -> Result<Args, BoxError> {
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
-    if !matches!(args.scene.as_str(), "room" | "thin" | "backoff") {
-        return Err("--scene room|thin|backoff".into());
+    if !matches!(
+        args.scene.as_str(),
+        "room" | "thin" | "backoff" | "turnaway"
+    ) {
+        return Err("--scene room|thin|backoff|turnaway".into());
     }
     if args.out.is_empty() {
         return Err("--out DIR".into());
@@ -1223,12 +1289,14 @@ fn main() -> Result<(), BoxError> {
     let args = parse()?;
     // The room has a strong-textured floor, the thin scene the weak one, so
     // the pair covers both floor variants.
-    let floor_strong = args
-        .floor
-        .unwrap_or(matches!(args.scene.as_str(), "room" | "backoff"));
+    let floor_strong = args.floor.unwrap_or(matches!(
+        args.scene.as_str(),
+        "room" | "backoff" | "turnaway"
+    ));
     let frames = args.frames.unwrap_or(match args.scene.as_str() {
         "room" => 2000,
         "backoff" => (BACKOFF_S * args.fps) as usize,
+        "turnaway" => (TURN_S * args.fps) as usize,
         _ => 800,
     });
     let out = Path::new(&args.out);
@@ -1237,8 +1305,11 @@ fn main() -> Result<(), BoxError> {
     let mut rng = Rng(args.seed ^ 0x5EED_0000);
     let mut scene = build_scene(&args.scene, floor_strong, &mut rng)?;
     scene.floor_checker = args.checker;
+    scene.walls_strong = args.walls_strong;
     let poses = if args.scene == "backoff" {
         trajectory_backoff(frames, args.fps)
+    } else if args.scene == "turnaway" {
+        trajectory_turnaway(frames, args.fps)
     } else {
         trajectory(frames)
     };
