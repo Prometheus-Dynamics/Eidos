@@ -860,6 +860,7 @@ struct PoseProblem<'a> {
     calibration: &'a CameraCalibration,
     refine: PnpRefineConfig,
     area_px: f64,
+    intrinsics: IntrinsicsSigma,
 }
 
 /// Frames the last output may be from for a lone tag's pose to be tied to it.
@@ -885,6 +886,59 @@ const ANCHOR_PX_PER_M: f64 = 3.0;
 /// carry their own error. Returns the pose (reference_from_camera), its rms,
 /// and its covariance (the corners' pixel noise and the corner floor, in the
 /// pose's own frame).
+/// The camera-position sigma (metres) a pose covariance implies at `dist`
+/// from the tag: the largest rotation sigma times the distance, plus the
+/// largest translation sigma. Rotation first in the covariance.
+fn implied_position_sigma(cov: &[[f64; 6]; 6], dist: f64) -> f64 {
+    let rot = (0..3)
+        .map(|i| cov[i][i])
+        .fold(0.0, f64::max)
+        .max(0.0)
+        .sqrt();
+    let trn = (3..6)
+        .map(|i| cov[i][i])
+        .fold(0.0, f64::max)
+        .max(0.0)
+        .sqrt();
+    rot * dist + trn
+}
+
+fn translation_norm(t: Translation3) -> f64 {
+    (t.x * t.x + t.y * t.y + t.z * t.z).sqrt()
+}
+
+/// The principal point's sigma floor (px) for an estimated calibration. A
+/// self-calibration's fitted sigma is optimistic: about 9 px against a 28 px
+/// error on the synthetic room.
+const PRINCIPAL_FLOOR_PX: f64 = 10.0;
+
+/// The intrinsics' 1-sigma that a pose covariance carries. A known
+/// calibration contributes nothing. An estimated one contributes its fitted
+/// sigma with the principal point floored at [`PRINCIPAL_FLOOR_PX`]; before
+/// any fit, the generic estimated sigma stands in.
+fn pose_intrinsics_sigma(
+    estimated: bool,
+    fitted: Option<IntrinsicsSigma>,
+    calibration: &CameraCalibration,
+) -> IntrinsicsSigma {
+    if !estimated {
+        return IntrinsicsSigma::known();
+    }
+    match fitted {
+        Some(mut sigma) => {
+            sigma.cx = sigma.cx.max(PRINCIPAL_FLOOR_PX);
+            sigma.cy = sigma.cy.max(PRINCIPAL_FLOOR_PX);
+            sigma.covariance = None;
+            sigma
+        }
+        None => IntrinsicsSigma::estimated(calibration),
+    }
+}
+
+/// A lone tag's pose is precise enough to start, to be the tag-only pose, or
+/// to be a bootstrap when its implied camera sigma is at most this (metres).
+const PRECISE_SIGMA_M: f64 = 0.30;
+
 fn refine_tag_pose(
     corners: &[PixelCoordinate; 4],
     reference_from_tag: &Se3Transform,
@@ -892,6 +946,7 @@ fn refine_tag_pose(
     calibration: &CameraCalibration,
     refine: PnpRefineConfig,
     anchor: Option<Se3Transform>,
+    intrinsics: IntrinsicsSigma,
 ) -> Option<(Se3Transform, f64, [[f64; 6]; 6])> {
     let sol = solve_square_pnp(corners, side, calibration, refine)?;
     let object: Vec<Point3> = square_object_corners(side)
@@ -925,6 +980,7 @@ fn refine_tag_pose(
         .copied()?;
     let options = PoseCovarianceOptions {
         point_sigma_m: 0.0,
+        intrinsics: Some(intrinsics),
         ..PoseCovarianceOptions::default()
     };
     let covariance = refine_pose_covariance_with(
@@ -1158,6 +1214,7 @@ fn solution_of(problem: &PoseProblem, pose: Se3Transform, rms_px: f64, keep: &[b
     };
     let options = PoseCovarianceOptions {
         point_sigma_m,
+        intrinsics: Some(problem.intrinsics),
         ..PoseCovarianceOptions::default()
     };
     let covariance = refine_pose_covariance_with(
@@ -1633,6 +1690,7 @@ impl LiveMapper {
         priors: &[PosePrior],
         provided: Option<Provided<'_>>,
     ) -> Result<FrameSolve, BoxError> {
+        let intrinsics = self.pose_intrinsics();
         let Self {
             ref rig,
             ref evidence_ranges,
@@ -1908,17 +1966,22 @@ impl LiveMapper {
             if tag_solver.solve_into(observations, rig, &mapped, frame as u64, &mut *estimate) {
                 initial = Some(estimate.pose.reference_from_rig);
                 joint = initial;
+                // Precision, not the ambiguity label, decides a lone tag's
+                // start: an imprecise converged pose reads as ambiguous.
+                let dist = translation_norm(estimate.pose.reference_from_rig.translation);
+                let precise =
+                    implied_position_sigma(&estimate.pose.covariance, dist) <= PRECISE_SIGMA_M;
                 if visible_count == 1 {
-                    lone_ambiguity = Some(estimate.ambiguity);
+                    lone_ambiguity = Some(if precise { estimate.ambiguity } else { 1.0 });
                 }
-                if estimate.inlier_tags >= 2 || estimate.ambiguity < 0.25 {
+                if estimate.inlier_tags >= 2 || (estimate.ambiguity < 0.25 && precise) {
                     tag_pose = Some(estimate.pose.reference_from_rig);
                 }
                 // One tag seen nearly head-on fits two poses about equally:
                 // both become starting guesses, and the motion so far
                 // breaks the tie (below).
                 if visible_count == 1
-                    && estimate.ambiguity > 0.25
+                    && (estimate.ambiguity > 0.25 || !precise)
                     && let Some(s) = sightings.iter().find(|s| tags.contains_key(&s.id))
                     && let Some(&(reference_from_tag, _)) = tags.get(&s.id)
                     && let Some(sol) = solve_square_pnp(&s.corners, side, &calibration, refine)
@@ -1944,6 +2007,27 @@ impl LiveMapper {
                 .max_by(|a, b| side_px(&a.corners).total_cmp(&side_px(&b.corners)))
                 && let Some(sol) = solve_square_pnp(&s.corners, side, &calibration, refine)
                 && sol.ambiguity < 0.5
+                && {
+                    let options = PoseCovarianceOptions {
+                        point_sigma_m: 0.0,
+                        // The start's check is the tag's own geometry: before a
+                        // self-calibration fit its generic 40 px sigma would reject
+                        // every start (measured: zero posed frames on all runs).
+                        intrinsics: Some(IntrinsicsSigma::known()),
+                        ..PoseCovarianceOptions::default()
+                    };
+                    let object = square_object_corners(side);
+                    let dist = translation_norm(sol.best.camera_from_object.translation);
+                    refine_pose_covariance_with(
+                        &object,
+                        &s.corners,
+                        &calibration,
+                        sol.best.camera_from_object,
+                        refine.loss,
+                        &options,
+                    )
+                    .is_some_and(|c| implied_position_sigma(&c.covariance, dist) <= PRECISE_SIGMA_M)
+                }
             {
                 tags.insert(s.id, (se3_identity(), frame));
                 tag_cov.insert(s.id, [[0.0; 6]; 6]);
@@ -2279,6 +2363,7 @@ impl LiveMapper {
                     calibration: &calibration,
                     refine,
                     area_px: (width * height) as f64,
+                    intrinsics,
                 };
                 // The most points kept wins; then the error plus 5 px per
                 // metre away from the prediction, which decides between the
@@ -2597,6 +2682,7 @@ impl LiveMapper {
                             &calibration,
                             refine,
                             anchor,
+                            intrinsics,
                         )
                     }),
                 _ => None,
@@ -3082,6 +3168,15 @@ impl LiveMapper {
                 })
                 .collect(),
         }
+    }
+
+    /// The intrinsics' sigma that pose covariances carry: see `pose_intrinsics_sigma`.
+    fn pose_intrinsics(&self) -> IntrinsicsSigma {
+        pose_intrinsics_sigma(
+            self.calibration_info.estimated,
+            self.map.online_sigma.or(self.map.online_fit_sigma),
+            &self.calibration,
+        )
     }
 
     /// Ends the run and returns the whole record, with the offline outputs
