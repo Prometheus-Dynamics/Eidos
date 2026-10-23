@@ -63,6 +63,15 @@ const TAG_MAP_BUDGET_ITERATIONS: u32 = 4;
 /// Commits queued beyond which the map work runs regardless of the budget.
 const MAX_QUEUED_COMMITS: usize = 3;
 const WINDOW_KEYFRAMES: usize = 8;
+/// A tag corner's pixel noise in the window adjustment: the corner
+/// detector's floor, measured at about 0.3 px. Features keep 1 px.
+const TAG_CORNER_SIGMA_PX: f64 = 0.3;
+/// Weight of a new sample in a tag's placement excess (a running mean).
+const TAG_EXCESS_WEIGHT: f64 = 0.1;
+/// Cap on a tag's placement excess, px^2 (sigma of about 2 px). Uncapped, a
+/// tag down-weighted by the window's poses drifting from it keeps its
+/// residuals growing, and its weight falls further (feedback).
+const TAG_EXCESS_MAX_PX2: f64 = 4.0;
 const MIN_TRACK_SPACING: f32 = 14.0;
 /// Frames without an unambiguous tag view after which seeing tags again
 /// closes a loop.
@@ -1426,6 +1435,10 @@ struct MapState {
     /// Each placed tag's placement covariance, in the map frame (see
     /// [`TagRecord::covariance`]).
     tag_cov: BTreeMap<u32, [[f64; 6]; 6]>,
+    /// Each tag's placement excess in the window adjustment, in px^2: a
+    /// running mean of its corners' residual variance beyond the corner
+    /// noise, measured against the adjusted poses (see `update_tag_excess`).
+    tag_excess: BTreeMap<u32, f64>,
     /// The chain's random walk, in the map frame (a left perturbation): the
     /// sum of each committed frame's step, moved to the map frame by that
     /// frame's pose (see [`MapperConfig::placement_step_m`]). A tag placed now
@@ -1627,6 +1640,7 @@ impl LiveMapper {
                 solver: Solver::new(),
                 cov_of: BTreeMap::new(),
                 tag_cov: BTreeMap::new(),
+                tag_excess: BTreeMap::new(),
                 walk: [[0.0; 6]; 6],
                 step_cov: placement_step_covariance(
                     config.placement_step_rad,
@@ -4030,6 +4044,7 @@ fn window_build(
         ref mut ba_left,
         ref mut ba_built,
         ref mut ba_ms_run,
+        ref tag_excess,
         ..
     } = *map;
     let MapCtx {
@@ -4121,7 +4136,11 @@ fn window_build(
                             ba_pose(&*ba_poses, f).expect("window pose"),
                             cam,
                             l,
-                            PixelObservation::isotropic(Timestamp::from_nanos(f as i64), *px, 1.0),
+                            PixelObservation::isotropic(
+                                Timestamp::from_nanos(f as i64),
+                                *px,
+                                tag_corner_sigma(tag_excess, s.id),
+                            ),
                             RobustLoss::Huber { delta: 2.0 },
                         )?;
                     }
@@ -4170,6 +4189,59 @@ fn window_solve(
     Ok(())
 }
 
+/// A tag corner's pixel sigma in the window adjustment: the corner noise and
+/// the tag's placement excess, in quadrature.
+fn tag_corner_sigma(excess: &BTreeMap<u32, f64>, id: u32) -> f64 {
+    let extra = excess.get(&id).copied().unwrap_or(0.0);
+    (TAG_CORNER_SIGMA_PX * TAG_CORNER_SIGMA_PX + extra).sqrt()
+}
+
+/// Updates each tag's placement excess from the window's sightings: the
+/// corners' residual variance against the adjusted poses, beyond the corner
+/// noise, as a running mean. A tag whose layout placement disagrees with the
+/// images keeps its residuals, so its excess grows and its corners weigh less.
+fn update_tag_excess(
+    excess: &mut BTreeMap<u32, f64>,
+    tags: &BTreeMap<u32, (Se3Transform, usize)>,
+    poses: &BTreeMap<usize, Se3Transform>,
+    window: &[(usize, PoseId)],
+    sightings: &BTreeMap<usize, Vec<Sighting>>,
+    camera: &RigCamera,
+    side: f64,
+) {
+    let corners = square_object_corners(side);
+    for &(f, _) in window {
+        let (Some(pose), Some(seen)) = (poses.get(&f), sightings.get(&f)) else {
+            continue;
+        };
+        let inverse = se3_inverse(*pose);
+        for s in seen {
+            let Some((reference_from_tag, _)) = tags.get(&s.id) else {
+                continue;
+            };
+            let mut squared = 0.0;
+            let mut n = 0;
+            for (c, px) in corners.iter().zip(&s.corners) {
+                let in_camera = apply(&inverse, apply(reference_from_tag, *c));
+                let Some(q) = camera.project(in_camera) else {
+                    continue;
+                };
+                squared += (q.u - px.u).powi(2) + (q.v - px.v).powi(2);
+                n += 1;
+            }
+            if n < corners.len() {
+                continue;
+            }
+            // Per axis: the corner noise's expectation is TAG_CORNER_SIGMA_PX squared.
+            let variance = squared / (2.0 * n as f64);
+            let sample = (variance - TAG_CORNER_SIGMA_PX * TAG_CORNER_SIGMA_PX).max(0.0);
+            let running = excess.entry(s.id).or_insert(0.0);
+            *running += TAG_EXCESS_WEIGHT * (sample - *running);
+            *running = running.min(TAG_EXCESS_MAX_PX2);
+        }
+    }
+}
+
 fn window_apply(
     map: &mut MapState,
     front: &mut FrontEnd,
@@ -4180,9 +4252,12 @@ fn window_apply(
         ref mut tracks,
         ref mut live,
         ref mut stages,
+        ref keyframe_sightings,
         ..
     } = *front;
     let MapState {
+        ref tags,
+        ref mut tag_excess,
         ref mut points,
         ref mut poses,
         ref mut ba_graph,
@@ -4196,7 +4271,7 @@ fn window_apply(
         ref mut ba_ms_run,
         ..
     } = *map;
-    let MapCtx { camera, .. } = *ctx;
+    let MapCtx { camera, side, .. } = *ctx;
     let apply_tick = Instant::now();
     if *ba_built {
         let graph = &*ba_graph;
@@ -4212,6 +4287,15 @@ fn window_apply(
                 dirty_points.push(p);
             }
         }
+        update_tag_excess(
+            tag_excess,
+            tags,
+            poses,
+            &*ba_poses,
+            keyframe_sightings,
+            &camera,
+            side,
+        );
         // Cull what the adjustment left behind a camera of the
         // window or more than 8 px off one of its sightings there;
         // anything more than 2 px off is no longer shown.
