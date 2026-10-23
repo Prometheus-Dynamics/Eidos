@@ -226,6 +226,37 @@ fn left_perturbation_covariance(pose: &Se3Transform, c: &[[f64; 6]; 6]) -> [[f64
     out
 }
 
+/// The rotation sd (rad) that every pose's stored covariance is at least:
+/// the mapper's own unmodeled error, a rigid error of the map that the
+/// per-frame normal matrix cannot see. Measured on the synthetic room's
+/// ground truth (the live rotation error's rms, about 0.3 deg), and the
+/// reference allowance the offline video needs for its 95% bound.
+const MAP_ROT_FLOOR_RAD: f64 = 0.005;
+
+/// The translation sd (m) of that floor: the synthetic room's live position
+/// error rms (1 to 2 cm).
+const MAP_TRN_FLOOR_M: f64 = 0.01;
+
+/// `c` with the map's rigid-error floor added to its diagonal, in the map
+/// frame's left-perturbation convention (see [`left_perturbation_covariance`]).
+/// A pose's motion prior is the caller's, so this never moves a pose; the
+/// unknown (loud) covariance is kept.
+fn map_floor(c: [[f64; 6]; 6]) -> [[f64; 6]; 6] {
+    if c == unknown_covariance() {
+        return c;
+    }
+    let mut out = c;
+    for (i, row) in out.iter_mut().enumerate() {
+        let floor = if i < 3 {
+            MAP_ROT_FLOOR_RAD
+        } else {
+            MAP_TRN_FLOOR_M
+        };
+        row[i] += floor * floor;
+    }
+    out
+}
+
 /// A map-frame covariance (a left perturbation, see
 /// [`left_perturbation_covariance`]) in the reference frame: the full adjoint
 /// of `to_ref`, since `to_ref exp(xi) = exp(Ad xi) to_ref` moves the
@@ -2311,10 +2342,10 @@ impl LiveMapper {
                 rms_px: rms,
                 source,
                 sigma: sigma_of_covariance(
-                    &left_perturbation_covariance(
+                    &map_floor(left_perturbation_covariance(
                         &pose,
                         &frame_cov.unwrap_or_else(unknown_covariance),
-                    ),
+                    )),
                     &pose.translation,
                 ),
                 hyps: frame_hyps.clone(),
@@ -3059,7 +3090,10 @@ fn commit_job(
     dirty_poses.push(frame);
     // The pose's covariance is stored in the library's convention (see
     // `left_perturbation_covariance`); the export only moves it to the reference.
-    cov_of.insert(frame, left_perturbation_covariance(&pose, &committed.cov));
+    cov_of.insert(
+        frame,
+        map_floor(left_perturbation_covariance(&pose, &committed.cov)),
+    );
     // The step is a right perturbation of the committed camera pose: in the
     // map frame it is the left perturbation `Ad(pose) step`.
     *walk = add_covariance(walk, &se3_adjoint_covariance(pose, step_cov));
@@ -4019,5 +4053,26 @@ mod tests {
             unknown_covariance()
         );
         assert_eq!(posed_sigma(&se3_identity(), &pose, None), UNKNOWN_SIGMA);
+    }
+}
+
+#[cfg(test)]
+mod map_floor_tests {
+    use super::*;
+
+    #[test]
+    fn floor_adds_the_rigid_error_to_the_diagonal_only() {
+        let mut c = [[0.0; 6]; 6];
+        c[3][3] = 1.0;
+        c[0][4] = 0.25;
+        let f = map_floor(c);
+        assert!((f[0][0] - MAP_ROT_FLOOR_RAD * MAP_ROT_FLOOR_RAD).abs() < 1e-18);
+        assert!((f[3][3] - (1.0 + MAP_TRN_FLOOR_M * MAP_TRN_FLOOR_M)).abs() < 1e-15);
+        assert_eq!(f[0][4], 0.25, "off-diagonal terms are kept");
+    }
+
+    #[test]
+    fn the_loud_default_stays_loud() {
+        assert_eq!(map_floor(unknown_covariance()), unknown_covariance());
     }
 }

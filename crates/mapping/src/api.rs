@@ -423,6 +423,8 @@ pub struct PoseEstimate {
     /// The covariance of `reference_from_camera`, 6x6 as described in the
     /// module docs (`[rx, ry, rz, tx, ty, tz]`, the reference frame). An
     /// unknown covariance is the loud default of a 1 m and 90 deg sigma.
+    /// It includes the mapper's floor for the map's rigid error (0.3 deg
+    /// and 1 cm, added in the map frame before the reference export).
     pub covariance: [[f64; 6]; 6],
     /// The same uncertainty as standard deviations.
     pub sigma: PoseSigma,
