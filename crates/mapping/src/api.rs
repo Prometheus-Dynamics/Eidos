@@ -21,7 +21,7 @@
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use eidos_calibration::{CameraCalibration, KnownTagPoses, Point3, Se3Transform};
+use eidos_calibration::{CameraCalibration, KnownTagPoses, PixelCoordinate, Point3, Se3Transform};
 use eidos_estimation::PoseSigma;
 
 /// Errors from the mapper and the calibrator.
@@ -445,6 +445,15 @@ pub struct RigPose {
 /// (both square-PnP solutions and the last weak pose as the anchor), and its
 /// covariance carries the tag's rotation ambiguity: a small far tag is 4 to
 /// 15 degrees off in rotation, which at 3 to 4 m is 30 to 100 cm of position.
+/// A tag the detector saw in a frame: its id and its refined corners (pixel
+/// centres), in the detector's corner order. For debugging and calibration
+/// studies; the mapper's own use of them is unchanged.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObservedTag {
+    pub id: u32,
+    pub corners: [PixelCoordinate; 4],
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct WeakPose {
     /// `reference_from_camera`, in the reference frame.
@@ -708,6 +717,8 @@ pub struct FrameOutput<'a> {
     pub pending_map: usize,
     /// Map changes this frame.
     pub delta: &'a MapDelta,
+    /// The tags the detector kept in this frame, with their corners.
+    pub observed: &'a [ObservedTag],
 }
 
 /// The whole map at one moment, in the reference frame: plain data, cheap to

@@ -8,9 +8,9 @@ pub(crate) struct Sighting {
 }
 use crate::api::{
     AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, GreyView, Hypothesis,
-    KeyframeMove, LoopCorrection, MapDelta, MapError, MapSnapshot, MapperConfig, PointBuffer,
-    PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status, TagRecord, TrackingState,
-    WeakPose,
+    KeyframeMove, LoopCorrection, MapDelta, MapError, MapSnapshot, MapperConfig, ObservedTag,
+    PointBuffer, PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status, TagRecord,
+    TrackingState, WeakPose,
 };
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
@@ -1355,6 +1355,8 @@ struct FrontEnd {
     /// The map's drift since its last anchor: variances per axis (rotation
     /// first), grown by each committed frame, zeroed by an anchored frame.
     map_drift: [f64; 6],
+    /// This frame's kept tags, for the output.
+    observed: Vec<ObservedTag>,
     pool: BufferPool,
     detector: eidos_detectors::aruco::TrackedTagDetector,
     out: TrackedTagOutput,
@@ -1570,6 +1572,7 @@ impl LiveMapper {
                 weak: None,
                 weak_last: None,
                 map_drift: [0.0; 6],
+                observed: Vec::new(),
                 keyframe_sightings: BTreeMap::new(),
                 prev: None,
                 corners_buf: Vec::new(),
@@ -1715,6 +1718,13 @@ impl LiveMapper {
             tick,
             committed,
         } = self.track_and_solve(frame, t_ns, grey, external, priors, provided)?;
+        self.front.observed.clear();
+        self.front
+            .observed
+            .extend(sightings.iter().map(|s| ObservedTag {
+                id: s.id,
+                corners: s.corners,
+            }));
         let ctx = MapCtx {
             calibration: self.calibration,
             camera: self.camera,
@@ -3236,6 +3246,7 @@ impl LiveMapper {
             map_ms,
             pending_map: self.map.jobs.len(),
             delta: &self.map.delta,
+            observed: &self.front.observed,
         }
     }
 

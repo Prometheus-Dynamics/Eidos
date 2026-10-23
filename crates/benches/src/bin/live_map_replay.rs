@@ -49,6 +49,8 @@ fn main() -> Result<(), BoxError> {
 
 struct Args {
     raws: Vec<String>,
+    /// CSV of each frame's kept tags and corners (synth studies): frame, id, u0 v0 .. u3 v3.
+    tag_log: Option<String>,
     width: usize,
     height: usize,
     tag_size: f64,
@@ -130,6 +132,7 @@ fn parse() -> Result<Args, BoxError> {
         intrinsics: None,
         frames: usize::MAX,
         out: "live_map.json".into(),
+        tag_log: None,
         // 11x11 windows and 250 tracks pose as many frames as 21x21 and 350
         // on the test video, as close to the offline path, in half the time.
         lk_window: 11,
@@ -156,6 +159,7 @@ fn parse() -> Result<Args, BoxError> {
             "--calib-frames" => args.calib_frames = value.parse()?,
             "--intrinsics" => args.intrinsics = Some(value),
             "--out" => args.out = value,
+            "--tag-log" => args.tag_log = Some(value),
             "--lk-window" => args.lk_window = value.parse()?,
             "--lk-levels" => args.lk_levels = value.parse()?,
             "--tracks" => args.target_tracks = value.parse()?,
@@ -402,6 +406,8 @@ fn run(args: Args) -> Result<(), BoxError> {
     // Each frame's weak candidate (a lone small or ambiguous tag, beside the
     // main track), written as its own array.
     let mut weak_entries: Vec<serde_json::Value> = Vec::new();
+    // The detector's corners per frame, as CSV when --tag-log is given.
+    let mut tag_csv = String::new();
     // Tags are the mapper's own detections, or none (an empty detector output).
     let no_tags = TrackedTagOutput::default();
     while frame < args.frames && reader.next(&mut pixels) {
@@ -447,6 +453,14 @@ fn run(args: Args) -> Result<(), BoxError> {
             None => input,
         };
         let output = mapper.process(input)?;
+        for t in output.observed {
+            use std::fmt::Write as _;
+            let _ = write!(tag_csv, "{frame},{}", t.id);
+            for c in &t.corners {
+                let _ = write!(tag_csv, ",{},{}", c.u, c.v);
+            }
+            tag_csv.push('\n');
+        }
         let aligned = output.alignment.aligned;
         if let Some(pose) = output.pose {
             estimates.insert(frame, (pose, aligned));
@@ -706,6 +720,10 @@ fn run(args: Args) -> Result<(), BoxError> {
     serde_json::to_writer(&mut out, &args.width)?;
     out.write_all(b"}")?;
     out.flush()?;
+    if let Some(path) = &args.tag_log {
+        std::fs::write(path, &tag_csv)?;
+        eprintln!("wrote {path}");
+    }
     eprintln!("wrote {}", args.out);
     Ok(())
 }
