@@ -6,9 +6,11 @@ mod common;
 
 use std::sync::Arc;
 
+use daedalus::data::daedalus_type::DaedalusTypeExpr;
 use daedalus::data::model::Value;
 use daedalus::data::to_value::ToValue;
 use daedalus::runtime::handles::PortHandle;
+use daedalus::transport::Payload;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::mapping::{
@@ -282,6 +284,83 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
         host.take_payload("timing").expect("timing");
         host.take_payload("delta_log").expect("delta_log");
     }
+}
+
+/// An uncalibrated camera (`fx` and `fy` 0, the default) is no calibration:
+/// pushed on the `calibration` input, the node self-calibrates and says so.
+#[test]
+fn a_zero_calibration_input_is_absent_and_the_node_calibrates() {
+    let registry = common::registry();
+    let node = |port: &str| PortHandle::new("node", port);
+    let mut builder = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>(ports::FRAME)
+        .and_then(|builder| builder.input_typed::<CameraCalibration>("calibration"))
+        .and_then(|builder| builder.try_node_id("eidos:mapping.live_map", "node"))
+        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
+        .and_then(|builder| builder.try_connect("calibration", &node("calibration")))
+        .expect("graph");
+    for output in ["pose", "delta", "snapshot", "timing", "delta_log"] {
+        builder = builder
+            .try_connect(&node(output), output)
+            .expect("connect output");
+    }
+    let mut host = common::compile(&registry, builder.build());
+    for index in 0..2 {
+        host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
+        host.push_payload(
+            "calibration",
+            Payload::owned(CameraCalibration::TYPE_KEY, CameraCalibration::default()),
+        );
+        host.tick()
+            .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        let pose = host.take_payload("pose").expect("pose");
+        let pose = pose.get_ref::<MapPose>().expect("pose type");
+        assert_eq!(pose.reason, format!("calibrating {}/150 frames", index + 1));
+        assert!(pose.camera.is_none());
+        assert!(!pose.calibration.estimated);
+        host.take_payload("delta").expect("delta");
+        host.take_payload("timing").expect("timing");
+        host.take_payload("delta_log").expect("delta_log");
+    }
+}
+
+/// A known camera is reported as the camera the mapper runs with, not
+/// estimated; the estimated camera of a self-calibrated run is reported
+/// with `estimated` true and the fitted intrinsics.
+#[test]
+fn the_camera_is_reported_known_or_estimated() {
+    let known = run(3, None);
+    let (pose, ..) = known.last().expect("tick");
+    let camera = pose.camera.expect("a known camera is reported");
+    assert_eq!(camera.intrinsics.fx, 500.0);
+    assert_eq!(camera.lens_model, eidos_calibration::LensModel::Pinhole);
+    assert!(!pose.calibration.estimated);
+
+    let mut state = MappingState::default();
+    let config = config();
+    let mut estimated = None;
+    for index in 0..160 {
+        let (pose, ..) = mapping_live_map_impl(
+            frame(index),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            config,
+            &mut state,
+        )
+        .expect("tick");
+        if pose.calibration.estimated {
+            estimated = pose.camera;
+            break;
+        }
+    }
+    let camera = estimated.expect("the camera is estimated within 160 frames");
+    assert!(camera.intrinsics.fx > 0.0 && camera.intrinsics.fy > 0.0);
 }
 
 /// With tags in view the mapper reaches tracking, every tick gets a delta

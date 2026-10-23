@@ -216,6 +216,9 @@ pub struct MapPose {
     /// mapped), when there is one. Weighted by its `sigma`; not in the map.
     pub weak: Option<mapping::WeakPose>,
     pub calibration: mapping::CalibrationInfo,
+    /// The camera the mapper runs with (known or estimated), from the frame
+    /// it was built for on; `None` while the camera is still being calibrated.
+    pub camera: Option<eidos_calibration::CameraCalibration>,
     pub alignment: mapping::AlignmentState,
 }
 
@@ -229,6 +232,7 @@ impl Default for MapPose {
             estimate: None,
             weak: None,
             calibration: mapping::CalibrationInfo::default(),
+            camera: None,
             alignment: mapping::AlignmentState {
                 aligned: false,
                 matched_tags: 0,
@@ -654,6 +658,31 @@ fn pose_estimate_value(estimate: &mapping::PoseEstimate) -> Value {
     ])
 }
 
+/// The lens model name of the camera (`""` before there is one).
+fn camera_model(camera: Option<&eidos_calibration::CameraCalibration>) -> &'static str {
+    match camera.map(|c| c.lens_model) {
+        None => "",
+        Some(eidos_calibration::LensModel::Pinhole) => "pinhole",
+        Some(eidos_calibration::LensModel::Fisheye) => "fisheye",
+    }
+}
+
+fn camera_value(
+    camera: Option<&eidos_calibration::CameraCalibration>,
+    value: impl Fn(&eidos_calibration::CameraCalibration) -> f64,
+) -> f64 {
+    camera.map_or(0.0, value)
+}
+
+/// The distortion in the node's order: k1, k2, k3, k4, k5, k6, p1, p2 (a
+/// fisheye uses k1 to k4 and the rest are zero).
+fn camera_distortion(camera: Option<&eidos_calibration::CameraCalibration>) -> [f64; 8] {
+    camera.map_or([0.0; 8], |c| {
+        let d = c.distortion;
+        [d.k1, d.k2, d.k3, d.k4, d.k5, d.k6, d.p1, d.p2]
+    })
+}
+
 impl DaedalusTypeExpr for MapPose {
     const TYPE_KEY: &'static str = MAP_POSE_TYPE_KEY;
 
@@ -673,6 +702,12 @@ impl DaedalusTypeExpr for MapPose {
                     ("rms_px", float()),
                     ("views", int()),
                     ("frames", int()),
+                    ("model", string_type()),
+                    ("fx", float()),
+                    ("fy", float()),
+                    ("cx", float()),
+                    ("cy", float()),
+                    ("distortion", list(float())),
                 ]),
             ),
             (
@@ -714,6 +749,32 @@ impl ToValue for MapPose {
                     entry("rms_px", Value::Float(self.calibration.rms_px)),
                     entry("views", Value::Int(self.calibration.views as i64)),
                     entry("frames", Value::Int(self.calibration.frames as i64)),
+                    // The camera: `model` is "" and the values zero before
+                    // the mapper has one. `distortion` is k1..k6, p1, p2.
+                    entry(
+                        "model",
+                        Value::String(Cow::Borrowed(camera_model(self.camera.as_ref()))),
+                    ),
+                    entry(
+                        "fx",
+                        Value::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.fx)),
+                    ),
+                    entry(
+                        "fy",
+                        Value::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.fy)),
+                    ),
+                    entry(
+                        "cx",
+                        Value::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.cx)),
+                    ),
+                    entry(
+                        "cy",
+                        Value::Float(camera_value(self.camera.as_ref(), |c| c.intrinsics.cy)),
+                    ),
+                    entry(
+                        "distortion",
+                        floats(&camera_distortion(self.camera.as_ref())),
+                    ),
                 ]),
             ),
             entry(
@@ -1090,6 +1151,7 @@ fn pose_without_mapper(
             pose.reason = reason;
             pose.estimate = None;
             pose.weak = None;
+            pose.camera = None;
             pose.calibration = mapping::CalibrationInfo::default();
             pose.alignment = mapping::AlignmentState {
                 aligned: false,
@@ -1206,6 +1268,9 @@ pub fn mapping_live_map(
     NodeError,
 > {
     wait_complete(&frame)?;
+    // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node
+    // self-calibrates, as with no input.
+    let calibration = calibration.filter(CameraCalibration::is_calibrated);
     let (width, height) = frame_size(&frame);
     let image = GreyImage::from_frame(&frame).map_err(node_error)?;
     let grey = mapping::GreyView {
@@ -1369,6 +1434,9 @@ pub fn mapping_live_map(
     let Phase::Mapping(mapper) = &mut state.phase else {
         unreachable!("calibration is done or not needed");
     };
+    // The camera this frame is mapped with (online calibration may refine it
+    // within the frame, which the next frame reports).
+    let camera = mapper.camera();
     let input = mapping::FrameInput::new(t_ns, grey);
     let input = match tags {
         Some(tags) => input.with_tags(tags),
@@ -1393,6 +1461,7 @@ pub fn mapping_live_map(
             pose.reason = out.status.reason.to_owned();
             pose.estimate = out.pose.clone();
             pose.weak = out.weak.clone();
+            pose.camera = Some(camera);
             pose.calibration = out.calibration;
             pose.alignment = out.alignment;
             Ok::<(), NodeError>(())

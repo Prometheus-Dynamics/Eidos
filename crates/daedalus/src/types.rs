@@ -912,6 +912,14 @@ pub struct CameraCalibration {
 
 impl CameraCalibration {
     /// The calibration the solvers read.
+    /// Whether the calibration is usable: the focal lengths are positive and
+    /// finite, with a finite centre and distortion (the calibration crate's
+    /// `Calibrated` status). An uncalibrated camera (`fx` or `fy` 0, the
+    /// default) is absent to the nodes that self-calibrate or need one.
+    pub fn is_calibrated(&self) -> bool {
+        self.calibration().status() == eidos_calibration::CalibrationStatus::Calibrated
+    }
+
     pub fn calibration(&self) -> eidos_calibration::CameraCalibration {
         eidos_calibration::CameraCalibration {
             intrinsics: eidos_calibration::CameraIntrinsics {

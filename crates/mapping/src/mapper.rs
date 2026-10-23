@@ -3018,6 +3018,12 @@ impl LiveMapper {
     /// produce (a copy of the map, so its cost is the map's size, not the
     /// run's length). Applying every delta up to `seq` gives the same map.
     /// Map work still queued (see [`FrameOutput::pending_map`]) is not in it.
+    /// The camera the mapper runs with: the calibration it was built with,
+    /// or the one it estimated (online calibration may refine it per frame).
+    pub fn camera(&self) -> CameraCalibration {
+        self.calibration
+    }
+
     pub fn snapshot(&self) -> MapSnapshot {
         let to_ref = self.map.reference_from_map;
         let trajectory = self

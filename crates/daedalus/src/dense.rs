@@ -1702,7 +1702,8 @@ pub fn dense_map(
     let image = GreyImage::from_frame(&frame).map_err(node_error)?;
     let t_ns = frame.meta().timestamp as i64;
 
-    let Some(calibration) = calibration else {
+    // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node waits.
+    let Some(calibration) = calibration.filter(CameraCalibration::is_calibrated) else {
         state.built = None;
         state.mapper = None;
         let timing = timing_output(state, 0, t_ns, "waiting", None)?;
