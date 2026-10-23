@@ -20,6 +20,7 @@ use std::sync::Arc;
 use daedalus::data::model::Value;
 use daedalus::engine::{Engine, EngineConfig, HostGraph, RuntimeMode};
 use daedalus::macros::{node, plugin};
+use daedalus::prelude::ToValue;
 use daedalus::runtime::NodeError;
 use daedalus::runtime::handler_registry::HandlerRegistry;
 use daedalus::runtime::handles::PortHandle;
@@ -1105,5 +1106,162 @@ fn derived_config_ports_allocate_nothing_per_frame() {
     assert_eq!(
         counts[0], counts[1],
         "allocations per frame without and with config"
+    );
+}
+
+/// The tracked group, then (with `with_pose`) the tag pose and the multi-tag
+/// pose on its detections; the same ids in the shadow registry.
+fn tracked_pose_graph(
+    registry: &PluginRegistry,
+    known_tags: &KnownTagPoses,
+    with_pose: bool,
+) -> HostGraph<HandlerRegistry> {
+    let detector = |port: &str| PortHandle::new("detector", port);
+    let pose = |port: &str| PortHandle::new("pose", port);
+    let multi = |port: &str| PortHandle::new("multi_tag_pose", port);
+    let every = TrackedDetectConfig::default().full_search_every;
+    let mut builder = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>(ports::FRAME)
+        .expect("frame input")
+        .try_node_id(
+            eidos_daedalus::aruco::ARUCO_TRACKED_DETECTOR_GROUP_ID,
+            "detector",
+        )
+        .expect("tracked group")
+        .try_connect(ports::FRAME, &detector("frame"))
+        .expect("frame")
+        .try_connect(&detector("detections"), ports::DETECTIONS)
+        .expect("detections")
+        .try_connect(&detector("refined_corners"), ports::REFINED_CORNERS)
+        .expect("refined corners")
+        .const_input(
+            &detector("full_search_every"),
+            Some(Value::Int(i64::from(every))),
+        );
+    if with_pose {
+        builder = builder
+            .try_node_id(eidos_daedalus::aruco::ids::POSE, "pose")
+            .expect("pose")
+            .try_node_id(eidos_daedalus::aruco::ids::MULTI_TAG_POSE, "multi_tag_pose")
+            .expect("multi tag pose")
+            .try_connect(&detector("detections"), &pose("detections"))
+            .expect("pose detections")
+            .try_connect(&detector("refined_corners"), &pose("refined_corners"))
+            .expect("pose corners")
+            .try_connect(&pose("poses"), ports::POSES)
+            .expect("poses")
+            .try_connect(&pose("solutions"), ports::POSE_SOLUTIONS)
+            .expect("pose solutions")
+            .try_connect(&detector("detections"), &multi("detections"))
+            .expect("multi detections")
+            .try_connect(&detector("refined_corners"), &multi("refined_corners"))
+            .expect("multi corners")
+            .try_connect(&multi("camera_pose"), ports::MULTI_TAG_POSE)
+            .expect("multi pose")
+            .const_input(&pose(ports::CAMERA), Some(camera().to_value()))
+            .const_input(&multi(ports::CAMERA), Some(camera().to_value()))
+            .const_input(&multi(ports::EXTRINSICS), Some(extrinsics().to_value()))
+            .const_input(&multi("known_tags"), Some(known_tags.to_value()));
+    }
+    Engine::new(EngineConfig::default().with_runtime_mode(RuntimeMode::Serial))
+        .expect("engine")
+        .compile_registry(registry, builder.build())
+        .expect("compile tracked pose graph")
+}
+
+/// The tag pose and multi-tag pose stages add no heap allocation per tick:
+/// with them, the graph's count equals the count of the tracked group alone,
+/// frame by frame, over 192 steady-state ticks.
+///
+/// This is the assertion the test can make. Literal zero per tick is not
+/// reachable: Daedalus's graph bookkeeping allocates on some ticks. The
+/// comparison with the shadow graph is not used: on this sequence the Eidos
+/// group itself allocates once more than its shadow on the ticks where two
+/// tracks leave (2 against 1, the same in both graphs with or without the
+/// pose tails), so that difference is not attributed to graph overhead here.
+#[test]
+fn pose_tails_allocate_nothing_per_tick_over_tracked_group() {
+    let kind = ArucoDictionaryKind::Aruco4x4_50;
+    // Markers drifting, jumping, and one frame where two leave: full
+    // searches, tracked frames and lost tracks all run in the window.
+    let mut frames: Vec<Arc<FrameLease>> = Vec::new();
+    let mut shift = 0;
+    for index in 0..24usize {
+        shift += match index {
+            6 => 30,
+            15 => 90,
+            _ => 3,
+        };
+        let ids: &[u32] = if index == 19 {
+            &[3, 10]
+        } else {
+            &[3, 10, 17, 24]
+        };
+        frames.push(Arc::new(common::with_half_level(common::marker_scene(
+            kind,
+            ids,
+            640,
+            400,
+            shift,
+            index as u64 + 1,
+        ))));
+    }
+    let tag = |id: u32, x: f64| KnownTagValue {
+        id,
+        side: 0.1,
+        reference_from_tag: Pose3 {
+            translation: Vector3 { x, y: 0.0, z: 2.0 },
+            ..Pose3::default()
+        },
+        ..KnownTagValue::default()
+    };
+    let known_tags = KnownTagPoses {
+        tags: vec![tag(3, -0.6), tag(10, -0.2), tag(17, 0.2), tag(24, 0.6)],
+    };
+    let mut eidos = PluginRegistry::new();
+    eidos_daedalus::install(&mut eidos).expect("install eidos");
+
+    let mut with_pose = tracked_pose_graph(&eidos, &known_tags, true);
+    let mut group_only = tracked_pose_graph(&eidos, &known_tags, false);
+    // Warm-up: two passes, so the pooled outputs have grown.
+    for frame in frames.iter().chain(&frames) {
+        round_trip(&mut with_pose, frame);
+        round_trip(&mut group_only, frame);
+    }
+    // Steady state: three passes over the frames, each tick counted in both
+    // graphs; a tick's count is the least of its three. On a loaded host the
+    // Daedalus bookkeeping allocates once more now and then, in either graph;
+    // an allocation in node code recurs on every pass.
+    let passes = 3;
+    let mut detected = 0;
+    let mut least: Vec<(u64, u64)> = Vec::new();
+    for pass in 0..passes {
+        for (index, frame) in frames.iter().enumerate() {
+            let mut found = 0;
+            let counts = allocations_during(|| found = round_trip(&mut with_pose, frame));
+            let group_counts = allocations_during(|| {
+                round_trip(&mut group_only, frame);
+            });
+            detected += found;
+            if pass == 0 {
+                least.push((counts, group_counts));
+            } else {
+                let entry = &mut least[index];
+                entry.0 = entry.0.min(counts);
+                entry.1 = entry.1.min(group_counts);
+            }
+        }
+    }
+    for (index, (counts, group_counts)) in least.iter().enumerate() {
+        assert_eq!(
+            counts, group_counts,
+            "frame {index}: tick allocations with the pose tails against the tracked group alone"
+        );
+    }
+    assert!(
+        detected >= 2 * passes * frames.len(),
+        "the frames should decode markers, got {detected}"
     );
 }
