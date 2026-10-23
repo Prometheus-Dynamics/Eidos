@@ -2543,19 +2543,23 @@ impl LiveMapper {
                     // precise tag-only pose; a gap beyond both covariances is
                     // added to the joint covariance, so the frame reports it.
                     let drifted = drifted.map(|mut c| {
-                        if let Some((tag_pose, tag_cov)) = anchor
-                            && let Some(d2) =
-                                position_mahalanobis_sq(&pose, &tag_pose, &c, &tag_cov)
-                            && d2 > DRIFT_MAHALANOBIS * DRIFT_MAHALANOBIS
-                        {
+                        if let Some((tag_pose, tag_cov)) = anchor {
+                            // The tag-only pose is independent evidence: the gap is
+                            // tested against the joint covariance alone.
+                            let zero = [[0.0; 6]; 6];
                             let gap = [
                                 pose.translation.x - tag_pose.translation.x,
                                 pose.translation.y - tag_pose.translation.y,
                                 pose.translation.z - tag_pose.translation.z,
                             ];
-                            for i in 0..3 {
-                                for j in 0..3 {
-                                    c[3 + i][3 + j] += gap[i] * gap[j];
+                            if let Some(d2) = position_mahalanobis_sq(&pose, &tag_pose, &c, &zero)
+                                && d2 > DRIFT_MAHALANOBIS * DRIFT_MAHALANOBIS
+                            {
+                                // The gap squared, less what the tag-only covariance
+                                // already explains per axis, clamped at zero.
+                                for i in 0..3 {
+                                    c[3 + i][3 + i] +=
+                                        (gap[i] * gap[i] - tag_cov[3 + i][3 + i]).max(0.0);
                                 }
                             }
                         }
