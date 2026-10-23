@@ -407,9 +407,16 @@ fn square_pnp_with_noise_stays_within_expected_error_on_both_lenses() {
             let rotation = rotation_angle_between(&best.rotation, &truth.rotation);
             if rotation > 10f64.to_radians() {
                 flips += 1;
-                // A flip is only acceptable when the corners cannot tell
-                // the two poses apart.
-                assert!(solution.ambiguity > 0.3, "{solution:?}");
+                // When the other solution is the right one, the choice is a
+                // flip and only acceptable when the corners cannot tell the
+                // two poses apart.
+                let other_right = solution.alternative.is_some_and(|alt| {
+                    rotation_angle_between(&alt.camera_from_object.rotation, &truth.rotation)
+                        < 10f64.to_radians()
+                });
+                if other_right {
+                    assert!(solution.ambiguity > 0.3, "{solution:?}");
+                }
             }
             rotation_errors.push(rotation);
             relative_translation_errors

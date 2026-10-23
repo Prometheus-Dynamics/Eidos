@@ -374,6 +374,7 @@ fn rig_pose_resolves_an_ambiguous_tag_with_a_second_camera() {
     let truth = pose(ry(0.0), [0.0, 0.0, 0.0]);
     let mut noise = Noise(11);
     let mut single_flips = 0;
+    let mut converged_wrong = 0;
     let trials = 40;
     for _ in 0..trials {
         let observations = observe(&rig, &map, &truth, 0.5, &mut noise);
@@ -389,9 +390,24 @@ fn rig_pose_resolves_an_ambiguous_tag_with_a_second_camera() {
         let mut solver = RigPoseSolver::new(RigPoseConfig::default());
         let mut estimate = RigPoseEstimate::default();
         assert!(solver.solve_into(&pair[..1], &rig, &map, 0, &mut estimate));
-        assert!(estimate.ambiguity > 0.2, "{}", estimate.ambiguity);
+        // A small tag's separated flip is ambiguous. A converged pose (both
+        // starts agree) is not a flip, but it can still be off: then the
+        // single-camera covariance must cover the error.
         if angle_error_degrees(&estimate.pose.reference_from_rig, &truth) > 5.0 {
             single_flips += 1;
+            if estimate.ambiguity <= 0.2 {
+                let error = body_error(&estimate.pose.reference_from_rig, &truth);
+                let c = estimate.pose.covariance;
+                let sigma_rot = (0..3).map(|i| c[i][i]).fold(0.0, f64::max).sqrt();
+                let w = (error[0] * error[0] + error[1] * error[1] + error[2] * error[2]).sqrt();
+                assert!(
+                    w <= 3.0 * sigma_rot,
+                    "converged single-tag error {:.2} deg, 3 sigma {:.2} deg",
+                    w.to_degrees(),
+                    (3.0 * sigma_rot).to_degrees()
+                );
+                converged_wrong += 1;
+            }
         }
         assert!(solver.solve_into(&pair, &rig, &map, 0, &mut estimate));
         assert_eq!(estimate.inlier_tags, 2);
@@ -401,6 +417,7 @@ fn rig_pose_resolves_an_ambiguous_tag_with_a_second_camera() {
         assert!(angle < 3.0, "{angle} deg");
     }
     assert!(single_flips > 0, "no single-tag flip in {trials} trials");
+    assert!(converged_wrong > 0, "no converged-wrong trial in {trials}");
 }
 
 #[test]

@@ -42,6 +42,13 @@ pub use general::{
 /// inputs give errors at rounding level, whose ratio means nothing.
 pub const AMBIGUITY_ERROR_FLOOR_PX: f64 = 1e-6;
 
+/// Two square solutions whose rotations differ by less than this (degrees)
+/// are the same pose: a near head-on square's two IPPE solutions converge
+/// there, and their error ratio then says nothing about a choice. Measured on
+/// synthetic head-on squares at 1.5 m: converged pairs sit below 1.5 degrees,
+/// genuine flips at 9 to 25 degrees.
+pub const SAME_POSE_DEG: f64 = 3.0;
+
 /// Damping past which a refinement stops: no step that small lowers the
 /// cost, so the pose is at a minimum (to rounding).
 const MAX_LAMBDA: f64 = 1e8;
@@ -101,7 +108,8 @@ pub struct SquarePoseSolution {
     /// [`AMBIGUITY_ERROR_FLOOR_PX`]: near 0 the alternative is clearly worse
     /// and the pose is certain; near 1 the corners fit both poses (small or
     /// distant tags seen nearly head-on) and the choice is a guess. 0 without
-    /// an alternative.
+    /// an alternative, and 0 when the alternative is the same pose
+    /// (`SAME_POSE_DEG`).
     pub ambiguity: f64,
 }
 
@@ -170,7 +178,16 @@ pub fn solve_square_pnp(
         [None, None] => return None,
     };
     let ambiguity = alternative.map_or(0.0, |alternative| {
-        (best.rms_px + AMBIGUITY_ERROR_FLOOR_PX) / (alternative.rms_px + AMBIGUITY_ERROR_FLOOR_PX)
+        let same_pose = rotation_angle_between(
+            &best.camera_from_object.rotation,
+            &alternative.camera_from_object.rotation,
+        ) < SAME_POSE_DEG.to_radians();
+        if same_pose {
+            0.0
+        } else {
+            (best.rms_px + AMBIGUITY_ERROR_FLOOR_PX)
+                / (alternative.rms_px + AMBIGUITY_ERROR_FLOOR_PX)
+        }
     });
     Some(SquarePoseSolution {
         best,

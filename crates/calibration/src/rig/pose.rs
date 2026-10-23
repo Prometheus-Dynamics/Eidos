@@ -65,8 +65,8 @@ pub struct RigPoseConfig {
     /// Most tag observations whose poses become hypotheses (the largest in
     /// the image first); each gives up to two.
     pub max_hypothesis_tags: usize,
-    /// Standard deviation of a corner's pixel noise, per axis: scales the
-    /// covariance.
+    /// Corner noise floor, per axis (pixels): the covariance is scaled by the
+    /// larger of this and the inliers' measured residual variance.
     pub pixel_sigma: f64,
 }
 
@@ -79,7 +79,7 @@ impl Default for RigPoseConfig {
             inlier_threshold_px: 4.0,
             min_inlier_tags: 1,
             max_hypothesis_tags: 32,
-            pixel_sigma: 1.0,
+            pixel_sigma: 0.3,
         }
     }
 }
@@ -452,7 +452,14 @@ impl RigPoseSolver {
         let Some(inverse) = cholesky_inverse(&information) else {
             return false;
         };
-        let sigma2 = self.config.pixel_sigma * self.config.pixel_sigma;
+        // Per axis: the measured residuals (a tag's rms is over its corners'
+        // lengths, so half its square per axis), never below the corner floor.
+        let measured = if inliers > 0 {
+            sum / f64::from(inliers) / 2.0
+        } else {
+            0.0
+        };
+        let sigma2 = (self.config.pixel_sigma * self.config.pixel_sigma).max(measured);
         let mut covariance = [[0.0; 6]; 6];
         for (row, inverse_row) in covariance.iter_mut().zip(&inverse) {
             for (value, inverse_value) in row.iter_mut().zip(inverse_row) {
