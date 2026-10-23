@@ -212,6 +212,9 @@ pub struct MapPose {
     pub reason: String,
     /// The pose, when the frame has one.
     pub estimate: Option<mapping::PoseEstimate>,
+    /// The weak candidate of the frame (a lone small or ambiguous tag, not
+    /// mapped), when there is one. Weighted by its `sigma`; not in the map.
+    pub weak: Option<mapping::WeakPose>,
     pub calibration: mapping::CalibrationInfo,
     pub alignment: mapping::AlignmentState,
 }
@@ -224,6 +227,7 @@ impl Default for MapPose {
             state: "bootstrapping",
             reason: String::new(),
             estimate: None,
+            weak: None,
             calibration: mapping::CalibrationInfo::default(),
             alignment: mapping::AlignmentState {
                 aligned: false,
@@ -563,6 +567,43 @@ fn pose_estimate_type() -> TypeExpr {
     ])
 }
 
+/// A weak candidate (`eidos:map_pose`'s `weak`): the pose, its covariance and
+/// sigma as `pose`, and the tag it is posed from, with why it is weak.
+fn weak_pose_type() -> TypeExpr {
+    struct_type(&[
+        ("reference_from_camera", pose_type()),
+        ("covariance", list(float())),
+        ("sigma", sigma_type()),
+        ("source", string_type()),
+        ("tag", int()),
+        ("side_px", float()),
+        ("view_deg", float()),
+        ("rms_px", float()),
+    ])
+}
+
+fn weak_pose_value(weak: &mapping::WeakPose) -> Value {
+    Value::Struct(vec![
+        entry(
+            "reference_from_camera",
+            pose_value(&weak.reference_from_camera),
+        ),
+        entry("covariance", covariance_value(&weak.covariance)),
+        entry(
+            "sigma",
+            Value::Struct(vec![
+                entry("position_m", floats(&weak.sigma.position_m)),
+                entry("rotation_deg", floats(&weak.sigma.rotation_deg)),
+            ]),
+        ),
+        entry("source", Value::String(Cow::Borrowed(weak.source))),
+        entry("tag", Value::Int(i64::from(weak.tag))),
+        entry("side_px", Value::Float(weak.side_px)),
+        entry("view_deg", Value::Float(weak.view_deg)),
+        entry("rms_px", Value::Float(weak.rms_px)),
+    ])
+}
+
 fn pose_estimate_value(estimate: &mapping::PoseEstimate) -> Value {
     let hypotheses = Value::Struct(vec![
         entry("count", Value::Int(estimate.hypotheses.len() as i64)),
@@ -624,6 +665,7 @@ impl DaedalusTypeExpr for MapPose {
             ("reason", string_type()),
             ("valid", bool_type()),
             ("pose", pose_estimate_type()),
+            ("weak", TypeExpr::optional(weak_pose_type())),
             (
                 "calibration",
                 struct_type(&[
@@ -660,6 +702,11 @@ impl ToValue for MapPose {
             entry("reason", Value::String(Cow::Owned(self.reason.clone()))),
             entry("valid", Value::Bool(self.estimate.is_some())),
             entry("pose", pose),
+            // Unit (absent) when the frame has no weak candidate.
+            entry(
+                "weak",
+                self.weak.as_ref().map_or(Value::Unit, weak_pose_value),
+            ),
             entry(
                 "calibration",
                 Value::Struct(vec![
@@ -1042,6 +1089,7 @@ fn pose_without_mapper(
             pose.state = "bootstrapping";
             pose.reason = reason;
             pose.estimate = None;
+            pose.weak = None;
             pose.calibration = mapping::CalibrationInfo::default();
             pose.alignment = mapping::AlignmentState {
                 aligned: false,
@@ -1344,6 +1392,7 @@ pub fn mapping_live_map(
             pose.state = state_name(out.status.state);
             pose.reason = out.status.reason.to_owned();
             pose.estimate = out.pose.clone();
+            pose.weak = out.weak.clone();
             pose.calibration = out.calibration;
             pose.alignment = out.alignment;
             Ok::<(), NodeError>(())
@@ -1405,6 +1454,55 @@ mod tests {
             layout: None,
             extrinsics: None,
         }
+    }
+
+    fn field<'a>(value: &'a Value, name: &str) -> &'a Value {
+        match value {
+            Value::Struct(fields) => &fields.iter().find(|f| f.name == name).expect(name).value,
+            other => panic!("not a struct: {other:?}"),
+        }
+    }
+
+    /// `weak` is absent (unit) without a weak candidate, and carries the
+    /// candidate's fields with it; the type declares it optional.
+    #[test]
+    fn map_pose_exposes_the_weak_candidate() {
+        let absent = MapPose::default().to_value();
+        assert!(matches!(field(&absent, "weak"), Value::Unit));
+        let weak = mapping::WeakPose {
+            reference_from_camera: se3_identity_pose(),
+            covariance: [[0.0; 6]; 6],
+            sigma: eidos_estimation::PoseSigma {
+                position_m: [0.3, 0.3, 0.3],
+                rotation_deg: [1.0, 1.0, 1.0],
+            },
+            source: "lone small tag, not mapped",
+            tag: 7,
+            side_px: 22.0,
+            view_deg: 61.0,
+            rms_px: 0.8,
+        };
+        let pose = MapPose {
+            weak: Some(weak),
+            ..MapPose::default()
+        }
+        .to_value();
+        let value = field(&pose, "weak");
+        assert!(matches!(field(value, "tag"), Value::Int(7)));
+        assert!(
+            matches!(field(value, "source"), Value::String(s) if s == "lone small tag, not mapped")
+        );
+        assert!(matches!(field(value, "side_px"), Value::Float(v) if *v == 22.0));
+        let declared = MapPose::type_expr();
+        let TypeExpr::Struct(fields) = declared else {
+            panic!("map_pose is a struct")
+        };
+        let weak_ty = &fields.iter().find(|f| f.name == "weak").expect("weak").ty;
+        assert!(matches!(weak_ty, TypeExpr::Optional(_)));
+    }
+
+    fn se3_identity_pose() -> Se3Transform {
+        eidos_calibration::se3_identity()
     }
 
     /// `online_calibration` is off by default and reaches the mapper's config.

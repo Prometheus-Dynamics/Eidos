@@ -147,6 +147,7 @@ fn map_pose(index: usize) -> MapPose {
         state: "tracking",
         reason: String::new(),
         estimate: Some(estimate),
+        weak: None,
         calibration: eidos_mapping::CalibrationInfo::default(),
         alignment: eidos_mapping::AlignmentState {
             aligned: false,
