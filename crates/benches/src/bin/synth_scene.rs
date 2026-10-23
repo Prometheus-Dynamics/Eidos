@@ -874,7 +874,11 @@ fn trajectory_backoff(n: usize, fps: f64) -> Vec<Pose> {
     (0..n)
         .map(|i| {
             let t = i as f64 / fps;
-            let d = 1.5 + 1.0 * ((t - 0.5) / 3.0).clamp(0.0, 1.0);
+            let far: f64 = std::env::var("BACKOFF_FAR")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(2.5);
+            let d = 1.5 + (far - 1.5) * ((t - 0.5) / 3.0).clamp(0.0, 1.0);
             let off: f64 = std::env::var("BACKOFF_Y")
                 .ok()
                 .and_then(|v| v.parse().ok())
