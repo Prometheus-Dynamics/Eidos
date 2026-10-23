@@ -176,12 +176,28 @@ pub(super) fn abs_sum(a: &[i16]) -> i64 {
 /// `(a + b + c + d + 2) / 4`.
 #[inline]
 pub(super) fn reduce_row(top: &[u8], bottom: &[u8], out: &mut [u8]) {
-    for (x, o) in out.iter_mut().enumerate() {
+    // Blocks of eight outputs read sixteen taps each, at fixed offsets, so
+    // the compiler packs the block; the sums are at most 1020, so `(s + 2) / 4`
+    // is `(s + 2) >> 2`.
+    let blocks = out.len() / 8;
+    let (head, tail) = out.split_at_mut(blocks * 8);
+    for (o, (t, b)) in head
+        .chunks_exact_mut(8)
+        .zip(top.chunks_exact(16).zip(bottom.chunks_exact(16)))
+    {
+        for (i, o) in o.iter_mut().enumerate() {
+            let sum = t[2 * i] as u32 + t[2 * i + 1] as u32 + b[2 * i] as u32 + b[2 * i + 1] as u32;
+            *o = ((sum + 2) >> 2) as u8;
+        }
+    }
+    let done = blocks * 8;
+    for (x, o) in tail.iter_mut().enumerate() {
+        let x = done + x;
         let sum = top[2 * x] as u32
             + top[2 * x + 1] as u32
             + bottom[2 * x] as u32
             + bottom[2 * x + 1] as u32;
-        *o = ((sum + 2) / 4) as u8;
+        *o = ((sum + 2) >> 2) as u8;
     }
 }
 
