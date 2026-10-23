@@ -939,6 +939,75 @@ fn pose_intrinsics_sigma(
 /// to be a bootstrap when its implied camera sigma is at most this (metres).
 const PRECISE_SIGMA_M: f64 = 0.30;
 
+/// The map's drift along the path, 1 sigma per committed frame (metres,
+/// radians): a random walk, as the placement walk is for a tag. Measured on
+/// the 120 fps back-off scene (error 28 cm after 360 frames, 0.28 / sqrt(360)).
+const MAP_DRIFT_STEP_M: f64 = 0.015;
+const MAP_DRIFT_STEP_RAD: f64 = 0.003;
+/// The main track's precision gate: a frame whose drift-inclusive implied
+/// camera sigma exceeds this (metres) goes to the weak output, not the track.
+const MAIN_SIGMA_M: f64 = 0.6;
+/// The Mahalanobis distance (position, drift and tag covariances summed)
+/// beyond which the joint and the tag-only poses disagree.
+const DRIFT_MAHALANOBIS: f64 = 3.0;
+
+/// The squared Mahalanobis distance of two poses' positions under the sum of
+/// their covariances (translation blocks). `None` when the sum is not
+/// positive definite.
+fn position_mahalanobis_sq(
+    a: &Se3Transform,
+    b: &Se3Transform,
+    cov_a: &[[f64; 6]; 6],
+    cov_b: &[[f64; 6]; 6],
+) -> Option<f64> {
+    let d = [
+        a.translation.x - b.translation.x,
+        a.translation.y - b.translation.y,
+        a.translation.z - b.translation.z,
+    ];
+    let m = |i: usize, j: usize| cov_a[3 + i][3 + j] + cov_b[3 + i][3 + j];
+    let det = m(0, 0) * (m(1, 1) * m(2, 2) - m(1, 2) * m(2, 1))
+        - m(0, 1) * (m(1, 0) * m(2, 2) - m(1, 2) * m(2, 0))
+        + m(0, 2) * (m(1, 0) * m(2, 1) - m(1, 1) * m(2, 0));
+    if det.is_nan() || det <= 0.0 || m(0, 0) <= 0.0 || m(1, 1) <= 0.0 || m(2, 2) <= 0.0 {
+        return None;
+    }
+    let inv = [
+        [
+            (m(1, 1) * m(2, 2) - m(1, 2) * m(2, 1)) / det,
+            (m(0, 2) * m(2, 1) - m(0, 1) * m(2, 2)) / det,
+            (m(0, 1) * m(1, 2) - m(0, 2) * m(1, 1)) / det,
+        ],
+        [
+            (m(1, 2) * m(2, 0) - m(1, 0) * m(2, 2)) / det,
+            (m(0, 0) * m(2, 2) - m(0, 2) * m(2, 0)) / det,
+            (m(0, 2) * m(1, 0) - m(0, 0) * m(1, 2)) / det,
+        ],
+        [
+            (m(1, 0) * m(2, 1) - m(1, 1) * m(2, 0)) / det,
+            (m(0, 1) * m(2, 0) - m(0, 0) * m(2, 1)) / det,
+            (m(0, 0) * m(1, 1) - m(0, 1) * m(1, 0)) / det,
+        ],
+    ];
+    let mut d2 = 0.0;
+    for i in 0..3 {
+        for j in 0..3 {
+            d2 += d[i] * inv[i][j] * d[j];
+        }
+    }
+    Some(d2)
+}
+
+/// The map's accumulated drift as variances per axis (rotation first) plus
+/// the walk, added to a pose covariance.
+fn with_drift(cov: &[[f64; 6]; 6], drift: &[f64; 6]) -> [[f64; 6]; 6] {
+    let mut out = *cov;
+    for i in 0..6 {
+        out[i][i] += drift[i];
+    }
+    out
+}
+
 fn refine_tag_pose(
     corners: &[PixelCoordinate; 4],
     reference_from_tag: &Se3Transform,
@@ -1283,6 +1352,9 @@ struct FrontEnd {
     weak: Option<WeakRecord>,
     /// The last weak candidate, which the next one is tied to.
     weak_last: Option<WeakRecord>,
+    /// The map's drift since its last anchor: variances per axis (rotation
+    /// first), grown by each committed frame, zeroed by an anchored frame.
+    map_drift: [f64; 6],
     pool: BufferPool,
     detector: eidos_detectors::aruco::TrackedTagDetector,
     out: TrackedTagOutput,
@@ -1497,6 +1569,7 @@ impl LiveMapper {
                 live: Vec::new(),
                 weak: None,
                 weak_last: None,
+                map_drift: [0.0; 6],
                 keyframe_sightings: BTreeMap::new(),
                 prev: None,
                 corners_buf: Vec::new(),
@@ -1719,6 +1792,7 @@ impl LiveMapper {
             ref mut live,
             ref mut weak,
             ref mut weak_last,
+            ref mut map_drift,
             ref mut prev,
             ref mut alive_idx,
             ref mut gate,
@@ -1949,6 +2023,8 @@ impl LiveMapper {
         let mut lone_ambiguity: Option<f64> = None;
         // The lone tag's weak candidate of this frame, output beside the track.
         let mut held: Option<WeakRecord> = None;
+        // A frame whose tag-only pose is precise anchors the map: its drift is cleared.
+        let mut anchored = false;
         if visible_count > 0 {
             observations.clear();
             observations.extend(
@@ -1971,6 +2047,7 @@ impl LiveMapper {
                 let dist = translation_norm(estimate.pose.reference_from_rig.translation);
                 let precise =
                     implied_position_sigma(&estimate.pose.covariance, dist) <= PRECISE_SIGMA_M;
+                anchored |= precise;
                 if visible_count == 1 {
                     lone_ambiguity = Some(if precise { estimate.ambiguity } else { 1.0 });
                 }
@@ -2453,9 +2530,81 @@ impl LiveMapper {
                         .filter(|(o, k)| o.is_some() && **k)
                         .count();
                     let solution = solution_of(&problem, pose, rms, keep);
-                    frame_cov = solution.covariance;
-                    if rms < 4.0 {
+                    // The map's drift is part of the pose's covariance. With
+                    // tags in view, a pose whose drift-inclusive camera sigma
+                    // exceeds MAIN_SIGMA_M is not the track: it goes to weak.
+                    let drifted = solution.covariance.map(|c| with_drift(&c, map_drift));
+                    let tag_ids: Vec<u32> = sightings
+                        .iter()
+                        .filter(|s| tags.contains_key(&s.id))
+                        .map(|s| s.id)
+                        .collect();
+                    frame_cov = drifted;
+                    let imprecise = match (drifted, tag_ids.first()) {
+                        (Some(c), Some(id)) if tag_points >= 4 => {
+                            tags.get(id).is_some_and(|(reference_from_tag, _)| {
+                                let dist =
+                                    distance(pose.translation, reference_from_tag.translation);
+                                implied_position_sigma(&c, dist) > MAIN_SIGMA_M
+                            })
+                        }
+                        _ => false,
+                    };
+                    // Evidence, not the walk alone: an imprecise frame leaves the
+                    // track only when the tag-only pose disagrees with the joint one.
+                    let tag_only = match (tag_ids.as_slice(), imprecise) {
+                        ([id], true) => sightings
+                            .iter()
+                            .find(|s| s.id == *id)
+                            .zip(tags.get(id))
+                            .and_then(|(s, (reference_from_tag, _))| {
+                                refine_tag_pose(
+                                    &s.corners,
+                                    reference_from_tag,
+                                    side,
+                                    &calibration,
+                                    refine,
+                                    None,
+                                    intrinsics,
+                                )
+                                .map(|t| (*id, side_px(&s.corners), t))
+                            }),
+                        _ => None,
+                    };
+                    let disagree = match (drifted, tag_only) {
+                        (Some(c), Some((_, _, (tag_pose, _, tag_cov)))) => {
+                            let raw = map_floor(left_perturbation_covariance(&tag_pose, &tag_cov));
+                            position_mahalanobis_sq(&pose, &tag_pose, &c, &raw)
+                                .is_some_and(|d2| d2 > DRIFT_MAHALANOBIS * DRIFT_MAHALANOBIS)
+                        }
+                        _ => false,
+                    };
+                    if rms < 4.0 && !(imprecise && disagree) {
                         solved = Some((pose, rms, used_points));
+                    } else if let (true, Some((id, side_px_v, (tag_pose, tag_rms, tag_cov)))) =
+                        (rms < 4.0, tag_only)
+                    {
+                        // The weak pose is the tag's own (not the drifted joint
+                        // solve), with the map's drift since the last anchor added.
+                        let rot_sd = (HELD_ROT_DEG_PX / side_px_v).clamp(4.0, 20.0).to_radians();
+                        let mut covariance = with_drift(
+                            &map_floor(left_perturbation_covariance(&tag_pose, &tag_cov)),
+                            map_drift,
+                        );
+                        // The tag's rotation ambiguity, as the lone hold adds it.
+                        for (i, row) in covariance.iter_mut().enumerate().take(3) {
+                            row[i] += rot_sd * rot_sd;
+                        }
+                        held = Some(WeakRecord {
+                            frame,
+                            pose: tag_pose,
+                            covariance,
+                            source: "tag-only pose, drift added",
+                            tag: id,
+                            side_px: side_px_v,
+                            view_deg: 0.0,
+                            rms_px: tag_rms,
+                        });
                     }
                 }
                 // Shadow alternates: the committed pose's rivals, carried and
@@ -2757,6 +2906,20 @@ impl LiveMapper {
         *last_reason = why.0;
         if solved.is_none() {
             *failures.entry(why.0).or_default() += 1;
+        }
+        // The drift: cleared by an anchored frame, else one step per frame (the
+        // map drifts whether or not the track commits the frame).
+        if anchored {
+            *map_drift = [0.0; 6];
+        } else {
+            for (i, d) in map_drift.iter_mut().enumerate() {
+                let step = if i < 3 {
+                    MAP_DRIFT_STEP_RAD
+                } else {
+                    MAP_DRIFT_STEP_M
+                };
+                *d += step * step;
+            }
         }
         if let Some((pose, rms, used_points)) = solved {
             if !tags_in_view.is_empty() {
