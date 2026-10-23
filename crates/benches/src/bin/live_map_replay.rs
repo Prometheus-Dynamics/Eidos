@@ -373,6 +373,9 @@ fn run(args: Args) -> Result<(), BoxError> {
     // Each posed frame's output as the mapper exports it (reference frame),
     // at the time it was made: the covariance a consumer would have had.
     let mut estimates: BTreeMap<usize, (PoseEstimate, bool)> = BTreeMap::new();
+    // Each frame's weak candidate (a lone small or ambiguous tag, beside the
+    // main track), written as its own array.
+    let mut weak_entries: Vec<serde_json::Value> = Vec::new();
     // Tags are the mapper's own detections, or none (an empty detector output).
     let no_tags = TrackedTagOutput::default();
     while frame < args.frames && reader.next(&mut pixels) {
@@ -397,6 +400,25 @@ fn run(args: Args) -> Result<(), BoxError> {
         let aligned = output.alignment.aligned;
         if let Some(pose) = output.pose {
             estimates.insert(frame, (pose, aligned));
+        }
+        if let Some(w) = output.weak {
+            let r = &w.reference_from_camera;
+            let mut entry = serde_json::json!({
+                "frame": frame,
+                "reference_position": [r.translation.x, r.translation.y, r.translation.z],
+                "reference_rotation": r.rotation.m,
+                "covariance": w.covariance.iter().flatten().copied().collect::<Vec<f64>>(),
+                "sigma_pos": w.sigma.position_m,
+                "sigma_rot_deg": w.sigma.rotation_deg,
+                "source": w.source,
+                "tag": w.tag,
+                "side_px": w.side_px,
+                "view_deg": w.view_deg,
+                "rms_px": w.rms_px,
+                "aligned": aligned,
+            });
+            entry["frame"] = frame.into();
+            weak_entries.push(entry);
         }
         frame += 1;
     }
@@ -537,6 +559,8 @@ fn run(args: Args) -> Result<(), BoxError> {
         serde_json::to_writer(&mut out, &entry)?;
     }
     out.write_all(b"]")?;
+    field(&mut out, "weak")?;
+    serde_json::to_writer(&mut out, &weak_entries)?;
     field(&mut out, "loop_closures")?;
     serde_json::to_writer(&mut out, &loop_closures)?;
     field(&mut out, "loop_edges")?;

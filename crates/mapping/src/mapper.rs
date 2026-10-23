@@ -10,6 +10,7 @@ use crate::api::{
     AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, GreyView, Hypothesis,
     KeyframeMove, LoopCorrection, MapDelta, MapError, MapSnapshot, MapperConfig, PointBuffer,
     PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status, TagRecord, TrackingState,
+    WeakPose,
 };
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
@@ -19,13 +20,13 @@ use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
     CameraIntrinsics, IntrinsicsSigma, KnownTag, KnownTagPoses, LensModel, OnlineFrame,
     OnlineRefineConfig, OnlineRefinement, PixelCoordinate, PnpRansacConfig, PnpRefineConfig,
-    Point2, Point3, ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera,
-    RigPoseConfig, RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView,
-    RobustLoss, Se3Transform, TagCorners, Translation3, calibrate_camera, calibrate_rig,
-    calibrate_rig_warm, project_camera_point, refine_online, refine_online_from,
-    refine_pose_covariance, refine_pose_lm, se3_adjoint_covariance, se3_compose, se3_identity,
-    se3_inverse, so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
-    triangulate_point, unproject_pixel,
+    Point2, Point3, PoseCovarianceOptions, ProjectionMatrix3x4, Rig, RigCalibrationConfig,
+    RigCalibrationFit, RigCamera, RigPoseConfig, RigPoseEstimate, RigPoseSolver, RigTagObservation,
+    RigTarget, RigTargetView, RobustLoss, Se3Transform, TagCorners, Translation3, calibrate_camera,
+    calibrate_rig, calibrate_rig_warm, project_camera_point, refine_online, refine_online_from,
+    refine_pose_covariance_with, refine_pose_lm, reprojection_rms, se3_adjoint_covariance,
+    se3_compose, se3_identity, se3_inverse, so3_orthonormalize, solve_pnp_ransac, solve_square_pnp,
+    square_object_corners, triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
@@ -108,6 +109,11 @@ const SMALL_TAG_PX: f64 = 30.0;
 const LONE_KEYFRAME_TAG_PX: f64 = 32.0;
 /// Features that back a frame's tags against a held pose.
 const WEAK_FEATURES: usize = 15;
+/// A held pose's rotation sd (degrees) is this over the tag's side in pixels,
+/// clamped to 4 to 20 degrees: a far small tag's IPPE pair and its corner
+/// noise leave several degrees of rotation, which the solver's covariance
+/// does not carry (it reads the corners as exact).
+const HELD_ROT_DEG_PX: f64 = 250.0;
 /// EM rounds for a frame's inlier share and scale.
 const EM_ROUNDS: usize = 5;
 /// Forward-backward LK check: a track whose backward flow misses its start by
@@ -272,13 +278,26 @@ fn map_floor(c: [[f64; 6]; 6]) -> [[f64; 6]; 6] {
 /// A map-frame covariance (a left perturbation, see
 /// [`left_perturbation_covariance`]) in the reference frame: the full adjoint
 /// of `to_ref`, since `to_ref exp(xi) = exp(Ad xi) to_ref` moves the
-/// translation with the rotation too. The identity and the loud default keep
-/// it bit for bit.
-fn reference_covariance(to_ref: &Se3Transform, c: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
-    if *to_ref == se3_identity() || *c == unknown_covariance() {
+/// translation with the rotation too, plus the alignment's own covariance
+/// `align` (see [`alignment_covariance`]). The identity alignment and the loud
+/// default keep it bit for bit.
+fn reference_covariance(
+    to_ref: &Se3Transform,
+    align: &[[f64; 6]; 6],
+    c: &[[f64; 6]; 6],
+) -> [[f64; 6]; 6] {
+    if *c == unknown_covariance() {
+        return *c;
+    }
+    let moved = if *to_ref == se3_identity() {
         *c
     } else {
         se3_adjoint_covariance(*to_ref, c)
+    };
+    if *align == [[0.0; 6]; 6] {
+        moved
+    } else {
+        add_covariance(&moved, align)
     }
 }
 
@@ -315,10 +334,15 @@ fn sigma_of_covariance(c: &[[f64; 6]; 6], t: &Translation3) -> PoseSigma {
 /// `cov` its covariance in the map frame (see [`sigma_of_covariance`]).
 fn posed_sigma(
     to_ref: &Se3Transform,
+    align: &[[f64; 6]; 6],
     pose: &Se3Transform,
     cov: Option<&[[f64; 6]; 6]>,
 ) -> PoseSigma {
-    let c = reference_covariance(to_ref, &cov.copied().unwrap_or_else(unknown_covariance));
+    let c = reference_covariance(
+        to_ref,
+        align,
+        &cov.copied().unwrap_or_else(unknown_covariance),
+    );
     sigma_of_covariance(&c, &to_reference(to_ref, pose).translation)
 }
 
@@ -342,14 +366,11 @@ fn placement_step_covariance(sigma_rad: f64, sigma_m: f64) -> [[f64; 6]; 6] {
 /// default.
 fn tag_covariance_reference(
     to_ref: &Se3Transform,
+    align: &[[f64; 6]; 6],
     covariance: Option<&[[f64; 6]; 6]>,
 ) -> [[f64; 6]; 6] {
     let c = covariance.copied().unwrap_or_else(unknown_covariance);
-    if *to_ref == se3_identity() {
-        c
-    } else {
-        se3_adjoint_covariance(*to_ref, &c)
-    }
+    reference_covariance(to_ref, align, &c)
 }
 
 /// `a + b`, element-wise (covariances add along a random walk).
@@ -363,15 +384,17 @@ fn add_covariance(a: &[[f64; 6]; 6], b: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
     out
 }
 
-/// The reference_from_map that puts the placed tags on the layout, and how it
-/// was found. Two placed tags in the layout align the map through the first
-/// one's candidate. Three or more: the candidate that the most tags agree with
-/// (tag centres within 5 cm), refined to the mean translation of those tags.
-/// Fewer than two: the identity, not aligned.
+/// The reference_from_map that puts the placed tags on the layout, how it was
+/// found, and the tag it was anchored on. One placed tag in the layout fixes
+/// the whole frame: its candidate is the layout pose times the inverse of the
+/// tag's map pose, which is exact for the tag and carries its pose error. Two
+/// or more: the candidate that the most tags agree with (tag centres within
+/// 5 cm), refined to the mean translation of those tags. No placed tag in the
+/// layout: the identity, not aligned.
 fn align_to_layout(
     reference: Option<&KnownTagPoses>,
     tags: &BTreeMap<u32, (Se3Transform, usize)>,
-) -> (Se3Transform, AlignmentState) {
+) -> (Se3Transform, AlignmentState, Option<u32>) {
     let unaligned = |matched_tags: usize| {
         (
             se3_identity(),
@@ -380,24 +403,25 @@ fn align_to_layout(
                 matched_tags,
                 residual_m: 0.0,
             },
+            None,
         )
     };
     let Some(layout) = reference else {
         return unaligned(0);
     };
+    let mut ids: Vec<u32> = Vec::new();
     let pairs: Vec<(Se3Transform, Se3Transform)> = tags
         .iter()
         .filter_map(|(id, (map_pose, _))| {
-            layout
-                .tags
-                .iter()
-                .find(|k| k.id == *id)
-                .map(|k| (*map_pose, k.reference_from_tag))
+            layout.tags.iter().find(|k| k.id == *id).map(|k| {
+                ids.push(*id);
+                (*map_pose, k.reference_from_tag)
+            })
         })
         .collect();
     let matched = pairs.len();
-    if matched < 2 {
-        return unaligned(matched);
+    if matched == 0 {
+        return unaligned(0);
     }
     let centre = |t: &Se3Transform| Point3 {
         x: t.translation.x,
@@ -418,6 +442,7 @@ fn align_to_layout(
         ) < 0.05
     };
     let mut transform = candidates[0];
+    let mut anchor = 0;
     if matched >= 3 {
         let (mut best, mut best_count) = (0, 0);
         for i in 0..matched {
@@ -438,8 +463,10 @@ fn align_to_layout(
                     matched_tags: matched,
                     residual_m: residual,
                 },
+                None,
             );
         }
+        anchor = best;
         // The mean translation of the agreeing tags, under the chosen rotation.
         let mut rotation_only = candidates[best];
         rotation_only.translation = Translation3 {
@@ -474,7 +501,21 @@ fn align_to_layout(
             matched_tags: matched,
             residual_m: residual,
         },
+        Some(ids[anchor]),
     )
+}
+
+/// The alignment's covariance in the reference frame, from the anchor tag. The
+/// map-frame tag pose `M` with covariance `C_m` (a left perturbation) gives
+/// `T = L M^-1` the left perturbation `-Ad_T xi`, so `Ad_T C_m Ad_T^T`; the
+/// layout's placement error `C_l` adds as it is. The two are independent.
+fn alignment_covariance(
+    transform: &Se3Transform,
+    tag_map: Option<&[[f64; 6]; 6]>,
+    placement: Option<[[f64; 6]; 6]>,
+) -> [[f64; 6]; 6] {
+    let mapped = tag_map.map_or([[0.0; 6]; 6], |c| se3_adjoint_covariance(*transform, c));
+    add_covariance(&mapped, &placement.unwrap_or([[0.0; 6]; 6]))
 }
 
 fn side_px(corners: &[PixelCoordinate; 4]) -> f64 {
@@ -762,6 +803,86 @@ struct PoseProblem<'a> {
     area_px: f64,
 }
 
+/// Frames the last output may be from for a lone tag's pose to be tied to it.
+const LONE_ANCHOR_FRAMES: usize = 30;
+/// The translation sd (m) a pose carried by features alone is at least: the
+/// map points' error, measured as the position error of such poses (about
+/// 20 cm) on the lone-tag synthetic scene, where the points come from far or
+/// flip-prone poses.
+const FEATURE_MAP_FLOOR_M: f64 = 0.2;
+
+/// The motion term of a lone tag's candidate poses: pixels of reprojection
+/// error per metre from the anchor.
+const ANCHOR_PX_PER_M: f64 = 3.0;
+
+/// A lone tag's pose from its own corners. The square-PnP solutions of the
+/// tag (both of an ambiguous one) are refined on the four corners alone, and
+/// so is the anchor (the last output); the anchor itself is a candidate too.
+/// Each candidate scores its reprojection error plus `ANCHOR_PX_PER_M` per
+/// metre from the anchor, and the lowest wins. A small tag's corners fit a
+/// lateral shift and a yaw about equally, so the motion term is what keeps
+/// the output from flipping between the two. Features are left out: a small
+/// tag's few features are not enough to pull the pose, and their map points
+/// carry their own error. Returns the pose (reference_from_camera), its rms,
+/// and its covariance (the corners' pixel noise and the corner floor, in the
+/// pose's own frame).
+fn refine_tag_pose(
+    corners: &[PixelCoordinate; 4],
+    reference_from_tag: &Se3Transform,
+    side: f64,
+    calibration: &CameraCalibration,
+    refine: PnpRefineConfig,
+    anchor: Option<Se3Transform>,
+) -> Option<(Se3Transform, f64, [[f64; 6]; 6])> {
+    let sol = solve_square_pnp(corners, side, calibration, refine)?;
+    let object: Vec<Point3> = square_object_corners(side)
+        .iter()
+        .map(|c| apply(reference_from_tag, *c))
+        .collect();
+    let starts: Vec<Se3Transform> = std::iter::once(sol.best)
+        .chain(sol.alternative)
+        .map(|c| se3_compose(*reference_from_tag, se3_inverse(c.camera_from_object)))
+        .chain(anchor)
+        .collect();
+    let mut found: Vec<(Se3Transform, f64)> = Vec::new();
+    for start in starts {
+        if let Some(result) =
+            refine_pose_lm(&object, corners, calibration, se3_inverse(start), refine)
+        {
+            found.push((se3_inverse(result.camera_from_object), result.rms_px));
+        }
+    }
+    if let Some(a) = anchor
+        && let Some(rms) = reprojection_rms(&object, corners, calibration, &se3_inverse(a))
+    {
+        found.push((a, rms));
+    }
+    let key = |f: &(Se3Transform, f64)| {
+        f.1 + anchor.map_or(0.0, |a| ANCHOR_PX_PER_M * pose_distance(&f.0, &a))
+    };
+    let (pose, rms) = found
+        .iter()
+        .min_by(|x, y| key(x).total_cmp(&key(y)))
+        .copied()?;
+    let options = PoseCovarianceOptions {
+        point_sigma_m: 0.0,
+        ..PoseCovarianceOptions::default()
+    };
+    let covariance = refine_pose_covariance_with(
+        &object,
+        corners,
+        calibration,
+        se3_inverse(pose),
+        refine.loss,
+        &options,
+    )?;
+    Some((
+        pose,
+        rms,
+        reference_pose_covariance(&covariance.covariance, &pose),
+    ))
+}
+
 /// Refines `start` the way the mapper always has: refine on everything, keep
 /// what lies within 12 px, refine, keep what lies within 4 px, refine. Tag
 /// corners are always kept.
@@ -967,12 +1088,26 @@ fn solution_of(problem: &PoseProblem, pose: Se3Transform, rms_px: f64, keep: &[b
         .filter(|&n| keep[n])
         .map(|n| (problem.object[n], problem.image[n]))
         .unzip();
-    let covariance = refine_pose_covariance(
+    // A frame of tag corners alone has the tags' placement as its only 3D
+    // error (none for a tag the map placed at its origin); the library's
+    // default 3 cm per point is for triangulated points, and would put a
+    // tag's rotation at tens of degrees.
+    let point_sigma_m = if problem.tag_points == problem.object.len() {
+        0.0
+    } else {
+        PoseCovarianceOptions::default().point_sigma_m
+    };
+    let options = PoseCovarianceOptions {
+        point_sigma_m,
+        ..PoseCovarianceOptions::default()
+    };
+    let covariance = refine_pose_covariance_with(
         &o,
         &i,
         problem.calibration,
         se3_inverse(pose),
         problem.refine.loss,
+        &options,
     )
     .map(|cov| reference_pose_covariance(&cov.covariance, &pose));
     solution.sigma = Some(covariance.map_or(UNKNOWN_SIGMA, |c| pose_sigma(&c)));
@@ -1012,8 +1147,26 @@ pub struct TrajectoryRecord {
     pub why: String,
 }
 
+/// A lone small or ambiguous tag's pose, output beside the main track (see
+/// [`WeakPose`]). Map frame, with its covariance in the library's convention.
+#[derive(Clone, Copy)]
+struct WeakRecord {
+    frame: usize,
+    pose: Se3Transform,
+    covariance: [[f64; 6]; 6],
+    source: &'static str,
+    tag: u32,
+    side_px: f64,
+    view_deg: f64,
+    rms_px: f64,
+}
+
 /// The front end: tracks, the live trajectory and the frame path's state.
 struct FrontEnd {
+    /// This frame's weak candidate (a lone small or ambiguous tag), if any.
+    weak: Option<WeakRecord>,
+    /// The last weak candidate, which the next one is tied to.
+    weak_last: Option<WeakRecord>,
     pool: BufferPool,
     detector: eidos_detectors::aruco::TrackedTagDetector,
     out: TrackedTagOutput,
@@ -1112,6 +1265,8 @@ struct MapState {
     reference: Option<KnownTagPoses>,
     reference_from_map: Se3Transform,
     alignment: AlignmentState,
+    /// The alignment's covariance (zero unless aligned), see `alignment_covariance`.
+    alignment_cov: [[f64; 6]; 6],
     seq: u64,
     run_id: u64,
     jobs: VecDeque<MapJob>,
@@ -1224,6 +1379,8 @@ impl LiveMapper {
                 }),
                 tracks: Vec::new(),
                 live: Vec::new(),
+                weak: None,
+                weak_last: None,
                 keyframe_sightings: BTreeMap::new(),
                 prev: None,
                 corners_buf: Vec::new(),
@@ -1303,6 +1460,7 @@ impl LiveMapper {
                     matched_tags: 0,
                     residual_m: 0.0,
                 },
+                alignment_cov: [[0.0; 6]; 6],
                 seq: 0,
                 run_id: run_id(),
                 jobs: VecDeque::new(),
@@ -1429,6 +1587,8 @@ impl LiveMapper {
             ref mut back_out,
             ref mut tracks,
             ref mut live,
+            ref mut weak,
+            ref mut weak_last,
             ref mut prev,
             ref mut alive_idx,
             ref mut gate,
@@ -1652,6 +1812,8 @@ impl LiveMapper {
         // or more, or one that is not ambiguous.
         let mut tag_pose: Option<Se3Transform> = None;
         let mut lone_ambiguity: Option<f64> = None;
+        // The lone tag's weak candidate of this frame, output beside the track.
+        let mut held: Option<WeakRecord> = None;
         if visible_count > 0 {
             observations.clear();
             observations.extend(
@@ -2320,6 +2482,78 @@ impl LiveMapper {
             && let Some((_, rms, used_points)) = solved
             && used_points < WEAK_FEATURES
         {
+            // Not committed (no keyframe, no map work), but output: the
+            // camera is posed from the tag, with the tag's rotation ambiguity
+            // in its covariance.
+            let side_min_px = tags_in_view
+                .iter()
+                .filter_map(|id| sightings.iter().find(|s| s.id == *id))
+                .map(|s| side_px(&s.corners))
+                .fold(f64::INFINITY, f64::min);
+            let label = match tags_in_view.len() {
+                1 if side_min_px < SMALL_TAG_PX => "lone small tag, not mapped",
+                1 => "lone ambiguous tag, not mapped",
+                _ => "small tags, not mapped",
+            };
+            let rot_sd = (HELD_ROT_DEG_PX / side_min_px)
+                .clamp(4.0, 20.0)
+                .to_radians();
+            let anchor = weak_last
+                .filter(|w| frame - w.frame <= LONE_ANCHOR_FRAMES)
+                .map(|w| w.pose)
+                .or_else(|| {
+                    live.last()
+                        .filter(|l| frame - l.frame <= LONE_ANCHOR_FRAMES)
+                        .map(|l| l.pose)
+                });
+            // A lone tag is posed from its corners; a group keeps the solve.
+            let lone = match tags_in_view.as_slice() {
+                [id] => sightings
+                    .iter()
+                    .find(|s| s.id == *id)
+                    .zip(tags.get(id))
+                    .and_then(|(s, (reference_from_tag, _))| {
+                        refine_tag_pose(
+                            &s.corners,
+                            reference_from_tag,
+                            side,
+                            &calibration,
+                            refine,
+                            anchor,
+                        )
+                    }),
+                _ => None,
+            };
+            // Only a lone tag's own pose is output: a group's pose comes from
+            // the joint solve with features, which the map's points can pull
+            // far off (the synthetic room's frames 417 to 423 jump by 0.5 to
+            // 1 m), and an output anchored on it would carry the error on.
+            if let Some((pose, rms, cov)) = lone {
+                let mut covariance = map_floor(left_perturbation_covariance(&pose, &cov));
+                if covariance != unknown_covariance() {
+                    for (i, row) in covariance.iter_mut().enumerate().take(3) {
+                        row[i] += rot_sd * rot_sd;
+                    }
+                }
+                // The tag's angle to the camera axis: the tag's normal against
+                // the camera's optical axis, both in the map frame.
+                let tag = tags_in_view[0];
+                let view_deg = tags.get(&tag).map_or(0.0, |(t, _)| {
+                    let (tr, cr) = (t.rotation.m, pose.rotation.m);
+                    let dot: f64 = (0..3).map(|k| tr[k][2] * cr[k][2]).sum();
+                    dot.abs().clamp(0.0, 1.0).acos().to_degrees()
+                });
+                held = Some(WeakRecord {
+                    frame,
+                    pose,
+                    covariance,
+                    source: label,
+                    tag,
+                    side_px: side_min_px,
+                    view_deg,
+                    rms_px: rms,
+                });
+            }
             solved = None;
             why = ("weak tags without a prediction held", rms, used_points);
         }
@@ -2341,6 +2575,7 @@ impl LiveMapper {
             .map(|(i, _)| i)
         {
             let a = alternates_carried[w].clone();
+            held = None;
             solved = Some((a.pose, a.solution.rms_px, a.solution.kept));
             frame_cov = a.solution.covariance;
             frame_chosen = 1 + w;
@@ -2389,6 +2624,10 @@ impl LiveMapper {
                 chosen: frame_chosen,
                 why: frame_why.clone(),
             });
+        }
+        *weak = held;
+        if let Some(w) = held {
+            *weak_last = Some(w);
         }
         let committed = solved.map(|(pose, _, _)| Committed {
             pose,
@@ -2464,6 +2703,7 @@ impl LiveMapper {
             ref mut reference,
             ref mut reference_from_map,
             ref mut alignment,
+            ref mut alignment_cov,
             ..
         } = *map;
         if frame.is_multiple_of(10) {
@@ -2514,20 +2754,31 @@ impl LiveMapper {
         *prev = Some(current);
         frame_ms.push(tick.elapsed().as_secs_f64() * 1e3);
 
-        let (next, state) = align_to_layout(reference.as_ref(), tags);
-        if next != *reference_from_map {
+        let (next, state, anchor) = align_to_layout(reference.as_ref(), tags);
+        let placement = anchor.and_then(|id| {
+            reference
+                .as_ref()
+                .and_then(|l| l.tags.iter().find(|k| k.id == id))
+                .and_then(|k| k.placement)
+        });
+        let align = anchor.map_or([[0.0; 6]; 6], |id| {
+            alignment_covariance(&next, tag_cov.get(&id), placement)
+        });
+        if next != *reference_from_map || align != *alignment_cov {
             *reference_from_map = next;
             dirty_poses.extend(poses.keys().copied());
             dirty_points.extend(0..points.len());
             dirty_tags.extend(tags.keys().copied());
         }
         *alignment = state;
+        *alignment_cov = align;
         let to_ref = *reference_from_map;
+        let align = *alignment_cov;
         dirty_poses.sort_unstable();
         dirty_poses.dedup();
         for &f in dirty_poses.iter() {
             if let Some(&pose) = poses.get(&f) {
-                let sigma = posed_sigma(&to_ref, &pose, cov_of.get(&f));
+                let sigma = posed_sigma(&to_ref, &align, &pose, cov_of.get(&f));
                 let keyframe = keyframes.binary_search(&f).is_ok();
                 delta.poses.push(PosedFrame {
                     frame: f,
@@ -2564,7 +2815,7 @@ impl LiveMapper {
                     id,
                     pose: to_reference(&to_ref, &pose),
                     placed,
-                    covariance: tag_covariance_reference(&to_ref, tag_cov.get(&id)),
+                    covariance: tag_covariance_reference(&to_ref, &align, tag_cov.get(&id)),
                 });
             }
         }
@@ -2605,11 +2856,22 @@ impl LiveMapper {
             .filter(|(name, _)| MAP_STAGES.contains(name))
             .map(|(_, ms)| *ms)
             .sum();
+        let weak = self.front.weak;
+        let status = match weak {
+            Some(w) if live.is_none() => Status {
+                state: status.state,
+                reason: w.source,
+            },
+            _ => status,
+        };
         FrameOutput {
             frame,
             t_ns,
             status,
             pose: live.map(|l| self.pose_estimate(l)),
+            weak: weak
+                .filter(|w| w.frame == frame)
+                .map(|w| self.weak_estimate(&w)),
             calibration: self.calibration_info,
             alignment: self.map.alignment,
             stage_ms: &self.front.stages.current,
@@ -2617,6 +2879,23 @@ impl LiveMapper {
             map_ms,
             pending_map: self.map.jobs.len(),
             delta: &self.map.delta,
+        }
+    }
+
+    /// A weak candidate as the reference-frame output (see [`WeakPose`]).
+    fn weak_estimate(&self, w: &WeakRecord) -> WeakPose {
+        let to_ref = self.map.reference_from_map;
+        let reference_from_camera = to_reference(&to_ref, &w.pose);
+        let covariance = reference_covariance(&to_ref, &self.map.alignment_cov, &w.covariance);
+        WeakPose {
+            reference_from_camera,
+            covariance,
+            sigma: sigma_of_covariance(&covariance, &reference_from_camera.translation),
+            source: w.source,
+            tag: w.tag,
+            side_px: w.side_px,
+            view_deg: w.view_deg,
+            rms_px: w.rms_px,
         }
     }
 
@@ -2630,7 +2909,7 @@ impl LiveMapper {
             .get(&l.frame)
             .copied()
             .unwrap_or_else(unknown_covariance);
-        let covariance = reference_covariance(&to_ref, &stored);
+        let covariance = reference_covariance(&to_ref, &self.map.alignment_cov, &stored);
         let sigma = sigma_of_covariance(&covariance, &reference_from_camera.translation);
         let rig = self.camera_from_rig.map(|camera_from_rig| RigPose {
             reference_from_rig: se3_compose(reference_from_camera, camera_from_rig),
@@ -2673,7 +2952,12 @@ impl LiveMapper {
             .map(|(&frame, &pose)| PosedFrame {
                 frame,
                 pose: to_reference(&to_ref, &pose),
-                sigma: posed_sigma(&to_ref, &pose, self.map.cov_of.get(&frame)),
+                sigma: posed_sigma(
+                    &to_ref,
+                    &self.map.alignment_cov,
+                    &pose,
+                    self.map.cov_of.get(&frame),
+                ),
                 keyframe: self.map.keyframes.binary_search(&frame).is_ok(),
             })
             .collect();
@@ -2707,7 +2991,11 @@ impl LiveMapper {
                     id,
                     pose: to_reference(&to_ref, &pose),
                     placed,
-                    covariance: tag_covariance_reference(&to_ref, self.map.tag_cov.get(&id)),
+                    covariance: tag_covariance_reference(
+                        &to_ref,
+                        &self.map.alignment_cov,
+                        self.map.tag_cov.get(&id),
+                    ),
                 })
                 .collect(),
         }
@@ -3148,13 +3436,21 @@ fn commit_job(
     dirty_poses.push(frame);
     // The pose's covariance is stored in the library's convention (see
     // `left_perturbation_covariance`); the export only moves it to the reference.
-    cov_of.insert(
-        frame,
-        map_floor(left_perturbation_covariance(&pose, &committed.cov)),
-    );
     // The step is a right perturbation of the committed camera pose: in the
     // map frame it is the left perturbation `Ad(pose) step`.
-    *walk = add_covariance(walk, &se3_adjoint_covariance(pose, step_cov));
+    let step = se3_adjoint_covariance(pose, step_cov);
+    *walk = add_covariance(walk, &step);
+    // A frame that sees no mapped tag is posed by features alone, against
+    // map points that carry their own error (triangulated from far or flip-
+    // prone poses): a translation floor of `FEATURE_MAP_FLOOR_M` for those.
+    let anchored = sightings.iter().any(|s| tags.contains_key(&s.id));
+    let mut local = map_floor(left_perturbation_covariance(&pose, &committed.cov));
+    if !anchored && local != unknown_covariance() {
+        for (i, row) in local.iter_mut().enumerate().skip(3) {
+            row[i] += FEATURE_MAP_FLOOR_M * FEATURE_MAP_FLOOR_M;
+        }
+    }
+    cov_of.insert(frame, local);
     // New tags: placed from six posed sightings at once. Each
     // sighting's camera is one camera of a "rig" whose frame is the
     // reference frame, and the tag is the one known tag at the
@@ -3993,8 +4289,11 @@ mod tests {
             },
         };
         let internal = internal_covariance();
-        let exported =
-            reference_covariance(&to_ref, &left_perturbation_covariance(&pose, &internal));
+        let exported = reference_covariance(
+            &to_ref,
+            &[[0.0; 6]; 6],
+            &left_perturbation_covariance(&pose, &internal),
+        );
         // What the export would be without the convention step: the solver's
         // increments moved to the reference frame as they are.
         let unconverted = se3_adjoint_covariance(to_ref, &internal);
@@ -4064,7 +4363,7 @@ mod tests {
 
         // The sigma is the spread of the position itself.
         let stored = left_perturbation_covariance(&pose, &internal);
-        let sigma = posed_sigma(&to_ref, &pose, Some(&stored));
+        let sigma = posed_sigma(&to_ref, &[[0.0; 6]; 6], &pose, Some(&stored));
         for axis in 0..3 {
             let mean = positions.iter().map(|p| p[axis]).sum::<f64>() / n as f64;
             let var = positions
@@ -4093,9 +4392,12 @@ mod tests {
         // bit for bit, and the sigma is its diagonal.
         let pose = se3_exp([0.9, -0.6, 0.7, 0.3, -0.25, 0.2]);
         let left = left_perturbation_covariance(&pose, &internal);
-        assert_eq!(reference_covariance(&se3_identity(), &left), left);
         assert_eq!(
-            posed_sigma(&se3_identity(), &pose, Some(&left)),
+            reference_covariance(&se3_identity(), &[[0.0; 6]; 6], &left),
+            left
+        );
+        assert_eq!(
+            posed_sigma(&se3_identity(), &[[0.0; 6]; 6], &pose, Some(&left)),
             sigma_of_covariance(&left, &pose.translation)
         );
         // The position's sigma is the solver's translation sigma, as before.
@@ -4107,10 +4409,70 @@ mod tests {
         }
         // The loud default stays loud in any frame.
         assert_eq!(
-            reference_covariance(&pose, &unknown_covariance()),
+            reference_covariance(&pose, &[[0.0; 6]; 6], &unknown_covariance()),
             unknown_covariance()
         );
-        assert_eq!(posed_sigma(&se3_identity(), &pose, None), UNKNOWN_SIGMA);
+        assert_eq!(
+            posed_sigma(&se3_identity(), &[[0.0; 6]; 6], &pose, None),
+            UNKNOWN_SIGMA
+        );
+    }
+
+    #[test]
+    fn one_placed_tag_aligns_the_map_to_the_layout() {
+        let layout_pose = se3_exp([0.1, -0.2, 0.3, 3.0, 0.2, 1.45]);
+        let layout = KnownTagPoses::new(vec![KnownTag {
+            id: 7,
+            side: 0.1651,
+            reference_from_tag: layout_pose,
+            placement: None,
+        }]);
+        // The map's tag 7 sits at its own origin (the bootstrap tag).
+        let mut tags = BTreeMap::new();
+        tags.insert(7, (se3_identity(), 0));
+        let (transform, state, anchor) = align_to_layout(Some(&layout), &tags);
+        assert!(state.aligned);
+        assert_eq!((state.matched_tags, anchor), (1, Some(7)));
+        assert!(state.residual_m < 1e-12);
+        assert_eq!(transform, layout_pose);
+        // Without a layout, or without the layout's tag, the map is unaligned.
+        assert!(!align_to_layout(None, &tags).1.aligned);
+        let mut other = BTreeMap::new();
+        other.insert(3, (se3_identity(), 0));
+        let (_, state, anchor) = align_to_layout(Some(&layout), &other);
+        assert!(!state.aligned);
+        assert_eq!(anchor, None);
+    }
+
+    #[test]
+    fn the_alignment_carries_the_anchor_and_placement_errors() {
+        let transform = se3_exp([0.2, 0.1, -0.4, 1.0, -0.5, 0.3]);
+        let internal = internal_covariance();
+        // The anchor's pose error moves the alignment by its adjoint; the
+        // layout's placement error adds as it is.
+        let placement = internal_covariance();
+        let mapped = alignment_covariance(&transform, Some(&internal), Some(placement));
+        let adjoint = se3_adjoint_covariance(transform, &internal);
+        for a in 0..6 {
+            for b in 0..6 {
+                assert!((mapped[a][b] - (adjoint[a][b] + placement[a][b])).abs() < 1e-12);
+            }
+        }
+        // An exact anchor on an exact layout is an exact alignment.
+        assert_eq!(
+            alignment_covariance(&transform, Some(&[[0.0; 6]; 6]), None),
+            [[0.0; 6]; 6]
+        );
+        // The alignment's covariance reaches the reference-frame output.
+        let pose = se3_exp([0.3, 0.0, 0.1, 0.5, 0.2, -0.1]);
+        let c = left_perturbation_covariance(&pose, &internal);
+        let with = reference_covariance(&transform, &mapped, &c);
+        let without = reference_covariance(&transform, &[[0.0; 6]; 6], &c);
+        assert!(pose_sigma_position(&with) > pose_sigma_position(&without));
+    }
+
+    fn pose_sigma_position(c: &[[f64; 6]; 6]) -> f64 {
+        (c[3][3] + c[4][4] + c[5][5]).sqrt()
     }
 }
 

@@ -381,9 +381,10 @@ pub struct Status {
 /// How the map relates to the known layout.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct AlignmentState {
-    /// `true` once at least two placed tags agree on a reference frame.
-    /// Without a layout the map is its own reference: `false`, and the
-    /// world is the first reliable tag.
+    /// `true` once a placed tag is in the layout: one such tag fixes the
+    /// frame by its own pose (its pose error carries into the alignment's
+    /// covariance), two or more by agreeing on it. Without a layout the map
+    /// is its own reference: `false`, and the world is the first reliable tag.
     pub aligned: bool,
     /// Placed tags that are in the layout.
     pub matched_tags: usize,
@@ -418,6 +419,36 @@ pub struct RigPose {
     pub covariance: [[f64; 6]; 6],
 }
 
+/// A lone small or ambiguous tag's pose, output beside the main track.
+///
+/// The tag is not in the map: nothing from the frame enters the map, and the
+/// main track has no pose for it (its status is `Coasting` or `Lost`, with
+/// `reason` equal to `source`). The pose comes from the tag's own four corners
+/// (both square-PnP solutions and the last weak pose as the anchor), and its
+/// covariance carries the tag's rotation ambiguity: a small far tag is 4 to
+/// 15 degrees off in rotation, which at 3 to 4 m is 30 to 100 cm of position.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WeakPose {
+    /// `reference_from_camera`, in the reference frame.
+    pub reference_from_camera: Se3Transform,
+    /// Its covariance (reference frame, left perturbation, rotation first),
+    /// as [`PoseEstimate::covariance`].
+    pub covariance: [[f64; 6]; 6],
+    /// The same uncertainty as standard deviations.
+    pub sigma: PoseSigma,
+    /// Why it is weak: `"lone small tag, not mapped"`,
+    /// `"lone ambiguous tag, not mapped"`, or `"small tags, not mapped"`.
+    pub source: &'static str,
+    /// The tag it is posed from.
+    pub tag: u32,
+    /// The tag's side in pixels (the smallest, for several).
+    pub side_px: f64,
+    /// The angle between the tag's normal and the camera's optical axis, degrees.
+    pub view_deg: f64,
+    /// Reprojection error of the tag's corners, pixels.
+    pub rms_px: f64,
+}
+
 /// The pose of one frame.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PoseEstimate {
@@ -431,7 +462,11 @@ pub struct PoseEstimate {
     pub covariance: [[f64; 6]; 6],
     /// The same uncertainty as standard deviations.
     pub sigma: PoseSigma,
-    /// How the pose was found and what it used.
+    /// How the pose was found and what it used. A lone small or ambiguous tag
+    /// that the mapper does not map yet is posed from its own corners, with
+    /// source `"lone small tag, not mapped"`, `"lone ambiguous tag, not
+    /// mapped"` or `"small tags, not mapped"` (the tags are not in the map;
+    /// the covariance carries the tag's rotation ambiguity).
     pub source: &'static str,
     pub rms_px: f64,
     /// Tracked points the pose used.
@@ -631,6 +666,11 @@ pub struct FrameOutput<'a> {
     pub status: Status,
     /// The pose of this frame, if it has one.
     pub pose: Option<PoseEstimate>,
+    /// The weak candidate of this frame, if any: a lone small or ambiguous tag
+    /// that the main track holds. It is not part of the track, not in the map,
+    /// and not used for any later frame; a consumer that wants it weights it by
+    /// `sigma`.
+    pub weak: Option<WeakPose>,
     /// The calibration the mapper runs with.
     pub calibration: CalibrationInfo,
     /// The map's alignment to the reference frame.
