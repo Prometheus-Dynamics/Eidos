@@ -97,14 +97,22 @@ fn dispatch_job(job: &mut CensusJob<'_>) {
         fn run<V: U8x>(self) {
             let job = self.0;
             let (x0, x1) = job.span;
+            if V::LANES > job.width {
+                for x in x0..x1 {
+                    job.chunk::<Lane1>(x, x, x + 1);
+                }
+                return;
+            }
+            // Whole registers inside the span, then one register that ends at
+            // the span's end: it may start before the span (inside the row),
+            // and only the span's own lanes are written.
             let mut x = x0;
             while x + V::LANES <= x1 {
-                job.chunk::<V>(x);
+                job.chunk::<V>(x, x, x + V::LANES);
                 x += V::LANES;
             }
-            while x < x1 {
-                job.chunk::<Lane1>(x);
-                x += 1;
+            if x < x1 {
+                job.chunk::<V>(x1.max(V::LANES) - V::LANES, x, x1);
             }
         }
     }
@@ -112,11 +120,12 @@ fn dispatch_job(job: &mut CensusJob<'_>) {
 }
 
 impl CensusJob<'_> {
-    /// The distances of the `V::LANES` pixels from `x` in the job's row.
+    /// The distances of the `V::LANES` pixels from `start` in the job's row,
+    /// written for those in `from..to` only.
     #[inline(always)]
-    fn chunk<V: U8x>(&mut self, x: usize) {
-        let centre = (self.row + self.radius) * self.stride + self.radius + x;
-        let ref_at = self.row * self.width + x;
+    fn chunk<V: U8x>(&mut self, start: usize, from: usize, to: usize) {
+        let centre = (self.row + self.radius) * self.stride + self.radius + start;
+        let ref_at = self.row * self.width + start;
         let centre_lanes = V::load(&self.padded[centre..]);
         let ones = V::splat(1);
         let mut acc = V::splat(0);
@@ -131,8 +140,12 @@ impl CensusJob<'_> {
         let mut lanes = [0u8; 32];
         acc.store(&mut lanes);
         for lane in 0..V::LANES {
-            let at = ref_at + lane;
-            self.out[at] = if self.seen[at] {
+            let at = start + lane;
+            if at < from || at >= to {
+                continue;
+            }
+            let index = self.row * self.width + at;
+            self.out[index] = if self.seen[index] {
                 u16::from(lanes[lane])
             } else {
                 self.bits
