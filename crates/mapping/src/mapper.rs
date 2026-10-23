@@ -96,6 +96,18 @@ const MOTION_SIGMA_M: f64 = 0.05;
 /// Most evidence per frame an alternate can gain or lose, in nats: a frame
 /// is one observation of the scene, not one per point.
 const LEAD_CAP: f64 = 3.0;
+/// A single tag whose IPPE pair fits about equally (its own ambiguity, see
+/// `SquarePoseSolution::ambiguity`, above this) is weak evidence on its own.
+const LONE_AMBIGUITY: f64 = 0.5;
+/// Tags this small (side, pixels) seen without a motion prediction are held
+/// unless features back them. Far tags seen nearly head-on have a rotation
+/// error of several degrees, which at 3-4 m is 30-50 cm of camera position.
+const SMALL_TAG_PX: f64 = 30.0;
+/// A lone ambiguous tag this small is not kept as a keyframe sighting, so the
+/// window bundle adjustment and the tag map cannot move poses or tags to it.
+const LONE_KEYFRAME_TAG_PX: f64 = 32.0;
+/// Features that back a frame's tags against a held pose.
+const WEAK_FEATURES: usize = 15;
 /// EM rounds for a frame's inlier share and scale.
 const EM_ROUNDS: usize = 5;
 /// Forward-backward LK check: a track whose backward flow misses its start by
@@ -1639,6 +1651,7 @@ impl LiveMapper {
         // The tags' own pose this frame when they leave no doubt: two tags
         // or more, or one that is not ambiguous.
         let mut tag_pose: Option<Se3Transform> = None;
+        let mut lone_ambiguity: Option<f64> = None;
         if visible_count > 0 {
             observations.clear();
             observations.extend(
@@ -1656,6 +1669,9 @@ impl LiveMapper {
             if tag_solver.solve_into(observations, rig, &mapped, frame as u64, &mut *estimate) {
                 initial = Some(estimate.pose.reference_from_rig);
                 joint = initial;
+                if visible_count == 1 {
+                    lone_ambiguity = Some(estimate.ambiguity);
+                }
                 if estimate.inlier_tags >= 2 || estimate.ambiguity < 0.25 {
                     tag_pose = Some(estimate.pose.reference_from_rig);
                 }
@@ -2286,6 +2302,27 @@ impl LiveMapper {
         } else if solved.is_some() {
             *doubted = 0;
         }
+        // Without a motion prediction, a pose from weak tag evidence alone is
+        // held (not committed, not a re-anchor) unless features back it: a lone
+        // tag that its own IPPE pair cannot tell apart, or only small tags.
+        let weak_tags = if predicted.is_none() && !tags_in_view.is_empty() {
+            let lone_weak =
+                tags_in_view.len() == 1 && lone_ambiguity.is_some_and(|a| a > LONE_AMBIGUITY);
+            let small = sightings
+                .iter()
+                .filter(|s| tags.contains_key(&s.id))
+                .all(|s| side_px(&s.corners) < SMALL_TAG_PX);
+            lone_weak || small
+        } else {
+            false
+        };
+        if weak_tags
+            && let Some((_, rms, used_points)) = solved
+            && used_points < WEAK_FEATURES
+        {
+            solved = None;
+            why = ("weak tags without a prediction held", rms, used_points);
+        }
         // An alternate that has led by COMMIT_RATIO for SWITCH_FRAMES frames
         // takes over: its own trail re-anchors the frames it was carried
         // through, and the switch is logged in `why`.
@@ -2357,6 +2394,27 @@ impl LiveMapper {
             pose,
             cov: frame_cov.unwrap_or_else(unknown_covariance),
         });
+        // A lone ambiguous tag this small is not kept as a keyframe sighting: its
+        // corners would pull the window's poses and the tag map to one frame's
+        // flip-prone pose.
+        let lone_weak = sightings
+            .iter()
+            .filter(|s| tags.contains_key(&s.id))
+            .count()
+            == 1
+            && lone_ambiguity.is_some_and(|a| a > LONE_AMBIGUITY)
+            && sightings
+                .iter()
+                .filter(|s| tags.contains_key(&s.id))
+                .all(|s| side_px(&s.corners) < LONE_KEYFRAME_TAG_PX);
+        let sightings = if lone_weak {
+            sightings
+                .into_iter()
+                .filter(|s| !tags.contains_key(&s.id))
+                .collect()
+        } else {
+            sightings
+        };
         Ok(FrameSolve {
             current: Arc::new(current),
             sightings,
