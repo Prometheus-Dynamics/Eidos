@@ -11,8 +11,14 @@
 //! the peak resident memory) as one JSON object. `--ticks CSV` writes one row
 //! per tick (its time, the work it did, the mesh emit) and `--keyframes CSV`
 //! one row per keyframe processed: the frames and milliseconds from its
-//! arrival to its integration (the arrivals are counted as the node counts
-//! them: every `key_every`-th posed frame).
+//! arrival to its integration (the arrivals are the node's own: `timing.arrived`
+//! counts them, adaptive or every `key_every`-th posed frame).
+//!
+//! `--budget-ms`, `--budget-fraction` and `--adaptive 0|1` set the node's
+//! budget and spacing (the defaults otherwise). With `--flush 1` the stream's
+//! end is followed by ticks of the last frame with no pose (up to 3000, and
+//! 40 more once nothing is queued), so the keyframes still queued run their
+//! budget and the last mesh comes out; `tail_frames` counts them.
 //!
 //! Single-core: pin it with `taskset -c N`.
 
@@ -51,6 +57,8 @@ struct Args {
     ticks: Option<String>,
     keyframes: Option<String>,
     budget_ms: Option<f64>,
+    budget_fraction: Option<f64>,
+    adaptive: Option<bool>,
     max_pending: Option<u32>,
     /// Set `end_frame` to the clip's frame count (the stream's end flushes).
     flush: bool,
@@ -77,6 +85,8 @@ fn parse_args() -> Result<Args, BoxError> {
         ticks: None,
         keyframes: None,
         budget_ms: None,
+        budget_fraction: None,
+        adaptive: None,
         max_pending: None,
         flush: false,
     };
@@ -88,6 +98,8 @@ fn parse_args() -> Result<Args, BoxError> {
             "--ticks" => args.ticks = Some(value),
             "--keyframes" => args.keyframes = Some(value),
             "--budget-ms" => args.budget_ms = Some(value.parse()?),
+            "--budget-fraction" => args.budget_fraction = Some(value.parse()?),
+            "--adaptive" => args.adaptive = Some(value == "1"),
             "--max-pending" => args.max_pending = Some(value.parse()?),
             "--flush" => {
                 args.flush = value == "1";
@@ -264,6 +276,12 @@ fn main() -> Result<(), BoxError> {
     if let Some(ms) = args.budget_ms {
         builder = builder.const_input(&node("budget_ms"), Some(Value::Float(ms)));
     }
+    if let Some(fraction) = args.budget_fraction {
+        builder = builder.const_input(&node("budget_fraction"), Some(Value::Float(fraction)));
+    }
+    if let Some(adaptive) = args.adaptive {
+        builder = builder.const_input(&node("adaptive_spacing"), Some(Value::Bool(adaptive)));
+    }
     if args.flush {
         let frames = total_frames.min(args.frames) as i64;
         builder = builder.const_input(&node("end_frame"), Some(Value::Int(frames)));
@@ -297,10 +315,13 @@ fn main() -> Result<(), BoxError> {
     let mut depth_outputs = 0u64;
     let started = Instant::now();
     let mut frame_index = 0usize;
+    // Ticks after the stream's end (see the module docs).
+    let mut tail = 0usize;
+    let mut tail_stop = usize::MAX;
     // The keyframe arrivals the node will count (every 6th posed frame, the
     // default `key_every`), oldest first, and the rows of the CSV outputs.
     let mut arrivals: VecDeque<(u64, Instant)> = VecDeque::new();
-    let mut posed_seen = 0u64;
+    let mut arrived_seen = 0u64;
     let mut last_dropped = 0u64;
     let mut keyframe_latency = Vec::new();
     let mut keyframe_ms = Vec::new();
@@ -319,18 +340,24 @@ fn main() -> Result<(), BoxError> {
             reader += 1;
         }
         if !got {
-            break;
+            // Once nothing is queued, 40 more ticks let the mesh come due.
+            let pending = last_timing.as_ref().map_or(0, |t| t.pending);
+            if pending == 0 && tail_stop == usize::MAX {
+                tail_stop = tail + 40;
+            }
+            if !(args.flush && tail < tail_stop.min(3000)) {
+                break;
+            }
+            tail += 1;
         }
         let t_ns = frame_index as i64 * 33_333_333;
         let frame = grey_frame(&pixels, args.width, args.height, t_ns as u64);
-        let pose = poses.get(&(frame_index as u64)).copied();
+        let pose = if tail > 0 {
+            None
+        } else {
+            poses.get(&(frame_index as u64)).copied()
+        };
         let tick = Instant::now();
-        if pose.is_some() {
-            if posed_seen.is_multiple_of(6) {
-                arrivals.push_back((frame_index as u64, tick));
-            }
-            posed_seen += 1;
-        }
         host.push_payload(ports::FRAME, shared_frame_payload(frame));
         host.push_payload(
             "pose",
@@ -351,6 +378,11 @@ fn main() -> Result<(), BoxError> {
         fill_total += timing.fill_ms;
         integrate_total += timing.integrate_ms;
         mesh_total += timing.mesh_ms;
+        // The keyframes the node accepted this tick (its own count).
+        while arrived_seen < timing.arrived {
+            arrivals.push_back((frame_index as u64, tick));
+            arrived_seen += 1;
+        }
         dropped_blocks += timing.dropped_blocks;
         max_blocks = max_blocks.max(timing.blocks);
         dropped_keyframes = timing.dropped_keyframes;
@@ -430,8 +462,14 @@ fn main() -> Result<(), BoxError> {
         "keyframe_ms_max": keyframe_ms.iter().cloned().fold(0.0, f64::max),
         "cpu_s": cpu_s(),
         "frames": frame_index,
+        "tail_frames": tail,
         "posed": poses.len().min(frame_index),
         "keyframes": keyframes,
+        "arrived": last_timing.as_ref().map_or(0, |t| t.arrived),
+        "keyframe_rate": last_timing.as_ref().map_or(0.0, |t| t.keyframe_rate),
+        "budget_ms": last_timing.as_ref().map_or(0.0, |t| t.budget_ms),
+        "spacing": last_timing.as_ref().map_or(0, |t| t.spacing),
+        "cost_ms": last_timing.as_ref().map_or(0.0, |t| t.cost_ms),
         "dropped_keyframes": dropped_keyframes,
         "dropped_blocks": dropped_blocks,
         "max_blocks_seen": max_blocks,

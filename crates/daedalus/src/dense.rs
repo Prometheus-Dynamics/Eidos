@@ -21,19 +21,27 @@
 //!   keyframe): inverse depth as 8-bit bytes at half the sweep size, for a
 //!   preview.
 //!
-//! Work per tick: with `budget_ms` 0 (the default) a keyframe's sweep, fill
-//! and integration run in one tick, and the emit runs in one tick, so a
-//! keyframe tick costs a whole keyframe. With a budget, every step of those
-//! (a plane, a row of the fill, a block batch, a few mesh blocks) runs until
-//! the tick's budget is spent. The sustainable keyframe rate under a budget is
-//! `budget_ms * frames_per_keyframe / per_keyframe_cost_ms` (for example 8 ms
-//! a tick, a keyframe every 6 posed frames and 500 ms of work gives one
-//! keyframe per 375 frames); the rest is dropped as the queue (`max_pending`)
-//! overflows, keeping the most redundant out (`timing.keyframe_rate` reports
-//! what is achieved). Keyframes wait in a queue of at most `max_pending`. A
-//! non-causal keyframe waits `window` frames for its later neighbours
-//! (`causal` uses only earlier frames and waits for none), and `end_frame`
-//! flushes the stream's tail with earlier neighbours only.
+//! Work per tick, on one core shared with the tag and live-map work of the
+//! same graph (never a core of its own). The default is a budget: every step
+//! of a keyframe's sweep, fill and integration, and of the mesh emit (a plane,
+//! a row of the fill, a block batch, a few mesh blocks), runs until the tick's
+//! `budget_ms` is spent, so a keyframe takes several ticks. The keyframes are
+//! spaced to fit that budget: the work of each keyframe is measured (an EWMA
+//! over the keyframes, mesh work included) and the next keyframe waits
+//! `ceil(cost / budget)` frames, at least `key_every` (`adaptive_spacing`). A
+//! keyframe with a new view (5 cm or 5 degrees from the last one) is preferred;
+//! without one it waits twice the spacing. So a keyframe is queued only when
+//! the budget can finish it, and the queue (`max_pending`) is a safety net that
+//! should not drop. `budget_fraction` sets the budget as a share of the frame
+//! period instead. `timing` reports the budget, the spacing, the measured cost,
+//! and the keyframe rate. With `budget_ms` 0 the mapper runs whole keyframes:
+//! a keyframe's sweep, fill and integration, and the emit, run in one tick (the
+//! tick blocks for a whole keyframe, about 0.5 s on x86 and more on the CM5), and
+//! every `key_every`-th posed frame is a keyframe, dropped from the queue when
+//! it overflows. That mode suits a machine where nothing else runs, not a graph
+//! that shares its core. A non-causal keyframe waits `window` frames for its
+//! later neighbours (`causal` uses only earlier frames and waits for none), and
+//! `end_frame` flushes the stream's tail with earlier neighbours only.
 //!
 //! The TSDF is bounded: `max_blocks` caps the allocated blocks. Integration
 //! past the cap skips the new blocks (reported as `dropped_blocks`), and the
@@ -255,16 +263,28 @@ pub struct DenseConfig {
         default = 16,
         min = 1,
         max = 100000,
-        description = "Keyframes waiting to be processed; the oldest is dropped beyond this."
+        description = "Keyframes waiting to be processed; beyond this the oldest (or, with a budget, the most redundant) is dropped. Adaptive spacing keeps the queue short, so this is a safety net."
     )]
     pub max_pending: u32,
     #[port(
-        default = 8.0,
+        default = 2.0,
         min = 0.0,
         max = 1000.0,
-        description = "Milliseconds of keyframe work (sweep, fill, integration) per tick, in steps (0: whole keyframes in one tick)."
+        description = "Milliseconds of keyframe work and mesh steps per tick, on the shared core (about a quarter of an 8.3 ms frame at 120 fps; 0: whole keyframes in one tick, for a core of its own only)."
     )]
     pub budget_ms: f64,
+    #[port(
+        default = 0.0,
+        min = 0.0,
+        max = 1.0,
+        description = "Budget as a share of the frame period, from the frame timestamps (0: use budget_ms). Above 0 it replaces budget_ms."
+    )]
+    pub budget_fraction: f64,
+    #[port(
+        default = true,
+        description = "Space keyframes by the measured cost so the work fits the budget, and prefer new views (needs a budget; off: every key_every-th posed frame)."
+    )]
+    pub adaptive_spacing: bool,
     #[port(
         default = 0,
         min = 0,
@@ -303,7 +323,9 @@ impl Default for DenseConfig {
             depth_hz: 0.5,
             keyframes_per_tick: 1,
             max_pending: 16,
-            budget_ms: 0.0,
+            budget_ms: 2.0,
+            budget_fraction: 0.0,
+            adaptive_spacing: true,
             end_frame: 0,
         }
     }
@@ -355,6 +377,17 @@ pub struct DenseTiming {
     pub fill_ms: f64,
     pub integrate_ms: f64,
     pub mesh_ms: f64,
+    /// The per-tick budget in effect, milliseconds (0: whole keyframes).
+    pub budget_ms: f64,
+    /// Frames the spacing rule asks between keyframes now (`key_every` until
+    /// the first keyframe is measured, or without a budget).
+    pub spacing: u64,
+    /// The measured work of a keyframe, EWMA, milliseconds (0 until one is
+    /// finished): its sweep, fill, integration and the mesh work since the
+    /// last keyframe.
+    pub cost_ms: f64,
+    /// Keyframes accepted so far, including any dropped from the queue.
+    pub arrived: u64,
     /// Blocks the integration skipped past `max_blocks`, this tick.
     pub dropped_blocks: u64,
     pub submaps: u64,
@@ -470,6 +503,10 @@ impl DaedalusTypeExpr for DenseTiming {
             ("fill_ms", float()),
             ("integrate_ms", float()),
             ("mesh_ms", float()),
+            ("budget_ms", float()),
+            ("spacing", int()),
+            ("cost_ms", float()),
+            ("arrived", int()),
             ("dropped_blocks", int()),
             ("submaps", int()),
             ("blocks", int()),
@@ -496,6 +533,10 @@ impl ToValue for DenseTiming {
             entry("fill_ms", Value::Float(self.fill_ms)),
             entry("integrate_ms", Value::Float(self.integrate_ms)),
             entry("mesh_ms", Value::Float(self.mesh_ms)),
+            entry("budget_ms", Value::Float(self.budget_ms)),
+            entry("spacing", Value::Int(self.spacing as i64)),
+            entry("cost_ms", Value::Float(self.cost_ms)),
+            entry("arrived", Value::Int(self.arrived as i64)),
             entry("dropped_blocks", Value::Int(self.dropped_blocks as i64)),
             entry("submaps", Value::Int(self.submaps as i64)),
             entry("blocks", Value::Int(self.blocks as i64)),
@@ -616,6 +657,24 @@ fn baseline(a: &Se3Transform, b: &Se3Transform) -> f64 {
     ((p.x - q.x).powi(2) + (p.y - q.y).powi(2) + (p.z - q.z).powi(2)).sqrt()
 }
 
+/// The camera-centre distance (metres) and the view angle (degrees) between
+/// two poses: how far a keyframe's viewpoint is from the last one's.
+fn view_change(a: &Se3Transform, b: &Se3Transform) -> (f64, f64) {
+    let ma = a.rotation.m;
+    let mb = b.rotation.m;
+    let cos = ma[0][2] * mb[0][2] + ma[1][2] * mb[1][2] + ma[2][2] * mb[2][2];
+    (baseline(a, b), cos.clamp(-1.0, 1.0).acos().to_degrees())
+}
+
+/// A keyframe is novel (preferred) when its view is this far from the last
+/// keyframe's, in metres or degrees.
+const NOVEL_M: f64 = 0.05;
+const NOVEL_DEG: f64 = 5.0;
+/// Weight of the newest keyframe in the measured cost (EWMA).
+const COST_ALPHA: f64 = 0.25;
+/// Weight of the newest frame interval in the frame period (EWMA).
+const PERIOD_ALPHA: f64 = 0.1;
+
 /// The keyframe pipeline without the graph: frames and poses in, a TSDF
 /// volume with its frozen submaps out. `DenseMapper` is what the node runs
 /// per tick, and what the parity test drives.
@@ -657,6 +716,17 @@ pub struct DenseMapper {
     emitted: bool,
     /// The pose of the last keyframe finished (for the overflow policy).
     last_key_pose: Option<Se3Transform>,
+    /// The frame and pose of the last keyframe accepted (for the spacing).
+    arrival: Option<(u64, Se3Transform)>,
+    /// Keyframes accepted, the measured cost of one (EWMA, ms), and the work
+    /// of the tick loop so far (ms) and at the last keyframe finished.
+    arrived: u64,
+    cost_ms: Option<f64>,
+    work_ms: f64,
+    work_at_key_ms: f64,
+    /// The frame period (EWMA, ns) and the last frame's time.
+    period_ns: Option<f64>,
+    last_t_ns: Option<i64>,
     /// Frames fed so far, keyframes made, keyframes dropped.
     frames: u64,
     keyframes: u64,
@@ -826,6 +896,13 @@ impl DenseMapper {
             emit: TriangleMesh::default(),
             emitted: false,
             last_key_pose: None,
+            arrival: None,
+            arrived: 0,
+            cost_ms: None,
+            work_ms: 0.0,
+            work_at_key_ms: 0.0,
+            period_ns: None,
+            last_t_ns: None,
             frames: 0,
             keyframes: 0,
             dropped_keyframes: 0,
@@ -850,6 +927,82 @@ impl DenseMapper {
         self.frames
     }
 
+    /// The per-tick budget in milliseconds (0: whole keyframes): the share of
+    /// the frame period when `budget_fraction` is set and a period is known,
+    /// else `budget_ms`.
+    pub fn budget_ms(&self) -> f64 {
+        match self.period_ns {
+            Some(period) if self.config.budget_fraction > 0.0 => {
+                self.config.budget_fraction * period / 1e6
+            }
+            _ => self.config.budget_ms,
+        }
+    }
+
+    /// Whether keyframes are spaced by the measured cost (an adaptive
+    /// spacing with a budget).
+    fn adaptive(&self) -> bool {
+        self.config.adaptive_spacing && self.budget_ms() > 0.0
+    }
+
+    /// Frames the spacing rule asks between keyframes, given a measured cost
+    /// (`key_every` at least).
+    fn spacing_for(&self, cost_ms: f64) -> u64 {
+        let every = u64::from(self.config.key_every);
+        ((cost_ms / self.budget_ms()).ceil() as u64).max(every)
+    }
+
+    /// The spacing now (`spacing_for` of the measured cost); `key_every`
+    /// when it is not adaptive or no keyframe is measured yet.
+    pub fn spacing(&self) -> u64 {
+        match self.cost_ms {
+            Some(cost) if self.adaptive() => self.spacing_for(cost),
+            _ => u64::from(self.config.key_every),
+        }
+    }
+
+    /// The measured cost of a keyframe, ms (0 until one is finished).
+    pub fn cost_ms(&self) -> f64 {
+        self.cost_ms.unwrap_or(0.0)
+    }
+
+    /// Keyframes accepted so far (dropped ones included).
+    pub fn arrived(&self) -> u64 {
+        self.arrived
+    }
+
+    /// Whether the posed frame `frame` at `pose` is a keyframe. Fixed: every
+    /// `key_every`-th posed frame. Adaptive: no keyframe waits while another
+    /// is queued until one is measured; after that a keyframe comes once the
+    /// spacing has passed, and once its view is new (or twice the spacing has
+    /// passed).
+    fn keyframe_due(&self, frame: u64, pose: &Se3Transform) -> bool {
+        let every = u64::from(self.config.key_every);
+        if !self.adaptive() {
+            return self.posed.is_multiple_of(every);
+        }
+        let Some((last, last_pose)) = self.arrival else {
+            return true;
+        };
+        let gap = frame - last;
+        let Some(cost) = self.cost_ms else {
+            return self.pending() == 0 && gap >= every;
+        };
+        let spacing = self.spacing_for(cost);
+        if gap < spacing {
+            return false;
+        }
+        let (metres, degrees) = view_change(&last_pose, pose);
+        (metres >= NOVEL_M || degrees >= NOVEL_DEG) || gap >= 2 * spacing
+    }
+
+    /// Adds the work of the tick's report not yet counted to the total.
+    fn count_work(&mut self, report: &PushReport, counted: &mut f64) {
+        let total = report.sweep_ms + report.fill_ms + report.integrate_ms + report.mesh_ms;
+        self.work_ms += total - *counted;
+        *counted = total;
+    }
+
     /// Feeds one frame (its grey at full size) and its pose, if posed, then
     /// runs the work due: keyframes (up to `keyframes_per_tick` finished),
     /// a freeze of a full submap, and a mesh emit when `mesh_hz` allows. With
@@ -864,6 +1017,16 @@ impl DenseMapper {
     ) -> Result<PushReport, String> {
         let frame = self.frames;
         self.frames += 1;
+        if let Some(last) = self.last_t_ns
+            && t_ns > last
+        {
+            let dt = (t_ns - last) as f64;
+            self.period_ns = Some(match self.period_ns {
+                None => dt,
+                Some(p) => p + PERIOD_ALPHA * (dt - p),
+            });
+        }
+        self.last_t_ns = Some(t_ns);
         let mut buffer = self.spare.pop().unwrap_or_default();
         halve(
             grey.data(),
@@ -889,9 +1052,11 @@ impl DenseMapper {
                 self.spare.push(old.grey);
             }
         }
-        if pose.is_some() {
-            if self.posed.is_multiple_of(u64::from(self.config.key_every)) {
+        if let Some(pose) = pose {
+            if self.keyframe_due(frame, &pose) {
                 self.pending.push_back(frame);
+                self.arrived += 1;
+                self.arrival = Some((frame, pose));
             }
             self.posed += 1;
         }
@@ -914,7 +1079,8 @@ impl DenseMapper {
         self.drop_overflow();
 
         let mut report = PushReport::default();
-        let budget = self.config.budget_ms;
+        let mut counted = 0.0;
+        let budget = self.budget_ms();
         let deadline = (budget > 0.0)
             .then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64(budget / 1e3));
         let mut finished = 0;
@@ -936,6 +1102,7 @@ impl DenseMapper {
                     break;
                 }
                 if let Some(job) = self.active.take() {
+                    self.count_work(&report, &mut counted);
                     self.finish(*job, t_ns);
                     finished += 1;
                     report.processed += 1;
@@ -951,6 +1118,7 @@ impl DenseMapper {
             }
             break;
         }
+        self.count_work(&report, &mut counted);
         Ok(report)
     }
 
@@ -960,6 +1128,7 @@ impl DenseMapper {
     /// neighbours stay waiting (see [`flush_tail`](Self::flush_tail)).
     pub fn drain(&mut self, t_ns: i64) -> Result<PushReport, String> {
         let mut report = PushReport::default();
+        let mut counted = 0.0;
         loop {
             if self.mesh_job.is_some() {
                 self.advance_mesh(None, &mut report)?;
@@ -973,10 +1142,12 @@ impl DenseMapper {
             }
             self.advance_active(None, &mut report)?;
             if let Some(job) = self.active.take() {
+                self.count_work(&report, &mut counted);
                 self.finish(*job, t_ns);
                 report.processed += 1;
             }
         }
+        self.count_work(&report, &mut counted);
         Ok(report)
     }
 
@@ -999,7 +1170,7 @@ impl DenseMapper {
         while self.pending.len() + self.ready.len() + usize::from(self.active.is_some())
             > self.config.max_pending as usize
         {
-            if self.config.budget_ms > 0.0 && self.ready.len() > 1 {
+            if self.budget_ms() > 0.0 && self.ready.len() > 1 {
                 let mut previous = self.last_key_pose;
                 let mut best: Option<(f64, usize)> = None;
                 for (i, job) in self.ready.iter().enumerate() {
@@ -1226,6 +1397,13 @@ impl DenseMapper {
         self.keyframes_in_submap += 1;
         self.dirty = true;
         self.last_key_pose = Some(job.key_pose);
+        // The keyframe's cost: the work since the last one finished.
+        let sample = self.work_ms - self.work_at_key_ms;
+        self.work_at_key_ms = self.work_ms;
+        self.cost_ms = Some(match self.cost_ms {
+            None => sample,
+            Some(cost) => cost + COST_ALPHA * (sample - cost),
+        });
         // The preview of this keyframe, at most `depth_hz` times a second.
         let due = self.config.depth_hz > 0.0
             && self
@@ -1614,6 +1792,10 @@ pub fn dense_map(
             keyframes: mapper.keyframes(),
             dropped_keyframes: mapper.dropped_keyframes(),
             pending: mapper.pending(),
+            budget_ms: mapper.budget_ms(),
+            spacing: mapper.spacing(),
+            cost_ms: mapper.cost_ms(),
+            arrived: mapper.arrived(),
         }),
     )?;
     Ok((mesh_out, timing, depth_out))
@@ -1628,6 +1810,10 @@ struct TimingCounts {
     keyframes: u64,
     dropped_keyframes: u64,
     pending: u64,
+    budget_ms: f64,
+    spacing: u64,
+    cost_ms: f64,
+    arrived: u64,
 }
 
 fn timing_output(
@@ -1659,6 +1845,10 @@ fn timing_output(
                 timing.keyframes = c.keyframes;
                 timing.dropped_keyframes = c.dropped_keyframes;
                 timing.pending = c.pending;
+                timing.budget_ms = c.budget_ms;
+                timing.spacing = c.spacing;
+                timing.cost_ms = c.cost_ms;
+                timing.arrived = c.arrived;
                 timing.keyframe_rate = c.keyframes as f64 / (frame as f64 + 1.0);
             }
             Ok::<(), NodeError>(())
