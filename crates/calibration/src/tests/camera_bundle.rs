@@ -334,3 +334,30 @@ fn fit_covariance_is_symmetric_and_covers_the_estimate_error() {
         assert!(sigma.covariance.is_some());
     }
 }
+
+/// The lens coefficients stay within `distortion_bound`, and a bound the
+/// truth fits inside leaves the fit as it was.
+#[test]
+fn distortion_bound_limits_the_lens() {
+    let truth = ground_truth(LensModel::Pinhole);
+    let grid = planar_grid(9, 6, 0.03);
+    let views: Vec<CalibrationView> = poses(10)
+        .into_iter()
+        .map(|pose| synth_view(&grid, pose, truth))
+        .collect();
+    let config = |bound: f64| CameraCalibrationConfig {
+        lens_model: LensModel::Pinhole,
+        distortion_bound: bound,
+        ..CameraCalibrationConfig::default()
+    };
+    let tight = calibrate_camera(&views, config(0.1)).expect("calibrates");
+    let d = tight.calibration.distortion;
+    for k in [d.k1, d.k2, d.k3] {
+        assert!(k.abs() <= 0.1 + 1e-12, "coefficient {k} beyond the bound");
+    }
+    let loose = calibrate_camera(&views, config(1.0)).expect("calibrates");
+    assert!(loose.rms <= tight.rms + 1e-9);
+    assert!(
+        (loose.calibration.intrinsics.fx - truth.intrinsics.fx).abs() < 0.05 * truth.intrinsics.fx
+    );
+}

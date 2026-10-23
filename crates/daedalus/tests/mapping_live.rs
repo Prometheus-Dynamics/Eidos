@@ -14,8 +14,8 @@ use daedalus::transport::Payload;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::mapping::{
-    MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MappingConfig, MappingState,
-    mapping_live_map_impl,
+    LensSetting, MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MappingConfig,
+    MappingState, mapping_live_map_impl,
 };
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::{
@@ -339,7 +339,11 @@ fn the_camera_is_reported_known_or_estimated() {
     assert!(!pose.calibration.estimated);
 
     let mut state = MappingState::default();
-    let config = config();
+    // A fixed pinhole: these synthetic views are too few for the lens choice.
+    let config = MappingConfig {
+        lens_model: LensSetting::Pinhole,
+        ..config()
+    };
     let mut estimated = None;
     for index in 0..160 {
         let (pose, ..) = mapping_live_map_impl(

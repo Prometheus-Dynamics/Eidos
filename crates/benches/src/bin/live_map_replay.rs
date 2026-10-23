@@ -5,7 +5,7 @@
 //!
 //! ```text
 //! live_map_replay RAW[,RAW...] WIDTH HEIGHT --tag-size METRES
-//!     [--dict 16h5|36h11] [--lens pinhole|fisheye] [--calib-frames N]
+//!     [--dict 16h5|36h11] [--lens auto|pinhole|fisheye] [--calib-frames N]
 //!     [--frames N] [--intrinsics FILE] [--reference LAYOUT.json]
 //!     [--out live.json]
 //! ```
@@ -55,7 +55,8 @@ struct Args {
     height: usize,
     tag_size: f64,
     dictionary: ArucoDictionaryKind,
-    lens: LensModel,
+    /// The self-calibration's lens model; `None` chooses it from the views.
+    lens: Option<LensModel>,
     calib_frames: usize,
     /// A fixed camera from a JSON file, instead of calibrating from the tags.
     intrinsics: Option<String>,
@@ -127,7 +128,7 @@ fn parse() -> Result<Args, BoxError> {
         height,
         tag_size: 0.0,
         dictionary: ArucoDictionaryKind::AprilTag36h11,
-        lens: LensModel::Fisheye,
+        lens: Some(LensModel::Fisheye),
         calib_frames: 600,
         intrinsics: None,
         frames: usize::MAX,
@@ -189,8 +190,9 @@ fn parse() -> Result<Args, BoxError> {
             }
             "--lens" => {
                 args.lens = match value.as_str() {
-                    "pinhole" => LensModel::Pinhole,
-                    "fisheye" => LensModel::Fisheye,
+                    "auto" => None,
+                    "pinhole" => Some(LensModel::Pinhole),
+                    "fisheye" => Some(LensModel::Fisheye),
                     other => return Err(format!("unknown lens model {other}").into()),
                 }
             }
@@ -344,11 +346,14 @@ fn run(args: Args) -> Result<(), BoxError> {
     // (replayed below, since the live run starts again from frame 0).
     let setup = match &args.intrinsics {
         Some(path) => {
-            let calibration = load_intrinsics(path, args.lens)?;
+            let lens = args
+                .lens
+                .ok_or("--intrinsics takes --lens pinhole or fisheye")?;
+            let calibration = load_intrinsics(path, lens)?;
             let k = calibration.intrinsics;
             eprintln!(
-                "fixed intrinsics from {path} ({:?}): fx {:.1} fy {:.1} cx {:.1} cy {:.1}",
-                args.lens, k.fx, k.fy, k.cx, k.cy
+                "fixed intrinsics from {path} ({lens:?}): fx {:.1} fy {:.1} cx {:.1} cy {:.1}",
+                k.fx, k.fy, k.cx, k.cy
             );
             CameraSetup::Known(calibration)
         }
@@ -372,7 +377,14 @@ fn run(args: Args) -> Result<(), BoxError> {
             let k = fit.calibration.intrinsics;
             eprintln!(
                 "calibrated ({:?}) from {} tag views of the first {} frames: fx {:.1} fy {:.1} cx {:.1} cy {:.1}, rms {:.3} px",
-                args.lens, fit.views, args.calib_frames, k.fx, k.fy, k.cx, k.cy, fit.rms_px
+                fit.calibration.lens_model,
+                fit.views,
+                args.calib_frames,
+                k.fx,
+                k.fy,
+                k.cx,
+                k.cy,
+                fit.rms_px
             );
             CameraSetup::Estimated(fit)
         }

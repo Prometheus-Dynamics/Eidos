@@ -33,6 +33,12 @@ pub struct CameraCalibrationConfig {
     pub min_views: usize,
     /// Fewest points per view.
     pub min_points_per_view: usize,
+    /// Largest magnitude a lens coefficient may take: a step that would cross
+    /// it is shortened to the bound. Unbounded (infinite) by default; the
+    /// mapper's self-calibration bounds it, since a pinhole model with
+    /// polynomial distortion otherwise bends to fit a fisheye over the region
+    /// the views cover (`k3` in the hundreds).
+    pub distortion_bound: f64,
 }
 
 impl Default for CameraCalibrationConfig {
@@ -42,6 +48,7 @@ impl Default for CameraCalibrationConfig {
             max_iterations: 100,
             min_views: 3,
             min_points_per_view: 4,
+            distortion_bound: f64::INFINITY,
         }
     }
 }
@@ -156,6 +163,7 @@ pub fn calibrate_camera(
         views,
         lens_model: config.lens_model,
         nd,
+        bound: config.distortion_bound,
     };
     let outcome = levenberg_marquardt(&problem, &mut params, config.max_iterations)?;
 
@@ -200,6 +208,106 @@ pub fn calibrate_camera(
         converged: outcome.converged,
         covariance,
     })
+}
+
+/// The pose of one view under a fixed camera, from its own homography and
+/// refined by Levenberg-Marquardt, with its RMS reprojection error in pixels.
+/// Scores a view the camera was not fitted to (the held-out views of a model
+/// choice). `None` when the view is degenerate.
+pub fn fit_view_pose(
+    view: &CalibrationView,
+    calibration: &CameraCalibration,
+) -> Option<(ViewPose, f64)> {
+    if view.len() < 4 {
+        return None;
+    }
+    let pairs: Vec<([f64; 2], [f64; 2])> = view
+        .points
+        .iter()
+        .map(|pair| ([pair.object.x, pair.object.y], [pair.image.x, pair.image.y]))
+        .collect();
+    let h = dlt_homography(&pairs)?;
+    let k = calibration.intrinsics;
+    let start = initial_pose(&h, &[k.fx, k.fy, k.cx, k.cy]).ok()?;
+    let mut params = vec![
+        start.rotation.x,
+        start.rotation.y,
+        start.rotation.z,
+        start.translation.x,
+        start.translation.y,
+        start.translation.z,
+    ];
+    let problem = PoseProblem {
+        view,
+        calibration: *calibration,
+    };
+    levenberg_marquardt(&problem, &mut params, 100).ok()?;
+    let pose = ViewPose {
+        rotation: RodriguesVector {
+            x: params[0],
+            y: params[1],
+            z: params[2],
+        },
+        translation: Translation3 {
+            x: params[3],
+            y: params[4],
+            z: params[5],
+        },
+    };
+    let total: f64 = view
+        .points
+        .iter()
+        .map(|pair| point_error(pair, &pose, calibration))
+        .sum();
+    Some((pose, (total / view.len() as f64).sqrt()))
+}
+
+/// One view's pose as the unknowns, with the camera fixed.
+struct PoseProblem<'a> {
+    view: &'a CalibrationView,
+    calibration: CameraCalibration,
+}
+
+impl LeastSquaresProblem for PoseProblem<'_> {
+    fn residual_count(&self) -> usize {
+        2 * self.view.len()
+    }
+
+    fn residuals(&self, params: &[f64], out: &mut Vec<f64>) {
+        out.clear();
+        let rotation = rodrigues_to_matrix(RodriguesVector {
+            x: params[0],
+            y: params[1],
+            z: params[2],
+        })
+        .m;
+        let t = [params[3], params[4], params[5]];
+        let k = self.calibration.intrinsics;
+        for pair in &self.view.points {
+            let (x, y) = (pair.object.x, pair.object.y);
+            let cam = [
+                rotation[0][0] * x + rotation[0][1] * y + t[0],
+                rotation[1][0] * x + rotation[1][1] * y + t[1],
+                rotation[2][0] * x + rotation[2][1] * y + t[2],
+            ];
+            if cam[2] <= 1e-9 {
+                out.push(1.0e4);
+                out.push(1.0e4);
+                continue;
+            }
+            let normalized = crate::Point2 {
+                x: cam[0] / cam[2],
+                y: cam[1] / cam[2],
+            };
+            let distorted = distort_norm(
+                normalized,
+                self.calibration.distortion,
+                self.calibration.lens_model,
+            );
+            out.push(k.fx * distorted.x + k.cx - pair.image.x);
+            out.push(k.fy * distorted.y + k.cy - pair.image.y);
+        }
+    }
 }
 
 /// The covariance of the intrinsics and lens coefficients at `params`
@@ -381,6 +489,7 @@ struct BundleProblem<'a> {
     views: &'a [CalibrationView],
     lens_model: LensModel,
     nd: usize,
+    bound: f64,
 }
 
 pub(crate) struct LmOutcome {
@@ -398,6 +507,12 @@ pub(crate) trait LeastSquaresProblem {
     /// [`BlockLayout`]).
     fn layout(&self) -> Option<BlockLayout> {
         None
+    }
+
+    /// The largest fraction of `delta` (at most 1) that keeps `params +
+    /// fraction * delta` feasible; 1 by default.
+    fn max_step(&self, _params: &[f64], _delta: &[f64]) -> f64 {
+        1.0
     }
 
     /// The residuals of block `block` alone: exactly its range of
@@ -465,6 +580,22 @@ impl LeastSquaresProblem for BundleProblem<'_> {
         for index in 0..self.views.len() {
             self.view_residuals(params, &calibration, index, out);
         }
+    }
+
+    fn max_step(&self, params: &[f64], delta: &[f64]) -> f64 {
+        let mut fraction: f64 = 1.0;
+        for j in 4..4 + self.nd {
+            let (p, d) = (params[j], delta[j]);
+            let limit = if d > 0.0 && p + d > self.bound {
+                (self.bound - p) / d
+            } else if d < 0.0 && p + d < -self.bound {
+                (-self.bound - p) / d
+            } else {
+                continue;
+            };
+            fraction = fraction.min(limit.max(0.0));
+        }
+        fraction
     }
 
     fn layout(&self) -> Option<BlockLayout> {
@@ -626,9 +757,10 @@ fn levenberg_marquardt_dense(
                 lambda *= 10.0;
                 continue;
             };
+            let fraction = problem.max_step(params, &delta);
             let mut candidate = params.to_vec();
             for a in 0..n {
-                candidate[a] += delta[a];
+                candidate[a] += fraction * delta[a];
             }
             problem.residuals(&candidate, &mut trial);
             let trial_cost = sum_squares(&trial);
@@ -817,8 +949,9 @@ fn levenberg_marquardt_blocks(
                 lambda *= 10.0;
                 continue;
             }
+            let fraction = problem.max_step(params, &delta);
             for a in 0..n {
-                candidate[a] = params[a] + delta[a];
+                candidate[a] = params[a] + fraction * delta[a];
             }
             problem.residuals(&candidate, &mut trial);
             let trial_cost = sum_squares(&trial);

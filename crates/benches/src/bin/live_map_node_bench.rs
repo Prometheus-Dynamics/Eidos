@@ -123,7 +123,7 @@ fn calibrate(args: &Args) -> Result<CameraCalibration, BoxError> {
     let mut calibrator = TagCalibrator::new(CalibrationConfig {
         tag_size_m: args.tag_size,
         dictionary: ArucoDictionaryKind::AprilTag36h11,
-        lens: LensModel::Fisheye,
+        lens: Some(LensModel::Fisheye),
         width: args.width as usize,
         height: args.height as usize,
     });

@@ -8,7 +8,9 @@ use crate::{
 use eidos_core::prelude::*;
 
 pub(crate) mod bundle;
-pub use bundle::{CameraCalibrationConfig, CameraCalibrationFit, ViewPose, calibrate_camera};
+pub use bundle::{
+    CameraCalibrationConfig, CameraCalibrationFit, ViewPose, calibrate_camera, fit_view_pose,
+};
 
 impl CameraIntrinsics {
     pub fn new(fx: f64, fy: f64, cx: f64, cy: f64) -> Self {

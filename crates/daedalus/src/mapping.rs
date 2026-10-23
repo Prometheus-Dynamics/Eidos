@@ -59,6 +59,7 @@ use eidos_core::FrameLease;
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_features::GreyImage;
 use eidos_mapping as mapping;
+use serde::{Deserialize, Serialize};
 
 use crate::aruco::Dictionary;
 use crate::support::{OutputPool, frame_size, node_error, wait_complete};
@@ -72,6 +73,34 @@ pub const MAP_DELTA_TYPE_KEY: &str = "eidos:map_delta";
 pub const MAP_SNAPSHOT_TYPE_KEY: &str = "eidos:map_snapshot";
 pub const MAP_TIMING_TYPE_KEY: &str = "eidos:map_timing";
 pub const MAP_DELTA_LOG_TYPE_KEY: &str = "eidos:map_delta_log";
+
+/// The lens model the self-calibration estimates (`lens_model` of
+/// `mapping.live_map`).
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    daedalus::DaedalusTypeExpr,
+    DaedalusToValue,
+    Serialize,
+    Deserialize,
+)]
+#[daedalus(type_key = "eidos:lens_setting")]
+pub enum LensSetting {
+    /// The lens of an uncalibrated `calibration` input when it has one (its
+    /// `lens` is the hint), else the model chosen from the tag views.
+    #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    #[serde(rename = "pinhole")]
+    Pinhole,
+    #[serde(rename = "fisheye")]
+    Fisheye,
+}
 
 /// Settings of `mapping.live_map`: the tags, the tracker's knobs, the
 /// snapshot rate and the calibration length.
@@ -139,6 +168,11 @@ pub struct MappingConfig {
     )]
     pub calibration_frames: u32,
     #[port(
+        default = "auto",
+        description = "Lens model the self-calibration estimates: auto takes the lens of an uncalibrated calibration input (fx or fy 0) as its hint and otherwise chooses pinhole or fisheye from the tag views by held-out error; pinhole or fisheye fix it."
+    )]
+    pub lens_model: LensSetting,
+    #[port(
         default = 0.002,
         min = 0.0,
         max = 0.1,
@@ -185,6 +219,7 @@ impl Default for MappingConfig {
             snapshot_hz: 2.0,
             map_budget_us: 0,
             calibration_frames: 150,
+            lens_model: LensSetting::Auto,
             placement_step_m: mapping::DEFAULT_PLACEMENT_STEP_M,
             placement_step_rad: mapping::DEFAULT_PLACEMENT_STEP_RAD,
             delta_log_max_count: mapping::DEFAULT_DELTA_LOG_DELTAS as u32,
@@ -1039,6 +1074,9 @@ struct BuildKey {
     width: u32,
     height: u32,
     calibration: Option<CameraCalibration>,
+    /// The lens the self-calibration estimates (`None`: chosen from the
+    /// views); unused once there is a calibration.
+    lens: Option<eidos_calibration::LensModel>,
     layout: Option<KnownTagPoses>,
     extrinsics: Option<CameraExtrinsics>,
 }
@@ -1078,6 +1116,23 @@ pub struct MappingState {
     log: mapping::DeltaLog,
     log_scratch: mapping::MapDelta,
     logs: OutputPool<MapDeltaLog>,
+}
+
+/// The lens model the self-calibration estimates: the config's when it fixes
+/// one, else the lens of an uncalibrated `calibration` input (its hint), else
+/// `None` (chosen from the views). `None` once there is a calibration.
+fn self_cal_lens(
+    config: &MappingConfig,
+    calibration: Option<&CameraCalibration>,
+) -> Option<eidos_calibration::LensModel> {
+    if calibration.is_some_and(CameraCalibration::is_calibrated) {
+        return None;
+    }
+    match config.lens_model {
+        LensSetting::Auto => calibration.map(|camera| camera.lens.lens_model()),
+        LensSetting::Pinhole => Some(eidos_calibration::LensModel::Pinhole),
+        LensSetting::Fisheye => Some(eidos_calibration::LensModel::Fisheye),
+    }
 }
 
 fn tracker_config(config: &MappingConfig) -> mapping::TrackerConfig {
@@ -1283,7 +1338,8 @@ pub fn mapping_live_map(
 > {
     wait_complete(&frame)?;
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node
-    // self-calibrates, as with no input.
+    // self-calibrates, with its lens as the hint.
+    let lens = self_cal_lens(&config, calibration.as_ref());
     let calibration = calibration.filter(CameraCalibration::is_calibrated);
     let (width, height) = frame_size(&frame);
     let image = GreyImage::from_frame(&frame).map_err(node_error)?;
@@ -1307,6 +1363,7 @@ pub fn mapping_live_map(
             && key.width == width
             && key.height == height
             && key.calibration == calibration
+            && key.lens == lens
             && key.layout == layout
             && key.extrinsics == extrinsics
     });
@@ -1316,6 +1373,7 @@ pub fn mapping_live_map(
             width,
             height,
             calibration,
+            lens,
             layout,
             extrinsics,
         };
@@ -1343,7 +1401,7 @@ pub fn mapping_live_map(
                 calibrator: Box::new(mapping::TagCalibrator::new(mapping::CalibrationConfig {
                     tag_size_m: config.tag_size_m,
                     dictionary: config.dictionary.kind(),
-                    lens: eidos_calibration::LensModel::Pinhole,
+                    lens: key.lens,
                     width: width as usize,
                     height: height as usize,
                 })),
@@ -1409,7 +1467,7 @@ pub fn mapping_live_map(
                     calibrator: Box::new(mapping::TagCalibrator::new(mapping::CalibrationConfig {
                         tag_size_m: config.tag_size_m,
                         dictionary: config.dictionary.kind(),
-                        lens: eidos_calibration::LensModel::Pinhole,
+                        lens: key.lens,
                         width: width as usize,
                         height: height as usize,
                     })),
@@ -1534,6 +1592,7 @@ mod tests {
             width: 640,
             height: 400,
             calibration: None,
+            lens: None,
             layout: None,
             extrinsics: None,
         }
@@ -1643,6 +1702,45 @@ mod tests {
 
     fn se3_identity_pose() -> Se3Transform {
         eidos_calibration::se3_identity()
+    }
+
+    /// The self-calibration's lens: the config's when it fixes one, else the
+    /// hint of an uncalibrated calibration input, else chosen from the views.
+    #[test]
+    fn self_cal_lens_takes_the_config_or_the_hint() {
+        let uncalibrated = CameraCalibration {
+            lens: crate::aruco::Lens::Fisheye,
+            width: 1280,
+            height: 800,
+            ..CameraCalibration::default()
+        };
+        let calibrated = CameraCalibration {
+            fx: 566.0,
+            fy: 565.0,
+            ..uncalibrated
+        };
+        let with = |lens_model| MappingConfig {
+            lens_model,
+            ..MappingConfig::default()
+        };
+        let model = eidos_calibration::LensModel::Fisheye;
+        assert_eq!(self_cal_lens(&with(LensSetting::Auto), None), None);
+        assert_eq!(
+            self_cal_lens(&with(LensSetting::Auto), Some(&uncalibrated)),
+            Some(model)
+        );
+        assert_eq!(
+            self_cal_lens(&with(LensSetting::Auto), Some(&calibrated)),
+            None
+        );
+        assert_eq!(
+            self_cal_lens(&with(LensSetting::Pinhole), Some(&uncalibrated)),
+            Some(eidos_calibration::LensModel::Pinhole)
+        );
+        assert_eq!(
+            self_cal_lens(&with(LensSetting::Fisheye), None),
+            Some(model)
+        );
     }
 
     /// `online_calibration` is off by default and reaches the mapper's config.

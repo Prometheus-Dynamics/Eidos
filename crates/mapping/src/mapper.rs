@@ -17,16 +17,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use eidos_calibration::{
-    CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
-    CameraIntrinsics, IntrinsicsSigma, KnownTag, KnownTagPoses, LensModel, OnlineFrame,
-    OnlineRefineConfig, OnlineRefinement, PixelCoordinate, PnpRansacConfig, PnpRefineConfig,
-    Point2, Point3, PoseCovarianceOptions, ProjectionMatrix3x4, Rig, RigCalibrationConfig,
-    RigCalibrationFit, RigCamera, RigPoseConfig, RigPoseEstimate, RigPoseSolver, RigTagObservation,
-    RigTarget, RigTargetView, RobustLoss, Se3Transform, TagCorners, Translation3, calibrate_camera,
-    calibrate_rig, calibrate_rig_warm, project_camera_point, refine_online, refine_online_from,
-    refine_pose_covariance_with, refine_pose_lm, reprojection_rms, se3_adjoint_covariance,
-    se3_compose, se3_identity, se3_inverse, so3_orthonormalize, solve_pnp_ransac, solve_square_pnp,
-    square_object_corners, triangulate_point, unproject_pixel,
+    CalibrationPointPair, CalibrationView, CameraCalibration, CameraIntrinsics, IntrinsicsSigma,
+    KnownTag, KnownTagPoses, OnlineFrame, OnlineRefineConfig, OnlineRefinement, PixelCoordinate,
+    PnpRansacConfig, PnpRefineConfig, Point2, Point3, PoseCovarianceOptions, ProjectionMatrix3x4,
+    Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera, RigPoseConfig, RigPoseEstimate,
+    RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RobustLoss, Se3Transform,
+    TagCorners, Translation3, calibrate_rig, calibrate_rig_warm, project_camera_point,
+    refine_online, refine_online_from, refine_pose_covariance_with, refine_pose_lm,
+    reprojection_rms, se3_adjoint_covariance, se3_compose, se3_identity, se3_inverse,
+    so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
+    triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{
@@ -4625,12 +4625,12 @@ pub struct MapRun {
     pub height: usize,
 }
 
-/// Intrinsics from the tag sightings of the opening frames.
-pub(crate) fn calibrate_views(
+/// The calibration views of the tag sightings of the opening frames: the
+/// largest sightings first, one per tag every few frames, at most 250.
+pub(crate) fn calibration_views(
     tag_size: f64,
-    lens: LensModel,
     sightings: &[(usize, Sighting)],
-) -> Result<(CameraCalibration, f64, usize), BoxError> {
+) -> Vec<CalibrationView> {
     let object = square_object_corners(tag_size);
     let mut picked: Vec<&(usize, Sighting)> = sightings
         .iter()
@@ -4662,16 +4662,7 @@ pub(crate) fn calibrate_views(
             break;
         }
     }
-    let fit = calibrate_camera(
-        &views,
-        CameraCalibrationConfig {
-            lens_model: lens,
-            min_points_per_view: 4,
-            ..CameraCalibrationConfig::default()
-        },
-    )
-    .map_err(|error| format!("calibration failed: {error:?}"))?;
-    Ok((fit.calibration, fit.rms, views.len()))
+    views
 }
 
 #[cfg(test)]

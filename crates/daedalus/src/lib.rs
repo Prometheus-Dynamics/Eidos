@@ -59,8 +59,8 @@ use feature_tracks::{
     FeaturesTrackNodeHandle,
 };
 use mapping::{
-    MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTiming, MappingLiveMapNode,
-    MappingLiveMapNodeHandle,
+    LensSetting, MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTiming,
+    MappingLiveMapNode, MappingLiveMapNodeHandle,
 };
 use pnp::{
     PnpAlgorithm, PnpNode, PnpNodeHandle, PnpRansacNode, PnpRansacNodeHandle, PnpRefineNode,
@@ -158,6 +158,7 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         Dictionary,
         Sampler,
         Lens,
+        LensSetting,
         LossSearch,
         TrackState,
         TrackWindows,
