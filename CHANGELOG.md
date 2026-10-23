@@ -6,6 +6,8 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
 
+- **Motion: the sparse Lucas-Kanade pyramid derives level 1's Scharr gradients per window.** Level 1's full-frame gradient planes (256k pixels per frame, most of which no window reads) are replaced by the per-window derivative tile that level 0 already uses; the windows read the same values, so the tracks are identical. Level 2 and 3 keep their planes: the tile is slower than the plane there (all levels per window was about 8% slower). Default build, x86 one core, chained bench: median 1.55 to 1.47 ms, 1.56 to 1.49, 1.54 to 1.46 and 1.51 to 1.48 in four interleaved rounds (about 4% less).
+
 - **Motion: the scalar sparse Lucas-Kanade kernels multiply 16-bit weights and taps.** The bilinear sums widen the taps and the weights from 16 bits, so the compiler's SSE2 lowering uses 16-bit multiplies rather than the 32-bit ones it emulates. The outputs are identical (the chained bench's observations match the previous build point by point). Default build, x86 one core, chained 300-point window 11, 4 levels, 10 iterations: median 2.07 to 1.84, 3.48 to 2.80, 3.33 to 2.74 and 3.33 to 2.70 ms in four interleaved rounds (about 20% less).
 - **Mapping: the LK tracker's forward and backward passes are separate timing stages (`LK forward`, `LK backward`, replacing `track (LK)`), and `live_map_replay` prints a per-stage profile.** Timing only: the output on the full video is identical to the unsplit build. The profile prints each stage's p50, p90 and max per frame, over all frames and over the frames it runs in (x86, one core: LK forward 1.8 ms and backward 1.5 ms p50 when run, window BA 2.9 ms, tag-map optimize 5.3 ms, frame p90 10.6 ms).
 

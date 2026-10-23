@@ -584,7 +584,7 @@ impl LucasKanadeWorkspace {
                     }
                 }
             }
-            level.lazy_derivatives = index == 0;
+            level.lazy_derivatives = index <= 1;
             if !level.lazy_derivatives {
                 // A reused previous frame kept its gradients from the call
                 // that packed it as current.
