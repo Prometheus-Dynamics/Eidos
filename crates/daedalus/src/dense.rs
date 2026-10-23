@@ -21,13 +21,19 @@
 //!   keyframe): inverse depth as 8-bit bytes at half the sweep size, for a
 //!   preview.
 //!
-//! Work per tick is bounded by `keyframes_per_tick`: a keyframe's sweep and
-//! integration run in one call (the depth code has no slicing), so a tick that
-//! processes a keyframe costs one full keyframe (see the docs for the measured
-//! cost). Keyframes wait in a queue of at most `max_pending`; the oldest one is
-//! dropped when the queue is full. A non-causal keyframe waits `window` frames
-//! for its later neighbours (`causal` uses only earlier frames and waits for
-//! none).
+//! Work per tick: with `budget_ms` 0 (the default) a keyframe's sweep, fill
+//! and integration run in one tick, and the emit runs in one tick, so a
+//! keyframe tick costs a whole keyframe. With a budget, every step of those
+//! (a plane, a row of the fill, a block batch, a few mesh blocks) runs until
+//! the tick's budget is spent. The sustainable keyframe rate under a budget is
+//! `budget_ms * frames_per_keyframe / per_keyframe_cost_ms` (for example 8 ms
+//! a tick, a keyframe every 6 posed frames and 500 ms of work gives one
+//! keyframe per 375 frames); the rest is dropped as the queue (`max_pending`)
+//! overflows, keeping the most redundant out (`timing.keyframe_rate` reports
+//! what is achieved). Keyframes wait in a queue of at most `max_pending`. A
+//! non-causal keyframe waits `window` frames for its later neighbours
+//! (`causal` uses only earlier frames and waits for none), and `end_frame`
+//! flushes the stream's tail with earlier neighbours only.
 //!
 //! The TSDF is bounded: `max_blocks` caps the allocated blocks. Integration
 //! past the cap skips the new blocks (reported as `dropped_blocks`), and the
@@ -52,7 +58,7 @@ use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_calibration::{CameraCalibration as Calibration, Se3Transform};
 use eidos_core::FrameLease;
 use eidos_depth::{
-    DepthMap, FamilyCombine, GreyImage as DepthGrey, MAX_SWEEP_DIRECTIONS, PlaneFill,
+    CoarseToFine, DepthMap, FamilyCombine, GreyImage as DepthGrey, MAX_SWEEP_DIRECTIONS, PlaneFill,
     PlaneFillConfig, PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView, downsample_half,
     half_calibration,
 };
@@ -252,6 +258,20 @@ pub struct DenseConfig {
         description = "Keyframes waiting to be processed; the oldest is dropped beyond this."
     )]
     pub max_pending: u32,
+    #[port(
+        default = 8.0,
+        min = 0.0,
+        max = 1000.0,
+        description = "Milliseconds of keyframe work (sweep, fill, integration) per tick, in steps (0: whole keyframes in one tick)."
+    )]
+    pub budget_ms: f64,
+    #[port(
+        default = 0,
+        min = 0,
+        max = 100000000,
+        description = "Frame count at which the stream ends (0: never): its keyframes still waiting then take past-only neighbours, and a mesh is emitted."
+    )]
+    pub end_frame: u32,
 }
 
 impl Default for DenseConfig {
@@ -283,6 +303,8 @@ impl Default for DenseConfig {
             depth_hz: 0.5,
             keyframes_per_tick: 1,
             max_pending: 16,
+            budget_ms: 0.0,
+            end_frame: 0,
         }
     }
 }
@@ -325,6 +347,10 @@ pub struct DenseTiming {
     pub dropped_keyframes: u64,
     /// Keyframes waiting for their neighbours or the tick limit.
     pub pending: u64,
+    /// Keyframes finished per frame fed so far: the keyframe rate the stream
+    /// gets (below one per `key_every` posed frames when work is dropped or
+    /// still in progress).
+    pub keyframe_rate: f64,
     pub sweep_ms: f64,
     pub fill_ms: f64,
     pub integrate_ms: f64,
@@ -439,6 +465,7 @@ impl DaedalusTypeExpr for DenseTiming {
             ("keyframes", int()),
             ("dropped_keyframes", int()),
             ("pending", int()),
+            ("keyframe_rate", float()),
             ("sweep_ms", float()),
             ("fill_ms", float()),
             ("integrate_ms", float()),
@@ -464,6 +491,7 @@ impl ToValue for DenseTiming {
                 Value::Int(self.dropped_keyframes as i64),
             ),
             entry("pending", Value::Int(self.pending as i64)),
+            entry("keyframe_rate", Value::Float(self.keyframe_rate)),
             entry("sweep_ms", Value::Float(self.sweep_ms)),
             entry("fill_ms", Value::Float(self.fill_ms)),
             entry("integrate_ms", Value::Float(self.integrate_ms)),
@@ -509,19 +537,94 @@ struct Kept {
     pose: Option<Se3Transform>,
 }
 
-/// Counts of one [`DenseMapper::push`].
+/// Counts of one [`DenseMapper::push`]: the keyframes it finished and the
+/// time its work took this tick (sweep, fill and integration).
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct PushReport {
     pub processed: u64,
     pub sweep_ms: f64,
     pub fill_ms: f64,
     pub integrate_ms: f64,
+    pub mesh_ms: f64,
     pub dropped_blocks: u64,
+}
+
+/// Where a keyframe's work is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum JobStage {
+    #[default]
+    Sweep,
+    Fill,
+    Integrate,
+    Done,
+}
+
+/// A keyframe waiting for, or in, its sweep, fill and integration. It owns
+/// what it needs (its frame and its chosen neighbours, copied when it became
+/// ready), so frames leaving the window do not change it.
+struct Job {
+    key: u64,
+    key_pose: Se3Transform,
+    key_grey: Vec<u8>,
+    /// The chosen neighbours: their poses and greys at sweep size.
+    neighbours: Vec<(Se3Transform, Vec<u8>)>,
+    map: DepthMap,
+    fused: Vec<f32>,
+    stage: JobStage,
+    /// Whether the sweep (the mapper's sweep state) has begun for this job,
+    /// the fill (its state too) has begun, and the integration (the
+    /// integrator's state).
+    swept: bool,
+    filled: bool,
+    integrating: bool,
+}
+
+/// The kinds of mesh job: an emit (the mesh of the submaps and the volume),
+/// or a freeze (the volume's mesh becomes a submap and the volume is
+/// released).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MeshKind {
+    Emit,
+    Freeze,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MeshStage {
+    Extract,
+    Assemble,
+    Clean,
+    Join,
+    Store,
+    Done,
+}
+
+/// A mesh job in progress: its stages run in steps, and the volume does not
+/// change until it is done (keyframes wait).
+#[derive(Clone, Copy, Debug)]
+struct MeshJob {
+    kind: MeshKind,
+    t_ns: i64,
+    stage: MeshStage,
+}
+
+/// Volume blocks rebuilt per mesh step (with a budget).
+const MESH_BLOCKS: usize = 8;
+
+/// The distance between two keyframes' camera centres, metres.
+fn baseline(a: &Se3Transform, b: &Se3Transform) -> f64 {
+    let (p, q) = (a.translation, b.translation);
+    ((p.x - q.x).powi(2) + (p.y - q.y).powi(2) + (p.z - q.z).powi(2)).sqrt()
 }
 
 /// The keyframe pipeline without the graph: frames and poses in, a TSDF
 /// volume with its frozen submaps out. `DenseMapper` is what the node runs
 /// per tick, and what the parity test drives.
+///
+/// A keyframe is swept, filled and integrated in steps: with a budget
+/// ([`DenseConfig::budget_ms`]) a tick runs steps until the budget is spent,
+/// and a keyframe may take several ticks. The volume, the submaps and the
+/// depths are those of the one-shot run, provided no keyframe is dropped
+/// from the queue.
 pub struct DenseMapper {
     config: DenseConfig,
     width: usize,
@@ -536,12 +639,24 @@ pub struct DenseMapper {
     /// Frozen submaps: their meshes, with the volume's current mesh added on
     /// each emit.
     frozen: TriangleMesh,
+    /// The volume's mesh at the last extraction (its allocations reused).
+    piece: TriangleMesh,
     kept: VecDeque<Kept>,
     spare: Vec<Vec<u8>>,
     scratch: Vec<u8>,
-    map: DepthMap,
-    fused: Vec<f32>,
+    /// Keyframes waiting for their neighbours, in order.
     pending: VecDeque<u64>,
+    /// Keyframes whose neighbours are chosen and copied, in order; the first
+    /// one is taken into `active` to run.
+    ready: VecDeque<Job>,
+    active: Option<Box<Job>>,
+    /// The mesh job in progress, its output once emitted, and whether one is
+    /// waiting to be taken.
+    mesh_job: Option<MeshJob>,
+    emit: TriangleMesh,
+    emitted: bool,
+    /// The pose of the last keyframe finished (for the overflow policy).
+    last_key_pose: Option<Se3Transform>,
     /// Frames fed so far, keyframes made, keyframes dropped.
     frames: u64,
     keyframes: u64,
@@ -632,6 +747,19 @@ fn halve(
     Ok(())
 }
 
+/// A sweep-size image of `grey` (`width` x `height`) with its pose.
+fn view_of(
+    grey: &[u8],
+    pose: Se3Transform,
+    width: usize,
+    height: usize,
+) -> Result<SweepView<'_>, String> {
+    Ok(SweepView {
+        image: DepthGrey::tight(grey, width, height).map_err(|e| format!("{e:?}"))?,
+        reference_from_camera: pose,
+    })
+}
+
 impl DenseMapper {
     /// A mapper for frames of `width` x `height` with `calibration` (the full
     /// size one).
@@ -687,12 +815,17 @@ impl DenseMapper {
             integrator,
             extractor: MeshExtractor::new(),
             frozen: TriangleMesh::default(),
+            piece: TriangleMesh::default(),
             kept: VecDeque::new(),
             spare: Vec::new(),
             scratch: Vec::new(),
-            map: DepthMap::new(),
-            fused: Vec::new(),
             pending: VecDeque::new(),
+            ready: VecDeque::new(),
+            active: None,
+            mesh_job: None,
+            emit: TriangleMesh::default(),
+            emitted: false,
+            last_key_pose: None,
             frames: 0,
             keyframes: 0,
             dropped_keyframes: 0,
@@ -718,7 +851,11 @@ impl DenseMapper {
     }
 
     /// Feeds one frame (its grey at full size) and its pose, if posed, then
-    /// processes up to `keyframes_per_tick` ready keyframes.
+    /// runs the work due: keyframes (up to `keyframes_per_tick` finished),
+    /// a freeze of a full submap, and a mesh emit when `mesh_hz` allows. With
+    /// a budget each is run in steps until the budget is spent. The emit
+    /// comes out with [`take_emit`](Self::take_emit). At `end_frame` (see
+    /// [`DenseConfig::end_frame`]) the stream's tail is flushed.
     pub fn push(
         &mut self,
         grey: &GreyImage<'_>,
@@ -758,34 +895,142 @@ impl DenseMapper {
             }
             self.posed += 1;
         }
-        while self.pending.len() > self.config.max_pending as usize {
-            self.pending.pop_front();
-            self.dropped_keyframes += 1;
+        let end_of_stream =
+            self.config.end_frame > 0 && self.frames == u64::from(self.config.end_frame);
+        if end_of_stream {
+            self.flush_tail();
         }
-        let mut report = PushReport::default();
-        for _ in 0..self.config.keyframes_per_tick {
-            let Some(&key) = self.pending.front() else {
-                break;
-            };
-            let ready = self.config.causal || frame >= key + window;
-            if !ready {
+        // A keyframe whose neighbours have all come in is copied with them,
+        // so the window moving on cannot change it.
+        while let Some(&key) = self.pending.front() {
+            if !(self.config.causal || frame >= key + window) {
                 break;
             }
             self.pending.pop_front();
-            self.process(key, t_ns, &mut report)?;
+            if let Some(job) = self.snapshot(key, false) {
+                self.ready.push_back(job);
+            }
+        }
+        self.drop_overflow();
+
+        let mut report = PushReport::default();
+        let budget = self.config.budget_ms;
+        let deadline = (budget > 0.0)
+            .then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64(budget / 1e3));
+        let mut finished = 0;
+        loop {
+            if self.mesh_job.is_some() {
+                if !self.advance_mesh(deadline, &mut report)? {
+                    break;
+                }
+                continue;
+            }
+            if self.active.is_none()
+                && finished < self.config.keyframes_per_tick
+                && let Some(job) = self.ready.pop_front()
+            {
+                self.active = Some(Box::new(job));
+            }
+            if self.active.is_some() {
+                if !self.advance_active(deadline, &mut report)? {
+                    break;
+                }
+                if let Some(job) = self.active.take() {
+                    self.finish(*job, t_ns);
+                    finished += 1;
+                    report.processed += 1;
+                }
+                continue;
+            }
+            // No keyframe work this tick: the emit, when it is due.
+            let keyframes_done =
+                finished >= self.config.keyframes_per_tick || self.ready.is_empty();
+            if keyframes_done && (self.mesh_due(t_ns) || (end_of_stream && self.dirty)) {
+                self.start_job(MeshKind::Emit, t_ns);
+                continue;
+            }
+            break;
         }
         Ok(report)
     }
 
-    /// Sweeps, fills, fuses and integrates keyframe `key`.
-    fn process(&mut self, key: u64, t_ns: i64, report: &mut PushReport) -> Result<(), String> {
+    /// Runs every keyframe that is ready, and the mesh work they lead to, to
+    /// its end, whatever the budget, with no frame fed: the end of a test run,
+    /// or of a stream once its frames are in. Keyframes still waiting for
+    /// neighbours stay waiting (see [`flush_tail`](Self::flush_tail)).
+    pub fn drain(&mut self, t_ns: i64) -> Result<PushReport, String> {
+        let mut report = PushReport::default();
+        loop {
+            if self.mesh_job.is_some() {
+                self.advance_mesh(None, &mut report)?;
+                continue;
+            }
+            if self.active.is_none() {
+                let Some(job) = self.ready.pop_front() else {
+                    break;
+                };
+                self.active = Some(Box::new(job));
+            }
+            self.advance_active(None, &mut report)?;
+            if let Some(job) = self.active.take() {
+                self.finish(*job, t_ns);
+                report.processed += 1;
+            }
+        }
+        Ok(report)
+    }
+
+    /// The end of the stream: every keyframe still waiting for its later
+    /// neighbours is made ready with the earlier ones only, and the next
+    /// emit is due whatever `mesh_hz` says.
+    pub fn flush_tail(&mut self) {
+        while let Some(key) = self.pending.pop_front() {
+            if let Some(job) = self.snapshot(key, true) {
+                self.ready.push_back(job);
+            }
+        }
+    }
+
+    /// Keeps at most `max_pending` keyframes waiting. Without a budget the
+    /// oldest goes. With a budget the one whose pose is nearest its
+    /// predecessor (the smallest baseline) goes, so the kept keyframes stay
+    /// spread along the path; a keyframe in progress is never dropped.
+    fn drop_overflow(&mut self) {
+        while self.pending.len() + self.ready.len() + usize::from(self.active.is_some())
+            > self.config.max_pending as usize
+        {
+            if self.config.budget_ms > 0.0 && self.ready.len() > 1 {
+                let mut previous = self.last_key_pose;
+                let mut best: Option<(f64, usize)> = None;
+                for (i, job) in self.ready.iter().enumerate() {
+                    let gap = previous.map_or(f64::INFINITY, |p| baseline(&p, &job.key_pose));
+                    previous = Some(job.key_pose);
+                    if best.is_none_or(|(g, _)| gap < g) {
+                        best = Some((gap, i));
+                    }
+                }
+                if let Some((_, i)) = best {
+                    self.ready.remove(i);
+                    self.dropped_keyframes += 1;
+                    continue;
+                }
+            }
+            if !self.ready.is_empty() {
+                self.ready.pop_front();
+            } else {
+                self.pending.pop_front();
+            }
+            self.dropped_keyframes += 1;
+        }
+    }
+
+    /// Keyframe `key`'s job, with its neighbours chosen and copied, or
+    /// `None` when it has none (or its frame has gone). `causal` takes the
+    /// earlier frames only.
+    fn snapshot(&self, key: u64, causal: bool) -> Option<Job> {
         let window = u64::from(self.config.window);
-        let Some(key_index) = self.kept.iter().position(|k| k.frame == key) else {
-            return Ok(());
-        };
-        let Some(key_pose) = self.kept[key_index].pose else {
-            return Ok(());
-        };
+        let key_index = self.kept.iter().position(|k| k.frame == key)?;
+        let key_pose = self.kept[key_index].pose?;
         let candidates = |before: bool| -> Vec<(u64, Se3Transform)> {
             self.kept
                 .iter()
@@ -799,7 +1044,8 @@ impl DenseMapper {
                 .collect()
         };
         let views = self.config.views as usize;
-        let chosen: Vec<u64> = if self.config.causal {
+        let causal = causal || self.config.causal;
+        let chosen: Vec<u64> = if causal {
             pick(&key_pose, &candidates(true), views)
         } else {
             let mut c = pick(&key_pose, &candidates(true), views.div_ceil(2));
@@ -807,96 +1053,179 @@ impl DenseMapper {
             c
         };
         if chosen.is_empty() {
-            return Ok(());
+            return None;
         }
+        let neighbours = chosen
+            .iter()
+            .filter_map(|&f| {
+                let k = self.kept.iter().find(|k| k.frame == f)?;
+                Some((k.pose?, k.grey.clone()))
+            })
+            .collect();
+        Some(Job {
+            key,
+            key_pose,
+            key_grey: self.kept[key_index].grey.clone(),
+            neighbours,
+            map: DepthMap::new(),
+            fused: Vec::new(),
+            stage: JobStage::Sweep,
+            swept: false,
+            filled: false,
+            integrating: false,
+        })
+    }
+
+    /// Runs the active keyframe's steps: to its end without a deadline, else
+    /// one step at a time until the deadline (at least one step per call).
+    /// Returns whether the keyframe is done.
+    fn advance_active(
+        &mut self,
+        deadline: Option<std::time::Instant>,
+        report: &mut PushReport,
+    ) -> Result<bool, String> {
+        let units = if deadline.is_some() { 1 } else { usize::MAX };
         let (hw, hh) = (
             self.width >> self.config.halvings,
             self.height >> self.config.halvings,
         );
-        let neighbours = chosen
-            .iter()
-            .map(|&f| {
-                let pose = self.kept.iter().find(|k| k.frame == f).and_then(|k| k.pose);
-                Ok(SweepView {
-                    image: kept_image(&self.kept, f, hw, hh)?,
-                    reference_from_camera: pose.ok_or("neighbour pose")?,
-                })
-            })
-            .collect::<Result<Vec<_>, String>>()?;
-        let key_view = SweepView {
-            image: kept_image(&self.kept, key, hw, hh)?,
-            reference_from_camera: key_pose,
+        let coarse = self.coarse_to_fine();
+        let fill_planes = self.config.fill_planes;
+        let (min_depth, max_depth) = (self.config.min_depth_m, self.config.max_depth_m);
+        let weight_m = self.config.depth_weight_m;
+        let Some(job) = self.active.as_mut() else {
+            return Ok(true);
         };
+        let mut first = true;
+        loop {
+            if !first
+                && let Some(deadline) = deadline
+                && std::time::Instant::now() >= deadline
+            {
+                return Ok(false);
+            }
+            first = false;
+            let tick = std::time::Instant::now();
+            match job.stage {
+                JobStage::Sweep => {
+                    let neighbours = job
+                        .neighbours
+                        .iter()
+                        .map(|(pose, grey)| view_of(grey, *pose, hw, hh))
+                        .collect::<Result<Vec<_>, String>>()?;
+                    if !job.swept {
+                        let reference = view_of(&job.key_grey, job.key_pose, hw, hh)?;
+                        self.sweep
+                            .begin(&self.half, reference, &neighbours, coarse)
+                            .map_err(|e| format!("{e:?}"))?;
+                        job.swept = true;
+                    }
+                    let done = self
+                        .sweep
+                        .advance(&self.half, &neighbours, &mut job.map, units)
+                        .map_err(|e| format!("{e:?}"))?
+                        .is_some();
+                    report.sweep_ms += tick.elapsed().as_secs_f64() * 1e3;
+                    if done {
+                        job.stage = JobStage::Fill;
+                    }
+                }
+                JobStage::Fill => {
+                    if !job.filled {
+                        let reference = view_of(&job.key_grey, job.key_pose, hw, hh)?;
+                        if fill_planes {
+                            self.filler
+                                .begin(&self.half, reference, &job.map)
+                                .map_err(|e| format!("{e:?}"))?;
+                        }
+                        job.filled = true;
+                    } else if !fill_planes {
+                        if weight_m > 0.0 {
+                            fusion_weights(&job.map, hw, hh, weight_m, &mut job.fused);
+                        }
+                        job.stage = JobStage::Integrate;
+                    } else {
+                        let neighbours = job
+                            .neighbours
+                            .iter()
+                            .map(|(pose, grey)| view_of(grey, *pose, hw, hh))
+                            .collect::<Result<Vec<_>, String>>()?;
+                        let reference = view_of(&job.key_grey, job.key_pose, hw, hh)?;
+                        let done = self
+                            .filler
+                            .advance(
+                                &self.half,
+                                reference,
+                                &neighbours,
+                                (min_depth, max_depth),
+                                &mut job.map,
+                                units,
+                            )
+                            .map_err(|e| format!("{e:?}"))?
+                            .is_some();
+                        if done {
+                            if weight_m > 0.0 {
+                                fusion_weights(&job.map, hw, hh, weight_m, &mut job.fused);
+                            }
+                            job.stage = JobStage::Integrate;
+                        }
+                    }
+                    report.fill_ms += tick.elapsed().as_secs_f64() * 1e3;
+                }
+                JobStage::Integrate => {
+                    let depth =
+                        DepthImage::tight(&job.map.depth, hw, hh).map_err(|e| format!("{e:?}"))?;
+                    let depth = if weight_m > 0.0 {
+                        depth
+                            .with_weight(&job.fused)
+                            .map_err(|e| format!("{e:?}"))?
+                    } else {
+                        depth
+                    };
+                    let depth = depth
+                        .with_grey(&job.key_grey, hw)
+                        .map_err(|e| format!("{e:?}"))?;
+                    if !job.integrating {
+                        self.integrator
+                            .begin(&mut self.volume, &depth, &self.half, &job.key_pose)
+                            .map_err(|e| format!("{e:?}"))?;
+                        job.integrating = true;
+                    }
+                    let integrated = self
+                        .integrator
+                        .advance(&mut self.volume, &depth, units)
+                        .map_err(|e| format!("{e:?}"))?;
+                    report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
+                    if let Some(integrated) = integrated {
+                        report.dropped_blocks += integrated.dropped_blocks as u64;
+                        job.stage = JobStage::Done;
+                    }
+                }
+                JobStage::Done => return Ok(true),
+            }
+            if job.stage == JobStage::Done {
+                return Ok(true);
+            }
+        }
+    }
 
-        let tick = std::time::Instant::now();
+    /// The coarse-to-fine settings of the sweep (`None`: a full search).
+    fn coarse_to_fine(&self) -> Option<CoarseToFine> {
         let band = self.config.coarse_band as usize;
-        if band > 0 {
-            self.sweep
-                .compute_coarse_to_fine(
-                    &self.half,
-                    key_view,
-                    &neighbours,
-                    &mut self.map,
-                    band,
-                    self.config.coarse_halvings as usize,
-                    self.config.coarse_planes as usize,
-                )
-                .map_err(|e| format!("{e:?}"))?;
-        } else {
-            self.sweep
-                .compute(&self.half, key_view, &neighbours, &mut self.map)
-                .map_err(|e| format!("{e:?}"))?;
-        }
-        let sweep_ms = tick.elapsed().as_secs_f64() * 1e3;
+        (band > 0).then_some(CoarseToFine {
+            band,
+            halvings: self.config.coarse_halvings as usize,
+            planes: self.config.coarse_planes as usize,
+        })
+    }
 
-        let tick = std::time::Instant::now();
-        if self.config.fill_planes {
-            self.filler
-                .fill(
-                    &self.half,
-                    key_view,
-                    &neighbours,
-                    (self.config.min_depth_m, self.config.max_depth_m),
-                    &mut self.map,
-                )
-                .map_err(|e| format!("{e:?}"))?;
-        }
-        let fill_ms = tick.elapsed().as_secs_f64() * 1e3;
-
-        let tick = std::time::Instant::now();
-        let depth = DepthImage::tight(&self.map.depth, hw, hh).map_err(|e| format!("{e:?}"))?;
-        let depth = if self.config.depth_weight_m > 0.0 {
-            fusion_weights(
-                &self.map,
-                hw,
-                hh,
-                self.config.depth_weight_m,
-                &mut self.fused,
-            );
-            depth
-                .with_weight(&self.fused)
-                .map_err(|e| format!("{e:?}"))?
-        } else {
-            depth
-        };
-        let depth = depth
-            .with_grey(&self.kept[key_index].grey, hw)
-            .map_err(|e| format!("{e:?}"))?;
-        let integrated = self
-            .integrator
-            .integrate(&mut self.volume, &depth, &self.half, &key_pose)
-            .map_err(|e| format!("{e:?}"))?;
-        let integrate_ms = tick.elapsed().as_secs_f64() * 1e3;
-
+    /// A finished keyframe: counted, its preview, and a freeze if its submap
+    /// is full (the freeze is a job of its own, run before the next keyframe).
+    fn finish(&mut self, job: Job, t_ns: i64) {
         self.keyframes += 1;
         self.keyframes_in_submap += 1;
         self.dirty = true;
-        report.processed += 1;
-        report.sweep_ms += sweep_ms;
-        report.fill_ms += fill_ms;
-        report.integrate_ms += integrate_ms;
-        report.dropped_blocks += integrated.dropped_blocks as u64;
-
+        self.last_key_pose = Some(job.key_pose);
         // The preview of this keyframe, at most `depth_hz` times a second.
         let due = self.config.depth_hz > 0.0
             && self
@@ -904,8 +1233,8 @@ impl DenseMapper {
                 .is_none_or(|last| (t_ns - last) as f64 >= 1e9 / self.config.depth_hz);
         if due {
             self.last_depth_ns = Some(t_ns);
-            self.preview = Some(self.map.clone());
-            self.preview_frame = key;
+            self.preview = Some(job.map.clone());
+            self.preview_frame = job.key;
         }
 
         let full_submap = self.config.submap_keyframes > 0
@@ -913,27 +1242,106 @@ impl DenseMapper {
         let capped = self.config.max_blocks > 0
             && self.volume.block_count() >= self.config.max_blocks as usize;
         if full_submap || capped {
-            self.freeze_submap();
+            self.start_job(MeshKind::Freeze, t_ns);
         }
-        Ok(())
     }
 
-    /// Freezes the volume's mesh as a submap, releases the volume and starts
-    /// a fresh one (and extractor).
-    fn freeze_submap(&mut self) {
-        let mut piece = TriangleMesh::default();
-        self.extractor.extract(
+    /// Starts a mesh job: the volume's extraction, then the piece, then its
+    /// output (an emit) or its submap (a freeze).
+    fn start_job(&mut self, kind: MeshKind, t_ns: i64) {
+        self.extractor.begin(
             &self.volume,
             &ExtractionConfig {
                 min_weight: self.config.min_weight as f32,
             },
-            &mut piece,
         );
-        append_mesh(&mut self.frozen, &piece);
-        self.volume.release();
-        self.extractor = MeshExtractor::new();
-        self.keyframes_in_submap = 0;
-        self.submaps += 1;
+        self.mesh_job = Some(MeshJob {
+            kind,
+            t_ns,
+            stage: MeshStage::Extract,
+        });
+    }
+
+    /// Runs the mesh job's steps: to its end without a deadline, else one
+    /// step at a time until the deadline (at least one step per call).
+    /// Returns whether the job is done.
+    fn advance_mesh(
+        &mut self,
+        deadline: Option<std::time::Instant>,
+        report: &mut PushReport,
+    ) -> Result<bool, String> {
+        let Some(mut job) = self.mesh_job.take() else {
+            return Ok(true);
+        };
+        let blocks = if deadline.is_some() {
+            MESH_BLOCKS
+        } else {
+            usize::MAX
+        };
+        let voxel = self.config.voxel_m as f32;
+        let mut first = true;
+        loop {
+            if !first
+                && let Some(deadline) = deadline
+                && std::time::Instant::now() >= deadline
+            {
+                self.mesh_job = Some(job);
+                return Ok(false);
+            }
+            first = false;
+            let tick = std::time::Instant::now();
+            match job.stage {
+                MeshStage::Extract => {
+                    if self.extractor.advance(&self.volume, blocks) {
+                        job.stage = MeshStage::Assemble;
+                    }
+                }
+                MeshStage::Assemble => {
+                    self.extractor.finish(&self.volume, &mut self.piece);
+                    job.stage = MeshStage::Clean;
+                }
+                MeshStage::Clean => {
+                    post_process(
+                        &mut self.piece,
+                        &mut Vec::new(),
+                        voxel,
+                        &PostConfig {
+                            min_component: self.config.min_component as usize,
+                            ..PostConfig::default()
+                        },
+                    );
+                    job.stage = match job.kind {
+                        MeshKind::Emit => MeshStage::Join,
+                        MeshKind::Freeze => MeshStage::Store,
+                    };
+                }
+                MeshStage::Join => {
+                    self.emit.clear();
+                    append_mesh(&mut self.emit, &self.frozen);
+                    append_mesh(&mut self.emit, &self.piece);
+                    job.stage = MeshStage::Done;
+                }
+                MeshStage::Store => {
+                    append_mesh(&mut self.frozen, &self.piece);
+                    self.volume.release();
+                    self.extractor = MeshExtractor::new();
+                    self.keyframes_in_submap = 0;
+                    self.submaps += 1;
+                    job.stage = MeshStage::Done;
+                }
+                MeshStage::Done => {}
+            }
+            report.mesh_ms += tick.elapsed().as_secs_f64() * 1e3;
+            if job.stage == MeshStage::Done {
+                if job.kind == MeshKind::Emit {
+                    self.dirty = false;
+                    self.last_mesh_ns = Some(job.t_ns);
+                    self.mesh_count += 1;
+                    self.emitted = true;
+                }
+                return Ok(true);
+            }
+        }
     }
 
     /// Whether a mesh is due at `t_ns`: keyframes were integrated since the
@@ -946,35 +1354,30 @@ impl DenseMapper {
             .is_none_or(|last| (t_ns - last) as f64 >= 1e9 / self.config.mesh_hz)
     }
 
+    /// Moves the last emitted mesh into `out` (its buffers swap, so the
+    /// caller's old buffers are reused next time). Returns whether there was
+    /// one since the last take.
+    pub fn take_emit(&mut self, out: &mut TriangleMesh) -> bool {
+        if !self.emitted {
+            return false;
+        }
+        self.emitted = false;
+        core::mem::swap(out, &mut self.emit);
+        true
+    }
+
     /// Builds the mesh of the frozen submaps and the volume (post-processed)
-    /// into `out`, and marks it emitted at `t_ns`. Returns the milliseconds
-    /// it took and the volume's extraction count.
+    /// into `out`, now, whatever `mesh_hz` says. Returns the milliseconds it
+    /// took. Work in progress (a keyframe or a freeze) is finished first.
     pub fn build_mesh(&mut self, t_ns: i64, out: &mut TriangleMesh) -> f64 {
-        let tick = std::time::Instant::now();
-        let mut piece = TriangleMesh::default();
-        self.extractor.extract(
-            &self.volume,
-            &ExtractionConfig {
-                min_weight: self.config.min_weight as f32,
-            },
-            &mut piece,
-        );
-        out.clear();
-        append_mesh(out, &self.frozen);
-        append_mesh(out, &piece);
-        post_process(
-            out,
-            &mut Vec::new(),
-            self.config.voxel_m as f32,
-            &PostConfig {
-                min_component: self.config.min_component as usize,
-                ..PostConfig::default()
-            },
-        );
-        self.dirty = false;
-        self.last_mesh_ns = Some(t_ns);
-        self.mesh_count += 1;
-        tick.elapsed().as_secs_f64() * 1e3
+        let mut report = PushReport::default();
+        while self.mesh_job.is_some() {
+            let _ = self.advance_mesh(None, &mut report);
+        }
+        self.start_job(MeshKind::Emit, t_ns);
+        let _ = self.advance_mesh(None, &mut report);
+        self.take_emit(out);
+        report.mesh_ms
     }
 
     /// Mesh outputs so far.
@@ -1020,27 +1423,14 @@ impl DenseMapper {
         self.dropped_keyframes
     }
 
+    /// Keyframes waiting for their neighbours, ready, or in progress.
     pub fn pending(&self) -> u64 {
-        self.pending.len() as u64
+        (self.pending.len() + self.ready.len() + usize::from(self.active.is_some())) as u64
     }
 
     pub fn submaps(&self) -> u64 {
         self.submaps
     }
-}
-
-/// The kept frame `frame` at sweep size.
-fn kept_image(
-    kept: &VecDeque<Kept>,
-    frame: u64,
-    hw: usize,
-    hh: usize,
-) -> Result<DepthGrey<'_>, String> {
-    let k = kept
-        .iter()
-        .find(|k| k.frame == frame)
-        .ok_or("frame not kept")?;
-    DepthGrey::tight(&k.grey, hw, hh).map_err(|e| format!("{e:?}"))
 }
 
 fn append_mesh(mesh: &mut TriangleMesh, piece: &TriangleMesh) {
@@ -1170,9 +1560,8 @@ pub fn dense_map(
     let frame_index = mapper.frames() - 1;
 
     let mut mesh_out = None;
-    let mut mesh_ms = 0.0;
-    if mapper.mesh_due(t_ns) {
-        mesh_ms = mapper.build_mesh(t_ns, &mut state.mesh_buffers);
+    let mesh_ms = report.mesh_ms;
+    if mapper.take_emit(&mut state.mesh_buffers) {
         let seq = mapper.mesh_count();
         let (submaps, _, _) = mapper.volume_stats();
         let keyframes = mapper.keyframes();
@@ -1270,6 +1659,7 @@ fn timing_output(
                 timing.keyframes = c.keyframes;
                 timing.dropped_keyframes = c.dropped_keyframes;
                 timing.pending = c.pending;
+                timing.keyframe_rate = c.keyframes as f64 / (frame as f64 + 1.0);
             }
             Ok::<(), NodeError>(())
         },

@@ -8,11 +8,15 @@
 //!
 //! Per tick the bench times push, tick and take; `--out` writes the summary
 //! (keyframes, submaps, the last mesh's counts, the per-keyframe medians and
-//! the peak resident memory) as one JSON object.
+//! the peak resident memory) as one JSON object. `--ticks CSV` writes one row
+//! per tick (its time, the work it did, the mesh emit) and `--keyframes CSV`
+//! one row per keyframe processed: the frames and milliseconds from its
+//! arrival to its integration (the arrivals are counted as the node counts
+//! them: every `key_every`-th posed frame).
 //!
 //! Single-core: pin it with `taskset -c N`.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fs::File;
 use std::io::{BufReader, Read};
@@ -20,6 +24,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use daedalus::data::daedalus_type::DaedalusTypeExpr;
+use daedalus::data::model::Value;
 use daedalus::engine::{Engine, EngineConfig};
 use daedalus::runtime::handles::PortHandle;
 use daedalus::runtime::plugins::PluginRegistry;
@@ -43,6 +48,12 @@ struct Args {
     height: u32,
     frames: usize,
     out: Option<String>,
+    ticks: Option<String>,
+    keyframes: Option<String>,
+    budget_ms: Option<f64>,
+    max_pending: Option<u32>,
+    /// Set `end_frame` to the clip's frame count (the stream's end flushes).
+    flush: bool,
 }
 
 fn parse_args() -> Result<Args, BoxError> {
@@ -63,12 +74,24 @@ fn parse_args() -> Result<Args, BoxError> {
         height,
         frames: usize::MAX,
         out: None,
+        ticks: None,
+        keyframes: None,
+        budget_ms: None,
+        max_pending: None,
+        flush: false,
     };
     while let Some(flag) = argv.next() {
         let value = argv.next().ok_or("flag without value")?;
         match flag.as_str() {
             "--frames" => args.frames = value.parse()?,
             "--out" => args.out = Some(value),
+            "--ticks" => args.ticks = Some(value),
+            "--keyframes" => args.keyframes = Some(value),
+            "--budget-ms" => args.budget_ms = Some(value.parse()?),
+            "--max-pending" => args.max_pending = Some(value.parse()?),
+            "--flush" => {
+                args.flush = value == "1";
+            }
             _ => return Err(format!("unknown flag {flag}").into()),
         }
     }
@@ -180,6 +203,21 @@ fn median(values: &mut [f64]) -> f64 {
     values.get(values.len() / 2).copied().unwrap_or(0.0)
 }
 
+/// User and system CPU seconds of this process.
+fn cpu_s() -> f64 {
+    std::fs::read_to_string("/proc/self/stat")
+        .ok()
+        .and_then(|s| {
+            // Fields after the command name (which may hold spaces).
+            let rest = s.rsplit_once(')')?.1;
+            let f: Vec<&str> = rest.split_whitespace().collect();
+            let utime: f64 = f.get(11)?.parse().ok()?;
+            let stime: f64 = f.get(12)?.parse().ok()?;
+            Some((utime + stime) / 100.0)
+        })
+        .unwrap_or(0.0)
+}
+
 /// Peak resident memory (VmHWM) in MB.
 fn peak_mb() -> f64 {
     std::fs::read_to_string("/proc/self/status")
@@ -197,6 +235,16 @@ fn main() -> Result<(), BoxError> {
     let args = parse_args()?;
     let (calibration, poses) = load_map(&args.map)?;
     let (width, height) = (args.width as usize, args.height as usize);
+    let frame_bytes = width * height;
+    let total_frames: usize = args
+        .raws
+        .iter()
+        .map(|p| {
+            std::fs::metadata(p)
+                .map(|m| m.len() as usize / frame_bytes)
+                .unwrap_or(0)
+        })
+        .sum();
 
     let mut registry = PluginRegistry::new();
     eidos_daedalus::install(&mut registry).map_err(|e| format!("{e:?}"))?;
@@ -213,6 +261,16 @@ fn main() -> Result<(), BoxError> {
     for output in ["mesh", "timing", "depth"] {
         builder = builder.try_connect(&node(output), output)?;
     }
+    if let Some(ms) = args.budget_ms {
+        builder = builder.const_input(&node("budget_ms"), Some(Value::Float(ms)));
+    }
+    if args.flush {
+        let frames = total_frames.min(args.frames) as i64;
+        builder = builder.const_input(&node("end_frame"), Some(Value::Int(frames)));
+    }
+    if let Some(pending) = args.max_pending {
+        builder = builder.const_input(&node("max_pending"), Some(Value::Int(i64::from(pending))));
+    }
     let mut host = Engine::new(EngineConfig::default())
         .map_err(|e| format!("{e:?}"))?
         .compile_registry(&registry, builder.build())
@@ -227,8 +285,6 @@ fn main() -> Result<(), BoxError> {
     let mut reader = 0;
     let mut pixels = vec![0u8; frame_bytes];
 
-    let mut sweep_ms = Vec::new();
-    let mut integrate_ms = Vec::new();
     let mut tick_ms = Vec::new();
     let mut last_mesh: Option<(u64, u64, u64)> = None;
     let mut max_blocks = 0u64;
@@ -236,9 +292,23 @@ fn main() -> Result<(), BoxError> {
     let mut dropped_blocks = 0u64;
     let mut dropped_keyframes = 0u64;
     let mut last_timing: Option<DenseTiming> = None;
+    let (mut sweep_total, mut fill_total, mut integrate_total, mut mesh_total) =
+        (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let mut depth_outputs = 0u64;
     let started = Instant::now();
     let mut frame_index = 0usize;
+    // The keyframe arrivals the node will count (every 6th posed frame, the
+    // default `key_every`), oldest first, and the rows of the CSV outputs.
+    let mut arrivals: VecDeque<(u64, Instant)> = VecDeque::new();
+    let mut posed_seen = 0u64;
+    let mut last_dropped = 0u64;
+    let mut keyframe_latency = Vec::new();
+    let mut keyframe_ms = Vec::new();
+    let mut mesh_ms = Vec::new();
+    let mut ticks_csv = String::from(
+        "frame,tick_ms,processed,sweep_ms,fill_ms,integrate_ms,mesh_ms,mesh,pending,dropped_keyframes\n",
+    );
+    let mut keyframes_csv = String::from("key_frame,done_frame,frames_late,ms_late\n");
     while frame_index < args.frames {
         let mut got = false;
         while reader < readers.len() {
@@ -255,6 +325,12 @@ fn main() -> Result<(), BoxError> {
         let frame = grey_frame(&pixels, args.width, args.height, t_ns as u64);
         let pose = poses.get(&(frame_index as u64)).copied();
         let tick = Instant::now();
+        if pose.is_some() {
+            if posed_seen.is_multiple_of(6) {
+                arrivals.push_back((frame_index as u64, tick));
+            }
+            posed_seen += 1;
+        }
         host.push_payload(ports::FRAME, shared_frame_payload(frame));
         host.push_payload(
             "pose",
@@ -271,29 +347,88 @@ fn main() -> Result<(), BoxError> {
             .get_ref::<DenseTiming>()
             .ok_or("timing type")?
             .clone();
-        if timing.processed > 0 {
-            sweep_ms.push(timing.sweep_ms / timing.processed as f64);
-            integrate_ms.push(timing.integrate_ms / timing.processed as f64);
-        }
+        sweep_total += timing.sweep_ms;
+        fill_total += timing.fill_ms;
+        integrate_total += timing.integrate_ms;
+        mesh_total += timing.mesh_ms;
         dropped_blocks += timing.dropped_blocks;
         max_blocks = max_blocks.max(timing.blocks);
         dropped_keyframes = timing.dropped_keyframes;
+        while last_dropped < timing.dropped_keyframes {
+            arrivals.pop_front();
+            last_dropped += 1;
+        }
+        let mut emitted = 0;
         if let Some(mesh) = host.take_payload("mesh") {
             let mesh = mesh.get_ref::<DenseMesh>().ok_or("mesh type")?;
             mesh_outputs += 1;
+            emitted = 1;
+            mesh_ms.push(timing.mesh_ms);
             last_mesh = Some((mesh.vertices, mesh.triangles, mesh.submaps));
         }
         if host.take_payload("depth").is_some() {
             depth_outputs += 1;
         }
-        tick_ms.push(tick.elapsed().as_secs_f64() * 1e3);
+        let elapsed = tick.elapsed();
+        for _ in 0..timing.processed {
+            if let Some((key, arrived)) = arrivals.pop_front() {
+                let late = frame_index as u64 - key;
+                let ms = (tick + elapsed)
+                    .saturating_duration_since(arrived)
+                    .as_secs_f64()
+                    * 1e3;
+                keyframe_latency.push(late as f64);
+                keyframe_ms.push(ms);
+                keyframes_csv.push_str(&format!("{key},{frame_index},{late},{ms:.3}\n"));
+            }
+        }
+        ticks_csv.push_str(&format!(
+            "{frame_index},{:.3},{},{:.3},{:.3},{:.3},{:.3},{emitted},{},{}\n",
+            elapsed.as_secs_f64() * 1e3,
+            timing.processed,
+            timing.sweep_ms,
+            timing.fill_ms,
+            timing.integrate_ms,
+            timing.mesh_ms,
+            timing.pending,
+            timing.dropped_keyframes,
+        ));
+        tick_ms.push(elapsed.as_secs_f64() * 1e3);
         last_timing = Some(timing);
         frame_index += 1;
+    }
+    if let Some(path) = &args.ticks {
+        std::fs::write(path, ticks_csv)?;
+    }
+    if let Some(path) = &args.keyframes {
+        std::fs::write(path, keyframes_csv)?;
     }
     let keyframes = last_timing.as_ref().map_or(0, |t| t.keyframes);
     let (vertices, triangles, submaps) = last_mesh.unwrap_or_default();
     let tick_sorted = tick_ms.clone();
+    let pct = |v: &[f64], q: f64| -> f64 {
+        let mut v = v.to_vec();
+        v.sort_by(f64::total_cmp);
+        if v.is_empty() {
+            return 0.0;
+        }
+        v[((v.len() - 1) as f64 * q).round() as usize]
+    };
     let summary = serde_json::json!({
+        "sweep_ms_total": sweep_total,
+        "fill_ms_total": fill_total,
+        "integrate_ms_total": integrate_total,
+        "mesh_ms_total": mesh_total,
+        "tick_ms_p90": pct(&tick_ms, 0.9),
+        "tick_ms_p99": pct(&tick_ms, 0.99),
+        "mesh_ms_p50": median(&mut mesh_ms.clone()),
+        "mesh_ms_max": mesh_ms.iter().cloned().fold(0.0, f64::max),
+        "mesh_emits": mesh_ms.len(),
+        "keyframe_frames_late_p50": median(&mut keyframe_latency.clone()),
+        "keyframe_frames_late_max": keyframe_latency.iter().cloned().fold(0.0, f64::max),
+        "keyframe_ms_p50": median(&mut keyframe_ms.clone()),
+        "keyframe_ms_max": keyframe_ms.iter().cloned().fold(0.0, f64::max),
+        "cpu_s": cpu_s(),
         "frames": frame_index,
         "posed": poses.len().min(frame_index),
         "keyframes": keyframes,
@@ -305,8 +440,6 @@ fn main() -> Result<(), BoxError> {
         "depth_outputs": depth_outputs,
         "vertices": vertices,
         "triangles": triangles,
-        "sweep_ms_median_per_keyframe": median(&mut sweep_ms.clone()),
-        "integrate_ms_median_per_keyframe": median(&mut integrate_ms.clone()),
         "tick_ms_p50": median(&mut tick_sorted.clone()),
         "tick_ms_max": tick_sorted.iter().cloned().fold(0.0, f64::max),
         "wall_s": started.elapsed().as_secs_f64(),

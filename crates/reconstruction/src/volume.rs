@@ -627,7 +627,7 @@ impl<'a> VoxelLookup<'a> {
 }
 
 /// A rigid transform in `f64` arrays: `apply(p) = r p + t`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct Rigid {
     pub r: [[f64; 3]; 3],
     pub t: [f64; 3],

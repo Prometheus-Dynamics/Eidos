@@ -127,6 +127,9 @@ impl BlockMesh {
 #[derive(Clone, Debug, Default)]
 pub struct MeshExtractor {
     synced: Option<Synced>,
+    /// The extraction in progress: its settings and the next listed block.
+    now: Option<Synced>,
+    cursor: usize,
     blocks: Vec<BlockMesh>,
     marks: Vec<bool>,
     list: Vec<u32>,
@@ -160,6 +163,18 @@ impl MeshExtractor {
         config: &ExtractionConfig,
         mesh: &mut TriangleMesh,
     ) {
+        self.begin(volume, config);
+        while !self.advance(volume, usize::MAX) {}
+        self.finish(volume, mesh);
+    }
+
+    /// Starts an extraction of `volume` to be run in steps: [`advance`] the
+    /// blocks to rebuild, then [`finish`] to assemble the mesh. The volume
+    /// must not change until `finish`.
+    ///
+    /// [`advance`]: Self::advance
+    /// [`finish`]: Self::finish
+    pub fn begin(&mut self, volume: &TsdfVolume, config: &ExtractionConfig) {
         let now = Synced {
             uid: volume.uid(),
             pass: volume.pass,
@@ -177,10 +192,20 @@ impl MeshExtractor {
         self.blocks
             .resize_with(volume.block_count(), BlockMesh::default);
         self.rebuilt = self.list.len();
-        let list = core::mem::take(&mut self.list);
+        self.now = Some(now);
+        self.cursor = 0;
+    }
+
+    /// Rebuilds up to `units` of the blocks [`begin`](Self::begin) listed.
+    /// Returns whether all of them are rebuilt.
+    pub fn advance(&mut self, volume: &TsdfVolume, units: usize) -> bool {
+        let Some(now) = self.now else {
+            return true;
+        };
         let voxel = volume.voxel_size();
         let coords = volume.block_coords();
-        for &block in &list {
+        let end = self.cursor.saturating_add(units).min(self.list.len());
+        for &block in &self.list[self.cursor..end] {
             let block = block as usize;
             self.pad.gather(volume, block, now.min_weight, now.has_grey);
             let origin = coords[block].map(|c| c * BLOCK_SIDE as i32);
@@ -192,7 +217,17 @@ impl MeshExtractor {
                 now.has_grey,
             );
         }
-        self.list = list;
+        self.cursor = end;
+        end == self.list.len()
+    }
+
+    /// Writes the mesh of the rebuilt volume into `mesh` (after the steps of
+    /// [`begin`](Self::begin) and [`advance`](Self::advance) are all done).
+    pub fn finish(&mut self, volume: &TsdfVolume, mesh: &mut TriangleMesh) {
+        let Some(now) = self.now.take() else {
+            mesh.clear();
+            return;
+        };
         self.synced = Some(now);
         self.assemble(volume, mesh, now.has_grey);
     }

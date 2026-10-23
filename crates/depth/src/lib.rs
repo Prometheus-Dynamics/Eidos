@@ -51,8 +51,8 @@ pub use stereo::{
     StereoSgbm, StereoSgbmConfig, disparity_to_depth_map,
 };
 pub use sweep::{
-    FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, MAX_SWEEP_VIEWS, PlaneFill, PlaneFillConfig,
-    PlaneSweep, PlaneSweepConfig, SweepReport, SweepView,
+    CoarseToFine, FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, MAX_SWEEP_VIEWS, PlaneFill,
+    PlaneFillConfig, PlaneSweep, PlaneSweepConfig, SweepReport, SweepView,
 };
 pub use temporal::{DepthFilter, DepthFilterConfig};
 

@@ -249,3 +249,81 @@ fn rejects_bad_input() {
             .is_err()
     );
 }
+
+/// A sweep run one unit at a time gives the depth, the confidence, the views
+/// and the report of `compute` exactly, for every aggregation and for a
+/// coarse-to-fine sweep.
+#[test]
+fn stepped_sweep_is_compute() {
+    use crate::CoarseToFine;
+    let camera = pinhole();
+    let rendered = render(&camera, &planes_and_box());
+    let (calibration, width, height) = &camera;
+    let poses = poses();
+    let view = |i: usize| SweepView {
+        image: GreyImage::tight(&rendered[i].0, *width, *height).unwrap(),
+        reference_from_camera: poses[i],
+    };
+    let neighbours: Vec<SweepView<'_>> = (1..rendered.len()).map(view).collect();
+    let coarse = Some(CoarseToFine {
+        band: 6,
+        halvings: 1,
+        planes: 24,
+    });
+    for (paths, coarse) in [
+        (Some(SgmPaths::Eight), None),
+        (Some(SgmPaths::Four), coarse),
+        (None, coarse),
+    ] {
+        let config = PlaneSweepConfig { paths, ..config() };
+        let mut whole = PlaneSweep::new(config);
+        let mut expected = DepthMap::new();
+        let expected_report = match coarse {
+            None => whole.compute(calibration, view(0), &neighbours, &mut expected),
+            Some(c) => whole.compute_coarse_to_fine(
+                calibration,
+                view(0),
+                &neighbours,
+                &mut expected,
+                c.band,
+                c.halvings,
+                c.planes,
+            ),
+        }
+        .unwrap();
+
+        let mut stepped = PlaneSweep::new(config);
+        let mut got = DepthMap::new();
+        stepped
+            .begin(calibration, view(0), &neighbours, coarse)
+            .unwrap();
+        let mut steps = 0;
+        let report = loop {
+            steps += 1;
+            if let Some(report) = stepped
+                .advance(calibration, &neighbours, &mut got, 1)
+                .unwrap()
+            {
+                break report;
+            }
+        };
+        assert!(steps > 100, "{paths:?}: {steps} steps");
+        assert_eq!(report, expected_report, "{paths:?}");
+        assert_eq!(got.width(), expected.width());
+        let bits = |v: &[f32]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        assert_eq!(bits(&got.depth), bits(&expected.depth), "{paths:?} depth");
+        assert_eq!(
+            bits(&got.confidence),
+            bits(&expected.confidence),
+            "{paths:?}"
+        );
+        assert_eq!(got.views, expected.views, "{paths:?} views");
+        // Advancing past the end keeps returning the report.
+        assert_eq!(
+            stepped
+                .advance(calibration, &neighbours, &mut got, 0)
+                .unwrap(),
+            Some(report)
+        );
+    }
+}

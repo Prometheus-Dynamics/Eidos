@@ -154,7 +154,7 @@ impl CensusJob<'_> {
 
 /// [`crate::sgm::aggregate_scalar`] on the vector lanes (`i16`, see
 /// `PathRows::row_lanes`): the same sums, byte for byte.
-pub(crate) fn aggregate(
+pub(crate) fn aggregate_rows(
     cost: &[u8],
     width: usize,
     height: usize,
@@ -164,6 +164,8 @@ pub(crate) fn aggregate(
     p2: i32,
     rows: &mut PathRows,
     sums: &mut Vec<i16>,
+    from: usize,
+    to: usize,
 ) {
     struct Job<'a> {
         cost: &'a [u8],
@@ -175,6 +177,8 @@ pub(crate) fn aggregate(
         p2: i32,
         rows: &'a mut PathRows,
         sums: &'a mut Vec<i16>,
+        from: usize,
+        to: usize,
     }
     impl U8Kernel for Job<'_> {
         type Output = ();
@@ -190,25 +194,34 @@ pub(crate) fn aggregate(
                 p2,
                 rows,
                 sums,
+                from,
+                to,
             } = self;
             let row_len = width * labels;
-            sums.clear();
-            sums.resize(row_len * height, 0);
-            for forward in [true, false] {
-                rows.begin(width, labels);
-                for i in 0..height {
-                    let y = if forward { i } else { height - 1 - i };
-                    let range = y * row_len..(y + 1) * row_len;
-                    rows.row_lanes::<V::I16>(
-                        &cost[range.clone()],
-                        &mut sums[range],
-                        forward,
-                        directions,
-                        p1,
-                        p2,
-                    );
-                    rows.next_row();
+            if from == 0 {
+                sums.clear();
+                sums.resize(row_len * height, 0);
+            }
+            for index in from..to {
+                let (forward, i) = if index < height {
+                    (true, index)
+                } else {
+                    (false, index - height)
+                };
+                if i == 0 {
+                    rows.begin(width, labels);
                 }
+                let y = if forward { i } else { height - 1 - i };
+                let range = y * row_len..(y + 1) * row_len;
+                rows.row_lanes::<V::I16>(
+                    &cost[range.clone()],
+                    &mut sums[range],
+                    forward,
+                    directions,
+                    p1,
+                    p2,
+                );
+                rows.next_row();
             }
         }
     }
@@ -222,6 +235,8 @@ pub(crate) fn aggregate(
         p2,
         rows,
         sums,
+        from,
+        to,
     };
     let _ = dispatch(job);
 }
@@ -448,7 +463,7 @@ mod tests {
 
     #[test]
     fn aggregate_matches_scalar() {
-        use crate::sgm::{PathRows, SgmPaths, aggregate_scalar};
+        use crate::sgm::{PathRows, SgmPaths, aggregate_rows, aggregate_scalar};
         let mut seed = 0x2545_f491_4f6c_dd1du64;
         for &(width, height, labels) in &[
             (13usize, 9usize, 48usize),
@@ -474,7 +489,7 @@ mod tests {
                         &mut rows_a,
                         &mut sums_a,
                     );
-                    aggregate(
+                    aggregate_rows(
                         &cost,
                         width,
                         height,
@@ -484,7 +499,27 @@ mod tests {
                         p2,
                         &mut rows_b,
                         &mut sums_b,
+                        0,
+                        2 * height,
                     );
+                    // Row by row, as a stepped sweep runs it.
+                    let (mut rows_c, mut sums_c) = (PathRows::default(), Vec::new());
+                    for row in 0..2 * height {
+                        aggregate_rows(
+                            &cost,
+                            width,
+                            height,
+                            labels,
+                            paths,
+                            p1,
+                            p2,
+                            &mut rows_c,
+                            &mut sums_c,
+                            row,
+                            row + 1,
+                        );
+                    }
+                    assert_eq!(sums_b, sums_c, "stepped rows");
                     assert_eq!(
                         sums_a, sums_b,
                         "{width}x{height}x{labels} {paths:?} p1 {p1} p2 {p2}"

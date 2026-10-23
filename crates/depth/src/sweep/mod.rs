@@ -38,7 +38,7 @@ use crate::census::{
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::GreyImage;
 use crate::image::{downsample_half, half_calibration};
-use crate::sgm::{PathRows, SgmPaths, aggregate};
+use crate::sgm::{PathRows, SgmPaths, aggregate_rows};
 
 mod fill;
 pub use fill::{FillReport, PlaneFill, PlaneFillConfig};
@@ -241,6 +241,68 @@ impl Axis {
     }
 }
 
+/// The coarse-to-fine settings of a sweep: the planes either side of the
+/// coarse depth its tiles search (`band`), and the coarse sweep's halvings
+/// and planes (0 planes: half the sweep's).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CoarseToFine {
+    pub band: usize,
+    pub halvings: usize,
+    pub planes: usize,
+}
+
+/// Where a sweep begun by [`PlaneSweep::begin`] is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Stage {
+    #[default]
+    Idle,
+    /// The coarse sweep of a coarse-to-fine sweep, one unit at a time.
+    Coarse,
+    /// A plane family's set-up (its dots, plane ranges and grids).
+    Prologue,
+    /// The family's planes, one unit each.
+    Planes,
+    /// The family's cost volume transposed (the planar layout).
+    Transpose,
+    /// The semi-global passes, one row each (`2 * height` of them).
+    Aggregate,
+    /// Each row's best plane per pixel, for every family.
+    Pick,
+    /// The output, one row each.
+    Output,
+    Done,
+}
+
+/// A sweep's progress between calls of [`PlaneSweep::advance`].
+#[derive(Clone, Debug, Default)]
+struct Run {
+    stage: Stage,
+    width: usize,
+    height: usize,
+    views: usize,
+    families: [[f64; 3]; FAMILY_SLOTS],
+    family_count: usize,
+    family: usize,
+    /// Neighbour views kept per pixel (the best ones).
+    k: usize,
+    /// The planes of the family's control grids (`usize::MAX`: none yet).
+    lower_plane: usize,
+    upper_plane: usize,
+    /// The next plane to cost; the aggregation's next row; the pick's or
+    /// the output's next row.
+    plane: usize,
+    aggregated: usize,
+    row: usize,
+    valid: usize,
+    report: SweepReport,
+    coarse_calibration: Option<CameraCalibration>,
+    /// The coarse sweep's size, and the reference's then the neighbours'
+    /// poses.
+    coarse_size: (usize, usize),
+    coarse_poses: Vec<Se3Transform>,
+    coarse_begun: bool,
+}
+
 /// Multi-view plane-sweep stereo with semi-global aggregation (see the
 /// module docs). It keeps its scratch between calls: once its buffers have
 /// grown to the frame size a call allocates nothing.
@@ -297,6 +359,8 @@ pub struct PlaneSweep {
     /// Cost evaluations so far in this call (see [`SweepReport::plane_pairs`]).
     evaluated: usize,
     coarse_tmp: Vec<u8>,
+    /// The progress of the sweep begun by `begin`.
+    run: Run,
 }
 
 /// A pixel's best plane so far: its score (lower is better), depth and
@@ -341,6 +405,60 @@ impl PlaneSweep {
         neighbours: &[SweepView<'_>],
         out: &mut DepthMap,
     ) -> EidosResult<SweepReport> {
+        self.begin(calibration, reference, neighbours, None)?;
+        self.run_to_end(calibration, neighbours, out)
+    }
+
+    /// A coarse-to-fine sweep: the sweep at half the resolution (the images
+    /// and the calibration halved again) gives each pixel a depth, and this
+    /// sweep then searches each tile of the family's planes only within
+    /// `band` planes of the coarse depth of its pixels. A pixel with no
+    /// coarse depth, or a tile with one, searches every plane. The depth
+    /// output is that of [`compute`](Self::compute) where the band holds the
+    /// true plane.
+    pub fn compute_coarse_to_fine(
+        &mut self,
+        calibration: &CameraCalibration,
+        reference: SweepView<'_>,
+        neighbours: &[SweepView<'_>],
+        out: &mut DepthMap,
+        band: usize,
+        coarse_halvings: usize,
+        coarse_planes: usize,
+    ) -> EidosResult<SweepReport> {
+        let coarse = CoarseToFine {
+            band,
+            halvings: coarse_halvings,
+            planes: coarse_planes,
+        };
+        self.begin(calibration, reference, neighbours, Some(coarse))?;
+        self.run_to_end(calibration, neighbours, out)
+    }
+
+    fn run_to_end(
+        &mut self,
+        calibration: &CameraCalibration,
+        neighbours: &[SweepView<'_>],
+        out: &mut DepthMap,
+    ) -> EidosResult<SweepReport> {
+        loop {
+            if let Some(report) = self.advance(calibration, neighbours, out, usize::MAX)? {
+                return Ok(report);
+            }
+        }
+    }
+
+    /// Starts a sweep of `reference` from `neighbours`, to be run in steps by
+    /// [`advance`](Self::advance) (as [`compute`](Self::compute) runs it in
+    /// one). `coarse_to_fine` makes it a coarse-to-fine sweep (see
+    /// [`compute_coarse_to_fine`](Self::compute_coarse_to_fine)).
+    pub fn begin(
+        &mut self,
+        calibration: &CameraCalibration,
+        reference: SweepView<'_>,
+        neighbours: &[SweepView<'_>],
+        coarse_to_fine: Option<CoarseToFine>,
+    ) -> EidosResult<()> {
         let config = self.config;
         config.validate()?;
         if calibration.status() != CalibrationStatus::Calibrated {
@@ -359,6 +477,11 @@ impl PlaneSweep {
                 reason: "plane sweep image too small",
             });
         }
+        if coarse_to_fine.is_some() && (width < 4 || height < 4) {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "coarse-to-fine plane sweep image too small",
+            });
+        }
         if neighbours
             .iter()
             .any(|n| n.image.width() != width || n.image.height() != height)
@@ -367,10 +490,9 @@ impl PlaneSweep {
                 reason: "plane sweep views differ in size",
             });
         }
-        let planes = config.planes;
         let pixels = width * height;
-        let volume_len = pixels
-            .checked_mul(planes)
+        pixels
+            .checked_mul(config.planes)
             .ok_or(EidosError::InvalidFrameDescriptor {
                 reason: "plane sweep cost volume overflows",
             })?;
@@ -379,11 +501,9 @@ impl PlaneSweep {
         self.rays.update(calibration, width, height);
         self.xs.build(width, config.grid_step);
         self.ys.build(height, config.grid_step);
-        let views = neighbours.len();
         // Neighbour-from-reference transforms.
-        let mut relative = core::mem::take(&mut self.relative);
-        relative.clear();
-        relative.extend(neighbours.iter().map(|n| {
+        self.relative.clear();
+        self.relative.extend(neighbours.iter().map(|n| {
             se3_compose(
                 se3_inverse(n.reference_from_camera),
                 reference.reference_from_camera,
@@ -418,217 +538,387 @@ impl PlaneSweep {
             }
         }));
 
-        let k = config.best_views.min(views);
         // Every plane family (the fronto-parallel one first) is swept and
         // aggregated on its own; each pixel keeps its best plane over them.
         let (families, family_count) = family_normals(&config, reference.reference_from_camera);
         self.candidates.clear();
         self.candidates.resize(pixels, Candidate::NONE);
-        for &normal in &families[..family_count] {
-            self.sweep_family(
-                normal,
-                &relative,
-                calibration,
-                &config,
-                neighbours,
-                (width, height),
-                volume_len,
-                k,
-            );
-        }
-        out.reset(width, height);
-        let mut valid = 0;
-        for i in 0..pixels {
-            let cand = self.candidates[i];
-            if cand.score == f64::INFINITY {
-                continue;
-            }
-            let ray = self.rays.rays[i];
-            let z = cand.z;
-            let point = Point3 {
-                x: ray[0] * z,
-                y: ray[1] * z,
-                z,
+
+        self.band = coarse_to_fine.map(|c| c.band);
+        self.run = Run {
+            stage: Stage::Prologue,
+            width,
+            height,
+            views: neighbours.len(),
+            families,
+            family_count,
+            family: 0,
+            k: config.best_views.min(neighbours.len()),
+            ..Run::default()
+        };
+        if let Some(c) = coarse_to_fine {
+            let coarse_config = PlaneSweepConfig {
+                planes: if c.planes == 0 {
+                    (config.planes / 2).max(3)
+                } else {
+                    c.planes
+                },
+                ..config
             };
-            let seen = relative
-                .iter()
-                .filter(|pose| {
-                    let p = transform(pose, point);
-                    project_camera_point_checked(p, calibration).is_some_and(|px| {
-                        px.u >= 0.0
-                            && px.v >= 0.0
-                            && px.u <= (width - 1) as f64
-                            && px.v <= (height - 1) as f64
-                    })
-                })
-                .count();
-            if seen < config.min_views.max(1) {
-                continue;
+            let coarse = self
+                .coarse
+                .get_or_insert_with(|| Box::new(PlaneSweep::new(coarse_config)));
+            coarse.set_config(coarse_config);
+            let mut coarse_calibration = *calibration;
+            for _ in 0..c.halvings {
+                coarse_calibration = half_calibration(&coarse_calibration);
             }
-            out.depth[i] = z as f32;
-            out.confidence[i] = cand.margin;
-            out.views[i] = seen as u8;
-            valid += 1;
+            self.coarse_grey.resize_with(neighbours.len() + 1, Vec::new);
+            let size = halve(
+                reference.image,
+                c.halvings,
+                &mut self.coarse_tmp,
+                &mut self.coarse_grey[0],
+            )?;
+            for (n, grey) in neighbours.iter().zip(&mut self.coarse_grey[1..]) {
+                halve(n.image, c.halvings, &mut self.coarse_tmp, grey)?;
+            }
+            self.run.coarse_calibration = Some(coarse_calibration);
+            self.run.coarse_size = size;
+            self.run.coarse_poses.clear();
+            self.run.coarse_poses.push(reference.reference_from_camera);
+            self.run
+                .coarse_poses
+                .extend(neighbours.iter().map(|n| n.reference_from_camera));
+            self.run.stage = Stage::Coarse;
         }
-        self.relative = relative;
-        Ok(SweepReport {
-            pixels,
-            valid,
-            planes,
-            views,
-            plane_pairs: self.evaluated,
-        })
+        Ok(())
     }
 
-    /// One plane family: the costs of its planes (normal `normal` in the
-    /// camera frame, planes offset over the depth range), aggregated, and
-    /// each pixel's best plane offered to `self.candidates`.
-    fn sweep_family(
+    /// Advances the sweep begun by [`begin`](Self::begin) by up to `units`
+    /// units of work: a plane of a family, a row of the aggregation, a row
+    /// of the best-plane pick or of the output (a coarse-to-fine sweep's
+    /// coarse sweep takes units too, one each). Returns the report when the
+    /// sweep is done, and then `out` holds its depth. `calibration`,
+    /// `neighbours` and `out` must be the ones given to `begin` (the same
+    /// images in every call).
+    pub fn advance(
         &mut self,
-        normal: [f64; 3],
-        relative: &[Se3Transform],
         calibration: &CameraCalibration,
-        config: &PlaneSweepConfig,
         neighbours: &[SweepView<'_>],
-        (width, height): (usize, usize),
-        volume_len: usize,
-        k: usize,
-    ) {
+        out: &mut DepthMap,
+        units: usize,
+    ) -> EidosResult<Option<SweepReport>> {
+        let relative = core::mem::take(&mut self.relative);
+        let result = self.advance_units(calibration, &relative, neighbours, out, units);
+        self.relative = relative;
+        result
+    }
+
+    fn advance_units(
+        &mut self,
+        calibration: &CameraCalibration,
+        relative: &[Se3Transform],
+        neighbours: &[SweepView<'_>],
+        out: &mut DepthMap,
+        units: usize,
+    ) -> EidosResult<Option<SweepReport>> {
+        let config = self.config;
+        let (width, height) = (self.run.width, self.run.height);
         let pixels = width * height;
         let planes = config.planes;
         let grid_len = self.xs.nodes.len() * self.ys.nodes.len();
-        let views = neighbours.len();
-        // The plane's inverse depth along each ray is `plane inverse offset
-        // * dot`, so a ray that cannot meet the plane in front has dot <= 0.
-        self.dots.clear();
-        self.dots.extend(
-            self.rays
-                .rays
-                .iter()
-                .map(|r| normal[0] * r[0] + normal[1] * r[1] + normal[2]),
-        );
-        self.plane_ranges(width, height, planes, config);
-        self.planar.clear();
-        self.planar.resize(volume_len, UNSEEN_COST);
-        self.lower.clear();
-        self.lower.resize(views * grid_len, [f32::NAN; 2]);
-        self.upper.clear();
-        self.upper.resize(views * grid_len, [f32::NAN; 2]);
-
-        let step = config.plane_step;
-        let mut lower_plane = 0usize;
-        let mut upper_plane = usize::MAX;
-        for plane in 0..planes {
-            if upper_plane == usize::MAX || plane > upper_plane {
-                if upper_plane == usize::MAX {
-                    self.control_grids(relative, calibration, config, 0, true);
-                } else {
-                    core::mem::swap(&mut self.lower, &mut self.upper);
-                    lower_plane = upper_plane;
+        let k = self.run.k;
+        let mut units = units;
+        loop {
+            match self.run.stage {
+                Stage::Idle => {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "plane sweep advanced before it began",
+                    });
                 }
-                upper_plane = (lower_plane + step).min(planes - 1);
-                self.control_grids(relative, calibration, config, upper_plane, false);
-            }
-            let t = if upper_plane > lower_plane {
-                (plane - lower_plane) as f32 / (upper_plane - lower_plane) as f32
-            } else {
-                0.0
-            };
-            self.best.clear();
-            self.best.resize(k * pixels, UNSEEN_LIST);
-            self.counts.clear();
-            self.counts.resize(pixels, 0);
-            self.tile_masks(plane, width, height);
-            for (v, neighbour) in neighbours.iter().enumerate() {
-                self.view_cost(neighbour.image, v, grid_len, t, config, k);
-            }
-            // The mean of each pixel's best views (the kept ones are first):
-            // each best-list slot is summed over the pixels in turn, so the
-            // reads run along the rows.
-            self.mean.clear();
-            self.mean.resize(pixels, 0);
-            for j in 0..k {
-                let row = &self.best[j * pixels..(j + 1) * pixels];
-                for ((sum, &b), &count) in self.mean.iter_mut().zip(row).zip(&self.counts) {
-                    if j < usize::from(count) {
-                        *sum += b as u32;
+                Stage::Done => return Ok(Some(self.run.report)),
+                _ if units == 0 => return Ok(None),
+                Stage::Coarse => {
+                    units -= 1;
+                    self.coarse_unit()?;
+                }
+                Stage::Prologue => {
+                    units -= 1;
+                    // The family's inverse-depth dots, its plane ranges and
+                    // its cost volume and control grids.
+                    let normal = self.run.families[self.run.family];
+                    self.dots.clear();
+                    self.dots.extend(
+                        self.rays
+                            .rays
+                            .iter()
+                            .map(|r| normal[0] * r[0] + normal[1] * r[1] + normal[2]),
+                    );
+                    self.plane_ranges(width, height, planes, &config);
+                    self.planar.clear();
+                    self.planar.resize(pixels * planes, UNSEEN_COST);
+                    self.lower.clear();
+                    self.lower.resize(self.run.views * grid_len, [f32::NAN; 2]);
+                    self.upper.clear();
+                    self.upper.resize(self.run.views * grid_len, [f32::NAN; 2]);
+                    self.run.lower_plane = 0;
+                    self.run.upper_plane = usize::MAX;
+                    self.run.plane = 0;
+                    self.run.stage = Stage::Planes;
+                }
+                Stage::Planes => {
+                    units -= 1;
+                    let plane = self.run.plane;
+                    let step = config.plane_step;
+                    if self.run.upper_plane == usize::MAX || plane > self.run.upper_plane {
+                        if self.run.upper_plane == usize::MAX {
+                            self.control_grids(relative, calibration, &config, 0, true);
+                        } else {
+                            core::mem::swap(&mut self.lower, &mut self.upper);
+                            self.run.lower_plane = self.run.upper_plane;
+                        }
+                        self.run.upper_plane = (self.run.lower_plane + step).min(planes - 1);
+                        self.control_grids(
+                            relative,
+                            calibration,
+                            &config,
+                            self.run.upper_plane,
+                            false,
+                        );
+                    }
+                    let (lower_plane, upper_plane) = (self.run.lower_plane, self.run.upper_plane);
+                    let t = if upper_plane > lower_plane {
+                        (plane - lower_plane) as f32 / (upper_plane - lower_plane) as f32
+                    } else {
+                        0.0
+                    };
+                    self.best.clear();
+                    self.best.resize(k * pixels, UNSEEN_LIST);
+                    self.counts.clear();
+                    self.counts.resize(pixels, 0);
+                    self.tile_masks(plane, width, height);
+                    for (v, neighbour) in neighbours.iter().enumerate() {
+                        self.view_cost(neighbour.image, v, grid_len, t, &config, k);
+                    }
+                    // The mean of each pixel's best views (the kept ones are first):
+                    // each best-list slot is summed over the pixels in turn, so the
+                    // reads run along the rows.
+                    self.mean.clear();
+                    self.mean.resize(pixels, 0);
+                    for j in 0..k {
+                        let row = &self.best[j * pixels..(j + 1) * pixels];
+                        for ((sum, &b), &count) in self.mean.iter_mut().zip(row).zip(&self.counts) {
+                            if j < usize::from(count) {
+                                *sum += b as u32;
+                            }
+                        }
+                    }
+                    let out_row = &mut self.planar[plane * pixels..(plane + 1) * pixels];
+                    let min_views = config.min_views.max(1);
+                    for (i, (cost, &count)) in out_row.iter_mut().zip(&self.counts).enumerate() {
+                        if usize::from(count) < min_views {
+                            continue;
+                        }
+                        let kept = usize::from(count).min(k);
+                        let mean = (self.mean[i] + kept as u32 / 2) / kept as u32;
+                        *cost = mean.min(u32::from(UNSEEN_COST)) as u8;
+                    }
+                    self.run.plane += 1;
+                    if self.run.plane == planes {
+                        self.run.stage = Stage::Transpose;
+                    }
+                }
+                Stage::Transpose => {
+                    units -= 1;
+                    transpose(&self.planar, pixels, planes, &mut self.volume);
+                    if config.paths.is_some() {
+                        self.run.aggregated = 0;
+                        self.run.stage = Stage::Aggregate;
+                    } else {
+                        self.sums.clear();
+                        self.sums.extend(self.volume.iter().map(|&c| i16::from(c)));
+                        self.run.row = 0;
+                        self.run.stage = Stage::Pick;
+                    }
+                }
+                Stage::Aggregate => {
+                    units -= 1;
+                    if let Some(paths) = config.paths {
+                        let row = self.run.aggregated;
+                        aggregate_rows(
+                            &self.volume,
+                            width,
+                            height,
+                            planes,
+                            paths,
+                            i32::from(config.p1),
+                            i32::from(config.p2),
+                            &mut self.rows,
+                            &mut self.sums,
+                            row,
+                            row + 1,
+                        );
+                    }
+                    self.run.aggregated += 1;
+                    if self.run.aggregated == 2 * height {
+                        self.run.row = 0;
+                        self.run.stage = Stage::Pick;
+                    }
+                }
+                Stage::Pick => {
+                    units -= 1;
+                    let path_count = config.paths.map_or(0, SgmPaths::count);
+                    let offset = path_count * i32::from(config.p2);
+                    let y = self.run.row;
+                    for i in y * width..(y + 1) * width {
+                        let dot = self.dots[i];
+                        if !(dot > 0.0 && self.rays.rays[i][0].is_finite()) {
+                            continue;
+                        }
+                        let costs = &self.sums[i * planes..(i + 1) * planes];
+                        let Some(Labels {
+                            best,
+                            position,
+                            margin,
+                        }) = pick_labels(costs, offset)
+                        else {
+                            continue;
+                        };
+                        if best == 0 || best == planes - 1 || margin < config.min_margin {
+                            continue;
+                        }
+                        // The aggregated costs flatten towards their minimum, which
+                        // biases the parabola toward whole planes; refine on the raw
+                        // costs when they bracket the winner.
+                        let raw = &self.volume[i * planes..(i + 1) * planes];
+                        let position = refine_raw(raw, best).unwrap_or(position);
+                        let rho = config.inverse_depth(position) * dot;
+                        if !(rho.is_finite() && rho > 0.0) {
+                            continue;
+                        }
+                        let score = match config.combine {
+                            FamilyCombine::Cost => f64::from(costs[best]),
+                            FamilyCombine::Margin => -f64::from(margin),
+                        };
+                        let cand = &mut self.candidates[i];
+                        if score < cand.score {
+                            *cand = Candidate {
+                                score,
+                                z: 1.0 / rho,
+                                margin,
+                            };
+                        }
+                    }
+                    self.run.row += 1;
+                    if self.run.row == height {
+                        self.run.family += 1;
+                        if self.run.family < self.run.family_count {
+                            self.run.stage = Stage::Prologue;
+                        } else {
+                            self.run.row = 0;
+                            self.run.stage = Stage::Output;
+                        }
+                    }
+                }
+                Stage::Output => {
+                    units -= 1;
+                    if self.run.row == 0 {
+                        out.reset(width, height);
+                        self.run.valid = 0;
+                    }
+                    let y = self.run.row;
+                    for i in y * width..(y + 1) * width {
+                        let cand = self.candidates[i];
+                        if cand.score == f64::INFINITY {
+                            continue;
+                        }
+                        let ray = self.rays.rays[i];
+                        let z = cand.z;
+                        let point = Point3 {
+                            x: ray[0] * z,
+                            y: ray[1] * z,
+                            z,
+                        };
+                        let seen = relative
+                            .iter()
+                            .filter(|pose| {
+                                let p = transform(pose, point);
+                                project_camera_point_checked(p, calibration).is_some_and(|px| {
+                                    px.u >= 0.0
+                                        && px.v >= 0.0
+                                        && px.u <= (width - 1) as f64
+                                        && px.v <= (height - 1) as f64
+                                })
+                            })
+                            .count();
+                        if seen < config.min_views.max(1) {
+                            continue;
+                        }
+                        out.depth[i] = z as f32;
+                        out.confidence[i] = cand.margin;
+                        out.views[i] = seen as u8;
+                        self.run.valid += 1;
+                    }
+                    self.run.row += 1;
+                    if self.run.row == height {
+                        self.run.report = SweepReport {
+                            pixels,
+                            valid: self.run.valid,
+                            planes,
+                            views: self.run.views,
+                            plane_pairs: self.evaluated,
+                        };
+                        self.band = None;
+                        self.run.stage = Stage::Done;
                     }
                 }
             }
-            let out = &mut self.planar[plane * pixels..(plane + 1) * pixels];
-            let min_views = config.min_views.max(1);
-            for (i, (cost, &count)) in out.iter_mut().zip(&self.counts).enumerate() {
-                if usize::from(count) < min_views {
-                    continue;
-                }
-                let kept = usize::from(count).min(k);
-                let mean = (self.mean[i] + kept as u32 / 2) / kept as u32;
-                *cost = mean.min(u32::from(UNSEEN_COST)) as u8;
-            }
         }
-        transpose(&self.planar, pixels, planes, &mut self.volume);
+    }
 
-        let path_count = match config.paths {
-            Some(paths) => {
-                aggregate(
-                    &self.volume,
-                    width,
-                    height,
-                    planes,
-                    paths,
-                    i32::from(config.p1),
-                    i32::from(config.p2),
-                    &mut self.rows,
-                    &mut self.sums,
-                );
-                paths.count()
-            }
-            None => {
-                self.sums.clear();
-                self.sums.extend(self.volume.iter().map(|&c| i16::from(c)));
-                0
-            }
+    /// One unit of the coarse sweep of a coarse-to-fine sweep, and the start
+    /// of the fine sweep once it is done.
+    fn coarse_unit(&mut self) -> EidosResult<()> {
+        let PlaneSweep {
+            coarse,
+            coarse_out,
+            coarse_grey,
+            run,
+            ..
+        } = self;
+        let (Some(coarse), Some(coarse_calibration)) = (coarse.as_mut(), run.coarse_calibration)
+        else {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "coarse-to-fine plane sweep has no coarse sweep",
+            });
         };
-        let offset = path_count * i32::from(config.p2);
-        for i in 0..pixels {
-            let dot = self.dots[i];
-            if !(dot > 0.0 && self.rays.rays[i][0].is_finite()) {
-                continue;
-            }
-            let costs = &self.sums[i * planes..(i + 1) * planes];
-            let Some(Labels {
-                best,
-                position,
-                margin,
-            }) = pick_labels(costs, offset)
-            else {
-                continue;
+        let (cw, ch) = run.coarse_size;
+        let neighbours = coarse_grey[1..]
+            .iter()
+            .zip(&run.coarse_poses[1..])
+            .map(|(grey, &pose)| {
+                Ok(SweepView {
+                    image: GreyImage::tight(grey, cw, ch)?,
+                    reference_from_camera: pose,
+                })
+            })
+            .collect::<EidosResult<Vec<_>>>()?;
+        if !run.coarse_begun {
+            let reference = SweepView {
+                image: GreyImage::tight(&coarse_grey[0], cw, ch)?,
+                reference_from_camera: run.coarse_poses[0],
             };
-            if best == 0 || best == planes - 1 || margin < config.min_margin {
-                continue;
-            }
-            // The aggregated costs flatten towards their minimum, which
-            // biases the parabola toward whole planes; refine on the raw
-            // costs when they bracket the winner.
-            let raw = &self.volume[i * planes..(i + 1) * planes];
-            let position = refine_raw(raw, best).unwrap_or(position);
-            let rho = config.inverse_depth(position) * dot;
-            if !(rho.is_finite() && rho > 0.0) {
-                continue;
-            }
-            let score = match config.combine {
-                FamilyCombine::Cost => f64::from(costs[best]),
-                FamilyCombine::Margin => -f64::from(margin),
-            };
-            let cand = &mut self.candidates[i];
-            if score < cand.score {
-                *cand = Candidate {
-                    score,
-                    z: 1.0 / rho,
-                    margin,
-                };
-            }
+            coarse.begin(&coarse_calibration, reference, &neighbours, None)?;
+            run.coarse_begun = true;
         }
+        if coarse
+            .advance(&coarse_calibration, &neighbours, coarse_out, 1)?
+            .is_some()
+        {
+            run.stage = Stage::Prologue;
+        }
+        Ok(())
     }
 
     /// The warp grids of every view at control plane `plane` (its inverse
@@ -670,83 +960,6 @@ impl PlaneSweep {
                 }
             }
         }
-    }
-
-    /// A coarse-to-fine sweep: the sweep at half the resolution (the images
-    /// and the calibration halved again) gives each pixel a depth, and this
-    /// sweep then searches each tile of the family's planes only within
-    /// `band` planes of the coarse depth of its pixels. A pixel with no
-    /// coarse depth, or a tile with one, searches every plane. The depth
-    /// output is that of [`compute`](Self::compute) where the band holds the
-    /// true plane.
-    pub fn compute_coarse_to_fine(
-        &mut self,
-        calibration: &CameraCalibration,
-        reference: SweepView<'_>,
-        neighbours: &[SweepView<'_>],
-        out: &mut DepthMap,
-        band: usize,
-        coarse_halvings: usize,
-        coarse_planes: usize,
-    ) -> EidosResult<SweepReport> {
-        let (width, height) = (reference.image.width(), reference.image.height());
-        if width < 4 || height < 4 {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "coarse-to-fine plane sweep image too small",
-            });
-        }
-        let config = self.config;
-        // The coarse depth needs no finer planes than half as many.
-        let coarse_config = PlaneSweepConfig {
-            planes: if coarse_planes == 0 {
-                (config.planes / 2).max(3)
-            } else {
-                coarse_planes
-            },
-            ..config
-        };
-        let coarse = self
-            .coarse
-            .get_or_insert_with(|| Box::new(PlaneSweep::new(coarse_config)));
-        coarse.set_config(coarse_config);
-        let mut coarse_calibration = *calibration;
-        for _ in 0..coarse_halvings {
-            coarse_calibration = half_calibration(&coarse_calibration);
-        }
-        self.coarse_grey.resize_with(neighbours.len() + 1, Vec::new);
-        let (cw, ch) = halve(
-            reference.image,
-            coarse_halvings,
-            &mut self.coarse_tmp,
-            &mut self.coarse_grey[0],
-        )?;
-        for (n, grey) in neighbours.iter().zip(&mut self.coarse_grey[1..]) {
-            halve(n.image, coarse_halvings, &mut self.coarse_tmp, grey)?;
-        }
-        let coarse_reference = SweepView {
-            image: GreyImage::tight(&self.coarse_grey[0], cw, ch)?,
-            reference_from_camera: reference.reference_from_camera,
-        };
-        let coarse_neighbours = neighbours
-            .iter()
-            .zip(&self.coarse_grey[1..])
-            .map(|(n, grey)| {
-                Ok(SweepView {
-                    image: GreyImage::tight(grey, cw, ch)?,
-                    reference_from_camera: n.reference_from_camera,
-                })
-            })
-            .collect::<EidosResult<Vec<_>>>()?;
-        coarse.compute(
-            &coarse_calibration,
-            coarse_reference,
-            &coarse_neighbours,
-            &mut self.coarse_out,
-        )?;
-        self.band = Some(band);
-        let report = self.compute(calibration, reference, neighbours, out);
-        self.band = None;
-        report
     }
 
     /// Per tile, the planes of the current family its pixels search: the

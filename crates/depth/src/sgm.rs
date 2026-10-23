@@ -381,6 +381,7 @@ impl PathRows {
 /// `width * labels`, labels innermost) into `sums` (same layout, offset
 /// form: see the module docs), both passes. The vector kernels when the
 /// build has them and the penalties are within [`LANE_PENALTY_MAX`].
+#[cfg(test)]
 pub(crate) fn aggregate(
     cost: &[u8],
     width: usize,
@@ -392,16 +393,54 @@ pub(crate) fn aggregate(
     rows: &mut PathRows,
     sums: &mut Vec<i16>,
 ) {
+    aggregate_rows(
+        cost,
+        width,
+        height,
+        labels,
+        paths,
+        p1,
+        p2,
+        rows,
+        sums,
+        0,
+        2 * height,
+    );
+}
+
+/// Rows `from..to` of [`aggregate`], so a caller can run the aggregation in
+/// steps. Row `r` of the sequence `0..2 * height` is row `r` of the forward
+/// pass for `r < height`, and row `r - height` of the backward pass after.
+/// Row 0 starts the sums, and the rows must run in order from 0 (the same
+/// sums as [`aggregate`]).
+pub(crate) fn aggregate_rows(
+    cost: &[u8],
+    width: usize,
+    height: usize,
+    labels: usize,
+    paths: SgmPaths,
+    p1: i32,
+    p2: i32,
+    rows: &mut PathRows,
+    sums: &mut Vec<i16>,
+    from: usize,
+    to: usize,
+) {
     #[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
     if (0..=LANE_PENALTY_MAX).contains(&p1) && (0..=LANE_PENALTY_MAX).contains(&p2) {
-        return crate::vector::aggregate(cost, width, height, labels, paths, p1, p2, rows, sums);
+        return crate::vector::aggregate_rows(
+            cost, width, height, labels, paths, p1, p2, rows, sums, from, to,
+        );
     }
-    aggregate_scalar(cost, width, height, labels, paths, p1, p2, rows, sums);
+    aggregate_scalar_rows(
+        cost, width, height, labels, paths, p1, p2, rows, sums, from, to,
+    );
 }
 
 /// The scalar [`aggregate`].
+#[cfg(test)]
 #[cfg_attr(
-    any(feature = "simd", feature = "x86", feature = "neon"),
+    not(any(feature = "simd", feature = "x86", feature = "neon")),
     allow(dead_code)
 )]
 pub(crate) fn aggregate_scalar<C: Copy + Into<i32>>(
@@ -415,24 +454,64 @@ pub(crate) fn aggregate_scalar<C: Copy + Into<i32>>(
     rows: &mut PathRows,
     sums: &mut Vec<i16>,
 ) {
+    aggregate_scalar_rows(
+        cost,
+        width,
+        height,
+        labels,
+        paths,
+        p1,
+        p2,
+        rows,
+        sums,
+        0,
+        2 * height,
+    );
+}
+
+/// The scalar [`aggregate_rows`].
+#[cfg_attr(
+    any(feature = "simd", feature = "x86", feature = "neon"),
+    allow(dead_code)
+)]
+pub(crate) fn aggregate_scalar_rows<C: Copy + Into<i32>>(
+    cost: &[C],
+    width: usize,
+    height: usize,
+    labels: usize,
+    paths: SgmPaths,
+    p1: i32,
+    p2: i32,
+    rows: &mut PathRows,
+    sums: &mut Vec<i16>,
+    from: usize,
+    to: usize,
+) {
     let row_len = width * labels;
-    sums.clear();
-    sums.resize(row_len * height, 0);
+    if from == 0 {
+        sums.clear();
+        sums.resize(row_len * height, 0);
+    }
     let directions = paths.directions();
-    for forward in [true, false] {
-        rows.begin(width, labels);
-        for i in 0..height {
-            let y = if forward { i } else { height - 1 - i };
-            let range = y * row_len..(y + 1) * row_len;
-            rows.row(
-                &cost[range.clone()],
-                &mut sums[range],
-                forward,
-                directions,
-                p1,
-                p2,
-            );
-            rows.next_row();
+    for index in from..to {
+        let (forward, i) = if index < height {
+            (true, index)
+        } else {
+            (false, index - height)
+        };
+        if i == 0 {
+            rows.begin(width, labels);
         }
+        let y = if forward { i } else { height - 1 - i };
+        let range = y * row_len..(y + 1) * row_len;
+        rows.row(
+            &cost[range.clone()],
+            &mut sums[range],
+            forward,
+            directions,
+            p1,
+            p2,
+        );
+        rows.next_row();
     }
 }

@@ -119,6 +119,43 @@ pub struct TsdfIntegrator {
     rays: RayTable,
     visit: Vec<u32>,
     bounds: DepthBounds,
+    run: Run,
+}
+
+/// Where an integration begun by [`TsdfIntegrator::begin`] is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Stage {
+    #[default]
+    Idle,
+    /// The block walk, one image row per unit.
+    Walk,
+    /// The carving of allocated blocks in view (one unit).
+    Carve,
+    /// The voxel updates, [`UPDATE_BLOCKS`] visited blocks per unit.
+    Update,
+    Done,
+}
+
+/// Visited blocks per voxel-update unit.
+const UPDATE_BLOCKS: usize = 8;
+
+/// An integration's progress between calls of [`TsdfIntegrator::advance`].
+#[derive(Clone, Debug, Default)]
+struct Run {
+    stage: Stage,
+    calibration: Option<CameraCalibration>,
+    width: usize,
+    height: usize,
+    reference_from_camera: Rigid,
+    camera_from_reference: Rigid,
+    /// The camera's centre in block units.
+    origin: [f64; 3],
+    /// The next image row of the walk; the next visited block of the update.
+    row: usize,
+    block: usize,
+    last_run: Option<([i32; 3], [i32; 3])>,
+    max_depth_seen: f32,
+    report: IntegrationReport,
 }
 
 impl TsdfIntegrator {
@@ -129,6 +166,7 @@ impl TsdfIntegrator {
             rays: RayTable::default(),
             visit: Vec::new(),
             bounds: DepthBounds::default(),
+            run: Run::default(),
         })
     }
 
@@ -156,180 +194,316 @@ impl TsdfIntegrator {
         calibration: &CameraCalibration,
         reference_from_camera: &Se3Transform,
     ) -> ReconstructionResult<IntegrationReport> {
+        self.begin(volume, image, calibration, reference_from_camera)?;
+        loop {
+            if let Some(report) = self.advance(volume, image, usize::MAX)? {
+                return Ok(report);
+            }
+        }
+    }
+
+    /// Starts the integration of `image` (see [`integrate`](Self::integrate)),
+    /// to be run in steps by [`advance`](Self::advance). The volume and the
+    /// image must be the same in every call until the report comes back.
+    pub fn begin(
+        &mut self,
+        volume: &mut TsdfVolume,
+        image: &DepthImage<'_>,
+        calibration: &CameraCalibration,
+        reference_from_camera: &Se3Transform,
+    ) -> ReconstructionResult<()> {
         let reference_from_camera = Rigid::from_se3(reference_from_camera);
         if !reference_from_camera.is_finite() {
             return Err(ReconstructionError::InvalidConfig("pose is not finite"));
         }
-        let camera_from_reference = reference_from_camera.inverse();
-        let (width, height) = (image.width(), image.height());
-        let rays = self.rays.prepare(calibration, width, height);
-        let mut report = IntegrationReport::default();
-
         volume.pass = volume.pass.wrapping_add(1);
         if volume.pass == 0 {
             volume.stamp.fill(0);
             volume.pass = 1;
         }
-        let pass = volume.pass;
         self.visit.clear();
+        let block_size = f64::from(volume.block_size());
+        let origin = scale(reference_from_camera.t, 1.0 / block_size);
+        self.run = Run {
+            stage: Stage::Walk,
+            calibration: Some(*calibration),
+            camera_from_reference: reference_from_camera.inverse(),
+            reference_from_camera,
+            origin,
+            width: image.width(),
+            height: image.height(),
+            ..Run::default()
+        };
+        self.rays
+            .prepare(calibration, image.width(), image.height());
+        Ok(())
+    }
 
+    /// Advances the integration begun by [`begin`](Self::begin) by up to
+    /// `units` units: an image row of the block walk, the carving (one
+    /// unit), or a few visited blocks of the voxel update. Returns the report
+    /// once the integration is done.
+    pub fn advance(
+        &mut self,
+        volume: &mut TsdfVolume,
+        image: &DepthImage<'_>,
+        units: usize,
+    ) -> ReconstructionResult<Option<IntegrationReport>> {
         let config = self.config;
+        let Some(calibration) = self.run.calibration else {
+            return Err(ReconstructionError::InvalidConfig(
+                "integration advanced before it began",
+            ));
+        };
         let truncation = volume.config().truncation;
         let block_size = f64::from(volume.block_size());
-        let inv_block = 1.0 / block_size;
-        let mut max_depth_seen = 0.0f32;
-
-        // Blocks along each ray within the truncation band of its depth.
-        let mut last_run: Option<([i32; 3], [i32; 3])> = None;
-        let stride = config.allocation_stride;
-        let origin = scale(reference_from_camera.t, inv_block);
-        for y in 0..height {
-            let depths = image.depth_row(y);
-            let weights = image.weight_row(y);
-            let row_rays = &rays[y * width..(y + 1) * width];
-            let allocating_row = y % stride == 0;
-            let mut countdown = 0;
-            for (x, (&depth, ray)) in depths.iter().zip(row_rays).enumerate() {
-                let allocating = allocating_row && countdown == 0;
-                countdown = if countdown == 0 {
-                    stride - 1
-                } else {
-                    countdown - 1
-                };
-                if !(depth >= config.min_depth && depth <= config.max_depth) || !ray.is_valid() {
-                    continue;
+        let pass = volume.pass;
+        let mut units = units;
+        loop {
+            match self.run.stage {
+                Stage::Idle => {
+                    return Err(ReconstructionError::InvalidConfig(
+                        "integration advanced before it began",
+                    ));
                 }
-                if let Some(weights) = weights {
-                    let weight = weights[x];
-                    if !(weight > 0.0 && weight.is_finite()) {
-                        continue;
+                Stage::Done => return Ok(Some(self.run.report)),
+                _ if units == 0 => return Ok(None),
+                Stage::Walk => {
+                    units -= 1;
+                    self.walk_row(
+                        volume,
+                        image,
+                        &config,
+                        truncation,
+                        block_size,
+                        image.width(),
+                    );
+                    self.run.row += 1;
+                    if self.run.row == image.height() {
+                        self.run.stage = Stage::Carve;
                     }
                 }
-                report.valid_pixels += 1;
-                max_depth_seen = max_depth_seen.max(depth);
-                if !allocating {
+                Stage::Carve => {
+                    units -= 1;
+                    self.carve(volume, &calibration, block_size, truncation, pass);
+                    self.run.report.visited_blocks = self.visit.len();
+                    self.run.block = 0;
+                    self.run.stage = Stage::Update;
+                    self.bounds.build(image, &config);
+                }
+                Stage::Update => {
+                    units -= 1;
+                    let end = (self.run.block + UPDATE_BLOCKS).min(self.visit.len());
+                    self.update_blocks(volume, image, &config, &calibration, end);
+                    if end == self.visit.len() {
+                        self.run.stage = Stage::Done;
+                    }
+                }
+            }
+        }
+    }
+
+    /// One image row of the block walk: the blocks along each ray within
+    /// the truncation band of its depth are allocated (on the allocating
+    /// pixels) and listed to visit.
+    #[allow(clippy::too_many_arguments)]
+    fn walk_row(
+        &mut self,
+        volume: &mut TsdfVolume,
+        image: &DepthImage<'_>,
+        config: &IntegrationConfig,
+        truncation: f32,
+        block_size: f64,
+        width: usize,
+    ) {
+        let y = self.run.row;
+        let height = image.height();
+        let Some(calibration) = self.run.calibration else {
+            return;
+        };
+        let rays = self.rays.prepare(&calibration, width, height);
+        let inv_block = 1.0 / block_size;
+        let reference_from_camera = self.run.reference_from_camera;
+        let origin = self.run.origin;
+        let stride = config.allocation_stride;
+        let mut report = self.run.report;
+        let mut last_run = self.run.last_run;
+        let mut max_depth_seen = self.run.max_depth_seen;
+        let visit = &mut self.visit;
+        let pass = volume.pass;
+        let depths = image.depth_row(y);
+        let weights = image.weight_row(y);
+        let row_rays = &rays[y * width..(y + 1) * width];
+        let allocating_row = y.is_multiple_of(stride);
+        let mut countdown = 0;
+        for (x, (&depth, ray)) in depths.iter().zip(row_rays).enumerate() {
+            let allocating = allocating_row && countdown == 0;
+            countdown = if countdown == 0 {
+                stride - 1
+            } else {
+                countdown - 1
+            };
+            if !(depth >= config.min_depth && depth <= config.max_depth) || !ray.is_valid() {
+                continue;
+            }
+            if let Some(weights) = weights {
+                let weight = weights[x];
+                if !(weight > 0.0 && weight.is_finite()) {
                     continue;
                 }
-                let range = depth * ray.range_per_depth;
-                let near = ((range - truncation) / ray.range_per_depth).max(config.min_depth * 0.5);
-                let far = (range + truncation) / ray.range_per_depth;
-                // The ray in the reference frame, in block units.
-                let d = scale(
-                    reference_from_camera.rotate([f64::from(ray.x), f64::from(ray.y), 1.0]),
-                    inv_block,
-                );
-                let (near, far) = (f64::from(near), f64::from(far));
-                let a = [
-                    origin[0] + d[0] * near,
-                    origin[1] + d[1] * near,
-                    origin[2] + d[2] * near,
-                ];
-                let b = [
-                    origin[0] + d[0] * far,
-                    origin[1] + d[1] * far,
-                    origin[2] + d[2] * far,
-                ];
-                if !a
-                    .iter()
-                    .chain(b.iter())
-                    .all(|v| v.is_finite() && v.abs() < 1e9)
+            }
+            report.valid_pixels += 1;
+            max_depth_seen = max_depth_seen.max(depth);
+            if !allocating {
+                continue;
+            }
+            let range = depth * ray.range_per_depth;
+            let near = ((range - truncation) / ray.range_per_depth).max(config.min_depth * 0.5);
+            let far = (range + truncation) / ray.range_per_depth;
+            // The ray in the reference frame, in block units.
+            let d = scale(
+                reference_from_camera.rotate([f64::from(ray.x), f64::from(ray.y), 1.0]),
+                inv_block,
+            );
+            let (near, far) = (f64::from(near), f64::from(far));
+            let a = [
+                origin[0] + d[0] * near,
+                origin[1] + d[1] * near,
+                origin[2] + d[2] * near,
+            ];
+            let b = [
+                origin[0] + d[0] * far,
+                origin[1] + d[1] * far,
+                origin[2] + d[2] * far,
+            ];
+            if !a
+                .iter()
+                .chain(b.iter())
+                .all(|v| v.is_finite() && v.abs() < 1e9)
+            {
+                continue;
+            }
+            let mut list = |coords: [i32; 3]| match volume.block_index(coords) {
+                Some(index) => {
+                    if volume.stamp[index] != pass {
+                        volume.stamp[index] = pass;
+                        visit.push(index as u32);
+                    }
+                }
+                None => match volume.allocate(coords) {
+                    Some(index) => {
+                        volume.stamp[index] = pass;
+                        visit.push(index as u32);
+                        report.new_blocks += 1;
+                    }
+                    None => report.dropped_blocks += 1,
+                },
+            };
+            let (first, last) = (a.map(floor_i32), b.map(floor_i32));
+            if (0..3).all(|i| (first[i] - last[i]).abs() <= 1) {
+                // Ends in neighbouring blocks: list every block of the
+                // box they span (at most 2x2x2), which holds the
+                // segment, and which the previous pixel listed already
+                // when its segment ended in the same two blocks. (At
+                // most a few blocks beside the band come in extra.)
+                if last_run == Some((first, last)) {
+                    continue;
+                }
+                last_run = Some((first, last));
+                let lo = [0, 1, 2].map(|i| first[i].min(last[i]));
+                let hi = [0, 1, 2].map(|i| first[i].max(last[i]));
+                for z in lo[2]..=hi[2] {
+                    for y in lo[1]..=hi[1] {
+                        for x in lo[0]..=hi[0] {
+                            list([x, y, z]);
+                        }
+                    }
+                }
+            } else {
+                last_run = None;
+                walk_blocks(a, b, list);
+            }
+        }
+        self.run.report = report;
+        self.run.last_run = last_run;
+        self.run.max_depth_seen = max_depth_seen;
+    }
+
+    /// With carving, every other allocated block in view.
+    fn carve(
+        &mut self,
+        volume: &mut TsdfVolume,
+        calibration: &CameraCalibration,
+        block_size: f64,
+        truncation: f32,
+        pass: u32,
+    ) {
+        let config = self.config;
+        if !config.free_space_carving || self.run.report.valid_pixels == 0 {
+            return;
+        }
+        let camera_from_reference = self.run.camera_from_reference;
+        let radius = 0.5 * 3f64.sqrt() * block_size;
+        let focal = calibration
+            .intrinsics
+            .fx
+            .abs()
+            .max(calibration.intrinsics.fy.abs());
+        let far = f64::from(self.run.max_depth_seen + truncation) + radius;
+        let (width, height) = (self.run.width, self.run.height);
+        for index in 0..volume.block_count() {
+            if volume.stamp[index] == pass {
+                continue;
+            }
+            let coords = volume.block_coords()[index];
+            let centre = coords.map(|c| (f64::from(c) + 0.5) * block_size);
+            let c = camera_from_reference.apply(centre);
+            if c[2] > far {
+                continue;
+            }
+            if c[2] > radius {
+                let Some(pixel) = project_camera_point_checked(
+                    Point3 {
+                        x: c[0],
+                        y: c[1],
+                        z: c[2],
+                    },
+                    calibration,
+                ) else {
+                    continue;
+                };
+                // Generous: twice the block's pinhole footprint.
+                let margin = 2.0 * focal * radius / c[2];
+                if pixel.u < -margin
+                    || pixel.v < -margin
+                    || pixel.u > width as f64 + margin
+                    || pixel.v > height as f64 + margin
                 {
                     continue;
                 }
-                let mut visit = |coords: [i32; 3]| match volume.block_index(coords) {
-                    Some(index) => {
-                        if volume.stamp[index] != pass {
-                            volume.stamp[index] = pass;
-                            self.visit.push(index as u32);
-                        }
-                    }
-                    None => match volume.allocate(coords) {
-                        Some(index) => {
-                            volume.stamp[index] = pass;
-                            self.visit.push(index as u32);
-                            report.new_blocks += 1;
-                        }
-                        None => report.dropped_blocks += 1,
-                    },
-                };
-                let (first, last) = (a.map(floor_i32), b.map(floor_i32));
-                if (0..3).all(|i| (first[i] - last[i]).abs() <= 1) {
-                    // Ends in neighbouring blocks: list every block of the
-                    // box they span (at most 2x2x2), which holds the
-                    // segment, and which the previous pixel listed already
-                    // when its segment ended in the same two blocks. (At
-                    // most a few blocks beside the band come in extra.)
-                    if last_run == Some((first, last)) {
-                        continue;
-                    }
-                    last_run = Some((first, last));
-                    let lo = [0, 1, 2].map(|i| first[i].min(last[i]));
-                    let hi = [0, 1, 2].map(|i| first[i].max(last[i]));
-                    for z in lo[2]..=hi[2] {
-                        for y in lo[1]..=hi[1] {
-                            for x in lo[0]..=hi[0] {
-                                visit([x, y, z]);
-                            }
-                        }
-                    }
-                } else {
-                    last_run = None;
-                    walk_blocks(a, b, visit);
-                }
+            } else if c[2] < -radius {
+                continue;
             }
+            volume.stamp[index] = pass;
+            self.visit.push(index as u32);
         }
+    }
 
-        // With carving, every other allocated block in view.
-        if config.free_space_carving && report.valid_pixels > 0 {
-            let radius = 0.5 * 3f64.sqrt() * block_size;
-            let focal = calibration
-                .intrinsics
-                .fx
-                .abs()
-                .max(calibration.intrinsics.fy.abs());
-            let far = f64::from(max_depth_seen + truncation) + radius;
-            for index in 0..volume.block_count() {
-                if volume.stamp[index] == pass {
-                    continue;
-                }
-                let coords = volume.block_coords()[index];
-                let centre = coords.map(|c| (f64::from(c) + 0.5) * block_size);
-                let c = camera_from_reference.apply(centre);
-                if c[2] > far {
-                    continue;
-                }
-                if c[2] > radius {
-                    let Some(pixel) = project_camera_point_checked(
-                        Point3 {
-                            x: c[0],
-                            y: c[1],
-                            z: c[2],
-                        },
-                        calibration,
-                    ) else {
-                        continue;
-                    };
-                    // Generous: twice the block's pinhole footprint.
-                    let margin = 2.0 * focal * radius / c[2];
-                    if pixel.u < -margin
-                        || pixel.v < -margin
-                        || pixel.u > width as f64 + margin
-                        || pixel.v > height as f64 + margin
-                    {
-                        continue;
-                    }
-                } else if c[2] < -radius {
-                    continue;
-                }
-                volume.stamp[index] = pass;
-                self.visit.push(index as u32);
-            }
-        }
-
-        report.visited_blocks = self.visit.len();
+    /// Voxel updates of the visited blocks `self.run.block..end`.
+    fn update_blocks(
+        &mut self,
+        volume: &mut TsdfVolume,
+        image: &DepthImage<'_>,
+        config: &IntegrationConfig,
+        calibration: &CameraCalibration,
+        end: usize,
+    ) {
+        let camera_from_reference = self.run.camera_from_reference;
+        let mut report = self.run.report;
         let voxel = f64::from(volume.voxel_size());
         let max_weight = volume.config().max_weight;
         let store_grey = volume.config().store_grey && image.has_grey();
+        let truncation = volume.config().truncation;
         let inv_truncation = 1.0 / truncation;
         let voxel_size = volume.voxel_size();
         let dropoff_span = (truncation - voxel_size).max(1e-6);
@@ -344,7 +518,6 @@ impl TsdfIntegrator {
             .fx
             .abs()
             .max(calibration.intrinsics.fy.abs());
-        self.bounds.build(image, &config);
         let r = camera_from_reference.r;
         let step = [
             [r[0][0] * voxel, r[1][0] * voxel, r[2][0] * voxel],
@@ -355,7 +528,7 @@ impl TsdfIntegrator {
         let voxel_projection = VoxelProjection::new(calibration);
         let mut centres = [[0.0f64; 3]; BLOCK_VOXELS];
         let mut pixels = [None; BLOCK_VOXELS];
-        for &block in &self.visit {
+        for &block in &self.visit[self.run.block..end] {
             let block = block as usize;
             let coords = volume.block_coords()[block];
             let origin = coords.map(|c| (f64::from(c) * BLOCK_SIDE as f64 + 0.5) * voxel);
@@ -385,7 +558,7 @@ impl TsdfIntegrator {
                     continue;
                 };
                 let (u, v) = (floor_i32(pixel.u + 0.5), floor_i32(pixel.v + 0.5));
-                if u < 0 || v < 0 || u as usize >= width || v as usize >= height {
+                if u < 0 || v < 0 || u as usize >= image.width() || v as usize >= image.height() {
                     continue;
                 }
                 let (u, v) = (u as usize, v as usize);
@@ -406,7 +579,7 @@ impl TsdfIntegrator {
                     continue;
                 }
                 if let Some(smooth) =
-                    bilinear_depth(image, pixel.u, pixel.v, depth_tolerance, &config)
+                    bilinear_depth(image, pixel.u, pixel.v, depth_tolerance, config)
                 {
                     depth = smooth;
                 }
@@ -477,7 +650,8 @@ impl TsdfIntegrator {
                 report.updated_voxels += 1;
             }
         }
-        Ok(report)
+        self.run.block = end;
+        self.run.report = report;
     }
 }
 
@@ -1044,6 +1218,111 @@ mod projection_tests {
                     (_, None) => {}
                     other => panic!("mismatch {other:?}"),
                 }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod stepped_tests {
+    use super::*;
+    use crate::volume::{TsdfConfig, Voxel};
+    use eidos_calibration::{
+        CameraIntrinsics, DistortionCoefficients, RotationMatrix3, Translation3,
+    };
+
+    fn camera() -> CameraCalibration {
+        CameraCalibration {
+            intrinsics: CameraIntrinsics {
+                fx: 120.0,
+                fy: 120.0,
+                cx: 48.0,
+                cy: 36.0,
+                skew: 0.0,
+            },
+            distortion: DistortionCoefficients::default(),
+            undistort_iters: 0,
+            lens_model: LensModel::Pinhole,
+        }
+    }
+
+    /// A pose `x` metres along the reference's x axis, looking down +z.
+    fn pose(x: f64) -> Se3Transform {
+        Se3Transform {
+            rotation: RotationMatrix3 {
+                m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            },
+            translation: Translation3 { x, y: 0.0, z: 0.0 },
+        }
+    }
+
+    /// Depth, weight and grey of a slanted plane with a ripple, `shift` further.
+    fn images(width: usize, height: usize, shift: f32) -> (Vec<f32>, Vec<f32>, Vec<u8>) {
+        let mut depth = Vec::with_capacity(width * height);
+        let mut weight = Vec::with_capacity(width * height);
+        let mut grey = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for x in 0..width {
+                let (fx, fy) = (x as f32 / width as f32, y as f32);
+                depth.push(2.0 + 0.4 * fx + 0.03 * (0.3 * (x + y) as f32).sin() + shift);
+                weight.push(if (x + 3 * y) % 17 == 0 { 0.0 } else { 1.0 });
+                grey.push(((x * 7 + y * 3) % 251) as u8 + (fy as u8 & 1));
+            }
+        }
+        (depth, weight, grey)
+    }
+
+    /// Two volumes integrate the same views: one whole, one in unit steps of
+    /// 1 (rows, carve, blocks of the update), and their blocks, voxels and
+    /// reports agree exactly.
+    #[test]
+    fn stepped_integration_is_integrate() {
+        let (width, height) = (96, 72);
+        let calibration = camera();
+        let views = [(0.0f32, 0.0f64), (0.02, 0.05), (-0.01, 0.12)];
+        for free_space_carving in [false, true] {
+            let config = IntegrationConfig {
+                free_space_carving,
+                ..IntegrationConfig::default()
+            };
+            let mut whole_integrator = TsdfIntegrator::new(config).unwrap();
+            let mut stepped_integrator = TsdfIntegrator::new(config).unwrap();
+            let mut whole = TsdfVolume::new(TsdfConfig::with_voxel_size(0.05)).unwrap();
+            let mut stepped = TsdfVolume::new(TsdfConfig::with_voxel_size(0.05)).unwrap();
+            for &(shift, x) in &views {
+                let (depth, weight, grey) = images(width, height, shift);
+                let image = DepthImage::tight(&depth, width, height)
+                    .unwrap()
+                    .with_weight(&weight)
+                    .unwrap()
+                    .with_grey(&grey, width)
+                    .unwrap();
+                let expected = whole_integrator
+                    .integrate(&mut whole, &image, &calibration, &pose(x))
+                    .unwrap();
+
+                stepped_integrator
+                    .begin(&mut stepped, &image, &calibration, &pose(x))
+                    .unwrap();
+                let mut steps = 0;
+                let report = loop {
+                    steps += 1;
+                    if let Some(report) =
+                        stepped_integrator.advance(&mut stepped, &image, 1).unwrap()
+                    {
+                        break report;
+                    }
+                };
+                assert!(steps > height, "{steps} steps");
+                assert_eq!(report, expected, "carving {free_space_carving}");
+            }
+            assert!(whole.block_count() > 10);
+            assert_eq!(whole.block_count(), stepped.block_count());
+            assert_eq!(whole.block_coords(), stepped.block_coords());
+            for block in 0..whole.block_count() {
+                let a: Vec<Voxel> = whole.block_voxels(block).collect();
+                let b: Vec<Voxel> = stepped.block_voxels(block).collect();
+                assert!(a == b, "block {block} differs");
             }
         }
     }

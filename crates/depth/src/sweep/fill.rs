@@ -98,6 +98,29 @@ pub struct PlaneFill {
     region: Vec<usize>,
     points: Vec<[f64; 3]>,
     fill: Vec<(usize, f64)>,
+    /// The progress of the fill begun by `begin`.
+    run: FillRun,
+}
+
+/// Where a fill is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FillStage {
+    #[default]
+    Idle,
+    Prepare,
+    /// The region starts, one image row per unit.
+    Regions,
+    Done,
+}
+
+/// A fill's progress between calls of [`PlaneFill::advance`].
+#[derive(Clone, Debug, Default)]
+struct FillRun {
+    stage: FillStage,
+    row: usize,
+    /// The last region label given.
+    id: u32,
+    report: FillReport,
 }
 
 impl PlaneFill {
@@ -127,6 +150,30 @@ impl PlaneFill {
         depth_range: (f64, f64),
         out: &mut DepthMap,
     ) -> EidosResult<FillReport> {
+        self.begin(calibration, reference, out)?;
+        loop {
+            if let Some(report) = self.advance(
+                calibration,
+                reference,
+                neighbours,
+                depth_range,
+                out,
+                usize::MAX,
+            )? {
+                return Ok(report);
+            }
+        }
+    }
+
+    /// Starts a fill of `out` (the sweep's depth of `reference`) to be run in
+    /// steps by [`advance`](Self::advance). The inputs of every call are the
+    /// same as here.
+    pub fn begin(
+        &mut self,
+        calibration: &CameraCalibration,
+        reference: SweepView<'_>,
+        out: &DepthMap,
+    ) -> EidosResult<()> {
         let config = self.config;
         if !(1..=8).contains(&config.band)
             || config.min_points < 3
@@ -149,97 +196,139 @@ impl PlaneFill {
                 reason: "plane fill depth map differs in size",
             });
         }
-        let pixels = width * height;
         self.rays.update(calibration, width, height);
+        self.run = FillRun {
+            stage: FillStage::Prepare,
+            ..FillRun::default()
+        };
+        Ok(())
+    }
 
-        // Gradient energy, then the textureless pixels (5x5 windows).
-        self.gradient.clear();
-        self.gradient.resize(pixels, 0.0);
-        for y in 1..height - 1 {
-            let (up, row, down) = (image.row(y - 1), image.row(y), image.row(y + 1));
-            for x in 1..width - 1 {
-                let dx = (i32::from(row[x + 1]) - i32::from(row[x - 1])).abs();
-                let dy = (i32::from(down[x]) - i32::from(up[x])).abs();
-                self.gradient[y * width + x] = (dx + dy) as f32 * 0.5;
-            }
-        }
-        self.textureless.clear();
-        self.textureless.resize(pixels, false);
-        let mut report = FillReport::default();
-        for y in 2..height - 2 {
-            for x in 2..width - 2 {
-                let mut sum = 0.0;
-                for dy in 0..5 {
-                    let row = (y + dy - 2) * width + x - 2;
-                    sum += self.gradient[row..row + 5].iter().sum::<f32>();
+    /// Advances the fill begun by [`begin`](Self::begin) by up to `units`
+    /// units: the gradient and textureless pixels (one unit), then one image
+    /// row of region starts each. Returns the report once done.
+    pub fn advance(
+        &mut self,
+        calibration: &CameraCalibration,
+        reference: SweepView<'_>,
+        neighbours: &[SweepView<'_>],
+        depth_range: (f64, f64),
+        out: &mut DepthMap,
+        units: usize,
+    ) -> EidosResult<Option<FillReport>> {
+        let config = self.config;
+        let image = reference.image;
+        let (width, height) = (image.width(), image.height());
+        let pixels = width * height;
+        let mut units = units;
+        loop {
+            match self.run.stage {
+                FillStage::Idle => {
+                    return Err(EidosError::InvalidFrameDescriptor {
+                        reason: "plane fill advanced before it began",
+                    });
                 }
-                if sum / 25.0 < config.max_gradient {
-                    self.textureless[y * width + x] = true;
-                    report.textureless += 1;
-                }
-            }
-        }
-
-        // Connected textureless regions, labelled 1, 2, ...
-        self.label.clear();
-        self.label.resize(pixels, 0);
-        self.stamp.clear();
-        self.stamp.resize(pixels, 0);
-        let mut id = 0u32;
-        for start in 0..pixels {
-            if !self.textureless[start] || self.label[start] != 0 {
-                continue;
-            }
-            id += 1;
-            self.region.clear();
-            self.stack.clear();
-            self.stack.push(start);
-            self.label[start] = id;
-            while let Some(p) = self.stack.pop() {
-                self.region.push(p);
-                let (x, y) = (p % width, p / width);
-                let visit = |q: usize, stack: &mut Vec<usize>, label: &mut Vec<u32>| {
-                    if self.textureless[q] && label[q] == 0 {
-                        label[q] = id;
-                        stack.push(q);
+                FillStage::Done => return Ok(Some(self.run.report)),
+                _ if units == 0 => return Ok(None),
+                FillStage::Prepare => {
+                    units -= 1;
+                    // Gradient energy, then the textureless pixels (5x5 windows).
+                    self.gradient.clear();
+                    self.gradient.resize(pixels, 0.0);
+                    for y in 1..height - 1 {
+                        let (up, row, down) = (image.row(y - 1), image.row(y), image.row(y + 1));
+                        for x in 1..width - 1 {
+                            let dx = (i32::from(row[x + 1]) - i32::from(row[x - 1])).abs();
+                            let dy = (i32::from(down[x]) - i32::from(up[x])).abs();
+                            self.gradient[y * width + x] = (dx + dy) as f32 * 0.5;
+                        }
                     }
-                };
-                if x > 0 {
-                    visit(p - 1, &mut self.stack, &mut self.label);
+                    self.textureless.clear();
+                    self.textureless.resize(pixels, false);
+                    for y in 2..height - 2 {
+                        for x in 2..width - 2 {
+                            let mut sum = 0.0;
+                            for dy in 0..5 {
+                                let row = (y + dy - 2) * width + x - 2;
+                                sum += self.gradient[row..row + 5].iter().sum::<f32>();
+                            }
+                            if sum / 25.0 < config.max_gradient {
+                                self.textureless[y * width + x] = true;
+                                self.run.report.textureless += 1;
+                            }
+                        }
+                    }
+                    // Connected textureless regions, labelled 1, 2, ...
+                    self.label.clear();
+                    self.label.resize(pixels, 0);
+                    self.stamp.clear();
+                    self.stamp.resize(pixels, 0);
+                    self.run.stage = FillStage::Regions;
                 }
-                if x + 1 < width {
-                    visit(p + 1, &mut self.stack, &mut self.label);
+                FillStage::Regions => {
+                    units -= 1;
+                    let y = self.run.row;
+                    for start in y * width..(y + 1) * width {
+                        if !self.textureless[start] || self.label[start] != 0 {
+                            continue;
+                        }
+                        self.run.id += 1;
+                        let id = self.run.id;
+                        self.region.clear();
+                        self.stack.clear();
+                        self.stack.push(start);
+                        self.label[start] = id;
+                        while let Some(p) = self.stack.pop() {
+                            self.region.push(p);
+                            let (x, y) = (p % width, p / width);
+                            let visit = |q: usize, stack: &mut Vec<usize>, label: &mut Vec<u32>| {
+                                if self.textureless[q] && label[q] == 0 {
+                                    label[q] = id;
+                                    stack.push(q);
+                                }
+                            };
+                            if x > 0 {
+                                visit(p - 1, &mut self.stack, &mut self.label);
+                            }
+                            if x + 1 < width {
+                                visit(p + 1, &mut self.stack, &mut self.label);
+                            }
+                            if y > 0 {
+                                visit(p - width, &mut self.stack, &mut self.label);
+                            }
+                            if y + 1 < height {
+                                visit(p + width, &mut self.stack, &mut self.label);
+                            }
+                        }
+                        if self.region.len() < config.min_region
+                            || !self.region.iter().any(|&p| out.depth[p] == 0.0)
+                        {
+                            continue;
+                        }
+                        self.run.report.regions += 1;
+                        let region = core::mem::take(&mut self.region);
+                        let filled = self.fill_region(
+                            &region,
+                            id,
+                            calibration,
+                            reference,
+                            neighbours,
+                            depth_range,
+                            out,
+                        );
+                        self.region = region;
+                        if let Some(n) = filled {
+                            self.run.report.planes += 1;
+                            self.run.report.filled += n;
+                        }
+                    }
+                    self.run.row += 1;
+                    if self.run.row == height {
+                        self.run.stage = FillStage::Done;
+                    }
                 }
-                if y > 0 {
-                    visit(p - width, &mut self.stack, &mut self.label);
-                }
-                if y + 1 < height {
-                    visit(p + width, &mut self.stack, &mut self.label);
-                }
-            }
-            if self.region.len() < config.min_region
-                || !self.region.iter().any(|&p| out.depth[p] == 0.0)
-            {
-                continue;
-            }
-            report.regions += 1;
-            let region = core::mem::take(&mut self.region);
-            let filled = self.fill_region(
-                &region,
-                id,
-                calibration,
-                reference,
-                neighbours,
-                depth_range,
-                out,
-            );
-            self.region = region;
-            if let Some(n) = filled {
-                report.planes += 1;
-                report.filled += n;
             }
         }
-        Ok(report)
     }
 
     /// Fits the plane of region `region` (label `id`) and fills its

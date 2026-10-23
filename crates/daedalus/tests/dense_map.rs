@@ -34,6 +34,8 @@ const FAR_M: f64 = 3.0;
 const STEP_M: f64 = 0.02;
 /// Frames per run: enough for the first keyframe's window to fill.
 const FRAMES: usize = 60;
+/// Frames the no-config graph may take to produce a mesh and a preview.
+const GRAPH_FRAMES: usize = 400;
 /// Frame timestamps, nanoseconds apart.
 const FRAME_NS: i64 = 100_000_000;
 
@@ -162,6 +164,8 @@ fn test_config() -> DenseConfig {
         planes: 24,
         mesh_hz: 1.0,
         depth_hz: 2.0,
+        // One shot: the tests below compare exact mesh outputs per tick.
+        budget_ms: 0.0,
         ..DenseConfig::default()
     }
 }
@@ -195,7 +199,10 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
     let mut host = common::compile(&registry, builder.build());
     let mut meshes = 0;
     let mut depths = 0;
-    for index in 0..FRAMES {
+    // On the default budget a keyframe takes several ticks, so the first mesh
+    // comes some frames after the window fills: run until both outputs came.
+    let mut index = 0;
+    while index < GRAPH_FRAMES && (meshes == 0 || depths == 0) {
         host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
         host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
         host.push_payload(
@@ -220,9 +227,10 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
             assert_eq!(depth.inverse_depth.len() as u64, depth.width * depth.height);
             depths += 1;
         }
+        index += 1;
     }
-    assert!(meshes > 0, "no mesh emitted in {FRAMES} frames");
-    assert!(depths > 0, "no depth preview in {FRAMES} frames");
+    assert!(meshes > 0, "no mesh emitted in {index} frames");
+    assert!(depths > 0, "no depth preview in {index} frames");
 }
 
 /// Node parity: the node (`dense_map_impl`) and a `DenseMapper` driven by hand
@@ -245,9 +253,8 @@ fn the_node_matches_the_mapper_it_wraps() {
         mapper
             .push(&image, t_ns, Some(pose_of(index)))
             .expect("push");
-        if mapper.mesh_due(t_ns) {
-            let mut mesh = eidos_reconstruction::TriangleMesh::default();
-            mapper.build_mesh(t_ns, &mut mesh);
+        let mut mesh = eidos_reconstruction::TriangleMesh::default();
+        if mapper.take_emit(&mut mesh) {
             hand_triangles.push((mesh.positions.len(), mesh.triangles.len()));
             hand_meshes.push(mesh);
         }
@@ -291,4 +298,101 @@ fn the_node_matches_the_mapper_it_wraps() {
         assert_eq!(node.indices, hand_indices, "indices, mesh {n}");
     }
     assert!(hand_triangles.iter().any(|&(v, _)| v > 0), "an empty mesh");
+}
+
+/// A mapper with a time budget per tick takes its keyframes in steps, and
+/// once drained it holds the volume a one-shot mapper holds: the same mesh
+/// bytes, keyframes and submaps. Nothing is dropped (the queue is long).
+#[test]
+fn a_budgeted_mapper_ends_where_the_one_shot_one_does() {
+    let cal = calibration().calibration();
+    let run = |budget_ms: f64| {
+        let config = DenseConfig {
+            budget_ms,
+            max_pending: 1000,
+            ..test_config()
+        };
+        let mut mapper =
+            DenseMapper::new(config, &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+        // Ticks that ran keyframe steps without finishing one: a keyframe
+        // spans ticks under a budget.
+        let mut partial_ticks = 0usize;
+        for index in 0..FRAMES {
+            let f = frame(index);
+            let image = GreyImage::from_frame(&f).expect("grey");
+            let t_ns = index as i64 * FRAME_NS;
+            let report = mapper
+                .push(&image, t_ns, Some(pose_of(index)))
+                .expect("push");
+            if report.processed == 0 && report.sweep_ms + report.integrate_ms > 0.0 {
+                partial_ticks += 1;
+            }
+        }
+        let drained = mapper.drain(FRAMES as i64 * FRAME_NS).expect("drain");
+        let mut mesh = eidos_reconstruction::TriangleMesh::default();
+        mapper.build_mesh(FRAMES as i64 * FRAME_NS, &mut mesh);
+        if budget_ms > 0.0 {
+            assert!(partial_ticks > 0, "no tick ended inside a keyframe");
+        }
+        assert!(drained.processed <= mapper.keyframes());
+        (
+            mesh,
+            mapper.keyframes(),
+            mapper.submaps(),
+            mapper.dropped_keyframes(),
+        )
+    };
+    let (one_shot, keys, submaps, dropped) = run(0.0);
+    assert!(keys >= 2, "only {keys} keyframes");
+    assert_eq!(dropped, 0);
+    let (budgeted, budget_keys, budget_submaps, budget_dropped) = run(0.25);
+    assert_eq!(budget_dropped, 0);
+    assert_eq!((budget_keys, budget_submaps), (keys, submaps));
+    assert!(!one_shot.positions.is_empty(), "an empty mesh");
+    assert_eq!(budgeted.positions, one_shot.positions, "positions");
+    assert_eq!(budgeted.normals, one_shot.normals, "normals");
+    assert_eq!(budgeted.grey, one_shot.grey, "grey");
+    assert_eq!(budgeted.triangles, one_shot.triangles, "triangles");
+}
+
+/// The end of the stream: with `end_frame` set, the keyframes still waiting
+/// for later neighbours are made ready with earlier ones only, and a mesh is
+/// emitted on the last frame whatever `mesh_hz` says.
+#[test]
+fn the_end_of_the_stream_is_flushed_with_past_neighbours() {
+    let cal = calibration().calibration();
+    let run = |end_frame: u32| {
+        let config = DenseConfig {
+            max_pending: 1000,
+            mesh_hz: 0.001,
+            end_frame,
+            ..test_config()
+        };
+        let mut mapper =
+            DenseMapper::new(config, &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+        let mut last_emit = None;
+        for index in 0..FRAMES {
+            let f = frame(index);
+            let image = GreyImage::from_frame(&f).expect("grey");
+            mapper
+                .push(&image, index as i64 * FRAME_NS, Some(pose_of(index)))
+                .expect("push");
+            let mut mesh = eidos_reconstruction::TriangleMesh::default();
+            if mapper.take_emit(&mut mesh) {
+                last_emit = Some(index);
+            }
+        }
+        (last_emit, mapper.keyframes())
+    };
+    let (plain_emit, plain_keys) = run(0);
+    let (flushed_emit, flushed_keys) = run(FRAMES as u32);
+    // Without the end, the rate-limited mesh has come out (if at all) only
+    // once early on; the flush adds the last frame's emit and keyframes.
+    assert_eq!(
+        flushed_emit,
+        Some(FRAMES - 1),
+        "no emit at the stream's end"
+    );
+    assert!(flushed_keys > plain_keys, "{flushed_keys} vs {plain_keys}");
+    assert!(plain_emit.is_none_or(|i| i < FRAMES - 1));
 }
