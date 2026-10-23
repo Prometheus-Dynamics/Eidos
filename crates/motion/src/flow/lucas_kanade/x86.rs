@@ -11,10 +11,9 @@
 
 use core::arch::x86_64::{
     __m128i, _mm_add_epi16, _mm_add_epi32, _mm_loadl_epi64, _mm_loadu_si128, _mm_madd_epi16,
-    _mm_mullo_epi16, _mm_packs_epi32, _mm_packus_epi16, _mm_set1_epi16, _mm_set1_epi32,
-    _mm_setzero_si128, _mm_slli_epi32, _mm_srai_epi32, _mm_storel_epi64, _mm_storeu_si128,
-    _mm_sub_epi16, _mm_sub_epi32, _mm_unpackhi_epi8, _mm_unpackhi_epi16, _mm_unpacklo_epi8,
-    _mm_unpacklo_epi16, _mm_xor_si128,
+    _mm_mullo_epi16, _mm_packs_epi32, _mm_set1_epi16, _mm_set1_epi32, _mm_setzero_si128,
+    _mm_slli_epi32, _mm_srai_epi32, _mm_storeu_si128, _mm_sub_epi16, _mm_sub_epi32,
+    _mm_unpackhi_epi16, _mm_unpacklo_epi8, _mm_unpacklo_epi16, _mm_xor_si128,
 };
 
 use super::{Bilinear, VALUE_SHIFT, WEIGHT_BITS, scalar};
@@ -201,42 +200,6 @@ fn bilinear_planes(a: __m128i, b: __m128i, c: __m128i, d: __m128i, w: Taps) -> (
     bilinear_sums(a, b, c, d, w)
 }
 
-/// The residual of a window: its bilinear pixel values minus the previous
-/// patch's `values`, in [`super::VALUE_ONE`] units.
-pub(super) fn difference_window(
-    src: &[u8],
-    stride: usize,
-    origin: usize,
-    size: usize,
-    w: Bilinear,
-    values: &[i16],
-    out: &mut [i16],
-) {
-    if size < 8 {
-        return scalar::difference_window(src, stride, origin, size, w, values, out);
-    }
-    let taps = taps(w);
-    for wy in 0..size {
-        let top = origin + wy * stride;
-        let r0 = &src[top..top + size + 1];
-        let r1 = &src[top + stride..top + stride + size + 1];
-        let base = wy * size;
-        for x in chunk_starts(size) {
-            let (lo, hi) = bilinear_sums(
-                load8_u8(&r0[x..]),
-                load8_u8(&r0[x + 1..]),
-                load8_u8(&r1[x..]),
-                load8_u8(&r1[x + 1..]),
-                taps,
-            );
-            let pixels = round_narrow::<{ VALUE_SHIFT as i32 }>(lo, hi);
-            // SAFETY: SSE2 is the x86-64 baseline.
-            let diff = unsafe { _mm_sub_epi16(pixels, load8_i16(&values[base + x..])) };
-            store8_i16(&mut out[base + x..], diff);
-        }
-    }
-}
-
 /// Adds the four `i32` lanes of `lanes` into `total`.
 #[inline(always)]
 fn flush(lanes: __m128i, total: &mut i64) {
@@ -394,54 +357,9 @@ pub(super) fn scharr_horizontal(
     }
 }
 
-/// One output row of the 2x2 area reduction: `out[x]` is the mean of
-/// `top[2x]`, `top[2x + 1]`, `bottom[2x]` and `bottom[2x + 1]`, rounded as
-/// `(a + b + c + d + 2) / 4`.
-pub(super) fn reduce_row(top: &[u8], bottom: &[u8], out: &mut [u8]) {
-    let n = out.len();
-    let ones = unsafe { _mm_set1_epi16(1) };
-    let mut x = 0;
-    while x + 8 <= n {
-        // Sixteen source bytes make eight outputs: their pair sums come from
-        // `pmaddwd` against ones, one 4-lane half at a time.
-        let pairs = |s: &[u8]| -> (__m128i, __m128i) {
-            let v = &s[2 * x..][..16];
-            // SAFETY: `v` is 16 bytes; `loadu` reads exactly 16.
-            let bytes = unsafe { _mm_loadu_si128(v.as_ptr().cast()) };
-            let zero = zero();
-            // SAFETY: SSE2 is the x86-64 baseline.
-            unsafe {
-                (
-                    _mm_madd_epi16(_mm_unpacklo_epi8(bytes, zero), ones),
-                    _mm_madd_epi16(_mm_unpackhi_epi8(bytes, zero), ones),
-                )
-            }
-        };
-        let (t_lo, t_hi) = pairs(top);
-        let (b_lo, b_hi) = pairs(bottom);
-        // SAFETY: SSE2 is the x86-64 baseline.
-        let (lo, hi) = unsafe {
-            let two = _mm_set1_epi32(2);
-            (
-                _mm_srai_epi32::<2>(_mm_add_epi32(_mm_add_epi32(t_lo, b_lo), two)),
-                _mm_srai_epi32::<2>(_mm_add_epi32(_mm_add_epi32(t_hi, b_hi), two)),
-            )
-        };
-        // SAFETY: SSE2 is the x86-64 baseline; the sums are at most 255.
-        let packed = unsafe { _mm_packus_epi16(_mm_packs_epi32(lo, hi), zero()) };
-        let out8 = &mut out[x..x + 8];
-        // SAFETY: `out8` is 8 bytes; `storel` writes exactly 8.
-        unsafe { _mm_storel_epi64(out8.as_mut_ptr().cast(), packed) };
-        x += 8;
-    }
-    for x in x..n {
-        let sum = top[2 * x] as u32
-            + top[2 * x + 1] as u32
-            + bottom[2 * x] as u32
-            + bottom[2 * x + 1] as u32;
-        out[x] = ((sum + 2) / 4) as u8;
-    }
-}
+/// The 2x2 area reduction and the residual window are the scalar kernels on
+/// x86: both measured faster there (see the changelog entry).
+pub(super) use super::scalar::{difference_window, reduce_row};
 
 #[cfg(test)]
 mod tests {
