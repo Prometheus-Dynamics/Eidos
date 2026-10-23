@@ -21,6 +21,18 @@
 
 use super::{Bilinear, round_values, round_weights};
 
+/// The four bilinear weights as the 16-bit values they are (at most
+/// `WEIGHT_ONE`), widened for the products.
+#[inline(always)]
+fn weights16(w: Bilinear) -> [i32; 4] {
+    [
+        w.w00 as i16 as i32,
+        w.w01 as i16 as i32,
+        w.w10 as i16 as i32,
+        w.w11 as i16 as i32,
+    ]
+}
+
 /// The bilinear taps of one window row: the row's top pair and bottom pair,
 /// each a left and a right slice of `size` taps.
 #[inline(always)]
@@ -47,11 +59,15 @@ pub(super) fn interp_window_pixels(
     w: Bilinear,
     out: &mut [i16],
 ) {
+    let [w00, w01, w10, w11] = weights16(w);
     for wy in 0..size {
         let (a, b, c, d) = taps(src, stride, origin, wy, size);
         let row = &mut out[wy * size..][..size];
         for ((((o, &a), &b), &c), &d) in row.iter_mut().zip(a).zip(b).zip(c).zip(d) {
-            let acc = a as i32 * w.w00 + b as i32 * w.w01 + c as i32 * w.w10 + d as i32 * w.w11;
+            let acc = a as i16 as i32 * w00
+                + b as i16 as i32 * w01
+                + c as i16 as i32 * w10
+                + d as i16 as i32 * w11;
             *o = round_values(acc) as i16;
         }
     }
@@ -67,11 +83,12 @@ pub(super) fn interp_window_planes(
     w: Bilinear,
     out: &mut [i16],
 ) {
+    let [w00, w01, w10, w11] = weights16(w);
     for wy in 0..size {
         let (a, b, c, d) = taps(src, stride, origin, wy, size);
         let row = &mut out[wy * size..][..size];
         for ((((o, &a), &b), &c), &d) in row.iter_mut().zip(a).zip(b).zip(c).zip(d) {
-            let acc = a as i32 * w.w00 + b as i32 * w.w01 + c as i32 * w.w10 + d as i32 * w.w11;
+            let acc = a as i32 * w00 + b as i32 * w01 + c as i32 * w10 + d as i32 * w11;
             *o = round_weights(acc) as i16;
         }
     }
@@ -89,6 +106,7 @@ pub(super) fn difference_window(
     values: &[i16],
     out: &mut [i16],
 ) {
+    let [w00, w01, w10, w11] = weights16(w);
     for wy in 0..size {
         let (a, b, c, d) = taps(src, stride, origin, wy, size);
         let row = wy * size..(wy + 1) * size;
@@ -100,7 +118,10 @@ pub(super) fn difference_window(
             .zip(c)
             .zip(d)
         {
-            let acc = a as i32 * w.w00 + b as i32 * w.w01 + c as i32 * w.w10 + d as i32 * w.w11;
+            let acc = a as i16 as i32 * w00
+                + b as i16 as i32 * w01
+                + c as i16 as i32 * w10
+                + d as i16 as i32 * w11;
             *o = (round_values(acc) - v as i32) as i16;
         }
     }
