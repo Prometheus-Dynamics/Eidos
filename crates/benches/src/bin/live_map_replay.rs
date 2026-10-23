@@ -89,6 +89,8 @@ struct Args {
     /// Seeds a tiny deterministic image noise (the low bit of one pixel in
     /// 1024 flips per frame), to sample the run-to-run spread of a change.
     noise_seed: Option<u64>,
+    /// Frame rate of the timestamps (30 by default).
+    fps: f64,
     /// A known tag layout from a JSON file (see [`load_reference`]).
     reference: Option<String>,
 }
@@ -143,6 +145,7 @@ fn parse() -> Result<Args, BoxError> {
         placement_step_m: 0.0,
         placement_step_rad: 0.0,
         noise_seed: None,
+        fps: 30.0,
         reference: None,
     };
     while let Some(flag) = it.next() {
@@ -163,6 +166,7 @@ fn parse() -> Result<Args, BoxError> {
             "--placement-step-m" => args.placement_step_m = value.parse()?,
             "--placement-step-rad" => args.placement_step_rad = value.parse()?,
             "--noise-seed" => args.noise_seed = Some(value.parse()?),
+            "--fps" => args.fps = value.parse()?,
             "--reference" => args.reference = Some(value),
             "--pyramid" => {
                 args.pyramid = match value.as_str() {
@@ -430,7 +434,7 @@ fn run(args: Args) -> Result<(), BoxError> {
             })
             .collect();
         let input = FrameInput::new(
-            frame as i64 * 33_333_333,
+            (frame as f64 * 1e9 / args.fps).round() as i64,
             grey_view(&pixels, args.width, args.height),
         );
         let input = match (args.pyramid, args.pyramid_trust) {

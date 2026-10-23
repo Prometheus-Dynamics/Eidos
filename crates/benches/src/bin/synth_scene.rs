@@ -5,7 +5,7 @@
 //! vignetting are added to the frames.
 //!
 //! ```text
-//! synth_scene --scene room|thin --out DIR [--frames N] [--seed S]
+//! synth_scene --scene room|thin|backoff --out DIR [--frames N] [--seed S]
 //!     [--floor strong|weak] [--blur SCALE]
 //! ```
 //!
@@ -291,6 +291,8 @@ struct Tag {
 
 struct Scene {
     floor_strong: bool,
+    /// A plain 1 m checker on the floor (black and white cells).
+    floor_checker: bool,
     rects: Vec<Rect>,
     boxes: Vec<BoxP>,
     poles: Vec<PoleP>,
@@ -380,6 +382,7 @@ fn loop_point(phi: f64) -> V3 {
 fn build_scene(name: &str, floor_strong: bool, rng: &mut Rng) -> Result<Scene, BoxError> {
     let mut scene = Scene {
         floor_strong,
+        floor_checker: false,
         rects: Vec::new(),
         boxes: Vec::new(),
         poles: Vec::new(),
@@ -452,6 +455,17 @@ fn build_scene(name: &str, floor_strong: bool, rng: &mut Rng) -> Result<Scene, B
         class: CLASS_WALL,
         sub: 1,
     });
+
+    if name == "backoff" {
+        add_tag(
+            &mut scene,
+            7,
+            [ROOM_X, 0.0, CAM_HEIGHT],
+            [-1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+        )?;
+        return Ok(scene);
+    }
 
     // Boxes, and the table (top plus four legs) with its edge near the loop.
     add_box(&mut scene, [1.2, -1.6, 0.0], [1.8, -1.0, 0.45]);
@@ -760,7 +774,10 @@ fn radiance(scene: &Scene, hit: &Hit, o: V3, d: V3) -> f64 {
     let shade = 0.72 + 0.28 * dot(facing, unit(LIGHT)).max(0.0);
     let base = match hit.class {
         CLASS_FLOOR => {
-            if scene.floor_strong {
+            if scene.floor_checker {
+                let cell = (p[0].floor() as i64 + p[1].floor() as i64).rem_euclid(2);
+                if cell == 0 { 60.0 } else { 200.0 }
+            } else if scene.floor_strong {
                 128.0
                     + 70.0
                         * (0.6 * value_noise(p[0] * 33.0, p[1] * 33.0, 11)
@@ -838,6 +855,28 @@ fn tagless_ramp(i: usize) -> f64 {
     } else {
         0.0
     }
+}
+
+/// The `backoff` scene: one tag on the east wall at x = ROOM_X, the camera
+/// on the axis (y = 0, height CAM_HEIGHT) holds 0.5 s at 1.5 m, backs off to
+/// 2.5 m at a constant 0.33 m/s, and holds 1 s more. Sampled at `fps`.
+const BACKOFF_S: f64 = 4.5;
+fn trajectory_backoff(n: usize, fps: f64) -> Vec<Pose> {
+    (0..n)
+        .map(|i| {
+            let t = i as f64 / fps;
+            let d = 1.5 + 1.0 * ((t - 0.5) / 3.0).clamp(0.0, 1.0);
+            let off: f64 = std::env::var("BACKOFF_Y")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0.35);
+            let c = [ROOM_X - d, off, CAM_HEIGHT];
+            Pose {
+                c,
+                r: look_rotation(0.0, 0.0),
+            }
+        })
+        .collect()
 }
 
 /// Camera poses for frames `0..n`: the walking loop at about 0.9 m/s with
@@ -1131,6 +1170,8 @@ struct Args {
     floor: Option<bool>,
     blur: f64,
     noise: f64,
+    fps: f64,
+    checker: bool,
 }
 
 fn parse() -> Result<Args, BoxError> {
@@ -1143,6 +1184,8 @@ fn parse() -> Result<Args, BoxError> {
         floor: None,
         blur: 0.5,
         noise: NOISE_SIGMA,
+        fps: FPS,
+        checker: false,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -1153,6 +1196,8 @@ fn parse() -> Result<Args, BoxError> {
             "--seed" => args.seed = value.parse()?,
             "--blur" => args.blur = value.parse()?,
             "--noise" => args.noise = value.parse()?,
+            "--fps" => args.fps = value.parse()?,
+            "--checker" => args.checker = value == "1",
             "--floor" => {
                 args.floor = Some(match value.as_str() {
                     "strong" => true,
@@ -1163,8 +1208,8 @@ fn parse() -> Result<Args, BoxError> {
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
-    if args.scene != "room" && args.scene != "thin" {
-        return Err("--scene room|thin".into());
+    if !matches!(args.scene.as_str(), "room" | "thin" | "backoff") {
+        return Err("--scene room|thin|backoff".into());
     }
     if args.out.is_empty() {
         return Err("--out DIR".into());
@@ -1178,16 +1223,25 @@ fn main() -> Result<(), BoxError> {
     let args = parse()?;
     // The room has a strong-textured floor, the thin scene the weak one, so
     // the pair covers both floor variants.
-    let floor_strong = args.floor.unwrap_or(args.scene == "room");
-    let frames = args
-        .frames
-        .unwrap_or(if args.scene == "room" { 2000 } else { 800 });
+    let floor_strong = args
+        .floor
+        .unwrap_or(matches!(args.scene.as_str(), "room" | "backoff"));
+    let frames = args.frames.unwrap_or(match args.scene.as_str() {
+        "room" => 2000,
+        "backoff" => (BACKOFF_S * args.fps) as usize,
+        _ => 800,
+    });
     let out = Path::new(&args.out);
     fs::create_dir_all(out.join("gt_depth"))?;
 
     let mut rng = Rng(args.seed ^ 0x5EED_0000);
-    let scene = build_scene(&args.scene, floor_strong, &mut rng)?;
-    let poses = trajectory(frames);
+    let mut scene = build_scene(&args.scene, floor_strong, &mut rng)?;
+    scene.floor_checker = args.checker;
+    let poses = if args.scene == "backoff" {
+        trajectory_backoff(frames, args.fps)
+    } else {
+        trajectory(frames)
+    };
     let mut rays = Vec::with_capacity(WIDTH * HEIGHT);
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
@@ -1284,7 +1338,7 @@ fn main() -> Result<(), BoxError> {
         out.join("gt_poses.json"),
         serde_json::to_string(&serde_json::json!({
             "scene": args.scene,
-            "fps": FPS,
+            "fps": args.fps,
             "frames": frames,
             "width": WIDTH,
             "height": HEIGHT,
@@ -1334,7 +1388,7 @@ fn main() -> Result<(), BoxError> {
         },
         "seed": args.seed,
         "frames": frames,
-        "fps": FPS,
+        "fps": args.fps,
         "image": {
             "width": WIDTH,
             "height": HEIGHT,
