@@ -885,6 +885,33 @@ rate-limited snapshot of the whole map, and the tick's timing.
 | `timing` | `eidos:map_timing` | `frame_ms`, `map_ms` and the per-stage milliseconds of the tick |
 | `delta_log` | `eidos:map_delta_log` | the deltas since the last snapshot, merged into one, every tick (see below) |
 
+`pose.calibration` (`eidos:map_pose`) says where the camera came from and how
+settled it is: `estimated` (the node self-calibrated it), `rms_px`, `views` and
+`frames` (the tag views and opening frames of the first fit), `revision` and
+`converged`:
+
+- `revision` counts the refits the self-calibration accepted. The first fit is
+  revision 0; each accepted refit adds one, and the mapper switches to the
+  refit's intrinsics with no pose jump (the window adjustments then solve the
+  keyframes under them). A known `calibration` input is revision 0 with
+  `estimated` false.
+- `converged` is true once no further refit is expected: the refit cap of 1500
+  views was reached, or the tags stopped after a passing fit, and the latest
+  fit passed every check. It is never true for a fit that failed a check: a
+  refused refit (or fit) makes it false again until a later fit passes. A
+  converged calibration is safe to persist as the camera's calibration, so the
+  next start can use it as a known `calibration` input.
+
+Self-calibration timing: the first fit is made as soon as the tag views are
+diverse (about 6 s of tags at 120 fps), so the node poses from then on. The
+node keeps feeding the calibrator the tags while it may still refit, at 1000
+views and at 1500, and whenever the tags stop after views were added. A refit
+fits every view from Zhang's start (the same fit as the first, on more views),
+and replaces the camera only when it passes the checks, its held-out error is no larger than the
+current calibration's on the same views, and it moves some intrinsic by more
+than that intrinsic's sigma. A refit that is kept leaves `revision` and the
+camera unchanged.
+
 `delta_log` is for a consumer that reads only the latest value of each port,
 so that it can miss ticks: the log holds every change since the snapshot it can
 start from. Its `from_seq` and `to_seq` are the first and last delta sequence

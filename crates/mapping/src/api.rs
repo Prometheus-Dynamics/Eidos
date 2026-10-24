@@ -217,6 +217,12 @@ pub struct CalibrationInfo {
     pub frames: usize,
     /// The parameters' uncertainty, once the calibration reports one.
     pub uncertainty: Option<CalibrationUncertainty>,
+    /// Accepted refits of the self-calibration so far (0 after the first fit,
+    /// and for a known calibration).
+    pub revision: u32,
+    /// True once the self-calibration needs no further refit and its latest
+    /// fit passed every check (never for a refused fit).
+    pub converged: bool,
 }
 
 impl CameraSetup {
@@ -238,6 +244,8 @@ impl CameraSetup {
                 views: s.views,
                 frames: s.frames,
                 uncertainty: None,
+                revision: 0,
+                converged: false,
             },
         }
     }

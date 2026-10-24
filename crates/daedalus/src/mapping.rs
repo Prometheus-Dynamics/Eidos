@@ -813,6 +813,8 @@ impl ToValue for MapPose {
                     entry("rms_px", Value::Float(self.calibration.rms_px)),
                     entry("views", Value::Int(self.calibration.views as i64)),
                     entry("frames", Value::Int(self.calibration.frames as i64)),
+                    entry("revision", Value::Int(i64::from(self.calibration.revision))),
+                    entry("converged", Value::Bool(self.calibration.converged)),
                     // The camera: `model` is "" and the values zero before
                     // the mapper has one. `distortion` is k1..k6, p1, p2.
                     entry(
@@ -1112,8 +1114,15 @@ enum Phase {
         frames: u32,
         started_ns: i64,
     },
-    /// The mapper runs.
-    Mapping(Box<mapping::LiveMapper>),
+    /// The mapper runs. `refiner` keeps the self-calibration fed with the
+    /// tags while it may still refit (until it converges); `revision` and
+    /// `converged` are its state, reported with each pose.
+    Mapping {
+        mapper: Box<mapping::LiveMapper>,
+        refiner: Option<Box<mapping::TagCalibrator>>,
+        revision: u32,
+        converged: bool,
+    },
 }
 
 /// `mapping.live_map`'s state: the mapper, its build key and the reused
@@ -1459,10 +1468,15 @@ pub fn mapping_live_map(
 
     if matches!(state.phase, Phase::Idle) {
         state.phase = match key.calibration {
-            Some(calibration) => Phase::Mapping(Box::new(mapping::LiveMapper::new(
-                mapper_config(&key),
-                mapping::CameraSetup::Known(calibration.calibration()),
-            ))),
+            Some(calibration) => Phase::Mapping {
+                mapper: Box::new(mapping::LiveMapper::new(
+                    mapper_config(&key),
+                    mapping::CameraSetup::Known(calibration.calibration()),
+                )),
+                refiner: None,
+                revision: 0,
+                converged: false,
+            },
             None => calibrating(&key, t_ns),
         };
     }
@@ -1490,10 +1504,19 @@ pub fn mapping_live_map(
     let waiting = match step {
         None => None,
         Some((Ok(mapping::CalibrationStep::Fitted(fit)), _, _)) => {
-            state.phase = Phase::Mapping(Box::new(mapping::LiveMapper::new(
-                mapper_config(&key),
-                mapping::CameraSetup::Estimated(fit),
-            )));
+            let refiner = match std::mem::take(&mut state.phase) {
+                Phase::Calibrating { calibrator, .. } => Some(calibrator),
+                _ => None,
+            };
+            state.phase = Phase::Mapping {
+                mapper: Box::new(mapping::LiveMapper::new(
+                    mapper_config(&key),
+                    mapping::CameraSetup::Estimated(fit),
+                )),
+                refiner,
+                revision: 0,
+                converged: false,
+            };
             None
         }
         Some((Ok(mapping::CalibrationStep::Collecting { status }), frames, seconds)) => {
@@ -1531,9 +1554,31 @@ pub fn mapping_live_map(
         return Ok((pose, delta, None, timing, delta_log));
     }
 
-    let Phase::Mapping(mapper) = &mut state.phase else {
+    let Phase::Mapping {
+        mapper,
+        refiner,
+        revision,
+        converged,
+    } = &mut state.phase
+    else {
         unreachable!("calibration is done or not needed");
     };
+    // The self-calibration keeps its views while it may still refit: a refit
+    // due this frame replaces the mapper's camera, and once it has converged
+    // the refiner is dropped.
+    if let Some(calibrator) = refiner.as_mut() {
+        calibrator.observe(grey, tags, t_ns).map_err(map_error)?;
+        if calibrator.refit_due() {
+            if let Some(fit) = calibrator.refit().map_err(map_error)? {
+                mapper.update_calibration(fit.calibration);
+            }
+            *revision = calibrator.revision();
+        }
+        *converged = calibrator.converged();
+        if *converged {
+            *refiner = None;
+        }
+    }
     // The camera this frame is mapped with (online calibration may refine it
     // within the frame, which the next frame reports).
     let camera = mapper.camera();
@@ -1563,6 +1608,8 @@ pub fn mapping_live_map(
             pose.weak = out.weak.clone();
             pose.camera = Some(camera);
             pose.calibration = out.calibration;
+            pose.calibration.revision = *revision;
+            pose.calibration.converged = *converged;
             pose.alignment = out.alignment;
             Ok::<(), NodeError>(())
         },

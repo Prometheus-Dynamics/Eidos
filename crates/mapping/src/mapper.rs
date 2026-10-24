@@ -3521,6 +3521,20 @@ impl LiveMapper {
         self.calibration
     }
 
+    /// Replaces the camera's calibration with a refit of the same camera (see
+    /// [`TagCalibrator::refit`](crate::TagCalibrator::refit)). The next frame
+    /// tracks and maps with it, and the window adjustments then solve the
+    /// keyframes' poses and points under it, so the poses move smoothly rather
+    /// than jump. Returns the calibration it replaced.
+    pub fn update_calibration(&mut self, calibration: CameraCalibration) -> CameraCalibration {
+        let previous = self.calibration;
+        self.calibration = calibration;
+        self.k = calibration.intrinsics;
+        self.camera.calibration = calibration;
+        self.rig.cameras[0].calibration = calibration;
+        previous
+    }
+
     pub fn snapshot(&self) -> MapSnapshot {
         let to_ref = self.map.reference_from_map;
         let trajectory = self
@@ -4818,7 +4832,7 @@ pub struct MapRun {
 }
 
 /// The most views a self-calibration fits.
-const MAX_CALIBRATION_VIEWS: usize = 1500;
+pub(crate) const MAX_CALIBRATION_VIEWS: usize = 1500;
 
 /// The calibration views of the tag sightings of the opening frames, at most
 /// [`MAX_CALIBRATION_VIEWS`]. Each sighting is `(seconds, sighting)`. A tag

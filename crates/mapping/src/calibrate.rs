@@ -9,15 +9,15 @@
 //! several tilts and in-plane rotations. A window that is still too narrow
 //! keeps collecting until the caller's cap (frames or seconds), where the fit
 //! is tried on whatever it has. A fit is accepted only when it passes the
-//! checks of [`check_fit`]; a refusal says which check failed.
+//! checks of `check_fit`; a refusal says which check failed.
 
 use std::collections::BTreeMap;
 
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
-    CameraCalibrationFit, CameraPrior, LensModel, Point2, calibrate_camera, estimate_homography,
-    fit_view_pose, square_object_corners,
+    CameraCalibrationFit, CameraPrior, LensModel, Point2, calibrate_camera, calibrate_camera_from,
+    estimate_homography, fit_view_pose, square_object_corners,
 };
 use eidos_core::BufferPool;
 use eidos_core::catalog::OpParams;
@@ -25,7 +25,9 @@ use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_detectors::catalog::TrackedDetectorParams;
 
 use crate::api::{FitQuality, GreyView, MapError, SelfCalibration};
-use crate::mapper::{Sighting, calibration_views, detect_tags, lease, sightings_of};
+use crate::mapper::{
+    MAX_CALIBRATION_VIEWS, Sighting, calibration_views, detect_tags, lease, sightings_of,
+};
 
 /// Every this-th view is held out of the fit to choose the lens model.
 const HELD_OUT_EVERY: usize = 4;
@@ -60,8 +62,10 @@ const WINDOW_MIN_TILT_DEG: f64 = 30.0;
 /// foreshortened along), degrees.
 const WINDOW_MIN_TILT_SPREAD_DEG: f64 = 20.0;
 
-/// Views the window collects before its first fit, while the tags are seen.
-const WINDOW_TARGET_VIEWS: usize = 1000;
+/// Views at which the fit is refined, while the tags are still seen: the
+/// first refit at 1000 views, the second at the view cap (1500). The first
+/// fit is made as soon as the window is diverse, so mapping starts early.
+const REFIT_VIEWS: [usize; 2] = [1000, 1500];
 
 /// Views added after a refused fit before the window tries again.
 const RETRY_VIEWS: usize = 25;
@@ -151,6 +155,16 @@ pub struct TagCalibrator {
     attempted_views: Option<usize>,
     /// Why the last fit was refused, until a fit passes.
     refusal: Option<String>,
+    /// The accepted calibration (the first fit, then each accepted refit).
+    current: Option<SelfCalibration>,
+    /// Accepted refits so far (`current.revision` counts them too).
+    revision: u32,
+    /// Refit attempts so far (an index into `REFIT_VIEWS`).
+    refits: usize,
+    /// Views the last refit attempt used.
+    refit_views: usize,
+    /// Whether the last fit or refit passed every check.
+    last_passed: bool,
 }
 
 impl TagCalibrator {
@@ -170,6 +184,11 @@ impl TagCalibrator {
             diversity: Diversity::default(),
             attempted_views: None,
             refusal: None,
+            current: None,
+            revision: 0,
+            refits: 0,
+            refit_views: 0,
+            last_passed: false,
             config,
         }
     }
@@ -232,18 +251,9 @@ impl TagCalibrator {
                 return Ok(CalibrationStep::Collecting { status: reason });
             }
             let tags_stopped = self.seconds_since_view() >= TAG_LOSS_SECONDS;
-            // Views keep arriving while the tags are seen: the fit waits for
-            // the target count or for the tags to stop, not for the first
-            // diverse 250 views (see WINDOW_TARGET_VIEWS).
-            let target = diversity.views >= WINDOW_TARGET_VIEWS;
-            let due = match self.attempted_views {
-                None => target || tags_stopped,
-                Some(views) => {
-                    (target && views < WINDOW_TARGET_VIEWS)
-                        || diversity.views >= views + RETRY_VIEWS
-                        || (tags_stopped && diversity.views != views)
-                }
-            };
+            let due = self.attempted_views.is_none_or(|views| {
+                diversity.views >= views + RETRY_VIEWS || (tags_stopped && diversity.views != views)
+            });
             if !due {
                 let cause = self.refusal.as_deref().unwrap_or("not tried");
                 return Ok(CalibrationStep::Collecting {
@@ -258,12 +268,15 @@ impl TagCalibrator {
         match self.fit() {
             Ok(fit) => {
                 self.refusal = None;
+                self.last_passed = true;
+                self.current = Some(fit.clone());
                 Ok(CalibrationStep::Fitted(fit))
             }
             Err(error) if cap => Err(error),
             Err(error) => {
                 let status = format!("fit refused: {error}");
                 self.refusal = Some(error.to_string());
+                self.last_passed = false;
                 Ok(CalibrationStep::Collecting { status })
             }
         }
@@ -281,6 +294,99 @@ impl TagCalibrator {
     /// diversity test.
     pub fn finish(self) -> Result<SelfCalibration, MapError> {
         self.fit()
+    }
+
+    /// The accepted calibration: the first fit, then each accepted refit.
+    pub fn current(&self) -> Option<&SelfCalibration> {
+        self.current.as_ref()
+    }
+
+    /// Accepted refits so far (0 after the first fit).
+    pub fn revision(&self) -> u32 {
+        self.revision
+    }
+
+    /// Whether a refit is due: the first refit at `REFIT_VIEWS` views, the
+    /// next at the next target, and a last one when the tags stop with views
+    /// added since the previous refit. Never before the first fit.
+    pub fn refit_due(&self) -> bool {
+        if self.current.is_none() {
+            return false;
+        }
+        let views = self.diversity.views;
+        let target = REFIT_VIEWS
+            .get(self.refits)
+            .is_some_and(|&target| views >= target);
+        target || (self.seconds_since_view() >= TAG_LOSS_SECONDS && views > self.refit_views)
+    }
+
+    /// True once no further refit is expected and the latest fit passed every
+    /// check: the view cap was reached, or the tags stopped after a passing
+    /// fit. False while a refit is due, and after a refused fit.
+    pub fn converged(&self) -> bool {
+        self.current.is_some()
+            && self.last_passed
+            && !self.refit_due()
+            && (self.refit_views >= MAX_CALIBRATION_VIEWS
+                || self.seconds_since_view() >= TAG_LOSS_SECONDS)
+    }
+
+    /// Refits the camera from every view so far, warm-started from the
+    /// accepted calibration. The new fit replaces it only when it passes the
+    /// checks of `check_fit`, its held-out error is no larger than the
+    /// current calibration's on the same held-out views, and it moves the
+    /// intrinsics by more than their sigmas. Returns the accepted calibration
+    /// (its `revision` is then one more), or `None` when it is kept.
+    pub fn refit(&mut self) -> Result<Option<SelfCalibration>, MapError> {
+        let Some(current) = self.current.clone() else {
+            return Ok(None);
+        };
+        let (width, height) = (self.config.width, self.config.height);
+        let views = calibration_views(self.config.tag_size_m, width, height, &self.sightings);
+        self.refits += 1;
+        self.refit_views = self.diversity.views;
+        let lens = current.calibration.lens_model;
+        let start = current.calibration;
+        let config = camera_config(lens, None);
+        let Ok(fit) = calibrate_camera_from(&views, config, None) else {
+            self.last_passed = false;
+            return Ok(None);
+        };
+        let Ok(quality) = check_fit(&fit, &views, lens, width, height, None) else {
+            self.last_passed = false;
+            return Ok(None);
+        };
+        self.last_passed = true;
+        let (training, held) = split_held_out(&views);
+        let new_held = calibrate_camera_from(&training, config, None)
+            .ok()
+            .and_then(|t| held_out_rms(&held, &t.calibration));
+        let current_held = held_out_rms(&held, &start);
+        let better = matches!((new_held, current_held), (Some(n), Some(c)) if n <= c);
+        let (Some(sigma), k, old) = (
+            fit.intrinsics_sigma(),
+            fit.calibration.intrinsics,
+            start.intrinsics,
+        ) else {
+            return Ok(None);
+        };
+        let moved = (k.fx - old.fx).abs() > sigma.fx
+            || (k.fy - old.fy).abs() > sigma.fy
+            || (k.cx - old.cx).abs() > sigma.cx
+            || (k.cy - old.cy).abs() > sigma.cy;
+        if !(better && moved) {
+            return Ok(None);
+        }
+        self.revision += 1;
+        let next = SelfCalibration {
+            calibration: fit.calibration,
+            rms_px: fit.rms,
+            views: views.len(),
+            frames: self.observed,
+            quality,
+        };
+        self.current = Some(next.clone());
+        Ok(Some(next))
     }
 
     fn fit(&self) -> Result<SelfCalibration, MapError> {

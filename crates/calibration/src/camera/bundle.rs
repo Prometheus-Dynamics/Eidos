@@ -191,6 +191,18 @@ pub fn calibrate_camera(
     views: &[CalibrationView],
     config: CameraCalibrationConfig,
 ) -> Result<CameraCalibrationFit, CalibrationSolveError> {
+    calibrate_camera_from(views, config, None)
+}
+
+/// [`calibrate_camera`] started from `start` (its intrinsics and lens
+/// coefficients, which are used when they are of `config.lens_model`) instead
+/// of Zhang's closed form and zero distortion. A prior in `config` takes
+/// precedence over `start`.
+pub fn calibrate_camera_from(
+    views: &[CalibrationView],
+    config: CameraCalibrationConfig,
+    start: Option<&CameraCalibration>,
+) -> Result<CameraCalibrationFit, CalibrationSolveError> {
     if views.len() < config.min_views {
         return Err(CalibrationSolveError::InsufficientViews {
             required: config.min_views,
@@ -211,15 +223,8 @@ pub fn calibrate_camera(
         other => other,
     };
 
-    let mut homographies = Vec::with_capacity(views.len());
-    for view in views {
-        let pairs: Vec<([f64; 2], [f64; 2])> = view
-            .points
-            .iter()
-            .map(|pair| ([pair.object.x, pair.object.y], [pair.image.x, pair.image.y]))
-            .collect();
-        homographies.push(dlt_homography(&pairs).ok_or(CalibrationSolveError::DegenerateGeometry)?);
-    }
+    let homographies = view_homographies(views)?;
+    let start = start.filter(|s| s.lens_model == config.lens_model);
 
     let nd = match config.lens_model {
         LensModel::Pinhole => 5,
@@ -235,10 +240,19 @@ pub fn calibrate_camera(
                 distortion_values(&prior.calibration.distortion, config.lens_model),
             )
         }
-        None => (
-            zhang_intrinsics(&homographies)?,
-            core::iter::repeat_n(0.0, nd).collect(),
-        ),
+        None => match start {
+            Some(start) => {
+                let k = start.intrinsics;
+                (
+                    [k.fx, k.fy, k.cx, k.cy],
+                    distortion_values(&start.distortion, config.lens_model),
+                )
+            }
+            None => (
+                zhang_intrinsics(&homographies)?,
+                core::iter::repeat_n(0.0, nd).collect(),
+            ),
+        },
     };
     let mut poses = Vec::with_capacity(views.len());
     match prior {
@@ -336,6 +350,22 @@ pub fn calibrate_camera(
         converged: outcome.converged,
         covariance,
     })
+}
+
+/// The homography of each view's points (object plane to image).
+fn view_homographies(
+    views: &[CalibrationView],
+) -> Result<Vec<[[f64; 3]; 3]>, CalibrationSolveError> {
+    let mut homographies = Vec::with_capacity(views.len());
+    for view in views {
+        let pairs: Vec<([f64; 2], [f64; 2])> = view
+            .points
+            .iter()
+            .map(|pair| ([pair.object.x, pair.object.y], [pair.image.x, pair.image.y]))
+            .collect();
+        homographies.push(dlt_homography(&pairs).ok_or(CalibrationSolveError::DegenerateGeometry)?);
+    }
+    Ok(homographies)
 }
 
 /// The pose of one view under a fixed camera, from its own homography and

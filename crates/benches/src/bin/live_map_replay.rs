@@ -408,6 +408,9 @@ fn run(args: Args) -> Result<(), BoxError> {
 
     // The camera: fixed from a file, or estimated from the opening frames
     // (replayed below, since the live run starts again from frame 0).
+    // The self-calibration kept for refits (with the index of its last opening
+    // frame): the live run feeds it the frames after that one, as the node does.
+    let mut refiner: Option<(TagCalibrator, usize)> = None;
     let setup = match &args.intrinsics {
         Some(path) => {
             let lens = args
@@ -454,10 +457,12 @@ fn run(args: Args) -> Result<(), BoxError> {
             let mut pixels = vec![0u8; size];
             // The window closes on the views' diversity; --calib-frames caps it.
             let mut fitted = None;
+            let mut last_index = 0;
             for index in 0..args.calib_frames {
                 if !reader.next(&mut pixels) {
                     break;
                 }
+                last_index = index;
                 let t_ns = (index as f64 * 1e9 / args.fps).round() as i64;
                 calibrator.observe(grey_view(&pixels, args.width, args.height), None, t_ns)?;
                 let cap = index + 1 == args.calib_frames;
@@ -468,7 +473,10 @@ fn run(args: Args) -> Result<(), BoxError> {
             }
             let d = calibrator.diversity();
             let fit = match fitted {
-                Some(fit) => fit,
+                Some(fit) => {
+                    refiner = Some((calibrator, last_index));
+                    fit
+                }
                 None => calibrator.finish()?,
             };
             let k = fit.calibration.intrinsics;
@@ -573,6 +581,34 @@ fn run(args: Args) -> Result<(), BoxError> {
             Some(detections) => input.with_tags(detections),
             None => input,
         };
+        if let Some((calibrator, fitted_index)) = refiner.as_mut()
+            && frame > *fitted_index
+        {
+            let t_ns = (frame as f64 * 1e9 / args.fps).round() as i64;
+            calibrator.observe(grey_view(&pixels, args.width, args.height), None, t_ns)?;
+            if calibrator.refit_due()
+                && let Some(fit) = calibrator.refit()?
+            {
+                let k = fit.calibration.intrinsics;
+                eprintln!(
+                    "refit {} at frame {frame}: {} views, fx {:.1} fy {:.1} cx {:.1} cy {:.1}",
+                    calibrator.revision(),
+                    fit.views,
+                    k.fx,
+                    k.fy,
+                    k.cx,
+                    k.cy
+                );
+                mapper.update_calibration(fit.calibration);
+            }
+            if calibrator.converged() {
+                eprintln!(
+                    "converged at frame {frame} (revision {})",
+                    calibrator.revision()
+                );
+                refiner = None;
+            }
+        }
         let output = mapper.process(input)?;
         for t in output.observed {
             use std::fmt::Write as _;
