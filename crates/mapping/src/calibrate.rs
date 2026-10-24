@@ -60,6 +60,9 @@ const WINDOW_MIN_TILT_DEG: f64 = 30.0;
 /// foreshortened along), degrees.
 const WINDOW_MIN_TILT_SPREAD_DEG: f64 = 20.0;
 
+/// Views the window collects before its first fit, while the tags are seen.
+const WINDOW_TARGET_VIEWS: usize = 1000;
+
 /// Views added after a refused fit before the window tries again.
 const RETRY_VIEWS: usize = 25;
 
@@ -229,9 +232,18 @@ impl TagCalibrator {
                 return Ok(CalibrationStep::Collecting { status: reason });
             }
             let tags_stopped = self.seconds_since_view() >= TAG_LOSS_SECONDS;
-            let due = self.attempted_views.is_none_or(|views| {
-                diversity.views >= views + RETRY_VIEWS || (tags_stopped && diversity.views != views)
-            });
+            // Views keep arriving while the tags are seen: the fit waits for
+            // the target count or for the tags to stop, not for the first
+            // diverse 250 views (see WINDOW_TARGET_VIEWS).
+            let target = diversity.views >= WINDOW_TARGET_VIEWS;
+            let due = match self.attempted_views {
+                None => target || tags_stopped,
+                Some(views) => {
+                    (target && views < WINDOW_TARGET_VIEWS)
+                        || diversity.views >= views + RETRY_VIEWS
+                        || (tags_stopped && diversity.views != views)
+                }
+            };
             if !due {
                 let cause = self.refusal.as_deref().unwrap_or("not tried");
                 return Ok(CalibrationStep::Collecting {
@@ -830,6 +842,7 @@ mod tests {
             )
         };
         feed(&mut c, 240, 30.0, 6, pose);
+        silence(&mut c, 2.0, 30.0);
         let CalibrationStep::Fitted(fit) = c.step(false).expect("step") else {
             panic!("a diverse window stayed open: {:?}", c.diversity());
         };
@@ -837,6 +850,16 @@ mod tests {
         assert!((k.fx - F).abs() < 0.01 * F, "fx {}", k.fx);
         assert!((k.fy - F).abs() < 0.01 * F, "fy {}", k.fy);
         assert!(fit.quality.held_out_px < 0.1, "{:?}", fit.quality);
+    }
+
+    /// Feeds `seconds` of frames without tags at `fps`, so the tags are taken
+    /// to have stopped.
+    fn silence(c: &mut TagCalibrator, seconds: f64, fps: f64) {
+        let last = c.last_ns;
+        for frame in 1..=(seconds * fps).round() as usize {
+            let t_ns = last + (frame as f64 * 1e9 / fps).round() as i64;
+            c.record(t_ns, Vec::new());
+        }
     }
 
     /// Feeds a diverse window (as `a_diverse_window_is_accepted`) with each
@@ -878,16 +901,17 @@ mod tests {
     fn a_refused_fit_keeps_its_cause_after_the_tags_stop() {
         let mut c = calibrator();
         feed_jittered(&mut c, 2.0);
+        // The tags are still seen, so the window waits for its view target.
+        let CalibrationStep::Collecting { .. } = c.step(false).expect("step") else {
+            panic!("a jittered window was fitted while the tags were seen");
+        };
+        silence(&mut c, 2.0, 30.0);
         let CalibrationStep::Collecting { status } = c.step(false).expect("step") else {
             panic!("a jittered window was fitted");
         };
         assert!(status.contains("focal length uncertain"), "{status}");
-        // Two seconds without tags add no views, so no new fit is tried.
-        let last = c.last_ns;
-        for frame in 1..=240usize {
-            let t_ns = last + (frame as f64 * 1e9 / 30.0).round() as i64;
-            c.record(t_ns, Vec::new());
-        }
+        // Two more seconds without tags add no views, so no new fit is tried.
+        silence(&mut c, 2.0, 30.0);
         let CalibrationStep::Collecting { status } = c.step(false).expect("step") else {
             panic!("a jittered window was fitted after the tags stopped");
         };

@@ -4659,7 +4659,7 @@ pub struct MapRun {
 }
 
 /// The most views a self-calibration fits.
-const MAX_CALIBRATION_VIEWS: usize = 250;
+const MAX_CALIBRATION_VIEWS: usize = 1500;
 
 /// The calibration views of the tag sightings of the opening frames, at most
 /// [`MAX_CALIBRATION_VIEWS`]. Each sighting is `(seconds, sighting)`. A tag
