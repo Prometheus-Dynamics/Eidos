@@ -23,6 +23,9 @@ use eidos_calibration::{
     CameraCalibration, Point3, Se3Transform, project_camera_point_checked, se3_compose, se3_inverse,
 };
 
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+
 use crate::EidosResult;
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::GreyImage;

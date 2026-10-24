@@ -467,10 +467,8 @@ fn main() -> Result<(), BoxError> {
         let converged = depth.valid_count();
         for &index in filter.active_indices() {
             let index = index as usize;
-            if depth.depth[index] > 0.0 {
-                if let Some(age) = filter.seed_age(index) {
-                    ages_here.push(f64::from(age));
-                }
+            if let (true, Some(age)) = (depth.depth[index] > 0.0, filter.seed_age(index)) {
+                ages_here.push(f64::from(age));
             }
         }
         let median_age = percentile(&ages_here, 0.5);
