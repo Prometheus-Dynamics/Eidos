@@ -55,6 +55,10 @@ name = "dense_map_replay"
 path = "src/bin/dense_map_replay.rs"
 
 [[bin]]
+name = "semidense_replay"
+path = "src/bin/semidense_replay.rs"
+
+[[bin]]
 name = "synth_scene"
 path = "src/bin/synth_scene.rs"
 
