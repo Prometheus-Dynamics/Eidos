@@ -1055,25 +1055,18 @@ fn kb_lanes<F: F32x>(
         // `atan_f32`: every reduction evaluated, the right one selected.
         let big = r.gt_mask(t3);
         let mid = r.gt_mask(t1);
-        let poly = |a: F| {
-            let z = a.mul(a);
-            let p = c(8.053_744_5e-2)
-                .mul(z)
-                .sub(c(1.387_768_6e-1))
-                .mul(z)
-                .add(c(1.997_771_1e-1))
-                .mul(z)
-                .sub(c(3.333_295e-1));
-            a.add(a.mul(z).mul(p))
-        };
         let arg_big = one.div(r.max(t3));
         let rm = r.min(t3);
         let arg_mid = rm.sub(one).div(rm.add(one));
         let arg_small = r.min(t1);
         let theta = F::select(
             big,
-            half_pi.sub(poly(arg_big)),
-            F::select(mid, quarter_pi.add(poly(arg_mid)), poly(arg_small)),
+            half_pi.sub(atan_reduced_lanes(arg_big)),
+            F::select(
+                mid,
+                quarter_pi.add(atan_reduced_lanes(arg_mid)),
+                atan_reduced_lanes(arg_small),
+            ),
         );
         let t2 = theta.mul(theta);
         let t4 = t2.mul(t2);
@@ -1094,6 +1087,24 @@ fn kb_lanes<F: F32x>(
     for i in lo..BLOCK_VOXELS {
         [u_out[i], v_out[i]] = f.uv(px[i], py[i], pz[i]);
     }
+}
+
+/// [`atan_reduced`] on the lanes `F` (the same operations, in the same
+/// order). A function of its own, not a closure: the closure was called
+/// rather than inlined into the target-feature entry point, so each lane
+/// intrinsic in it was a call too (about 8x slower than the scalar block).
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[inline(always)]
+fn atan_reduced_lanes<F: F32x>(a: F) -> F {
+    let z = a.mul(a);
+    let p = F::splat(8.053_744_5e-2)
+        .mul(z)
+        .sub(F::splat(1.387_768_6e-1))
+        .mul(z)
+        .add(F::splat(1.997_771_1e-1))
+        .mul(z)
+        .sub(F::splat(3.333_295e-1));
+    a.add(a.mul(z).mul(p))
 }
 
 const TAN_PI_8: f32 = 0.414_213_56;
