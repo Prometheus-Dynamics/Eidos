@@ -343,6 +343,15 @@ fn the_camera_is_reported_known_or_estimated() {
     assert_eq!(camera.intrinsics.fx, 500.0);
     assert_eq!(camera.lens_model, eidos_calibration::LensModel::Pinhole);
     assert!(!pose.calibration.estimated);
+    // The image size the intrinsics are for, and the self-calibration state.
+    assert_eq!(
+        (pose.calibration.width, pose.calibration.height),
+        (WIDTH as usize, HEIGHT as usize)
+    );
+    assert_eq!(
+        (pose.calibration.revision, pose.calibration.converged),
+        (0, false)
+    );
 
     let mut state = MappingState::default();
     // A fixed pinhole, so the lens choice does not decide the test.

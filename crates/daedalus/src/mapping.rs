@@ -815,6 +815,8 @@ impl ToValue for MapPose {
                     entry("frames", Value::Int(self.calibration.frames as i64)),
                     entry("revision", Value::Int(i64::from(self.calibration.revision))),
                     entry("converged", Value::Bool(self.calibration.converged)),
+                    entry("width", Value::Int(self.calibration.width as i64)),
+                    entry("height", Value::Int(self.calibration.height as i64)),
                     // The camera: `model` is "" and the values zero before
                     // the mapper has one. `distortion` is k1..k6, p1, p2.
                     entry(
@@ -1582,6 +1584,7 @@ pub fn mapping_live_map(
     // The camera this frame is mapped with (online calibration may refine it
     // within the frame, which the next frame reports).
     let camera = mapper.camera();
+    let (frame_width, frame_height) = (grey.width, grey.height);
     let input = mapping::FrameInput::new(t_ns, grey);
     let input = match tags {
         Some(tags) => input.with_tags(tags),
@@ -1610,6 +1613,8 @@ pub fn mapping_live_map(
             pose.calibration = out.calibration;
             pose.calibration.revision = *revision;
             pose.calibration.converged = *converged;
+            pose.calibration.width = frame_width;
+            pose.calibration.height = frame_height;
             pose.alignment = out.alignment;
             Ok::<(), NodeError>(())
         },

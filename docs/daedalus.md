@@ -887,8 +887,13 @@ rate-limited snapshot of the whole map, and the tick's timing.
 
 `pose.calibration` (`eidos:map_pose`) says where the camera came from and how
 settled it is: `estimated` (the node self-calibrated it), `rms_px`, `views` and
-`frames` (the tag views and opening frames of the first fit), `revision` and
-`converged`:
+`frames` (the tag views and opening frames of the first fit), `revision`,
+`converged`, `width` and `height`:
+
+- `width` and `height` are the image size the intrinsics are for: the size of
+  the frames the mapper calibrated on and runs on (0 until the mapper has seen a
+  frame). Store a calibration per frame size, as HeliOS does; a refit keeps the
+  size of its frames, so `revision` and `converged` apply to that size only.
 
 - `revision` counts the refits the self-calibration accepted. The first fit is
   revision 0; each accepted refit adds one, and the mapper switches to the

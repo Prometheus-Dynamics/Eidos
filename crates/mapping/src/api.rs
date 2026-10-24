@@ -223,6 +223,10 @@ pub struct CalibrationInfo {
     /// True once the self-calibration needs no further refit and its latest
     /// fit passed every check (never for a refused fit).
     pub converged: bool,
+    /// The image size the intrinsics are for: the size of the frames the
+    /// mapper runs on (0 until a frame is seen).
+    pub width: usize,
+    pub height: usize,
 }
 
 impl CameraSetup {
@@ -246,6 +250,8 @@ impl CameraSetup {
                 uncertainty: None,
                 revision: 0,
                 converged: false,
+                width: 0,
+                height: 0,
             },
         }
     }
