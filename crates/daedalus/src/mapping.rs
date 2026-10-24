@@ -1092,6 +1092,9 @@ struct BuildKey {
     /// The lens the self-calibration estimates (`None`: chosen from the
     /// views); unused once there is a calibration.
     lens: Option<eidos_calibration::LensModel>,
+    /// The self-calibration's prior at the frame size (`None`: no prior);
+    /// unused once there is a calibration.
+    prior: Option<eidos_calibration::CameraPrior>,
     layout: Option<KnownTagPoses>,
     extrinsics: Option<CameraExtrinsics>,
 }
@@ -1133,6 +1136,30 @@ pub struct MappingState {
     log: mapping::DeltaLog,
     log_scratch: mapping::MapDelta,
     logs: OutputPool<MapDeltaLog>,
+}
+
+/// The prior the self-calibration starts from: the uncalibrated camera's
+/// `prior`, at the frame size. `None` when there is none, or when the prior's
+/// lens is not the one the self-calibration estimates (`lens`).
+fn self_cal_prior(
+    calibration: Option<&CameraCalibration>,
+    lens: Option<eidos_calibration::LensModel>,
+    width: u32,
+    height: u32,
+) -> Result<Option<eidos_calibration::CameraPrior>, NodeError> {
+    let Some(camera) = calibration.filter(|camera| !camera.is_calibrated()) else {
+        return Ok(None);
+    };
+    let Some(spec) = camera.prior else {
+        return Ok(None);
+    };
+    if camera.lens == crate::aruco::Lens::Unknown {
+        return Ok(None);
+    }
+    let prior = spec
+        .to_calibration_prior(camera.lens.lens_model(), width, height)
+        .map_err(NodeError::Handler)?;
+    Ok((lens == Some(prior.calibration.lens_model)).then_some(prior))
 }
 
 /// The lens model the self-calibration estimates: the config's when it fixes
@@ -1234,6 +1261,7 @@ fn calibrating(key: &BuildKey, t_ns: i64) -> Phase {
             lens: key.lens,
             width: key.width as usize,
             height: key.height as usize,
+            prior: key.prior,
         })),
         frames: 0,
         started_ns: t_ns,
@@ -1375,8 +1403,9 @@ pub fn mapping_live_map(
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node
     // self-calibrates, with its lens as the hint.
     let lens = self_cal_lens(&config, calibration.as_ref());
-    let calibration = calibration.filter(CameraCalibration::is_calibrated);
     let (width, height) = frame_size(&frame);
+    let prior = self_cal_prior(calibration.as_ref(), lens, width, height)?;
+    let calibration = calibration.filter(CameraCalibration::is_calibrated);
     let image = GreyImage::from_frame(&frame).map_err(node_error)?;
     let grey = mapping::GreyView {
         data: image.data(),
@@ -1399,6 +1428,7 @@ pub fn mapping_live_map(
             && key.height == height
             && key.calibration == calibration
             && key.lens == lens
+            && key.prior == prior
             && key.layout == layout
             && key.extrinsics == extrinsics
     });
@@ -1409,6 +1439,7 @@ pub fn mapping_live_map(
             height,
             calibration,
             lens,
+            prior,
             layout,
             extrinsics,
         };
@@ -1590,9 +1621,80 @@ mod tests {
             height: 400,
             calibration: None,
             lens: None,
+            prior: None,
             layout: None,
             extrinsics: None,
         }
+    }
+
+    /// An uncalibrated fisheye input with a prior taken at 1280 x 800, read
+    /// as the node reads it.
+    fn prior_input(json: &str) -> CameraCalibration {
+        serde_json::from_str(json).expect("a camera calibration")
+    }
+
+    /// The self-calibration's prior: the input's prior at the frame's size,
+    /// with the defaults of its sigmas, and only when its lens is the one
+    /// the self-calibration estimates.
+    #[test]
+    fn a_prior_is_scaled_to_the_frame_when_its_lens_is_estimated() {
+        let input = prior_input(
+            r#"{"lens": "fisheye", "fx": 0, "fy": 0,
+                "prior": {"fx": 566.0, "fy": 565.0, "cx": 627.0, "cy": 352.0,
+                          "k1": -0.0156, "width": 1280, "height": 800}}"#,
+        );
+        let lens = Some(eidos_calibration::LensModel::Fisheye);
+        let prior = self_cal_prior(Some(&input), lens, 640, 400)
+            .expect("a prior")
+            .expect("the prior is used");
+        let k = prior.calibration.intrinsics;
+        assert!(
+            (k.fx - 283.0).abs() < 1e-9 && (k.cx - 313.5).abs() < 1e-9,
+            "{k:?}"
+        );
+        assert!(
+            (k.fy - 282.5).abs() < 1e-9 && (k.cy - 176.0).abs() < 1e-9,
+            "{k:?}"
+        );
+        assert_eq!(prior.calibration.distortion.k1, -0.0156);
+        assert_eq!(prior.focal_sigma, 0.05);
+        assert_eq!(prior.principal_sigma, [0.02 * 640.0, 0.02 * 400.0]);
+        assert_eq!(prior.distortion_sigma, 0.05);
+
+        let pinhole = Some(eidos_calibration::LensModel::Pinhole);
+        assert!(
+            self_cal_prior(Some(&input), pinhole, 640, 400)
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            self_cal_prior(Some(&input), None, 640, 400)
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    /// A calibrated camera, or a prior without focal lengths, has no prior
+    /// for the self-calibration to use; a prior with a zero sigma is an error.
+    #[test]
+    fn a_calibrated_camera_or_a_broken_prior_gives_no_prior() {
+        let lens = Some(eidos_calibration::LensModel::Fisheye);
+        let calibrated = prior_input(
+            r#"{"lens": "fisheye", "fx": 500, "fy": 500, "cx": 320, "cy": 200,
+                "width": 640, "height": 400,
+                "prior": {"fx": 566.0, "fy": 565.0, "cx": 627.0, "cy": 352.0}}"#,
+        );
+        assert!(
+            self_cal_prior(Some(&calibrated), lens, 640, 400)
+                .unwrap()
+                .is_none()
+        );
+        let no_focal = prior_input(r#"{"lens": "fisheye", "prior": {"cx": 627.0}}"#);
+        assert!(self_cal_prior(Some(&no_focal), lens, 640, 400).is_err());
+        let zero_sigma = prior_input(
+            r#"{"lens": "fisheye", "prior": {"fx": 566.0, "fy": 565.0, "sigma": 0.0}}"#,
+        );
+        assert!(self_cal_prior(Some(&zero_sigma), lens, 640, 400).is_err());
     }
 
     fn field<'a>(value: &'a Value, name: &str) -> &'a Value {

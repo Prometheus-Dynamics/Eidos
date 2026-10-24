@@ -499,6 +499,9 @@ pub enum CalibrationSolveError {
     UnconnectedCamera {
         camera: usize,
     },
+    /// A camera prior whose sigmas are not positive and finite, or whose
+    /// values are not finite (see [`crate::CameraPrior`]).
+    InvalidPrior,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

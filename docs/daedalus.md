@@ -236,6 +236,24 @@ chooses the lens from the views. The node takes
 it by value: it is a small `Copy` struct, so each frame copies it and
 allocates nothing.
 
+**Prior.** An uncalibrated camera (`fx` or `fy` 0) may carry a `prior`: a
+camera of the same make and lens, for `mapping.live_map`'s self-calibration to
+start from and be pulled toward. It is not this unit's calibration, so it is
+never applied as one (the pose nodes still solve nothing for it). JSON:
+`"prior": {"fx": 566.5, "fy": 565.4, "cx": 627.3, "cy": 351.8, "k1": -0.0156,
+"k2": 0.0281, "k3": -0.0134, "k4": 0.0015, "width": 1280, "height": 800,
+"sigma": 0.05, "sigma_principal": 0.02, "sigma_distortion": 0.05}`. Its
+intrinsics and lens coefficients are at `width` x `height` (0: the frame's
+size, no scaling) and use the camera's `lens`; the prior is scaled to the frame
+(`fx` and `cx` with the width, `fy` and `cy` with the height). The sigmas are
+1-sigma: `sigma` is relative, for `fx` and `fy` (default 0.05);
+`sigma_principal` is a fraction of the image size, for `cx` and `cy` (default
+0.02, 2 % of the width and the height); `sigma_distortion` is absolute, for each
+lens coefficient (default 0.05). A prior with `fx` or `fy` 0, or with a sigma
+not above 0, is an error (the node reports it). A calibrated camera ignores
+it. Without a `prior` the self-calibration starts from Zhang's closed form and
+has no pull.
+
 **Uncalibrated.** The pose nodes never assume a camera: without a
 `camera` input, with `fx` or `fy` 0, or with any non-finite camera value,
 nothing is solved. `solutions.status` (and `camera_pose.status`) is then
@@ -922,6 +940,32 @@ error (every fourth view fitted out) is at most 1 px. A refused fit keeps
 collecting; at a cap it starts a new window. The reason on each `pose` says the
 window's state (`calibrating k/N frames, t/T s: ...`), and a refusal's check is
 in it (`fit refused: ...`).
+
+With a `prior` on the uncalibrated `calibration` input, the fit starts from the
+prior's intrinsics and lens coefficients, each view's pose is refined under the
+prior's camera (the closed-form pose of a homography is too rough to start
+from), and Gaussian residuals pull fx, fy, cx, cy and each lens coefficient
+toward the prior with the sigmas above, each residual scaled by the detector's
+0.35 px corner noise. The covariance includes the prior (it is the data's
+covariance with the prior's precision added), so the focal-length check
+measures what the views and the prior together pin down. The window's diversity
+gates are unchanged; the prior changes what the fit can conclude from them. A
+prior of the other lens model is not used.
+
+Measured on a simulated scene (true camera: OV9782 fisheye, 1280 x 800, fx
+566.5, fy 565.4, cx 627.3, cy 351.8, 0.35 px corner noise, steep tilts; the
+window closes at 6 s with 250 views). Without a prior: fx +3.2 %, fy +3.7 %, cx
+-3.5 px, cy +7.9 px, and distortion up to 0.07 off the truth. With the nominal
+prior (the truth): fx +2.0 %, fy +2.8 %, cx -8.0 px, cy +7.2 px, and the
+distortion within 0.006 of the truth. With the prior set 3 % off in every
+intrinsic and lens coefficient, the fit does not return the prior: it reaches
+fx +3.6 %, cx -26 px, a local minimum with a higher cost than the nominal fit,
+so a prior well off the unit can still find a worse solution than none. On real
+video, the self-calibration without a prior gives fx 564.7, cy 340.5; with the
+nominal prior fx 565.4, cy 343.4; with the 3 %-off prior fx 565.6, cy 342.6
+(offline calibration: fx 566.5, cy 351.8). The tagless sim sequence (b)
+is refused with and without a prior: without, on the
+distortion bound; with, on the focal-length sigma (3.0 to 3.1 %, limit 2 %).
 
 The points of a delta and of a snapshot are packed as byte arrays (`ids` u32,
 `xyz` f32, `observations` u16, `grey` u8, all little-endian), with `count` and

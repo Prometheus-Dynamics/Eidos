@@ -39,6 +39,11 @@ pub struct CameraCalibrationConfig {
     /// polynomial distortion otherwise bends to fit a fisheye over the region
     /// the views cover (`k3` in the hundreds).
     pub distortion_bound: f64,
+    /// A prior on the camera (see [`CameraPrior`]): the fit starts from its
+    /// intrinsics and lens coefficients and is pulled toward them by Gaussian
+    /// residuals. `None` (the default) starts from Zhang's closed form and
+    /// has no prior. A prior whose lens model is not `lens_model` is not used.
+    pub prior: Option<CameraPrior>,
 }
 
 impl Default for CameraCalibrationConfig {
@@ -49,7 +54,81 @@ impl Default for CameraCalibrationConfig {
             min_views: 3,
             min_points_per_view: 4,
             distortion_bound: f64::INFINITY,
+            prior: None,
         }
+    }
+}
+
+/// Corner noise, pixels, that a prior's residuals are weighed against: a
+/// prior residual is `PRIOR_NOISE_PX * (parameter - prior) / sigma`, so the
+/// prior is a Gaussian on the parameters on the same scale as the corner
+/// residuals (the detector's typical corner noise).
+const PRIOR_NOISE_PX: f64 = 0.35;
+
+/// A camera taken as the starting point of a fit, with its uncertainty: a
+/// camera of the same make and lens, not necessarily this unit. The fit
+/// starts from it and each of fx, fy, cx, cy and the lens coefficients gets a
+/// Gaussian residual toward it, so the views decide what the data pins down
+/// and the prior holds what they do not. The covariance includes the prior.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CameraPrior {
+    /// The prior's intrinsics and lens coefficients (its lens model is the
+    /// fit's), at the image size the prior is for (see [`Self::resized`]).
+    pub calibration: CameraCalibration,
+    /// 1-sigma of fx and fy, relative to the prior's focal length.
+    pub focal_sigma: f64,
+    /// 1-sigma of cx and cy, pixels.
+    pub principal_sigma: [f64; 2],
+    /// 1-sigma of each lens coefficient (absolute).
+    pub distortion_sigma: f64,
+}
+
+impl CameraPrior {
+    /// Whether the prior's values are finite and its sigmas positive.
+    pub fn is_valid(&self) -> bool {
+        let k = self.calibration.intrinsics;
+        let d = self.calibration.distortion;
+        let finite = [
+            k.fx,
+            k.fy,
+            k.cx,
+            k.cy,
+            d.k1,
+            d.k2,
+            d.k3,
+            d.k4,
+            d.p1,
+            d.p2,
+            self.focal_sigma,
+            self.principal_sigma[0],
+            self.principal_sigma[1],
+            self.distortion_sigma,
+        ]
+        .iter()
+        .all(|v| v.is_finite());
+        finite
+            && k.fx > 0.0
+            && k.fy > 0.0
+            && self.focal_sigma > 0.0
+            && self.principal_sigma.iter().all(|&s| s > 0.0)
+            && self.distortion_sigma > 0.0
+    }
+
+    /// The prior for an image of `to` (width, height) pixels, when it was
+    /// taken at an image of `from`: fx and cx scale with the width, fy and cy
+    /// with the height, and so do the principal-point sigmas. The lens
+    /// coefficients are normalised and do not change. A prior of the same
+    /// size is unchanged.
+    pub fn resized(self, from: (f64, f64), to: (f64, f64)) -> Self {
+        let (sx, sy) = (to.0 / from.0, to.1 / from.1);
+        let mut prior = self;
+        let k = &mut prior.calibration.intrinsics;
+        k.fx *= sx;
+        k.cx *= sx;
+        k.fy *= sy;
+        k.cy *= sy;
+        prior.principal_sigma = [self.principal_sigma[0] * sx, self.principal_sigma[1] * sy];
+        prior
     }
 }
 
@@ -78,7 +157,9 @@ pub struct CameraCalibrationFit {
     /// the order `fx`, `fy`, `cx`, `cy`, then the distortion coefficients as
     /// [`crate::distortion_order`] gives them for the lens: pinhole `k1`, `k2`, `p1`,
     /// `p2`, `k3`; fisheye `k1` to `k4`. `sigma^2` is the residual sum of
-    /// squares over the degrees of freedom. Empty when it could not be formed.
+    /// squares over the degrees of freedom. With a prior, the prior's precision
+    /// is added to the normal matrix (see [`CameraPrior`]). Empty when it could
+    /// not be formed.
     pub covariance: Vec<f64>,
 }
 
@@ -124,6 +205,11 @@ pub fn calibrate_camera(
             });
         }
     }
+    let prior = match config.prior {
+        Some(prior) if prior.calibration.lens_model != config.lens_model => None,
+        Some(prior) if !prior.is_valid() => return Err(CalibrationSolveError::InvalidPrior),
+        other => other,
+    };
 
     let mut homographies = Vec::with_capacity(views.len());
     for view in views {
@@ -135,19 +221,60 @@ pub fn calibrate_camera(
         homographies.push(dlt_homography(&pairs).ok_or(CalibrationSolveError::DegenerateGeometry)?);
     }
 
-    let intrinsics = zhang_intrinsics(&homographies)?;
-    let mut poses = Vec::with_capacity(views.len());
-    for h in &homographies {
-        poses.push(initial_pose(h, &intrinsics)?);
-    }
-
     let nd = match config.lens_model {
         LensModel::Pinhole => 5,
         LensModel::Fisheye => 4,
     };
+    // A prior starts the fit (its intrinsics and lens coefficients); without
+    // one, Zhang's closed form and zero distortion.
+    let (intrinsics, distortion) = match prior {
+        Some(prior) => {
+            let k = prior.calibration.intrinsics;
+            (
+                [k.fx, k.fy, k.cx, k.cy],
+                distortion_values(&prior.calibration.distortion, config.lens_model),
+            )
+        }
+        None => (
+            zhang_intrinsics(&homographies)?,
+            core::iter::repeat_n(0.0, nd).collect(),
+        ),
+    };
+    let mut poses = Vec::with_capacity(views.len());
+    match prior {
+        // Each view's pose under the prior's camera: the closed-form pose
+        // of a homography is too rough to start the fit from.
+        Some(prior) => {
+            let camera = CameraCalibration {
+                intrinsics: CameraIntrinsics {
+                    fx: intrinsics[0],
+                    fy: intrinsics[1],
+                    cx: intrinsics[2],
+                    cy: intrinsics[3],
+                    skew: 0.0,
+                },
+                distortion: prior.calibration.distortion,
+                undistort_iters: 5,
+                lens_model: config.lens_model,
+            };
+            for (view, h) in views.iter().zip(&homographies) {
+                let pose = match fit_view_pose(view, &camera) {
+                    Some((pose, _)) => pose,
+                    None => initial_pose(h, &intrinsics)?,
+                };
+                poses.push(pose);
+            }
+        }
+        None => {
+            for h in &homographies {
+                poses.push(initial_pose(h, &intrinsics)?);
+            }
+        }
+    }
+
     let mut params = Vec::with_capacity(4 + nd + 6 * views.len());
     params.extend_from_slice(&[intrinsics[0], intrinsics[1], intrinsics[2], intrinsics[3]]);
-    params.extend(core::iter::repeat_n(0.0, nd));
+    params.extend(distortion);
     for pose in &poses {
         params.extend_from_slice(&[
             pose.rotation.x,
@@ -164,6 +291,7 @@ pub fn calibrate_camera(
         lens_model: config.lens_model,
         nd,
         bound: config.distortion_bound,
+        prior: prior.map(|prior| PriorTerms::new(&prior, config.lens_model)),
     };
     let outcome = levenberg_marquardt(&problem, &mut params, config.max_iterations)?;
 
@@ -398,6 +526,13 @@ fn intrinsic_covariance(
     }
     let dof = residual_count.saturating_sub(params.len()).max(1) as f64;
     let sigma2 = ssr / dof;
+    // The prior is a Gaussian of the same variance: its precision adds to
+    // the data's, sigma^2 / sigma_prior^2 on each shared parameter.
+    if let Some(prior) = &problem.prior {
+        for i in 0..nk {
+            normal[i * nk + i] += sigma2 / (prior.sigma[i] * prior.sigma[i]);
+        }
+    }
     let mut covariance = vec![0.0; nk * nk];
     for c in 0..nk {
         let mut unit = vec![0.0; nk];
@@ -490,6 +625,38 @@ struct BundleProblem<'a> {
     lens_model: LensModel,
     nd: usize,
     bound: f64,
+    prior: Option<PriorTerms>,
+}
+
+/// A [`CameraPrior`] as the fit's terms: the shared parameters `fx`, `fy`,
+/// `cx`, `cy` and the lens coefficients, each with its prior mean and sigma.
+struct PriorTerms {
+    mean: Vec<f64>,
+    sigma: Vec<f64>,
+}
+
+impl PriorTerms {
+    fn new(prior: &CameraPrior, lens: LensModel) -> Self {
+        let k = prior.calibration.intrinsics;
+        let mut mean = vec![k.fx, k.fy, k.cx, k.cy];
+        mean.extend(distortion_values(&prior.calibration.distortion, lens));
+        let mut sigma = vec![
+            prior.focal_sigma * k.fx,
+            prior.focal_sigma * k.fy,
+            prior.principal_sigma[0],
+            prior.principal_sigma[1],
+        ];
+        sigma.extend(core::iter::repeat_n(prior.distortion_sigma, mean.len() - 4));
+        Self { mean, sigma }
+    }
+}
+
+/// The lens coefficients in the fit's order (see [`distortion_from`]).
+fn distortion_values(d: &DistortionCoefficients, lens_model: LensModel) -> Vec<f64> {
+    match lens_model {
+        LensModel::Pinhole => vec![d.k1, d.k2, d.p1, d.p2, d.k3],
+        LensModel::Fisheye => vec![d.k1, d.k2, d.k3, d.k4],
+    }
 }
 
 pub(crate) struct LmOutcome {
@@ -571,14 +738,22 @@ impl BundleProblem<'_> {
 
 impl LeastSquaresProblem for BundleProblem<'_> {
     fn residual_count(&self) -> usize {
-        self.views.iter().map(|view| 2 * view.len()).sum()
+        let views: usize = self.views.iter().map(|view| 2 * view.len()).sum();
+        views + self.prior.as_ref().map_or(0, |prior| prior.mean.len())
     }
 
+    /// The views' residuals, then the prior's (they depend on the shared
+    /// parameters alone, so the block layout does not include them).
     fn residuals(&self, params: &[f64], out: &mut Vec<f64>) {
         out.clear();
         let calibration = self.calibration(params);
         for index in 0..self.views.len() {
             self.view_residuals(params, &calibration, index, out);
+        }
+        if let Some(prior) = &self.prior {
+            for (i, (&mean, &sigma)) in prior.mean.iter().zip(&prior.sigma).enumerate() {
+                out.push(PRIOR_NOISE_PX * (params[i] - mean) / sigma);
+            }
         }
     }
 

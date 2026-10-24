@@ -126,6 +126,7 @@ fn calibrate(args: &Args) -> Result<CameraCalibration, BoxError> {
         lens: Some(LensModel::Fisheye),
         width: args.width as usize,
         height: args.height as usize,
+        prior: None,
     });
     let mut clip = Clip::open(args)?;
     let mut fitted = None;

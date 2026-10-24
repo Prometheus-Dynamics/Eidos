@@ -9,7 +9,8 @@ use eidos_core::prelude::*;
 
 pub(crate) mod bundle;
 pub use bundle::{
-    CameraCalibrationConfig, CameraCalibrationFit, ViewPose, calibrate_camera, fit_view_pose,
+    CameraCalibrationConfig, CameraCalibrationFit, CameraPrior, ViewPose, calibrate_camera,
+    fit_view_pose,
 };
 
 impl CameraIntrinsics {

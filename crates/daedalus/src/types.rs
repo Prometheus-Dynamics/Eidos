@@ -892,6 +892,9 @@ impl CameraUncertainty {
 /// - `width`, `height`: the image size the intrinsics are for; frames of
 ///   another size are not solved (status `image_size_mismatch`). 0 accepts
 ///   any size.
+/// - `prior`: for an uncalibrated camera (`fx` or `fy` 0), the camera
+///   `mapping.live_map`'s self-calibration starts from and is pulled toward
+///   (see [`CameraPrior`]). A calibrated camera ignores it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(default)]
 pub struct CameraCalibration {
@@ -914,6 +917,127 @@ pub struct CameraCalibration {
     /// The calibration's own uncertainty (see [`CameraUncertainty`]); `None`
     /// is an estimated calibration.
     pub uncertainty: Option<CameraUncertainty>,
+    /// The self-calibration's prior (see [`CameraPrior`]); `None` is no prior.
+    pub prior: Option<CameraPrior>,
+}
+
+/// A prior camera for an uncalibrated `eidos:camera_calibration`, the
+/// self-calibration's starting point and its pull (`prior` on the input). It
+/// is a camera of the same make and lens, not necessarily this unit: its
+/// sigmas say how far this unit may be from it. JSON:
+/// `{"fx": 566.5, "fy": 565.4, "cx": 627.3, "cy": 351.8, "k1": -0.0156,
+/// "k2": 0.0281, "k3": -0.0134, "k4": 0.0015, "width": 1280, "height":
+/// 800, "sigma": 0.05, "sigma_principal": 0.02, "sigma_distortion": 0.05}`.
+///
+/// - `fx`, `fy`, `cx`, `cy`, `k1` to `k4`, `p1`, `p2`: the prior's intrinsics
+///   and lens coefficients, at the image size `width` x `height` (0: the
+///   frame's own size, so no scaling). They use the camera's `lens`
+///   (`pinhole`: `k1`, `k2`, `k3`, `p1`, `p2`; `fisheye`: `k1` to `k4`).
+/// - `sigma`: 1-sigma of `fx` and `fy`, relative (default 0.05).
+/// - `sigma_principal`: 1-sigma of `cx` and `cy`, as a fraction of the
+///   image size (default 0.02: 2% of the width for `cx`, of the height for
+///   `cy`).
+/// - `sigma_distortion`: 1-sigma of each lens coefficient, absolute (default
+///   0.05).
+///
+/// The prior is scaled to the frame size (`fx` and `cx` with the width, `fy`
+/// and `cy` with the height). With `fx` or `fy` 0 it is no prior.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct CameraPrior {
+    pub fx: f64,
+    pub fy: f64,
+    pub cx: f64,
+    pub cy: f64,
+    pub k1: f64,
+    pub k2: f64,
+    pub k3: f64,
+    pub k4: f64,
+    pub p1: f64,
+    pub p2: f64,
+    pub width: u32,
+    pub height: u32,
+    pub sigma: f64,
+    pub sigma_principal: f64,
+    pub sigma_distortion: f64,
+}
+
+impl Default for CameraPrior {
+    fn default() -> Self {
+        Self {
+            fx: 0.0,
+            fy: 0.0,
+            cx: 0.0,
+            cy: 0.0,
+            k1: 0.0,
+            k2: 0.0,
+            k3: 0.0,
+            k4: 0.0,
+            p1: 0.0,
+            p2: 0.0,
+            width: 0,
+            height: 0,
+            sigma: 0.05,
+            sigma_principal: 0.02,
+            sigma_distortion: 0.05,
+        }
+    }
+}
+
+impl CameraPrior {
+    /// The calibration crate's prior for a `lens` camera at a `width` x
+    /// `height` frame (see the type's docs). `Err` names what is wrong: a
+    /// prior without focal lengths, or a sigma that is not positive.
+    pub fn to_calibration_prior(
+        &self,
+        lens: eidos_calibration::LensModel,
+        width: u32,
+        height: u32,
+    ) -> Result<eidos_calibration::CameraPrior, String> {
+        if !(self.fx > 0.0 && self.fy > 0.0) {
+            return Err("prior needs fx and fy above 0".to_owned());
+        }
+        let size = |given: u32, frame: u32| if given == 0 { frame } else { given };
+        let (pw, ph) = (size(self.width, width), size(self.height, height));
+        let prior = eidos_calibration::CameraPrior {
+            calibration: eidos_calibration::CameraCalibration {
+                intrinsics: eidos_calibration::CameraIntrinsics {
+                    fx: self.fx,
+                    fy: self.fy,
+                    cx: self.cx,
+                    cy: self.cy,
+                    skew: 0.0,
+                },
+                distortion: eidos_calibration::DistortionCoefficients {
+                    k1: self.k1,
+                    k2: self.k2,
+                    k3: self.k3,
+                    k4: self.k4,
+                    p1: self.p1,
+                    p2: self.p2,
+                    ..Default::default()
+                },
+                undistort_iters: 5,
+                lens_model: lens,
+            },
+            focal_sigma: self.sigma,
+            principal_sigma: [
+                self.sigma_principal * f64::from(pw),
+                self.sigma_principal * f64::from(ph),
+            ],
+            distortion_sigma: self.sigma_distortion,
+        };
+        if !prior.is_valid() {
+            return Err(
+                "prior sigmas must be positive (sigma, sigma_principal, sigma_distortion)"
+                    .to_owned(),
+            );
+        }
+        Ok(prior.resized(
+            (f64::from(pw), f64::from(ph)),
+            (f64::from(width), f64::from(height)),
+        ))
+    }
 }
 
 impl CameraCalibration {
@@ -981,6 +1105,7 @@ impl CameraCalibration {
             p2: d.p2,
             width,
             height,
+            prior: None,
         }
     }
 
@@ -1233,8 +1358,51 @@ impl DaedalusTypeExpr for CameraCalibration {
                 ("covariance", list(float())),
             ]),
         ));
+        fields.push((
+            "prior",
+            struct_type(&[
+                ("fx", float()),
+                ("fy", float()),
+                ("cx", float()),
+                ("cy", float()),
+                ("k1", float()),
+                ("k2", float()),
+                ("k3", float()),
+                ("k4", float()),
+                ("p1", float()),
+                ("p2", float()),
+                ("width", int()),
+                ("height", int()),
+                ("sigma", float()),
+                ("sigma_principal", float()),
+                ("sigma_distortion", float()),
+            ]),
+        ));
         struct_type(&fields)
     }
+}
+
+/// The prior as a value; an absent one has no focal lengths (the defaults
+/// of [`CameraPrior`] for the sigmas).
+fn prior_value(prior: Option<CameraPrior>) -> Value {
+    let p = prior.unwrap_or_default();
+    Value::Struct(vec![
+        field("fx", Value::Float(p.fx)),
+        field("fy", Value::Float(p.fy)),
+        field("cx", Value::Float(p.cx)),
+        field("cy", Value::Float(p.cy)),
+        field("k1", Value::Float(p.k1)),
+        field("k2", Value::Float(p.k2)),
+        field("k3", Value::Float(p.k3)),
+        field("k4", Value::Float(p.k4)),
+        field("p1", Value::Float(p.p1)),
+        field("p2", Value::Float(p.p2)),
+        field("width", Value::Int(i64::from(p.width))),
+        field("height", Value::Int(i64::from(p.height))),
+        field("sigma", Value::Float(p.sigma)),
+        field("sigma_principal", Value::Float(p.sigma_principal)),
+        field("sigma_distortion", Value::Float(p.sigma_distortion)),
+    ])
 }
 
 /// The uncertainty as a value; an absent one is estimated, with no sigmas.
@@ -1305,6 +1473,7 @@ impl ToValue for CameraCalibration {
         fields.push(field("width", Value::Int(i64::from(self.width))));
         fields.push(field("height", Value::Int(i64::from(self.height))));
         fields.push(field("uncertainty", uncertainty_value(self.uncertainty)));
+        fields.push(field("prior", prior_value(self.prior)));
         Value::Struct(fields)
     }
 }

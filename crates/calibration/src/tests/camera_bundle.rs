@@ -361,3 +361,216 @@ fn distortion_bound_limits_the_lens() {
         (loose.calibration.intrinsics.fx - truth.intrinsics.fx).abs() < 0.05 * truth.intrinsics.fx
     );
 }
+
+/// Noisy views of the ground-truth camera (`count` poses, `noise` pixels).
+fn noisy_views(lens_model: LensModel, count: usize, noise: f64) -> Vec<CalibrationView> {
+    let truth = ground_truth(lens_model);
+    let grid = planar_grid(9, 6, 0.03);
+    let mut state = 0x9e37_79b9_7f4a_7c15u64;
+    let mut jitter = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        ((state >> 11) as f64 / (1u64 << 53) as f64 - 0.5) * 2.0 * noise
+    };
+    poses(count)
+        .into_iter()
+        .map(|pose| {
+            let mut view = synth_view(&grid, pose, truth);
+            for pair in &mut view.points {
+                pair.image.x += jitter();
+                pair.image.y += jitter();
+            }
+            view
+        })
+        .collect()
+}
+
+/// The ground truth as a prior (the same lens and values), with the sigmas
+/// the mapper uses.
+fn truthful_prior(lens_model: LensModel) -> CameraPrior {
+    let truth = ground_truth(lens_model);
+    CameraPrior {
+        calibration: truth,
+        focal_sigma: 0.05,
+        principal_sigma: [0.02 * 640.0, 0.02 * 480.0],
+        distortion_sigma: 0.05,
+    }
+}
+
+/// A prior on noisy views the data pin down: the fit lands on the truth as
+/// without it, and the prior only tightens the covariance (it adds
+/// information, so no sigma grows).
+#[test]
+fn a_prior_on_strong_views_keeps_the_fit_and_tightens_its_covariance() {
+    for lens_model in [LensModel::Pinhole, LensModel::Fisheye] {
+        let views = noisy_views(lens_model, 20, 0.3);
+        let config = CameraCalibrationConfig {
+            lens_model,
+            ..CameraCalibrationConfig::default()
+        };
+        let plain = calibrate_camera(&views, config).expect("calibrates");
+        let prior_config = CameraCalibrationConfig {
+            prior: Some(truthful_prior(lens_model)),
+            ..config
+        };
+        let with_prior = calibrate_camera(&views, prior_config).expect("calibrates with a prior");
+        // The block-eliminating solve takes the dense solve's steps with a prior too.
+        let dense = calibrate_matching_dense(&views, prior_config).expect("dense");
+        let (x, y) = (
+            with_prior.calibration.intrinsics,
+            dense.calibration.intrinsics,
+        );
+        assert!((x.fx - y.fx).abs() < 1e-6 * x.fx, "{lens_model:?} dense fx");
+        assert!(
+            (x.cy - y.cy).abs() < 1e-6 * (1.0 + x.cy),
+            "{lens_model:?} dense cy"
+        );
+        let truth = ground_truth(lens_model).intrinsics;
+        let k = with_prior.calibration.intrinsics;
+        assert!((k.fx - truth.fx).abs() < 2.0, "{lens_model:?} fx {}", k.fx);
+        assert!((k.cx - truth.cx).abs() < 3.0, "{lens_model:?} cx {}", k.cx);
+        let (a, b) = (
+            plain.intrinsics_sigma().expect("sigma"),
+            with_prior.intrinsics_sigma().expect("sigma"),
+        );
+        assert!(b.fx <= a.fx + 1e-12, "{lens_model:?} fx sigma grew");
+        assert!(b.cx <= a.cx + 1e-12, "{lens_model:?} cx sigma grew");
+    }
+}
+
+/// Five views of a near-fronto-parallel board leave the focal length to the
+/// prior: the fit is still a fit, its focal sigma is no larger than the
+/// prior's, and fx stays near the prior's value.
+#[test]
+fn a_prior_holds_the_focal_length_where_the_views_are_weak() {
+    let lens_model = LensModel::Pinhole;
+    let truth = ground_truth(lens_model);
+    let grid = planar_grid(9, 6, 0.03);
+    let views: Vec<CalibrationView> = (0..5)
+        .map(|i| {
+            let f = i as f64;
+            let pose = (
+                RodriguesVector {
+                    x: 0.02 * f,
+                    y: 0.01 * f,
+                    z: 0.0,
+                },
+                Translation3 {
+                    x: -0.1 + 0.05 * f,
+                    y: -0.08,
+                    z: 0.6,
+                },
+            );
+            synth_view(&grid, pose, truth)
+        })
+        .collect();
+    let prior = truthful_prior(lens_model);
+    let fit = calibrate_camera(
+        &views,
+        CameraCalibrationConfig {
+            lens_model,
+            prior: Some(prior),
+            ..CameraCalibrationConfig::default()
+        },
+    )
+    .expect("the prior keeps the weak views a fit");
+    let sigma = fit.intrinsics_sigma().expect("sigma");
+    assert!(
+        sigma.fx <= prior.focal_sigma * truth.intrinsics.fx + 1e-9,
+        "fx sigma {} above the prior's",
+        sigma.fx
+    );
+    let k = fit.calibration.intrinsics;
+    assert!(
+        (k.fx - truth.intrinsics.fx).abs() < 0.05 * truth.intrinsics.fx,
+        "fx {}",
+        k.fx
+    );
+}
+
+/// A tight prior holds the fit at its value even when the views say
+/// otherwise; a loose one lets the views decide.
+#[test]
+fn a_prior_pulls_the_fit_toward_its_mean() {
+    let lens_model = LensModel::Fisheye;
+    let views = noisy_views(lens_model, 20, 0.3);
+    let truth = ground_truth(lens_model);
+    let biased = |sigma: f64| {
+        let mut prior = truthful_prior(lens_model);
+        prior.calibration.intrinsics.fx *= 1.02;
+        prior.focal_sigma = sigma;
+        CameraCalibrationConfig {
+            lens_model,
+            prior: Some(prior),
+            ..CameraCalibrationConfig::default()
+        }
+    };
+    let tight = calibrate_camera(&views, biased(1e-4)).expect("tight");
+    let loose = calibrate_camera(&views, biased(1.0)).expect("loose");
+    let prior_fx = truth.intrinsics.fx * 1.02;
+    assert!(
+        (tight.calibration.intrinsics.fx - prior_fx).abs() < 0.5,
+        "tight prior fx {}",
+        tight.calibration.intrinsics.fx
+    );
+    assert!(
+        (loose.calibration.intrinsics.fx - truth.intrinsics.fx).abs() < 2.0,
+        "loose prior fx {}",
+        loose.calibration.intrinsics.fx
+    );
+}
+
+/// A prior with a sigma that is not positive is an error, and a prior of
+/// another lens model is not used (the fit is the one without it).
+#[test]
+fn a_prior_is_checked_and_needs_its_lens() {
+    let views = noisy_views(LensModel::Fisheye, 12, 0.3);
+    let mut bad = truthful_prior(LensModel::Fisheye);
+    bad.distortion_sigma = 0.0;
+    let error = calibrate_camera(
+        &views,
+        CameraCalibrationConfig {
+            lens_model: LensModel::Fisheye,
+            prior: Some(bad),
+            ..CameraCalibrationConfig::default()
+        },
+    )
+    .expect_err("a zero sigma is refused");
+    assert_eq!(error, CalibrationSolveError::InvalidPrior);
+
+    let config = CameraCalibrationConfig {
+        lens_model: LensModel::Fisheye,
+        ..CameraCalibrationConfig::default()
+    };
+    let plain = calibrate_camera(&views, config).expect("calibrates");
+    let other_lens = calibrate_camera(
+        &views,
+        CameraCalibrationConfig {
+            prior: Some(truthful_prior(LensModel::Pinhole)),
+            ..config
+        },
+    )
+    .expect("calibrates");
+    assert_eq!(
+        plain, other_lens,
+        "a prior of the other lens changes nothing"
+    );
+}
+
+/// A prior at another image size scales the focal lengths and the principal
+/// point with the image, and its principal sigma with it.
+#[test]
+fn a_prior_resizes_with_the_image() {
+    let prior = truthful_prior(LensModel::Pinhole);
+    let resized = prior.resized((640.0, 480.0), (1280.0, 800.0));
+    let (a, b) = (prior.calibration.intrinsics, resized.calibration.intrinsics);
+    assert!((b.fx - 2.0 * a.fx).abs() < 1e-9);
+    assert!((b.fy - 800.0 / 480.0 * a.fy).abs() < 1e-9);
+    assert!((b.cx - 2.0 * a.cx).abs() < 1e-9);
+    assert!((b.cy - 800.0 / 480.0 * a.cy).abs() < 1e-9);
+    assert_eq!(resized.calibration.distortion, prior.calibration.distortion);
+    assert!((resized.principal_sigma[0] - 2.0 * prior.principal_sigma[0]).abs() < 1e-9);
+    assert!((resized.principal_sigma[1] - 800.0 / 480.0 * prior.principal_sigma[1]).abs() < 1e-9);
+    assert_eq!(resized.focal_sigma, prior.focal_sigma);
+}

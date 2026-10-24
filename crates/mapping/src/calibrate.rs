@@ -16,8 +16,8 @@ use std::collections::BTreeMap;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
-    CameraCalibrationFit, LensModel, Point2, calibrate_camera, estimate_homography, fit_view_pose,
-    square_object_corners,
+    CameraCalibrationFit, CameraPrior, LensModel, Point2, calibrate_camera, estimate_homography,
+    fit_view_pose, square_object_corners,
 };
 use eidos_core::BufferPool;
 use eidos_core::catalog::OpParams;
@@ -97,6 +97,9 @@ pub struct CalibrationConfig {
     pub lens: Option<LensModel>,
     pub width: usize,
     pub height: usize,
+    /// A camera the fit starts from and is pulled toward, at this image size
+    /// (see [`CameraPrior::resized`]). Used only with a lens model it has.
+    pub prior: Option<CameraPrior>,
 }
 
 /// How varied the tag views of a window are.
@@ -271,14 +274,15 @@ impl TagCalibrator {
     fn fit(&self) -> Result<SelfCalibration, MapError> {
         let (width, height) = (self.config.width, self.config.height);
         let views = calibration_views(self.config.tag_size_m, width, height, &self.sightings);
+        let prior = self.config.prior;
         let lens = match self.config.lens {
             Some(lens) => lens,
-            None => choose_lens(&views, width, height).map_err(MapError::Calibration)?,
+            None => choose_lens(&views, width, height, prior).map_err(MapError::Calibration)?,
         };
-        let fit = calibrate_camera(&views, camera_config(lens))
+        let fit = calibrate_camera(&views, camera_config(lens, prior))
             .map_err(|error| MapError::Calibration(format!("calibration failed: {error:?}")))?;
         let quality =
-            check_fit(&fit, &views, lens, width, height).map_err(MapError::Calibration)?;
+            check_fit(&fit, &views, lens, width, height, prior).map_err(MapError::Calibration)?;
         Ok(SelfCalibration {
             calibration: fit.calibration,
             rms_px: fit.rms,
@@ -493,11 +497,12 @@ fn side_px(corners: &[eidos_calibration::PixelCoordinate; 4]) -> f64 {
         / 4.0
 }
 
-fn camera_config(lens: LensModel) -> CameraCalibrationConfig {
+fn camera_config(lens: LensModel, prior: Option<CameraPrior>) -> CameraCalibrationConfig {
     CameraCalibrationConfig {
         lens_model: lens,
         min_points_per_view: 4,
         distortion_bound: DISTORTION_BOUND,
+        prior: prior.filter(|prior| prior.calibration.lens_model == lens),
         ..CameraCalibrationConfig::default()
     }
 }
@@ -523,9 +528,13 @@ fn split_held_out(views: &[CalibrationView]) -> (Vec<CalibrationView>, Vec<&Cali
 
 /// The held-out reprojection error of `lens`: fitted to the training views,
 /// scored on the held-out ones.
-fn held_out_error(views: &[CalibrationView], lens: LensModel) -> Option<f64> {
+fn held_out_error(
+    views: &[CalibrationView],
+    lens: LensModel,
+    prior: Option<CameraPrior>,
+) -> Option<f64> {
     let (training, held) = split_held_out(views);
-    let fit = calibrate_camera(&training, camera_config(lens)).ok()?;
+    let fit = calibrate_camera(&training, camera_config(lens, prior)).ok()?;
     held_out_rms(&held, &fit.calibration)
 }
 
@@ -537,11 +546,12 @@ fn choose_lens(
     views: &[CalibrationView],
     width: usize,
     height: usize,
+    prior: Option<CameraPrior>,
 ) -> Result<LensModel, String> {
     let (training, held) = split_held_out(views);
     let mut best: Option<(f64, LensModel)> = None;
     for lens in [LensModel::Pinhole, LensModel::Fisheye] {
-        let Ok(fit) = calibrate_camera(&training, camera_config(lens)) else {
+        let Ok(fit) = calibrate_camera(&training, camera_config(lens, prior)) else {
             continue;
         };
         if implausible(&fit.calibration, width, height).is_some() {
@@ -576,6 +586,7 @@ fn check_fit(
     lens: LensModel,
     width: usize,
     height: usize,
+    prior: Option<CameraPrior>,
 ) -> Result<FitQuality, String> {
     let calibration = &fit.calibration;
     if let Some(reason) = implausible(calibration, width, height) {
@@ -614,7 +625,7 @@ fn check_fit(
             100.0 * MAX_FOCAL_SIGMA
         ));
     }
-    let held_out_px = held_out_error(views, lens)
+    let held_out_px = held_out_error(views, lens, prior)
         .ok_or_else(|| "the held-out views cannot be posed".to_owned())?;
     if held_out_px > MAX_HELD_OUT_PX {
         return Err(format!(
@@ -702,6 +713,7 @@ mod tests {
             lens: Some(LensModel::Pinhole),
             width: W,
             height: H,
+            prior: None,
         })
     }
 

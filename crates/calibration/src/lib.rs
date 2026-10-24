@@ -29,10 +29,10 @@ mod undistort_remap;
 mod units;
 
 pub use camera::{
-    CameraCalibrationConfig, CameraCalibrationFit, ViewPose, brown_conrady_model_coverage,
-    calibrate_camera, distort_norm, distort_norm_fisheye, distort_norm_pinhole, fit_view_pose,
-    project_camera_point, project_camera_points, projection_jacobian_numeric, undistort_iter,
-    undistort_points_iter,
+    CameraCalibrationConfig, CameraCalibrationFit, CameraPrior, ViewPose,
+    brown_conrady_model_coverage, calibrate_camera, distort_norm, distort_norm_fisheye,
+    distort_norm_pinhole, fit_view_pose, project_camera_point, project_camera_points,
+    projection_jacobian_numeric, undistort_iter, undistort_points_iter,
 };
 pub use homography::{
     apply_homography, audit_homography_degeneracy, decompose_homography, estimate_homography,

@@ -6,13 +6,14 @@
 //! ```text
 //! live_map_replay RAW[,RAW...] WIDTH HEIGHT --tag-size METRES
 //!     [--dict 16h5|36h11] [--lens auto|pinhole|fisheye] [--calib-frames N]
-//!     [--frames N] [--intrinsics FILE] [--reference LAYOUT.json]
+//!     [--frames N] [--intrinsics FILE] [--prior FILE] [--reference LAYOUT.json]
 //!     [--out live.json]
 //! ```
 //!
 //! `--intrinsics FILE` holds a fixed camera (`fx`, `fy`, `cx`, `cy`, `k`:
 //! four distortion terms, as a live output's `camera` object) and skips the
-//! self-calibration. `--reference LAYOUT.json` gives the mapper a known tag
+//! self-calibration. `--prior FILE` starts the self-calibration from a prior
+//! camera (see `load_prior`). `--reference LAYOUT.json` gives the mapper a known tag
 //! layout (see [`load_reference`] for the format), so its output is in the
 //! layout's frame. The mapper's behaviour is documented in `eidos-mapping`.
 //!
@@ -60,6 +61,9 @@ struct Args {
     calib_frames: usize,
     /// A fixed camera from a JSON file, instead of calibrating from the tags.
     intrinsics: Option<String>,
+    /// A prior for the self-calibration: the JSON of `eidos:camera_calibration`'s
+    /// `prior` (see `load_prior`).
+    prior: Option<String>,
     frames: usize,
     out: String,
     /// Lucas-Kanade window size (OpenCV's `winSize`), pyramid levels, the
@@ -131,6 +135,7 @@ fn parse() -> Result<Args, BoxError> {
         lens: Some(LensModel::Fisheye),
         calib_frames: 600,
         intrinsics: None,
+        prior: None,
         frames: usize::MAX,
         out: "live_map.json".into(),
         tag_log: None,
@@ -159,6 +164,7 @@ fn parse() -> Result<Args, BoxError> {
             "--frames" => args.frames = value.parse()?,
             "--calib-frames" => args.calib_frames = value.parse()?,
             "--intrinsics" => args.intrinsics = Some(value),
+            "--prior" => args.prior = Some(value),
             "--out" => args.out = value,
             "--tag-log" => args.tag_log = Some(value),
             "--lk-window" => args.lk_window = value.parse()?,
@@ -271,6 +277,64 @@ fn load_intrinsics(path: &str, lens: LensModel) -> Result<CameraCalibration, Box
     })
 }
 
+/// A prior camera from `path` for the self-calibration, read the way
+/// `eidos:camera_calibration`'s `prior` is (the JSON's `prior` object, or the
+/// file itself): `fx`, `fy`, `cx`, `cy`, `k1` to `k4`, `p1`, `p2` at `width`
+/// x `height` (0: the frame's size), `sigma` (relative focal, default 0.05),
+/// `sigma_principal` (of the image size, default 0.02) and
+/// `sigma_distortion` (default 0.05). The lens is `--lens`.
+fn load_prior(
+    path: &str,
+    lens: LensModel,
+    width: usize,
+    height: usize,
+) -> Result<eidos_calibration::CameraPrior, BoxError> {
+    let json: serde_json::Value =
+        serde_json::from_reader(std::io::BufReader::new(File::open(path)?))?;
+    let spec = json.get("prior").unwrap_or(&json);
+    let number =
+        |key: &str, default: f64| spec.get(key).and_then(|v| v.as_f64()).unwrap_or(default);
+    let (fx, fy) = (number("fx", 0.0), number("fy", 0.0));
+    if !(fx > 0.0 && fy > 0.0) {
+        return Err("prior needs fx and fy above 0".into());
+    }
+    let size = |key: &str, frame: usize| match number(key, 0.0) {
+        given if given > 0.0 => given,
+        _ => frame as f64,
+    };
+    let (pw, ph) = (size("width", width), size("height", height));
+    let sigma_principal = number("sigma_principal", 0.02);
+    let prior = eidos_calibration::CameraPrior {
+        calibration: CameraCalibration {
+            intrinsics: CameraIntrinsics {
+                fx,
+                fy,
+                cx: number("cx", 0.0),
+                cy: number("cy", 0.0),
+                skew: 0.0,
+            },
+            distortion: DistortionCoefficients {
+                k1: number("k1", 0.0),
+                k2: number("k2", 0.0),
+                k3: number("k3", 0.0),
+                k4: number("k4", 0.0),
+                p1: number("p1", 0.0),
+                p2: number("p2", 0.0),
+                ..Default::default()
+            },
+            undistort_iters: 5,
+            lens_model: lens,
+        },
+        focal_sigma: number("sigma", 0.05),
+        principal_sigma: [sigma_principal * pw, sigma_principal * ph],
+        distortion_sigma: number("sigma_distortion", 0.05),
+    };
+    if !prior.is_valid() {
+        return Err("prior sigmas must be positive".into());
+    }
+    Ok(prior.resized((pw, ph), (width as f64, height as f64)))
+}
+
 /// A known tag layout from `path`, for `--reference`: a JSON array (or an
 /// object with a `tags` array) of tags, each
 ///
@@ -358,12 +422,33 @@ fn run(args: Args) -> Result<(), BoxError> {
             CameraSetup::Known(calibration)
         }
         None => {
+            let prior = match (&args.prior, args.lens) {
+                (Some(path), Some(lens)) => Some(load_prior(path, lens, args.width, args.height)?),
+                (Some(_), None) => return Err("--prior takes --lens pinhole or fisheye".into()),
+                (None, _) => None,
+            };
+            if let Some(prior) = prior {
+                let k = prior.calibration.intrinsics;
+                eprintln!(
+                    "prior ({:?}): fx {:.1} fy {:.1} cx {:.1} cy {:.1}, sigma {:.1}% focal, principal {:.1}/{:.1} px, distortion {}",
+                    prior.calibration.lens_model,
+                    k.fx,
+                    k.fy,
+                    k.cx,
+                    k.cy,
+                    100.0 * prior.focal_sigma,
+                    prior.principal_sigma[0],
+                    prior.principal_sigma[1],
+                    prior.distortion_sigma
+                );
+            }
             let mut calibrator = TagCalibrator::new(CalibrationConfig {
                 tag_size_m: args.tag_size,
                 dictionary: args.dictionary,
                 lens: args.lens,
                 width: args.width,
                 height: args.height,
+                prior,
             });
             let mut reader = FrameReader::open(&args)?;
             let mut pixels = vec![0u8; size];
