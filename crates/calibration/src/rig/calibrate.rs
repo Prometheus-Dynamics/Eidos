@@ -1571,24 +1571,35 @@ impl ReducedNormal {
                 for a in 0..count {
                     let gradient = w * (j[0][a] * r[0] + j[1][a] * r[1]);
                     match entries[a] {
-                        Entry::Local(ka) => {
-                            self.g_l[local][ka] += gradient;
-                            for b in 0..count {
-                                let value = w * (j[0][a] * j[0][b] + j[1][a] * j[1][b]);
-                                match entries[b] {
-                                    Entry::Local(kb) => self.h_ll[local][ka * 6 + kb] += value,
-                                    Entry::Border(_, place) => {
-                                        self.h_lb[base + ka * m + place] += value;
-                                    }
+                        Entry::Local(ka) => self.g_l[local][ka] += gradient,
+                        Entry::Border(ia, _) => self.g_b[ia] += gradient,
+                    }
+                }
+                // Each pair's product is symmetric (`j_a j_b` and `j_b j_a`
+                // are the same two products in the same sum), and each cell
+                // of the blocks takes one term per point, so the upper
+                // triangle's products fill both mirror cells unchanged.
+                for a in 0..count {
+                    for b in a..count {
+                        let value = w * (j[0][a] * j[0][b] + j[1][a] * j[1][b]);
+                        let mirror = a != b;
+                        match (entries[a], entries[b]) {
+                            (Entry::Local(ka), Entry::Local(kb)) => {
+                                self.h_ll[local][ka * 6 + kb] += value;
+                                if mirror {
+                                    self.h_ll[local][kb * 6 + ka] += value;
                                 }
                             }
-                        }
-                        Entry::Border(ia, _) => {
-                            self.g_b[ia] += gradient;
-                            for b in 0..count {
-                                if let Entry::Border(ib, _) = entries[b] {
-                                    self.h_bb[ia * n + ib] +=
-                                        w * (j[0][a] * j[0][b] + j[1][a] * j[1][b]);
+                            (Entry::Local(ka), Entry::Border(_, place)) => {
+                                self.h_lb[base + ka * m + place] += value;
+                            }
+                            (Entry::Border(_, place), Entry::Local(kb)) => {
+                                self.h_lb[base + kb * m + place] += value;
+                            }
+                            (Entry::Border(ia, _), Entry::Border(ib, _)) => {
+                                self.h_bb[ia * n + ib] += value;
+                                if mirror {
+                                    self.h_bb[ib * n + ia] += value;
                                 }
                             }
                         }
