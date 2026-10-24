@@ -38,7 +38,7 @@ use crate::census::{
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::GreyImage;
 use crate::image::{downsample_half, half_calibration};
-use crate::sgm::{PathRows, SgmPaths, aggregate_rows};
+use crate::sgm::{BandRows, Bands, SgmPaths, aggregate_band_rows};
 
 mod fill;
 pub(crate) mod spans;
@@ -265,7 +265,7 @@ enum Stage {
     Prologue,
     /// The family's planes, one unit each.
     Planes,
-    /// The family's cost volume transposed (the planar layout).
+    /// The family's cost volume, handed from the planes to the aggregation.
     Transpose,
     /// The semi-global passes, one row each (`2 * height` of them).
     Aggregate,
@@ -336,10 +336,17 @@ pub struct PlaneSweep {
     best: Vec<i16>,
     counts: Vec<u8>,
     mean: Vec<u32>,
+    /// The cost volume in label windows: pixel `i`'s costs at
+    /// `pix_off[i] ..`, its window `pix_base[i] .. + pix_len[i]`.
     planar: Vec<u8>,
     volume: Vec<u8>,
     sums: Vec<i16>,
-    rows: PathRows,
+    rows: BandRows,
+    band_stride: usize,
+    band_total: usize,
+    pix_off: Vec<usize>,
+    pix_base: Vec<i32>,
+    pix_len: Vec<u16>,
     /// Per pixel, the dot product of the family's normal with the ray.
     dots: Vec<f64>,
     /// Per pixel, the best plane over the families swept so far.
@@ -667,8 +674,9 @@ impl PlaneSweep {
                             .map(|r| normal[0] * r[0] + normal[1] * r[1] + normal[2]),
                     );
                     self.plane_ranges(width, height, planes, &config);
+                    self.set_windows(width, height);
                     self.planar.clear();
-                    self.planar.resize(pixels * planes, UNSEEN_COST);
+                    self.planar.resize(self.band_total, UNSEEN_COST);
                     self.lower.clear();
                     self.lower.resize(self.run.views * grid_len, [f32::NAN; 2]);
                     self.upper.clear();
@@ -725,7 +733,9 @@ impl PlaneSweep {
                         // The mean of each searched pixel's best views (the kept ones
                         // are first), then its cost on the plane.
                         let min_views = config.min_views.max(1);
-                        let out_row = &mut self.planar[plane * pixels..(plane + 1) * pixels];
+                        let out_row = &mut self.planar;
+                        let pix_base = &self.pix_base;
+                        let pix_off = &self.pix_off;
                         for y in 0..height {
                             for &(x0, x1) in self.active.row(y) {
                                 let range = y * width + x0..y * width + x1;
@@ -750,7 +760,9 @@ impl PlaneSweep {
                                     }
                                     let kept = usize::from(count).min(k);
                                     let mean = (self.mean[i] + kept as u32 / 2) / kept as u32;
-                                    out_row[i] = mean.min(u32::from(UNSEEN_COST)) as u8;
+                                    let offset = (plane as i32 - pix_base[i]) as usize;
+                                    out_row[pix_off[i] + offset] =
+                                        mean.min(u32::from(UNSEEN_COST)) as u8;
                                 }
                             }
                         }
@@ -762,7 +774,8 @@ impl PlaneSweep {
                 }
                 Stage::Transpose => {
                     units -= 1;
-                    transpose(&self.planar, pixels, planes, &mut self.volume);
+                    // The planar costs are already in the windows' layout.
+                    core::mem::swap(&mut self.planar, &mut self.volume);
                     if config.paths.is_some() {
                         self.run.aggregated = 0;
                         self.run.stage = Stage::Aggregate;
@@ -777,11 +790,18 @@ impl PlaneSweep {
                     units -= 1;
                     if let Some(paths) = config.paths {
                         let row = self.run.aggregated;
-                        aggregate_rows(
+                        let bands = Bands {
+                            stride: self.band_stride,
+                            total: self.band_total,
+                            off: &self.pix_off,
+                            base: &self.pix_base,
+                            len: &self.pix_len,
+                        };
+                        aggregate_band_rows(
                             &self.volume,
+                            &bands,
                             width,
                             height,
-                            planes,
                             paths,
                             i32::from(config.p1),
                             i32::from(config.p2),
@@ -807,7 +827,10 @@ impl PlaneSweep {
                         if !(dot > 0.0 && self.rays.rays[i][0].is_finite()) {
                             continue;
                         }
-                        let costs = &self.sums[i * planes..(i + 1) * planes];
+                        let base = self.pix_base[i];
+                        let len = usize::from(self.pix_len[i]);
+                        let o = self.pix_off[i];
+                        let costs = &self.sums[o..o + len];
                         let Some(Labels {
                             best,
                             position,
@@ -816,15 +839,19 @@ impl PlaneSweep {
                         else {
                             continue;
                         };
-                        if best == 0 || best == planes - 1 || margin < config.min_margin {
+                        let absolute = base + best as i32;
+                        if absolute == 0
+                            || absolute == planes as i32 - 1
+                            || margin < config.min_margin
+                        {
                             continue;
                         }
                         // The aggregated costs flatten towards their minimum, which
                         // biases the parabola toward whole planes; refine on the raw
                         // costs when they bracket the winner.
-                        let raw = &self.volume[i * planes..(i + 1) * planes];
+                        let raw = &self.volume[o..o + len];
                         let position = refine_raw(raw, best).unwrap_or(position);
-                        let rho = config.inverse_depth(position) * dot;
+                        let rho = config.inverse_depth(f64::from(base) + position) * dot;
                         if !(rho.is_finite() && rho > 0.0) {
                             continue;
                         }
@@ -993,9 +1020,32 @@ impl PlaneSweep {
         }
     }
 
+    /// The cost volume's layout for the windows (`pix_base`, `pix_len`, set
+    /// by `plane_ranges`): each pixel's costs start at `pix_off`, and the
+    /// stride is the longest window.
+    fn set_windows(&mut self, width: usize, height: usize) {
+        self.band_stride = self
+            .pix_len
+            .iter()
+            .map(|&n| usize::from(n))
+            .max()
+            .unwrap_or(0)
+            .max(1);
+        self.pix_off.clear();
+        self.pix_off.resize(width * height, 0);
+        let mut total = 0;
+        for (off, &len) in self.pix_off.iter_mut().zip(&self.pix_len) {
+            *off = total;
+            total += usize::from(len);
+        }
+        self.band_total = total;
+    }
+
     /// Per tile, the planes of the current family its pixels search: the
     /// band around each pixel's coarse depth, or every plane where there is
-    /// no coarse depth (or no band).
+    /// no coarse depth (or no band). A tile's pixels all search its band (the
+    /// union of their bands), so the label window of each pixel is its tile's
+    /// (`pix_base`, `pix_len`).
     fn plane_ranges(
         &mut self,
         width: usize,
@@ -1009,44 +1059,62 @@ impl PlaneSweep {
         self.tile_lo.resize(tiles, 0);
         self.tile_hi.clear();
         self.tile_hi.resize(tiles, planes - 1);
-        let Some(band) = self.band else {
-            return;
-        };
-        self.tile_lo.fill(planes);
-        self.tile_hi.fill(0);
-        self.tile_rays.clear();
-        self.tile_rays.resize(tiles, false);
-        let (cw, ch) = (self.coarse_out.width(), self.coarse_out.height());
-        let (far, near) = (1.0 / config.max_depth, 1.0 / config.min_depth);
-        let scale = (planes - 1) as f64 / (near - far);
-        let last = planes - 1;
-        for y in 0..height {
-            for x in 0..width {
-                let i = y * width + x;
-                let dot = self.dots[i];
-                if !(dot > 0.0 && self.rays.rays[i][0].is_finite()) {
-                    continue;
+        if let Some(band) = self.band {
+            self.tile_lo.fill(planes);
+            self.tile_hi.fill(0);
+            self.tile_rays.clear();
+            self.tile_rays.resize(tiles, false);
+            let (cw, ch) = (self.coarse_out.width(), self.coarse_out.height());
+            let (far, near) = (1.0 / config.max_depth, 1.0 / config.min_depth);
+            let scale = (planes - 1) as f64 / (near - far);
+            let last = planes - 1;
+            for y in 0..height {
+                for x in 0..width {
+                    let i = y * width + x;
+                    let dot = self.dots[i];
+                    if !(dot > 0.0 && self.rays.rays[i][0].is_finite()) {
+                        continue;
+                    }
+                    let t = (y / TILE) * tiles_x + x / TILE;
+                    self.tile_rays[t] = true;
+                    let z =
+                        f64::from(self.coarse_out.depth[(y * ch / height) * cw + x * cw / width]);
+                    let pos = (1.0 / (z * dot) - far) * scale;
+                    let (lo, hi) = if z > 0.0 && pos.is_finite() {
+                        let below = (pos.floor() - band as f64).max(0.0) as usize;
+                        let above = (pos.ceil() + band as f64).max(0.0) as usize;
+                        (below.min(last), above.min(last))
+                    } else {
+                        continue;
+                    };
+                    self.tile_lo[t] = self.tile_lo[t].min(lo);
+                    self.tile_hi[t] = self.tile_hi[t].max(hi);
                 }
-                let t = (y / TILE) * tiles_x + x / TILE;
-                self.tile_rays[t] = true;
-                let z = f64::from(self.coarse_out.depth[(y * ch / height) * cw + x * cw / width]);
-                let pos = (1.0 / (z * dot) - far) * scale;
-                let (lo, hi) = if z > 0.0 && pos.is_finite() {
-                    let below = (pos.floor() - band as f64).max(0.0) as usize;
-                    let above = (pos.ceil() + band as f64).max(0.0) as usize;
-                    (below.min(last), above.min(last))
-                } else {
-                    continue;
-                };
-                self.tile_lo[t] = self.tile_lo[t].min(lo);
-                self.tile_hi[t] = self.tile_hi[t].max(hi);
+            }
+            // A tile with rays but no coarse depth at all searches every plane.
+            for t in 0..tiles {
+                if self.tile_rays[t] && self.tile_lo[t] > self.tile_hi[t] {
+                    self.tile_lo[t] = 0;
+                    self.tile_hi[t] = last;
+                }
             }
         }
-        // A tile with rays but no coarse depth at all searches every plane.
-        for t in 0..tiles {
-            if self.tile_rays[t] && self.tile_lo[t] > self.tile_hi[t] {
-                self.tile_lo[t] = 0;
-                self.tile_hi[t] = last;
+        // Each pixel's window is its tile's.
+        self.pix_base.clear();
+        self.pix_base.resize(width * height, 0);
+        self.pix_len.clear();
+        self.pix_len.resize(width * height, 0);
+        for y in 0..height {
+            for x in 0..width {
+                let t = (y / TILE) * tiles_x + x / TILE;
+                let (lo, hi) = (self.tile_lo[t], self.tile_hi[t]);
+                let (base, len) = if lo <= hi {
+                    (lo as i32, (hi - lo + 1) as u16)
+                } else {
+                    (0, 0)
+                };
+                self.pix_base[y * width + x] = base;
+                self.pix_len[y * width + x] = len;
             }
         }
     }
@@ -1318,23 +1386,6 @@ fn halve(
         _ => Err(EidosError::InvalidFrameDescriptor {
             reason: "coarse-to-fine sweep takes 1 or 2 halvings",
         }),
-    }
-}
-
-/// `planar` (`planes` rows of `pixels`) transposed into `out` (`pixels`
-/// rows of `planes`), in blocks of pixels that stay in cache.
-fn transpose(planar: &[u8], pixels: usize, planes: usize, out: &mut Vec<u8>) {
-    const BLOCK: usize = 64;
-    out.clear();
-    out.resize(pixels * planes, 0);
-    for start in (0..pixels).step_by(BLOCK) {
-        let end = (start + BLOCK).min(pixels);
-        for plane in 0..planes {
-            let row = &planar[plane * pixels..];
-            for i in start..end {
-                out[i * planes + plane] = row[i];
-            }
-        }
     }
 }
 

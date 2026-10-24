@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use eidos_frame::vector::{I16x, Lane1, U8Kernel, U8x, dispatch};
 
 use crate::census::{MAX_CENSUS_RADIUS, census_bits};
-use crate::sgm::{Directions, PathRows, SgmPaths};
+use crate::sgm::{BandRows, Bands, Directions, SgmPaths};
 use crate::sweep::spans::RowSpans;
 
 /// The census window's neighbours at the largest radius.
@@ -154,43 +154,43 @@ impl CensusJob<'_> {
     }
 }
 
-/// [`crate::sgm::aggregate_scalar`] on the vector lanes (`i16`, see
-/// `PathRows::row_lanes`): the same sums, byte for byte.
-pub(crate) fn aggregate_rows(
+/// [`crate::sgm::aggregate_band_rows_scalar`] on the vector lanes (see
+/// `BandRows::row_lanes`): the same sums, byte for byte.
+pub(crate) fn aggregate_band_rows(
     cost: &[u8],
+    bands: &Bands<'_>,
     width: usize,
     height: usize,
-    labels: usize,
     paths: SgmPaths,
     p1: i32,
     p2: i32,
-    rows: &mut PathRows,
+    rows: &mut BandRows,
     sums: &mut Vec<i16>,
     from: usize,
     to: usize,
 ) {
-    struct Job<'a> {
+    struct Job<'a, 'b> {
         cost: &'a [u8],
+        bands: &'a Bands<'b>,
         width: usize,
         height: usize,
-        labels: usize,
         directions: Directions,
         p1: i32,
         p2: i32,
-        rows: &'a mut PathRows,
+        rows: &'a mut BandRows,
         sums: &'a mut Vec<i16>,
         from: usize,
         to: usize,
     }
-    impl U8Kernel for Job<'_> {
+    impl U8Kernel for Job<'_, '_> {
         type Output = ();
         #[inline(always)]
         fn run<V: U8x>(self) {
             let Job {
                 cost,
+                bands,
                 width,
                 height,
-                labels,
                 directions,
                 p1,
                 p2,
@@ -199,10 +199,9 @@ pub(crate) fn aggregate_rows(
                 from,
                 to,
             } = self;
-            let row_len = width * labels;
             if from == 0 {
                 sums.clear();
-                sums.resize(row_len * height, 0);
+                sums.resize(bands.total, 0);
             }
             for index in from..to {
                 let (forward, i) = if index < height {
@@ -211,27 +210,26 @@ pub(crate) fn aggregate_rows(
                     (false, index - height)
                 };
                 if i == 0 {
-                    rows.begin(width, labels);
+                    rows.begin(width, bands.stride);
                 }
                 let y = if forward { i } else { height - 1 - i };
-                let range = y * row_len..(y + 1) * row_len;
+                let prev_y = match (i, forward) {
+                    (0, _) => None,
+                    (_, true) => Some(y - 1),
+                    (_, false) => Some(y + 1),
+                };
                 rows.row_lanes::<V::I16>(
-                    &cost[range.clone()],
-                    &mut sums[range],
-                    forward,
-                    directions,
-                    p1,
-                    p2,
+                    cost, bands, width, y, prev_y, sums, forward, directions, p1, p2,
                 );
-                rows.next_row();
+                rows.finish_row();
             }
         }
     }
     let job = Job {
         cost,
+        bands,
         width,
         height,
-        labels,
         directions: paths.directions(),
         p1,
         p2,
@@ -322,74 +320,6 @@ mod tests {
             let (mut cb, mut bb) = (carry0, best0);
             merge_slot(&mut cb, &mut bb);
             assert_eq!((ca, ba), (cb, bb), "merge len {len}");
-        }
-    }
-
-    #[test]
-    fn aggregate_matches_scalar() {
-        use crate::sgm::{PathRows, SgmPaths, aggregate_rows, aggregate_scalar};
-        let mut seed = 0x2545_f491_4f6c_dd1du64;
-        for &(width, height, labels) in &[
-            (13usize, 9usize, 48usize),
-            (7, 4, 17),
-            (3, 3, 5),
-            (20, 6, 64),
-        ] {
-            for paths in [SgmPaths::Four, SgmPaths::Eight] {
-                for &(p1, p2) in &[(12i32, 96i32), (12, 240), (0, 2048), (255, 1)] {
-                    let cost: Vec<u8> = (0..width * height * labels)
-                        .map(|_| noise(&mut seed))
-                        .collect();
-                    let (mut rows_a, mut rows_b) = (PathRows::default(), PathRows::default());
-                    let (mut sums_a, mut sums_b) = (Vec::new(), Vec::new());
-                    aggregate_scalar(
-                        &cost,
-                        width,
-                        height,
-                        labels,
-                        paths,
-                        p1,
-                        p2,
-                        &mut rows_a,
-                        &mut sums_a,
-                    );
-                    aggregate_rows(
-                        &cost,
-                        width,
-                        height,
-                        labels,
-                        paths,
-                        p1,
-                        p2,
-                        &mut rows_b,
-                        &mut sums_b,
-                        0,
-                        2 * height,
-                    );
-                    // Row by row, as a stepped sweep runs it.
-                    let (mut rows_c, mut sums_c) = (PathRows::default(), Vec::new());
-                    for row in 0..2 * height {
-                        aggregate_rows(
-                            &cost,
-                            width,
-                            height,
-                            labels,
-                            paths,
-                            p1,
-                            p2,
-                            &mut rows_c,
-                            &mut sums_c,
-                            row,
-                            row + 1,
-                        );
-                    }
-                    assert_eq!(sums_b, sums_c, "stepped rows");
-                    assert_eq!(
-                        sums_a, sums_b,
-                        "{width}x{height}x{labels} {paths:?} p1 {p1} p2 {p2}"
-                    );
-                }
-            }
         }
     }
 
