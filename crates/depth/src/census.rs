@@ -203,12 +203,13 @@ pub(crate) fn box_span_sums(
                     }
                 }
             }
-            // The window's sum slides along the span.
-            let mut sum: u32 = cols[..2 * radius + 1].iter().sum();
-            for i in 0..x1 - x0 {
-                out[y * width + x0 + i] = sum as u16;
-                if i + 1 < x1 - x0 {
-                    sum = sum + cols[i + 2 * radius + 1] - cols[i];
+            // The window's sum: each of its columns added in turn, as lanes
+            // along the span (no chain through a sliding sum).
+            let dst = &mut out[y * width + x0..][..x1 - x0];
+            dst.fill(0);
+            for k in 0..=2 * radius {
+                for (d, &c) in dst.iter_mut().zip(&cols[k..]) {
+                    *d += c as u16;
                 }
             }
         }
