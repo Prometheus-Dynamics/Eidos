@@ -18,6 +18,8 @@
 //!   pyramid levels and full-frame coordinates, and the detector groups
 //!   `eidos:detectors.aruco` and `eidos:detectors.apriltag`.
 //! - [`pnp`]: calibration PnP nodes (square, general, RANSAC, refinement).
+//! - [`calibration`]: camera calibration from planar targets (`calibration.camera`):
+//!   views kept per frame, the coverage, and a solve with its checks.
 //! - [`mapping`]: the live mapper (`mapping.live_map`): pose, map deltas and
 //!   snapshots from frames, tags and features.
 //! - [`dense`]: the dense reconstruction (`dense.map`): keyframe plane sweeps
@@ -37,6 +39,7 @@
 //! `docs/daedalus.md` for the node catalog and parameters.
 
 pub mod aruco;
+pub mod calibration;
 pub mod catalog;
 pub mod dense;
 pub mod feature_tracks;
@@ -49,6 +52,10 @@ pub mod templates;
 pub mod tracking;
 pub mod types;
 
+use calibration::{
+    CalibrationCameraNode, CalibrationCameraNodeHandle, CalibrationCoverage, CalibrationFrameView,
+    CalibrationReport, CalibrationTarget, CalibrationViewIds,
+};
 use daedalus::plugin;
 use daedalus::registry::capability::PluginManifest;
 use daedalus::runtime::plugins::{Plugin, PluginInstallContext, PluginRegistry, PluginResult};
@@ -192,7 +199,12 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         MapTiming,
         DenseMesh,
         DenseTiming,
-        DenseDepth
+        DenseDepth,
+        CalibrationTarget,
+        CalibrationViewIds,
+        CalibrationFrameView,
+        CalibrationCoverage,
+        CalibrationReport
     ),
     nodes(
         mask_prep,
@@ -221,7 +233,8 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         features_detect_points,
         features_track,
         mapping_live_map,
-        dense_map
+        dense_map,
+        calibration_camera
     )
 )]
 pub struct EidosNodes;

@@ -23,6 +23,7 @@ mod residuals;
 mod rig;
 mod stereo;
 mod tag_map;
+mod target_session;
 mod triangulation;
 mod types;
 mod undistort_remap;
@@ -98,6 +99,10 @@ pub use tag_map::{
     CameraExtrinsics, KnownTag, KnownTagPoses, MultiTagPose, MultiTagPoseConfig,
     MultiTagPoseSolver, MultiTagTagPose, TagCorners, flu_from_optical, flu_pose_from_optical,
     optical_from_flu, optical_pose_from_flu, placement_sigma_covariance, se3_quaternion,
+};
+pub use target_session::{
+    COVERAGE_GRID, Coverage, MIN_SOLVE_VIEWS, Outcome, Rejection, SessionConfig, Solution,
+    TargetSession, TargetView, TiltSpread, ViewError, ViewGeometry, view_geometry,
 };
 pub use triangulation::{triangulate_point, triangulate_points};
 pub use types::{

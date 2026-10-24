@@ -116,6 +116,7 @@ pub const HAND_WRITTEN: &[&str] = &[
 /// port kind (see `crate::pnp`, `crate::tracking` and `crate::sim3`).
 pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "aruco.multi_tag_pose",
+    "calibration.camera",
     "calibration.pnp_square",
     "calibration.pnp",
     "calibration.pnp_ransac",

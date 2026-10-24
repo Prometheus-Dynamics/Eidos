@@ -120,6 +120,7 @@ const ENTRIES: &[Entry] = &[
         "calibration",
     ),
     node("calibration.pnp_refine", "Refine pose", "calibration"),
+    node("calibration.camera", "Camera from target", "calibration"),
     // Estimation.
     node(
         "estimation.sim3_pose_graph",

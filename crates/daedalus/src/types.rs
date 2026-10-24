@@ -220,14 +220,14 @@ pub struct DrawPrimitives {
     pub primitives: Vec<eidos_draw::DrawPrimitive>,
 }
 
-fn field(name: &str, value: Value) -> StructFieldValue {
+pub(crate) fn field(name: &str, value: Value) -> StructFieldValue {
     StructFieldValue {
         name: name.to_owned(),
         value,
     }
 }
 
-fn struct_type(fields: &[(&str, TypeExpr)]) -> TypeExpr {
+pub(crate) fn struct_type(fields: &[(&str, TypeExpr)]) -> TypeExpr {
     TypeExpr::Struct(
         fields
             .iter()
@@ -239,15 +239,15 @@ fn struct_type(fields: &[(&str, TypeExpr)]) -> TypeExpr {
     )
 }
 
-fn int() -> TypeExpr {
+pub(crate) fn int() -> TypeExpr {
     TypeExpr::Scalar(ValueType::Int)
 }
 
-fn float() -> TypeExpr {
+pub(crate) fn float() -> TypeExpr {
     TypeExpr::Scalar(ValueType::Float)
 }
 
-fn list(item: TypeExpr) -> TypeExpr {
+pub(crate) fn list(item: TypeExpr) -> TypeExpr {
     TypeExpr::List(Box::new(item))
 }
 
@@ -1268,11 +1268,11 @@ pub struct MultiTagPose {
     pub covariance: Option<eidos_aruco::PoseCovariance>,
 }
 
-fn bool_type() -> TypeExpr {
+pub(crate) fn bool_type() -> TypeExpr {
     TypeExpr::Scalar(ValueType::Bool)
 }
 
-fn string_type() -> TypeExpr {
+pub(crate) fn string_type() -> TypeExpr {
     TypeExpr::Scalar(ValueType::String)
 }
 
@@ -1358,33 +1358,35 @@ impl DaedalusTypeExpr for CameraCalibration {
                 ("covariance", list(float())),
             ]),
         ));
-        fields.push((
-            "prior",
-            struct_type(&[
-                ("fx", float()),
-                ("fy", float()),
-                ("cx", float()),
-                ("cy", float()),
-                ("k1", float()),
-                ("k2", float()),
-                ("k3", float()),
-                ("k4", float()),
-                ("p1", float()),
-                ("p2", float()),
-                ("width", int()),
-                ("height", int()),
-                ("sigma", float()),
-                ("sigma_principal", float()),
-                ("sigma_distortion", float()),
-            ]),
-        ));
+        fields.push(("prior", camera_prior_type()));
         struct_type(&fields)
     }
 }
 
+/// The type of a [`CameraPrior`] (`prior`, and `eidos:camera_prior`).
+pub(crate) fn camera_prior_type() -> TypeExpr {
+    struct_type(&[
+        ("fx", float()),
+        ("fy", float()),
+        ("cx", float()),
+        ("cy", float()),
+        ("k1", float()),
+        ("k2", float()),
+        ("k3", float()),
+        ("k4", float()),
+        ("p1", float()),
+        ("p2", float()),
+        ("width", int()),
+        ("height", int()),
+        ("sigma", float()),
+        ("sigma_principal", float()),
+        ("sigma_distortion", float()),
+    ])
+}
+
 /// The prior as a value; an absent one has no focal lengths (the defaults
 /// of [`CameraPrior`] for the sigmas).
-fn prior_value(prior: Option<CameraPrior>) -> Value {
+pub(crate) fn prior_value(prior: Option<CameraPrior>) -> Value {
     let p = prior.unwrap_or_default();
     Value::Struct(vec![
         field("fx", Value::Float(p.fx)),

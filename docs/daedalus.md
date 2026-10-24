@@ -1009,6 +1009,123 @@ config, the frame size, the calibration, the layout or the extrinsics rebuilds
 the mapper: the map starts over with a new `run_id`, and a consumer must drop
 what it built from the old run. The node is stateful and not `shareable`.
 
+## Camera calibration from a target (`calibration.camera`)
+
+`calibration.camera` calibrates a camera from grey frames of a planar target:
+a chessboard, a ChArUco board, or tags (each tag its own square, or a planar
+layout of tags). It keeps the views it judges good, reports what each frame
+gave, and on a solve fits the lens and checks the fit. The node wraps
+`eidos_calibration::TargetSession` (the views, their bounds and the checks) and
+`eidos_detectors::calibration_target::TargetDetector` (the detection of each
+target kind). `calibration.camera` is not `shareable`: it owns the kept views.
+
+| Port | Type | Notes |
+| --- | --- | --- |
+| `frame` | `styx:framelease` | GREY luma, read in place (live or replayed) |
+| `target` | `eidos:calibration_target` (optional) | what to look for; without one the node keeps no views and `view.reason` is `no_target` |
+| `prior` | `eidos:camera_prior` (optional) | a camera of the same make and lens (`fx`, `fy`, `cx`, `cy`, `k1` to `k4`, `p1`, `p2`, `width`, `height`, `sigma`, `sigma_principal`, `sigma_distortion`); used with a fixed `lens_model` only |
+| `solve` | `bool` (optional) | a solve on the rising edge (held high is one solve) |
+| `reset` | `bool` (optional) | clears the kept views on the rising edge |
+| `drop_views` | `eidos:calibration_view_ids` (optional) | `{"views": [3, 7]}`: removes those view ids |
+| `view` | `eidos:calibration_view` | every tick: what the frame gave (see below) |
+| `coverage` | `eidos:calibration_coverage` | every tick: corners of the kept views on an 8 by 8 grid of the image |
+| `views` | `int` | every tick: the kept views |
+| `tilt_spread_deg` | `float` | every tick: the circular spread of the kept views' tilts, degrees |
+| `calibration` | `eidos:camera_calibration` (optional) | on a solve that fitted: the camera at the frame size, `uncertainty.kind` `solved` (covariance and sigmas from the fit) |
+| `report` | `eidos:calibration_report` (optional) | on a solve: the checks and their reasons, or `error` when there is no fit |
+
+Settings (`calibration.camera` config): `lens_model` (`auto`, `pinhole` or
+`fisheye`; default `auto`, chosen by held-out error from the kept views; a
+`prior` is not used with `auto`), `max_views` (default 400: once the store is
+full a new view replaces the kept view nearest another one, when it is more
+distinct, and is refused as `redundant` otherwise), `min_size_px` (smallest
+corner spacing; 0 is 40 for tags and 20 for boards), and `min_sharpness`
+(smallest edge sharpness, see `blurry`; 0 keeps every view).
+
+### Targets
+
+```json
+{"kind": "chessboard", "cols": 9, "rows": 6, "square_m": 0.025}
+{"kind": "charuco", "squares_x": 7, "squares_y": 5, "square_m": 0.04, "marker_m": 0.03, "dictionary": "aruco_4x4_50"}
+{"kind": "tags", "dictionary": "apriltag_36h11", "tag_size_m": 0.1651}
+{"kind": "tags", "dictionary": "apriltag_36h11", "tag_size_m": 0.1651,
+ "layout": [{"id": 1, "side": 0.1651, "reference_from_tag": {"translation": {"x": 0.0, "y": 0.0, "z": 0.0}, "rotation": {"w": 1.0, "x": 0.0, "y": 0.0, "z": 0.0}}}]}
+```
+
+- `chessboard`: `cols` and `rows` are inner corners; `square_m` the square's side.
+- `charuco`: `squares_x` by `squares_y` squares, `square_m` and `marker_m`, the
+  dictionary of its markers. One view per frame; partial boards are fine.
+- `tags`: one view per tag (its own square, `tag_size_m` the side) without a
+  `layout`. With a `layout` (the tags' poses, `eidos:known_tag_poses`) one view
+  per frame of all the layout's visible tags, at their layout corners. The
+  layout's tags must lie in one plane (a target view is planar), or the node
+  errors. A layout is what makes tags fix the lens: one tag is four points, and
+  its homography absorbs them (see the accuracy notes in the changelog).
+
+### Frame output (`view`)
+
+```json
+{"detected": true, "targets": 3, "corner_count": 12, "accepted": true,
+ "accepted_count": 1, "view_id": 41, "cells_added": 2, "sharpness": 0.31,
+ "reason": null}
+```
+
+`targets` counts the detected views of the frame, the other fields are over
+them: `accepted` when any was kept (`view_id` is the first kept one). `reason`
+is absent when a view was kept, else the first refusal: `too_few_corners`,
+`too_small` (corner spacing under `min_size_px`), `blurry` (sharpness under
+`min_sharpness`), `degenerate`, `duplicate_pose` (a kept view has the same
+pose: its centre, log scale, tilt and roll within 0.02 of a kept view's),
+`redundant` (the store is full and the view is not more distinct), or
+`not_detected`, or `no_target`.
+
+### Solve report (`report`)
+
+```json
+{"pass": true, "reasons": [], "error": null, "lens": "fisheye",
+ "lens_source": "chosen", "views": 400, "rms_px": 0.1755,
+ "held_out_px": 0.191, "focal_sigma": 0.0063, "principal_sigma_px": [3.5, 3.5],
+ "focal_asymmetry": 0.0037, "iterations": 35, "converged": true,
+ "per_view": [{"view_id": 0, "tag": 8, "rms_px": 0.298}],
+ "coverage": {"grid": 8, "cells": 40, "counts": [[0, 14, 24, 16, 7, 0, 0, 0]]},
+ "tilt_max_deg": 64.05, "tilt_spread_deg": 41.73}
+```
+
+`lens_source` is `chosen` (by held-out error) or `given`. `reasons` lists every
+check that failed, and `pass` is true when none did. The checks are the
+self-calibration's (`calibrate.rs`): the focal lengths and principal point
+inside the image's range, the lens coefficients not at the bound (1.0), fx and
+fy within 2 %, the focal sigma within 2 % of the focal length, and the held-out
+error within 1 px; the covariance must be positive definite. `error` is set,
+with no `calibration`, when there are fewer than 12 kept views, no lens fits
+the views, or the solver fails. A failing fit still gives its `calibration`:
+read `report.pass` before using it. `principal_sigma_px` is the principal
+point's sigma from the covariance, not a check.
+
+### Running it: `calibrate_camera_cli`
+
+`calibrate_camera_cli` (`eidos-benches`, with `--features graph`) runs the same
+session over a source, and writes the `eidos:camera_calibration` JSON (`--out`)
+and the report (`--report`):
+
+```text
+calibrate_camera_cli --raw A.raw,B.raw --size 1280x800 --target tags \
+    --tag-size 0.1651 --dict apriltag_36h11 --lens auto \
+    --out calibration.json --report report.json
+calibrate_camera_cli --images DIR --size 1280x800 --target chessboard \
+    --cols 9 --rows 6 --square 0.025
+calibrate_camera_cli --corners tags.jsonl --size 1280x800 --target tags \
+    --tag-size 0.1651 --lens fisheye
+```
+
+`--raw` is 8-bit grey frames back to back; `--images` a folder of PNG or JPEG
+frames of `--size`, in name order; `--corners` one JSON object per frame,
+`{"tags": [{"id": 1, "corners": [[u, v], ...]}]}` with the corners top-left,
+top-right, bottom-right, bottom-left (detections from elsewhere). Other flags:
+`--cols`, `--rows`, `--squares-x`, `--squares-y`, `--square`, `--marker`,
+`--layout FILE.json` (a `eidos:known_tag_poses` list), `--prior FILE`,
+`--max-views`, `--min-size`, `--min-sharpness`, `--frames`.
+
 ## Catalog nodes
 
 Every other operation is a node generated from the op crates' catalogs. Each
@@ -1295,6 +1412,12 @@ converting.
 | `eidos:tag_pose_solutions` | `types::TagPoseSolutions` | structured | `status` (`calibrated`, `uncalibrated` or `image_size_mismatch`), and per tag the better pose and the alternative (`{translation: {x, y, z}, rotation: {w, x, y, z}}`), their reprojection errors in pixels, and the ambiguity |
 | `eidos:camera_calibration` | `types::CameraCalibration` | structured | Lens model, intrinsics, distortion and image size; graph constants and host pushes |
 | `eidos:camera_extrinsics` | `types::CameraExtrinsics` | structured | `rig_from_camera`, the camera's pose on its rig; graph constants and host pushes |
+| `eidos:camera_prior` | `types::CameraPrior` | structured | The prior of an uncalibrated camera (`prior`, `calibration.camera`'s `prior` input) |
+| `eidos:calibration_target` | `calibration::CalibrationTarget` | structured | The target `calibration.camera` looks for (`kind`, its sizes, `dictionary`, `layout`); graph constants deserialize into it |
+| `eidos:calibration_view_ids` | `calibration::CalibrationViewIds` | structured | `views`: the ids `drop_views` removes |
+| `eidos:calibration_view` | `calibration::CalibrationFrameView` | structured | One frame's views: `detected`, `targets`, `accepted`, `view_id`, `reason` |
+| `eidos:calibration_coverage` | `calibration::CalibrationCoverage` | structured | The kept views' corners on the 8 by 8 grid (`counts[row][column]`), and the cells touched |
+| `eidos:calibration_report` | `calibration::CalibrationReport` | structured | A solve's checks (`pass`, `reasons`), the fit's errors and sigmas, per-view errors, the coverage and tilt, or `error` |
 | `eidos:known_tag_poses` | `types::KnownTagPoses` | structured | A list of `{id, side, reference_from_tag}` with the optional `placement_covariance` (36 values) or `placement_sigma_m` and `placement_sigma_rad`; graph constants deserialize into it |
 | `eidos:multi_tag_pose` | `types::MultiTagPose` | structured | `status`, whether a pose was found, `camera_from_reference`, `reference_from_camera`, `reference_from_rig` (with `has_rig`), inlier error and count, ambiguity, and each seen tag's own and joint pose |
 | `eidos:feature_tracks` | `types::FeatureTracks` | structured | Live tracks with `id`, `x`, `y`, `age` (ticks, 0 when new) and `status` (`new` or `tracked`), the `summary` counts (`count`, `tracked`, `new`, `lost`) and the frame's `image` size |

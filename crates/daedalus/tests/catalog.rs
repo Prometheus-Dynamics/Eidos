@@ -297,6 +297,7 @@ fn config_defaults_match_their_port_defaults() {
     check_defaults::<PoseConfig>("PoseConfig");
     check_defaults::<MultiTagPoseConfig>("MultiTagPoseConfig");
     check_defaults::<TrackedDetectConfig>("TrackedDetectConfig");
+    check_defaults::<eidos_daedalus::calibration::CalibrationConfig>("CalibrationConfig");
 }
 
 #[test]

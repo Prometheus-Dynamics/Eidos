@@ -11,6 +11,11 @@ publish = false
 autobins = false
 
 [[bin]]
+name = "calibrate_camera_cli"
+path = "src/bin/calibrate_camera_cli.rs"
+required-features = ["graph"]
+
+[[bin]]
 name = "depth_replay"
 path = "src/bin/depth_replay.rs"
 
