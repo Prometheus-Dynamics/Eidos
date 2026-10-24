@@ -1009,3 +1009,32 @@ fn refined_pose_covariance_grows_with_each_error_source() {
         assert!(default[k][k] >= floor[k][k].max(points[k][k]).max(calibrated[k][k]));
     }
 }
+
+#[test]
+fn unit_weights_refine_like_the_plain_refinement() {
+    let known = room_tags();
+    let mut rng = Rng(0x5eed_0009);
+    let calibration = fisheye_camera();
+    let truth = camera_in_room([1.5, 2.0, 0.8], 0.3, 0.05);
+    let observations = observe(&known, &truth, &calibration, &mut rng, 0.3);
+    let object: Vec<Point3> = observations
+        .iter()
+        .flat_map(|o| known.tag(o.id).expect("tag").reference_corners())
+        .collect();
+    let image: Vec<PixelCoordinate> = observations.iter().flat_map(|o| o.corners).collect();
+    let config = PnpRefineConfig {
+        max_iterations: 50,
+        loss: RobustLoss::Huber { delta: 2.0 },
+    };
+    let start = se3_inverse(truth);
+    let plain = refine_pose_lm(&object, &image, &calibration, start, config).expect("plain");
+    let ones = vec![1.0; object.len()];
+    let unit = refine_pose_lm_weighted(&object, &image, &calibration, start, config, &ones)
+        .expect("unit weights");
+    assert!((plain.rms_px - unit.rms_px).abs() < 1e-9);
+    assert!(translation_error(&plain.camera_from_object, &unit.camera_from_object) < 1e-9);
+    // A weight per correspondence, or no refinement.
+    assert!(
+        refine_pose_lm_weighted(&object, &image, &calibration, start, config, &ones[1..]).is_none()
+    );
+}

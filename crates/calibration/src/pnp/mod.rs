@@ -359,6 +359,36 @@ pub fn refine_pose_lm(
     initial: Se3Transform,
     config: PnpRefineConfig,
 ) -> Option<PnpRefineResult> {
+    refine_pose_lm_impl(object, image, calibration, initial, config, None)
+}
+
+/// [`refine_pose_lm`] with each point's residual weighted by `weights[i]`
+/// (its cost and its normal equations scale by it; the rms reported stays
+/// unweighted). Weights are relative: `1` for every point is the plain
+/// refinement. `None` when `weights` does not match `object`, or as
+/// [`refine_pose_lm`].
+pub fn refine_pose_lm_weighted(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    initial: Se3Transform,
+    config: PnpRefineConfig,
+    weights: &[f64],
+) -> Option<PnpRefineResult> {
+    if weights.len() != object.len() {
+        return None;
+    }
+    refine_pose_lm_impl(object, image, calibration, initial, config, Some(weights))
+}
+
+fn refine_pose_lm_impl(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    initial: Se3Transform,
+    config: PnpRefineConfig,
+    weights: Option<&[f64]>,
+) -> Option<PnpRefineResult> {
     if object.len() < 3 || object.len() != image.len() {
         return None;
     }
@@ -366,12 +396,14 @@ pub fn refine_pose_lm(
     // The cost and the plain sum of squared pixel errors of the current
     // pose: the rms of the result is the root of the latter, so the rms is
     // not a pass of its own.
-    let (mut cost, mut sum_sq) = robust_cost(object, image, calibration, &pose, config.loss)?;
+    let (mut cost, mut sum_sq) =
+        robust_cost(object, image, calibration, &pose, config.loss, weights)?;
     let initial_rms_px = (sum_sq / object.len() as f64).sqrt();
     let mut lambda = 1e-3;
     let mut iterations = 0u32;
     'outer: for _ in 0..config.max_iterations {
-        let (normal, gradient) = normal_equations(object, image, calibration, &pose, config.loss)?;
+        let (normal, gradient) =
+            normal_equations(object, image, calibration, &pose, config.loss, weights)?;
         loop {
             let mut damped = [[0.0f64; 7]; 6];
             for r in 0..6 {
@@ -389,7 +421,8 @@ pub fn refine_pose_lm(
                 continue;
             };
             let candidate = apply_step(&pose, &step);
-            let candidate_cost = robust_cost(object, image, calibration, &candidate, config.loss);
+            let candidate_cost =
+                robust_cost(object, image, calibration, &candidate, config.loss, weights);
             match candidate_cost {
                 Some((candidate_cost, candidate_sq)) if candidate_cost < cost => {
                     let improvement = cost - candidate_cost;
@@ -529,7 +562,7 @@ pub fn refine_pose_covariance_with(
     if n < 4 || n != image.len() {
         return None;
     }
-    let (normal, _) = normal_equations(object, image, calibration, &pose, loss)?;
+    let (normal, _) = normal_equations(object, image, calibration, &pose, loss, None)?;
     // Per point: its robust weight, its camera-frame point, the pixel Jacobian
     // with respect to the pose increments (2 x 6, as `normal_equations`) and
     // with respect to the object point (2 x 3).
@@ -663,15 +696,17 @@ fn robust_cost(
     calibration: &CameraCalibration,
     pose: &Se3Transform,
     loss: RobustLoss,
+    weights: Option<&[f64]>,
 ) -> Option<(f64, f64)> {
     let mut sum = 0.0;
     let mut sum_sq = 0.0;
-    for (o, i) in object.iter().zip(image) {
+    for (n, (o, i)) in object.iter().zip(image).enumerate() {
         let projected = project_camera_point_checked(transform_point(pose, *o), calibration)?;
         let du = projected.u - i.u;
         let dv = projected.v - i.v;
         let squared = du * du + dv * dv;
-        sum += robust_rho(squared, loss);
+        let w = weights.map_or(1.0, |w| w[n]);
+        sum += w * robust_rho(squared, loss);
         sum_sq += squared;
     }
     Some((sum, sum_sq))
@@ -694,10 +729,11 @@ fn normal_equations(
     calibration: &CameraCalibration,
     pose: &Se3Transform,
     loss: RobustLoss,
+    weights: Option<&[f64]>,
 ) -> Option<([[f64; 6]; 6], [f64; 6])> {
     let mut normal = [[0.0f64; 6]; 6];
     let mut gradient = [0.0f64; 6];
-    for (o, i) in object.iter().zip(image) {
+    for (n, (o, i)) in object.iter().zip(image).enumerate() {
         let rotated = mat_vec(pose.rotation.m, [o.x, o.y, o.z]);
         let camera = Point3 {
             x: rotated[0] + pose.translation.x,
@@ -706,7 +742,8 @@ fn normal_equations(
         };
         let (pixel, jp) = project_camera_point_with_jacobian(camera, calibration)?;
         let r = [i.u - pixel.u, i.v - pixel.v];
-        let weight = robust_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), loss);
+        let weight =
+            weights.map_or(1.0, |w| w[n]) * robust_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), loss);
         // d camera / d omega = -[R X]x, so column k is e_k x (R X).
         let q = rotated;
         let d_rot = [[0.0, q[2], -q[1]], [-q[2], 0.0, q[0]], [q[1], -q[0], 0.0]];
