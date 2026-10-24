@@ -22,12 +22,12 @@ use eidos_calibration::{
     KnownTag, KnownTagPoses, OnlineFrame, OnlineRefineConfig, OnlineRefinement, PixelCoordinate,
     PnpRansacConfig, PnpRefineConfig, Point2, Point3, PoseCovarianceOptions, ProjectionMatrix3x4,
     Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera, RigPoseConfig, RigPoseEstimate,
-    RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RobustLoss, Se3Transform,
-    TagCorners, Translation3, calibrate_rig, calibrate_rig_warm, project_camera_point,
-    refine_online, refine_online_from, refine_pose_covariance_with, refine_pose_lm,
-    refine_pose_lm_weighted, reprojection_rms, se3_adjoint_covariance, se3_compose, se3_identity,
-    se3_inverse, so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
-    triangulate_point, unproject_pixel,
+    RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RobustLoss, RotationMatrix3,
+    Se3Transform, TagCorners, Translation3, calibrate_rig, calibrate_rig_warm,
+    project_camera_point, project_camera_point_checked, refine_online, refine_online_from,
+    refine_pose_covariance_with, refine_pose_lm, refine_pose_lm_weighted, reprojection_rms,
+    se3_adjoint_covariance, se3_compose, se3_identity, se3_inverse, so3_orthonormalize,
+    solve_pnp_ransac, solve_square_pnp, square_object_corners, triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{
@@ -613,6 +613,102 @@ fn apply(t: &Se3Transform, p: Point3) -> Point3 {
         y: m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z + t.translation.y,
         z: m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z + t.translation.z,
     }
+}
+
+/// The constant-velocity prediction of `frame`'s pose from the last two
+/// live outputs (`previous`, newest first), or the last output within
+/// `coast_limit` frames. Its rotation is on SO(3).
+fn constant_velocity(
+    previous: &[(usize, Se3Transform)],
+    frame: usize,
+    coast_limit: usize,
+) -> Option<Se3Transform> {
+    match previous {
+        [(f1, p1), (f0, p0)] if frame - f1 <= coast_limit && f1 - f0 <= 3 => {
+            // The last motion per frame, carried over the frames since.
+            let step = se3_compose(se3_inverse(*p0), *p1);
+            let mut pose = *p1;
+            for _ in 0..((frame - f1) / (f1 - f0).max(1)).clamp(1, coast_limit) {
+                pose = se3_compose(pose, step);
+            }
+            // `se3_inverse` transposes, so the step squares any scale
+            // error in the last poses and the prediction compounds it
+            // frame to frame; projecting keeps the rotation on SO(3).
+            pose.rotation = so3_orthonormalize(pose.rotation);
+            Some(pose)
+        }
+        [(f1, p1), ..] if frame - f1 <= coast_limit => Some(*p1),
+        _ => None,
+    }
+}
+
+/// The rotation that takes the previous camera's bearings into the current
+/// camera's, from the two camera rotations (`current^T * previous`).
+fn relative_rotation(current: &RotationMatrix3, previous: &RotationMatrix3) -> RotationMatrix3 {
+    let (c, p) = (current.m, previous.m);
+    let mut m = [[0.0; 3]; 3];
+    for (i, row) in m.iter_mut().enumerate() {
+        for (j, value) in row.iter_mut().enumerate() {
+            *value = (0..3).map(|k| c[k][i] * p[k][j]).sum();
+        }
+    }
+    RotationMatrix3 { m }
+}
+
+fn transposed(rotation: &RotationMatrix3) -> RotationMatrix3 {
+    let r = rotation.m;
+    let mut m = [[0.0; 3]; 3];
+    for (i, row) in m.iter_mut().enumerate() {
+        for (j, value) in row.iter_mut().enumerate() {
+            *value = r[j][i];
+        }
+    }
+    RotationMatrix3 { m }
+}
+
+/// Where a pixel of one frame lands in the other when the camera rotates by
+/// `rotation` (bearings only, through the lens model): unprojected, rotated
+/// and projected. The pixel itself when that has no answer, which is zero
+/// motion.
+fn rotated_guess(
+    calibration: &CameraCalibration,
+    rotation: &RotationMatrix3,
+    pixel: MotionPoint,
+) -> MotionPoint {
+    let warped = unproject_pixel(
+        PixelCoordinate {
+            u: f64::from(pixel.x),
+            v: f64::from(pixel.y),
+        },
+        calibration,
+    )
+    .and_then(|n| {
+        let r = rotation.m;
+        let b = [n.x, n.y, 1.0];
+        let row = |i: usize| r[i][0] * b[0] + r[i][1] * b[1] + r[i][2] * b[2];
+        project_camera_point_checked(
+            Point3 {
+                x: row(0),
+                y: row(1),
+                z: row(2),
+            },
+            calibration,
+        )
+    });
+    match warped {
+        Some(q) if q.u.is_finite() && q.v.is_finite() => MotionPoint {
+            x: q.u as f32,
+            y: q.v as f32,
+        },
+        _ => pixel,
+    }
+}
+
+/// How many of `out`'s observations tracked.
+fn tracked_count(out: &[SparseFlowObservation]) -> usize {
+    out.iter()
+        .filter(|o| o.status == SparseFlowStatus::Tracked)
+        .count()
 }
 
 fn distance(a: Translation3, b: Translation3) -> f64 {
@@ -1393,6 +1489,7 @@ struct FrontEnd {
     flow: SparseLucasKanade,
     back_pts: Vec<MotionPoint>,
     back_out: Vec<SparseFlowObservation>,
+    guesses: Vec<MotionPoint>,
     tracks: Vec<Track>,
     live: Vec<TrajectoryRecord>,
     keyframe_sightings: BTreeMap<usize, Vec<Sighting>>,
@@ -1616,6 +1713,7 @@ impl LiveMapper {
                 flow_out: Vec::new(),
                 back_pts: Vec::new(),
                 back_out: Vec::new(),
+                guesses: Vec::new(),
                 frame_ms: Vec::new(),
                 stages: StageLog::new(),
                 brief: Brief::new(BriefConfig::default()),
@@ -1830,6 +1928,7 @@ impl LiveMapper {
             ref mut flow,
             ref mut back_pts,
             ref mut back_out,
+            ref mut guesses,
             ref mut tracks,
             ref mut live,
             ref mut weak,
@@ -1894,6 +1993,24 @@ impl LiveMapper {
             None => detect_tags(detector, out, &current)?,
         };
         stages.add(frame, "tag detect", t);
+        // Constant velocity from the last two live outputs (the poses the
+        // front end published, which map optimization does not rewrite).
+        let mut previous = [(0usize, se3_identity()); 2];
+        let mut previous_len = 0;
+        for l in live.iter().rev().take(2) {
+            previous[previous_len] = (l.frame, l.pose);
+            previous_len += 1;
+        }
+        let previous = &previous[..previous_len];
+        // Coasting: a prediction survives up to `COAST` frames without a
+        // pose, so a few blurred frames do not lose the camera.
+        *coast_limit = if sightings.iter().any(|s| tags.contains_key(&s.id)) {
+            COAST
+        } else {
+            COAST_FEATURES
+        };
+        let coast_limit = *coast_limit;
+        let predicted_cv = constant_velocity(previous, frame, coast_limit);
         let t_track = Instant::now();
 
         // Track corners from the previous frame.
@@ -1909,18 +2026,70 @@ impl LiveMapper {
                 }
             }));
             if !starts.is_empty() {
+                // The rotation the constant-velocity prediction gives from the
+                // previous frame, when the previous frame's pose is the last
+                // output: each start is warped by it, and the tracker starts there.
+                let rotation = match (predicted_cv, previous.first()) {
+                    (Some(pose), Some((f1, p1))) if *f1 + 1 == frame => {
+                        Some(relative_rotation(&pose.rotation, &p1.rotation))
+                    }
+                    _ => None,
+                };
                 // The previous frame's pyramid is reused when it was this
                 // tracker's last current frame.
-                flow.track_chained_pyramid_into(
-                    SparseLucasKanadeArgs {
-                        prev,
-                        current: &current,
-                        points: &*starts,
-                    },
-                    FrameGeneration(frame as u64 - 1),
-                    FrameGeneration(frame as u64),
-                    &mut *flow_out,
-                )?;
+                let mut guessed = rotation.is_some();
+                match rotation {
+                    Some(rotation) => {
+                        guesses.clear();
+                        guesses.extend(
+                            starts
+                                .iter()
+                                .map(|&s| rotated_guess(&calibration, &rotation, s)),
+                        );
+                        flow.track_chained_pyramid_from_guesses_into(
+                            SparseLucasKanadeArgs {
+                                prev,
+                                current: &current,
+                                points: &*starts,
+                            },
+                            FrameGeneration(frame as u64 - 1),
+                            FrameGeneration(frame as u64),
+                            guesses,
+                            &mut *flow_out,
+                        )?;
+                    }
+                    None => flow.track_chained_pyramid_into(
+                        SparseLucasKanadeArgs {
+                            prev,
+                            current: &current,
+                            points: &*starts,
+                        },
+                        FrameGeneration(frame as u64 - 1),
+                        FrameGeneration(frame as u64),
+                        &mut *flow_out,
+                    )?,
+                }
+                // Most tracks failing from the predicted start (a turn the
+                // prediction missed) retries from zero motion; the start that
+                // tracks more is kept.
+                if guessed && 2 * tracked_count(flow_out) < starts.len() {
+                    std::mem::swap(flow_out, back_out);
+                    flow.track_chained_pyramid_into(
+                        SparseLucasKanadeArgs {
+                            prev,
+                            current: &current,
+                            points: &*starts,
+                        },
+                        FrameGeneration(frame as u64 - 1),
+                        FrameGeneration(frame as u64),
+                        &mut *flow_out,
+                    )?;
+                    if tracked_count(flow_out) <= tracked_count(back_out) {
+                        std::mem::swap(flow_out, back_out);
+                    } else {
+                        guessed = false;
+                    }
+                }
                 // Forward-backward check: the forward ends are tracked back to
                 // the previous frame; a track that does not return to its start
                 // within FB_PX is dropped.
@@ -1938,15 +2107,38 @@ impl LiveMapper {
                 }));
                 // Tracked back on the forward tracker: the frame's pyramid and
                 // gradients are the forward pass's, swapped in rather than built.
-                flow.track_reversed_chained_into(
-                    SparseLucasKanadeArgs {
-                        prev: &current,
-                        current: prev,
-                        points: &*back_pts,
-                    },
-                    FrameGeneration(frame as u64),
-                    &mut *back_out,
-                )?;
+                // The backward start is the forward end warped back by the
+                // same rotation, when the forward pass used it.
+                match rotation.filter(|_| guessed) {
+                    Some(rotation) => {
+                        let back_rotation = transposed(&rotation);
+                        guesses.clear();
+                        guesses.extend(
+                            back_pts
+                                .iter()
+                                .map(|&e| rotated_guess(&calibration, &back_rotation, e)),
+                        );
+                        flow.track_reversed_chained_from_guesses_into(
+                            SparseLucasKanadeArgs {
+                                prev: &current,
+                                current: prev,
+                                points: &*back_pts,
+                            },
+                            FrameGeneration(frame as u64),
+                            guesses,
+                            &mut *back_out,
+                        )?;
+                    }
+                    None => flow.track_reversed_chained_into(
+                        SparseLucasKanadeArgs {
+                            prev: &current,
+                            current: prev,
+                            points: &*back_pts,
+                        },
+                        FrameGeneration(frame as u64),
+                        &mut *back_out,
+                    )?,
+                }
                 // The backward results are in the order of the eligible tracks.
                 let mut back = back_out.iter();
                 for (k, (&i, o)) in alive_idx.iter().zip(&*flow_out).enumerate() {
@@ -1980,44 +2172,11 @@ impl LiveMapper {
         let t_pose = Instant::now();
         // The pose: predicted at constant velocity, or from the tags when
         // there is no prediction; then refined on everything mapped in view.
-        // Constant velocity from the last two live outputs (the poses the
-        // front end published, which map optimization does not rewrite).
-        let mut previous = [(0usize, se3_identity()); 2];
-        let mut previous_len = 0;
-        for l in live.iter().rev().take(2) {
-            previous[previous_len] = (l.frame, l.pose);
-            previous_len += 1;
-        }
-        let previous = &previous[..previous_len];
-        // Coasting: a prediction survives up to `COAST` frames without a
-        // pose, so a few blurred frames do not lose the camera.
         let last_pose = previous
             .first()
             .filter(|(f, _)| frame - f <= COAST)
             .map(|(_, p)| *p);
-        *coast_limit = if sightings.iter().any(|s| tags.contains_key(&s.id)) {
-            COAST
-        } else {
-            COAST_FEATURES
-        };
-        let coast_limit = *coast_limit;
-        let mut predicted = match previous {
-            [(f1, p1), (f0, p0)] if frame - f1 <= coast_limit && f1 - f0 <= 3 => {
-                // The last motion per frame, carried over the frames since.
-                let step = se3_compose(se3_inverse(*p0), *p1);
-                let mut pose = *p1;
-                for _ in 0..((frame - f1) / (f1 - f0).max(1)).clamp(1, coast_limit) {
-                    pose = se3_compose(pose, step);
-                }
-                // `se3_inverse` transposes, so the step squares any scale
-                // error in the last poses and the prediction compounds it
-                // frame to frame; projecting keeps the rotation on SO(3).
-                pose.rotation = so3_orthonormalize(pose.rotation);
-                Some(pose)
-            }
-            [(f1, p1), ..] if frame - f1 <= coast_limit => Some(*p1),
-            _ => None,
-        };
+        let mut predicted = predicted_cv;
         let mapped = KnownTagPoses::new(
             tags.iter()
                 .map(|(&id, &(reference_from_tag, _))| KnownTag {

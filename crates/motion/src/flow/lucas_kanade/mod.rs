@@ -125,6 +125,21 @@ impl SparseLucasKanadeConfig {
     }
 }
 
+/// One guess per point, all finite.
+fn check_guesses(points: usize, guesses: &[MotionPoint]) -> EidosResult<()> {
+    if guesses.len() != points {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "sparse Lucas-Kanade needs one guess per point",
+        });
+    }
+    if guesses.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
+        return Err(EidosError::InvalidFrameDescriptor {
+            reason: "sparse Lucas-Kanade guesses must be finite",
+        });
+    }
+    Ok(())
+}
+
 impl SparseLucasKanade {
     pub fn new(config: SparseLucasKanadeConfig) -> Self {
         Self {
@@ -244,17 +259,54 @@ impl SparseLucasKanade {
         guesses: &[MotionPoint],
         out: &mut Vec<SparseFlowObservation>,
     ) -> EidosResult<()> {
-        if guesses.len() != args.points.len() {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "sparse Lucas-Kanade needs one guess per point",
-            });
-        }
-        if guesses.iter().any(|p| !p.x.is_finite() || !p.y.is_finite()) {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "sparse Lucas-Kanade guesses must be finite",
-            });
-        }
+        check_guesses(args.points.len(), guesses)?;
         self.track_impl(args, Some(guesses), Chain::Untracked, false, out)
+    }
+
+    /// [`track_chained_pyramid_into`](Self::track_chained_pyramid_into) with
+    /// each point started from its guess, as
+    /// [`track_from_guesses_into`](Self::track_from_guesses_into) does. The
+    /// pyramids are chained the same way.
+    pub fn track_chained_pyramid_from_guesses_into(
+        &mut self,
+        args: SparseLucasKanadeArgs<'_>,
+        prev_generation: FrameGeneration,
+        current_generation: FrameGeneration,
+        guesses: &[MotionPoint],
+        out: &mut Vec<SparseFlowObservation>,
+    ) -> EidosResult<()> {
+        check_guesses(args.points.len(), guesses)?;
+        self.track_impl(
+            args,
+            Some(guesses),
+            Chain::Chained {
+                prev: prev_generation,
+                current: current_generation,
+            },
+            true,
+            out,
+        )
+    }
+
+    /// [`track_reversed_chained_into`](Self::track_reversed_chained_into)
+    /// with each point started from its guess.
+    pub fn track_reversed_chained_from_guesses_into(
+        &mut self,
+        args: SparseLucasKanadeArgs<'_>,
+        prev_generation: FrameGeneration,
+        guesses: &[MotionPoint],
+        out: &mut Vec<SparseFlowObservation>,
+    ) -> EidosResult<()> {
+        check_guesses(args.points.len(), guesses)?;
+        self.track_impl(
+            args,
+            Some(guesses),
+            Chain::Reversed {
+                prev: prev_generation,
+            },
+            false,
+            out,
+        )
     }
 
     fn track_impl(
