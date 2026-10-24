@@ -794,14 +794,15 @@ pipeline of `dense_map_replay`. Inputs: `frame` (GREY), `pose`
   sweep size, near bright, 0 for none).
 
 Config: `key_every`, `window`, `causal`, `views`, `voxel_m`, `min_depth_m`,
-`max_depth_m`, `planes` (48), `halvings`, `coarse_band`, `coarse_halvings`,
-`coarse_planes` (12), `census_radius`, `sweep_up` (the floor family),
+`max_depth_m`, `planes` (96), `halvings`, `coarse_band`, `coarse_halvings`,
+`coarse_planes` (24), `census_radius`, `sweep_up` (the floor family),
 `sweep_opposite` (off: the ceiling family, a third more sweep work), `fill_planes`, `depth_weight_m`,
 `silhouette_weight`, `max_weight`, `min_weight`, `submap_keyframes`,
 `max_blocks`, `min_component`, `mesh_hz`, `depth_hz`, `keyframes_per_tick`,
 `max_pending`, `budget_ms`, `budget_fraction`, `adaptive_spacing`,
-`end_frame`. Defaults are the bench's quality run (the floor family alone, without the
-ceiling family), with the budget below.
+`end_frame`. Defaults are the bench's quality run (96 planes, coarse 24, the
+floor family alone; 48 planes and the ceiling family before), with the budget
+below.
 
 Budget and keyframe spacing (one core). `dense.map` shares its core with the
 tag detection and `mapping.live_map` of the same graph; it never runs on a core

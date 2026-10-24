@@ -138,7 +138,7 @@ pub struct DenseConfig {
     )]
     pub max_depth_m: f64,
     #[port(
-        default = 48,
+        default = 96,
         min = 3,
         max = 512,
         description = "Depth planes per family, evenly spaced in inverse depth."
@@ -166,7 +166,7 @@ pub struct DenseConfig {
     )]
     pub coarse_halvings: u32,
     #[port(
-        default = 12,
+        default = 24,
         min = 3,
         max = 512,
         description = "Planes of the coarse sweep."
@@ -309,11 +309,11 @@ impl Default for DenseConfig {
             voxel_m: 0.04,
             min_depth_m: 0.3,
             max_depth_m: 8.0,
-            planes: 48,
+            planes: 96,
             halvings: 2,
             coarse_band: 4,
             coarse_halvings: 1,
-            coarse_planes: 12,
+            coarse_planes: 24,
             census_radius: 3,
             sweep_up: true,
             sweep_opposite: false,
