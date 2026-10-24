@@ -717,12 +717,19 @@ impl PlaneSweep {
                     self.mean.resize(pixels, 0);
                     self.plane_spans(plane, width, height, &config);
                     if self.active.pixels() > 0 {
+                        // With every view kept (`k` at least the views) the
+                        // mean is the sum of the seen costs: no lists.
+                        let keep_all = k >= self.run.views;
                         for y in 0..height {
                             for &(x0, x1) in self.active.row(y) {
-                                for j in 0..k {
-                                    self.best
-                                        [j * pixels + y * width + x0..j * pixels + y * width + x1]
-                                        .fill(UNSEEN_LIST);
+                                if keep_all {
+                                    self.mean[y * width + x0..y * width + x1].fill(0);
+                                } else {
+                                    for j in 0..k {
+                                        self.best[j * pixels + y * width + x0
+                                            ..j * pixels + y * width + x1]
+                                            .fill(UNSEEN_LIST);
+                                    }
                                 }
                                 self.counts[y * width + x0..y * width + x1].fill(0);
                             }
@@ -739,17 +746,19 @@ impl PlaneSweep {
                         for y in 0..height {
                             for &(x0, x1) in self.active.row(y) {
                                 let range = y * width + x0..y * width + x1;
-                                self.mean[range.clone()].fill(0);
-                                for j in 0..k {
-                                    let row = &self.best
-                                        [j * pixels + range.start..j * pixels + range.end];
-                                    for ((sum, &b), &count) in self.mean[range.clone()]
-                                        .iter_mut()
-                                        .zip(row)
-                                        .zip(&self.counts[range.clone()])
-                                    {
-                                        if j < usize::from(count) {
-                                            *sum += b as u32;
+                                if !keep_all {
+                                    self.mean[range.clone()].fill(0);
+                                    for j in 0..k {
+                                        let row = &self.best
+                                            [j * pixels + range.start..j * pixels + range.end];
+                                        for ((sum, &b), &count) in self.mean[range.clone()]
+                                            .iter_mut()
+                                            .zip(row)
+                                            .zip(&self.counts[range.clone()])
+                                        {
+                                            if j < usize::from(count) {
+                                                *sum += b as u32;
+                                            }
                                         }
                                     }
                                 }
@@ -759,7 +768,14 @@ impl PlaneSweep {
                                         continue;
                                     }
                                     let kept = usize::from(count).min(k);
-                                    let mean = (self.mean[i] + kept as u32 / 2) / kept as u32;
+                                    // Rounded to nearest; one or two kept views (the
+                                    // usual case) without a division.
+                                    let sum = self.mean[i] + kept as u32 / 2;
+                                    let mean = match kept {
+                                        1 => sum,
+                                        2 => sum >> 1,
+                                        _ => sum / kept as u32,
+                                    };
                                     let offset = (plane as i32 - pix_base[i]) as usize;
                                     out_row[pix_off[i] + offset] =
                                         mean.min(u32::from(UNSEEN_COST)) as u8;
@@ -1256,6 +1272,7 @@ impl PlaneSweep {
     /// `view_cost`).
     fn merge_costs(&mut self, width: usize, height: usize, k: usize, cost_radius: usize) {
         let pixels = width * height;
+        let keep_all = k >= self.run.views;
         box_span_sums(
             &self.distances,
             width,
@@ -1265,6 +1282,21 @@ impl PlaneSweep {
             &mut self.box_cols,
             &mut self.boxed,
         );
+        if keep_all {
+            // Every seen view's cost goes into the mean's sum.
+            for y in 0..height {
+                for &(x0, x1) in self.active.row(y) {
+                    for i in y * width + x0..y * width + x1 {
+                        let seen = self.seen[i];
+                        self.counts[i] += u8::from(seen);
+                        if seen {
+                            self.mean[i] += u32::from(self.scale[usize::from(self.boxed[i])]);
+                        }
+                    }
+                }
+            }
+            return;
+        }
         // Merge into each pixel's ascending list of its `k` best costs.
         // An unseen pixel offers the largest cost, which leaves its list as
         // it is. The costs go in `carry`, then each list slot takes the
