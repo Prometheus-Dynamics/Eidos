@@ -25,8 +25,8 @@ use eidos_calibration::{
     RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RobustLoss, Se3Transform,
     TagCorners, Translation3, calibrate_rig, calibrate_rig_warm, project_camera_point,
     refine_online, refine_online_from, refine_pose_covariance_with, refine_pose_lm,
-    reprojection_rms, se3_adjoint_covariance, se3_compose, se3_identity, se3_inverse,
-    so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
+    refine_pose_lm_weighted, reprojection_rms, se3_adjoint_covariance, se3_compose, se3_identity,
+    se3_inverse, so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
     triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
@@ -64,6 +64,11 @@ const TAG_MAP_BUDGET_ITERATIONS: u32 = 4;
 /// Commits queued beyond which the map work runs regardless of the budget.
 const MAX_QUEUED_COMMITS: usize = 3;
 const WINDOW_KEYFRAMES: usize = 8;
+/// The window of a feature-only stretch (no tag view for `FEATURE_ONLY_FRAMES`
+/// frames): longer, so the points' poses are adjusted over more keyframes
+/// while nothing else anchors them.
+const FEATURE_WINDOW_KEYFRAMES: usize = 16;
+const FEATURE_ONLY_FRAMES: usize = 30;
 /// A tag corner's pixel noise in the window adjustment: the corner
 /// detector's floor, measured at about 0.3 px. Features keep 1 px.
 const TAG_CORNER_SIGMA_PX: f64 = 0.3;
@@ -83,6 +88,10 @@ const COAST: usize = 10;
 /// rarely succeeds, so the prediction carries the camera through longer gaps.
 const COAST_FEATURES: usize = 50;
 const INLIER_PX: f64 = 4.0;
+/// The pose refinement's weight of a map point that is not confident (short
+/// baseline, far, or off its sightings after a window adjustment): it still
+/// counts, but a floor below the tag corners and confident points.
+const WEAK_POINT_WEIGHT: f64 = 0.25;
 /// Shadow alternates kept at once, and the frames an alternate must lead over
 /// the committed pose before it takes over.
 /// The best alternate takes over at `COMMIT_RATIO` (likelihood ratio); one
@@ -718,17 +727,21 @@ fn ba_pose(window: &[(usize, PoseId)], frame: usize) -> Option<PoseId> {
 struct GateScratch {
     object: Vec<Point3>,
     image: Vec<PixelCoordinate>,
+    weight: Vec<f64>,
     keep: Vec<bool>,
 }
 
 impl GateScratch {
-    fn subset(&mut self, object: &[Point3], image: &[PixelCoordinate]) {
+    fn subset(&mut self, problem: &PoseProblem) {
+        let (object, image, weight) = (problem.object, problem.image, problem.weight);
         self.object.clear();
         self.image.clear();
+        self.weight.clear();
         for n in 0..object.len() {
             if self.keep[n] {
                 self.object.push(object[n]);
                 self.image.push(image[n]);
+                self.weight.push(weight[n]);
             }
         }
     }
@@ -865,6 +878,8 @@ struct FrameCand {
 struct PoseProblem<'a> {
     object: &'a [Point3],
     image: &'a [PixelCoordinate],
+    /// Each correspondence's weight in the refinement (see `WEAK_POINT_WEIGHT`).
+    weight: &'a [f64],
     tag_points: usize,
     camera: RigCamera,
     calibration: &'a CameraCalibration,
@@ -1091,16 +1106,17 @@ fn refine_start(
     gate.keep.clear();
     gate.keep.resize(object.len(), true);
     for radius in [12.0, INLIER_PX] {
-        gate.subset(object, image);
+        gate.subset(problem);
         if !enough(gate.object.len()) {
             return None;
         }
-        let result = refine_pose_lm(
+        let result = refine_pose_lm_weighted(
             &gate.object,
             &gate.image,
             problem.calibration,
             camera_from_reference,
             problem.refine,
+            &gate.weight,
         )?;
         camera_from_reference = result.camera_from_object;
         for n in 0..object.len() {
@@ -1113,16 +1129,17 @@ fn refine_start(
                     });
         }
     }
-    gate.subset(object, image);
+    gate.subset(problem);
     if !enough(gate.object.len()) {
         return None;
     }
-    let result = refine_pose_lm(
+    let result = refine_pose_lm_weighted(
         &gate.object,
         &gate.image,
         problem.calibration,
         camera_from_reference,
         problem.refine,
+        &gate.weight,
     )?;
     Some((
         se3_inverse(result.camera_from_object),
@@ -2432,12 +2449,14 @@ impl LiveMapper {
             let mut object = Vec::new();
             let mut image = Vec::new();
             let mut owners: Vec<Option<usize>> = Vec::new();
+            let mut weight: Vec<f64> = Vec::new();
             for s in &sightings {
                 if let Some((reference_from_tag, _)) = tags.get(&s.id) {
                     for (corner, pixel) in square_object_corners(side).iter().zip(&s.corners) {
                         object.push(apply(reference_from_tag, *corner));
                         image.push(*pixel);
                         owners.push(None);
+                        weight.push(1.0);
                     }
                 }
             }
@@ -2450,6 +2469,11 @@ impl LiveMapper {
                     object.push(points[p].p);
                     image.push(t.obs.last().expect("observed").px());
                     owners.push(Some(i));
+                    weight.push(if points[p].confident {
+                        1.0
+                    } else {
+                        WEAK_POINT_WEIGHT
+                    });
                 }
             }
             why = ("too few correspondences", 0.0, object.len());
@@ -2465,6 +2489,7 @@ impl LiveMapper {
                 let problem = PoseProblem {
                     object: &object,
                     image: &image,
+                    weight: &weight,
                     tag_points,
                     camera,
                     calibration: &calibration,
@@ -4030,6 +4055,7 @@ fn window_build(
         ref mut tracks,
         ref mut keyframe_sightings,
         ref mut stages,
+        last_tag_frame,
         ..
     } = *front;
     let MapState {
@@ -4052,10 +4078,16 @@ fn window_build(
         calibration, side, ..
     } = *ctx;
     let ba_start = Instant::now();
+    let feature_only = last_tag_frame.is_none_or(|t| frame.saturating_sub(t) > FEATURE_ONLY_FRAMES);
+    let window_keyframes = if feature_only {
+        FEATURE_WINDOW_KEYFRAMES
+    } else {
+        WINDOW_KEYFRAMES
+    };
     let window: Vec<usize> = keyframes
         .iter()
         .rev()
-        .take(WINDOW_KEYFRAMES)
+        .take(window_keyframes)
         .rev()
         .copied()
         .collect();
