@@ -114,6 +114,8 @@ struct Args {
     /// the truncation band, never average into one surface.
     submap_keyframes: usize,
     sweep_dirs: Vec<[f64; 3]>,
+    /// Each sweep direction's opposite family too (`--opposite`).
+    opposite: bool,
     sweep_combine: FamilyCombine,
     fill_planes: bool,
     depth_dir: String,
@@ -210,6 +212,7 @@ fn parse_args() -> Result<Args, BoxError> {
         // voxels (37.6k triangles); submaps of 20 keyframes keep 86k (154k).
         submap_keyframes: 20,
         sweep_dirs: Vec::new(),
+        opposite: false,
         sweep_combine: FamilyCombine::Cost,
         fill_planes: false,
         depth_dir: String::new(),
@@ -272,6 +275,7 @@ fn parse_args() -> Result<Args, BoxError> {
         match flag.as_str() {
             "--halvings" => args.halvings = value.parse()?,
             "--submap-keyframes" => args.submap_keyframes = value.parse()?,
+            "--opposite" => args.opposite = value.parse()?,
             "--sweep-dirs" => {
                 args.sweep_dirs = value
                     .split(',')
@@ -743,6 +747,7 @@ fn main() -> Result<(), BoxError> {
         p2: args.p2,
         min_margin: args.min_margin,
         directions,
+        opposite: args.opposite,
         combine: args.sweep_combine,
         paths: Some(if args.sgm_eight {
             SgmPaths::Eight
@@ -1170,7 +1175,7 @@ fn main() -> Result<(), BoxError> {
         s.sort_by(f64::total_cmp);
         s.get(s.len() / 2).copied().unwrap_or(0.0)
     };
-    let families = 1 + 2 * args.sweep_dirs.len();
+    let families = 1 + args.sweep_dirs.len() * if args.opposite { 2 } else { 1 };
     eprintln!(
         "planes per pixel per family {:.2} (of {})",
         plane_pairs as f64 / (swept_pixels.max(1) * families) as f64,

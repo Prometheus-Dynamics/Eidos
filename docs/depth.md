@@ -65,9 +65,12 @@ reference and for each neighbour (1 to 16).
 
 `PlaneSweepConfig::directions` adds plane families along scene directions
 (unit normals in the reference frame, normalized by the sweep; the bench's
-`--sweep-dirs up,x,z` gives the map's up and the two horizontal axes). A
-direction is swept in both orientations, so a floor and a ceiling are both
-covered, and the fronto-parallel family stays. The planes of a family have
+`--sweep-dirs up,x,z` gives the map's up and the two horizontal axes). With
+`opposite` (`PlaneSweepConfig::opposite`, default on) a direction is swept in
+both orientations, so a floor and a ceiling are both covered; off, each
+direction is one family (a third less sweep work with the up axis). The
+dense node and `dense_map_replay` default to off. The fronto-parallel family
+stays. The planes of a family have
 normal `n` in the reference camera's frame (`R^T` of the reference pose) and
 offsets `d` from the camera's centre, evenly spaced in `1/d` between
 `min_depth` and `max_depth` as the fronto-parallel planes are in depth. A ray

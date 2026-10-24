@@ -181,9 +181,14 @@ pub struct DenseConfig {
     pub census_radius: u32,
     #[port(
         default = true,
-        description = "Also sweep the plane family along the up axis (a floor and a ceiling)."
+        description = "Sweep the plane family along the up axis (a floor)."
     )]
     pub sweep_up: bool,
+    #[port(
+        default = false,
+        description = "Also sweep the up axis's opposite family (a ceiling): a third more sweep work."
+    )]
+    pub sweep_opposite: bool,
     #[port(
         default = true,
         description = "Fill textureless regions from a plane where the neighbours agree."
@@ -311,6 +316,7 @@ impl Default for DenseConfig {
             coarse_planes: 12,
             census_radius: 3,
             sweep_up: true,
+            sweep_opposite: false,
             fill_planes: true,
             depth_weight_m: 3.0,
             silhouette_weight: 1.0,
@@ -856,6 +862,7 @@ impl DenseMapper {
             p2: 240,
             min_margin: 0.25,
             directions,
+            opposite: config.sweep_opposite,
             combine: FamilyCombine::Cost,
             paths: Some(SgmPaths::Four),
             ..PlaneSweepConfig::default()

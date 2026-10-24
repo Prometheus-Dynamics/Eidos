@@ -68,6 +68,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "coarse_planes",
             "census_radius",
             "sweep_up",
+            "sweep_opposite",
             "fill_planes",
             "depth_weight_m",
             "silhouette_weight",

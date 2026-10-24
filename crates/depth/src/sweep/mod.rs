@@ -109,12 +109,16 @@ pub struct PlaneSweepConfig {
     /// Plane spacing of the exactly projected warps.
     pub plane_step: usize,
     /// Extra plane families: vectors in the reference frame (normalized
-    /// here). Each sweeps planes with that normal and with its opposite,
-    /// offset from the reference camera's centre over `min_depth..max_depth`
-    /// like the fronto-parallel planes, so a floor (the up axis) and a
-    /// ceiling are both swept. `None` for none: the fronto-parallel family
-    /// alone, which is then the whole sweep.
+    /// here). Each sweeps planes with that normal and, with `opposite`, with
+    /// its opposite, offset from the reference camera's centre over
+    /// `min_depth..max_depth` like the fronto-parallel planes, so a floor (the
+    /// up axis) and a ceiling are both swept. `None` for none: the
+    /// fronto-parallel family alone, which is then the whole sweep.
     pub directions: [Option<[f64; 3]>; MAX_SWEEP_DIRECTIONS],
+    /// Sweep each direction's opposite too (a ceiling as well as a floor).
+    /// Off, each direction is one family: the sweep costs a third less with
+    /// three families (the dense node's default).
+    pub opposite: bool,
     /// How the families' depths are chosen per pixel.
     pub combine: FamilyCombine,
 }
@@ -149,6 +153,7 @@ impl Default for PlaneSweepConfig {
             grid_step: 4,
             plane_step: 4,
             directions: [None; MAX_SWEEP_DIRECTIONS],
+            opposite: true,
             combine: FamilyCombine::Cost,
         }
     }
@@ -1360,6 +1365,10 @@ fn family_normals(
         // The reference frame's direction in the camera frame: `R^T n`.
         let n = [0, 1, 2].map(|i| m[0][i] * world[0] + m[1][i] * world[1] + m[2][i] * world[2]);
         out[count] = n;
+        if !config.opposite {
+            count += 1;
+            continue;
+        }
         out[count + 1] = n.map(|v| -v);
         count += 2;
     }
