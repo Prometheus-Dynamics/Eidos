@@ -228,7 +228,11 @@ Connect it to a held host input (the host pushes it once, and again when
 it changes) or give it as a graph constant, for example `{"lens":
 "fisheye", "fx": 430.0, "fy": 431.0, "cx": 641.5, "cy": 398.25, "k1":
 -0.035, "k2": 0.006, "k3": -0.0021, "k4": 0.0003, "width": 1280,
-"height": 800}` (omitted fields are 0, the lens `pinhole`). The node takes
+"height": 800}` (omitted fields are 0, the lens `pinhole`). A camera whose
+lens is not known sends `"lens": "unknown"`: it is not calibrated even with
+`fx` and `fy` set, so the pose nodes solve nothing for it, and
+`mapping.live_map`'s `auto` self-calibration takes no hint from it and
+chooses the lens from the views. The node takes
 it by value: it is a small `Copy` struct, so each frame copies it and
 allocates nothing.
 
@@ -1192,7 +1196,7 @@ converting.
 | `eidos:feature_tracks` | `types::FeatureTracks` | structured | Live tracks with `id`, `x`, `y`, `age` (ticks, 0 when new) and `status` (`new` or `tracked`), the `summary` counts (`count`, `tracked`, `new`, `lost`) and the frame's `image` size |
 | `eidos:image_points` | `types::ImagePoints` | structured | `points` (`{x, y}`) and `image` (`{width, height}`, optional on input; a plain list constant still parses) |
 | `eidos:feature_detector` | `feature_tracks::FeatureDetector` | enum | `shi_tomasi`, `harris` or `fast` |
-| `eidos:lens_model` | `aruco::Lens` | enum | `pinhole` or `fisheye` |
+| `eidos:lens_model` | `aruco::Lens` | enum | `pinhole`, `fisheye` or `unknown` (read as `pinhole` by the solvers; no self-calibration hint) |
 | `eidos:aruco_dictionary`, `eidos:aruco_sampler` | `aruco::Dictionary`, `aruco::Sampler` | enum | ArUco config enums |
 | `eidos:bytes` | `types::Bytes` | opaque, inspected | Encoded bytes (PGM, PPM, raw pixels) |
 | `eidos:lut` | `types::LookupTable` | opaque, inspected | A 256-entry byte lookup table |

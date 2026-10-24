@@ -1654,3 +1654,30 @@ fn a_layout_tags_placement_reaches_the_joint_covariance_through_the_node() {
         );
     }
 }
+
+/// `"lens": "unknown"` parses to `Lens::Unknown` (no hint to the
+/// self-calibration), reads as pinhole to the solvers, and keeps its name.
+#[test]
+fn camera_calibration_json_accepts_an_unknown_lens() {
+    let camera: CameraCalibration =
+        serde_json::from_str(r#"{"fx": 0, "fy": 0, "lens": "unknown"}"#).expect("unknown lens");
+    assert_eq!(camera.lens, Lens::Unknown);
+    assert_eq!(camera.lens.name(), "unknown");
+    assert_eq!(camera.lens.lens_model(), eidos_aruco::LensModel::Pinhole);
+    assert!(!camera.is_calibrated());
+    // Intrinsics do not make an unknown lens calibrated: the model is a guess.
+    let intrinsics: CameraCalibration = serde_json::from_str(
+        r#"{"fx": 600, "fy": 600, "cx": 320, "cy": 200, "lens": "unknown", "width": 640, "height": 400}"#,
+    )
+    .expect("calibrated intrinsics, unknown lens");
+    assert!(!intrinsics.is_calibrated());
+    let known: CameraCalibration = serde_json::from_str(
+        r#"{"fx": 600, "fy": 600, "cx": 320, "cy": 200, "lens": "fisheye", "width": 640, "height": 400}"#,
+    )
+    .expect("calibrated fisheye");
+    assert!(known.is_calibrated());
+    // The default is still pinhole.
+    let default: CameraCalibration =
+        serde_json::from_str(r#"{"fx": 0, "fy": 0}"#).expect("default");
+    assert_eq!(default.lens, Lens::Pinhole);
+}

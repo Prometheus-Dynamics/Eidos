@@ -92,7 +92,8 @@ pub const MAP_DELTA_LOG_TYPE_KEY: &str = "eidos:map_delta_log";
 #[daedalus(type_key = "eidos:lens_setting")]
 pub enum LensSetting {
     /// The lens of an uncalibrated `calibration` input when it has one (its
-    /// `lens` is the hint), else the model chosen from the tag views.
+    /// `lens` is the hint; `unknown` is no hint), else the model chosen from
+    /// the tag views.
     #[default]
     #[serde(rename = "auto")]
     Auto,
@@ -169,7 +170,7 @@ pub struct MappingConfig {
     pub calibration_frames: u32,
     #[port(
         default = "auto",
-        description = "Lens model the self-calibration estimates: auto takes the lens of an uncalibrated calibration input (fx or fy 0) as its hint and otherwise chooses pinhole or fisheye from the tag views by held-out error; pinhole or fisheye fix it."
+        description = "Lens model the self-calibration estimates: auto takes the lens of an uncalibrated calibration input (fx or fy 0) as its hint, unless that lens is unknown, and otherwise chooses pinhole or fisheye from the tag views by held-out error; pinhole or fisheye fix it."
     )]
     pub lens_model: LensSetting,
     #[port(
@@ -1119,8 +1120,9 @@ pub struct MappingState {
 }
 
 /// The lens model the self-calibration estimates: the config's when it fixes
-/// one, else the lens of an uncalibrated `calibration` input (its hint), else
-/// `None` (chosen from the views). `None` once there is a calibration.
+/// one, else the lens of an uncalibrated `calibration` input (its hint, unless
+/// that lens is `unknown`), else `None` (chosen from the views). `None` once
+/// there is a calibration.
 fn self_cal_lens(
     config: &MappingConfig,
     calibration: Option<&CameraCalibration>,
@@ -1129,7 +1131,9 @@ fn self_cal_lens(
         return None;
     }
     match config.lens_model {
-        LensSetting::Auto => calibration.map(|camera| camera.lens.lens_model()),
+        LensSetting::Auto => calibration
+            .filter(|camera| camera.lens != crate::aruco::Lens::Unknown)
+            .map(|camera| camera.lens.lens_model()),
         LensSetting::Pinhole => Some(eidos_calibration::LensModel::Pinhole),
         LensSetting::Fisheye => Some(eidos_calibration::LensModel::Fisheye),
     }
@@ -1724,7 +1728,19 @@ mod tests {
             ..MappingConfig::default()
         };
         let model = eidos_calibration::LensModel::Fisheye;
+        let unknown = CameraCalibration {
+            lens: crate::aruco::Lens::Unknown,
+            ..uncalibrated
+        };
         assert_eq!(self_cal_lens(&with(LensSetting::Auto), None), None);
+        assert_eq!(
+            self_cal_lens(&with(LensSetting::Auto), Some(&unknown)),
+            None
+        );
+        assert_eq!(
+            self_cal_lens(&with(LensSetting::Pinhole), Some(&unknown)),
+            Some(eidos_calibration::LensModel::Pinhole)
+        );
         assert_eq!(
             self_cal_lens(&with(LensSetting::Auto), Some(&uncalibrated)),
             Some(model)

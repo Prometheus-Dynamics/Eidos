@@ -883,6 +883,12 @@ impl CameraUncertainty {
 /// - `pinhole`: Brown-Conrady, `k1`, `k2`, `k3` over `k4`, `k5`, `k6`,
 ///   tangential `p1`, `p2` (OpenCV's 8 coefficients).
 /// - `fisheye`: equidistant, `k1` to `k4` (`cv::fisheye`).
+/// - `unknown`: a lens the host does not know. Such a camera is not
+///   calibrated, even with `fx` and `fy` set (see [`Self::is_calibrated`]):
+///   the solvers treat it as uncalibrated and solve nothing, and
+///   `mapping.live_map`'s `auto` self-calibration takes no hint from it and
+///   chooses the lens from the views. The intrinsics are not applied with a
+///   guessed model.
 /// - `width`, `height`: the image size the intrinsics are for; frames of
 ///   another size are not solved (status `image_size_mismatch`). 0 accepts
 ///   any size.
@@ -914,10 +920,12 @@ impl CameraCalibration {
     /// The calibration the solvers read.
     /// Whether the calibration is usable: the focal lengths are positive and
     /// finite, with a finite centre and distortion (the calibration crate's
-    /// `Calibrated` status). An uncalibrated camera (`fx` or `fy` 0, the
-    /// default) is absent to the nodes that self-calibrate or need one.
+    /// `Calibrated` status), and the lens is known (not `unknown`). An
+    /// uncalibrated camera (`fx` or `fy` 0, the default, or an unknown lens)
+    /// is absent to the nodes that self-calibrate or need one.
     pub fn is_calibrated(&self) -> bool {
-        self.calibration().status() == eidos_calibration::CalibrationStatus::Calibrated
+        self.lens != crate::aruco::Lens::Unknown
+            && self.calibration().status() == eidos_calibration::CalibrationStatus::Calibrated
     }
 
     pub fn calibration(&self) -> eidos_calibration::CameraCalibration {

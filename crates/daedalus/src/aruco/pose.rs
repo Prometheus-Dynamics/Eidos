@@ -35,6 +35,13 @@ use crate::types::{
 };
 
 /// Lens model of a [`CameraCalibration`].
+///
+/// `Unknown` is for a camera whose lens is not known. Such a camera is not
+/// calibrated, even with `fx` and `fy` set ([`CameraCalibration::is_calibrated`]
+/// is false): the pose nodes solve nothing, and a self-calibration takes no
+/// hint from it and chooses the lens from the views (`mapping.live_map`'s
+/// `lens_model` `auto`). [`Lens::lens_model`] reads it as pinhole, a
+/// low-level fallback only, never used to solve an unknown-lens camera.
 #[derive(
     Clone,
     Copy,
@@ -58,21 +65,30 @@ pub enum Lens {
     /// Equidistant fisheye (`cv::fisheye`): `k1` to `k4`.
     #[serde(rename = "fisheye")]
     Fisheye,
+    /// The lens is not known: the camera is not calibrated (see the type's
+    /// docs). Its [`lens_model`](Lens::lens_model) is pinhole, a low-level
+    /// fallback only.
+    #[serde(rename = "unknown")]
+    Unknown,
 }
 
 impl Lens {
+    /// The model the solvers use. `Unknown` maps to pinhole, a low-level
+    /// fallback: a camera with an unknown lens is not calibrated, so the
+    /// solvers do not use its model.
     pub fn lens_model(self) -> LensModel {
         match self {
-            Self::Pinhole => LensModel::Pinhole,
+            Self::Pinhole | Self::Unknown => LensModel::Pinhole,
             Self::Fisheye => LensModel::Fisheye,
         }
     }
 
-    /// `"pinhole"` or `"fisheye"`.
+    /// `"pinhole"`, `"fisheye"` or `"unknown"`.
     pub fn name(self) -> &'static str {
         match self {
             Self::Pinhole => "pinhole",
             Self::Fisheye => "fisheye",
+            Self::Unknown => "unknown",
         }
     }
 }
