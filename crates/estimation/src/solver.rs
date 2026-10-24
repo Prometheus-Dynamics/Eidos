@@ -23,8 +23,8 @@
 //! every buffer is reused, so repeated solves of a problem of the same
 //! shape allocate nothing.
 
-use crate::factors::linearize;
-use crate::graph::{FactorGraph, FactorKind, Variable, evaluate_cost};
+use crate::factors::{Linearization, linearize};
+use crate::graph::{FactorGraph, FactorKind, Variable};
 use crate::linalg::Ordering;
 use crate::linalg::block::{BlockCholesky, Slot};
 use crate::linalg::kernels::{add_jtj, add_jtr};
@@ -264,6 +264,10 @@ pub struct Solver {
     step: Vec<f64>,
     trial_poses: Vec<eidos_calibration::Se3Transform>,
     trial_landmarks: Vec<[f64; 3]>,
+    /// Each enabled factor's linearization (with Jacobians) at the accepted
+    /// values, and at the trial values of the step being tried.
+    lin: Vec<Option<Linearization>>,
+    trial_lin: Vec<Option<Linearization>>,
     history: Vec<IterationRecord>,
     /// The solve begun and not yet finished or dropped (see `resume`).
     run: Option<Run>,
@@ -311,11 +315,12 @@ impl Solver {
         self.history.clear();
         let reused = self.prepare(graph, config);
         let unknowns = self.system.scalar_dim() + 3 * self.landmarks;
-        let (initial_cost, initial_invalid) = evaluate_cost(
+        let (initial_cost, initial_invalid) = linearize_into(
             &graph.factors,
             &graph.poses,
             &graph.landmarks,
             &graph.cameras,
+            &mut self.lin,
         );
         let lm = config.method == Method::LevenbergMarquardt;
         let mut run = Run {
@@ -424,11 +429,12 @@ impl Solver {
             let predicted = self.predicted_decrease(lambda);
             let (step_norm, state_norm) = self.retract(graph);
             record.step_norm = step_norm;
-            let (trial_cost, trial_invalid) = evaluate_cost(
+            let (trial_cost, trial_invalid) = linearize_into(
                 &graph.factors,
                 &self.trial_poses,
                 &self.trial_landmarks,
                 &graph.cameras,
+                &mut self.trial_lin,
             );
             record.trial_cost = trial_cost;
             let decrease = cost - trial_cost;
@@ -474,6 +480,7 @@ impl Solver {
             }
             core::mem::swap(&mut graph.poses, &mut self.trial_poses);
             core::mem::swap(&mut graph.landmarks, &mut self.trial_landmarks);
+            core::mem::swap(&mut self.lin, &mut self.trial_lin);
             report.accepted_steps += 1;
             let previous = cost;
             cost = trial_cost;
@@ -717,12 +724,12 @@ impl Solver {
         self.lm_h.fill([0.0; 9]);
         self.lm_g.fill([0.0; 3]);
         self.edge_h.fill([0.0; 18]);
+        let lins = core::mem::take(&mut self.lin);
         for (f, factor) in graph.factors.iter().enumerate() {
             if !factor.enabled {
                 continue;
             }
-            let Some(lin) = linearize(factor, &graph.poses, &graph.landmarks, &graph.cameras, true)
-            else {
+            let Some(lin) = &lins[f] else {
                 continue;
             };
             let w = factor.loss.evaluate(lin.squared_norm())[1];
@@ -764,6 +771,7 @@ impl Solver {
                 }
             }
         }
+        self.lin = lins;
         for (ht, h) in self.edge_ht.iter_mut().zip(&self.edge_h) {
             *ht = transpose_6x3(h);
         }
@@ -985,4 +993,33 @@ impl Solver {
 /// A 6x3 row-major block as 3x6 row-major.
 fn transpose_6x3(m: &[f64; 18]) -> [f64; 18] {
     core::array::from_fn(|i| m[(i % 6) * 3 + i / 6])
+}
+
+/// The cost and invalid count at the given values, as [`evaluate_cost`]
+/// gives them, and each enabled factor's linearization into `out` (`None`
+/// for a factor that cannot be evaluated or is disabled). The summation
+/// order is the factors' order, so the cost is the same bits.
+fn linearize_into(
+    factors: &[crate::graph::Factor],
+    poses: &[eidos_calibration::Se3Transform],
+    landmarks: &[[f64; 3]],
+    cameras: &[crate::graph::RigCamera],
+    out: &mut Vec<Option<Linearization>>,
+) -> (f64, usize) {
+    out.clear();
+    let mut cost = 0.0;
+    let mut invalid = 0;
+    for factor in factors {
+        if !factor.enabled {
+            out.push(None);
+            continue;
+        }
+        let lin = linearize(factor, poses, landmarks, cameras, true);
+        match &lin {
+            Some(l) => cost += 0.5 * factor.loss.evaluate(l.squared_norm())[0],
+            None => invalid += 1,
+        }
+        out.push(lin);
+    }
+    (cost, invalid)
 }
