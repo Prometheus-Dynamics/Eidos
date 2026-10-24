@@ -317,7 +317,12 @@ fn a_zero_calibration_input_is_absent_and_the_node_calibrates() {
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
         let pose = host.take_payload("pose").expect("pose");
         let pose = pose.get_ref::<MapPose>().expect("pose type");
-        assert_eq!(pose.reason, format!("calibrating {}/150 frames", index + 1));
+        assert!(
+            pose.reason
+                .starts_with(&format!("calibrating {}/7200 frames", index + 1)),
+            "{}",
+            pose.reason
+        );
         assert!(pose.camera.is_none());
         assert!(!pose.calibration.estimated);
         host.take_payload("delta").expect("delta");
@@ -327,8 +332,9 @@ fn a_zero_calibration_input_is_absent_and_the_node_calibrates() {
 }
 
 /// A known camera is reported as the camera the mapper runs with, not
-/// estimated; the estimated camera of a self-calibrated run is reported
-/// with `estimated` true and the fitted intrinsics.
+/// estimated. A camera that slides parallel to its fronto-parallel tags gives
+/// the self-calibration no tilt to fit from: the window stays open (refusing
+/// at each cap and starting again), and the camera is not reported as estimated.
 #[test]
 fn the_camera_is_reported_known_or_estimated() {
     let known = run(3, None);
@@ -339,13 +345,13 @@ fn the_camera_is_reported_known_or_estimated() {
     assert!(!pose.calibration.estimated);
 
     let mut state = MappingState::default();
-    // A fixed pinhole: these synthetic views are too few for the lens choice.
+    // A fixed pinhole, so the lens choice does not decide the test.
     let config = MappingConfig {
         lens_model: LensSetting::Pinhole,
         ..config()
     };
-    let mut estimated = None;
-    for index in 0..160 {
+    let mut last_reason = String::new();
+    for index in 0..240 {
         let (pose, ..) = mapping_live_map_impl(
             frame(index),
             None,
@@ -358,13 +364,10 @@ fn the_camera_is_reported_known_or_estimated() {
             &mut state,
         )
         .expect("tick");
-        if pose.calibration.estimated {
-            estimated = pose.camera;
-            break;
-        }
+        assert!(!pose.calibration.estimated, "tick {index}: {}", pose.reason);
+        last_reason = pose.reason.clone();
     }
-    let camera = estimated.expect("the camera is estimated within 160 frames");
-    assert!(camera.intrinsics.fx > 0.0 && camera.intrinsics.fy > 0.0);
+    assert!(last_reason.starts_with("calibrating"), "{last_reason}");
 }
 
 /// With tags in view the mapper reaches tracking, every tick gets a delta

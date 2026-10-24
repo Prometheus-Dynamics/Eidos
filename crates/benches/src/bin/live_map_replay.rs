@@ -37,8 +37,8 @@ use eidos_calibration::{
 };
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_mapping::{
-    CalibrationConfig, CameraSetup, FrameInput, GreyView, LiveMapper, MapRun, MapperConfig,
-    PoseEstimate, StageLog, TagCalibrator,
+    CalibrationConfig, CalibrationStep, CameraSetup, FrameInput, GreyView, LiveMapper, MapRun,
+    MapperConfig, PoseEstimate, StageLog, TagCalibrator,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -367,24 +367,48 @@ fn run(args: Args) -> Result<(), BoxError> {
             });
             let mut reader = FrameReader::open(&args)?;
             let mut pixels = vec![0u8; size];
-            for _ in 0..args.calib_frames {
+            // The window closes on the views' diversity; --calib-frames caps it.
+            let mut fitted = None;
+            for index in 0..args.calib_frames {
                 if !reader.next(&mut pixels) {
                     break;
                 }
-                calibrator.observe(grey_view(&pixels, args.width, args.height), None)?;
+                let t_ns = (index as f64 * 1e9 / args.fps).round() as i64;
+                calibrator.observe(grey_view(&pixels, args.width, args.height), None, t_ns)?;
+                let cap = index + 1 == args.calib_frames;
+                if let CalibrationStep::Fitted(fit) = calibrator.step(cap)? {
+                    fitted = Some(fit);
+                    break;
+                }
             }
-            let fit = calibrator.finish()?;
+            let d = calibrator.diversity();
+            let fit = match fitted {
+                Some(fit) => fit,
+                None => calibrator.finish()?,
+            };
             let k = fit.calibration.intrinsics;
             eprintln!(
-                "calibrated ({:?}) from {} tag views of the first {} frames: fx {:.1} fy {:.1} cx {:.1} cy {:.1}, rms {:.3} px",
+                "calibrated ({:?}) from {} tag views of the first {} frames ({:.2} s): fx {:.1} fy {:.1} cx {:.1} cy {:.1}, rms {:.3} px, focal sigma {:.2}%, held-out {:.3} px",
                 fit.calibration.lens_model,
                 fit.views,
-                args.calib_frames,
+                fit.frames,
+                d.span_s,
                 k.fx,
                 k.fy,
                 k.cx,
                 k.cy,
-                fit.rms_px
+                fit.rms_px,
+                100.0 * fit.quality.focal_sigma,
+                fit.quality.held_out_px
+            );
+            eprintln!(
+                "window: {} views, {} cells, scale {:.2}, max tilt {:.0} deg, tilt spread {:.0} deg, roll spread {:.0} deg",
+                d.views,
+                d.cells,
+                d.scale_ratio,
+                d.max_tilt_deg,
+                d.tilt_spread_deg,
+                d.roll_spread_deg
             );
             CameraSetup::Estimated(fit)
         }

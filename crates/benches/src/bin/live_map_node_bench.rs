@@ -34,7 +34,7 @@ use eidos_daedalus::aruco::Dictionary;
 use eidos_daedalus::mapping::{MapDelta, MapPose, MapSnapshot};
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::CameraCalibration;
-use eidos_mapping::{CalibrationConfig, TagCalibrator};
+use eidos_mapping::{CalibrationConfig, CalibrationStep, TagCalibrator};
 use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 use styx_core::daedalus::shared_frame_payload;
 
@@ -128,10 +128,12 @@ fn calibrate(args: &Args) -> Result<CameraCalibration, BoxError> {
         height: args.height as usize,
     });
     let mut clip = Clip::open(args)?;
-    for _ in 0..args.calib_frames {
+    let mut fitted = None;
+    for index in 0..args.calib_frames {
         if !clip.next() {
             break;
         }
+        let t_ns = index as i64 * 33_333_333;
         calibrator.observe(
             eidos_mapping::GreyView {
                 data: &clip.pixels,
@@ -140,9 +142,18 @@ fn calibrate(args: &Args) -> Result<CameraCalibration, BoxError> {
                 stride: args.width as usize,
             },
             None,
+            t_ns,
         )?;
+        let cap = index + 1 == args.calib_frames;
+        if let CalibrationStep::Fitted(fit) = calibrator.step(cap)? {
+            fitted = Some(fit);
+            break;
+        }
     }
-    let fit = calibrator.finish()?;
+    let fit = match fitted {
+        Some(fit) => fit,
+        None => calibrator.finish()?,
+    };
     eprintln!(
         "calibrated from the first {} frames: fx {:.2} fy {:.2} cx {:.2} cy {:.2}, rms {:.3} px, {} views",
         args.calib_frames,

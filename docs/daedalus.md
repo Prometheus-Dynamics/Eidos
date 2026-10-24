@@ -854,7 +854,7 @@ rate-limited snapshot of the whole map, and the tick's timing.
 | Port | Type | Notes |
 | --- | --- | --- |
 | `frame` | `styx:framelease` | GREY luma, read in place |
-| `calibration` | `eidos:camera_calibration` (optional) | absent: the node self-calibrates from the first `calibration_frames` frames and reports no pose meanwhile |
+| `calibration` | `eidos:camera_calibration` (optional) | absent: the node self-calibrates (the window closes on the views' diversity, see below) and reports no pose meanwhile |
 | `detections`, `rejected`, `refined_corners` | `eidos:detections`, `eidos:rejected_markers`, `eidos:refined_corners` (optional) | the outputs of `detectors.tracked_detect` (or the detector group), taken together; `detections` is required when either of the others is connected |
 | `extrinsics` | `eidos:camera_extrinsics` (optional) | `rig_from_camera`; adds `rig` to the pose |
 | `layout` | `eidos:known_tag_poses` (optional) | known tag poses; the map aligns to them once two placed tags match |
@@ -890,13 +890,38 @@ Config (each value a constant on its port): `tag_size_m` (0.1651),
 map optimization (`MapperConfig::online_calibration`; a prototype, off by default),
 `dictionary` (`apriltag_36h11`), the tracker's `lk_window` (11), `lk_levels` (4),
 `target_tracks` (250) and `max_corners` (450), `snapshot_hz` (2.0),
-`calibration_frames` (150) and `map_budget_us` (accepted and not enforced until
-the mapper's stage 3). `placement_step_m` (0.002) and `placement_step_rad`
+`calibration_frames` (7200) and `calibration_seconds` (60.0), the caps of the
+self-calibration window (see below), and `map_budget_us` (accepted and not
+enforced until the mapper's stage 3). `placement_step_m` (0.002) and `placement_step_rad`
 (0.0006) are the per-frame steps of the chain's random walk, in the camera frame:
 each frame's step is moved to the map frame by that frame's pose, and a tag
 placed at frame `f` carries the walk up to `f` as its `placement_covariance` (in
 the reference frame). The mapper cannot see its own drift; these are a
 dead-reckoning model, fitted on the test video, and do not change the poses.
+
+Without a `calibration` input the self-calibration window closes on the
+diversity of the tag views, not on a frame count, so one viewpoint held for a
+second cannot pass for a calibration. The window collects the tags it sees
+(tags at least 40 px on a side; a tag seen again within 0.1 s adds no view)
+and tries a fit once all of these hold, on frame timestamps: at least 30 views,
+2 s of frames, tag centres in at least 8 of the 16 cells of a 4 by 4 image grid,
+a tag tilted at least 30 degrees from the image plane, and the circular spread
+of the tilt directions at least 20 degrees. The tilt is the foreshortening of
+each tag's homography at its centre, which needs no focal length. The views kept
+for the fit are chosen for their spread, not their size: greedily, each next view
+is the candidate farthest from those chosen in image position, range, tilt and
+in-plane rotation, so the corners reach the frame's edges, where the distortion
+shows. After a refusal the next try comes after 25 more views. At
+`calibration_frames` or `calibration_seconds`, whichever comes first, the fit is
+tried on the views so far whatever their diversity. The fit is accepted only if
+it passes four checks: the focal lengths are plausible, the principal point is
+within 20 % of the image size of the image centre, and no lens coefficient is at
+its bound (1.0); fx and fy agree to 2 %; the covariance is positive definite and
+the focal-length sigma from it is at most 2 % of the focal length; the held-out
+error (every fourth view fitted out) is at most 1 px. A refused fit keeps
+collecting; at a cap it starts a new window. The reason on each `pose` says the
+window's state (`calibrating k/N frames, t/T s: ...`), and a refusal's check is
+in it (`fit refused: ...`).
 
 The points of a delta and of a snapshot are packed as byte arrays (`ids` u32,
 `xyz` f32, `observations` u16, `grey` u8, all little-endian), with `count` and

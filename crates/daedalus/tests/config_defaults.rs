@@ -43,6 +43,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "snapshot_hz",
             "map_budget_us",
             "calibration_frames",
+            "calibration_seconds",
             "placement_step_m",
             "placement_step_rad",
             "delta_log_max_count",

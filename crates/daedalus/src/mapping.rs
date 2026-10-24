@@ -14,9 +14,15 @@
 //! other two is connected (`rejected` and `refined_corners` may be left out
 //! then, and count as none).
 //!
-//! Without a `calibration` the node self-calibrates: the first
-//! `calibration_frames` frames feed a `TagCalibrator` and produce no pose
-//! (status `bootstrapping`, reason `calibrating k/N frames`). The fitted camera
+//! Without a `calibration` the node self-calibrates: the frames feed a
+//! `TagCalibrator` and produce no pose (status `bootstrapping`, reason
+//! `calibrating k/N frames, t/T s: ...`). The window closes when the tag views
+//! are diverse enough (in time, image coverage, tilt and rotation), not after a
+//! fixed count: `calibration_frames` and `calibration_seconds` are its hard caps.
+//! A fit that fails its checks (a bound lens coefficient, an uncertain focal
+//! length, an fx/fy disagreement, a poor held-out error) is refused: the reason
+//! says which check failed and the window keeps collecting. At a cap the fit is
+//! tried regardless, and a refusal there starts a new window. The fitted camera
 //! is reported as `calibration.estimated` from then on. The mapper starts on
 //! the frame that completes the fit.
 //!
@@ -162,12 +168,19 @@ pub struct MappingConfig {
     )]
     pub map_budget_us: u32,
     #[port(
-        default = 150,
+        default = 7200,
         min = 1,
         max = 100000,
-        description = "Frames fed to the self-calibration when no calibration input is connected."
+        description = "Most frames the self-calibration may take when no calibration input is connected; at the cap the fit is tried on the views so far."
     )]
     pub calibration_frames: u32,
+    #[port(
+        default = 60.0,
+        min = 0.0,
+        max = 3600.0,
+        description = "Most seconds of frame timestamps the self-calibration may take (the time cap, with calibration_frames: whichever comes first)."
+    )]
+    pub calibration_seconds: f64,
     #[port(
         default = "auto",
         description = "Lens model the self-calibration estimates: auto takes the lens of an uncalibrated calibration input (fx or fy 0) as its hint, unless that lens is unknown, and otherwise chooses pinhole or fisheye from the tag views by held-out error; pinhole or fisheye fix it."
@@ -219,7 +232,8 @@ impl Default for MappingConfig {
             max_corners: 450,
             snapshot_hz: 2.0,
             map_budget_us: 0,
-            calibration_frames: 150,
+            calibration_frames: 7200,
+            calibration_seconds: 60.0,
             lens_model: LensSetting::Auto,
             placement_step_m: mapping::DEFAULT_PLACEMENT_STEP_M,
             placement_step_rad: mapping::DEFAULT_PLACEMENT_STEP_RAD,
@@ -1088,10 +1102,12 @@ enum Phase {
     /// Nothing built yet, or a rebuild is due.
     #[default]
     Idle,
-    /// Feeding the self-calibration; `frames` frames so far.
+    /// Feeding the self-calibration; `frames` frames so far, the first one
+    /// taken at `started_ns`.
     Calibrating {
         calibrator: Box<mapping::TagCalibrator>,
         frames: u32,
+        started_ns: i64,
     },
     /// The mapper runs.
     Mapping(Box<mapping::LiveMapper>),
@@ -1209,6 +1225,21 @@ fn fill_tags(
 
 /// The pose output of a tick the mapper has no pose for, or of a
 /// calibrating tick.
+/// A calibrating phase for `key`, its window opened at `t_ns`.
+fn calibrating(key: &BuildKey, t_ns: i64) -> Phase {
+    Phase::Calibrating {
+        calibrator: Box::new(mapping::TagCalibrator::new(mapping::CalibrationConfig {
+            tag_size_m: key.config.tag_size_m,
+            dictionary: key.config.dictionary.kind(),
+            lens: key.lens,
+            width: key.width as usize,
+            height: key.height as usize,
+        })),
+        frames: 0,
+        started_ns: t_ns,
+    }
+}
+
 fn pose_without_mapper(
     poses: &mut OutputPool<MapPose>,
     frame: u64,
@@ -1401,110 +1432,72 @@ pub fn mapping_live_map(
                 mapper_config(&key),
                 mapping::CameraSetup::Known(calibration.calibration()),
             ))),
-            None => Phase::Calibrating {
-                calibrator: Box::new(mapping::TagCalibrator::new(mapping::CalibrationConfig {
-                    tag_size_m: config.tag_size_m,
-                    dictionary: config.dictionary.kind(),
-                    lens: key.lens,
-                    width: width as usize,
-                    height: height as usize,
-                })),
-                frames: 0,
-            },
+            None => calibrating(&key, t_ns),
         };
     }
 
-    if let Phase::Calibrating { calibrator, frames } = &mut state.phase {
-        calibrator.observe(grey, tags).map_err(map_error)?;
+    if let Phase::Calibrating {
+        calibrator, frames, ..
+    } = &mut state.phase
+    {
+        calibrator.observe(grey, tags, t_ns).map_err(map_error)?;
         *frames += 1;
-        if *frames < config.calibration_frames {
-            let pose = pose_without_mapper(
-                &mut state.poses,
-                frame_index,
-                t_ns,
-                format!(
-                    "calibrating {}/{} frames",
-                    *frames, config.calibration_frames
-                ),
-            )?;
-            let delta = state.deltas.fill(
-                || Ok::<_, NodeError>(MapDelta::default()),
-                |delta| {
-                    delta.run_id = 0;
-                    delta.seq = 0;
-                    delta.points = MapPoints::default();
-                    delta.removed_point_ids.clear();
-                    delta.keyframes.clear();
-                    delta.poses.clear();
-                    delta.tags.clear();
-                    delta.loop_corrections.clear();
-                    Ok::<(), NodeError>(())
-                },
-            )?;
-            let timing = state.timings.fill(
-                || Ok::<_, NodeError>(MapTiming::default()),
-                |timing| {
-                    timing.frame = frame_index;
-                    timing.t_ns = t_ns;
-                    timing.frame_ms = 0.0;
-                    timing.map_ms = 0.0;
-                    timing.stages.clear();
-                    Ok::<(), NodeError>(())
-                },
-            )?;
-            let delta_log = log_output(&mut state.logs, &state.log, &mut state.log_scratch)?;
-            return Ok((pose, delta, None, timing, delta_log));
+    }
+    let step = match &mut state.phase {
+        Phase::Calibrating {
+            calibrator,
+            frames,
+            started_ns,
+        } => {
+            let seconds = (t_ns - *started_ns) as f64 * 1e-9;
+            let cap = *frames >= config.calibration_frames || seconds >= config.calibration_seconds;
+            Some((calibrator.step(cap), *frames, seconds))
         }
-        // The window is full: fit the camera, or start a new window.
-        let Phase::Calibrating { calibrator, .. } = std::mem::take(&mut state.phase) else {
-            unreachable!("matched above");
-        };
-        match calibrator.finish() {
-            Ok(fit) => {
-                state.phase = Phase::Mapping(Box::new(mapping::LiveMapper::new(
-                    mapper_config(&key),
-                    mapping::CameraSetup::Estimated(fit),
-                )));
-            }
-            Err(error) => {
-                state.phase = Phase::Calibrating {
-                    calibrator: Box::new(mapping::TagCalibrator::new(mapping::CalibrationConfig {
-                        tag_size_m: config.tag_size_m,
-                        dictionary: config.dictionary.kind(),
-                        lens: key.lens,
-                        width: width as usize,
-                        height: height as usize,
-                    })),
-                    frames: 0,
-                };
-                let pose = pose_without_mapper(
-                    &mut state.poses,
-                    frame_index,
+        _ => None,
+    };
+    // The window's status while it waits; `None` once the mapper runs.
+    let waiting = match step {
+        None => None,
+        Some((Ok(mapping::CalibrationStep::Fitted(fit)), _, _)) => {
+            state.phase = Phase::Mapping(Box::new(mapping::LiveMapper::new(
+                mapper_config(&key),
+                mapping::CameraSetup::Estimated(fit),
+            )));
+            None
+        }
+        Some((Ok(mapping::CalibrationStep::Collecting { status }), frames, seconds)) => {
+            Some(format!(
+                "calibrating {frames}/{} frames, {seconds:.1}/{:.0} s: {status}",
+                config.calibration_frames, config.calibration_seconds
+            ))
+        }
+        Some((Err(error), _, _)) => {
+            state.phase = calibrating(&key, t_ns);
+            Some(format!("calibration failed, retrying: {error}"))
+        }
+    };
+    if let Some(reason) = waiting {
+        let pose = pose_without_mapper(&mut state.poses, frame_index, t_ns, reason)?;
+        let delta = state.deltas.fill(
+            || Ok::<_, NodeError>(MapDelta::default()),
+            |delta| {
+                *delta = MapDelta::default();
+                Ok::<(), NodeError>(())
+            },
+        )?;
+        let timing = state.timings.fill(
+            || Ok::<_, NodeError>(MapTiming::default()),
+            |timing| {
+                *timing = MapTiming {
+                    frame: frame_index,
                     t_ns,
-                    format!("calibration failed, retrying: {error}"),
-                )?;
-                let delta = state.deltas.fill(
-                    || Ok::<_, NodeError>(MapDelta::default()),
-                    |delta| {
-                        *delta = MapDelta::default();
-                        Ok::<(), NodeError>(())
-                    },
-                )?;
-                let timing = state.timings.fill(
-                    || Ok::<_, NodeError>(MapTiming::default()),
-                    |timing| {
-                        *timing = MapTiming {
-                            frame: frame_index,
-                            t_ns,
-                            ..MapTiming::default()
-                        };
-                        Ok::<(), NodeError>(())
-                    },
-                )?;
-                let delta_log = log_output(&mut state.logs, &state.log, &mut state.log_scratch)?;
-                return Ok((pose, delta, None, timing, delta_log));
-            }
-        }
+                    ..MapTiming::default()
+                };
+                Ok::<(), NodeError>(())
+            },
+        )?;
+        let delta_log = log_output(&mut state.logs, &state.log, &mut state.log_scratch)?;
+        return Ok((pose, delta, None, timing, delta_log));
     }
 
     let Phase::Mapping(mapper) = &mut state.phase else {

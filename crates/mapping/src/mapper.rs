@@ -12,6 +12,7 @@ use crate::api::{
     PointBuffer, PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status, TagRecord,
     TrackingState, WeakPose,
 };
+use crate::calibrate::{MIN_VIEW_SIDE_PX, VIEW_GAP_S, tag_geometry};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -4625,44 +4626,92 @@ pub struct MapRun {
     pub height: usize,
 }
 
-/// The calibration views of the tag sightings of the opening frames: the
-/// largest sightings first, one per tag every few frames, at most 250.
+/// The most views a self-calibration fits.
+const MAX_CALIBRATION_VIEWS: usize = 250;
+
+/// The calibration views of the tag sightings of the opening frames, at most
+/// [`MAX_CALIBRATION_VIEWS`]. Each sighting is `(seconds, sighting)`. A tag
+/// counts once per [`VIEW_GAP_S`] seconds, and the views are chosen for their
+/// spread rather than their size: greedily, each next view is the candidate
+/// farthest from those chosen so far in image position (so the corners reach
+/// the frame's edges, where the distortion shows), range, tilt and rotation.
+/// The views are returned in time order.
 pub(crate) fn calibration_views(
     tag_size: f64,
-    sightings: &[(usize, Sighting)],
+    width: usize,
+    height: usize,
+    sightings: &[(f64, Sighting)],
 ) -> Vec<CalibrationView> {
     let object = square_object_corners(tag_size);
-    let mut picked: Vec<&(usize, Sighting)> = sightings
-        .iter()
-        .filter(|(_, s)| side_px(&s.corners) >= 40.0)
-        .collect();
-    picked.sort_by(|a, b| side_px(&b.1.corners).total_cmp(&side_px(&a.1.corners)));
-    let mut last: BTreeMap<u32, usize> = BTreeMap::new();
-    let mut views = Vec::new();
-    for (frame, s) in picked {
-        if last.get(&s.id).is_some_and(|&f| f.abs_diff(*frame) < 6) {
+    let mut last: BTreeMap<u32, f64> = BTreeMap::new();
+    let mut candidates: Vec<(usize, [f64; 6])> = Vec::new();
+    for (index, (seconds, s)) in sightings.iter().enumerate() {
+        let side = side_px(&s.corners);
+        if side < MIN_VIEW_SIDE_PX {
             continue;
         }
-        last.insert(s.id, *frame);
-        views.push(CalibrationView {
-            points: (0..4)
-                .map(|i| CalibrationPointPair {
-                    object: Point2 {
-                        x: object[i].x,
-                        y: object[i].y,
-                    },
-                    image: Point2 {
-                        x: s.corners[i].u,
-                        y: s.corners[i].v,
-                    },
-                })
-                .collect(),
-        });
-        if views.len() >= 250 {
-            break;
+        if last.get(&s.id).is_some_and(|&t| seconds - t < VIEW_GAP_S) {
+            continue;
         }
+        let Some(geometry) = tag_geometry(&s.corners, tag_size) else {
+            continue;
+        };
+        last.insert(s.id, *seconds);
+        let (w, h) = (width as f64, height as f64);
+        let tilt = geometry.tilt_rad.sin();
+        let axis = 2.0 * geometry.compressed_rad;
+        candidates.push((
+            index,
+            [
+                geometry.centre.u / w,
+                geometry.centre.v / h,
+                side.ln() / 2f64.ln() * 0.5,
+                tilt * axis.cos(),
+                tilt * axis.sin(),
+                0.5 * geometry.roll_rad.cos(),
+            ],
+        ));
     }
-    views
+    let feature_distance = |a: &[f64; 6], b: &[f64; 6]| -> f64 {
+        a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f64>()
+    };
+    let mut chosen: Vec<usize> = Vec::new();
+    let mut nearest: Vec<f64> = vec![f64::INFINITY; candidates.len()];
+    let mut next = 0usize;
+    while chosen.len() < MAX_CALIBRATION_VIEWS && chosen.len() < candidates.len() {
+        chosen.push(next);
+        let pick = candidates[next].1;
+        let mut farthest = (0usize, -1.0f64);
+        for (i, (_, feature)) in candidates.iter().enumerate() {
+            nearest[i] = nearest[i].min(feature_distance(feature, &pick));
+            if nearest[i] > farthest.1 {
+                farthest = (i, nearest[i]);
+            }
+        }
+        next = farthest.0;
+    }
+    chosen.sort_unstable();
+    chosen
+        .into_iter()
+        .map(|c| {
+            let (index, _) = candidates[c];
+            let s = &sightings[index].1;
+            CalibrationView {
+                points: (0..4)
+                    .map(|i| CalibrationPointPair {
+                        object: Point2 {
+                            x: object[i].x,
+                            y: object[i].y,
+                        },
+                        image: Point2 {
+                            x: s.corners[i].u,
+                            y: s.corners[i].v,
+                        },
+                    })
+                    .collect(),
+            }
+        })
+        .collect()
 }
 
 #[cfg(test)]

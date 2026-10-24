@@ -175,6 +175,19 @@ pub struct SelfCalibration {
     pub views: usize,
     /// Frames the calibrator observed.
     pub frames: usize,
+    /// The checks the fit passed (see `TagCalibrator`).
+    pub quality: FitQuality,
+}
+
+/// The fit's quality, as the self-calibration's checks see it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct FitQuality {
+    /// The larger of the fx and fy sigmas over the focal length.
+    pub focal_sigma: f64,
+    /// `|fx - fy|` over the larger focal length.
+    pub focal_asymmetry: f64,
+    /// Held-out reprojection error of the chosen model, pixels.
+    pub held_out_px: f64,
 }
 
 /// The uncertainty of an estimated calibration. A placeholder until
