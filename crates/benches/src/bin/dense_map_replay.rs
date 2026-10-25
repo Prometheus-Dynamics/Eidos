@@ -53,10 +53,10 @@ use eidos_calibration::{
 };
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
 use eidos_depth::{
-    ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap, FamilyCombine,
-    FillReport, GreyImage, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig, PlanePrior,
-    PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SgmPaths, SweepView,
-    downsample_half, fit_planes, half_calibration,
+    CensusCost, ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap,
+    FamilyCombine, FillReport, GreyImage, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig,
+    PlanePrior, PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SgmPaths,
+    SweepView, downsample_half, fit_planes, half_calibration,
 };
 use eidos_reconstruction::{
     CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlanarConfig,
@@ -117,6 +117,7 @@ struct Args {
     /// Each sweep direction's opposite family too (`--opposite`).
     opposite: bool,
     sweep_combine: FamilyCombine,
+    census_cost: CensusCost,
     fill_planes: bool,
     depth_dir: String,
     /// Runs of each keyframe's sweep (the fastest is reported).
@@ -214,6 +215,7 @@ fn parse_args() -> Result<Args, BoxError> {
         sweep_dirs: Vec::new(),
         opposite: false,
         sweep_combine: FamilyCombine::Cost,
+        census_cost: CensusCost::Warp,
         fill_planes: false,
         depth_dir: String::new(),
         sweep_repeat: 1,
@@ -294,6 +296,15 @@ fn parse_args() -> Result<Args, BoxError> {
                 }
             }
             "--depth-dir" => args.depth_dir = value,
+            "--census-cost" => {
+                args.census_cost = match value.as_str() {
+                    "warp" => CensusCost::Warp,
+                    "nearest" => CensusCost::Nearest,
+                    "blend" => CensusCost::Blend,
+                    "up2" => CensusCost::Upsampled,
+                    _ => return Err("--census-cost is warp, nearest, blend or up2".into()),
+                };
+            }
             "--sweep-repeat" => args.sweep_repeat = value.parse::<usize>()?.max(1),
             "--coarse-band" => args.coarse_band = value.parse()?,
             "--coarse-halvings" => args.coarse_halvings = value.parse()?,
@@ -749,6 +760,7 @@ fn main() -> Result<(), BoxError> {
         directions,
         opposite: args.opposite,
         combine: args.sweep_combine,
+        census_cost: args.census_cost,
         paths: Some(if args.sgm_eight {
             SgmPaths::Eight
         } else {

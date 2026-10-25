@@ -32,7 +32,7 @@ use eidos_core::prelude::*;
 
 use crate::EidosResult;
 use crate::census::{
-    MAX_CENSUS_RADIUS, box_merge_seen, box_span_sums, census_bits, census_distances, census_planes,
+    MAX_CENSUS_RADIUS, box_merge_seen, box_span_sums, census_bits, census_distances, census_planes, census_words,
     pad_into, replicate_border,
 };
 use crate::depth_map::{DepthMap, Rays};
@@ -121,6 +121,27 @@ pub struct PlaneSweepConfig {
     pub opposite: bool,
     /// How the families' depths are chosen per pixel.
     pub combine: FamilyCombine,
+    /// How each neighbour's census is compared with the reference's (see
+    /// [`CensusCost`]).
+    pub census_cost: CensusCost,
+}
+
+/// How a plane's census cost of a neighbour is computed.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CensusCost {
+    /// The neighbour is warped (bilinear) to the reference and its census is
+    /// computed on the warp, every plane.
+    #[default]
+    Warp,
+    /// The neighbour's census words are computed once per view; each
+    /// searched pixel takes the word at the nearest warped position.
+    Nearest,
+    /// As `Nearest`, but the Hamming distance is blended bilinearly over the
+    /// four words around the warped position (u16 fixed point).
+    Blend,
+    /// As `Blend`, over census words of the neighbour upsampled twice (the
+    /// words are the same window at half-pixel positions).
+    Upsampled,
 }
 
 /// How a pixel's depth is chosen among the plane families of a sweep, each
@@ -155,6 +176,7 @@ impl Default for PlaneSweepConfig {
             directions: [None; MAX_SWEEP_DIRECTIONS],
             opposite: true,
             combine: FamilyCombine::Cost,
+            census_cost: CensusCost::Warp,
         }
     }
 }
@@ -332,6 +354,13 @@ pub struct PlaneSweep {
     padded: Vec<u8>,
     /// The reference's census bit planes (see `census_planes`).
     ref_planes: Vec<u8>,
+    /// Census words (see `CensusCost`): the reference's, and each view's
+    /// concatenated, on the view's grid (twice as fine per axis for
+    /// `Upsampled`).
+    ref_words: Vec<u64>,
+    nb_words: Vec<u64>,
+    word_tmp: Vec<u64>,
+    up_grey: Vec<u8>,
     distances: Vec<u16>,
     row_sums: Vec<u8>,
     /// Per box sum, its cost on the 0..255 scale.
@@ -542,16 +571,61 @@ impl PlaneSweep {
             config.census_radius,
             &mut self.padded,
         );
-        census_planes(
-            &self.padded,
-            width,
-            height,
-            config.census_radius,
-            &mut self.ref_planes,
-        );
+        let words = config.census_cost != CensusCost::Warp;
+        let radius = config.census_radius;
+        if words {
+            census_words(
+                &self.padded,
+                width,
+                height,
+                radius,
+                radius,
+                1,
+                &mut self.ref_words,
+            );
+            self.nb_words.clear();
+            for n in neighbours {
+                compact_into(n.image, &mut self.warped);
+                if config.census_cost == CensusCost::Upsampled {
+                    upsample2_into(&self.warped, width, height, &mut self.up_grey);
+                    pad_into(
+                        &self.up_grey,
+                        2 * width,
+                        2 * height,
+                        2 * radius,
+                        &mut self.padded,
+                    );
+                    census_words(
+                        &self.padded,
+                        2 * width,
+                        2 * height,
+                        2 * radius,
+                        radius,
+                        2,
+                        &mut self.word_tmp,
+                    );
+                } else {
+                    pad_into(&self.warped, width, height, radius, &mut self.padded);
+                    census_words(
+                        &self.padded,
+                        width,
+                        height,
+                        radius,
+                        radius,
+                        1,
+                        &mut self.word_tmp,
+                    );
+                }
+                self.nb_words.extend_from_slice(&self.word_tmp);
+            }
+        } else {
+            census_planes(&self.padded, width, height, radius, &mut self.ref_planes);
+        }
+        // Word costs are in 1/16 of a census bit (see `view_cost_words`).
+        let unit: u32 = if words { 16 } else { 1 };
         let bits = census_bits(config.census_radius);
         let box_side = 2 * config.cost_radius as u32 + 1;
-        let max_sum = bits * box_side * box_side;
+        let max_sum = bits * box_side * box_side * unit;
         // The box sums scaled to 0..255 (when they exceed it), per sum.
         self.scale.clear();
         self.scale.extend((0..=max_sum).map(|sum| {
@@ -1193,6 +1267,9 @@ impl PlaneSweep {
         config: &PlaneSweepConfig,
         k: usize,
     ) {
+        if config.census_cost != CensusCost::Warp {
+            return self.view_cost_words(image, v, grid_len, t, config, k);
+        }
         let (width, height) = (image.width(), image.height());
         let pixels = width * height;
         let gw = self.xs.nodes.len();
@@ -1273,6 +1350,95 @@ impl PlaneSweep {
         self.merge_costs(width, height, k, config.cost_radius);
     }
 
+    /// `view_cost` on census words (`CensusCost::Nearest`, `Blend`,
+    /// `Upsampled`): each needed pixel's cost is looked up in the view's words
+    /// at its warped position, in 1/16 of a census bit. No warp, no census
+    /// per plane.
+    fn view_cost_words(
+        &mut self,
+        image: GreyImage<'_>,
+        v: usize,
+        grid_len: usize,
+        t: f32,
+        config: &PlaneSweepConfig,
+        k: usize,
+    ) {
+        let (width, height) = (image.width(), image.height());
+        let pixels = width * height;
+        let gw = self.xs.nodes.len();
+        self.blended.clear();
+        let lower = &self.lower[v * grid_len..(v + 1) * grid_len];
+        let upper = &self.upper[v * grid_len..(v + 1) * grid_len];
+        self.blended.extend(
+            lower
+                .iter()
+                .zip(upper)
+                .map(|(a, b)| [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]),
+        );
+        self.seen.resize(pixels, false);
+        self.distances.resize(pixels, 0);
+        let (max_x, max_y) = ((width - 1) as f32, (height - 1) as f32);
+        // The view's words grid: the image, or twice it per axis.
+        let scale = if config.census_cost == CensusCost::Upsampled {
+            2.0_f32
+        } else {
+            1.0
+        };
+        let (grid_w, grid_h) = (
+            (width as f32 * scale) as usize,
+            (height as f32 * scale) as usize,
+        );
+        let blend = config.census_cost != CensusCost::Nearest;
+        let words = &self.nb_words[v * grid_w * grid_h..(v + 1) * grid_w * grid_h];
+        let unseen = u16::try_from(census_bits(config.census_radius) * 16).unwrap_or(u16::MAX);
+        let needed = core::mem::take(&mut self.needed);
+        for y in 0..height {
+            let spans = needed.row(y);
+            if spans.is_empty() {
+                continue;
+            }
+            let (j, ty) = self.ys.cell[y];
+            self.row_nodes.clear();
+            self.row_nodes.extend(
+                self.blended[j * gw..(j + 1) * gw]
+                    .iter()
+                    .zip(&self.blended[(j + 1) * gw..(j + 2) * gw])
+                    .map(|(a, b)| [a[0] + (b[0] - a[0]) * ty, a[1] + (b[1] - a[1]) * ty]),
+            );
+            for &(x0, x1) in spans {
+                for i in self.xs.cell[x0].0..=self.xs.cell[x1 - 1].0 {
+                    let (cell_x0, cell_x1) = (self.xs.nodes[i], self.xs.nodes[i + 1]);
+                    let last = if i + 2 == gw { cell_x1 + 1 } else { cell_x1 };
+                    let (xa, xb) = (x0.max(cell_x0), x1.min(last));
+                    let (a, b) = (self.row_nodes[i], self.row_nodes[i + 1]);
+                    let span = (cell_x1 - cell_x0).max(1) as f32;
+                    let step = [(b[0] - a[0]) / span, (b[1] - a[1]) / span];
+                    for x in xa..xb {
+                        let s = (x - cell_x0) as f32;
+                        let (px, py) = (a[0] + step[0] * s, a[1] + step[1] * s);
+                        // NaN fails every comparison.
+                        let inside = px >= 0.0 && py >= 0.0 && px <= max_x && py <= max_y;
+                        let at = y * width + x;
+                        self.seen[at] = inside;
+                        self.distances[at] = if inside {
+                            word_cost(
+                                self.ref_words[at],
+                                words,
+                                (grid_w, grid_h),
+                                (px * scale, py * scale),
+                                blend,
+                            )
+                        } else {
+                            unseen
+                        };
+                    }
+                }
+            }
+        }
+        self.needed = needed;
+        self.merge_costs(width, height, k, config.cost_radius);
+    }
+
     /// The box sums of the census distances over the active pixels, and the
     /// merge of view `v`'s costs into each active pixel's `k` best (see
     /// `view_cost`).
@@ -1327,6 +1493,56 @@ impl PlaneSweep {
                     merge_slot(&mut self.carry[range.clone()], best);
                 }
             }
+        }
+    }
+}
+
+/// The census cost of a reference word against a view's words at the
+/// position `(x, y)` on their grid, in 1/16 of a census bit: the nearest
+/// word, or with `blend` the four around it, weighted bilinearly (u16 fixed
+/// point: 8-bit weights, the weighted sum shifted back to 1/16 of a bit).
+#[inline(always)]
+fn word_cost(
+    reference: u64,
+    words: &[u64],
+    (w, h): (usize, usize),
+    (x, y): (f32, f32),
+    blend: bool,
+) -> u16 {
+    let (xi, yi) = ((x * 256.0) as u32, (y * 256.0) as u32);
+    if !blend {
+        let (nx, ny) = (((xi + 128) >> 8) as usize, ((yi + 128) >> 8) as usize);
+        let (nx, ny) = (nx.min(w - 1), ny.min(h - 1));
+        return (16 * (reference ^ words[ny * w + nx]).count_ones()) as u16;
+    }
+    let (x0, fx) = ((xi >> 8) as usize, xi & 255);
+    let (y0, fy) = ((yi >> 8) as usize, yi & 255);
+    let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+    let row0 = y0 * w;
+    let row1 = y1 * w;
+    let d00 = (reference ^ words[row0 + x0]).count_ones();
+    let d01 = (reference ^ words[row0 + x1]).count_ones();
+    let d10 = (reference ^ words[row1 + x0]).count_ones();
+    let d11 = (reference ^ words[row1 + x1]).count_ones();
+    // Weights sum to 256 per axis: 65536 in all, so 1/16 of a bit is >> 12.
+    let (wx0, wy0) = (256 - fx, 256 - fy);
+    let sum = d00 * wx0 * wy0 + d01 * fx * wy0 + d10 * wx0 * fy + d11 * fx * fy;
+    ((sum + 2048) >> 12) as u16
+}
+
+/// `image` (tight, `width x height`) bilinearly upsampled twice into `out`
+/// (tight, `2 width x 2 height`): sample `(i/2, j/2)` at `(i, j)`.
+fn upsample2_into(image: &[u8], width: usize, height: usize, out: &mut Vec<u8>) {
+    out.clear();
+    for j in 0..2 * height {
+        for i in 0..2 * width {
+            out.push(sample_raw(
+                image,
+                width,
+                (width, height),
+                i as f32 * 0.5,
+                j as f32 * 0.5,
+            ));
         }
     }
 }

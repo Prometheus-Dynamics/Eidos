@@ -78,6 +78,38 @@ pub(crate) fn census_planes(
     }
 }
 
+/// The census words of a padded image (see [`pad_into`]): one `u64` per
+/// pixel, bit `p` 1 where the `p`-th window neighbour is darker than the
+/// centre (window order, as [`census_planes`]). The window is taken at
+/// `step` times the image's own offsets, so a `step` 2 word of an
+/// upsampled image covers the same window of the original. `pad` is the
+/// padded image's border, at least `step * radius`.
+pub(crate) fn census_words(
+    padded: &[u8],
+    width: usize,
+    height: usize,
+    pad: usize,
+    radius: usize,
+    step: usize,
+    out: &mut Vec<u64>,
+) {
+    let stride = width + 2 * pad;
+    out.clear();
+    out.resize(width * height, 0);
+    for (plane, (dy, dx)) in window_offsets(radius).enumerate() {
+        let shift = (step as isize * dy) * stride as isize + step as isize * dx;
+        for y in 0..height {
+            let centre_at = (y + pad) * stride + pad;
+            let centre = &padded[centre_at..][..width];
+            let neighbour = &padded[(centre_at as isize + shift) as usize..][..width];
+            let dst = &mut out[y * width..][..width];
+            for ((d, &n), &c) in dst.iter_mut().zip(neighbour).zip(centre) {
+                *d |= u64::from(n < c) << plane;
+            }
+        }
+    }
+}
+
 /// The pixels per chunk a census span is computed in (see
 /// [`census_distances_scalar`]).
 const CHUNK: usize = 32;

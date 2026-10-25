@@ -1,7 +1,7 @@
 //! Plane-sweep depth on rendered scenes of known geometry.
 
 use super::scene::{Rect, Scene, fisheye, pinhole, pose};
-use crate::{DepthMap, GreyImage, PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView};
+use crate::{CensusCost, DepthMap, GreyImage, PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView};
 use eidos_calibration::{CameraCalibration, Se3Transform};
 
 pub(super) type Camera = (CameraCalibration, usize, usize);
@@ -153,6 +153,36 @@ fn fisheye_depth_of_planes_and_a_box() {
         s.coverage > 0.99 && s.within_3 > 0.95 && s.median < 0.008,
         "{s:?}"
     );
+}
+
+#[test]
+fn census_word_costs_find_the_planes_and_box() {
+    // The census words (nearest, blended, blended on the upsampled census)
+    // against the warped census, on the pinhole planes and box.
+    let camera = pinhole();
+    let rendered = render(&camera, &planes_and_box());
+    let warp = sweep_view(&camera, &rendered, 0, config());
+    let exact = stats(&warp, &rendered[0].1);
+    for census_cost in [
+        CensusCost::Nearest,
+        CensusCost::Blend,
+        CensusCost::Upsampled,
+    ] {
+        let map = sweep_view(
+            &camera,
+            &rendered,
+            0,
+            PlaneSweepConfig {
+                census_cost,
+                ..config()
+            },
+        );
+        let s = stats(&map, &rendered[0].1);
+        assert!(
+            s.coverage > 0.95 && s.within_3 > 0.9 && s.median < 0.02,
+            "{census_cost:?}: {s:?} (warp {exact:?})"
+        );
+    }
 }
 
 #[test]
