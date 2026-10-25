@@ -1488,15 +1488,21 @@ Eidos instead of copying it:
   self-calibrates). `live_map: Some(LiveMapTemplate { config, layout,
   extrinsics })` also sets the known tag `layout` and the camera's
   `extrinsics`, each a `StructuredInput` (the host inputs are `layout` and
-  `extrinsics`).
+  `extrinsics`), and `delta_outputs: true` wires `map_delta` and
+  `map_delta_log` to the host (off by default).
 - `with_dense_map(DenseConfig)` adds `eidos:dense.map` on the frame, the live
   mapper's `pose` and the template's `camera`. It needs the live map:
   without one, `tracked_detector_graph` returns
   `TemplateError::DenseWithoutLiveMap`.
 
-The mapper outputs are the host ports `map_pose`, `map_delta`,
-`map_snapshot`, `map_timing` and `map_delta_log`; the dense ones are
-`dense_mesh`, `dense_timing` and `dense_depth`. The host inputs are `frame`,
+The mapper outputs are the host ports `map_pose`, `map_snapshot` and
+`map_timing`, and the dense ones `dense_mesh` and `dense_timing`. Two are
+opt-in, off by default: `LiveMapTemplate { delta_outputs: true }` adds
+`map_delta` and `map_delta_log` (the host keeps only the latest value per
+port, so unread per-tick deltas are lost), and
+`DenseMapTemplate { depth_output: true }` adds `dense_depth` (a per-tick
+image copy on the shared core). An output that is not wired is not
+computed for the host at all. The host inputs are `frame`,
 plus `camera`, `extrinsics` and `layout` where a template sets them to
 `GraphInput`.
 `mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags` in

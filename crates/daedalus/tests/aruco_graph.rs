@@ -1739,10 +1739,8 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
         "eidos:detectors.apriltag_tracked.rejected -> eidos:mapping.live_map.rejected",
         "eidos:detectors.apriltag_tracked.refined_corners -> eidos:mapping.live_map.refined_corners",
         "eidos:mapping.live_map.pose -> host:map_pose",
-        "eidos:mapping.live_map.delta -> host:map_delta",
         "eidos:mapping.live_map.snapshot -> host:map_snapshot",
         "eidos:mapping.live_map.timing -> host:map_timing",
-        "eidos:mapping.live_map.delta_log -> host:map_delta_log",
     ] {
         assert!(
             live_wiring.iter().any(|e| e == edge),
@@ -1773,7 +1771,6 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
         "host:frame -> eidos:dense.map.frame",
         "eidos:dense.map.mesh -> host:dense_mesh",
         "eidos:dense.map.timing -> host:dense_timing",
-        "eidos:dense.map.depth -> host:dense_depth",
     ] {
         assert!(
             dense_wiring.iter().any(|e| e == edge),
@@ -1784,6 +1781,47 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
     for edge in &live_wiring {
         assert!(dense_wiring.contains(edge), "lost {edge}");
     }
+    // The delta and depth outputs are opt-in: off by default, nothing is wired
+    // to their host ports.
+    for wiring in [&live_wiring, &dense_wiring] {
+        assert!(
+            !wiring
+                .iter()
+                .any(|e| e.contains("host:map_delta") || e.contains("host:dense_depth")),
+            "{wiring:#?}"
+        );
+    }
+
+    // Switched on, the delta and delta log reach the host, and the depth
+    // preview too; the rest of the wiring is unchanged.
+    let mut outputs = base
+        .clone()
+        .with_live_map(MappingConfig::default())
+        .with_dense_map(DenseConfig::default());
+    if let Some(live) = outputs.live_map.as_mut() {
+        live.delta_outputs = true;
+    }
+    if let Some(dense) = outputs.dense_map.as_mut() {
+        dense.depth_output = true;
+    }
+    let on = tracked_detector_graph(&registry, &outputs).expect("opt-in outputs graph");
+    assert_eq!(nodes(&on), nodes(&dense));
+    let on_wiring = wiring(&on);
+    for edge in [
+        "eidos:mapping.live_map.delta -> host:map_delta",
+        "eidos:mapping.live_map.delta_log -> host:map_delta_log",
+        "eidos:dense.map.depth -> host:dense_depth",
+    ] {
+        assert!(
+            on_wiring.iter().any(|e| e == edge),
+            "missing {edge}: {on_wiring:#?}"
+        );
+    }
+    assert_eq!(on_wiring.len(), dense_wiring.len() + 3, "{on_wiring:#?}");
+    for edge in &dense_wiring {
+        assert!(on_wiring.contains(edge), "lost {edge}");
+    }
+    let _host = compile(&registry, on);
 
     // The dense map needs the live map for its pose.
     let orphan = tracked_detector_graph(

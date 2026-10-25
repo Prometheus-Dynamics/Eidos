@@ -75,7 +75,7 @@ pub mod ports {
     /// the live mapper.
     pub const MAP_POSE: &str = "map_pose";
     /// Output: the live mapper's map delta (`eidos:map_delta`); only with
-    /// the live mapper.
+    /// [`super::LiveMapTemplate::delta_outputs`].
     pub const MAP_DELTA: &str = "map_delta";
     /// Output: the live mapper's rate-limited map snapshot
     /// (`eidos:map_snapshot`); only with the live mapper.
@@ -84,7 +84,7 @@ pub mod ports {
     /// with the live mapper.
     pub const MAP_TIMING: &str = "map_timing";
     /// Output: the live mapper's delta log (`eidos:map_delta_log`); only
-    /// with the live mapper.
+    /// with [`super::LiveMapTemplate::delta_outputs`].
     pub const MAP_DELTA_LOG: &str = "map_delta_log";
     /// Output: the dense mesh (`eidos:dense_mesh`); only with the dense
     /// reconstruction.
@@ -92,8 +92,8 @@ pub mod ports {
     /// Output: the dense reconstruction's per-tick timing
     /// (`eidos:dense_timing`); only with the dense reconstruction.
     pub const DENSE_TIMING: &str = "dense_timing";
-    /// Output: the dense depth preview (`eidos:dense_depth`); only with the
-    /// dense reconstruction.
+    /// Output: the dense depth preview (`eidos:dense_depth`); only with
+    /// [`super::DenseMapTemplate::depth_output`].
     pub const DENSE_DEPTH: &str = "dense_depth";
 }
 
@@ -524,6 +524,11 @@ pub struct LiveMapTemplate {
     pub layout: StructuredInput<KnownTagPoses>,
     /// The camera's extrinsics (`extrinsics` input).
     pub extrinsics: StructuredInput<CameraExtrinsics>,
+    /// Wire the per-tick map delta and delta log as the host ports
+    /// `map_delta` and `map_delta_log`. Off by default: the host keeps only
+    /// the latest value per port, so unread deltas are lost, and an unwired
+    /// output costs nothing.
+    pub delta_outputs: bool,
 }
 
 /// The dense reconstruction tail of a tracked detector graph
@@ -532,6 +537,9 @@ pub struct LiveMapTemplate {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DenseMapTemplate {
     pub config: DenseConfig,
+    /// Wire the depth preview as the host port `dense_depth`. Off by
+    /// default: it is a per-tick image copy.
+    pub depth_output: bool,
 }
 
 /// Shape of a tracked detector graph: the tracked group and the same
@@ -593,6 +601,7 @@ impl TrackedDetectorTemplate {
             config,
             layout: StructuredInput::None,
             extrinsics: StructuredInput::None,
+            delta_outputs: false,
         });
         self
     }
@@ -601,7 +610,10 @@ impl TrackedDetectorTemplate {
     /// the live mapper's pose, so the template needs [`Self::with_live_map`]
     /// too.
     pub fn with_dense_map(mut self, config: DenseConfig) -> Self {
-        self.dense_map = Some(DenseMapTemplate { config });
+        self.dense_map = Some(DenseMapTemplate {
+            config,
+            depth_output: false,
+        });
         self
     }
 }
@@ -685,10 +697,13 @@ fn map_tails(
         .try_connect(rejected, &port("live_map", "rejected"))?
         .try_connect(refined, &port("live_map", "refined_corners"))?
         .try_connect(&port("live_map", "pose"), ports::MAP_POSE)?
-        .try_connect(&port("live_map", "delta"), ports::MAP_DELTA)?
         .try_connect(&port("live_map", "snapshot"), ports::MAP_SNAPSHOT)?
-        .try_connect(&port("live_map", "timing"), ports::MAP_TIMING)?
-        .try_connect(&port("live_map", "delta_log"), ports::MAP_DELTA_LOG)?;
+        .try_connect(&port("live_map", "timing"), ports::MAP_TIMING)?;
+    if live.delta_outputs {
+        builder = builder
+            .try_connect(&port("live_map", "delta"), ports::MAP_DELTA)?
+            .try_connect(&port("live_map", "delta_log"), ports::MAP_DELTA_LOG)?;
+    }
     builder = set_config(builder, "live_map", &live.config);
     builder = host_input(builder, "live_map", "calibration", ports::CAMERA, camera)?;
     builder = structured_input(builder, "live_map", ports::LAYOUT, &live.layout)?;
@@ -699,8 +714,10 @@ fn map_tails(
             .try_connect(ports::FRAME, &port("dense_map", "frame"))?
             .try_connect(&port("live_map", "pose"), &port("dense_map", "pose"))?
             .try_connect(&port("dense_map", "mesh"), ports::DENSE_MESH)?
-            .try_connect(&port("dense_map", "timing"), ports::DENSE_TIMING)?
-            .try_connect(&port("dense_map", "depth"), ports::DENSE_DEPTH)?;
+            .try_connect(&port("dense_map", "timing"), ports::DENSE_TIMING)?;
+        if dense.depth_output {
+            builder = builder.try_connect(&port("dense_map", "depth"), ports::DENSE_DEPTH)?;
+        }
         builder = set_config(builder, "dense_map", &dense.config);
         builder = host_input(builder, "dense_map", "calibration", ports::CAMERA, camera)?;
     }
