@@ -32,8 +32,8 @@ use eidos_core::prelude::*;
 
 use crate::EidosResult;
 use crate::census::{
-    MAX_CENSUS_RADIUS, box_span_sums, census_bits, census_distances, census_planes, pad_into,
-    replicate_border,
+    MAX_CENSUS_RADIUS, box_merge_seen, box_span_sums, census_bits, census_distances, census_planes,
+    pad_into, replicate_border,
 };
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::GreyImage;
@@ -379,6 +379,7 @@ pub struct PlaneSweep {
     warp: RowSpans,
     scratch_spans: Vec<(usize, usize)>,
     box_cols: Vec<u32>,
+    box_acc: Vec<u32>,
     /// Cost evaluations so far in this call (see [`SweepReport::plane_pairs`]).
     evaluated: usize,
     coarse_tmp: Vec<u8>,
@@ -1278,6 +1279,23 @@ impl PlaneSweep {
     fn merge_costs(&mut self, width: usize, height: usize, k: usize, cost_radius: usize) {
         let pixels = width * height;
         let keep_all = k >= self.run.views;
+        if keep_all {
+            // Every seen view's cost goes into the mean's sum.
+            box_merge_seen(
+                &self.distances,
+                width,
+                height,
+                cost_radius,
+                &self.active,
+                &mut self.box_cols,
+                &mut self.box_acc,
+                &self.seen,
+                &self.scale,
+                &mut self.counts,
+                &mut self.mean,
+            );
+            return;
+        }
         box_span_sums(
             &self.distances,
             width,
@@ -1287,21 +1305,6 @@ impl PlaneSweep {
             &mut self.box_cols,
             &mut self.boxed,
         );
-        if keep_all {
-            // Every seen view's cost goes into the mean's sum.
-            for y in 0..height {
-                for &(x0, x1) in self.active.row(y) {
-                    for i in y * width + x0..y * width + x1 {
-                        let seen = self.seen[i];
-                        self.counts[i] += u8::from(seen);
-                        if seen {
-                            self.mean[i] += u32::from(self.scale[usize::from(self.boxed[i])]);
-                        }
-                    }
-                }
-            }
-            return;
-        }
         // Merge into each pixel's ascending list of its `k` best costs.
         // An unseen pixel offers the largest cost, which leaves its list as
         // it is. The costs go in `carry`, then each list slot takes the

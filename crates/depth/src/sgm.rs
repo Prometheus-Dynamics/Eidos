@@ -592,12 +592,15 @@ impl BandRows {
 fn frame_predecessor(ext: &mut Vec<i16>, src: &[i16], pb: i32, b0: i32, n: usize) {
     ext.clear();
     ext.resize(n + 2, MAX_COST);
-    let count = src.len() as i32;
-    for (j, slot) in ext.iter_mut().enumerate() {
-        let q = b0 - 1 + j as i32 - pb;
-        if (0..count).contains(&q) {
-            *slot = src[q as usize];
-        }
+    // `src[q]` is the label `pb + q`, which `ext[j]` reads at `q = j - shift`:
+    // the framed slots are one run, copied whole.
+    let shift = pb - b0 + 1;
+    let start = shift.max(0);
+    let end = (shift + src.len() as i32).min((n + 2) as i32);
+    if start < end {
+        let (start, end) = (start as usize, end as usize);
+        let from = (start as i32 - shift) as usize;
+        ext[start..end].copy_from_slice(&src[from..from + end - start]);
     }
 }
 

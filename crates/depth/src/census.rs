@@ -216,6 +216,76 @@ pub(crate) fn box_span_sums(
     }
 }
 
+/// The keep-all merge of the box sums (see [`box_span_sums`]) into the
+/// per-pixel mean: over the `spans`, each pixel's box sum `s` is looked up in
+/// `scale`, and where `seen` the sum joins `mean` and the count goes up by
+/// one. The same values as [`box_span_sums`] followed by that merge, without
+/// the sums array. `cols` and `acc` are scratch.
+pub(crate) fn box_merge_seen(
+    src: &[u16],
+    width: usize,
+    height: usize,
+    radius: usize,
+    spans: &RowSpans,
+    cols: &mut Vec<u32>,
+    acc: &mut Vec<u32>,
+    seen: &[bool],
+    scale: &[u16],
+    counts: &mut [u8],
+    mean: &mut [u32],
+) {
+    let (w, h) = (width as isize, height as isize);
+    let r = radius as isize;
+    for y in 0..height {
+        for &(x0, x1) in spans.row(y) {
+            let base = y * width;
+            let len_out = x1 - x0;
+            acc.clear();
+            acc.resize(len_out, 0);
+            if radius == 0 {
+                for (a, &v) in acc.iter_mut().zip(&src[base + x0..base + x1]) {
+                    *a = u32::from(v);
+                }
+            } else {
+                let len = len_out + 2 * radius;
+                cols.clear();
+                cols.resize(len, 0);
+                let inside = x0 >= radius && x1 + radius <= width;
+                for dy in -r..=r {
+                    let row = (y as isize + dy).clamp(0, h - 1) as usize * width;
+                    if inside {
+                        let window = &src[row + x0 - radius..row + x1 + radius];
+                        for (c, &v) in cols.iter_mut().zip(window) {
+                            *c += u32::from(v);
+                        }
+                    } else {
+                        for (j, c) in cols.iter_mut().enumerate() {
+                            let x = (x0 as isize - r + j as isize).clamp(0, w - 1) as usize;
+                            *c += u32::from(src[row + x]);
+                        }
+                    }
+                }
+                for k in 0..=2 * radius {
+                    for (a, &c) in acc.iter_mut().zip(&cols[k..]) {
+                        *a += c;
+                    }
+                }
+            }
+            let range = base + x0..base + x1;
+            for ((&sum, &is_seen), (count, total)) in acc
+                .iter()
+                .zip(&seen[range.clone()])
+                .zip(counts[range.clone()].iter_mut().zip(&mut mean[range]))
+            {
+                *count += u8::from(is_seen);
+                if is_seen {
+                    *total += u32::from(scale[sum as usize]);
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
