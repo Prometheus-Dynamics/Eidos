@@ -1681,3 +1681,127 @@ fn camera_calibration_json_accepts_an_unknown_lens() {
         serde_json::from_str(r#"{"fx": 0, "fy": 0}"#).expect("default");
     assert_eq!(default.lens, Lens::Pinhole);
 }
+
+/// `"from -> to"` for every edge of `graph`, sorted, each end `node.port`;
+/// the host bridge's ports read as `host:port`.
+fn wiring(graph: &daedalus::planner::Graph) -> Vec<String> {
+    let end = |port: &daedalus::planner::PortRef| {
+        let node = graph.nodes.get(port.node.0).map(|node| node.id.to_string());
+        match node.as_deref() {
+            Some("io.host_bridge") | None => format!("host:{}", port.port),
+            Some(node) => format!("{}.{}", node, port.port),
+        }
+    };
+    let mut edges: Vec<String> = graph
+        .edges
+        .iter()
+        .map(|edge| format!("{} -> {}", end(&edge.from), end(&edge.to)))
+        .collect();
+    edges.sort();
+    edges
+}
+
+#[test]
+fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
+    use eidos_daedalus::dense::DenseConfig;
+    use eidos_daedalus::mapping::MappingConfig;
+    use eidos_daedalus::templates::TemplateError;
+
+    let registry = registry();
+    let tracked = "eidos:detectors.apriltag_tracked";
+    let base = TrackedDetectorTemplate::new(Dictionary::AprilTag36h11, 8);
+    let nodes = |graph: &daedalus::planner::Graph| {
+        let mut ids: Vec<String> = graph
+            .nodes
+            .iter()
+            .map(|node| node.id.to_string())
+            .filter(|id| id != "io.host_bridge")
+            .collect();
+        ids.sort();
+        ids
+    };
+
+    // Without mapper tails: the tracked group alone, as before.
+    let plain = tracked_detector_graph(&registry, &base).expect("plain graph");
+    assert_eq!(nodes(&plain), [tracked]);
+
+    // The live mapper on the tracked tags, with its outputs on the host ports.
+    let live = tracked_detector_graph(
+        &registry,
+        &base.clone().with_live_map(MappingConfig::default()),
+    )
+    .expect("live map graph");
+    assert_eq!(nodes(&live), [tracked, "eidos:mapping.live_map"]);
+    let live_wiring = wiring(&live);
+    for edge in [
+        "host:frame -> eidos:mapping.live_map.frame",
+        "eidos:detectors.apriltag_tracked.detections -> eidos:mapping.live_map.detections",
+        "eidos:detectors.apriltag_tracked.rejected -> eidos:mapping.live_map.rejected",
+        "eidos:detectors.apriltag_tracked.refined_corners -> eidos:mapping.live_map.refined_corners",
+        "eidos:mapping.live_map.pose -> host:map_pose",
+        "eidos:mapping.live_map.delta -> host:map_delta",
+        "eidos:mapping.live_map.snapshot -> host:map_snapshot",
+        "eidos:mapping.live_map.timing -> host:map_timing",
+        "eidos:mapping.live_map.delta_log -> host:map_delta_log",
+    ] {
+        assert!(
+            live_wiring.iter().any(|e| e == edge),
+            "missing {edge}: {live_wiring:#?}"
+        );
+    }
+    assert!(
+        !live_wiring.iter().any(|e| e.contains("dense")),
+        "{live_wiring:#?}"
+    );
+
+    // The dense reconstruction on the live mapper's pose.
+    let dense = tracked_detector_graph(
+        &registry,
+        &base
+            .clone()
+            .with_live_map(MappingConfig::default())
+            .with_dense_map(DenseConfig::default()),
+    )
+    .expect("dense map graph");
+    assert_eq!(
+        nodes(&dense),
+        ["eidos:dense.map", tracked, "eidos:mapping.live_map"]
+    );
+    let dense_wiring = wiring(&dense);
+    for edge in [
+        "eidos:mapping.live_map.pose -> eidos:dense.map.pose",
+        "host:frame -> eidos:dense.map.frame",
+        "eidos:dense.map.mesh -> host:dense_mesh",
+        "eidos:dense.map.timing -> host:dense_timing",
+        "eidos:dense.map.depth -> host:dense_depth",
+    ] {
+        assert!(
+            dense_wiring.iter().any(|e| e == edge),
+            "missing {edge}: {dense_wiring:#?}"
+        );
+    }
+    // The live mapper's wiring is the same with the dense map added.
+    for edge in &live_wiring {
+        assert!(dense_wiring.contains(edge), "lost {edge}");
+    }
+
+    // The dense map needs the live map for its pose.
+    let orphan = tracked_detector_graph(
+        &registry,
+        &base.clone().with_dense_map(DenseConfig::default()),
+    );
+    assert!(matches!(orphan, Err(TemplateError::DenseWithoutLiveMap)));
+
+    // Held host inputs for the camera, layout and extrinsics, and the whole
+    // mapper chain, compile to a runnable graph (the port types agree).
+    let mut held = base
+        .with_live_map(MappingConfig::default())
+        .with_dense_map(DenseConfig::default());
+    held.camera = CameraInput::GraphInput;
+    if let Some(live) = held.live_map.as_mut() {
+        live.layout = StructuredInput::GraphInput;
+        live.extrinsics = StructuredInput::GraphInput;
+    }
+    let graph = tracked_detector_graph(&registry, &held).expect("held inputs graph");
+    let _host = compile(&registry, graph);
+}

@@ -1470,6 +1470,31 @@ pose) and `multi_tag_pose` (with the multi-tag pose). The pose stages read
 the refined corners when the template refines, and the decoded corners
 otherwise.
 
+The tracked template (`TrackedDetectorTemplate`) also takes the mapper tails,
+so a host gets the same live mapper and dense reconstruction wiring from
+Eidos instead of copying it:
+
+- `with_live_map(MappingConfig)` adds `eidos:mapping.live_map` on the tracked
+  detector's `detections`, `rejected` and `refined_corners`, and the frame.
+  Its `calibration` is the template's `camera` (none means the node
+  self-calibrates). `live_map: Some(LiveMapTemplate { config, layout,
+  extrinsics })` also sets the known tag `layout` and the camera's
+  `extrinsics`, each a `StructuredInput` (the host inputs are `layout` and
+  `extrinsics`).
+- `with_dense_map(DenseConfig)` adds `eidos:dense.map` on the frame, the live
+  mapper's `pose` and the template's `camera`. It needs the live map:
+  without one, `tracked_detector_graph` returns
+  `TemplateError::DenseWithoutLiveMap`.
+
+The mapper outputs are the host ports `map_pose`, `map_delta`,
+`map_snapshot`, `map_timing` and `map_delta_log`; the dense ones are
+`dense_mesh`, `dense_timing` and `dense_depth`. The host inputs are `frame`,
+plus `camera`, `extrinsics` and `layout` where a template sets them to
+`GraphInput`.
+`mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags` in
+`crates/daedalus/tests/aruco_graph.rs` checks the node set and the edges of
+each variant and compiles one with held inputs.
+
 The camera and the extrinsics are `StructuredInput`s: `None` (the nodes
 see none: no camera reports `uncalibrated`, no extrinsics gives no rig
 pose), `Constant(value)` (a graph constant), or `GraphInput`, which adds a

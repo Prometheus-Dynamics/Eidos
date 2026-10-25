@@ -19,6 +19,12 @@
 //! ([`CameraInput`]) and, for the multi-tag pose, the camera's extrinsics,
 //! as graph constants or from the held host inputs `camera` and
 //! `extrinsics`.
+//!
+//! [`TrackedDetectorTemplate`] also takes the mapper tails: the live mapper
+//! (`mapping.live_map`, with [`TrackedDetectorTemplate::with_live_map`]) on
+//! the tracked tags, and the dense reconstruction (`dense.map`, with
+//! [`TrackedDetectorTemplate::with_dense_map`]) on the live mapper's pose.
+//! Their outputs are the `map_*` and `dense_*` ports of [`ports`].
 
 use daedalus::data::model::Value;
 use daedalus::data::to_value::ToValue;
@@ -32,6 +38,8 @@ use crate::aruco::{
     APRILTAG_DETECTOR_GROUP_ID, APRILTAG_TRACKED_DETECTOR_GROUP_ID, ARUCO_DETECTOR_GROUP_ID,
     ARUCO_TRACKED_DETECTOR_GROUP_ID, Dictionary, LossSearch, MultiTagPoseConfig, PoseConfig, ids,
 };
+use crate::dense::DenseConfig;
+use crate::mapping::MappingConfig;
 use crate::types::{CameraCalibration, CameraExtrinsics, KnownTagPoses};
 
 /// Host port names of the templates.
@@ -60,7 +68,38 @@ pub mod ports {
     /// Input: the camera's extrinsics (`eidos:camera_extrinsics`), held;
     /// only with [`super::StructuredInput::GraphInput`] extrinsics.
     pub const EXTRINSICS: &str = "extrinsics";
+    /// Input: the known tag layout (`eidos:known_tag_poses`), held; only with
+    /// [`super::StructuredInput::GraphInput`] layout on the live mapper.
+    pub const LAYOUT: &str = "layout";
+    /// Output: the live mapper's camera pose (`eidos:map_pose`); only with
+    /// the live mapper.
+    pub const MAP_POSE: &str = "map_pose";
+    /// Output: the live mapper's map delta (`eidos:map_delta`); only with
+    /// the live mapper.
+    pub const MAP_DELTA: &str = "map_delta";
+    /// Output: the live mapper's rate-limited map snapshot
+    /// (`eidos:map_snapshot`); only with the live mapper.
+    pub const MAP_SNAPSHOT: &str = "map_snapshot";
+    /// Output: the live mapper's per-tick timing (`eidos:map_timing`); only
+    /// with the live mapper.
+    pub const MAP_TIMING: &str = "map_timing";
+    /// Output: the live mapper's delta log (`eidos:map_delta_log`); only
+    /// with the live mapper.
+    pub const MAP_DELTA_LOG: &str = "map_delta_log";
+    /// Output: the dense mesh (`eidos:dense_mesh`); only with the dense
+    /// reconstruction.
+    pub const DENSE_MESH: &str = "dense_mesh";
+    /// Output: the dense reconstruction's per-tick timing
+    /// (`eidos:dense_timing`); only with the dense reconstruction.
+    pub const DENSE_TIMING: &str = "dense_timing";
+    /// Output: the dense depth preview (`eidos:dense_depth`); only with the
+    /// dense reconstruction.
+    pub const DENSE_DEPTH: &str = "dense_depth";
 }
+
+/// Node ids of the mapper tails.
+const LIVE_MAP_ID: &str = "eidos:mapping.live_map";
+const DENSE_MAP_ID: &str = "eidos:dense.map";
 
 /// Why a template could not be built.
 #[derive(Debug, thiserror::Error)]
@@ -69,6 +108,8 @@ pub enum TemplateError {
     Registry(#[from] PluginError),
     #[error("graph: {0}")]
     Graph(#[from] GraphBuildError),
+    #[error("the dense map takes its pose from the live map: set a live map too")]
+    DenseWithoutLiveMap,
 }
 
 /// How the foreground travels from mask prep to the quad search.
@@ -288,9 +329,24 @@ fn pose_tails(
 /// host input of the same name (declared once, shared by every node that
 /// reads it).
 fn structured_input<T>(
-    mut builder: GraphBuilder,
+    builder: GraphBuilder,
     alias: &str,
     name: &str,
+    input: &StructuredInput<T>,
+) -> Result<GraphBuilder, TemplateError>
+where
+    T: ToValue + 'static,
+{
+    host_input(builder, alias, name, name, input)
+}
+
+/// [`structured_input`] with the node's input `node_name` fed from the host
+/// input `host_name`.
+fn host_input<T>(
+    mut builder: GraphBuilder,
+    alias: &str,
+    node_name: &str,
+    host_name: &str,
     input: &StructuredInput<T>,
 ) -> Result<GraphBuilder, TemplateError>
 where
@@ -299,13 +355,13 @@ where
     match input {
         StructuredInput::None => {}
         StructuredInput::Constant(value) => {
-            builder = builder.const_input(&port(alias, name), Some(value.to_value()));
+            builder = builder.const_input(&port(alias, node_name), Some(value.to_value()));
         }
         StructuredInput::GraphInput => {
             builder = builder
-                .input_typed::<T>(name)?
-                .held_input(name)
-                .try_connect(name, &port(alias, name))?;
+                .input_typed::<T>(host_name)?
+                .held_input(host_name)
+                .try_connect(host_name, &port(alias, node_name))?;
         }
     }
     Ok(builder)
@@ -457,8 +513,30 @@ tracking_overrides! {
     window_threshold_offset: i16,
 }
 
+/// The live mapper tail of a tracked detector graph (`mapping.live_map`):
+/// its settings, the known tag layout it solves against and the camera's
+/// extrinsics. Its camera is the template's [`TrackedDetectorTemplate::camera`];
+/// with none it self-calibrates.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LiveMapTemplate {
+    pub config: MappingConfig,
+    /// The known tag layout (`layout` input).
+    pub layout: StructuredInput<KnownTagPoses>,
+    /// The camera's extrinsics (`extrinsics` input).
+    pub extrinsics: StructuredInput<CameraExtrinsics>,
+}
+
+/// The dense reconstruction tail of a tracked detector graph
+/// (`dense.map`), fed by the live mapper's pose. Its camera is the
+/// template's [`TrackedDetectorTemplate::camera`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct DenseMapTemplate {
+    pub config: DenseConfig,
+}
+
 /// Shape of a tracked detector graph: the tracked group and the same
-/// optional pose tails as [`DetectorTemplate`].
+/// optional pose tails as [`DetectorTemplate`], and the optional mapper
+/// tails.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TrackedDetectorTemplate {
     /// The family of the tags to detect. It must be the family the tags
@@ -484,10 +562,16 @@ pub struct TrackedDetectorTemplate {
     /// 0.1 ms faster, holds about half the memory, and starts on a sliced
     /// frame's first rows rather than at its last one.
     pub single_node: bool,
+    /// Add the live mapper (`mapping.live_map`) on the detections, rejected
+    /// markers and refined corners, with the `map_*` outputs.
+    pub live_map: Option<LiveMapTemplate>,
+    /// Add the dense reconstruction (`dense.map`) on the live mapper's pose,
+    /// with the `dense_*` outputs. Needs [`Self::live_map`].
+    pub dense_map: Option<DenseMapTemplate>,
 }
 
 impl TrackedDetectorTemplate {
-    /// The tracked group for `dictionary` without pose tails.
+    /// The tracked group for `dictionary` without pose or mapper tails.
     pub fn new(dictionary: Dictionary, full_search_every: u32) -> Self {
         Self {
             dictionary,
@@ -497,7 +581,28 @@ impl TrackedDetectorTemplate {
             multi_tag_pose: None,
             camera: CameraInput::None,
             single_node: false,
+            live_map: None,
+            dense_map: None,
         }
+    }
+
+    /// With the live mapper (`mapping.live_map`) set to `config`, and no
+    /// layout or extrinsics (set [`Self::live_map`] to give them).
+    pub fn with_live_map(mut self, config: MappingConfig) -> Self {
+        self.live_map = Some(LiveMapTemplate {
+            config,
+            layout: StructuredInput::None,
+            extrinsics: StructuredInput::None,
+        });
+        self
+    }
+
+    /// With the dense reconstruction (`dense.map`) set to `config`. It reads
+    /// the live mapper's pose, so the template needs [`Self::with_live_map`]
+    /// too.
+    pub fn with_dense_map(mut self, config: DenseConfig) -> Self {
+        self.dense_map = Some(DenseMapTemplate { config });
+        self
     }
 }
 
@@ -542,9 +647,67 @@ pub fn tracked_detector_graph(
         template.multi_tag_pose.as_ref(),
         &template.camera,
     )?;
+    let builder = map_tails(
+        builder,
+        &template.camera,
+        template.live_map.as_ref(),
+        template.dense_map.as_ref(),
+        &port("detector", "detections"),
+        &port("detector", "rejected"),
+        &port("detector", "refined_corners"),
+    )?;
     Ok(builder.build())
 }
 
+/// The live mapper and the dense reconstruction after the tracked detector:
+/// the mapper reads the frame, the detections, rejected markers and refined
+/// corners, and the `camera`; the dense reconstruction reads the frame, the
+/// mapper's pose and the `camera`.
+fn map_tails(
+    mut builder: GraphBuilder,
+    camera: &CameraInput,
+    live: Option<&LiveMapTemplate>,
+    dense: Option<&DenseMapTemplate>,
+    detections: &PortHandle,
+    rejected: &PortHandle,
+    refined: &PortHandle,
+) -> Result<GraphBuilder, TemplateError> {
+    let Some(live) = live else {
+        if dense.is_some() {
+            return Err(TemplateError::DenseWithoutLiveMap);
+        }
+        return Ok(builder);
+    };
+    builder = builder
+        .try_node_id(LIVE_MAP_ID, "live_map")?
+        .try_connect(ports::FRAME, &port("live_map", "frame"))?
+        .try_connect(detections, &port("live_map", "detections"))?
+        .try_connect(rejected, &port("live_map", "rejected"))?
+        .try_connect(refined, &port("live_map", "refined_corners"))?
+        .try_connect(&port("live_map", "pose"), ports::MAP_POSE)?
+        .try_connect(&port("live_map", "delta"), ports::MAP_DELTA)?
+        .try_connect(&port("live_map", "snapshot"), ports::MAP_SNAPSHOT)?
+        .try_connect(&port("live_map", "timing"), ports::MAP_TIMING)?
+        .try_connect(&port("live_map", "delta_log"), ports::MAP_DELTA_LOG)?;
+    builder = set_config(builder, "live_map", &live.config);
+    builder = host_input(builder, "live_map", "calibration", ports::CAMERA, camera)?;
+    builder = structured_input(builder, "live_map", ports::LAYOUT, &live.layout)?;
+    builder = structured_input(builder, "live_map", ports::EXTRINSICS, &live.extrinsics)?;
+    if let Some(dense) = dense {
+        builder = builder
+            .try_node_id(DENSE_MAP_ID, "dense_map")?
+            .try_connect(ports::FRAME, &port("dense_map", "frame"))?
+            .try_connect(&port("live_map", "pose"), &port("dense_map", "pose"))?
+            .try_connect(&port("dense_map", "mesh"), ports::DENSE_MESH)?
+            .try_connect(&port("dense_map", "timing"), ports::DENSE_TIMING)?
+            .try_connect(&port("dense_map", "depth"), ports::DENSE_DEPTH)?;
+        builder = set_config(builder, "dense_map", &dense.config);
+        builder = host_input(builder, "dense_map", "calibration", ports::CAMERA, camera)?;
+    }
+    Ok(builder)
+}
+
+/// [`detector_group_graph_for`]
 /// [`detector_group_graph`] or [`tracked_detector_group_graph`], by `mode`.
 pub fn detector_group_graph_for(
     registry: &PluginRegistry,
