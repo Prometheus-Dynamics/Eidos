@@ -336,7 +336,15 @@ graph allocates nothing in Eidos code per frame;
 ### Parameters
 
 Config ports, each with a typed schema, a default and, for numbers, a range
-in the node metadata (`inputs.<port>.min`, `.max`, `.description`).
+in the node metadata (`inputs.<port>.min`, `.max`, `.description`). The
+main nodes also declare a `label`, a `unit` (where a value has one), a
+`group` (its stage or section) and an `advanced` flag, as
+`inputs.<port>.label`, `.unit`, `.group` and `.advanced` (a boolean). A UI
+shows the ports with `advanced` false first and folds the rest. The nodes
+are `eidos:detectors.tracked_detect` (groups: mask prep, candidate quads,
+decode, validation, refinement, tracking), `eidos:mapping.live_map`,
+`eidos:dense.map` and `eidos:calibration.camera`; the Daedalus port
+attributes are in `docs/node-authoring.md`.
 Out-of-range values are clamped. The configs derive Daedalus's
 `NodeConfig`, so a node decodes them only when a constant or an incoming
 value changes. Enum ports (`dictionary`, `sampler`) name their registered

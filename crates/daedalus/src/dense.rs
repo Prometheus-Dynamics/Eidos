@@ -94,207 +94,322 @@ pub struct DenseConfig {
         default = 6,
         min = 1,
         max = 100000,
-        description = "Every this-many-th posed frame is a keyframe."
+        description = "Every this-many-th posed frame is a keyframe.",
+        label = "Keyframe interval",
+        unit = "frames",
+        group = "Keyframes",
+        advanced = false
     )]
     pub key_every: u32,
     #[port(
         default = 45,
         min = 1,
         max = 100000,
-        description = "Frames either side of a keyframe its neighbours come from (non-causal: the keyframe waits this long)."
+        description = "Frames either side of a keyframe its neighbours come from (non-causal: the keyframe waits this long).",
+        label = "Neighbour window",
+        unit = "frames",
+        group = "Keyframes",
+        advanced = true
     )]
     pub window: u32,
     #[port(
         default = false,
-        description = "Neighbours from earlier frames only, so a keyframe is swept at once."
+        description = "Neighbours from earlier frames only, so a keyframe is swept at once.",
+        label = "Causal neighbours",
+        group = "Keyframes",
+        advanced = true
     )]
     pub causal: bool,
     #[port(
         default = 2,
         min = 1,
         max = 16,
-        description = "Neighbour views per keyframe."
+        description = "Neighbour views per keyframe.",
+        label = "Neighbour views",
+        group = "Keyframes",
+        advanced = true
     )]
     pub views: u32,
     #[port(
         default = 0.04,
         min = 0.001,
         max = 1.0,
-        description = "Voxel edge length, metres."
+        description = "Voxel edge length, metres.",
+        label = "Voxel size",
+        unit = "m",
+        group = "Volume",
+        advanced = false
     )]
     pub voxel_m: f64,
     #[port(
         default = 0.3,
         min = 0.01,
         max = 100.0,
-        description = "Nearest depth swept, metres."
+        description = "Nearest depth swept, metres.",
+        label = "Nearest depth",
+        unit = "m",
+        group = "Sweep",
+        advanced = false
     )]
     pub min_depth_m: f64,
     #[port(
         default = 8.0,
         min = 0.1,
         max = 1000.0,
-        description = "Farthest depth swept, metres."
+        description = "Farthest depth swept, metres.",
+        label = "Farthest depth",
+        unit = "m",
+        group = "Sweep",
+        advanced = false
     )]
     pub max_depth_m: f64,
     #[port(
         default = 96,
         min = 3,
         max = 512,
-        description = "Depth planes per family, evenly spaced in inverse depth."
+        description = "Depth planes per family, evenly spaced in inverse depth.",
+        label = "Depth planes",
+        unit = "planes",
+        group = "Sweep",
+        advanced = false
     )]
     pub planes: u32,
     #[port(
         default = 2,
         min = 0,
         max = 3,
-        description = "Halvings of the frame before the sweep (2: quarter size)."
+        description = "Halvings of the frame before the sweep (2: quarter size).",
+        label = "Frame downscale",
+        unit = "halvings",
+        group = "Sweep",
+        advanced = true
     )]
     pub halvings: u32,
     #[port(
         default = 4,
         min = 0,
         max = 16,
-        description = "Coarse-to-fine band in planes (0: a full search)."
+        description = "Coarse-to-fine band in planes (0: a full search).",
+        label = "Coarse-to-fine band",
+        unit = "planes",
+        group = "Sweep",
+        advanced = true
     )]
     pub coarse_band: u32,
     #[port(
         default = 1,
         min = 0,
         max = 3,
-        description = "Halvings of the coarse sweep."
+        description = "Halvings of the coarse sweep.",
+        label = "Coarse sweep downscale",
+        unit = "halvings",
+        group = "Sweep",
+        advanced = true
     )]
     pub coarse_halvings: u32,
     #[port(
         default = 24,
         min = 3,
         max = 512,
-        description = "Planes of the coarse sweep."
+        description = "Planes of the coarse sweep.",
+        label = "Coarse sweep planes",
+        unit = "planes",
+        group = "Sweep",
+        advanced = true
     )]
     pub coarse_planes: u32,
     #[port(
         default = 3,
         min = 1,
         max = 3,
-        description = "Census window radius (3 is 7x7)."
+        description = "Census window radius (3 is 7x7).",
+        label = "Census radius",
+        unit = "px",
+        group = "Matching",
+        advanced = true
     )]
     pub census_radius: u32,
     #[port(
         default = true,
-        description = "Sweep the plane family along the up axis (a floor)."
+        description = "Sweep the plane family along the up axis (a floor).",
+        label = "Sweep the floor family",
+        group = "Sweep",
+        advanced = false
     )]
     pub sweep_up: bool,
     #[port(
         default = false,
-        description = "Also sweep the up axis's opposite family (a ceiling): a third more sweep work."
+        description = "Also sweep the up axis's opposite family (a ceiling): a third more sweep work.",
+        label = "Sweep the ceiling family",
+        group = "Sweep",
+        advanced = false
     )]
     pub sweep_opposite: bool,
     #[port(
         default = true,
-        description = "Fill textureless regions from a plane where the neighbours agree."
+        description = "Fill textureless regions from a plane where the neighbours agree.",
+        label = "Fill textureless regions",
+        group = "Sweep",
+        advanced = true
     )]
     pub fill_planes: bool,
     #[port(
         default = 3.0,
         min = 0.0,
         max = 100.0,
-        description = "Fusion weight (M / depth)^2, capped at 1, normalized per keyframe; 0 for none."
+        description = "Fusion weight (M / depth)^2, capped at 1, normalized per keyframe; 0 for none.",
+        label = "Depth weight scale",
+        unit = "m",
+        group = "Fusion",
+        advanced = true
     )]
     pub depth_weight_m: f64,
     #[port(
         default = 1.0,
         min = 0.0,
         max = 1.0,
-        description = "Weight of observations near silhouettes (1: as any other)."
+        description = "Weight of observations near silhouettes (1: as any other).",
+        label = "Silhouette weight",
+        group = "Fusion",
+        advanced = true
     )]
     pub silhouette_weight: f64,
     #[port(
         default = 16.0,
         min = 0.1,
         max = 255.0,
-        description = "Cap on a voxel's accumulated weight (a low cap follows changes faster)."
+        description = "Cap on a voxel's accumulated weight (a low cap follows changes faster).",
+        label = "Voxel weight cap",
+        group = "Volume",
+        advanced = true
     )]
     pub max_weight: f64,
     #[port(
         default = 2.0,
         min = 0.0,
         max = 1000.0,
-        description = "Surface voxels need at least this weight to be meshed (2: seen by two keyframes)."
+        description = "Surface voxels need at least this weight to be meshed (2: seen by two keyframes).",
+        label = "Meshing weight",
+        group = "Mesh",
+        advanced = true
     )]
     pub min_weight: f64,
     #[port(
         default = 20,
         min = 0,
         max = 100000,
-        description = "Keyframes per submap; a submap is frozen and its volume released (0: one volume)."
+        description = "Keyframes per submap; a submap is frozen and its volume released (0: one volume).",
+        label = "Keyframes per submap",
+        unit = "keyframes",
+        group = "Volume",
+        advanced = true
     )]
     pub submap_keyframes: u32,
     #[port(
         default = 49152,
         min = 0,
         max = 1000000,
-        description = "Cap on the volume's blocks (0: none). Past it new blocks are skipped and the submap is frozen."
+        description = "Cap on the volume's blocks (0: none). Past it new blocks are skipped and the submap is frozen.",
+        label = "Volume block cap",
+        unit = "blocks",
+        group = "Volume",
+        advanced = true
     )]
     pub max_blocks: u32,
     #[port(
         default = 30,
         min = 0,
         max = 1000000,
-        description = "Connected mesh pieces of fewer triangles are dropped (0: keep all)."
+        description = "Connected mesh pieces of fewer triangles are dropped (0: keep all).",
+        label = "Smallest mesh piece",
+        unit = "triangles",
+        group = "Mesh",
+        advanced = true
     )]
     pub min_component: u32,
     #[port(
         default = 1.0,
         min = 0.0,
         max = 30.0,
-        description = "Mesh outputs per second at most, on the frame timestamps (0: none)."
+        description = "Mesh outputs per second at most, on the frame timestamps (0: none).",
+        label = "Mesh rate",
+        unit = "Hz",
+        group = "Output",
+        advanced = false
     )]
     pub mesh_hz: f64,
     #[port(
         default = 0.5,
         min = 0.0,
         max = 30.0,
-        description = "Depth preview outputs per second at most (0: none)."
+        description = "Depth preview outputs per second at most (0: none).",
+        label = "Depth preview rate",
+        unit = "Hz",
+        group = "Output",
+        advanced = true
     )]
     pub depth_hz: f64,
     #[port(
         default = 1,
         min = 1,
         max = 16,
-        description = "Keyframes swept and integrated per tick at most."
+        description = "Keyframes swept and integrated per tick at most.",
+        label = "Keyframes per tick",
+        unit = "keyframes",
+        group = "Pacing",
+        advanced = true
     )]
     pub keyframes_per_tick: u32,
     #[port(
         default = 16,
         min = 1,
         max = 100000,
-        description = "Keyframes waiting to be processed; beyond this the oldest (or, with a budget, the most redundant) is dropped. Adaptive spacing keeps the queue short, so this is a safety net."
+        description = "Keyframes waiting to be processed; beyond this the oldest (or, with a budget, the most redundant) is dropped. Adaptive spacing keeps the queue short, so this is a safety net.",
+        label = "Pending keyframes cap",
+        unit = "keyframes",
+        group = "Pacing",
+        advanced = true
     )]
     pub max_pending: u32,
     #[port(
         default = 2.0,
         min = 0.0,
         max = 1000.0,
-        description = "Milliseconds of keyframe work and mesh steps per tick, on the shared core (about a quarter of an 8.3 ms frame at 120 fps; 0: whole keyframes in one tick, for a core of its own only)."
+        description = "Milliseconds of keyframe work and mesh steps per tick, on the shared core (about a quarter of an 8.3 ms frame at 120 fps; 0: whole keyframes in one tick, for a core of its own only).",
+        label = "Per-tick work budget",
+        unit = "ms",
+        group = "Pacing",
+        advanced = false
     )]
     pub budget_ms: f64,
     #[port(
         default = 0.0,
         min = 0.0,
         max = 1.0,
-        description = "Budget as a share of the frame period, from the frame timestamps (0: use budget_ms). Above 0 it replaces budget_ms."
+        description = "Budget as a share of the frame period, from the frame timestamps (0: use budget_ms). Above 0 it replaces budget_ms.",
+        label = "Work budget share",
+        unit = "fraction of frame period",
+        group = "Pacing",
+        advanced = true
     )]
     pub budget_fraction: f64,
     #[port(
         default = true,
-        description = "Space keyframes by the measured cost so the work fits the budget, and prefer new views (needs a budget; off: every key_every-th posed frame)."
+        description = "Space keyframes by the measured cost so the work fits the budget, and prefer new views (needs a budget; off: every key_every-th posed frame).",
+        label = "Adaptive keyframe spacing",
+        group = "Pacing",
+        advanced = true
     )]
     pub adaptive_spacing: bool,
     #[port(
         default = 0,
         min = 0,
         max = 100000000,
-        description = "Frame count at which the stream ends (0: never): its keyframes still waiting then take past-only neighbours, and a mesh is emitted."
+        description = "Frame count at which the stream ends (0: never): its keyframes still waiting then take past-only neighbours, and a mesh is emitted.",
+        label = "Stream end frame",
+        unit = "frames",
+        group = "Run",
+        advanced = true
     )]
     pub end_frame: u32,
 }

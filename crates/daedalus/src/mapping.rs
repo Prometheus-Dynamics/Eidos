@@ -117,106 +117,163 @@ pub struct MappingConfig {
         default = 0.1651,
         min = 0.001,
         max = 10.0,
-        description = "Side of the tags, in metres (the outer black border)."
+        description = "Side of the tags, in metres (the outer black border).",
+        label = "Tag size",
+        unit = "m",
+        group = "Tags",
+        advanced = false
     )]
     pub tag_size_m: f64,
     #[port(
         default = "apriltag_36h11",
-        description = "Tag family the internal detector looks for (used without detections)."
+        description = "Tag family the internal detector looks for (used without detections).",
+        label = "Tag family",
+        group = "Tags",
+        advanced = false
     )]
     pub dictionary: Dictionary,
     #[port(
         default = 11,
         min = 3,
         max = 63,
-        description = "Lucas-Kanade window side, in pixels."
+        description = "Lucas-Kanade window side, in pixels.",
+        label = "Tracker window",
+        unit = "px",
+        group = "Tracking",
+        advanced = true
     )]
     pub lk_window: u32,
     #[port(
         default = 4,
         min = 1,
         max = 8,
-        description = "Pyramid levels of the Lucas-Kanade tracker."
+        description = "Pyramid levels of the Lucas-Kanade tracker.",
+        label = "Tracker pyramid levels",
+        group = "Tracking",
+        advanced = true
     )]
     pub lk_levels: u8,
     #[port(
         default = 250,
         min = 1,
         max = 100000,
-        description = "Tracked points kept alive; corners are detected to top them up."
+        description = "Tracked points kept alive; corners are detected to top them up.",
+        label = "Tracks kept",
+        group = "Tracking",
+        advanced = false
     )]
     pub target_tracks: u32,
     #[port(
         default = 450,
         min = 1,
         max = 100000,
-        description = "Most corners detected to top the tracks up."
+        description = "Most corners detected to top the tracks up.",
+        label = "Most corners detected per frame",
+        group = "Tracking",
+        advanced = true
     )]
     pub max_corners: u32,
     #[port(
         default = 2.0,
         min = 0.0,
         max = 1000.0,
-        description = "Snapshots per second at most, on the frame timestamps (0 for none)."
+        description = "Snapshots per second at most, on the frame timestamps (0 for none).",
+        label = "Snapshot rate",
+        unit = "Hz",
+        group = "Output",
+        advanced = false
     )]
     pub snapshot_hz: f64,
     #[port(
         default = 0,
         min = 0,
         max = 1000000,
-        description = "Map-work budget per frame, microseconds. Accepted but not enforced until the mapper's stage 3 (0 for none)."
+        description = "Map-work budget per frame, microseconds. Accepted but not enforced until the mapper's stage 3 (0 for none).",
+        label = "Map work budget",
+        unit = "us",
+        group = "Output",
+        advanced = true
     )]
     pub map_budget_us: u32,
     #[port(
         default = 7200,
         min = 1,
         max = 100000,
-        description = "Most frames the self-calibration may take when no calibration input is connected; at the cap the fit is tried on the views so far."
+        description = "Most frames the self-calibration may take when no calibration input is connected; at the cap the fit is tried on the views so far.",
+        label = "Calibration frame cap",
+        unit = "frames",
+        group = "Calibration",
+        advanced = true
     )]
     pub calibration_frames: u32,
     #[port(
         default = 60.0,
         min = 0.0,
         max = 3600.0,
-        description = "Most seconds of frame timestamps the self-calibration may take (the time cap, with calibration_frames: whichever comes first)."
+        description = "Most seconds of frame timestamps the self-calibration may take (the time cap, with calibration_frames: whichever comes first).",
+        label = "Calibration time cap",
+        unit = "s",
+        group = "Calibration",
+        advanced = true
     )]
     pub calibration_seconds: f64,
     #[port(
         default = "auto",
-        description = "Lens model the self-calibration estimates: auto takes the lens of an uncalibrated calibration input (fx or fy 0) as its hint, unless that lens is unknown, and otherwise chooses pinhole or fisheye from the tag views by held-out error; pinhole or fisheye fix it."
+        description = "Lens model the self-calibration estimates: auto takes the lens of an uncalibrated calibration input (fx or fy 0) as its hint, unless that lens is unknown, and otherwise chooses pinhole or fisheye from the tag views by held-out error; pinhole or fisheye fix it.",
+        label = "Lens model",
+        group = "Calibration",
+        advanced = false
     )]
     pub lens_model: LensSetting,
     #[port(
         default = 0.002,
         min = 0.0,
         max = 0.1,
-        description = "Per-frame step of the chain's random walk, metres: the placement uncertainty of a tag placed at frame f grows with the walk up to f (0: the placement fit alone)."
+        description = "Per-frame step of the chain's random walk, metres: the placement uncertainty of a tag placed at frame f grows with the walk up to f (0: the placement fit alone).",
+        label = "Tag placement walk step",
+        unit = "m",
+        group = "Map",
+        advanced = true
     )]
     pub placement_step_m: f64,
     #[port(
         default = 0.0006,
         min = 0.0,
         max = 0.5,
-        description = "The same per-frame step, radians (the rotation part of the walk)."
+        description = "The same per-frame step, radians (the rotation part of the walk).",
+        label = "Tag placement rotation step",
+        unit = "rad",
+        group = "Map",
+        advanced = true
     )]
     pub placement_step_rad: f64,
     #[port(
         default = 256,
         min = 1,
         max = 100000,
-        description = "Deltas the delta log merges since the last snapshot before it truncates (a consumer then takes a snapshot)."
+        description = "Deltas the delta log merges since the last snapshot before it truncates (a consumer then takes a snapshot).",
+        label = "Delta log entries",
+        group = "Output",
+        advanced = true
     )]
     pub delta_log_max_count: u32,
     #[port(
         default = 1048576,
         min = 1024,
         max = 1073741824,
-        description = "Bytes of deltas the delta log merges since the last snapshot before it truncates."
+        description = "Bytes of deltas the delta log merges since the last snapshot before it truncates.",
+        label = "Delta log size",
+        unit = "bytes",
+        group = "Output",
+        advanced = true
     )]
     pub delta_log_max_bytes: u32,
     #[port(
         default = false,
-        description = "Refine the camera's intrinsics and lens during the map optimization, from the keyframes chosen by spread (prototype; the calibration input, when connected, is the starting point)."
+        description = "Refine the camera's intrinsics and lens during the map optimization, from the keyframes chosen by spread (prototype; the calibration input, when connected, is the starting point).",
+        label = "Self-calibration",
+        group = "Calibration",
+        advanced = false
     )]
     pub online_calibration: bool,
 }

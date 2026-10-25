@@ -482,3 +482,51 @@ fn pose_types_are_inspectable_and_take_constants() {
     let known_value = known_tags.to_value();
     assert!(matches!(known_value, Value::List(ref tags) if tags.len() == 1));
 }
+
+/// Every port of the main nodes carries a label, a group and the expert flag in the registry
+/// (`inputs.<port>.label`, `.group`, `.advanced`), and the expert ports are the ones marked.
+#[test]
+fn main_nodes_declare_their_display_metadata() {
+    use eidos_daedalus::calibration::CalibrationConfig;
+    use eidos_daedalus::dense::DenseConfig;
+    use eidos_daedalus::mapping::MappingConfig;
+
+    let registry = common::registry();
+    let text = |node: &NodeDecl, key: &str| match meta(node, key) {
+        Some(Value::String(s)) => Some(s.to_string()),
+        _ => None,
+    };
+    let check = |id: &str, names: &[&str]| {
+        let node = decl(&registry, id);
+        for name in names {
+            for part in ["label", "group"] {
+                assert!(
+                    text(&node, &format!("inputs.{name}.{part}")).is_some(),
+                    "{id}.{name} has a {part}"
+                );
+            }
+            assert!(
+                meta(&node, &format!("inputs.{name}.advanced")).is_some(),
+                "{id}.{name} has an advanced flag"
+            );
+        }
+        node
+    };
+    let tracked = check(ids::TRACKED_DETECT, TrackedDetectConfig::port_names());
+    assert_eq!(
+        text(&tracked, "inputs.radius.group").as_deref(),
+        Some("Mask prep")
+    );
+    assert_eq!(text(&tracked, "inputs.radius.unit").as_deref(), Some("px"));
+    assert!(matches!(
+        meta(&tracked, "inputs.dp_min_x100.advanced"),
+        Some(Value::Bool(true))
+    ));
+    assert!(matches!(
+        meta(&tracked, "inputs.full_search_every.advanced"),
+        Some(Value::Bool(false))
+    ));
+    check("eidos:mapping.live_map", MappingConfig::port_names());
+    check("eidos:dense.map", DenseConfig::port_names());
+    check("eidos:calibration.camera", CalibrationConfig::port_names());
+}

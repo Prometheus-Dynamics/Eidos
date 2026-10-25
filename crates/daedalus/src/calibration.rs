@@ -212,28 +212,41 @@ pub struct CalibrationReport {
 pub struct CalibrationConfig {
     #[port(
         default = "auto",
-        description = "Lens model: auto (chosen by held-out error from the views; a prior is not used), pinhole or fisheye."
+        description = "Lens model: auto (chosen by held-out error from the views; a prior is not used), pinhole or fisheye.",
+        label = "Lens model",
+        group = "Lens",
+        advanced = false
     )]
     pub lens_model: LensSetting,
     #[port(
         default = 400,
         min = 12,
         max = 100000,
-        description = "Most views kept. Once full, a new view replaces the kept view nearest another one, when it is more distinct."
+        description = "Most views kept. Once full, a new view replaces the kept view nearest another one, when it is more distinct.",
+        label = "Most views kept",
+        group = "Views",
+        advanced = true
     )]
     pub max_views: u32,
     #[port(
         default = 0.0,
         min = 0.0,
         max = 100000.0,
-        description = "Smallest corner spacing a view may have, pixels (0: 40 for tags, 20 for boards)."
+        description = "Smallest corner spacing a view may have, pixels (0: 40 for tags, 20 for boards).",
+        label = "Smallest view corner spacing",
+        unit = "px",
+        group = "Views",
+        advanced = true
     )]
     pub min_size_px: f64,
     #[port(
         default = 0.0,
         min = 0.0,
         max = 1.0,
-        description = "Smallest edge sharpness a view may have (mean gradient over the view's contrast; 0 keeps every view)."
+        description = "Smallest edge sharpness a view may have (mean gradient over the view's contrast; 0 keeps every view).",
+        label = "Smallest view sharpness",
+        group = "Views",
+        advanced = true
     )]
     pub min_sharpness: f64,
 }
