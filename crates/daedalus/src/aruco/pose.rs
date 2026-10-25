@@ -203,7 +203,8 @@ pub struct PoseConfig {
         default = 0.1,
         min = 0.000001,
         max = 1000.0,
-        description = "Edge length of the marker's black square, in the unit the translations come out in (metres by convention)."
+        description = "Edge length of the marker's black square, in the unit the translations come out in (metres by convention).",
+        meta(step = 0.0001)
     )]
     pub tag_size_m: f64,
     #[port(
@@ -222,14 +223,16 @@ pub struct PoseConfig {
         default = 0.0,
         min = 0.0,
         max = 1000.0,
-        description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels."
+        description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels.",
+        meta(step = 0.1)
     )]
     pub focal_sigma_px: f64,
     #[port(
         default = 0.0,
         min = 0.0,
         max = 1000.0,
-        description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels."
+        description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels.",
+        meta(step = 0.1)
     )]
     pub principal_sigma_px: f64,
     #[port(
@@ -407,14 +410,16 @@ pub struct MultiTagPoseConfig {
         default = 2.0,
         min = 0.001,
         max = 1000.0,
-        description = "Huber threshold of the joint refinement, in pixels."
+        description = "Huber threshold of the joint refinement, in pixels.",
+        meta(step = 0.1)
     )]
     pub huber_delta_px: f64,
     #[port(
         default = 4.0,
         min = 0.001,
         max = 1000.0,
-        description = "A tag whose corners the joint pose misses by more than this root mean square, in pixels, is an outlier."
+        description = "A tag whose corners the joint pose misses by more than this root mean square, in pixels, is an outlier.",
+        meta(step = 0.1)
     )]
     pub inlier_threshold_px: f64,
     #[port(
@@ -433,14 +438,16 @@ pub struct MultiTagPoseConfig {
         default = 0.0,
         min = 0.0,
         max = 1000.0,
-        description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels."
+        description = "With calibration_uncertainty = custom: the focal lengths' 1-sigma, pixels.",
+        meta(step = 0.1)
     )]
     pub focal_sigma_px: f64,
     #[port(
         default = 0.0,
         min = 0.0,
         max = 1000.0,
-        description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels."
+        description = "With calibration_uncertainty = custom: the principal point's 1-sigma, pixels.",
+        meta(step = 0.1)
     )]
     pub principal_sigma_px: f64,
     #[port(

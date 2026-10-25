@@ -121,7 +121,8 @@ pub struct MappingConfig {
         label = "Tag size",
         unit = "m",
         group = "Tags",
-        advanced = false
+        advanced = false,
+        meta(step = 0.0001)
     )]
     pub tag_size_m: f64,
     #[port(

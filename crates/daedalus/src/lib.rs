@@ -78,14 +78,15 @@ use styx_core::daedalus::StyxFramesPlugin;
 use tracking::{TrackPointsNode, TrackPointsNodeHandle};
 
 use aruco::{
-    DecodeNode, DecodeNodeHandle, Dictionary, Lens, LossSearch, MaskPrepNode, MaskPrepNodeHandle,
-    MaskPrepRunsNode, MaskPrepRunsNodeHandle, MultiTagPoseNode, MultiTagPoseNodeHandle, PoseNode,
-    PoseNodeHandle, QuadsFromRunsNode, QuadsFromRunsNodeHandle, QuadsNode, QuadsNodeHandle,
-    RefineNode, RefineNodeHandle, Sampler, TrackCoarseNode, TrackCoarseNodeHandle,
-    TrackFineBandNode, TrackFineBandNodeHandle, TrackFineWindowsNode, TrackFineWindowsNodeHandle,
-    TrackLossNode, TrackLossNodeHandle, TrackPlanNode, TrackPlanNodeHandle, TrackState,
-    TrackUpdateNode, TrackUpdateNodeHandle, TrackWindows, TrackWindowsNode, TrackWindowsNodeHandle,
-    TrackedDetectNode, TrackedDetectNodeHandle, ValidateNode, ValidateNodeHandle,
+    CalibrationUncertainty, DecodeNode, DecodeNodeHandle, Dictionary, Lens, LossSearch,
+    MaskPrepNode, MaskPrepNodeHandle, MaskPrepRunsNode, MaskPrepRunsNodeHandle, MultiTagPoseNode,
+    MultiTagPoseNodeHandle, PoseNode, PoseNodeHandle, QuadsFromRunsNode, QuadsFromRunsNodeHandle,
+    QuadsNode, QuadsNodeHandle, RefineNode, RefineNodeHandle, Sampler, TrackCoarseNode,
+    TrackCoarseNodeHandle, TrackFineBandNode, TrackFineBandNodeHandle, TrackFineWindowsNode,
+    TrackFineWindowsNodeHandle, TrackLossNode, TrackLossNodeHandle, TrackPlanNode,
+    TrackPlanNodeHandle, TrackState, TrackUpdateNode, TrackUpdateNodeHandle, TrackWindows,
+    TrackWindowsNode, TrackWindowsNodeHandle, TrackedDetectNode, TrackedDetectNodeHandle,
+    ValidateNode, ValidateNodeHandle,
 };
 use types::{
     Bytes, CameraCalibration, CameraExtrinsics, Detections, DrawPrimitives, FeatureTracks,
@@ -166,6 +167,7 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         Sampler,
         Lens,
         LensSetting,
+        CalibrationUncertainty,
         LossSearch,
         TrackState,
         TrackWindows,

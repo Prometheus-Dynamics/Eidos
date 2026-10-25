@@ -530,3 +530,77 @@ fn main_nodes_declare_their_display_metadata() {
     check("eidos:dense.map", DenseConfig::port_names());
     check("eidos:calibration.camera", CalibrationConfig::port_names());
 }
+
+/// Metre and pixel ports step finely enough to set their values (a
+/// tag's 0.1651 m is not reachable in steps of 1.0), and every enum a
+/// port names is declared with its variants, so a UI can offer them.
+#[test]
+fn metre_and_pixel_ports_step_finely_and_enums_expose_their_options() {
+    let registry = common::registry();
+    let step =
+        |id: &str, name: &str| match meta(&decl(&registry, id), &format!("inputs.{name}.step")) {
+            Some(Value::Float(step)) => step,
+            other => panic!("{id}.{name} step: {other:?}"),
+        };
+    assert_eq!(step("eidos:aruco.pose", "tag_size_m"), 0.0001);
+    assert_eq!(step("eidos:mapping.live_map", "tag_size_m"), 0.0001);
+    assert_eq!(step("eidos:aruco.multi_tag_pose", "focal_sigma_px"), 0.1);
+    assert_eq!(
+        step("eidos:aruco.multi_tag_pose", "inlier_threshold_px"),
+        0.1
+    );
+    assert_eq!(step("eidos:calibration.pnp_square", "side"), 0.0001);
+    assert_eq!(step("eidos:calibration.pnp_ransac", "threshold_px"), 0.1);
+    assert_eq!(step("eidos:calibration.camera", "min_size_px"), 1.0);
+    assert_eq!(step("eidos:dense.map", "min_depth_m"), 0.01);
+    assert_eq!(step("eidos:dense.map", "max_depth_m"), 0.1);
+    assert_eq!(step("eidos:detectors.tracked_detect", "roi_margin"), 1.0);
+
+    // Every enum-typed port names a registered enum whose variants are listed.
+    let caps = registry
+        .combined_transport_capabilities()
+        .expect("capabilities");
+    let mut enum_ports = 0;
+    for node in caps.nodes().values() {
+        if !node.id.to_string().starts_with("eidos:") {
+            continue;
+        }
+        for port in &node.inputs {
+            // An enum port's constant is its variant's name.
+            let Some(TypeExpr::Opaque(key)) = &port.schema else {
+                continue;
+            };
+            if !key.starts_with("eidos:")
+                || !port
+                    .const_value_json
+                    .as_deref()
+                    .is_some_and(|c| c.contains("\"String\""))
+            {
+                continue;
+            }
+            let named = registry
+                .named_type_registry
+                .lookup(key)
+                .unwrap_or_else(|| panic!("{}.{} names {key}, not registered", node.id, port.name));
+            if let TypeExpr::Enum(variants) = named.expr {
+                assert!(!variants.is_empty(), "{key} has variants");
+                enum_ports += 1;
+            }
+        }
+    }
+    assert!(enum_ports > 0);
+    for key in [
+        "eidos:aruco_dictionary",
+        "eidos:lens_model",
+        "eidos:lens_setting",
+        "eidos:calibration_uncertainty",
+    ] {
+        assert!(
+            matches!(
+                registry.named_type_registry.lookup(key).map(|named| named.expr),
+                Some(TypeExpr::Enum(ref variants)) if !variants.is_empty()
+            ),
+            "{key} lists its variants"
+        );
+    }
+}

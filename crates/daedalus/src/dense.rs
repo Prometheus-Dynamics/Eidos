@@ -149,7 +149,8 @@ pub struct DenseConfig {
         label = "Nearest depth",
         unit = "m",
         group = "Sweep",
-        advanced = false
+        advanced = false,
+        meta(step = 0.01)
     )]
     pub min_depth_m: f64,
     #[port(
@@ -160,7 +161,8 @@ pub struct DenseConfig {
         label = "Farthest depth",
         unit = "m",
         group = "Sweep",
-        advanced = false
+        advanced = false,
+        meta(step = 0.1)
     )]
     pub max_depth_m: f64,
     #[port(
@@ -261,7 +263,8 @@ pub struct DenseConfig {
         label = "Depth weight scale",
         unit = "m",
         group = "Fusion",
-        advanced = true
+        advanced = true,
+        meta(step = 0.01)
     )]
     pub depth_weight_m: f64,
     #[port(

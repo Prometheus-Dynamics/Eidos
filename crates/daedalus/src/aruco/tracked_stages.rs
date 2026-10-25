@@ -193,7 +193,8 @@ pub struct TrackPlanConfig {
         default = 16.0,
         min = 0.0,
         max = 4096.0,
-        description = "Window margin around a track's predicted corners, in full-frame pixels, times one plus the frames it has been missed."
+        description = "Window margin around a track's predicted corners, in full-frame pixels, times one plus the frames it has been missed.",
+        meta(step = 1.0)
     )]
     pub roi_margin: f32,
     #[port(

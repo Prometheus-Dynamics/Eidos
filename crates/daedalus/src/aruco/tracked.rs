@@ -378,7 +378,8 @@ pub struct TrackedDetectConfig {
         label = "Search window margin",
         unit = "px",
         group = "Tracking",
-        advanced = false
+        advanced = false,
+        meta(step = 1.0)
     )]
     pub roi_margin: f32,
     #[port(

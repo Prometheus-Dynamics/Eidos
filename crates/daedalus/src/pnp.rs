@@ -105,7 +105,8 @@ pub struct SquarePnpConfig {
         default = 0.1,
         min = 0.000001,
         max = 1000.0,
-        description = "Edge length of the square, in the unit the translation comes out in (metres by convention)."
+        description = "Edge length of the square, in the unit the translation comes out in (metres by convention).",
+        meta(step = 0.0001)
     )]
     pub side: f64,
     #[port(
@@ -160,7 +161,8 @@ pub struct RansacPnpConfig {
         default = 8.0,
         min = 0.001,
         max = 1000.0,
-        description = "Inlier threshold on a point's reprojection error in the distorted image, in pixels."
+        description = "Inlier threshold on a point's reprojection error in the distorted image, in pixels.",
+        meta(step = 0.1)
     )]
     pub threshold_px: f64,
     #[port(

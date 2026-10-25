@@ -236,7 +236,8 @@ pub struct CalibrationConfig {
         label = "Smallest view corner spacing",
         unit = "px",
         group = "Views",
-        advanced = true
+        advanced = true,
+        meta(step = 1.0)
     )]
     pub min_size_px: f64,
     #[port(
