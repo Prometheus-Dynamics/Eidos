@@ -128,6 +128,22 @@ const SMALL_TAG_PX: f64 = 30.0;
 /// A lone ambiguous tag this small is not kept as a keyframe sighting, so the
 /// window bundle adjustment and the tag map cannot move poses or tags to it.
 const LONE_KEYFRAME_TAG_PX: f64 = 32.0;
+/// Bootstrap by window, for tags too far for the precise start: the smallest
+/// side (px) that may start the map, the largest implied camera sigma (m) a
+/// sample may carry, and the window's length (ns) over which the tags' poses
+/// must hold still. Each sample must follow the last within `BOOT_GAP_NS`,
+/// by at most `BOOT_STEP_M` and `BOOT_STEP_RAD` for each tag in view (a
+/// branch flip of an ambiguous tag is a jump of about that size, and the
+/// corner noise of a 30 px tag is about the same).
+const BOOT_MIN_PX: f64 = 20.0;
+const BOOT_SIGMA_M: f64 = 1.0;
+const BOOT_WINDOW_NS: i64 = 300_000_000;
+const BOOT_GAP_NS: i64 = 100_000_000;
+const BOOT_STEP_M: f64 = 0.10;
+const BOOT_STEP_RAD: f64 = 10.0 * std::f64::consts::PI / 180.0;
+/// Two branches that both hold still and differ by more than this (radians)
+/// are an unresolved tilt: the map does not start.
+const BOOT_BRANCH_RAD: f64 = 8.0 * std::f64::consts::PI / 180.0;
 /// Features that back a frame's tags against a held pose.
 const WEAK_FEATURES: usize = 15;
 /// A held pose's rotation sd (degrees) is this over the tag's side in pixels,
@@ -798,6 +814,43 @@ impl StageLog {
 struct LoopFix {
     poses: Vec<Se3Transform>,
     scales: Vec<f64>,
+}
+
+/// One frame's bootstrap sample: a branch of the largest tag's square-PnP
+/// pair (`best` is the solver's own choice), the tag, and the other tags in
+/// view as poses in the reference tag's frame under this branch.
+struct BootSample {
+    t_ns: i64,
+    id: u32,
+    best: bool,
+    camera_from_ref: Se3Transform,
+    others: Vec<(u32, Se3Transform)>,
+}
+
+/// The rotation angle (radians) between two poses.
+fn rotation_angle(a: &Se3Transform, b: &Se3Transform) -> f64 {
+    let (ra, rb) = (a.rotation.m, b.rotation.m);
+    let trace: f64 = (0..3)
+        .map(|i| (0..3).map(|k| ra[k][i] * rb[k][i]).sum::<f64>())
+        .sum();
+    ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos()
+}
+
+/// Whether `cur` holds still against `prev`: the reference tag and every
+/// tag seen in both move by at most `BOOT_STEP_M` and `BOOT_STEP_RAD`.
+fn boot_step_holds(prev: &BootSample, cur: &BootSample) -> bool {
+    let holds = |a: &Se3Transform, b: &Se3Transform| {
+        let (p, q) = (a.translation, b.translation);
+        let t = ((p.x - q.x).powi(2) + (p.y - q.y).powi(2) + (p.z - q.z).powi(2)).sqrt();
+        t <= BOOT_STEP_M && rotation_angle(a, b) <= BOOT_STEP_RAD
+    };
+    holds(&prev.camera_from_ref, &cur.camera_from_ref)
+        && cur.others.iter().all(|(id, rel)| {
+            prev.others
+                .iter()
+                .find(|(p, _)| p == id)
+                .is_none_or(|(_, before)| holds(before, rel))
+        })
 }
 
 /// How far apart two camera poses are: metres of translation plus half a
@@ -1530,6 +1583,8 @@ struct FrontEnd {
     /// while no mapped tag is in view): how long its state reads coasting.
     coast_limit: usize,
     prior_used_until: i64,
+    /// The bootstrap chains that have held still so far (see `BOOT_WINDOW_NS`).
+    boot_chains: Vec<Vec<BootSample>>,
 }
 
 /// The map: poses, points, tags, keyframes, bundle adjustment and delta bookkeeping.
@@ -1740,6 +1795,7 @@ impl LiveMapper {
                 last_reason: "no starting pose",
                 coast_limit: COAST,
                 prior_used_until: i64::MIN,
+                boot_chains: Vec::new(),
             },
             map: MapState {
                 tags: BTreeMap::new(),
@@ -1962,6 +2018,7 @@ impl LiveMapper {
             ref mut last_reason,
             ref mut coast_limit,
             ref mut prior_used_until,
+            ref mut boot_chains,
             ..
         } = *front;
         let MapState {
@@ -2319,6 +2376,133 @@ impl LiveMapper {
                 initial = Some(se3_inverse(sol.best.camera_from_object));
                 bootstrap_pose = initial;
                 source = "bootstrap";
+                boot_chains.clear();
+            } else {
+                // Too far for the precise start: a tag starts the map once one
+                // of its square-PnP branches has held still for `BOOT_WINDOW_NS`,
+                // with the other tags in view holding still relative to it. Every
+                // tag in view is a candidate reference, and both branches of each
+                // are followed, since an ambiguous tag's branch flips between
+                // frames. A chain that breaks is dropped, so a pose that flips is
+                // never the start.
+                let mut candidates: Vec<&Sighting> = sightings
+                    .iter()
+                    .filter(|s| side_px(&s.corners) >= BOOT_MIN_PX)
+                    .collect();
+                candidates.sort_by(|a, b| side_px(&b.corners).total_cmp(&side_px(&a.corners)));
+                let options = PoseCovarianceOptions {
+                    point_sigma_m: 0.0,
+                    intrinsics: Some(IntrinsicsSigma::known()),
+                    ..PoseCovarianceOptions::default()
+                };
+                let others_camera: Vec<(u32, Se3Transform)> = candidates
+                    .iter()
+                    .filter_map(|o| {
+                        let sj = solve_square_pnp(&o.corners, side, &calibration, refine)?;
+                        Some((o.id, sj.best.camera_from_object))
+                    })
+                    .collect();
+                let mut branch_samples: Vec<BootSample> = Vec::new();
+                for s in &candidates {
+                    let Some(sol) = solve_square_pnp(&s.corners, side, &calibration, refine)
+                    else {
+                        continue;
+                    };
+                    let object = square_object_corners(side);
+                    let branches = std::iter::once((true, Some(sol.best)))
+                        .chain(std::iter::once((false, sol.alternative)));
+                    for (best, candidate) in branches {
+                        let Some(candidate) = candidate else { continue };
+                        let camera_from_ref = candidate.camera_from_object;
+                        let dist = translation_norm(camera_from_ref.translation);
+                        let sigma = refine_pose_covariance_with(
+                            &object,
+                            &s.corners,
+                            &calibration,
+                            camera_from_ref,
+                            refine.loss,
+                            &options,
+                        )
+                        .map(|c| implied_position_sigma(&c.covariance, dist));
+                        if sigma.is_none_or(|sg| sg > BOOT_SIGMA_M) {
+                            continue;
+                        }
+                        let others = others_camera
+                            .iter()
+                            .filter(|(id, _)| *id != s.id)
+                            .map(|(id, cam_from_j)| {
+                                (*id, se3_compose(se3_inverse(camera_from_ref), *cam_from_j))
+                            })
+                            .collect();
+                        branch_samples.push(BootSample {
+                            t_ns,
+                            id: s.id,
+                            best,
+                            camera_from_ref,
+                            others,
+                        });
+                    }
+                }
+                // Chains: each sample extends a chain of its tag that it
+                // continues, else starts one. A chain that no sample continues
+                // breaks.
+                let mut pending: Vec<Option<BootSample>> =
+                    branch_samples.into_iter().map(Some).collect();
+                let mut next: Vec<Vec<BootSample>> = Vec::new();
+                for mut chain in std::mem::take(boot_chains) {
+                    let Some(last) = chain.last() else { continue };
+                    let k = pending.iter().position(|c| {
+                        c.as_ref().is_some_and(|c| {
+                            c.id == last.id
+                                && c.t_ns > last.t_ns
+                                && c.t_ns - last.t_ns <= BOOT_GAP_NS
+                                && boot_step_holds(last, c)
+                        })
+                    });
+                    if let Some(k) = k
+                        && let Some(sample) = pending[k].take()
+                    {
+                        chain.push(sample);
+                        next.push(chain);
+                    }
+                }
+                next.extend(pending.into_iter().flatten().map(|c| vec![c]));
+                // A chain that spans the window starts the map, unless another
+                // chain of the same tag still holds with its tag at a different
+                // tilt: a tag too small to tell its branches apart is not a start
+                // (a 30 degree tilt error moves a camera 3.5 m away by about a
+                // metre). The solver's own branch wins a tie.
+                let spanning: Vec<&Vec<BootSample>> = next
+                    .iter()
+                    .filter(|c| c.last().is_some_and(|l| l.t_ns - c[0].t_ns >= BOOT_WINDOW_NS))
+                    .collect();
+                let split = |chain: &Vec<BootSample>| {
+                    let last = chain.last().expect("a spanning chain has a sample");
+                    spanning.iter().any(|other| {
+                        let b = other.last().expect("a spanning chain has a sample");
+                        b.id == last.id
+                            && rotation_angle(&last.camera_from_ref, &b.camera_from_ref)
+                                > BOOT_BRANCH_RAD
+                    })
+                };
+                let started = spanning
+                    .iter()
+                    .filter(|c| !split(c))
+                    .max_by_key(|c| c.last().is_some_and(|l| l.best))
+                    .copied();
+                if let Some(chain) = started {
+                    let last = chain.last().expect("a started chain has a sample");
+                    let (id, camera_from_ref) = (last.id, last.camera_from_ref);
+                    tags.insert(id, (se3_identity(), frame));
+                    tag_cov.insert(id, [[0.0; 6]; 6]);
+                    dirty_tags.push(id);
+                    *reference_tag = id;
+                    initial = Some(se3_inverse(camera_from_ref));
+                    bootstrap_pose = initial;
+                    source = "bootstrap (window)";
+                    next.clear();
+                }
+                *boot_chains = next;
             }
         }
         if initial.is_none() && map_desc.len() >= 50 {
@@ -5133,6 +5317,58 @@ mod tests {
             posed_sigma(&se3_identity(), &[[0.0; 6]; 6], &pose, None),
             UNKNOWN_SIGMA
         );
+    }
+
+    /// A bootstrap sample of tag 7 with camera_from_ref from its rotation
+    /// vector `rot` (radians) and translation `t` (metres).
+    fn boot_sample(
+        t_ns: i64,
+        rot: [f64; 3],
+        t: [f64; 3],
+        others: Vec<(u32, Se3Transform)>,
+    ) -> BootSample {
+        BootSample {
+            t_ns,
+            id: 7,
+            best: true,
+            camera_from_ref: se3_exp([t[0], t[1], t[2], rot[0], rot[1], rot[2]]),
+            others,
+        }
+    }
+
+    #[test]
+    fn a_bootstrap_sample_holds_still_only_within_its_steps() {
+        let base = boot_sample(0, [0.0; 3], [0.35, -0.01, 3.0], Vec::new());
+        // A tilt of 2 degrees and a shift of 1 cm are the noise of a small
+        // tag between frames: they hold.
+        let steady = boot_sample(1, [0.035, 0.0, 0.0], [0.36, -0.01, 3.01], Vec::new());
+        assert!(boot_step_holds(&base, &steady));
+        // A 30 degree branch flip is not.
+        let flip = boot_sample(1, [0.0, 0.52, 0.0], [0.35, -0.01, 3.0], Vec::new());
+        assert!(!boot_step_holds(&base, &flip));
+        // Nor is a 0.2 m jump of the tag.
+        let jump = boot_sample(1, [0.0; 3], [0.55, -0.01, 3.0], Vec::new());
+        assert!(!boot_step_holds(&base, &jump));
+        // Another tag in view that flips breaks the window too.
+        let other = se3_exp([0.0, 0.0, 0.5, 0.0, 0.0, 0.0]);
+        let prev = boot_sample(0, [0.0; 3], [0.35, -0.01, 3.0], vec![(8, other)]);
+        let cur_flip = boot_sample(
+            1,
+            [0.0; 3],
+            [0.35, -0.01, 3.0],
+            vec![(8, se3_exp([0.0, 0.0, 0.5, 0.0, 0.52, 0.0]))],
+        );
+        assert!(!boot_step_holds(&prev, &cur_flip));
+        let cur_steady = boot_sample(1, [0.0; 3], [0.35, -0.01, 3.0], vec![(8, other)]);
+        assert!(boot_step_holds(&prev, &cur_steady));
+    }
+
+    #[test]
+    fn rotation_angle_is_the_tilt_between_two_poses() {
+        let a = se3_exp([0.0; 6]);
+        let b = se3_exp([0.0, 0.0, 0.0, 0.0, 0.3, 0.0]);
+        assert!((rotation_angle(&a, &b) - 0.3).abs() < 1e-9);
+        assert!(rotation_angle(&a, &a).abs() < 1e-9);
     }
 
     #[test]

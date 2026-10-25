@@ -460,13 +460,22 @@ fn build_scene(name: &str, floor_strong: bool, rng: &mut Rng) -> Result<Scene, B
     });
 
     if name == "backoff" || name == "turnaway" {
-        add_tag(
-            &mut scene,
-            7,
-            [ROOM_X, 0.0, CAM_HEIGHT],
-            [-1.0, 0.0, 0.0],
-            [0.0, 0.0, 1.0],
-        )?;
+        // BACKOFF_TAGS=n puts n tags in a row on the wall (ids 7..), 0.22 m apart.
+        let n: usize = std::env::var("BACKOFF_TAGS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1)
+            .max(1);
+        for k in 0..n {
+            let y = (k as f64 - (n as f64 - 1.0) / 2.0) * 0.22;
+            add_tag(
+                &mut scene,
+                7 + k as u32,
+                [ROOM_X, y, CAM_HEIGHT],
+                [-1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+            )?;
+        }
         return Ok(scene);
     }
 
@@ -878,7 +887,12 @@ fn trajectory_backoff(n: usize, fps: f64) -> Vec<Pose> {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(2.5);
-            let d = 1.5 + (far - 1.5) * ((t - 0.5) / 3.0).clamp(0.0, 1.0);
+            // BACKOFF_START: the distance the camera starts at (default 1.5 m).
+            let start: f64 = std::env::var("BACKOFF_START")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1.5);
+            let d = start + (far - start) * ((t - 0.5) / 3.0).clamp(0.0, 1.0);
             let off: f64 = std::env::var("BACKOFF_Y")
                 .ok()
                 .and_then(|v| v.parse().ok())
