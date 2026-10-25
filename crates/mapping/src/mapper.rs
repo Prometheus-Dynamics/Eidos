@@ -2404,8 +2404,7 @@ impl LiveMapper {
                     .collect();
                 let mut branch_samples: Vec<BootSample> = Vec::new();
                 for s in &candidates {
-                    let Some(sol) = solve_square_pnp(&s.corners, side, &calibration, refine)
-                    else {
+                    let Some(sol) = solve_square_pnp(&s.corners, side, &calibration, refine) else {
                         continue;
                     };
                     let object = square_object_corners(side);
@@ -2474,7 +2473,10 @@ impl LiveMapper {
                 // metre). The solver's own branch wins a tie.
                 let spanning: Vec<&Vec<BootSample>> = next
                     .iter()
-                    .filter(|c| c.last().is_some_and(|l| l.t_ns - c[0].t_ns >= BOOT_WINDOW_NS))
+                    .filter(|c| {
+                        c.last()
+                            .is_some_and(|l| l.t_ns - c[0].t_ns >= BOOT_WINDOW_NS)
+                    })
                     .collect();
                 let split = |chain: &Vec<BootSample>| {
                     let last = chain.last().expect("a spanning chain has a sample");
