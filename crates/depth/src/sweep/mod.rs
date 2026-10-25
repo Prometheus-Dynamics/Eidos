@@ -32,8 +32,8 @@ use eidos_core::prelude::*;
 
 use crate::EidosResult;
 use crate::census::{
-    MAX_CENSUS_RADIUS, box_merge_seen, box_span_sums, census_bits, census_distances, census_planes, census_words,
-    pad_into, replicate_border,
+    MAX_CENSUS_RADIUS, box_merge_seen, box_span_sums, census_bits, census_distances, census_planes,
+    census_words, pad_into, replicate_border,
 };
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::GreyImage;
@@ -124,6 +124,11 @@ pub struct PlaneSweepConfig {
     /// How each neighbour's census is compared with the reference's (see
     /// [`CensusCost`]).
     pub census_cost: CensusCost,
+    /// The census cost of the plane families after the fronto-parallel one
+    /// (the directions' families, a floor and a ceiling). `None`: the same as
+    /// `census_cost`. A slanted family's census is distorted by the plane's
+    /// homography, so its warp can differ from the word costs.
+    pub slanted_cost: Option<CensusCost>,
 }
 
 /// How a plane's census cost of a neighbour is computed.
@@ -177,6 +182,7 @@ impl Default for PlaneSweepConfig {
             opposite: true,
             combine: FamilyCombine::Cost,
             census_cost: CensusCost::Warp,
+            slanted_cost: None,
         }
     }
 }
@@ -203,6 +209,14 @@ impl PlaneSweepConfig {
             if !(norm2.is_finite() && norm2 > 1e-12) {
                 return invalid("plane sweep directions must be non-zero finite vectors");
             }
+        }
+        // The word costs of all families share one word grid (the census of
+        // the views upsampled, or not).
+        let word = |m: CensusCost| m != CensusCost::Warp;
+        let up = |m: CensusCost| m == CensusCost::Upsampled;
+        let slanted = self.slanted_cost.unwrap_or(self.census_cost);
+        if word(self.census_cost) && word(slanted) && up(self.census_cost) != up(slanted) {
+            return invalid("plane sweep word costs must all be upsampled or none");
         }
         Ok(())
     }
@@ -571,7 +585,14 @@ impl PlaneSweep {
             config.census_radius,
             &mut self.padded,
         );
-        let words = config.census_cost != CensusCost::Warp;
+        // The reference's census: words for the word families, bit planes for
+        // the warped ones (the reference's padded image is read before the
+        // views overwrite it).
+        let words = census_words_used(&config);
+        let warp_planes =
+            config.census_cost == CensusCost::Warp || config.slanted_cost == Some(CensusCost::Warp);
+        let upsampled = config.census_cost == CensusCost::Upsampled
+            || config.slanted_cost == Some(CensusCost::Upsampled);
         let radius = config.census_radius;
         if words {
             census_words(
@@ -583,10 +604,15 @@ impl PlaneSweep {
                 1,
                 &mut self.ref_words,
             );
+        }
+        if warp_planes {
+            census_planes(&self.padded, width, height, radius, &mut self.ref_planes);
+        }
+        if words {
             self.nb_words.clear();
             for n in neighbours {
                 compact_into(n.image, &mut self.warped);
-                if config.census_cost == CensusCost::Upsampled {
+                if upsampled {
                     upsample2_into(&self.warped, width, height, &mut self.up_grey);
                     pad_into(
                         &self.up_grey,
@@ -618,10 +644,9 @@ impl PlaneSweep {
                 }
                 self.nb_words.extend_from_slice(&self.word_tmp);
             }
-        } else {
-            census_planes(&self.padded, width, height, radius, &mut self.ref_planes);
         }
-        // Word costs are in 1/16 of a census bit (see `view_cost_words`).
+        // Word costs are in 1/16 of a census bit (see `view_cost_words`); the
+        // warp costs of a mixed sweep are scaled to match.
         let unit: u32 = if words { 16 } else { 1 };
         let bits = census_bits(config.census_radius);
         let box_side = 2 * config.cost_radius as u32 + 1;
@@ -814,8 +839,9 @@ impl PlaneSweep {
                                 self.counts[y * width + x0..y * width + x1].fill(0);
                             }
                         }
+                        let mode = family_cost(&config, self.run.family);
                         for (v, neighbour) in neighbours.iter().enumerate() {
-                            self.view_cost(neighbour.image, v, grid_len, t, &config, k);
+                            self.view_cost(neighbour.image, v, grid_len, t, &config, mode, k);
                         }
                         // The mean of each searched pixel's best views (the kept ones
                         // are first), then its cost on the plane.
@@ -1265,10 +1291,11 @@ impl PlaneSweep {
         grid_len: usize,
         t: f32,
         config: &PlaneSweepConfig,
+        mode: CensusCost,
         k: usize,
     ) {
-        if config.census_cost != CensusCost::Warp {
-            return self.view_cost_words(image, v, grid_len, t, config, k);
+        if mode != CensusCost::Warp {
+            return self.view_cost_words(image, v, grid_len, t, config, mode, k);
         }
         let (width, height) = (image.width(), image.height());
         let pixels = width * height;
@@ -1347,6 +1374,17 @@ impl PlaneSweep {
             &mut self.row_sums,
             &mut self.distances,
         );
+        if census_words_used(config) {
+            // The word costs are in 1/16 of a bit: scale the warp's costs to
+            // the same unit where they are read.
+            for y in 0..height {
+                for &(x0, x1) in self.needed.row(y) {
+                    for d in &mut self.distances[y * width + x0..y * width + x1] {
+                        *d *= 16;
+                    }
+                }
+            }
+        }
         self.merge_costs(width, height, k, config.cost_radius);
     }
 
@@ -1362,6 +1400,7 @@ impl PlaneSweep {
         grid_len: usize,
         t: f32,
         config: &PlaneSweepConfig,
+        mode: CensusCost,
         k: usize,
     ) {
         // On x86 the Hamming distances take POPCNT where the CPU has it (the
@@ -1369,10 +1408,10 @@ impl PlaneSweep {
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         if eidos_core::x86_feature_detected!("popcnt") {
             // SAFETY: POPCNT was detected at run time.
-            unsafe { self.view_cost_words_popcnt(image, v, grid_len, t, config, k) };
+            unsafe { self.view_cost_words_popcnt(image, v, grid_len, t, config, mode, k) };
             return;
         }
-        self.view_cost_words_body(image, v, grid_len, t, config, k);
+        self.view_cost_words_body(image, v, grid_len, t, config, mode, k);
     }
 
     /// [`Self::view_cost_words_body`] compiled with POPCNT.
@@ -1386,9 +1425,10 @@ impl PlaneSweep {
         grid_len: usize,
         t: f32,
         config: &PlaneSweepConfig,
+        mode: CensusCost,
         k: usize,
     ) {
-        self.view_cost_words_body(image, v, grid_len, t, config, k);
+        self.view_cost_words_body(image, v, grid_len, t, config, mode, k);
     }
 
     #[inline(always)]
@@ -1399,6 +1439,7 @@ impl PlaneSweep {
         grid_len: usize,
         t: f32,
         config: &PlaneSweepConfig,
+        mode: CensusCost,
         k: usize,
     ) {
         let (width, height) = (image.width(), image.height());
@@ -1417,7 +1458,7 @@ impl PlaneSweep {
         self.distances.resize(pixels, 0);
         let (max_x, max_y) = ((width - 1) as f32, (height - 1) as f32);
         // The view's words grid: the image, or twice it per axis.
-        let scale = if config.census_cost == CensusCost::Upsampled {
+        let scale = if mode == CensusCost::Upsampled {
             2.0_f32
         } else {
             1.0
@@ -1426,7 +1467,7 @@ impl PlaneSweep {
             (width as f32 * scale) as usize,
             (height as f32 * scale) as usize,
         );
-        let blend = config.census_cost != CensusCost::Nearest;
+        let blend = mode != CensusCost::Nearest;
         let words = &self.nb_words[v * grid_w * grid_h..(v + 1) * grid_w * grid_h];
         let unseen = u16::try_from(census_bits(config.census_radius) * 16).unwrap_or(u16::MAX);
         let needed = core::mem::take(&mut self.needed);
@@ -1605,6 +1646,22 @@ use crate::vector::merge_slot;
 /// The merge (see [`merge_slot_scalar`]).
 #[cfg(not(any(feature = "simd", feature = "x86", feature = "neon")))]
 use merge_slot_scalar as merge_slot;
+
+/// The census cost of plane family `family`: the fronto-parallel family (0)
+/// takes `census_cost`, the others `slanted_cost` (or `census_cost`).
+fn family_cost(config: &PlaneSweepConfig, family: usize) -> CensusCost {
+    match family {
+        0 => config.census_cost,
+        _ => config.slanted_cost.unwrap_or(config.census_cost),
+    }
+}
+
+/// Whether some family takes census words. Then every family's cost is in
+/// 1/16 of a census bit, so the warp costs are scaled to match.
+fn census_words_used(config: &PlaneSweepConfig) -> bool {
+    config.census_cost != CensusCost::Warp
+        || config.slanted_cost.is_some_and(|m| m != CensusCost::Warp)
+}
 
 /// The unit normals of the plane families of a sweep, in the reference
 /// camera's frame: fronto-parallel first, then each direction and its

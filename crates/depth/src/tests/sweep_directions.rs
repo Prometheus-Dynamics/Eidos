@@ -4,8 +4,8 @@
 use super::scene::{Rect, Scene, pinhole, pose};
 use super::sweep::{config, poses, render, stats, sweep_view};
 use crate::{
-    DepthMap, FamilyCombine, GreyImage, MAX_SWEEP_DIRECTIONS, PlaneFill, PlaneFillConfig,
-    PlaneSweepConfig, SweepView,
+    CensusCost, DepthMap, FamilyCombine, GreyImage, MAX_SWEEP_DIRECTIONS, PlaneFill,
+    PlaneFillConfig, PlaneSweepConfig, SweepView,
 };
 use eidos_calibration::{CameraCalibration, Point3, project_camera_point_checked};
 
@@ -93,6 +93,43 @@ fn slanted_families_sharpen_the_floor() {
     assert!(
         by_margin.median < fronto.median,
         "margin {by_margin:?} fronto {fronto:?}"
+    );
+}
+
+#[test]
+fn a_hybrid_census_keeps_the_slanted_floor() {
+    // Word costs on the fronto-parallel family and the warp on the up family:
+    // the floor is swept by the warp, so its depths keep the warp's accuracy,
+    // and the two families' costs share one unit (the warp costs are scaled).
+    let camera = pinhole();
+    let rendered = render(&camera, &floor_only());
+    let truth = &rendered[0].1;
+    let up = [[0.0, 1.0, 0.0]];
+    let warp = stats(
+        &sweep_view(
+            &camera,
+            &rendered,
+            0,
+            floor_config(&up, FamilyCombine::Cost),
+        ),
+        truth,
+    );
+    let hybrid = stats(
+        &sweep_view(
+            &camera,
+            &rendered,
+            0,
+            PlaneSweepConfig {
+                census_cost: CensusCost::Blend,
+                slanted_cost: Some(CensusCost::Warp),
+                ..floor_config(&up, FamilyCombine::Cost)
+            },
+        ),
+        truth,
+    );
+    assert!(
+        hybrid.coverage > 0.95 && hybrid.within_3 > 0.9 * warp.within_3,
+        "warp {warp:?} hybrid {hybrid:?}"
     );
 }
 

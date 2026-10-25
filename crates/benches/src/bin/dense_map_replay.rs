@@ -118,6 +118,7 @@ struct Args {
     opposite: bool,
     sweep_combine: FamilyCombine,
     census_cost: CensusCost,
+    slanted_cost: Option<CensusCost>,
     fill_planes: bool,
     depth_dir: String,
     /// Runs of each keyframe's sweep (the fastest is reported).
@@ -216,6 +217,7 @@ fn parse_args() -> Result<Args, BoxError> {
         opposite: false,
         sweep_combine: FamilyCombine::Cost,
         census_cost: CensusCost::Warp,
+        slanted_cost: None,
         fill_planes: false,
         depth_dir: String::new(),
         sweep_repeat: 1,
@@ -304,6 +306,15 @@ fn parse_args() -> Result<Args, BoxError> {
                     "up2" => CensusCost::Upsampled,
                     _ => return Err("--census-cost is warp, nearest, blend or up2".into()),
                 };
+            }
+            "--slanted-cost" => {
+                args.slanted_cost = Some(match value.as_str() {
+                    "warp" => CensusCost::Warp,
+                    "nearest" => CensusCost::Nearest,
+                    "blend" => CensusCost::Blend,
+                    "up2" => CensusCost::Upsampled,
+                    _ => return Err("--slanted-cost is warp, nearest, blend or up2".into()),
+                });
             }
             "--sweep-repeat" => args.sweep_repeat = value.parse::<usize>()?.max(1),
             "--coarse-band" => args.coarse_band = value.parse()?,
@@ -761,6 +772,7 @@ fn main() -> Result<(), BoxError> {
         opposite: args.opposite,
         combine: args.sweep_combine,
         census_cost: args.census_cost,
+        slanted_cost: args.slanted_cost,
         paths: Some(if args.sgm_eight {
             SgmPaths::Eight
         } else {
