@@ -1354,7 +1354,45 @@ impl PlaneSweep {
     /// `Upsampled`): each needed pixel's cost is looked up in the view's words
     /// at its warped position, in 1/16 of a census bit. No warp, no census
     /// per plane.
+    #[allow(unsafe_code)]
     fn view_cost_words(
+        &mut self,
+        image: GreyImage<'_>,
+        v: usize,
+        grid_len: usize,
+        t: f32,
+        config: &PlaneSweepConfig,
+        k: usize,
+    ) {
+        // On x86 the Hamming distances take POPCNT where the CPU has it (the
+        // `count_ones` of the words is otherwise a SWAR sequence).
+        #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+        if eidos_core::x86_feature_detected!("popcnt") {
+            // SAFETY: POPCNT was detected at run time.
+            unsafe { self.view_cost_words_popcnt(image, v, grid_len, t, config, k) };
+            return;
+        }
+        self.view_cost_words_body(image, v, grid_len, t, config, k);
+    }
+
+    /// [`Self::view_cost_words_body`] compiled with POPCNT.
+    #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+    #[allow(unsafe_code)]
+    #[target_feature(enable = "popcnt")]
+    unsafe fn view_cost_words_popcnt(
+        &mut self,
+        image: GreyImage<'_>,
+        v: usize,
+        grid_len: usize,
+        t: f32,
+        config: &PlaneSweepConfig,
+        k: usize,
+    ) {
+        self.view_cost_words_body(image, v, grid_len, t, config, k);
+    }
+
+    #[inline(always)]
+    fn view_cost_words_body(
         &mut self,
         image: GreyImage<'_>,
         v: usize,
