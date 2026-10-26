@@ -414,7 +414,7 @@ checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
 
 [[package]]
 name = "eidos"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -441,7 +441,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-aruco"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-calibration",
  "eidos-contour",
@@ -459,7 +459,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-benches"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "csv",
  "daedalus-rs",
@@ -495,7 +495,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-calibration"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-core",
  "serde",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-color"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-contour",
  "eidos-core",
@@ -516,7 +516,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-contour"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -527,7 +527,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-core"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-macros",
  "serde",
@@ -539,7 +539,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-daedalus"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "daedalus-rs",
  "eidos-aruco",
@@ -571,7 +571,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-daedalus-plugin"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "daedalus-rs",
  "eidos-daedalus",
@@ -579,7 +579,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-depth"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-detectors"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -602,7 +602,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-draw"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -618,7 +618,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-estimation"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-examples"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "csv",
  "eidos",
@@ -641,11 +641,11 @@ dependencies = [
 
 [[package]]
 name = "eidos-fastedge-env"
-version = "1.0.0"
+version = "1.0.1-dev"
 
 [[package]]
 name = "eidos-features"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -654,7 +654,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-filter"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -666,7 +666,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-frame"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-core",
  "rayon",
@@ -677,7 +677,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-geometry"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -689,7 +689,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-io"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -703,7 +703,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-macros"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-core",
  "trybuild",
@@ -711,7 +711,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-mapping"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-aruco",
  "eidos-calibration",
@@ -725,7 +725,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-mask"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -738,7 +738,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-motion"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-core",
  "eidos-filter",
@@ -751,7 +751,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-nostd-smoke"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-calibration",
  "eidos-color",
@@ -770,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-reconstruction"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-calibration",
  "eidos-core",
@@ -779,7 +779,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-sampling"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-core",
  "eidos-frame",
@@ -789,11 +789,11 @@ dependencies = [
 
 [[package]]
 name = "eidos-scratch"
-version = "1.0.0"
+version = "1.0.1-dev"
 
 [[package]]
 name = "eidos-temporal"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-aruco",
  "eidos-core",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "eidos-test-fixtures"
-version = "1.0.0"
+version = "1.0.1-dev"
 dependencies = [
  "eidos-core",
  "eidos-frame",

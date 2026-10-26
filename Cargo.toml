@@ -35,7 +35,7 @@ resolver = "3"
 
 [workspace.package]
 edition = "2024"
-version = "1.0.0"
+version = "1.0.1-dev"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/Prometheus-Dynamics/eidos"
 homepage = "https://github.com/Prometheus-Dynamics/eidos"
@@ -43,40 +43,40 @@ rust-version = "1.99"
 authors = ["Mathias Petersen"]
 
 [workspace.dependencies]
-eidos = { path = "crates/eidos", version = "1.0.0", default-features = false }
-eidos-aruco = { path = "crates/aruco", version = "1.0.0" }
-eidos-benches = { path = "crates/benches", version = "1.0.0" }
-eidos-calibration = { path = "crates/calibration", version = "1.0.0", default-features = false }
-eidos-color = { path = "crates/color", version = "1.0.0", default-features = false }
-eidos-contour = { path = "crates/contour", version = "1.0.0", default-features = false }
-eidos-core = { path = "crates/core", version = "1.0.0", default-features = false }
-eidos-daedalus = { path = "crates/daedalus", version = "1.0.0" }
-eidos-depth = { path = "crates/depth", version = "1.0.0", default-features = false }
-eidos-detectors = { path = "crates/detectors", version = "1.0.0" }
-eidos-draw = { path = "crates/draw", version = "1.0.0", default-features = false }
-eidos-estimation = { path = "crates/estimation", version = "1.0.0", default-features = false }
-eidos-features = { path = "crates/features", version = "1.0.0", default-features = false }
-eidos-filter = { path = "crates/filter", version = "1.0.0", default-features = false }
-eidos-frame = { path = "crates/frame", version = "1.0.0", default-features = false }
-eidos-geometry = { path = "crates/geometry", version = "1.0.0", default-features = false }
-eidos-io = { path = "crates/io", version = "1.0.0" }
-eidos-macros = { path = "crates/macros", version = "1.0.0" }
-eidos-mapping = { path = "crates/mapping", version = "1.0.0" }
-eidos-mask = { path = "crates/mask", version = "1.0.0", default-features = false }
-eidos-motion = { path = "crates/motion", version = "1.0.0", default-features = false }
-eidos-reconstruction = { path = "crates/reconstruction", version = "1.0.0", default-features = false }
-eidos-sampling = { path = "crates/sampling", version = "1.0.0", default-features = false }
-eidos-scratch = { path = "crates/scratch", version = "1.0.0", default-features = false }
-eidos-temporal = { path = "crates/temporal", version = "1.0.0" }
-eidos-test-fixtures = { path = "crates/test-fixtures", version = "1.0.0", default-features = false }
-eidos-fastedge-env = { path = "tools/fastedge-env", version = "1.0.0" }
+eidos = { path = "crates/eidos", version = "1.0.1-dev", default-features = false }
+eidos-aruco = { path = "crates/aruco", version = "1.0.1-dev" }
+eidos-benches = { path = "crates/benches", version = "1.0.1-dev" }
+eidos-calibration = { path = "crates/calibration", version = "1.0.1-dev", default-features = false }
+eidos-color = { path = "crates/color", version = "1.0.1-dev", default-features = false }
+eidos-contour = { path = "crates/contour", version = "1.0.1-dev", default-features = false }
+eidos-core = { path = "crates/core", version = "1.0.1-dev", default-features = false }
+eidos-daedalus = { path = "crates/daedalus", version = "1.0.1-dev" }
+eidos-depth = { path = "crates/depth", version = "1.0.1-dev", default-features = false }
+eidos-detectors = { path = "crates/detectors", version = "1.0.1-dev" }
+eidos-draw = { path = "crates/draw", version = "1.0.1-dev", default-features = false }
+eidos-estimation = { path = "crates/estimation", version = "1.0.1-dev", default-features = false }
+eidos-features = { path = "crates/features", version = "1.0.1-dev", default-features = false }
+eidos-filter = { path = "crates/filter", version = "1.0.1-dev", default-features = false }
+eidos-frame = { path = "crates/frame", version = "1.0.1-dev", default-features = false }
+eidos-geometry = { path = "crates/geometry", version = "1.0.1-dev", default-features = false }
+eidos-io = { path = "crates/io", version = "1.0.1-dev" }
+eidos-macros = { path = "crates/macros", version = "1.0.1-dev" }
+eidos-mapping = { path = "crates/mapping", version = "1.0.1-dev" }
+eidos-mask = { path = "crates/mask", version = "1.0.1-dev", default-features = false }
+eidos-motion = { path = "crates/motion", version = "1.0.1-dev", default-features = false }
+eidos-reconstruction = { path = "crates/reconstruction", version = "1.0.1-dev", default-features = false }
+eidos-sampling = { path = "crates/sampling", version = "1.0.1-dev", default-features = false }
+eidos-scratch = { path = "crates/scratch", version = "1.0.1-dev", default-features = false }
+eidos-temporal = { path = "crates/temporal", version = "1.0.1-dev" }
+eidos-test-fixtures = { path = "crates/test-fixtures", version = "1.0.1-dev", default-features = false }
+eidos-fastedge-env = { path = "tools/fastedge-env", version = "1.0.1-dev" }
 csv = "1.4"
 # The Daedalus graph runtime, for the optional integration in `eidos-daedalus`
 # only; no op crate depends on it. Daedalus 3.0.0, with the same spec as
 # Styx's (`branch = "dev"`):
 # Cargo treats `branch` and `rev` as different sources, and two `daedalus`
 # crates would mean two incompatible type registries.
-daedalus = { package = "daedalus-rs", version = "3.0.0", git = "https://github.com/Prometheus-Dynamics/Daedalus.git", branch = "dev", default-features = false }
+daedalus = { package = "daedalus-rs", git = "https://github.com/Prometheus-Dynamics/Daedalus.git", branch = "dev", default-features = false }
 font8x8 = "0.3.1"
 image = { version = "0.25.10", default-features = false }
 minifb = "0.29.0"
@@ -89,11 +89,11 @@ serde_json = "1.0.151"
 spin = { version = "0.12", default-features = false, features = ["spin_mutex", "once"] }
 sha2 = "0.11.0"
 smallvec = "1.16.2"
-styx = { version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "dev", default-features = false }
+styx = { git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "dev", default-features = false }
 zune-jpeg = { version = "0.5.15", default-features = false, features = ["std"] }
 # The frame types (`FrameLease` and friends) live in styx-core-rs; the op
 # crates depend on it alone, and only the realtime bench pulls in all of Styx.
-styx-core = { package = "styx-core-rs", version = "2.0.0", git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "dev", default-features = false }
+styx-core = { package = "styx-core-rs", git = "https://github.com/Prometheus-Dynamics/Styx.git", branch = "dev", default-features = false }
 thiserror = { version = "2.0.21", default-features = false }
 tokio = { version = "1.53.2", default-features = false }
 tracing = "0.1.44"
