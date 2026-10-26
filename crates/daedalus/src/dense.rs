@@ -491,6 +491,10 @@ pub struct DenseTiming {
     /// Keyframes made, integrated and dropped so far.
     pub keyframes: u64,
     pub dropped_keyframes: u64,
+    /// Keyframes dropped because no neighbour (or no frame) was left for them
+    /// when they were due, so they never reached the work queue. Counted in
+    /// `dropped_keyframes` too.
+    pub dropped_no_neighbour: u64,
     /// Keyframes waiting for their neighbours or the tick limit.
     pub pending: u64,
     /// Keyframes finished per frame fed so far: the keyframe rate the stream
@@ -621,6 +625,7 @@ impl DaedalusTypeExpr for DenseTiming {
             ("processed", int()),
             ("keyframes", int()),
             ("dropped_keyframes", int()),
+            ("dropped_no_neighbour", int()),
             ("pending", int()),
             ("keyframe_rate", float()),
             ("sweep_ms", float()),
@@ -650,6 +655,10 @@ impl ToValue for DenseTiming {
             entry(
                 "dropped_keyframes",
                 Value::Int(self.dropped_keyframes as i64),
+            ),
+            entry(
+                "dropped_no_neighbour",
+                Value::Int(self.dropped_no_neighbour as i64),
             ),
             entry("pending", Value::Int(self.pending as i64)),
             entry("keyframe_rate", Value::Float(self.keyframe_rate)),
@@ -855,6 +864,8 @@ pub struct DenseMapper {
     frames: u64,
     keyframes: u64,
     dropped_keyframes: u64,
+    /// Keyframes dropped at snapshot time (no neighbour or frame left).
+    dropped_no_neighbour: u64,
     /// Posed frames counted for the keyframe rule.
     posed: u64,
     keyframes_in_submap: u64,
@@ -1031,6 +1042,7 @@ impl DenseMapper {
             frames: 0,
             keyframes: 0,
             dropped_keyframes: 0,
+            dropped_no_neighbour: 0,
             posed: 0,
             keyframes_in_submap: 0,
             submaps: 0,
@@ -1197,9 +1209,7 @@ impl DenseMapper {
                 break;
             }
             self.pending.pop_front();
-            if let Some(job) = self.snapshot(key, false) {
-                self.ready.push_back(job);
-            }
+            self.enqueue(key, false);
         }
         self.drop_overflow();
 
@@ -1281,8 +1291,19 @@ impl DenseMapper {
     /// emit is due whatever `mesh_hz` says.
     pub fn flush_tail(&mut self) {
         while let Some(key) = self.pending.pop_front() {
-            if let Some(job) = self.snapshot(key, true) {
-                self.ready.push_back(job);
+            self.enqueue(key, true);
+        }
+    }
+
+    /// Makes keyframe `key` ready (its neighbours copied). A keyframe with
+    /// no neighbour, or no frame left, is dropped and counted, so it cannot
+    /// vanish from the timing.
+    fn enqueue(&mut self, key: u64, causal: bool) {
+        match self.snapshot(key, causal) {
+            Some(job) => self.ready.push_back(job),
+            None => {
+                self.dropped_keyframes += 1;
+                self.dropped_no_neighbour += 1;
             }
         }
     }
@@ -1726,6 +1747,11 @@ impl DenseMapper {
         self.dropped_keyframes
     }
 
+    /// Keyframes dropped with no neighbour or frame left (see `enqueue`).
+    pub fn dropped_no_neighbour(&self) -> u64 {
+        self.dropped_no_neighbour
+    }
+
     /// Keyframes waiting for their neighbours, ready, or in progress.
     pub fn pending(&self) -> u64 {
         (self.pending.len() + self.ready.len() + usize::from(self.active.is_some())) as u64
@@ -1917,6 +1943,7 @@ pub fn dense_map(
             volume_bytes,
             keyframes: mapper.keyframes(),
             dropped_keyframes: mapper.dropped_keyframes(),
+            dropped_no_neighbour: mapper.dropped_no_neighbour(),
             pending: mapper.pending(),
             budget_ms: mapper.budget_ms(),
             spacing: mapper.spacing(),
@@ -1935,6 +1962,7 @@ struct TimingCounts {
     volume_bytes: u64,
     keyframes: u64,
     dropped_keyframes: u64,
+    dropped_no_neighbour: u64,
     pending: u64,
     budget_ms: f64,
     spacing: u64,
@@ -1970,6 +1998,7 @@ fn timing_output(
                 timing.volume_bytes = c.volume_bytes;
                 timing.keyframes = c.keyframes;
                 timing.dropped_keyframes = c.dropped_keyframes;
+                timing.dropped_no_neighbour = c.dropped_no_neighbour;
                 timing.pending = c.pending;
                 timing.budget_ms = c.budget_ms;
                 timing.spacing = c.spacing;

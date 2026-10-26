@@ -458,3 +458,96 @@ fn the_end_of_the_stream_is_flushed_with_past_neighbours() {
     assert!(flushed_keys > plain_keys, "{flushed_keys} vs {plain_keys}");
     assert!(plain_emit.is_none_or(|i| i < FRAMES - 1));
 }
+
+/// Full size (1280x800), a fisheye calibration and 7 fps timestamps: the
+/// node processes keyframes and emits a mesh, and no keyframe is dropped for
+/// lack of a neighbour (the camera moves 2 cm a frame).
+#[test]
+fn the_node_processes_keyframes_at_full_size_and_low_frame_rate() {
+    const W: usize = 1280;
+    const H: usize = 800;
+    const FRAME_NS_7FPS: i64 = 143_000_000;
+    const FRAMES_LOW_RATE: usize = 120;
+    let focal = 566.5;
+    let (cx, cy) = (W as f64 / 2.0, H as f64 / 2.0);
+    let cal = CameraCalibration {
+        fx: focal,
+        fy: focal,
+        cx,
+        cy,
+        k1: -0.0156,
+        k2: 0.0281,
+        k3: -0.0134,
+        k4: 0.0015,
+        width: W as u32,
+        height: H as u32,
+        lens: eidos_daedalus::aruco::Lens::Fisheye,
+        ..CameraCalibration::default()
+    };
+    let frame_at = |index: usize| -> Arc<FrameLease> {
+        let camera_x = index as f64 * STEP_M;
+        let mut frame = FrameFixture::new(FixtureSize {
+            width: W as u32,
+            height: H as u32,
+        })
+        .pattern(FixturePattern::Solid(128))
+        .build()
+        .expect("frame");
+        frame
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                for (x, value) in row.data()[..W].iter_mut().enumerate() {
+                    let (px, py) = (x as f64, y as f64);
+                    let near_x = (px - cx) * NEAR_M / focal + camera_x;
+                    let near_y = (py - cy) * NEAR_M / focal;
+                    *value = if near_x.abs() < 0.45 && near_y.abs() < 0.3 {
+                        (texture(near_x * 300.0, near_y * 300.0) * 0.8 + 40.0) as u8
+                    } else {
+                        let far_x = (px - cx) * FAR_M / focal + camera_x;
+                        let far_y = (py - cy) * FAR_M / focal;
+                        (texture(far_x * 300.0 + 97.0, far_y * 300.0 + 31.0) * 0.6 + 100.0) as u8
+                    };
+                }
+            });
+        frame.meta_mut().timestamp = index as u64 * FRAME_NS_7FPS as u64;
+        Arc::new(frame)
+    };
+    let pose = |index: usize| MapPose {
+        estimate: Some(eidos_mapping::PoseEstimate {
+            reference_from_camera: pose_of(index),
+            ..map_pose(index).estimate.expect("posed")
+        }),
+        ..map_pose(index)
+    };
+    // One shot per keyframe: with the default 2 ms budget the first keyframe
+    // takes more than these frames (it is progressing, see `pending`).
+    let config = DenseConfig {
+        max_depth_m: 4.0,
+        planes: 24,
+        budget_ms: 0.0,
+        ..DenseConfig::default()
+    };
+    let mut state = DenseState::default();
+    let mut timing = None;
+    let mut meshes = 0;
+    for index in 0..FRAMES_LOW_RATE {
+        let (mesh, t, _depth) = dense_map_impl(
+            frame_at(index),
+            Arc::new(pose(index)),
+            Some(cal),
+            config,
+            &mut state,
+        )
+        .expect("node tick");
+        meshes += usize::from(mesh.is_some());
+        timing = Some(t);
+    }
+    let timing = timing.expect("timing");
+    assert!(timing.keyframes > 0, "no keyframe processed: {timing:?}");
+    assert_eq!(timing.dropped_no_neighbour, 0, "{timing:?}");
+    assert!(
+        meshes > 0,
+        "no mesh in {FRAMES_LOW_RATE} frames: {timing:?}"
+    );
+}
