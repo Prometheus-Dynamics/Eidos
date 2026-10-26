@@ -463,9 +463,20 @@ fn the_end_of_the_stream_is_flushed_with_past_neighbours() {
 /// the node: `position(index)` is the camera's x (metres) at frame `index`.
 /// Returns the last timing and the mesh count.
 fn full_size_run(position: impl Fn(usize) -> f64, frames: usize) -> (DenseTiming, usize) {
+    const FRAME_NS_7FPS: u64 = 143_000_000;
+    // One shot per keyframe (budget 0) at 7 fps: see `full_size_run_with`.
+    full_size_run_with(position, frames, FRAME_NS_7FPS, 0.0)
+}
+
+/// The full-size run with frames `frame_ns` apart and a per-tick `budget_ms`.
+fn full_size_run_with(
+    position: impl Fn(usize) -> f64,
+    frames: usize,
+    frame_ns: u64,
+    budget_ms: f64,
+) -> (DenseTiming, usize) {
     const W: usize = 1280;
     const H: usize = 800;
-    const FRAME_NS_7FPS: u64 = 143_000_000;
     let focal = 566.5;
     let (cx, cy) = (W as f64 / 2.0, H as f64 / 2.0);
     let cal = CameraCalibration {
@@ -508,7 +519,7 @@ fn full_size_run(position: impl Fn(usize) -> f64, frames: usize) -> (DenseTiming
                     };
                 }
             });
-        frame.meta_mut().timestamp = index as u64 * FRAME_NS_7FPS;
+        frame.meta_mut().timestamp = index as u64 * frame_ns;
         Arc::new(frame)
     };
     let pose = |index: usize| {
@@ -527,12 +538,10 @@ fn full_size_run(position: impl Fn(usize) -> f64, frames: usize) -> (DenseTiming
         }
         m
     };
-    // One shot per keyframe: with the default 2 ms budget the first keyframe
-    // takes more than these frames (it is progressing, see `pending`).
     let config = DenseConfig {
         max_depth_m: 4.0,
         planes: 24,
-        budget_ms: 0.0,
+        budget_ms,
         ..DenseConfig::default()
     };
     let mut state = DenseState::default();
@@ -593,4 +602,32 @@ fn keyframes_flow_again_when_a_parked_camera_moves() {
     assert!(timing.keyframes > 0, "no keyframe after motion: {timing:?}");
     assert!(meshes > 0, "no mesh after motion: {timing:?}");
     assert!(timing.pending <= 16, "{timing:?}");
+}
+
+/// A camera moving slowly (2 mm a frame, 24 cm a second) at 120 fps: the
+/// window (45 frames) spans under 10 cm, so the window gives no neighbour.
+/// Neighbours come from the sparse ring: drops do not dominate, and the
+/// keyframes are processed (budget 0, so a keyframe finishes in one tick and
+/// does not depend on the speed of the build).
+#[test]
+fn a_slow_camera_at_120_fps_still_gets_its_neighbours() {
+    const FRAME_NS_120FPS: u64 = 8_333_333;
+    let slow = |i: usize| i as f64 * 0.002;
+    // The default budget: keyframes are started and none lacks a neighbour.
+    let (timing, _) = full_size_run_with(slow, 200, FRAME_NS_120FPS, 2.0);
+    // The first keyframe has no neighbour yet (the camera has moved 9 cm when
+    // its window fills): it is dropped and counted, the later ones get theirs.
+    assert!(timing.arrived > 0, "{timing:?}");
+    assert!(
+        timing.dropped_no_neighbour * 2 <= timing.arrived,
+        "{timing:?}"
+    );
+    // Whole keyframes: they are processed and a mesh comes out.
+    let (timing, meshes) = full_size_run_with(slow, 400, FRAME_NS_120FPS, 0.0);
+    assert!(timing.keyframes > 0, "no keyframe processed: {timing:?}");
+    assert!(meshes > 0, "no mesh: {timing:?}");
+    assert!(
+        timing.dropped_no_neighbour * 2 <= timing.arrived,
+        "{timing:?}"
+    );
 }

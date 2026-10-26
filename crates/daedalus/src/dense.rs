@@ -799,6 +799,10 @@ fn view_change(a: &Se3Transform, b: &Se3Transform) -> (f64, f64) {
     (baseline(a, b), cos.clamp(-1.0, 1.0).acos().to_degrees())
 }
 
+/// Posed frames this far apart (metres) are kept in the sparse neighbour ring,
+/// the newest `SPARSE_KEPT` of them.
+const SPARSE_M: f64 = 0.10;
+const SPARSE_KEPT: usize = 64;
 /// A keyframe is novel (preferred) when its view is this far from the last
 /// keyframe's, in metres or degrees.
 const NOVEL_M: f64 = 0.05;
@@ -838,6 +842,10 @@ pub struct DenseMapper {
     /// The volume's mesh at the last extraction (its allocations reused).
     piece: TriangleMesh,
     kept: VecDeque<Kept>,
+    /// Posed frames at least `SPARSE_M` apart, the newest `SPARSE_KEPT` of
+    /// them: the neighbour fallback when the window has none (a camera that
+    /// moves slowly at a high frame rate covers no baseline within the window).
+    sparse: VecDeque<Kept>,
     spare: Vec<Vec<u8>>,
     scratch: Vec<u8>,
     /// Keyframes waiting for their neighbours, in order.
@@ -1027,6 +1035,7 @@ impl DenseMapper {
             frozen: TriangleMesh::default(),
             piece: TriangleMesh::default(),
             kept: VecDeque::new(),
+            sparse: VecDeque::new(),
             spare: Vec::new(),
             scratch: Vec::new(),
             pending: VecDeque::new(),
@@ -1189,6 +1198,23 @@ impl DenseMapper {
             &mut self.scratch,
         )?;
         let window = u64::from(self.config.window);
+        if let Some(p) = pose {
+            let far = self
+                .sparse
+                .back()
+                .and_then(|k| k.pose)
+                .is_none_or(|last| baseline(&last, &p) >= SPARSE_M);
+            if far {
+                self.sparse.push_back(Kept {
+                    frame,
+                    grey: buffer.clone(),
+                    pose,
+                });
+                if self.sparse.len() > SPARSE_KEPT {
+                    self.sparse.pop_front();
+                }
+            }
+        }
         self.kept.push_back(Kept {
             frame,
             grey: buffer,
@@ -1376,7 +1402,7 @@ impl DenseMapper {
         };
         let views = self.config.views as usize;
         let causal = causal || self.config.causal;
-        let chosen: Vec<u64> = if causal {
+        let mut chosen: Vec<u64> = if causal {
             pick(&key_pose, &candidates(true), views)
         } else {
             let mut c = pick(&key_pose, &candidates(true), views.div_ceil(2));
@@ -1384,12 +1410,35 @@ impl DenseMapper {
             c
         };
         if chosen.is_empty() {
+            // The window has no neighbour with a baseline (a slow camera at a
+            // high frame rate): the sparse ring supplies them, whatever their
+            // frame distance from the keyframe.
+            let ring = |before: bool| -> Vec<(u64, Se3Transform)> {
+                self.sparse
+                    .iter()
+                    .filter(|k| k.frame != key && (k.frame < key) == before)
+                    .filter_map(|k| k.pose.map(|p| (k.frame, p)))
+                    .collect()
+            };
+            chosen = if causal {
+                pick(&key_pose, &ring(true), views)
+            } else {
+                let mut c = pick(&key_pose, &ring(true), views.div_ceil(2));
+                c.extend(pick(&key_pose, &ring(false), views / 2));
+                c
+            };
+        }
+        if chosen.is_empty() {
             return None;
         }
         let neighbours = chosen
             .iter()
             .filter_map(|&f| {
-                let k = self.kept.iter().find(|k| k.frame == f)?;
+                let k = self
+                    .kept
+                    .iter()
+                    .chain(self.sparse.iter())
+                    .find(|k| k.frame == f)?;
                 Some((k.pose?, k.grey.clone()))
             })
             .collect();
