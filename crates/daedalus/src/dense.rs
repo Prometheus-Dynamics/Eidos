@@ -802,6 +802,10 @@ fn view_change(a: &Se3Transform, b: &Se3Transform) -> (f64, f64) {
 /// A keyframe is novel (preferred) when its view is this far from the last
 /// keyframe's, in metres or degrees.
 const NOVEL_M: f64 = 0.05;
+/// A keyframe is queued only once the camera has moved this far (metres) from
+/// the last keyframe: the nearest neighbour `pick` accepts is this far away,
+/// so a camera parked closer than this has no neighbour to sweep against.
+const MIN_BASELINE_M: f64 = 0.10;
 const NOVEL_DEG: f64 = 5.0;
 /// Weight of the newest keyframe in the measured cost (EWMA).
 const COST_ALPHA: f64 = 0.25;
@@ -1109,18 +1113,29 @@ impl DenseMapper {
     }
 
     /// Whether the posed frame `frame` at `pose` is a keyframe. Fixed: every
-    /// `key_every`-th posed frame. Adaptive: no keyframe waits while another
-    /// is queued until one is measured; after that a keyframe comes once the
-    /// spacing has passed, and once its view is new (or twice the spacing has
-    /// passed).
+    /// `key_every`-th posed frame. Either way a keyframe needs the camera to
+    /// have moved `MIN_BASELINE_M` from the last keyframe (a parked camera
+    /// queues none). Adaptive: no keyframe waits while another is queued until one is
+    /// measured; after that a keyframe comes once the spacing has passed, and
+    /// once its view is new (or twice the spacing has passed).
     fn keyframe_due(&self, frame: u64, pose: &Se3Transform) -> bool {
         let every = u64::from(self.config.key_every);
+        // A camera that has not moved from the last keyframe has no baseline
+        // to sweep against: no keyframe is queued until it has moved. This
+        // holds for the fixed spacing too (a budget of 0 is fixed).
+        let moved = self
+            .arrival
+            .is_none_or(|(_, last_pose)| view_change(&last_pose, pose).0 >= MIN_BASELINE_M);
         if !self.adaptive() {
-            return self.posed.is_multiple_of(every);
+            return self.posed.is_multiple_of(every) && moved;
         }
         let Some((last, last_pose)) = self.arrival else {
             return true;
         };
+        if !moved {
+            return false;
+        }
+        let (metres, degrees) = view_change(&last_pose, pose);
         let gap = frame - last;
         let Some(cost) = self.cost_ms else {
             return self.pending() == 0 && gap >= every;
@@ -1129,7 +1144,6 @@ impl DenseMapper {
         if gap < spacing {
             return false;
         }
-        let (metres, degrees) = view_change(&last_pose, pose);
         (metres >= NOVEL_M || degrees >= NOVEL_DEG) || gap >= 2 * spacing
     }
 

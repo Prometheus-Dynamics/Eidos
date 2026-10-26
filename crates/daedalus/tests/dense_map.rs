@@ -459,15 +459,13 @@ fn the_end_of_the_stream_is_flushed_with_past_neighbours() {
     assert!(plain_emit.is_none_or(|i| i < FRAMES - 1));
 }
 
-/// Full size (1280x800), a fisheye calibration and 7 fps timestamps: the
-/// node processes keyframes and emits a mesh, and no keyframe is dropped for
-/// lack of a neighbour (the camera moves 2 cm a frame).
-#[test]
-fn the_node_processes_keyframes_at_full_size_and_low_frame_rate() {
+/// Full size (1280x800), a fisheye calibration and 7 fps timestamps, through
+/// the node: `position(index)` is the camera's x (metres) at frame `index`.
+/// Returns the last timing and the mesh count.
+fn full_size_run(position: impl Fn(usize) -> f64, frames: usize) -> (DenseTiming, usize) {
     const W: usize = 1280;
     const H: usize = 800;
-    const FRAME_NS_7FPS: i64 = 143_000_000;
-    const FRAMES_LOW_RATE: usize = 120;
+    const FRAME_NS_7FPS: u64 = 143_000_000;
     let focal = 566.5;
     let (cx, cy) = (W as f64 / 2.0, H as f64 / 2.0);
     let cal = CameraCalibration {
@@ -485,7 +483,7 @@ fn the_node_processes_keyframes_at_full_size_and_low_frame_rate() {
         ..CameraCalibration::default()
     };
     let frame_at = |index: usize| -> Arc<FrameLease> {
-        let camera_x = index as f64 * STEP_M;
+        let camera_x = position(index);
         let mut frame = FrameFixture::new(FixtureSize {
             width: W as u32,
             height: H as u32,
@@ -510,15 +508,24 @@ fn the_node_processes_keyframes_at_full_size_and_low_frame_rate() {
                     };
                 }
             });
-        frame.meta_mut().timestamp = index as u64 * FRAME_NS_7FPS as u64;
+        frame.meta_mut().timestamp = index as u64 * FRAME_NS_7FPS;
         Arc::new(frame)
     };
-    let pose = |index: usize| MapPose {
-        estimate: Some(eidos_mapping::PoseEstimate {
-            reference_from_camera: pose_of(index),
-            ..map_pose(index).estimate.expect("posed")
-        }),
-        ..map_pose(index)
+    let pose = |index: usize| {
+        let mut m = map_pose(index);
+        if let Some(estimate) = m.estimate.as_mut() {
+            estimate.reference_from_camera = Se3Transform {
+                rotation: RotationMatrix3 {
+                    m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                },
+                translation: Translation3 {
+                    x: position(index),
+                    y: 0.0,
+                    z: 0.0,
+                },
+            };
+        }
+        m
     };
     // One shot per keyframe: with the default 2 ms budget the first keyframe
     // takes more than these frames (it is progressing, see `pending`).
@@ -531,7 +538,7 @@ fn the_node_processes_keyframes_at_full_size_and_low_frame_rate() {
     let mut state = DenseState::default();
     let mut timing = None;
     let mut meshes = 0;
-    for index in 0..FRAMES_LOW_RATE {
+    for index in 0..frames {
         let (mesh, t, _depth) = dense_map_impl(
             frame_at(index),
             Arc::new(pose(index)),
@@ -543,11 +550,47 @@ fn the_node_processes_keyframes_at_full_size_and_low_frame_rate() {
         meshes += usize::from(mesh.is_some());
         timing = Some(t);
     }
-    let timing = timing.expect("timing");
+    (timing.expect("timing").as_ref().clone(), meshes)
+}
+
+/// Full size and 7 fps, moving 2 cm a frame: keyframes are processed, a mesh
+/// comes out, and nothing is dropped for lack of a neighbour.
+#[test]
+fn the_node_processes_keyframes_at_full_size_and_low_frame_rate() {
+    let (timing, meshes) = full_size_run(|i| i as f64 * STEP_M, 120);
     assert!(timing.keyframes > 0, "no keyframe processed: {timing:?}");
     assert_eq!(timing.dropped_no_neighbour, 0, "{timing:?}");
-    assert!(
-        meshes > 0,
-        "no mesh in {FRAMES_LOW_RATE} frames: {timing:?}"
+    assert!(meshes > 0, "no mesh: {timing:?}");
+}
+
+/// A parked camera (full size, 7 fps) queues no keyframes after the first:
+/// nothing piles up, and nothing is processed.
+#[test]
+fn a_parked_camera_queues_no_keyframes() {
+    // The first posed frame is the only keyframe: it has no earlier keyframe
+    // to compare against. It has no neighbour either, so it is dropped and
+    // counted, and nothing piles up behind it.
+    let (timing, meshes) = full_size_run(|_| 0.0, 120);
+    assert!(timing.arrived <= 1, "{timing:?}");
+    assert!(timing.pending <= 1, "{timing:?}");
+    assert_eq!(timing.processed, 0, "{timing:?}");
+    assert_eq!(timing.dropped_no_neighbour, timing.arrived, "{timing:?}");
+    assert_eq!(meshes, 0);
+}
+
+/// A camera that parks, then moves again, queues keyframes again and
+/// processes them: after the motion resumes a mesh comes out.
+#[test]
+fn keyframes_flow_again_when_a_parked_camera_moves() {
+    // Parked for 40 frames, then 2 cm a frame.
+    let (timing, meshes) = full_size_run(
+        |i| {
+            let moving = i.saturating_sub(40);
+            moving as f64 * STEP_M
+        },
+        160,
     );
+    assert!(timing.keyframes > 0, "no keyframe after motion: {timing:?}");
+    assert!(meshes > 0, "no mesh after motion: {timing:?}");
+    assert!(timing.pending <= 16, "{timing:?}");
 }
