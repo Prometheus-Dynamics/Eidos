@@ -69,6 +69,10 @@ const WINDOW_KEYFRAMES: usize = 8;
 /// while nothing else anchors them.
 const FEATURE_WINDOW_KEYFRAMES: usize = 16;
 const FEATURE_ONLY_FRAMES: usize = 30;
+/// Feature relocalization while lost backs off: the wait doubles after each
+/// failed attempt, from one frame at 120 fps up to a tenth of a second.
+const RELOC_GAP_MIN_NS: i64 = 8_333_333;
+const RELOC_GAP_MAX_NS: i64 = 100_000_000;
 /// A tag corner's pixel noise in the window adjustment: the corner
 /// detector's floor, measured at about 0.3 px. Features keep 1 px.
 const TAG_CORNER_SIGMA_PX: f64 = 0.3;
@@ -1567,6 +1571,9 @@ struct FrontEnd {
     good_matches: Vec<DMatch>,
     row: [u8; 32],
     relocalized: usize,
+    /// Feature relocalization backoff: the next attempt's time and the wait (ns).
+    reloc_due_ns: i64,
+    reloc_gap_ns: i64,
     doubted: usize,
     alternates_carried: Vec<Alternate>,
     loop_edges: Vec<(usize, usize, bool, f64)>,
@@ -1781,6 +1788,8 @@ impl LiveMapper {
                 good_matches: Vec::new(),
                 row: [0u8; 32],
                 relocalized: 0,
+                reloc_due_ns: 0,
+                reloc_gap_ns: 0,
                 doubted: 0,
                 alternates_carried: Vec::new(),
                 loop_edges: Vec::new(),
@@ -2001,6 +2010,8 @@ impl LiveMapper {
             ref mut brief,
             ref mut reloc_corners,
             ref mut reloc_desc,
+            ref mut reloc_due_ns,
+            ref mut reloc_gap_ns,
             ref mut matcher,
             ref mut knn,
             ref mut good_matches,
@@ -2507,7 +2518,7 @@ impl LiveMapper {
                 *boot_chains = next;
             }
         }
-        if initial.is_none() && map_desc.len() >= 50 {
+        if initial.is_none() && map_desc.len() >= 50 && t_ns >= *reloc_due_ns {
             let t_reloc = Instant::now();
             good.detect_frame(&current, &mut *detected)?;
             *detected_frame = Some(frame);
@@ -2563,6 +2574,15 @@ impl LiveMapper {
                 }
             }
             stages.add(frame, "relocalize", t_reloc);
+            if initial.is_none() {
+                // A failed attempt waits twice as long as the one before it.
+                *reloc_gap_ns = (*reloc_gap_ns * 2).clamp(RELOC_GAP_MIN_NS, RELOC_GAP_MAX_NS);
+                *reloc_due_ns = t_ns + *reloc_gap_ns;
+            }
+        }
+        if initial.is_some() {
+            *reloc_gap_ns = 0;
+            *reloc_due_ns = 0;
         }
         // Tags back after a stretch without them close a loop, before this
         // frame's pose is solved: the
