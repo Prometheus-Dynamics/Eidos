@@ -57,6 +57,10 @@ struct Args {
     ticks: Option<String>,
     keyframes: Option<String>,
     budget_ms: Option<f64>,
+    /// Frame period, nanoseconds (the timestamps).
+    frame_ns: i64,
+    /// Refit every this many frames (0: never), for the calibration experiment.
+    calib_every: usize,
     budget_fraction: Option<f64>,
     adaptive: Option<bool>,
     max_pending: Option<u32>,
@@ -85,6 +89,8 @@ fn parse_args() -> Result<Args, BoxError> {
         ticks: None,
         keyframes: None,
         budget_ms: None,
+        frame_ns: 33_333_333,
+        calib_every: 0,
         budget_fraction: None,
         adaptive: None,
         max_pending: None,
@@ -98,6 +104,8 @@ fn parse_args() -> Result<Args, BoxError> {
             "--ticks" => args.ticks = Some(value),
             "--keyframes" => args.keyframes = Some(value),
             "--budget-ms" => args.budget_ms = Some(value.parse()?),
+            "--frame-ns" => args.frame_ns = value.parse()?,
+            "--calib-every" => args.calib_every = value.parse()?,
             "--budget-fraction" => args.budget_fraction = Some(value.parse()?),
             "--adaptive" => args.adaptive = Some(value == "1"),
             "--max-pending" => args.max_pending = Some(value.parse()?),
@@ -352,7 +360,7 @@ fn main() -> Result<(), BoxError> {
             }
             tail += 1;
         }
-        let t_ns = frame_index as i64 * 33_333_333;
+        let t_ns = frame_index as i64 * args.frame_ns;
         let frame = grey_frame(&pixels, args.width, args.height, t_ns as u64);
         let pose = if tail > 0 {
             None
@@ -367,7 +375,14 @@ fn main() -> Result<(), BoxError> {
         );
         host.push_payload(
             "calibration",
-            Payload::owned(CameraCalibration::TYPE_KEY, calibration),
+            Payload::owned(CameraCalibration::TYPE_KEY, {
+                // Experiment: a refit every `calib_every` frames (fx + 0.01 px each time).
+                let mut c = calibration;
+                if args.calib_every > 0 {
+                    c.fx += 0.01 * (frame_index / args.calib_every) as f64;
+                }
+                c
+            }),
         );
         host.tick()
             .map_err(|e| format!("tick {frame_index}: {e}"))?;

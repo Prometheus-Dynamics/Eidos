@@ -831,6 +831,9 @@ pub struct DenseMapper {
     height: usize,
     /// The calibration at sweep size.
     half: Calibration,
+    /// A refit (see [`DenseMapper::set_calibration`]), applied when no keyframe
+    /// is in progress, so a keyframe keeps the calibration it started with.
+    pending_half: Option<Calibration>,
     sweep: PlaneSweep,
     filler: PlaneFill,
     volume: TsdfVolume,
@@ -964,6 +967,15 @@ fn halve(
     Ok(())
 }
 
+/// The calibration of the frames halved `halvings` times (the sweep size).
+fn half_of(calibration: &Calibration, halvings: u32) -> Calibration {
+    let mut half = *calibration;
+    for _ in 0..halvings {
+        half = half_calibration(&half);
+    }
+    half
+}
+
 /// A sweep-size image of `grey` (`width` x `height`) with its pose.
 fn view_of(
     grey: &[u8],
@@ -986,10 +998,7 @@ impl DenseMapper {
         width: usize,
         height: usize,
     ) -> Result<Self, String> {
-        let mut half = *calibration;
-        for _ in 0..config.halvings {
-            half = half_calibration(&half);
-        }
+        let half = half_of(calibration, config.halvings);
         let mut directions = [None; MAX_SWEEP_DIRECTIONS];
         if config.sweep_up {
             directions[0] = Some([0.0, 1.0, 0.0]);
@@ -1027,6 +1036,7 @@ impl DenseMapper {
             width,
             height,
             half,
+            pending_half: None,
             sweep,
             filler: PlaneFill::new(PlaneFillConfig::default()),
             volume,
@@ -1163,6 +1173,22 @@ impl DenseMapper {
         *counted = total;
     }
 
+    /// A new camera calibration (a refit): the volume, the frames, the pending
+    /// keyframes and a keyframe in progress are kept. The new calibration is
+    /// used from the next keyframe on (a keyframe in progress keeps its own).
+    pub fn set_calibration(&mut self, calibration: &Calibration) {
+        self.pending_half = Some(half_of(calibration, self.config.halvings));
+    }
+
+    /// Takes a pending refit in when no keyframe is in progress.
+    fn apply_pending_calibration(&mut self) {
+        if self.active.is_none()
+            && let Some(half) = self.pending_half.take()
+        {
+            self.half = half;
+        }
+    }
+
     /// Feeds one frame (its grey at full size) and its pose, if posed, then
     /// runs the work due: keyframes (up to `keyframes_per_tick` finished),
     /// a freeze of a full submap, and a mesh emit when `mesh_hz` allows. With
@@ -1253,6 +1279,7 @@ impl DenseMapper {
         }
         self.drop_overflow();
 
+        self.apply_pending_calibration();
         let mut report = PushReport::default();
         let mut counted = 0.0;
         let budget = self.budget_ms();
@@ -1302,6 +1329,7 @@ impl DenseMapper {
     /// or of a stream once its frames are in. Keyframes still waiting for
     /// neighbours stay waiting (see [`flush_tail`](Self::flush_tail)).
     pub fn drain(&mut self, t_ns: i64) -> Result<PushReport, String> {
+        self.apply_pending_calibration();
         let mut report = PushReport::default();
         let mut counted = 0.0;
         loop {
@@ -1873,13 +1901,14 @@ struct BuildKey {
     config: DenseConfig,
     width: u32,
     height: u32,
-    calibration: Calibration,
 }
 
 /// `dense.map`'s state: the mapper, its build key and the reused outputs.
 #[derive(Default)]
 pub struct DenseState {
     built: Option<BuildKey>,
+    /// The calibration the mapper uses (a refit replaces it in place).
+    calibration: Option<Calibration>,
     mapper: Option<Box<DenseMapper>>,
     mesh_buffers: TriangleMesh,
     meshes: OutputPool<DenseMesh>,
@@ -1927,18 +1956,21 @@ pub fn dense_map(
         config,
         width: image.width() as u32,
         height: image.height() as u32,
-        calibration: calibration.calibration(),
     };
+    let camera = calibration.calibration();
     if state.built.as_ref() != Some(&key) {
-        let mapper = DenseMapper::new(
-            config,
-            &key.calibration,
-            key.width as usize,
-            key.height as usize,
-        )
-        .map_err(NodeError::Handler)?;
+        // A new config or frame size: a new mapper.
+        let mapper = DenseMapper::new(config, &camera, key.width as usize, key.height as usize)
+            .map_err(NodeError::Handler)?;
         state.mapper = Some(Box::new(mapper));
         state.built = Some(key);
+        state.calibration = Some(camera);
+    } else if state.calibration.as_ref() != Some(&camera) {
+        // A refit (self-calibration): the mapper keeps its volume and its work.
+        if let Some(mapper) = state.mapper.as_mut() {
+            mapper.set_calibration(&camera);
+        }
+        state.calibration = Some(camera);
     }
     let mapper = state.mapper.as_mut().expect("built above");
     let posed = pose.estimate.as_ref().map(|e| e.reference_from_camera);

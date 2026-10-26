@@ -475,6 +475,19 @@ fn full_size_run_with(
     frame_ns: u64,
     budget_ms: f64,
 ) -> (DenseTiming, usize) {
+    full_size_run_refit(position, frames, frame_ns, budget_ms, 0, false)
+}
+
+/// As `full_size_run_with`, and with a calibration refit (fx + 0.01 px) every
+/// `refit_every` frames (0: never), as a self-calibrating host sends them.
+fn full_size_run_refit(
+    position: impl Fn(usize) -> f64,
+    frames: usize,
+    frame_ns: u64,
+    budget_ms: f64,
+    refit_every: usize,
+    stop_when_done: bool,
+) -> (DenseTiming, usize) {
     const W: usize = 1280;
     const H: usize = 800;
     let focal = 566.5;
@@ -551,13 +564,25 @@ fn full_size_run_with(
         let (mesh, t, _depth) = dense_map_impl(
             frame_at(index),
             Arc::new(pose(index)),
-            Some(cal),
+            Some(CameraCalibration {
+                fx: cal.fx
+                    + 0.01
+                        * (index / refit_every.max(1)) as f64
+                        * f64::from(u8::from(refit_every > 0)),
+                ..cal
+            }),
             config,
             &mut state,
         )
         .expect("node tick");
         meshes += usize::from(mesh.is_some());
+        let done = t.keyframes > 0 && meshes > 0;
         timing = Some(t);
+        // With a budget a keyframe takes many ticks (more in a debug build):
+        // stop once one is processed and a mesh is out, within the frame cap.
+        if stop_when_done && done {
+            break;
+        }
     }
     (timing.expect("timing").as_ref().clone(), meshes)
 }
@@ -565,6 +590,10 @@ fn full_size_run_with(
 /// Full size and 7 fps, moving 2 cm a frame: keyframes are processed, a mesh
 /// comes out, and nothing is dropped for lack of a neighbour.
 #[test]
+#[cfg_attr(
+    target_arch = "aarch64",
+    ignore = "full-size frames are too heavy under qemu; the host lane runs it"
+)]
 fn the_node_processes_keyframes_at_full_size_and_low_frame_rate() {
     let (timing, meshes) = full_size_run(|i| i as f64 * STEP_M, 120);
     assert!(timing.keyframes > 0, "no keyframe processed: {timing:?}");
@@ -575,6 +604,10 @@ fn the_node_processes_keyframes_at_full_size_and_low_frame_rate() {
 /// A parked camera (full size, 7 fps) queues no keyframes after the first:
 /// nothing piles up, and nothing is processed.
 #[test]
+#[cfg_attr(
+    target_arch = "aarch64",
+    ignore = "full-size frames are too heavy under qemu; the host lane runs it"
+)]
 fn a_parked_camera_queues_no_keyframes() {
     // The first posed frame is the only keyframe: it has no earlier keyframe
     // to compare against. It has no neighbour either, so it is dropped and
@@ -590,6 +623,10 @@ fn a_parked_camera_queues_no_keyframes() {
 /// A camera that parks, then moves again, queues keyframes again and
 /// processes them: after the motion resumes a mesh comes out.
 #[test]
+#[cfg_attr(
+    target_arch = "aarch64",
+    ignore = "full-size frames are too heavy under qemu; the host lane runs it"
+)]
 fn keyframes_flow_again_when_a_parked_camera_moves() {
     // Parked for 40 frames, then 2 cm a frame.
     let (timing, meshes) = full_size_run(
@@ -610,6 +647,10 @@ fn keyframes_flow_again_when_a_parked_camera_moves() {
 /// keyframes are processed (budget 0, so a keyframe finishes in one tick and
 /// does not depend on the speed of the build).
 #[test]
+#[cfg_attr(
+    target_arch = "aarch64",
+    ignore = "full-size frames are too heavy under qemu; the host lane runs it"
+)]
 fn a_slow_camera_at_120_fps_still_gets_its_neighbours() {
     const FRAME_NS_120FPS: u64 = 8_333_333;
     let slow = |i: usize| i as f64 * 0.002;
@@ -630,4 +671,20 @@ fn a_slow_camera_at_120_fps_still_gets_its_neighbours() {
         timing.dropped_no_neighbour * 2 <= timing.arrived,
         "{timing:?}"
     );
+}
+
+/// A self-calibrating host refits the camera every 20 frames (8.33 ms stamps,
+/// default budget): the mapper must keep its volume and its keyframe in
+/// progress across the refits, so keyframes are processed and a mesh comes out.
+#[test]
+#[cfg_attr(
+    target_arch = "aarch64",
+    ignore = "full-size frames are too heavy under qemu; the host lane runs it"
+)]
+fn keyframes_finish_across_calibration_refits() {
+    const FRAME_NS_120FPS: u64 = 8_333_333;
+    let (timing, meshes) =
+        full_size_run_refit(|i| i as f64 * 0.002, 1500, FRAME_NS_120FPS, 2.0, 20, true);
+    assert!(timing.keyframes > 0, "no keyframe processed: {timing:?}");
+    assert!(meshes > 0, "no mesh: {timing:?}");
 }
