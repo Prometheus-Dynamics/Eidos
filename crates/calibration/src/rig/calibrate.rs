@@ -56,6 +56,7 @@ use crate::{
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+use alloc::collections::BTreeMap;
 use alloc::vec;
 use alloc::vec::Vec;
 
@@ -268,7 +269,41 @@ pub fn calibrate_rig(
     views: &[RigTargetView],
     config: RigCalibrationConfig,
 ) -> Result<RigCalibrationFit, CalibrationSolveError> {
-    solve_rig(cameras, targets, views, config, None)
+    solve_rig(cameras, targets, views, config, None, None)
+}
+
+/// [`calibrate_rig`] with the per-view starting poses kept in `cache`: a view
+/// whose points and pixels were seen by an earlier solve with the same
+/// cameras reuses that solve's starting pose instead of estimating it again.
+/// The result is identical to [`calibrate_rig`]'s; only the time changes.
+/// The cache keeps the views of the latest solve only.
+pub fn calibrate_rig_cached(
+    cameras: &[CameraCalibration],
+    targets: &[RigTarget],
+    views: &[RigTargetView],
+    config: RigCalibrationConfig,
+    cache: &mut RigViewCache,
+) -> Result<RigCalibrationFit, CalibrationSolveError> {
+    solve_rig(cameras, targets, views, config, None, Some(cache))
+}
+
+/// The per-view starting poses of the last cached solve, keyed by the bits of
+/// each view's points and pixels (see [`calibrate_rig_cached`]).
+#[derive(Clone, Debug, Default)]
+pub struct RigViewCache {
+    cameras: Vec<CameraCalibration>,
+    poses: BTreeMap<Vec<u64>, Option<Se3Transform>>,
+}
+
+fn view_key(object: &[Point3], image: &[PixelCoordinate]) -> Vec<u64> {
+    let mut key = Vec::with_capacity(5 * object.len());
+    for p in object {
+        key.extend([p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]);
+    }
+    for p in image {
+        key.extend([p.u.to_bits(), p.v.to_bits()]);
+    }
+    key
 }
 
 /// [`calibrate_rig`] started from an earlier solution `start` instead of
@@ -291,7 +326,7 @@ pub fn calibrate_rig_warm(
     config: RigCalibrationConfig,
     start: &RigCalibrationFit,
 ) -> Result<RigCalibrationFit, CalibrationSolveError> {
-    solve_rig(cameras, targets, views, config, Some(start))
+    solve_rig(cameras, targets, views, config, Some(start), None)
 }
 
 fn solve_rig(
@@ -300,6 +335,7 @@ fn solve_rig(
     views: &[RigTargetView],
     config: RigCalibrationConfig,
     start: Option<&RigCalibrationFit>,
+    mut cache: Option<&mut RigViewCache>,
 ) -> Result<RigCalibrationFit, CalibrationSolveError> {
     let camera_count = cameras.len();
     if config.reference_camera >= camera_count {
@@ -341,6 +377,17 @@ fn solve_rig(
         max_iterations: 30,
         loss: RobustLoss::Huber { delta: 2.0 },
     };
+    // The cache's previous solve is searched; this solve's views replace it.
+    let previous = match cache.as_deref_mut() {
+        Some(cache) => {
+            if cache.cameras.as_slice() != cameras {
+                cache.cameras = cameras.to_vec();
+                cache.poses.clear();
+            }
+            core::mem::take(&mut cache.poses)
+        }
+        None => BTreeMap::new(),
+    };
     let mut used: Vec<UsedView> = Vec::new();
     for (index, view) in views.iter().enumerate() {
         if view.object.len() < config.min_points_per_view.max(4) {
@@ -360,18 +407,30 @@ fn solve_rig(
             continue;
         }
         let calibration = &cameras[view.camera];
-        let Some(initial) = initial_view_poses(&view.object, &view.image, calibration) else {
-            continue;
+        let estimate = || {
+            let initial = initial_view_poses(&view.object, &view.image, calibration)?;
+            initial
+                .into_iter()
+                .flatten()
+                .filter_map(|initial| {
+                    refine_pose_lm(&view.object, &view.image, calibration, initial, refine)
+                })
+                .min_by(|a, b| a.rms_px.total_cmp(&b.rms_px))
+                .map(|result| result.camera_from_object)
         };
-        let Some(camera_from_target) = initial
-            .into_iter()
-            .flatten()
-            .filter_map(|initial| {
-                refine_pose_lm(&view.object, &view.image, calibration, initial, refine)
-            })
-            .min_by(|a, b| a.rms_px.total_cmp(&b.rms_px))
-            .map(|result| result.camera_from_object)
-        else {
+        let camera_from_target = match cache.as_deref_mut() {
+            Some(cache) => {
+                let key = view_key(&view.object, &view.image);
+                let pose = match previous.get(&key) {
+                    Some(&pose) => pose,
+                    None => estimate(),
+                };
+                cache.poses.insert(key, pose);
+                pose
+            }
+            None => estimate(),
+        };
+        let Some(camera_from_target) = camera_from_target else {
             continue;
         };
         used.push(UsedView {

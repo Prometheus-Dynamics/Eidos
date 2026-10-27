@@ -23,12 +23,13 @@ use eidos_calibration::{
     KnownTag, KnownTagPoses, OnlineFrame, OnlineRefineConfig, OnlineRefinement, PixelCoordinate,
     PnpRansacConfig, PnpRefineConfig, Point2, Point3, PoseCovarianceOptions, ProjectionMatrix3x4,
     Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera, RigPoseConfig, RigPoseEstimate,
-    RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RobustLoss, RotationMatrix3,
-    Se3Transform, TagCorners, Translation3, calibrate_rig, calibrate_rig_warm,
-    project_camera_point, project_camera_point_checked, refine_online, refine_online_from,
-    refine_pose_covariance_with, refine_pose_lm, refine_pose_lm_weighted, reprojection_rms,
-    se3_adjoint_covariance, se3_compose, se3_identity, se3_inverse, so3_orthonormalize,
-    solve_pnp_ransac, solve_square_pnp, square_object_corners, triangulate_point, unproject_pixel,
+    RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RigViewCache, RobustLoss,
+    RotationMatrix3, Se3Transform, TagCorners, Translation3, calibrate_rig_cached,
+    calibrate_rig_warm, project_camera_point, project_camera_point_checked, refine_online,
+    refine_online_from, refine_pose_covariance_with, refine_pose_lm, refine_pose_lm_weighted,
+    reprojection_rms, se3_adjoint_covariance, se3_compose, se3_identity, se3_inverse,
+    so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
+    triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
 use eidos_core::{
@@ -1672,6 +1673,8 @@ struct MapState {
     map_runs: Vec<(usize, f64, f64)>,
     /// The tag map's last calibration with the tag ids its targets were.
     rig_fit: Option<(Vec<u32>, RigCalibrationFit)>,
+    /// The tag map's per-view starting poses, kept across solves.
+    rig_views: RigViewCache,
     online_calibration: bool,
     online_runs: Vec<OnlineRun>,
     /// 1-sigma of the intrinsics the map last moved to (`None` before the
@@ -1882,6 +1885,7 @@ impl LiveMapper {
                 ba_ms: Vec::new(),
                 map_runs: Vec::new(),
                 rig_fit: None,
+                rig_views: RigViewCache::default(),
                 online_calibration: config.online_calibration,
                 online_runs: Vec::new(),
                 online_sigma: None,
@@ -5044,6 +5048,7 @@ fn tag_map(
         ref mut map_runs,
         ref mut points,
         ref mut rig_fit,
+        ref mut rig_views,
         ref mut dirty_poses,
         ref mut dirty_points,
         ref mut dirty_tags,
@@ -5115,7 +5120,7 @@ fn tag_map(
             .map(|(old, fit)| remap_fit(fit, old, &ids));
         let solved = match &start {
             Some(start) => calibrate_rig_warm(&[calibration], &targets, &views, config, start),
-            None => calibrate_rig(&[calibration], &targets, &views, config),
+            None => calibrate_rig_cached(&[calibration], &targets, &views, config, rig_views),
         };
         if let Ok(fit) = solved {
             // A tag the optimization moves far from its current pose had
