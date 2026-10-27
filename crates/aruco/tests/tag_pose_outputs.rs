@@ -337,10 +337,12 @@ fn noisy_corners_keep_the_pose_and_the_ambiguity_follows_the_geometry() {
     let mut rng = Rng(0x7a9_0002);
     for calibration in [pinhole(), fisheye()] {
         let lens = calibration.lens_model;
-        let mut frontal_ambiguity = Vec::new();
+        let mut frontal_same_pose = 0;
+        let mut frontal_flips = 0;
+        let mut frontal_flip_ambiguous = 0;
         let mut oblique_ambiguity = Vec::new();
         let mut oblique_rotation = Vec::new();
-        while frontal_ambiguity.len() < 60 || oblique_ambiguity.len() < 60 {
+        while frontal_same_pose + frontal_flips < 60 || oblique_ambiguity.len() < 60 {
             let truth = tag_in_camera(&mut rng, 0.3, (1.0, 4.0), 1.1);
             let incidence = incidence_deg(&truth);
             let frontal = incidence < 10.0;
@@ -355,8 +357,26 @@ fn noisy_corners_keep_the_pose_and_the_ambiguity_follows_the_geometry() {
             let solution = solve_tag(3, &corners, &calibration);
             let ambiguity = solution.ambiguity();
             assert!((0.0..=1.0).contains(&ambiguity), "{lens:?}: {ambiguity}");
-            if frontal && frontal_ambiguity.len() < 60 {
-                frontal_ambiguity.push(ambiguity);
+            if frontal && frontal_same_pose + frontal_flips < 60 {
+                // A head-on tag's two IPPE solutions either converge to one
+                // pose, which reports no ambiguity (`SAME_POSE_DEG` in
+                // eidos-calibration's pnp, 3 degrees), or split into a real
+                // flip that the corners may or may not resolve.
+                let gap = solution.camera_from_tag_alternative().map(|alt| {
+                    rotation_angle_between(&alt.rotation, &solution.camera_from_tag_best().rotation)
+                });
+                match gap {
+                    Some(gap) if gap >= 3f64.to_radians() => {
+                        frontal_flips += 1;
+                        if ambiguity > 0.3 {
+                            frontal_flip_ambiguous += 1;
+                        }
+                    }
+                    _ => {
+                        assert_eq!(ambiguity, 0.0, "{lens:?}: same-pose tag");
+                        frontal_same_pose += 1;
+                    }
+                }
             } else if oblique && oblique_ambiguity.len() < 60 {
                 oblique_ambiguity.push(ambiguity);
                 let rot = rotation_angle_between(
@@ -366,12 +386,17 @@ fn noisy_corners_keep_the_pose_and_the_ambiguity_follows_the_geometry() {
                 oblique_rotation.push(rot.to_degrees());
             }
         }
-        let frontal_median = median(&mut frontal_ambiguity);
         let oblique_median = median(&mut oblique_ambiguity);
         let rotation_median = median(&mut oblique_rotation);
+        // Converged head-on pairs are common enough to test, and nearly every
+        // real flip among them is reported as ambiguous.
         assert!(
-            frontal_median > 0.5,
-            "{lens:?}: fronto-parallel median ambiguity {frontal_median}"
+            frontal_same_pose >= 10,
+            "{lens:?}: {frontal_same_pose} fronto-parallel tags with one pose"
+        );
+        assert!(
+            frontal_flip_ambiguous * 4 >= frontal_flips * 3,
+            "{lens:?}: {frontal_flip_ambiguous} of {frontal_flips} fronto-parallel flips ambiguous"
         );
         assert!(
             oblique_median < 0.2,
