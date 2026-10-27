@@ -228,7 +228,7 @@ pub struct TrackedDetectConfig {
     )]
     pub require_convex: bool,
     #[port(
-        default = 30,
+        default = 38,
         min = 0,
         max = 4000,
         description = "Smallest quad perimeter, in per mille of the frame's larger dimension; 0 turns the gate off.",

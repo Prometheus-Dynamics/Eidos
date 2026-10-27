@@ -217,7 +217,7 @@ pub struct ValidateConfig {
     )]
     pub require_convex: bool,
     #[port(
-        default = 30,
+        default = 38,
         min = 0,
         max = 4000,
         description = "Smallest quad perimeter, in per mille of the frame's larger dimension; 0 turns the gate off."
@@ -265,7 +265,7 @@ impl Default for ValidateConfig {
         Self {
             dictionary: Dictionary::Aruco4x4_50,
             require_convex: true,
-            min_perimeter_permille: 30,
+            min_perimeter_permille: 38,
             min_corner_distance_permille: 50,
             min_distance_to_border: 3,
             error_correction_percent: 60,

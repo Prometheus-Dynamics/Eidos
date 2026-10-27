@@ -391,7 +391,7 @@ the variants) and take a variant by name, case-insensitive, or by index.
 | --- | --- | --- | --- | --- |
 | `dictionary` | enum | `aruco_4x4_50` | | As for decode |
 | `require_convex` | bool | true | | Reject quads that are not strictly convex |
-| `min_perimeter_permille` | int | 30 | 0..=4000 | Of the frame's larger side; 0 turns it off |
+| `min_perimeter_permille` | int | 38 | 0..=4000 | Of the frame's larger side (48 px of perimeter at 1280 wide, a 12 px side); 0 turns it off |
 | `min_corner_distance_permille` | int | 50 | 0..=250 | Of the perimeter; 0 turns it off |
 | `min_distance_to_border` | int | 3 | 0..=1000 | Pixels |
 | `error_correction_percent` | int | 60 | 0..=100 | Of the dictionary's maximum correction |

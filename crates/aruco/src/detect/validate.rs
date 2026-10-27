@@ -6,7 +6,7 @@
 //! | Gate | OpenCV parameter (default) | Here |
 //! |---|---|---|
 //! | Convex quad | `isContourConvex` | `require_convex` |
-//! | Perimeter | `minMarkerPerimeterRate` (0.03) | `min_perimeter_permille` (30) |
+//! | Perimeter | `minMarkerPerimeterRate` (0.03) | `min_perimeter_permille` (38): 48 px of perimeter at 1280 wide, a 12 px side; OpenCV's 0.03 would be 38 px of perimeter |
 //! | Corner spacing | `minCornerDistanceRate` (0.05) | `min_corner_distance_permille` (50) |
 //! | Frame margin | `minDistanceToBorder` (3) | `min_distance_to_border` (3); a corner this close to the edge makes a border candidate, judged by its grid with off-frame cells unknown |
 //! | Corrections | `errorCorrectionRate` (0.6) | `error_correction_percent` (60) |
@@ -40,7 +40,7 @@ pub struct MarkerValidationConfig {
     pub require_convex: bool,
     /// Smallest quad perimeter, in per mille of the frame's larger
     /// dimension; 0 turns the gate off.
-    #[param(default = 30, range(0, 4000))]
+    #[param(default = 38, range(0, 4000))]
     pub min_perimeter_permille: u16,
     /// Smallest distance between neighbouring corners, in per mille of the
     /// perimeter; 0 turns the gate off.
@@ -70,7 +70,7 @@ impl MarkerValidationConfig {
     /// OpenCV-equivalent defaults (see the module table).
     pub const DEFAULT: Self = Self {
         require_convex: true,
-        min_perimeter_permille: 30,
+        min_perimeter_permille: 38,
         min_corner_distance_permille: 50,
         min_distance_to_border: 3,
         error_correction_percent: 60,
