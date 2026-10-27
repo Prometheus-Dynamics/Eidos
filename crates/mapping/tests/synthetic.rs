@@ -299,3 +299,70 @@ fn the_state_reads_coasting_for_the_whole_tagless_coast() {
         assert_eq!(out.status.state, expected, "frame {k}");
     }
 }
+
+#[test]
+fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
+    let cal = camera();
+    let config = || MapperConfig::new(TAG_SIDE, W, H);
+    let mut mapper = LiveMapper::new(config(), CameraSetup::Known(cal));
+    let pixels = blank();
+    for k in 0..30 {
+        let x = -0.5 + 0.03 * k as f64;
+        let tags = detections(x, &[(7, 0.0)]);
+        let view = GreyView {
+            data: &pixels,
+            width: W,
+            height: H,
+            stride: W,
+        };
+        mapper
+            .process(FrameInput::new(k * 33_333_333, view).with_tags(&tags))
+            .expect("a valid frame");
+    }
+    let mut first = Vec::new();
+    mapper.save_map(&mut first).expect("writes to memory");
+
+    let mut loaded =
+        LiveMapper::with_map(config(), &mut first.as_slice()).expect("reads its own map");
+    let mut second = Vec::new();
+    loaded.save_map(&mut second).expect("writes to memory");
+    assert_eq!(first, second, "save, load and save give the same bytes");
+
+    // A new run starts mid-scene: the first frame sees the tag, and the pose
+    // comes from the map's layout, in the map's frame, before any bootstrap.
+    let x = 0.2;
+    let tags = detections(x, &[(7, 0.0)]);
+    let view = GreyView {
+        data: &pixels,
+        width: W,
+        height: H,
+        stride: W,
+    };
+    let out = loaded
+        .process(FrameInput::new(0, view).with_tags(&tags))
+        .expect("a valid frame");
+    assert_eq!(out.frame, 30, "frame numbers continue from the map");
+    let pose = out.pose.expect("the loaded tag poses the first frame");
+    let t = pose.reference_from_camera.translation;
+    assert!((t.x - x).abs() < 0.05, "x {} vs {x}", t.x);
+    assert!((t.z + 1.0).abs() < 0.05, "z {}", t.z);
+    let snapshot = loaded.snapshot();
+    assert_eq!(snapshot.tags.len(), 1);
+    // The saved keyframes stay, and the new run adds its own after them.
+    assert!(snapshot.keyframes.starts_with(&mapper.snapshot().keyframes));
+    assert_eq!(snapshot.keyframes.last(), Some(&30));
+}
+
+#[test]
+fn a_map_for_other_frames_or_tags_is_refused() {
+    let mapper = LiveMapper::new(
+        MapperConfig::new(TAG_SIDE, W, H),
+        CameraSetup::Known(camera()),
+    );
+    let mut bytes = Vec::new();
+    mapper.save_map(&mut bytes).expect("writes to memory");
+    let small = MapperConfig::new(TAG_SIDE, 320, 240);
+    assert!(LiveMapper::with_map(small, &mut bytes.as_slice()).is_err());
+    let other_tags = MapperConfig::new(0.1, W, H);
+    assert!(LiveMapper::with_map(other_tags, &mut bytes.as_slice()).is_err());
+}

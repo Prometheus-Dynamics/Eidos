@@ -100,6 +100,12 @@ struct Args {
     fps: f64,
     /// A known tag layout from a JSON file (see [`load_reference`]).
     reference: Option<String>,
+    /// Writes the map at the end of the run, in the map file format.
+    save_map: Option<String>,
+    /// Starts the mapper from a map file (see `LiveMapper::with_map`).
+    load_map: Option<String>,
+    /// Frames to skip before the run; the run's frame numbers start there.
+    skip: usize,
 }
 
 /// Flips the low bit of one pixel in every 1024, at an offset drawn from the
@@ -156,6 +162,9 @@ fn parse() -> Result<Args, BoxError> {
         noise_seed: None,
         fps: 30.0,
         reference: None,
+        save_map: None,
+        load_map: None,
+        skip: 0,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -178,6 +187,9 @@ fn parse() -> Result<Args, BoxError> {
             "--placement-step-rad" => args.placement_step_rad = value.parse()?,
             "--noise-seed" => args.noise_seed = Some(value.parse()?),
             "--fps" => args.fps = value.parse()?,
+            "--save-map" => args.save_map = Some(value),
+            "--load-map" => args.load_map = Some(value),
+            "--skip" => args.skip = value.parse()?,
             "--reference" => args.reference = Some(value),
             "--pyramid" => {
                 args.pyramid = match value.as_str() {
@@ -523,12 +535,20 @@ fn run(args: Args) -> Result<(), BoxError> {
     if let Some(path) = &args.reference {
         config.reference = Some(load_reference(path)?);
     }
-    let mut mapper = LiveMapper::new(config, setup);
+    let mut mapper = match &args.load_map {
+        Some(path) => LiveMapper::with_map(config, &mut BufReader::new(File::open(path)?))?,
+        None => LiveMapper::new(config, setup),
+    };
     let mut reader = FrameReader::open(&args)?;
     let mut pixels = vec![0u8; size];
+    for _ in 0..args.skip {
+        if !reader.next(&mut pixels) {
+            return Err("--skip past the end of the input".into());
+        }
+    }
     let started = Instant::now();
     let mut build_s = 0.0f64;
-    let mut frame = 0usize;
+    let mut frame = args.skip;
     // Each posed frame's output as the mapper exports it (reference frame),
     // at the time it was made: the covariance a consumer would have had.
     let mut estimates: BTreeMap<usize, (PoseEstimate, bool)> = BTreeMap::new();
@@ -610,9 +630,12 @@ fn run(args: Args) -> Result<(), BoxError> {
             }
         }
         let output = mapper.process(input)?;
+        // The output's frame numbers are the mapper's (a map continues its own;
+        // a cold start with --skip numbers from 0), so the records are keyed by it.
+        let mapped = output.frame;
         for t in output.observed {
             use std::fmt::Write as _;
-            let _ = write!(tag_csv, "{frame},{}", t.id);
+            let _ = write!(tag_csv, "{mapped},{}", t.id);
             for c in &t.corners {
                 let _ = write!(tag_csv, ",{},{}", c.u, c.v);
             }
@@ -620,12 +643,12 @@ fn run(args: Args) -> Result<(), BoxError> {
         }
         let aligned = output.alignment.aligned;
         if let Some(pose) = output.pose {
-            estimates.insert(frame, (pose, aligned));
+            estimates.insert(mapped, (pose, aligned));
         }
         if let Some(w) = output.weak {
             let r = &w.reference_from_camera;
             let mut entry = serde_json::json!({
-                "frame": frame,
+                "frame": mapped,
                 "reference_position": [r.translation.x, r.translation.y, r.translation.z],
                 "reference_rotation": r.rotation.m,
                 "covariance": w.covariance.iter().flatten().copied().collect::<Vec<f64>>(),
@@ -638,7 +661,7 @@ fn run(args: Args) -> Result<(), BoxError> {
                 "rms_px": w.rms_px,
                 "aligned": aligned,
             });
-            entry["frame"] = frame.into();
+            entry["frame"] = mapped.into();
             weak_entries.push(entry);
         }
         frame += 1;
@@ -649,6 +672,12 @@ fn run(args: Args) -> Result<(), BoxError> {
             "companion build (CPU, outside the mapper's time): {:.1} ms per frame",
             1e3 * build_s / frame as f64
         );
+    }
+    if let Some(path) = &args.save_map {
+        let mut out = std::io::BufWriter::new(File::create(path)?);
+        mapper.save_map(&mut out)?;
+        std::io::Write::flush(&mut out)?;
+        eprintln!("map saved to {path} at frame {frame}");
     }
     let run = mapper.finish();
     let MapRun {

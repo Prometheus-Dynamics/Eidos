@@ -17,8 +17,13 @@
 
 mod api;
 mod calibrate;
+mod mapfile;
 mod mapper;
 
 pub use api::*;
 pub use calibrate::{CalibrationConfig, CalibrationStep, TagCalibrator, ViewDiversity};
+pub use mapfile::{
+    Covariance6, DESCRIPTOR_BYTES, FileKeyframe, FilePoint, FileTag, MAP_FILE_MAGIC,
+    MAP_FILE_VERSION, MapFile,
+};
 pub use mapper::{LiveMapper, MapRun, OnlineRun, StageLog, TrajectoryRecord};

@@ -13,6 +13,7 @@ use crate::api::{
     TrackingState, WeakPose,
 };
 use crate::calibrate::{MIN_VIEW_SIDE_PX, VIEW_GAP_S, tag_geometry};
+use crate::mapfile::{FileKeyframe, FilePoint, FileTag, MapFile};
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -36,9 +37,9 @@ use eidos_core::{
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagOutput};
 use eidos_detectors::catalog::TrackedDetectorParams;
 use eidos_estimation::{
-    FactorGraph, LandmarkId, PixelObservation, PoseId, PoseSigma, RigCamera as GraphCamera,
-    Sim3Config, Sim3Constraint, Sim3NodeId, Sim3PoseGraph, Solver, SolverConfig, Timestamp,
-    pose_sigma, reference_pose_covariance, sim3_from_se3,
+    FactorGraph, LandmarkId, LandmarkPrior, PixelObservation, PoseId, PoseSigma,
+    RigCamera as GraphCamera, Sim3Config, Sim3Constraint, Sim3NodeId, Sim3PoseGraph, Solver,
+    SolverConfig, Timestamp, pose_sigma, reference_pose_covariance, sim3_from_se3,
 };
 
 use eidos_features::{
@@ -73,6 +74,9 @@ const FEATURE_ONLY_FRAMES: usize = 30;
 /// failed attempt, from one frame at 120 fps up to a tenth of a second.
 const RELOC_GAP_MIN_NS: i64 = 8_333_333;
 const RELOC_GAP_MAX_NS: i64 = 100_000_000;
+/// Corners a relocalization attempt matches against a loaded map (the
+/// strongest ones): the attempt's cost is its corners times the map's points.
+const RELOC_LOADED_QUERIES: usize = 150;
 /// A tag corner's pixel noise in the window adjustment: the corner
 /// detector's floor, measured at about 0.3 px. Features keep 1 px.
 const TAG_CORNER_SIGMA_PX: f64 = 0.3;
@@ -278,6 +282,40 @@ fn is_box_reduction(parent: GreyView<'_>, child: GreyView<'_>) -> bool {
 
 /// The standard deviations of a pose without a usable covariance (1 m and
 /// 90 deg), as a covariance: the variances of those sigmas.
+/// Nanoseconds since the Unix epoch now (0 when the clock is before it).
+fn created_unix_ns() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64)
+}
+
+/// The prior covariance of a point triangulated from view `a` (camera centre
+/// `centre`, depth `z` along its axis) and a view `baseline` metres away:
+/// one pixel of noise per view, so the lateral sigma is `z / f` and the sigma
+/// along the ray `z^2 / (f baseline)`, with `f` the focal length. The point
+/// and centre are in the map frame; the ray is `point - centre`.
+fn triangulation_covariance(
+    point: Point3,
+    centre: Translation3,
+    z: f64,
+    baseline: f64,
+    focal: f64,
+) -> [[f64; 3]; 3] {
+    let d = [point.x - centre.x, point.y - centre.y, point.z - centre.z];
+    let n = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt().max(1e-12);
+    let u = [d[0] / n, d[1] / n, d[2] / n];
+    let lateral = (z / focal).powi(2);
+    let depth = (z * z / (focal * baseline.max(1e-6))).powi(2);
+    let mut c = [[0.0; 3]; 3];
+    for (i, row) in c.iter_mut().enumerate() {
+        for (j, v) in row.iter_mut().enumerate() {
+            let eye = if i == j { lateral } else { 0.0 };
+            *v = eye + (depth - lateral) * u[i] * u[j];
+        }
+    }
+    c
+}
+
 fn unknown_covariance() -> [[f64; 6]; 6] {
     let mut c = [[0.0; 6]; 6];
     for (i, row) in c.iter_mut().enumerate() {
@@ -961,6 +999,13 @@ struct MapPoint {
     /// 2 px of its sightings after each window adjustment. Tracking uses
     /// every valid point.
     confident: bool,
+    /// The position's covariance in the map frame, metres squared: the
+    /// triangulation's (see `triangulation_covariance`), or the saved prior of
+    /// a loaded point.
+    covariance: [[f64; 3]; 3],
+    /// A point of a loaded map: the window adjustment holds it to its saved
+    /// covariance as a prior, while it refines from new sightings.
+    prior: bool,
 }
 
 /// A pose's solution at one frame: fit, tracked points kept, and its
@@ -1654,6 +1699,13 @@ struct MapState {
     ba_built: bool,
     ba_ms_run: f64,
     pending_calibration: Option<CameraCalibration>,
+    /// Frames a loaded map covers (0 for a fresh run). Its keyframes are held
+    /// fixed by the window adjustment; the frames after it are the run's own.
+    loaded_frames: usize,
+    /// When the map was created, nanoseconds since the Unix epoch, and by what
+    /// (a loaded map keeps its own).
+    created_unix_ns: u64,
+    creator: String,
 }
 
 /// The mapper: its configuration, the front end and the map.
@@ -1855,6 +1907,9 @@ impl LiveMapper {
                 ba_built: false,
                 ba_ms_run: 0.0,
                 pending_calibration: None,
+                loaded_frames: 0,
+                created_unix_ns: created_unix_ns(),
+                creator: format!("eidos-mapping {}", env!("CARGO_PKG_VERSION")),
             },
         }
     }
@@ -1969,6 +2024,11 @@ impl LiveMapper {
         provided: Option<Provided<'_>>,
     ) -> Result<FrameSolve, BoxError> {
         let intrinsics = self.pose_intrinsics();
+        let reloc_queries = if self.map.loaded_frames > 0 {
+            RELOC_LOADED_QUERIES
+        } else {
+            usize::MAX
+        };
         let Self {
             ref rig,
             ref evidence_ranges,
@@ -2523,6 +2583,7 @@ impl LiveMapper {
             good.detect_frame(&current, &mut *detected)?;
             *detected_frame = Some(frame);
             reloc_corners.clone_from(&*detected);
+            reloc_corners.truncate(reloc_queries);
             brief.compute(
                 GreyImage::from_frame(&current)?,
                 &mut *reloc_corners,
@@ -3741,6 +3802,164 @@ impl LiveMapper {
         previous
     }
 
+    /// Writes the whole map to `out` in the map file format (`docs/map-format.md`):
+    /// the camera, the tags with their covariances, the keyframes with their
+    /// poses, and the points that have a descriptor. Map work still queued (see
+    /// [`FrameOutput::pending_map`]) is not in it. Reading the bytes back with
+    /// [`LiveMapper::with_map`] gives a mapper with this map, and saving that
+    /// mapper again gives the same bytes.
+    pub fn save_map(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        out.write_all(&self.map_file().encode())
+    }
+
+    /// A mapper that starts from a map read from `reader` (written by
+    /// [`LiveMapper::save_map`]). The map's frame is the frame the mapper reports
+    /// in. Its tags and keyframes are fixed and its points refine from new
+    /// sightings, each held to its saved covariance as a prior. Frame numbers
+    /// continue from the map's frame count, and the mapper relocalizes against
+    /// the map's tags and descriptors before it bootstraps anything. The camera
+    /// is the map's; `config` must have the map's image size and tag size.
+    pub fn with_map(
+        config: MapperConfig,
+        reader: &mut impl std::io::Read,
+    ) -> Result<Self, MapError> {
+        let mut bytes = Vec::new();
+        reader
+            .read_to_end(&mut bytes)
+            .map_err(|e| MapError::InvalidInput(format!("map file: read failed: {e}")))?;
+        let file = MapFile::decode(&bytes)
+            .map_err(|e| MapError::InvalidInput(format!("map file: {e}")))?;
+        if (file.width as usize, file.height as usize) != (config.width, config.height) {
+            return Err(MapError::InvalidInput(format!(
+                "map file: built for {}x{} frames, the mapper runs at {}x{}",
+                file.width, file.height, config.width, config.height
+            )));
+        }
+        if file.tag_size_m != config.tag_size_m {
+            return Err(MapError::InvalidInput(format!(
+                "map file: tags of {} m, the mapper's are {} m",
+                file.tag_size_m, config.tag_size_m
+            )));
+        }
+        let mut this = Self::new(config, CameraSetup::Known(file.camera));
+        this.calibration_info = file.calibration;
+        let map = &mut this.map;
+        map.created_unix_ns = file.created_unix_ns;
+        map.creator = file.creator;
+        map.loaded_frames = file.frame_count as usize;
+        map.reference_from_map = file.reference_from_map;
+        map.alignment = file.alignment;
+        map.alignment_cov = file.alignment_covariance;
+        map.reference_tag = file.reference_tag;
+        map.walk = file.walk;
+        for t in file.tags {
+            map.tags.insert(t.id, (t.pose, t.placed as usize));
+            map.tag_cov.insert(t.id, t.covariance);
+        }
+        for k in file.keyframes {
+            let frame = k.frame as usize;
+            map.keyframes.push(frame);
+            map.poses.insert(frame, k.pose);
+            map.cov_of.insert(frame, k.covariance);
+        }
+        for p in file.points {
+            let id = map.points.len();
+            map.points.push(MapPoint {
+                observations: p.observations,
+                p: Point3 {
+                    x: p.position[0],
+                    y: p.position[1],
+                    z: p.position[2],
+                },
+                created: p.created as usize,
+                grey: p.grey,
+                valid: true,
+                confident: p.confident,
+                covariance: p.covariance,
+                prior: true,
+            });
+            map.map_desc
+                .push_bytes(&p.descriptor)
+                .map_err(MapError::internal)?;
+            map.desc_point.push(id);
+        }
+        this.front.frame = file.frame_count as usize;
+        Ok(this)
+    }
+
+    /// The map as file data: the state's map frame, with the points that have
+    /// a descriptor renumbered in creation order.
+    fn map_file(&self) -> MapFile {
+        let map = &self.map;
+        let mut row_of = vec![None; map.points.len()];
+        for (row, &point) in map.desc_point.iter().enumerate() {
+            if let Some(slot) = row_of.get_mut(point) {
+                *slot = Some(row);
+            }
+        }
+        let mut points = Vec::new();
+        for (id, p) in map.points.iter().enumerate() {
+            let Some(row) = row_of[id] else { continue };
+            if !p.valid {
+                continue;
+            }
+            let mut descriptor = [0u8; 32];
+            map.map_desc.row_bytes(row, &mut descriptor);
+            points.push(FilePoint {
+                position: [p.p.x, p.p.y, p.p.z],
+                observations: p.observations,
+                grey: p.grey,
+                confident: p.confident,
+                created: p.created as u64,
+                covariance: p.covariance,
+                descriptor,
+            });
+        }
+        let keyframes = map
+            .keyframes
+            .iter()
+            .filter_map(|&frame| {
+                Some(FileKeyframe {
+                    frame: frame as u64,
+                    pose: *map.poses.get(&frame)?,
+                    covariance: map
+                        .cov_of
+                        .get(&frame)
+                        .copied()
+                        .unwrap_or_else(unknown_covariance),
+                })
+            })
+            .collect();
+        let tags = map
+            .tags
+            .iter()
+            .map(|(&id, &(pose, placed))| FileTag {
+                id,
+                placed: placed as u64,
+                pose,
+                covariance: map.tag_cov.get(&id).copied().unwrap_or([[0.0; 6]; 6]),
+            })
+            .collect();
+        MapFile {
+            created_unix_ns: map.created_unix_ns,
+            creator: map.creator.clone(),
+            width: self.width as u32,
+            height: self.height as u32,
+            tag_size_m: self.side,
+            camera: self.calibration,
+            calibration: self.calibration_info,
+            reference_from_map: map.reference_from_map,
+            alignment: map.alignment,
+            alignment_covariance: map.alignment_cov,
+            reference_tag: map.reference_tag,
+            walk: map.walk,
+            frame_count: self.front.frame as u64,
+            tags,
+            keyframes,
+            points,
+        }
+    }
+
     pub fn snapshot(&self) -> MapSnapshot {
         let to_ref = self.map.reference_from_map;
         let trajectory = self
@@ -4381,6 +4600,7 @@ fn commit_job(
         let confident =
             cos_parallax <= (5.0f64).to_radians().cos() && in_a.z <= 6.0 && in_b.z <= 6.0;
         let (x, y) = (p1.u as usize, p1.v as usize);
+        let focal = 0.5 * (calibration.intrinsics.fx + calibration.intrinsics.fy);
         points.push(MapPoint {
             observations: 0,
             p: point,
@@ -4388,6 +4608,14 @@ fn commit_job(
             grey: image.data()[y.min(height - 1) * image.stride() + x.min(width - 1)],
             valid: true,
             confident,
+            covariance: triangulation_covariance(
+                point,
+                a.translation,
+                in_a.z,
+                distance(a.translation, b.translation),
+                focal,
+            ),
+            prior: false,
         });
         t.point = Some(points.len() - 1);
         dirty_points.push(points.len() - 1);
@@ -4430,6 +4658,7 @@ fn window_build(
     ctx: &MapCtx,
     frame: usize,
 ) -> Result<(), BoxError> {
+    let loaded_frames = map.loaded_frames;
     let FrontEnd {
         ref mut tracks,
         ref mut keyframe_sightings,
@@ -4479,7 +4708,9 @@ fn window_build(
         ba_poses.clear();
         for (n, &f) in window.iter().enumerate() {
             let id = graph.add_pose(poses[&f]);
-            if n == 0 {
+            // The oldest keyframe anchors the window, and a loaded map's
+            // keyframes are its fixed frame: their poses are known.
+            if n == 0 || f < loaded_frames {
                 graph.set_pose_fixed(id, true)?;
             }
             ba_poses.push((f, id));
@@ -4502,6 +4733,17 @@ fn window_build(
                 Some(id) => id,
                 None => {
                     let id = graph.add_landmark(points[p].p);
+                    // A loaded point refines from new sightings, held to its
+                    // saved covariance (a run's own points carry none).
+                    if points[p].prior
+                        && let Some(prior) = LandmarkPrior::from_covariance(
+                            Timestamp::from_nanos(0),
+                            points[p].p,
+                            points[p].covariance,
+                        )
+                    {
+                        graph.add_landmark_prior(id, prior, RobustLoss::Huber { delta: 2.0 })?;
+                    }
                     ba_points[p] = Some(id);
                     id
                 }

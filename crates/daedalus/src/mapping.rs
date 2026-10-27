@@ -7,7 +7,10 @@
 //!
 //! Inputs: `frame` (required); `calibration` (`eidos:camera_calibration`),
 //! `extrinsics` (`eidos:camera_extrinsics`) and `layout` (the known tag poses,
-//! `eidos:known_tag_poses`) are optional. `detections`, `rejected` and
+//! `eidos:known_tag_poses`) are optional. `map` (`eidos:bytes`, a map file of
+//! `docs/map-format.md`) starts the mapper from a saved map, with the camera
+//! the map holds (no self-calibration runs); `save` (`bool`) written `true`
+//! on a tick saves the map as it stands after that tick, on its rising edge. `detections`, `rejected` and
 //! `refined_corners` are the outputs of an ArUco detector (`detectors.tracked_detect`
 //! or the detector group): they are taken together, the mapper's own detector
 //! runs when none is connected, and `detections` is required when either of the
@@ -48,6 +51,8 @@
 //!   times a second on the frame timestamps (`None` between). A snapshot starts
 //!   a new log.
 //! - `timing` (`eidos:map_timing`): per-frame and per-stage milliseconds.
+//! - `saved_map` (`eidos:bytes`): the map file of a save request, on the tick
+//!   of the request (absent otherwise, and while the self-calibration runs).
 //!
 //! The node is stateful and not `shareable`: the mapper owns its map.
 
@@ -70,7 +75,8 @@ use serde::{Deserialize, Serialize};
 use crate::aruco::Dictionary;
 use crate::support::{OutputPool, frame_size, node_error, wait_complete};
 use crate::types::{
-    CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, RefinedCorners, RejectedMarkers,
+    Bytes, CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, RefinedCorners,
+    RejectedMarkers,
 };
 
 pub const MAP_POINTS_TYPE_KEY: &str = "eidos:map_points";
@@ -1159,6 +1165,23 @@ struct BuildKey {
     prior: Option<eidos_calibration::CameraPrior>,
     layout: Option<KnownTagPoses>,
     extrinsics: Option<CameraExtrinsics>,
+    /// A saved map to start from (compared by identity: a new map is a new run).
+    map: Option<Arc<Bytes>>,
+}
+
+/// Whether two optional maps are the same input (the same buffer, not equal bytes).
+fn same_map(a: &Option<Arc<Bytes>>, b: &Option<Arc<Bytes>>) -> bool {
+    match (a, b) {
+        (None, None) => true,
+        (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+        _ => false,
+    }
+}
+
+/// The mapper a saved map starts (`LiveMapper::with_map`): the camera and the
+/// map come from the file, the settings from the node's config.
+fn load_mapper(key: &BuildKey, map: &Bytes) -> Result<mapping::LiveMapper, NodeError> {
+    mapping::LiveMapper::with_map(mapper_config(key), &mut map.bytes.as_slice()).map_err(map_error)
 }
 
 /// Where the node is in its run.
@@ -1190,6 +1213,8 @@ enum Phase {
 #[derive(Default)]
 pub struct MappingState {
     phase: Phase,
+    /// The `save` input on the last tick, for its rising edge.
+    save_high: bool,
     built: Option<BuildKey>,
     /// Frames since the last build.
     frame: u64,
@@ -1442,9 +1467,11 @@ fn log_output(
         "refined_corners",
         "extrinsics",
         "layout",
+        "map",
+        "save",
         config = MappingConfig
     ),
-    outputs("pose", "delta", "snapshot", "timing", "delta_log"),
+    outputs("pose", "delta", "snapshot", "timing", "delta_log", "saved_map"),
     state(MappingState)
 )]
 #[allow(clippy::type_complexity)]
@@ -1456,6 +1483,8 @@ pub fn mapping_live_map(
     refined_corners: Option<Arc<RefinedCorners>>,
     extrinsics: Option<CameraExtrinsics>,
     layout: Option<KnownTagPoses>,
+    map: Option<Arc<Bytes>>,
+    save: Option<bool>,
     config: MappingConfig,
     state: &mut MappingState,
 ) -> Result<
@@ -1465,6 +1494,7 @@ pub fn mapping_live_map(
         Option<Arc<MapSnapshot>>,
         Arc<MapTiming>,
         Arc<MapDeltaLog>,
+        Option<Arc<Bytes>>,
     ),
     NodeError,
 > {
@@ -1500,6 +1530,7 @@ pub fn mapping_live_map(
             && key.prior == prior
             && key.layout == layout
             && key.extrinsics == extrinsics
+            && same_map(&key.map, &map)
     });
     if !same {
         let key = BuildKey {
@@ -1511,6 +1542,7 @@ pub fn mapping_live_map(
             prior,
             layout,
             extrinsics,
+            map: map.clone(),
         };
         state.phase = Phase::Idle;
         state.built = Some(key);
@@ -1527,8 +1559,14 @@ pub fn mapping_live_map(
     let tags = external.then_some(&state.tags);
 
     if matches!(state.phase, Phase::Idle) {
-        state.phase = match key.calibration {
-            Some(calibration) => Phase::Mapping {
+        state.phase = match (&key.map, key.calibration) {
+            (Some(map), _) => Phase::Mapping {
+                mapper: Box::new(load_mapper(&key, map)?),
+                refiner: None,
+                revision: 0,
+                converged: false,
+            },
+            (None, Some(calibration)) => Phase::Mapping {
                 mapper: Box::new(mapping::LiveMapper::new(
                     mapper_config(&key),
                     mapping::CameraSetup::Known(calibration.calibration()),
@@ -1537,7 +1575,7 @@ pub fn mapping_live_map(
                 revision: 0,
                 converged: false,
             },
-            None => calibrating(&key, t_ns),
+            (None, None) => calibrating(&key, t_ns),
         };
     }
 
@@ -1611,7 +1649,7 @@ pub fn mapping_live_map(
             },
         )?;
         let delta_log = log_output(&mut state.logs, &state.log, &mut state.log_scratch)?;
-        return Ok((pose, delta, None, timing, delta_log));
+        return Ok((pose, delta, None, timing, delta_log, None));
     }
 
     let Phase::Mapping {
@@ -1699,6 +1737,19 @@ pub fn mapping_live_map(
         },
     )?;
 
+    // A save request (the rising edge of `save`) takes the map as it stands.
+    let saving = save.unwrap_or(false);
+    let rising = saving && !state.save_high;
+    state.save_high = saving;
+    let saved = if rising {
+        let mut bytes = Vec::new();
+        mapper
+            .save_map(&mut bytes)
+            .map_err(|e| NodeError::Handler(format!("saving the map: {e}")))?;
+        Some(Arc::new(Bytes { bytes }))
+    } else {
+        None
+    };
     // The snapshot is taken once `out` (which borrows the mapper) is done.
     let due = config.snapshot_hz > 0.0
         && state
@@ -1717,7 +1768,7 @@ pub fn mapping_live_map(
     if let Some(snapshot) = &snapshot {
         state.log.reset(snapshot.snapshot.seq);
     }
-    Ok((pose, delta, snapshot, timing, delta_log))
+    Ok((pose, delta, snapshot, timing, delta_log, saved))
 }
 
 #[cfg(test)]
@@ -1734,6 +1785,7 @@ mod tests {
             prior: None,
             layout: None,
             extrinsics: None,
+            map: None,
         }
     }
 

@@ -174,7 +174,7 @@ fn run_with(frames: usize, layout: Option<KnownTagPoses>, config: MappingConfig)
     let calibration = Some(calibration());
     (0..frames)
         .map(|index| {
-            let (pose, delta, snapshot, _timing, log) = mapping_live_map_impl(
+            let (pose, delta, snapshot, _timing, log, _saved) = mapping_live_map_impl(
                 frame(index),
                 calibration,
                 None,
@@ -182,6 +182,8 @@ fn run_with(frames: usize, layout: Option<KnownTagPoses>, config: MappingConfig)
                 None,
                 None,
                 layout.clone(),
+                None,
+                None,
                 config,
                 &mut state,
             )
@@ -194,6 +196,61 @@ fn run_with(frames: usize, layout: Option<KnownTagPoses>, config: MappingConfig)
 /// Runs `frames` ticks with the test config.
 fn run(frames: usize, layout: Option<KnownTagPoses>) -> Vec<Tick> {
     run_with(frames, layout, config())
+}
+
+/// A saved map starts a run that poses on its first frame: the run saves on
+/// the rising edge of `save` (once, not on every tick it stays high), and a
+/// new run given the bytes poses from the map's tags with no calibration input.
+#[test]
+fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
+    let mut state = MappingState::default();
+    let mut saved = Vec::new();
+    for index in 0..12 {
+        // `save` high from frame 9 on: one save, at its rising edge.
+        let save = Some(index >= 9);
+        let (_, _, _, _, _, out) = mapping_live_map_impl(
+            frame(index),
+            Some(calibration()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            save,
+            config(),
+            &mut state,
+        )
+        .expect("tick");
+        if let Some(bytes) = out {
+            saved.push(bytes);
+        }
+    }
+    assert_eq!(saved.len(), 1, "one save on the rising edge");
+    let map = saved.pop().expect("saved");
+    assert!(!map.bytes.is_empty());
+
+    let mut loaded = MappingState::default();
+    let (pose, _delta, snapshot, _timing, _log, out) = mapping_live_map_impl(
+        frame(12),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(Arc::clone(&map)),
+        None,
+        config(),
+        &mut loaded,
+    )
+    .expect("first tick of the loaded run");
+    assert!(out.is_none());
+    // The map's tag places the first frame: the relocalized state, not a bootstrap.
+    assert_eq!(pose.state, "relocalized", "reason: {}", pose.reason);
+    assert!(pose.estimate.is_some(), "posed on the first frame");
+    let snapshot = snapshot.expect("the first tick takes a snapshot");
+    assert_eq!(snapshot.snapshot.tags.len(), TAG_CENTRES.len());
 }
 
 /// The mapper's delta of a node delta (the records, as the node emits them).
@@ -369,6 +426,8 @@ fn the_camera_is_reported_known_or_estimated() {
             None,
             None,
             None,
+            None,
+            None,
             config,
             &mut state,
         )
@@ -517,6 +576,8 @@ fn rejected_markers_need_their_detections() {
         Some(calibration()),
         None,
         Some(Arc::new(RejectedMarkers::default())),
+        None,
+        None,
         None,
         None,
         None,

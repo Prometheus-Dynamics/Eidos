@@ -887,11 +887,24 @@ rate-limited snapshot of the whole map, and the tick's timing.
 | `detections`, `rejected`, `refined_corners` | `eidos:detections`, `eidos:rejected_markers`, `eidos:refined_corners` (optional) | the outputs of `detectors.tracked_detect` (or the detector group), taken together; `detections` is required when either of the others is connected |
 | `extrinsics` | `eidos:camera_extrinsics` (optional) | `rig_from_camera`; adds `rig` to the pose |
 | `layout` | `eidos:known_tag_poses` (optional) | known tag poses; the map aligns to them once two placed tags match |
+| `map` | `eidos:bytes` (optional) | a saved map (`docs/map-format.md`): the mapper starts from it, with the map's camera, and no self-calibration runs. A new buffer (not an equal one) is a new run |
+| `save` | `bool` (optional) | a rising edge saves the map as it stands after that tick (see below) |
 | `pose` | `eidos:map_pose` | the frame's `state` and `reason`; `valid` and `pose` when posed |
 | `delta` | `eidos:map_delta` | this tick's point changes, removed ids, keyframes, trajectory and tag records (`id`, `pose`, `placed`, `placement_covariance`), loop corrections |
 | `snapshot` | `eidos:map_snapshot` | the whole map, at most `snapshot_hz` times a second on the frame timestamps (absent between) |
 | `timing` | `eidos:map_timing` | `frame_ms`, `map_ms` and the per-stage milliseconds of the tick |
 | `delta_log` | `eidos:map_delta_log` | the deltas since the last snapshot, merged into one, every tick (see below) |
+| `saved_map` | `eidos:bytes` | the map file of a save request, on the tick of the request (absent otherwise, and while the self-calibration runs) |
+
+Saved maps. A map is saved on the rising edge of `save`: the tick then gives
+`saved_map`, the whole map in the format of `docs/map-format.md`. The same
+bytes start a later run through `map`, so an FRC robot can build a field map in
+practice, keep the bytes, and localize at match start before it sees a tag. A
+loaded run relocalizes on its first frames (a visible tag of the map, else the
+frame's descriptors against the map's points), and its first snapshot is the
+loaded map. Its points refine from new sightings, held to their saved
+covariances; its keyframes and the first new keyframe anchor it. Frame numbers
+continue from the map's frame count. The host keeps the bytes (a file, say).
 
 `pose.calibration` (`eidos:map_pose`) says where the camera came from and how
 settled it is: `estimated` (the node self-calibrated it), `rms_px`, `views` and
