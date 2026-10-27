@@ -62,11 +62,24 @@ pub(crate) fn census_planes(
     radius: usize,
     out: &mut Vec<u8>,
 ) {
-    let stride = width + 2 * radius;
     out.clear();
     out.resize(census_bits(radius) as usize * width * height, 0);
+    census_planes_rows(padded, width, height, radius, 0..height, out);
+}
+
+/// The census planes of the rows `rows` of an image, into `out` (sized by
+/// the first band: [`census_planes`]).
+pub(crate) fn census_planes_rows(
+    padded: &[u8],
+    width: usize,
+    height: usize,
+    radius: usize,
+    rows: core::ops::Range<usize>,
+    out: &mut [u8],
+) {
+    let stride = width + 2 * radius;
     for (plane, (dy, dx)) in window_offsets(radius).enumerate() {
-        for y in 0..height {
+        for y in rows.clone() {
             let centre = &padded[(y + radius) * stride + radius..][..width];
             let at = (y as isize + radius as isize + dy) as usize * stride;
             let neighbour = &padded[(at as isize + radius as isize + dx) as usize..][..width];

@@ -33,7 +33,7 @@ use eidos_core::prelude::*;
 use crate::EidosResult;
 use crate::census::{
     MAX_CENSUS_RADIUS, box_merge_seen, box_span_sums, census_bits, census_distances, census_planes,
-    census_words, pad_into, replicate_border,
+    census_planes_rows, census_words, pad_into, replicate_border,
 };
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::GreyImage;
@@ -302,6 +302,8 @@ enum Stage {
     Idle,
     /// The coarse sweep of a coarse-to-fine sweep, one unit at a time.
     Coarse,
+    /// The reference's census planes, a band of rows a unit.
+    Reference,
     /// A plane family's set-up (its dots, plane ranges and grids).
     Prologue,
     /// The family's planes, one unit each.
@@ -356,6 +358,16 @@ struct Run {
     plane_row: usize,
     /// The census rows of the view in turn, after its warp rows.
     census_row: usize,
+    /// The family's set-up, in phases (see the prologue's arm): the phase,
+    /// the next row of it, and the window offsets' running total and widest
+    /// window.
+    /// The reference census's next row, and the stage it returns to.
+    reference_row: usize,
+    after_reference: Stage,
+    pro_phase: usize,
+    pro_row: usize,
+    pro_total: usize,
+    pro_widest: usize,
     aggregated: usize,
     row: usize,
     valid: usize,
@@ -626,7 +638,9 @@ impl PlaneSweep {
                 &mut self.ref_words,
             );
         }
-        if warp_planes {
+        // The warp's reference census is taken when the words are not: its
+        // census reads the padded reference, which the words overwrite.
+        if warp_planes && words {
             census_planes(&self.padded, width, height, radius, &mut self.ref_planes);
         }
         if words {
@@ -736,6 +750,12 @@ impl PlaneSweep {
                 .extend(neighbours.iter().map(|n| n.reference_from_camera));
             self.run.stage = Stage::Coarse;
         }
+        if warp_planes && !words {
+            // The reference census in row bands, before the first unit that
+            // reads it.
+            self.run.after_reference = self.run.stage;
+            self.run.stage = Stage::Reference;
+        }
         Ok(())
     }
 
@@ -787,30 +807,100 @@ impl PlaneSweep {
                     units -= 1;
                     self.coarse_unit()?;
                 }
+                Stage::Reference => {
+                    units -= 1;
+                    let rows_end = (self.run.reference_row + PLANE_ROWS).min(height);
+                    let rows = self.run.reference_row..rows_end;
+                    if rows.start == 0 {
+                        self.ref_planes.clear();
+                        self.ref_planes
+                            .resize(census_bits(config.census_radius) as usize * pixels, 0);
+                    }
+                    census_planes_rows(
+                        &self.padded,
+                        width,
+                        height,
+                        config.census_radius,
+                        rows,
+                        &mut self.ref_planes,
+                    );
+                    if rows_end == height {
+                        self.run.reference_row = 0;
+                        self.run.stage = self.run.after_reference;
+                    } else {
+                        self.run.reference_row = rows_end;
+                    }
+                }
                 Stage::Prologue => {
                     units -= 1;
-                    // The family's inverse-depth dots, its plane ranges and
-                    // its cost volume and control grids.
-                    let normal = self.run.families[self.run.family];
-                    self.dots.clear();
-                    self.dots.extend(
-                        self.rays
-                            .rays
-                            .iter()
-                            .map(|r| normal[0] * r[0] + normal[1] * r[1] + normal[2]),
-                    );
-                    self.plane_ranges(width, height, planes, &config);
-                    self.set_windows(width, height);
-                    self.planar.clear();
-                    self.planar.resize(self.band_total, UNSEEN_COST);
-                    self.lower.clear();
-                    self.lower.resize(self.run.views * grid_len, [f32::NAN; 2]);
-                    self.upper.clear();
-                    self.upper.resize(self.run.views * grid_len, [f32::NAN; 2]);
-                    self.run.lower_plane = 0;
-                    self.run.upper_plane = usize::MAX;
-                    self.run.plane = 0;
-                    self.run.stage = Stage::Planes;
+                    // The family's set-up in units of rows: its inverse-depth
+                    // dots (phase 0), its plane ranges (1: the coarse band's
+                    // tiles, 2: the tiles' ranges, 3: each pixel's window),
+                    // the window offsets (4), then the planar buffers (5).
+                    let pixels = width * height;
+                    let rows_end = (self.run.pro_row + PLANE_ROWS).min(height);
+                    let rows = self.run.pro_row..rows_end;
+                    let phase = self.run.pro_phase;
+                    match phase {
+                        0 => {
+                            let normal = self.run.families[self.run.family];
+                            if rows.start == 0 {
+                                self.dots.clear();
+                                self.dots.resize(pixels, 0.0);
+                            }
+                            for i in rows.start * width..rows.end * width {
+                                let r = self.rays.rays[i];
+                                self.dots[i] = normal[0] * r[0] + normal[1] * r[1] + normal[2];
+                            }
+                        }
+                        1 => self.plane_tiles(width, height, planes, &config, rows.clone()),
+                        2 => self.plane_tiles_finish(planes),
+                        3 => self.plane_windows(width, height, rows.clone()),
+                        4 => {
+                            if rows.start == 0 {
+                                self.run.pro_total = 0;
+                                self.run.pro_widest = 0;
+                            }
+                            let (mut total, mut widest) = (self.run.pro_total, self.run.pro_widest);
+                            self.window_offsets(
+                                width,
+                                height,
+                                rows.clone(),
+                                &mut total,
+                                &mut widest,
+                            );
+                            self.run.pro_total = total;
+                            self.run.pro_widest = widest;
+                            if rows_end == height {
+                                self.band_stride = widest.max(1);
+                                self.band_total = total;
+                            }
+                        }
+                        _ => {
+                            self.planar.clear();
+                            self.planar.resize(self.band_total, UNSEEN_COST);
+                            self.lower.clear();
+                            self.lower.resize(self.run.views * grid_len, [f32::NAN; 2]);
+                            self.upper.clear();
+                            self.upper.resize(self.run.views * grid_len, [f32::NAN; 2]);
+                            self.run.lower_plane = 0;
+                            self.run.upper_plane = usize::MAX;
+                            self.run.plane = 0;
+                            self.run.pro_phase = 0;
+                            self.run.pro_row = 0;
+                            self.run.stage = Stage::Planes;
+                        }
+                    }
+                    // A phase's rows are done: the next phase starts (the
+                    // planar buffers are one unit, the tile ranges' finish too).
+                    if phase == 2 || phase == 5 || rows_end == height {
+                        if phase != 5 {
+                            self.run.pro_phase += 1;
+                        }
+                        self.run.pro_row = 0;
+                    } else {
+                        self.run.pro_row = rows_end;
+                    }
                 }
                 Stage::Planes => {
                     units -= 1;
@@ -1204,52 +1294,59 @@ impl PlaneSweep {
     /// The cost volume's layout for the windows (`pix_base`, `pix_len`, set
     /// by `plane_ranges`): each pixel's costs start at `pix_off`, and the
     /// stride is the longest window.
-    fn set_windows(&mut self, width: usize, height: usize) {
-        self.band_stride = self
-            .pix_len
-            .iter()
-            .map(|&n| usize::from(n))
-            .max()
-            .unwrap_or(0)
-            .max(1);
-        self.pix_off.clear();
-        self.pix_off.resize(width * height, 0);
-        let mut total = 0;
-        for (off, &len) in self.pix_off.iter_mut().zip(&self.pix_len) {
-            *off = total;
-            total += usize::from(len);
+    /// The window offsets of the pixels of `rows`: each pixel's offset is the
+    /// running total of the windows before it (`total`), and `widest` is the
+    /// largest window.
+    fn window_offsets(
+        &mut self,
+        width: usize,
+        height: usize,
+        rows: core::ops::Range<usize>,
+        total: &mut usize,
+        widest: &mut usize,
+    ) {
+        if rows.start == 0 {
+            self.pix_off.clear();
+            self.pix_off.resize(width * height, 0);
         }
-        self.band_total = total;
+        for i in rows.start * width..rows.end * width {
+            self.pix_off[i] = *total;
+            *total += usize::from(self.pix_len[i]);
+            *widest = (*widest).max(usize::from(self.pix_len[i]));
+        }
     }
 
-    /// Per tile, the planes of the current family its pixels search: the
-    /// band around each pixel's coarse depth, or every plane where there is
-    /// no coarse depth (or no band). A tile's pixels all search its band (the
-    /// union of their bands), so the label window of each pixel is its tile's
-    /// (`pix_base`, `pix_len`).
-    fn plane_ranges(
+    /// The tile ranges of the current family, phase 1: the tiles' bounds start
+    /// empty (or full, without a coarse band), and the coarse band's rows
+    /// widen them (`rows`).
+    fn plane_tiles(
         &mut self,
         width: usize,
         height: usize,
         planes: usize,
         config: &PlaneSweepConfig,
+        rows: core::ops::Range<usize>,
     ) {
         let tiles_x = width.div_ceil(TILE);
         let tiles = tiles_x * height.div_ceil(TILE);
-        self.tile_lo.clear();
-        self.tile_lo.resize(tiles, 0);
-        self.tile_hi.clear();
-        self.tile_hi.resize(tiles, planes - 1);
+        if rows.start == 0 {
+            self.tile_lo.clear();
+            self.tile_lo.resize(tiles, 0);
+            self.tile_hi.clear();
+            self.tile_hi.resize(tiles, planes - 1);
+            if self.band.is_some() {
+                self.tile_lo.fill(planes);
+                self.tile_hi.fill(0);
+                self.tile_rays.clear();
+                self.tile_rays.resize(tiles, false);
+            }
+        }
         if let Some(band) = self.band {
-            self.tile_lo.fill(planes);
-            self.tile_hi.fill(0);
-            self.tile_rays.clear();
-            self.tile_rays.resize(tiles, false);
             let (cw, ch) = (self.coarse_out.width(), self.coarse_out.height());
             let (far, near) = (1.0 / config.max_depth, 1.0 / config.min_depth);
             let scale = (planes - 1) as f64 / (near - far);
             let last = planes - 1;
-            for y in 0..height {
+            for y in rows {
                 for x in 0..width {
                     let i = y * width + x;
                     let dot = self.dots[i];
@@ -1272,20 +1369,34 @@ impl PlaneSweep {
                     self.tile_hi[t] = self.tile_hi[t].max(hi);
                 }
             }
-            // A tile with rays but no coarse depth at all searches every plane.
-            for t in 0..tiles {
-                if self.tile_rays[t] && self.tile_lo[t] > self.tile_hi[t] {
-                    self.tile_lo[t] = 0;
-                    self.tile_hi[t] = last;
-                }
+        }
+    }
+
+    /// The tile ranges of the current family, phase 2: a tile with rays but
+    /// no coarse depth at all searches every plane.
+    fn plane_tiles_finish(&mut self, planes: usize) {
+        if self.band.is_none() {
+            return;
+        }
+        let last = planes - 1;
+        for t in 0..self.tile_lo.len() {
+            if self.tile_rays[t] && self.tile_lo[t] > self.tile_hi[t] {
+                self.tile_lo[t] = 0;
+                self.tile_hi[t] = last;
             }
         }
-        // Each pixel's window is its tile's.
-        self.pix_base.clear();
-        self.pix_base.resize(width * height, 0);
-        self.pix_len.clear();
-        self.pix_len.resize(width * height, 0);
-        for y in 0..height {
+    }
+
+    /// Each pixel's window of the rows `rows` (phase 3): its tile's range.
+    fn plane_windows(&mut self, width: usize, height: usize, rows: core::ops::Range<usize>) {
+        let tiles_x = width.div_ceil(TILE);
+        if rows.start == 0 {
+            self.pix_base.clear();
+            self.pix_base.resize(width * height, 0);
+            self.pix_len.clear();
+            self.pix_len.resize(width * height, 0);
+        }
+        for y in rows {
             for x in 0..width {
                 let t = (y / TILE) * tiles_x + x / TILE;
                 let (lo, hi) = (self.tile_lo[t], self.tile_hi[t]);
