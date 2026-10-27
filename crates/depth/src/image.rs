@@ -95,11 +95,10 @@ pub fn downsample_half(src: GreyImage<'_>, dst: &mut Vec<u8>) -> EidosResult<(us
     dst.resize(width * height, 0);
     for (y, out) in dst.chunks_exact_mut(width).enumerate() {
         let (a, b) = (src.row(2 * y), src.row(2 * y + 1));
-        for (x, value) in out.iter_mut().enumerate() {
-            let sum = u16::from(a[2 * x])
-                + u16::from(a[2 * x + 1])
-                + u16::from(b[2 * x])
-                + u16::from(b[2 * x + 1]);
+        // Each output pixel is the rounded mean of a 2x2 block; the pairs
+        // are walked as chunks so the loop runs without bounds checks.
+        for ((value, pa), pb) in out.iter_mut().zip(a.chunks_exact(2)).zip(b.chunks_exact(2)) {
+            let sum = u16::from(pa[0]) + u16::from(pa[1]) + u16::from(pb[0]) + u16::from(pb[1]);
             *value = ((sum + 2) >> 2) as u8;
         }
     }
