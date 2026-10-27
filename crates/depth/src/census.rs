@@ -131,6 +131,7 @@ pub(crate) fn census_distances_scalar(
     seen: &[bool],
     bits: u16,
     spans: &RowSpans,
+    rows: core::ops::Range<usize>,
     acc: &mut Vec<u8>,
     out: &mut Vec<u16>,
 ) {
@@ -147,7 +148,7 @@ pub(crate) fn census_distances_scalar(
     // span is computed in whole chunks of CHUNK pixels: the planes' loops
     // then run without a scalar tail, and the pixels past a span's end are
     // computed too (the box sums never read them).
-    for y in 0..height {
+    for y in rows {
         for &(sx0, sx1) in spans.row(y) {
             let x0 = sx0 & !(CHUNK - 1);
             let x1 = sx1.next_multiple_of(CHUNK).min(width);

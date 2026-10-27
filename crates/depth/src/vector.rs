@@ -28,6 +28,7 @@ pub(crate) fn census_distances(
     seen: &[bool],
     bits: u16,
     spans: &RowSpans,
+    rows: core::ops::Range<usize>,
     _acc: &mut Vec<u8>,
     out: &mut Vec<u16>,
 ) {
@@ -61,7 +62,7 @@ pub(crate) fn census_distances(
         row: 0,
         span: (0, 0),
     };
-    for y in 0..height {
+    for y in rows {
         job.row = y;
         for &span in spans.row(y) {
             job.span = span;
@@ -377,6 +378,7 @@ mod tests {
                     &seen,
                     bits,
                     &spans,
+                    0..height,
                     &mut a,
                     &mut scalar_out,
                 );
@@ -389,6 +391,7 @@ mod tests {
                     &seen,
                     bits,
                     &spans,
+                    0..height,
                     &mut b,
                     &mut vector_out,
                 );

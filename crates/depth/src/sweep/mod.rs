@@ -319,6 +319,8 @@ enum Stage {
 
 /// Rows of a plane's aggregation per unit of work.
 const PLANE_ROWS: usize = 40;
+/// Rows of one view's warp, and of its census, per unit of work.
+const WARP_ROWS: usize = 40;
 
 /// Ends a plane: the next one, or the transpose after the last.
 fn end_plane(run: &mut Run, planes: usize) {
@@ -352,6 +354,8 @@ struct Run {
     /// cost, then the aggregation's rows from `plane_row`.
     plane_sub: usize,
     plane_row: usize,
+    /// The census rows of the view in turn, after its warp rows.
+    census_row: usize,
     aggregated: usize,
     row: usize,
     valid: usize,
@@ -870,8 +874,31 @@ impl PlaneSweep {
                         };
                         let mode = family_cost(&config, self.run.family);
                         let v = self.run.plane_sub - 1;
-                        self.view_cost(neighbours[v].image, v, grid_len, t, &config, mode, k);
-                        self.run.plane_sub += 1;
+                        if mode == CensusCost::Warp {
+                            // The warp in bands of rows, then the census and
+                            // the merge: one unit each.
+                            let image = neighbours[v].image;
+                            let height = image.height();
+                            if self.run.plane_row < height {
+                                let rows = self.run.plane_row
+                                    ..(self.run.plane_row + WARP_ROWS).min(height);
+                                self.view_warp_rows(image, v, grid_len, t, &config, rows.clone());
+                                self.run.plane_row = rows.end;
+                            } else if self.run.census_row < height {
+                                let rows = self.run.census_row
+                                    ..(self.run.census_row + WARP_ROWS).min(height);
+                                self.view_census_rows(image.width(), height, &config, rows.clone());
+                                self.run.census_row = rows.end;
+                            } else {
+                                self.view_merge(image.width(), height, &config, k);
+                                self.run.plane_row = 0;
+                                self.run.census_row = 0;
+                                self.run.plane_sub += 1;
+                            }
+                        } else {
+                            self.view_cost(neighbours[v].image, v, grid_len, t, &config, mode, k);
+                            self.run.plane_sub += 1;
+                        }
                     } else {
                         // A band of rows of the mean of each searched pixel's best
                         // views (the kept ones are first), then its cost on the plane.
@@ -1329,6 +1356,23 @@ impl PlaneSweep {
         if mode != CensusCost::Warp {
             return self.view_cost_words(image, v, grid_len, t, config, mode, k);
         }
+        let height = image.height();
+        self.view_warp_rows(image, v, grid_len, t, config, 0..height);
+        self.view_census_rows(image.width(), height, config, 0..height);
+        self.view_merge(image.width(), height, config, k);
+    }
+
+    /// The warp of one view's census onto the plane, for the rows `rows`
+    /// (`view_cost` in warp mode, one band of rows a unit).
+    fn view_warp_rows(
+        &mut self,
+        image: GreyImage<'_>,
+        v: usize,
+        grid_len: usize,
+        t: f32,
+        config: &PlaneSweepConfig,
+        rows: core::ops::Range<usize>,
+    ) {
         let (width, height) = (image.width(), image.height());
         let pixels = width * height;
         let gw = self.xs.nodes.len();
@@ -1350,7 +1394,7 @@ impl PlaneSweep {
         // pixels are written: the census reads nothing else.
         self.padded.resize(stride * (height + 2 * radius), 0);
         let warp = core::mem::take(&mut self.warp);
-        for y in 0..height {
+        for y in rows {
             let spans = warp.row(y);
             if spans.is_empty() {
                 continue;
@@ -1392,8 +1436,21 @@ impl PlaneSweep {
             }
         }
         self.warp = warp;
+    }
+
+    /// The census distances of one view's warp for the rows `rows` (the
+    /// border of the padded warp is replicated first, with the first rows).
+    fn view_census_rows(
+        &mut self,
+        width: usize,
+        height: usize,
+        config: &PlaneSweepConfig,
+        rows: core::ops::Range<usize>,
+    ) {
         let bits = census_bits(config.census_radius) as u16;
-        replicate_border(&mut self.padded, width, height, config.census_radius);
+        if rows.start == 0 {
+            replicate_border(&mut self.padded, width, height, config.census_radius);
+        }
         census_distances(
             &self.ref_planes,
             &self.padded,
@@ -1403,9 +1460,15 @@ impl PlaneSweep {
             &self.seen,
             bits,
             &self.needed,
+            rows,
             &mut self.row_sums,
             &mut self.distances,
         );
+    }
+
+    /// The census distances' scaling to the merge's unit and the merge of one
+    /// view's costs into the best views (the rest of `view_cost` in warp mode).
+    fn view_merge(&mut self, width: usize, height: usize, config: &PlaneSweepConfig, k: usize) {
         if census_words_used(config) {
             // The word costs are in 1/16 of a bit: scale the warp's costs to
             // the same unit where they are read.
