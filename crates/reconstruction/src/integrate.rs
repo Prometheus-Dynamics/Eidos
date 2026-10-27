@@ -138,6 +138,8 @@ enum Stage {
 
 /// Visited blocks per voxel-update unit.
 const UPDATE_BLOCKS: usize = 8;
+/// Volume blocks per carving unit.
+const CARVE_BLOCKS: usize = 1024;
 
 /// An integration's progress between calls of [`TsdfIntegrator::advance`].
 #[derive(Clone, Debug, Default)]
@@ -153,6 +155,8 @@ struct Run {
     /// The next image row of the walk; the next visited block of the update.
     row: usize,
     block: usize,
+    /// The next volume block the carving looks at.
+    carve: usize,
     last_run: Option<([i32; 3], [i32; 3])>,
     max_depth_seen: f32,
     report: IntegrationReport,
@@ -285,11 +289,29 @@ impl TsdfIntegrator {
                 }
                 Stage::Carve => {
                     units -= 1;
-                    self.carve(volume, &calibration, block_size, truncation, pass);
-                    self.run.report.visited_blocks = self.visit.len();
-                    self.run.block = 0;
-                    self.run.stage = Stage::Update;
-                    self.bounds.build(image, &config);
+                    // The blocks in index order, [`CARVE_BLOCKS`] a unit.
+                    let total = volume.block_count();
+                    let carving = config.free_space_carving && self.run.report.valid_pixels > 0;
+                    let end = if carving {
+                        (self.run.carve + CARVE_BLOCKS).min(total)
+                    } else {
+                        total
+                    };
+                    self.carve(
+                        volume,
+                        &calibration,
+                        block_size,
+                        truncation,
+                        pass,
+                        self.run.carve..end,
+                    );
+                    self.run.carve = end;
+                    if end == total {
+                        self.run.report.visited_blocks = self.visit.len();
+                        self.run.block = 0;
+                        self.run.stage = Stage::Update;
+                        self.bounds.build(image, &config);
+                    }
                 }
                 Stage::Update => {
                     units -= 1;
@@ -437,6 +459,7 @@ impl TsdfIntegrator {
         block_size: f64,
         truncation: f32,
         pass: u32,
+        blocks: core::ops::Range<usize>,
     ) {
         let config = self.config;
         if !config.free_space_carving || self.run.report.valid_pixels == 0 {
@@ -451,7 +474,7 @@ impl TsdfIntegrator {
             .max(calibration.intrinsics.fy.abs());
         let far = f64::from(self.run.max_depth_seen + truncation) + radius;
         let (width, height) = (self.run.width, self.run.height);
-        for index in 0..volume.block_count() {
+        for index in blocks {
             if volume.stamp[index] == pass {
                 continue;
             }

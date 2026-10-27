@@ -102,12 +102,19 @@ pub struct PlaneFill {
     run: FillRun,
 }
 
+/// Image rows of the gradient and textureless passes per unit of work.
+const PREP_ROWS: usize = 40;
+
 /// Where a fill is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum FillStage {
     #[default]
     Idle,
     Prepare,
+    /// The gradient energy and the textureless pixels, [`PREP_ROWS`] image
+    /// rows a unit.
+    Gradient,
+    Textureless,
     /// The region starts, one image row per unit.
     Regions,
     Done,
@@ -232,10 +239,18 @@ impl PlaneFill {
                 _ if units == 0 => return Ok(None),
                 FillStage::Prepare => {
                     units -= 1;
-                    // Gradient energy, then the textureless pixels (5x5 windows).
                     self.gradient.clear();
                     self.gradient.resize(pixels, 0.0);
-                    for y in 1..height - 1 {
+                    self.textureless.clear();
+                    self.textureless.resize(pixels, false);
+                    self.run.row = 1;
+                    self.run.stage = FillStage::Gradient;
+                }
+                FillStage::Gradient => {
+                    units -= 1;
+                    // Gradient energy, a band of image rows a unit.
+                    let end = (self.run.row + PREP_ROWS).min(height - 1);
+                    for y in self.run.row..end {
                         let (up, row, down) = (image.row(y - 1), image.row(y), image.row(y + 1));
                         for x in 1..width - 1 {
                             let dx = (i32::from(row[x + 1]) - i32::from(row[x - 1])).abs();
@@ -243,9 +258,17 @@ impl PlaneFill {
                             self.gradient[y * width + x] = (dx + dy) as f32 * 0.5;
                         }
                     }
-                    self.textureless.clear();
-                    self.textureless.resize(pixels, false);
-                    for y in 2..height - 2 {
+                    self.run.row = end;
+                    if end == height - 1 {
+                        self.run.row = 2;
+                        self.run.stage = FillStage::Textureless;
+                    }
+                }
+                FillStage::Textureless => {
+                    units -= 1;
+                    // The textureless pixels (5x5 windows), a band of rows a unit.
+                    let end = (self.run.row + PREP_ROWS).min(height - 2);
+                    for y in self.run.row..end {
                         for x in 2..width - 2 {
                             let mut sum = 0.0;
                             for dy in 0..5 {
@@ -258,12 +281,16 @@ impl PlaneFill {
                             }
                         }
                     }
-                    // Connected textureless regions, labelled 1, 2, ...
-                    self.label.clear();
-                    self.label.resize(pixels, 0);
-                    self.stamp.clear();
-                    self.stamp.resize(pixels, 0);
-                    self.run.stage = FillStage::Regions;
+                    self.run.row = end;
+                    if end == height - 2 {
+                        // Connected textureless regions, labelled 1, 2, ...
+                        self.label.clear();
+                        self.label.resize(pixels, 0);
+                        self.stamp.clear();
+                        self.stamp.resize(pixels, 0);
+                        self.run.row = 0;
+                        self.run.stage = FillStage::Regions;
+                    }
                 }
                 FillStage::Regions => {
                     units -= 1;

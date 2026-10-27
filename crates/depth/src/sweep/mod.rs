@@ -317,6 +317,19 @@ enum Stage {
     Done,
 }
 
+/// Rows of a plane's aggregation per unit of work.
+const PLANE_ROWS: usize = 40;
+
+/// Ends a plane: the next one, or the transpose after the last.
+fn end_plane(run: &mut Run, planes: usize) {
+    run.plane += 1;
+    run.plane_sub = 0;
+    run.plane_row = 0;
+    if run.plane == planes {
+        run.stage = Stage::Transpose;
+    }
+}
+
 /// A sweep's progress between calls of [`PlaneSweep::advance`].
 #[derive(Clone, Debug, Default)]
 struct Run {
@@ -335,6 +348,10 @@ struct Run {
     /// The next plane to cost; the aggregation's next row; the pick's or
     /// the output's next row.
     plane: usize,
+    /// Within the plane: 0 before its first unit, then one per neighbour's
+    /// cost, then the aggregation's rows from `plane_row`.
+    plane_sub: usize,
+    plane_row: usize,
     aggregated: usize,
     row: usize,
     valid: usize,
@@ -795,61 +812,76 @@ impl PlaneSweep {
                     units -= 1;
                     let plane = self.run.plane;
                     let step = config.plane_step;
-                    if self.run.upper_plane == usize::MAX || plane > self.run.upper_plane {
-                        if self.run.upper_plane == usize::MAX {
-                            self.control_grids(relative, calibration, &config, 0, true);
-                        } else {
-                            core::mem::swap(&mut self.lower, &mut self.upper);
-                            self.run.lower_plane = self.run.upper_plane;
-                        }
-                        self.run.upper_plane = (self.run.lower_plane + step).min(planes - 1);
-                        self.control_grids(
-                            relative,
-                            calibration,
-                            &config,
-                            self.run.upper_plane,
-                            false,
-                        );
-                    }
-                    let (lower_plane, upper_plane) = (self.run.lower_plane, self.run.upper_plane);
-                    let t = if upper_plane > lower_plane {
-                        (plane - lower_plane) as f32 / (upper_plane - lower_plane) as f32
-                    } else {
-                        0.0
-                    };
-                    self.best.resize(k * pixels, UNSEEN_LIST);
-                    self.counts.resize(pixels, 0);
-                    self.mean.resize(pixels, 0);
-                    self.plane_spans(plane, width, height, &config);
-                    if self.active.pixels() > 0 {
-                        // With every view kept (`k` at least the views) the
-                        // mean is the sum of the seen costs: no lists.
-                        let keep_all = k >= self.run.views;
-                        for y in 0..height {
-                            for &(x0, x1) in self.active.row(y) {
-                                if keep_all {
-                                    self.mean[y * width + x0..y * width + x1].fill(0);
-                                } else {
-                                    for j in 0..k {
-                                        self.best[j * pixels + y * width + x0
-                                            ..j * pixels + y * width + x1]
-                                            .fill(UNSEEN_LIST);
-                                    }
-                                }
-                                self.counts[y * width + x0..y * width + x1].fill(0);
+                    let nviews = neighbours.len();
+                    if self.run.plane_sub == 0 {
+                        // The plane's first unit: its control grids, spans and
+                        // the reset of its active pixels.
+                        if self.run.upper_plane == usize::MAX || plane > self.run.upper_plane {
+                            if self.run.upper_plane == usize::MAX {
+                                self.control_grids(relative, calibration, &config, 0, true);
+                            } else {
+                                core::mem::swap(&mut self.lower, &mut self.upper);
+                                self.run.lower_plane = self.run.upper_plane;
                             }
+                            self.run.upper_plane = (self.run.lower_plane + step).min(planes - 1);
+                            self.control_grids(
+                                relative,
+                                calibration,
+                                &config,
+                                self.run.upper_plane,
+                                false,
+                            );
                         }
+                        self.best.resize(k * pixels, UNSEEN_LIST);
+                        self.counts.resize(pixels, 0);
+                        self.mean.resize(pixels, 0);
+                        self.plane_spans(plane, width, height, &config);
+                        if self.active.pixels() > 0 {
+                            // With every view kept (`k` at least the views) the
+                            // mean is the sum of the seen costs: no lists.
+                            let keep_all = k >= self.run.views;
+                            for y in 0..height {
+                                for &(x0, x1) in self.active.row(y) {
+                                    if keep_all {
+                                        self.mean[y * width + x0..y * width + x1].fill(0);
+                                    } else {
+                                        for j in 0..k {
+                                            self.best[j * pixels + y * width + x0
+                                                ..j * pixels + y * width + x1]
+                                                .fill(UNSEEN_LIST);
+                                        }
+                                    }
+                                    self.counts[y * width + x0..y * width + x1].fill(0);
+                                }
+                            }
+                            self.run.plane_sub = 1;
+                        } else {
+                            end_plane(&mut self.run, planes);
+                        }
+                    } else if self.run.plane_sub <= nviews {
+                        // One neighbour's cost on the plane, in order: the
+                        // views fold into the best-k lists as they come.
+                        let (lower_plane, upper_plane) =
+                            (self.run.lower_plane, self.run.upper_plane);
+                        let t = if upper_plane > lower_plane {
+                            (plane - lower_plane) as f32 / (upper_plane - lower_plane) as f32
+                        } else {
+                            0.0
+                        };
                         let mode = family_cost(&config, self.run.family);
-                        for (v, neighbour) in neighbours.iter().enumerate() {
-                            self.view_cost(neighbour.image, v, grid_len, t, &config, mode, k);
-                        }
-                        // The mean of each searched pixel's best views (the kept ones
-                        // are first), then its cost on the plane.
+                        let v = self.run.plane_sub - 1;
+                        self.view_cost(neighbours[v].image, v, grid_len, t, &config, mode, k);
+                        self.run.plane_sub += 1;
+                    } else {
+                        // A band of rows of the mean of each searched pixel's best
+                        // views (the kept ones are first), then its cost on the plane.
+                        let keep_all = k >= self.run.views;
                         let min_views = config.min_views.max(1);
                         let out_row = &mut self.planar;
                         let pix_base = &self.pix_base;
                         let pix_off = &self.pix_off;
-                        for y in 0..height {
+                        let y_end = (self.run.plane_row + PLANE_ROWS).min(height);
+                        for y in self.run.plane_row..y_end {
                             for &(x0, x1) in self.active.row(y) {
                                 let range = y * width + x0..y * width + x1;
                                 if !keep_all {
@@ -888,10 +920,10 @@ impl PlaneSweep {
                                 }
                             }
                         }
-                    }
-                    self.run.plane += 1;
-                    if self.run.plane == planes {
-                        self.run.stage = Stage::Transpose;
+                        self.run.plane_row = y_end;
+                        if y_end == height {
+                            end_plane(&mut self.run, planes);
+                        }
                     }
                 }
                 Stage::Transpose => {
