@@ -5,6 +5,18 @@
 //! instead of duplicating pixel indexing, chroma handling, or output allocation
 //! policy.
 //!
+//! # Wrapping a foreign frame
+//!
+//! A host frame that the crate does not own (a Daedalus `FrameView` or
+//! `SharedFrame` plane, a mapped DMA buffer) is read in place with
+//! [`BorrowedLuma`]: `BorrowedLuma::new(fourcc, bytes, width, height, stride)`
+//! checks a one-byte luma plane (GREY, R8, or the Y plane of NV12, NV21, I420
+//! and YV12) and borrows its bytes, and the `unsafe`
+//! [`BorrowedLuma::from_raw_parts`] does the same for a raw pointer. Rows
+//! are `stride` bytes apart and their first `width` bytes are pixels; the
+//! last row need not be padded. No copy, no allocation; see
+//! `docs/portability.md`, "Frames in caller memory".
+//!
 //! Without the default `std` feature the crate is `no_std` + `alloc`: SIMD
 //! backends are chosen from the target's compile-time features (NEON is the
 //! AArch64 baseline), `row_execution` runs serially (`rayon` implies `std`),
@@ -26,6 +38,7 @@ pub type EidosResult<T> = Result<T, EidosError>;
 
 mod allocation;
 pub mod backend_tally;
+mod borrowed;
 pub mod catalog;
 pub mod derived_luma;
 mod output;
@@ -42,6 +55,7 @@ pub mod window_stats;
 pub mod worker_scratch;
 
 pub use allocation::*;
+pub use borrowed::*;
 pub use output::*;
 pub use pixels::*;
 pub use sources::*;

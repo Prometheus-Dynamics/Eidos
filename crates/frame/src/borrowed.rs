@@ -1,0 +1,161 @@
+//! Borrowed luma planes: caller memory read as an eidos frame, without a copy.
+//!
+//! A host that already holds a frame (a Daedalus `FrameView` or `SharedFrame`
+//! plane, a DMA buffer it mapped) wraps its luma plane with [`BorrowedLuma`]
+//! and hands the rows to a detector. Nothing is allocated or copied.
+
+use crate::{EidosError, EidosResult, FourCc, FrameFormatClass, LumaSourceKind};
+
+/// A borrowed one-byte luma plane: GREY or R8, or the Y plane of NV12, NV21,
+/// I420 or YV12. Row `y` starts `stride` bytes after row `y - 1`, and its
+/// first `width` bytes are pixels. The bytes are read in place.
+#[derive(Clone, Copy, Debug)]
+pub struct BorrowedLuma<'a> {
+    data: &'a [u8],
+    fourcc: FourCc,
+    kind: LumaSourceKind,
+    width: usize,
+    height: usize,
+    stride: usize,
+}
+
+impl<'a> BorrowedLuma<'a> {
+    /// A luma view over `data`, checked. `fourcc` must be a one-byte luma
+    /// format (GREY, R8, or NV12, NV21, I420, YV12 whose Y plane is read),
+    /// `width` and `height` must be non-zero, `stride >= width`, and `data`
+    /// must cover `(height - 1) * stride + width` bytes. The last row need
+    /// not be padded out to `stride`.
+    pub fn new(
+        fourcc: FourCc,
+        data: &'a [u8],
+        width: u32,
+        height: u32,
+        stride: usize,
+    ) -> EidosResult<Self> {
+        let kind = luma_kind(fourcc)?;
+        if width == 0 || height == 0 {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "luma width and height must be non-zero",
+            });
+        }
+        let (width, height) = (width as usize, height as usize);
+        // One byte per pixel, so a row is `width` bytes.
+        if stride < width {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "luma stride is shorter than a row",
+            });
+        }
+        let required = (height - 1)
+            .checked_mul(stride)
+            .and_then(|bytes| bytes.checked_add(width))
+            .ok_or(EidosError::InvalidFrameDescriptor {
+                reason: "luma plane size overflowed",
+            })?;
+        if data.len() < required {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "luma data is shorter than its rows",
+            });
+        }
+        Ok(Self {
+            data,
+            fourcc,
+            kind,
+            width,
+            height,
+            stride,
+        })
+    }
+
+    /// The same checks as [`BorrowedLuma::new`], over `len` bytes at `ptr`,
+    /// for memory the host owns and the Rust borrow rules do not see (a
+    /// foreign buffer, a plane a Daedalus `FrameView` maps).
+    ///
+    /// # Safety
+    ///
+    /// * `ptr` must be valid for reads of `len` bytes for the whole of `'a`:
+    ///   the memory stays allocated, and it stays mapped and CPU-readable
+    ///   (for a DMA buffer, the CPU read access has begun and does not end
+    ///   before `'a` does). A null `ptr` is refused without a read.
+    /// * Nothing (the CPU or a device) may write those bytes while `'a` lives.
+    /// * `ptr` need not be aligned: the view reads single bytes.
+    /// * `'a` is chosen by the caller and must not outlive the promises above.
+    #[allow(unsafe_code)]
+    pub unsafe fn from_raw_parts(
+        fourcc: FourCc,
+        ptr: *const u8,
+        len: usize,
+        width: u32,
+        height: u32,
+        stride: usize,
+    ) -> EidosResult<BorrowedLuma<'a>> {
+        if ptr.is_null() {
+            return Err(EidosError::InvalidFrameDescriptor {
+                reason: "luma pointer is null",
+            });
+        }
+        // SAFETY: non-null, aligned for `u8`, and valid for `len` reads for
+        // `'a` by the caller's promise (see `# Safety`).
+        let data = unsafe { core::slice::from_raw_parts(ptr, len) };
+        Self::new(fourcc, data, width, height, stride)
+    }
+
+    pub fn fourcc(&self) -> FourCc {
+        self.fourcc
+    }
+
+    /// How the luma reads: [`LumaSourceKind::Native`] for GREY and R8,
+    /// [`LumaSourceKind::Nv12`] for the Y plane of the 4:2:0 formats.
+    pub fn kind(&self) -> LumaSourceKind {
+        self.kind
+    }
+
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    pub fn height(&self) -> usize {
+        self.height
+    }
+
+    pub fn stride(&self) -> usize {
+        self.stride
+    }
+
+    /// The bytes from the first pixel on; rows are `stride` bytes apart.
+    pub fn data(&self) -> &'a [u8] {
+        self.data
+    }
+
+    /// Row `y`: its `width` pixels, or `None` past the last row.
+    pub fn row(&self, y: usize) -> Option<&'a [u8]> {
+        if y >= self.height {
+            return None;
+        }
+        let start = y * self.stride;
+        self.data.get(start..start + self.width)
+    }
+
+    /// Every row, top to bottom, as `width` pixels each.
+    pub fn rows(&self) -> impl Iterator<Item = &'a [u8]> + '_ {
+        (0..self.height).filter_map(move |y| self.row(y))
+    }
+
+    /// Pixel `(x, y)`, or `None` outside the plane.
+    pub fn pixel(&self, x: usize, y: usize) -> Option<u8> {
+        if x >= self.width {
+            return None;
+        }
+        self.row(y).map(|row| row[x])
+    }
+}
+
+fn luma_kind(fourcc: FourCc) -> EidosResult<LumaSourceKind> {
+    match FrameFormatClass::from_fourcc(fourcc) {
+        FrameFormatClass::Luma8 => Ok(LumaSourceKind::Native),
+        FrameFormatClass::Nv12
+        | FrameFormatClass::Nv21
+        | FrameFormatClass::I420
+        | FrameFormatClass::Yv12 => Ok(LumaSourceKind::Nv12),
+        _ => Err(EidosError::UnsupportedFormat { fourcc }),
+    }
+}

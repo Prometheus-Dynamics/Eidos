@@ -7,6 +7,7 @@ use std::sync::Arc;
 use styx_core::buffer::{CpuAccess, ExternalBacking};
 mod allocation;
 mod backend_tally;
+mod borrowed;
 mod frame_formats;
 mod luma_motion;
 mod luma_sources;

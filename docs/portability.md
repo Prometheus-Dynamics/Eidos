@@ -173,6 +173,34 @@ let mut dst = eidos_frame::frame_in_region(FourCc::R8, 64, 48, region)?;
 drop(dst); // `out` now holds the result
 ```
 
+**Borrowed luma.** A host that holds a frame it does not own (a Daedalus
+`FrameView` or `SharedFrame` plane, a DMA buffer it mapped) can read the
+luma in place with `eidos_frame::BorrowedLuma`, with no copy and no
+allocation. `BorrowedLuma::new(fourcc, bytes, width, height, stride)` checks
+the plane: GREY or R8, or the Y plane of NV12, NV21, I420 and YV12 (one byte
+a pixel); `stride >= width`; and `bytes` covers `(height - 1) * stride +
+width` (the last row need not be padded). `BorrowedLuma::from_raw_parts` is
+the `unsafe` form for foreign memory: the caller promises the bytes stay
+valid, readable and unwritten for the view's lifetime, and a null pointer is
+refused. The view gives `row`, `rows`, `pixel` and `data`, which the row
+kernels and the detectors' grey-image types read. Nothing in it is `std`,
+so it builds without `std` too.
+
+```rust
+use eidos_core::FourCc;
+use eidos_frame::BorrowedLuma;
+
+// `plane` is the Y plane of a host frame: 1280 pixels a row, 32 bytes of
+// padding after each row, read in place.
+let luma = BorrowedLuma::new(FourCc::NV12, plane, 1280, 800, 1312)?;
+let first = luma.row(0).expect("row 0");
+```
+
+Styx's own `FrameLease` cannot borrow caller memory: its external backings
+are `'static` and `external_backing_handle` hands out an owning `Arc`. So a
+view stays a view; a detector that takes `&FrameLease` needs an owned frame
+or a `MemoryRegion` the caller keeps alive (above).
+
 **Aliasing.** Ops that check whether their input and output may overlap ask
 Styx (`FrameLease::may_alias`), which compares the host memory both frames
 occupy: owned and pooled buffers, and region frames (`MemoryRegion` reports
