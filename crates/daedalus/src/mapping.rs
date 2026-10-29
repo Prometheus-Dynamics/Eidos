@@ -192,17 +192,6 @@ pub struct MappingConfig {
     )]
     pub snapshot_hz: f64,
     #[port(
-        default = 0,
-        min = 0,
-        max = 1000000,
-        description = "Map-work budget per frame, microseconds. Accepted but not enforced until the mapper's stage 3 (0 for none).",
-        label = "Map work budget",
-        unit = "us",
-        group = "Output",
-        advanced = true
-    )]
-    pub map_budget_us: u32,
-    #[port(
         default = 7200,
         min = 1,
         max = 100000,
@@ -295,7 +284,6 @@ impl Default for MappingConfig {
             target_tracks: 250,
             max_corners: 450,
             snapshot_hz: 2.0,
-            map_budget_us: 0,
             calibration_frames: 7200,
             calibration_seconds: 60.0,
             lens_model: LensSetting::Auto,

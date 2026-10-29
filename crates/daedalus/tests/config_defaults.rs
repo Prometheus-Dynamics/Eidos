@@ -9,7 +9,9 @@
 
 mod common;
 
+use daedalus::data::model::Value;
 use daedalus::registry::ids::NodeId;
+use daedalus::runtime::handles::PortHandle;
 
 /// Node id and the config fields its `config = ...` inputs declare.
 const CONFIG_PORTS: &[(&str, &[&str])] = &[
@@ -41,7 +43,6 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "target_tracks",
             "max_corners",
             "snapshot_hz",
-            "map_budget_us",
             "calibration_frames",
             "calibration_seconds",
             "placement_step_m",
@@ -528,4 +529,24 @@ fn every_hand_written_config_port_has_a_default() {
             );
         }
     }
+}
+
+/// A stored graph may still set a config port that the node no longer
+/// declares (here `map_budget_us`, removed with the unread budget): Daedalus
+/// skips a const input it cannot type, so the graph compiles and the value is
+/// ignored.
+#[test]
+fn a_graph_still_setting_a_removed_config_port_loads() {
+    let registry = common::registry();
+    let graph = registry
+        .graph_builder()
+        .expect("builder")
+        .try_node_id("eidos:mapping.live_map", "node")
+        .expect("node")
+        .const_input(
+            &PortHandle::new("node", "map_budget_us"),
+            Some(Value::Int(0)),
+        )
+        .build();
+    common::compile(&registry, graph);
 }
