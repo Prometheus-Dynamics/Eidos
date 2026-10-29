@@ -4144,6 +4144,11 @@ impl LiveFastedgeDetector {
         Ok(detector)
     }
 
+    /// Detects in one tight grey frame (`width * height` bytes). The input
+    /// must be tight: the detector copies it into its own tight source frame
+    /// (`copy_live_luma_to_frame`), and every stage after that reads the copy
+    /// at `width` stride. A strided plane therefore needs one row copy first,
+    /// so the call does not take a strided view.
     pub fn detect_luma(
         &mut self,
         raw_luma: &[u8],

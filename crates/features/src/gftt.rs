@@ -17,11 +17,13 @@
 //! Corners come out as keypoints with size `block_size`, angle -1 and the
 //! response as `response` (`GFTTDetector`'s keypoints).
 
+use crate::grey_dimensions;
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
 use crate::response::{CornerMeasure, ResponseScratch, response_map, validate_block_size};
 use crate::route::Route;
-use crate::{EidosResult, GreyImage, KeyPoint};
+use crate::{EidosResult, KeyPoint};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
@@ -145,13 +147,13 @@ impl GoodFeatures {
     }
 
     /// The corners of `image`, replacing `out`, strongest first.
-    pub fn detect(&mut self, image: GreyImage<'_>, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
+    pub fn detect(&mut self, image: BorrowedLuma<'_>, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
         self.detect_routed(image, FourCc::R8, out, Route::best())
     }
 
     /// [`detect`](Self::detect) on the luma plane of `frame`.
     pub fn detect_frame(&mut self, frame: &FrameLease, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
-        let image = GreyImage::from_frame(frame)?;
+        let image = BorrowedLuma::from_frame(frame)?;
         self.detect_routed(image, frame.meta().format.code, out, Route::best())
     }
 
@@ -163,7 +165,7 @@ impl GoodFeatures {
 
     pub(crate) fn detect_routed(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         format: FourCc,
         out: &mut Vec<KeyPoint>,
         route: Route,
@@ -171,7 +173,7 @@ impl GoodFeatures {
         let config = self.config;
         let scratch = &mut self.scratch;
         self.metrics
-            .measure(format, FourCc::R8, image.dimensions(), || {
+            .measure(format, FourCc::R8, grey_dimensions(image), || {
                 let backend = good_features(image, config, scratch, route, out)?;
                 let mut run = CvRun::new(CvPathKind::Native, backend);
                 run.input_pixels = (image.width() * image.height()) as u64;
@@ -202,7 +204,7 @@ fn validate(config: GoodFeaturesConfig) -> EidosResult<()> {
 }
 
 fn good_features(
-    image: GreyImage<'_>,
+    image: BorrowedLuma<'_>,
     config: GoodFeaturesConfig,
     scratch: &mut GoodFeaturesScratch,
     route: Route,

@@ -47,6 +47,7 @@
 //! its tag outlines, for a viewer. The reference frame is the reference
 //! tag's: for upright tags `x` points right along it, `y` up, and `z` out of
 //! its face.
+use eidos_frame::BorrowedLuma;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -70,8 +71,7 @@ use eidos_estimation::{
     Solver, SolverConfig, Timestamp, pose_information,
 };
 use eidos_features::{
-    BinaryDescriptors, BruteForceMatcher, DMatch, GreyImage, KeyPoint, KnnMatches, Orb, OrbConfig,
-    ratio_test,
+    BinaryDescriptors, BruteForceMatcher, DMatch, KeyPoint, KnnMatches, Orb, OrbConfig, ratio_test,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -918,7 +918,7 @@ fn main() -> Result<(), BoxError> {
         let mut keypoints = Vec::new();
         let mut descriptors = BinaryDescriptors::default();
         orb.detect_and_compute(
-            GreyImage::from_frame(&lease)?,
+            BorrowedLuma::from_frame(&lease)?,
             &mut keypoints,
             &mut descriptors,
         )?;

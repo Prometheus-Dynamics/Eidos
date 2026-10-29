@@ -5,6 +5,7 @@
 //! keypoints; the matcher reads two descriptor sets.
 
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
 use eidos_core::catalog::{
     CatalogOp, IoKind, OpDescriptor, OpInputs, OpOutputs, OpParams, OpPort, boxed,
@@ -15,8 +16,8 @@ use eidos_core::{CvOperationId, FrameLease};
 
 use crate::{
     BinaryDescriptors, Brief, BriefConfig, BruteForceMatcher, CornerSubPix, CornerSubPixConfig,
-    EidosResult, FastConfig, FastDetector, FastType, GoodFeatures, GoodFeaturesConfig, GreyImage,
-    KeyPoints, KnnMatches, Matches, Orb, OrbConfig, OrbScore, ratio_test,
+    EidosResult, FastConfig, FastDetector, FastType, GoodFeatures, GoodFeaturesConfig, KeyPoints,
+    KnnMatches, Matches, Orb, OrbConfig, OrbScore, ratio_test,
 };
 
 const FRAME_IN: &[OpPort] = &[OpPort::new("frame", IoKind::Frame)];
@@ -205,7 +206,7 @@ struct CornerSubPixOp(CornerSubPix);
 
 impl CatalogOp for CornerSubPixOp {
     fn apply(&mut self, inputs: &OpInputs<'_>, outputs: &mut OpOutputs<'_, '_>) -> EidosResult<()> {
-        let image = GreyImage::from_frame(inputs.get::<FrameLease>(0)?)?;
+        let image = BorrowedLuma::from_frame(inputs.get::<FrameLease>(0)?)?;
         let input = inputs.get::<KeyPoints>(1)?;
         let out = outputs.get::<KeyPoints>(0)?;
         out.items.clear();

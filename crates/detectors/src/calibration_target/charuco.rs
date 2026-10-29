@@ -29,7 +29,7 @@
 //! this module owns the board geometry and the corner refinement.
 
 use super::board::CharucoBoard;
-use super::image::{Gray, LumaRef, median, refine_corner};
+use super::image::{Gray, median, refine_corner};
 use crate::EidosResult;
 use crate::aruco::{ArucoDetector, ArucoDetectorConfig};
 use eidos_aruco::{ArucoDetections, dictionary};
@@ -37,6 +37,7 @@ use eidos_calibration::{
     CalibrationPointPair, PixelCoordinate, Point2, apply_homography, estimate_homography_normalized,
 };
 use eidos_core::FrameLease;
+use eidos_frame::BorrowedLuma;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CharucoDetectorConfig {
@@ -135,7 +136,7 @@ impl CharucoDetector {
     /// of the board decodes, or when the decoded markers do not agree with
     /// the board's geometry.
     pub fn detect(&mut self, frame: &FrameLease) -> EidosResult<Option<CharucoDetection>> {
-        let luma = LumaRef::from_frame(frame)?;
+        let luma = BorrowedLuma::from_frame(frame)?;
         let decoded = self.aruco.apply(frame)?;
         let gray = Gray::from_luma(luma).blur(self.config.pre_blur_sigma);
         Ok(self.detect_markers(&gray, &decoded))

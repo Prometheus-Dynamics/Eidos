@@ -13,11 +13,10 @@
 //! `preFilterType` = `xsobel` | `norm`, `preFilterSize`,
 //! `textureThreshold` for BM), with OpenCV's defaults. The time of the
 //! matching call (median of `repeat=N` runs) goes to stderr.
+use eidos_frame::BorrowedLuma;
 use std::time::Instant;
 
-use eidos_depth::{
-    BmPreFilter, GreyImage, SgbmMode, StereoBm, StereoBmConfig, StereoSgbm, StereoSgbmConfig,
-};
+use eidos_depth::{BmPreFilter, SgbmMode, StereoBm, StereoBmConfig, StereoSgbm, StereoSgbmConfig};
 
 type BoxError = Box<dyn std::error::Error>;
 
@@ -32,8 +31,8 @@ fn main() -> Result<(), BoxError> {
     let left = std::fs::read(&args[1])?;
     let right = std::fs::read(&args[2])?;
     let (left, right) = (
-        GreyImage::tight(&left, width, height)?,
-        GreyImage::tight(&right, width, height)?,
+        BorrowedLuma::tight_grey(&left, width, height)?,
+        BorrowedLuma::tight_grey(&right, width, height)?,
     );
     let mut sgbm = StereoSgbmConfig::default();
     let mut bm = StereoBmConfig::default();

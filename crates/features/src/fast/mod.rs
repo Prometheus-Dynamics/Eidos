@@ -17,10 +17,12 @@
 //! - keypoints have size 7, angle -1, octave 0 and the score as response
 //!   (0 without suppression), in row-major order.
 
+use crate::grey_dimensions;
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
 use crate::route::{self, Route};
-use crate::{EidosResult, GreyImage, KeyPoint};
+use crate::{EidosResult, KeyPoint};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
@@ -201,20 +203,20 @@ impl FastDetector {
     }
 
     /// Detects the corners of `image`, replacing `out`.
-    pub fn detect(&mut self, image: GreyImage<'_>, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
+    pub fn detect(&mut self, image: BorrowedLuma<'_>, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
         self.detect_routed(image, FourCc::R8, out, Route::best())
     }
 
     /// [`detect`](Self::detect) on the luma plane of `frame` (see
-    /// [`GreyImage::from_frame`]).
+    /// [`BorrowedLuma::from_frame`]).
     pub fn detect_frame(&mut self, frame: &FrameLease, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
-        let image = GreyImage::from_frame(frame)?;
+        let image = BorrowedLuma::from_frame(frame)?;
         self.detect_routed(image, frame.meta().format.code, out, Route::best())
     }
 
     pub(crate) fn detect_routed(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         format: FourCc,
         out: &mut Vec<KeyPoint>,
         route: Route,
@@ -222,7 +224,7 @@ impl FastDetector {
         let config = self.config;
         let scratch = &mut self.scratch;
         self.metrics
-            .measure(format, FourCc::R8, image.dimensions(), || {
+            .measure(format, FourCc::R8, grey_dimensions(image), || {
                 let backend = detect_fast(image, config, scratch, route, out);
                 let mut run = CvRun::new(CvPathKind::Native, backend);
                 run.input_pixels = (image.width() * image.height()) as u64;
@@ -242,8 +244,8 @@ pub(crate) struct FastScratch {
 
 /// The rows `y - 3 ..= y + 3` around row `y`.
 #[inline]
-pub(crate) fn window_rows<'a>(image: GreyImage<'a>, y: usize) -> [&'a [u8]; 7] {
-    core::array::from_fn(|j| image.row(y + j - 3))
+pub(crate) fn window_rows<'a>(image: BorrowedLuma<'a>, y: usize) -> [&'a [u8]; 7] {
+    core::array::from_fn(|j| image.line(y + j - 3))
 }
 
 /// `circle[k][x - 3]` is circle point `k` (wrapped modulo the circle, as
@@ -525,7 +527,7 @@ fn corner_score_for<const P: usize>(
 /// Runs FAST on `image` into `out` with `route`'s row kernel; returns the
 /// backend that tested most pixels.
 pub(crate) fn detect_fast(
-    image: GreyImage<'_>,
+    image: BorrowedLuma<'_>,
     config: FastConfig,
     scratch: &mut FastScratch,
     route: Route,
@@ -689,7 +691,7 @@ mod tests {
                     _ => (next() % 48) as u8 + 100,
                 })
                 .collect();
-            let image = GreyImage::tight(&pixels, width, height).expect("image");
+            let image = BorrowedLuma::tight_grey(&pixels, width, height).expect("image");
             for threshold in [0u8, 1, 2, 7, 20, 64, 127, 128, 200, 254, 255] {
                 for y in 3..height - 3 {
                     let rows = window_rows(image, y);

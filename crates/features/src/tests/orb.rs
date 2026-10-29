@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 use super::hex_f32;
 use super::scene::scene;
 use crate::route::Route;
-use crate::{BinaryDescriptors, GreyImage, KeyPoint, Orb, OrbConfig, OrbScore};
+use crate::{BinaryDescriptors, KeyPoint, Orb, OrbConfig, OrbScore};
+use eidos_frame::BorrowedLuma;
 
 struct Reference {
     config: OrbConfig,
@@ -70,7 +71,7 @@ fn orb_matches_opencv() {
     for reference in references() {
         let (w, h, seed) = reference.size;
         let img = scene(w, h, seed);
-        let image = GreyImage::tight(&img, w, h).unwrap();
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
         let mut outputs = Vec::new();
         for route in Route::all() {
             let mut keypoints = Vec::new();
@@ -140,7 +141,7 @@ fn orb_matches_opencv() {
 #[test]
 fn orb_compute_matches_opencv_at_given_angles() {
     let img = scene(320, 240, 4);
-    let image = GreyImage::tight(&img, 320, 240).unwrap();
+    let image = BorrowedLuma::tight_grey(&img, 320, 240).unwrap();
     let mut keypoints: Vec<KeyPoint> = (0..36)
         .map(|i| {
             let octave = i % 3;
@@ -181,7 +182,7 @@ fn orb_compute_matches_opencv_at_given_angles() {
 fn orb_and_brief_handle_tiny_frames_and_stray_keypoints() {
     for (w, h) in [(1, 1), (7, 5), (40, 30), (64, 64)] {
         let img = scene(w, h, 3);
-        let image = GreyImage::tight(&img, w, h).unwrap();
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
         let mut keypoints = Vec::new();
         let mut descriptors = BinaryDescriptors::default();
         Orb::new(OrbConfig::default())
@@ -224,7 +225,7 @@ fn orb_and_brief_handle_tiny_frames_and_stray_keypoints() {
 #[test]
 fn pyramid_resize_matches_opencv_linear_exact() {
     let img = scene(161, 97, 4);
-    let image = GreyImage::tight(&img, 161, 97).unwrap();
+    let image = BorrowedLuma::tight_grey(&img, 161, 97).unwrap();
     for line in include_str!("data/resize_exact.txt").lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         let (w, h): (usize, usize) = (f[0].parse().unwrap(), f[1].parse().unwrap());
@@ -240,9 +241,9 @@ fn pyramid_resize_matches_opencv_linear_exact() {
 #[test]
 fn descriptors_do_not_depend_on_earlier_frames() {
     let frames: Vec<Vec<u8>> = (1..4).map(|seed| scene(320, 240, seed)).collect();
-    let images: Vec<GreyImage<'_>> = frames
+    let images: Vec<BorrowedLuma<'_>> = frames
         .iter()
-        .map(|f| GreyImage::tight(f, 320, 240).unwrap())
+        .map(|f| BorrowedLuma::tight_grey(f, 320, 240).unwrap())
         .collect();
     let routes = core::iter::once(Route::Scalar).chain(Route::all());
     for route in routes {

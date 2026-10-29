@@ -719,6 +719,7 @@ dependencies = [
  "eidos-detectors",
  "eidos-estimation",
  "eidos-features",
+ "eidos-frame",
  "eidos-motion",
  "serde_json",
 ]

@@ -23,6 +23,7 @@
 //! `features.track` is stateful and not `shareable`: its tracks outlive the
 //! frame, as the tracked detector's do.
 
+use eidos_frame::BorrowedLuma;
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -31,7 +32,7 @@ use daedalus::runtime::NodeError;
 use daedalus::{DaedalusToValue, DaedalusTypeExpr, NodeConfig};
 use eidos_core::{EidosResult, FrameLease};
 use eidos_features::{
-    FastConfig, FastDetector, FastType, GoodFeatures, GoodFeaturesConfig, GreyImage, KeyPoint,
+    FastConfig, FastDetector, FastType, GoodFeatures, GoodFeaturesConfig, KeyPoint,
 };
 use eidos_frame::LumaPolicy;
 use eidos_motion::{
@@ -285,7 +286,7 @@ impl Detector {
         }
     }
 
-    fn detect(&mut self, image: GreyImage<'_>, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
+    fn detect(&mut self, image: BorrowedLuma<'_>, out: &mut Vec<KeyPoint>) -> EidosResult<()> {
         match self {
             Self::Corners(detector) => detector.detect(image, out),
             Self::Fast(detector) => detector.detect(image, out),
@@ -314,12 +315,12 @@ fn corners(
     candidates: &mut Vec<KeyPoint>,
 ) -> Result<(), NodeError> {
     let detector = stage.get(config, Detector::new);
-    let image = GreyImage::from_frame(frame).map_err(node_error)?;
+    let image = BorrowedLuma::from_frame(frame).map_err(node_error)?;
     let (data, stride) = (image.data(), image.stride());
     candidates.clear();
     for region in regions {
         let (w, h) = (region.x1 - region.x0, region.y1 - region.y0);
-        let sub = GreyImage::new(&data[region.y0 * stride + region.x0..], w, h, stride)
+        let sub = BorrowedLuma::grey(&data[region.y0 * stride + region.x0..], w, h, stride)
             .map_err(node_error)?;
         detector.detect(sub, local).map_err(node_error)?;
         candidates.extend(local.iter().map(|keypoint| {
@@ -341,7 +342,7 @@ fn mask_image(
     mask: Option<&Mask>,
     width: u32,
     height: u32,
-) -> Result<Option<GreyImage<'_>>, NodeError> {
+) -> Result<Option<BorrowedLuma<'_>>, NodeError> {
     let Some(mask) = mask else {
         return Ok(None);
     };
@@ -350,7 +351,7 @@ fn mask_image(
             "the feature mask must cover the frame at full size".to_owned(),
         ));
     }
-    GreyImage::from_frame(mask.mask.as_frame())
+    BorrowedLuma::from_frame(mask.mask.as_frame())
         .map(Some)
         .map_err(node_error)
 }
@@ -526,7 +527,7 @@ impl Selection {
     fn fill(
         &mut self,
         candidates: &[KeyPoint],
-        mask: Option<&GreyImage<'_>>,
+        mask: Option<&BorrowedLuma<'_>>,
         budget: usize,
         max_per_cell: u32,
         chosen: &mut Vec<(f32, f32)>,

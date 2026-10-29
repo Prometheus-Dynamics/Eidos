@@ -26,6 +26,7 @@
 //! `aligned`: whether the map was aligned to the layout then (a frame before
 //! that is in the map's own frame); `position` and `rotation` stay in the map's frame.
 
+use eidos_frame::BorrowedLuma;
 use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
@@ -38,8 +39,8 @@ use eidos_calibration::{
 };
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_mapping::{
-    CalibrationConfig, CalibrationStep, CameraSetup, FrameInput, GreyView, LiveMapper, MapRun,
-    MapperConfig, PoseEstimate, StageLog, TagCalibrator,
+    CalibrationConfig, CalibrationStep, CameraSetup, FrameInput, LiveMapper, MapRun, MapperConfig,
+    PoseEstimate, StageLog, TagCalibrator,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -578,14 +579,11 @@ fn run(args: Args) -> Result<(), BoxError> {
                 Some(built)
             }
         };
-        let views: Vec<GreyView<'_>> = levels
+        let views: Vec<BorrowedLuma<'_>> = levels
             .iter()
             .flatten()
-            .map(|(data, width, height)| GreyView {
-                data,
-                width: *width,
-                height: *height,
-                stride: *width,
+            .map(|(data, width, height)| {
+                BorrowedLuma::grey(data, *width, *height, *width).expect("grey view")
             })
             .collect();
         let input = FrameInput::new(
@@ -983,13 +981,8 @@ fn build_levels(
     Ok(out)
 }
 
-fn grey_view(pixels: &[u8], width: usize, height: usize) -> GreyView<'_> {
-    GreyView {
-        data: pixels,
-        width,
-        height,
-        stride: width,
-    }
+fn grey_view(pixels: &[u8], width: usize, height: usize) -> BorrowedLuma<'_> {
+    BorrowedLuma::grey(pixels, width, height, width).expect("grey view")
 }
 
 /// Parses `LIVE_EVIDENCE` ("1299,1865,400-1100") into inclusive frame ranges.

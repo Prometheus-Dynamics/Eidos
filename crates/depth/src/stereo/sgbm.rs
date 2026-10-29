@@ -27,14 +27,15 @@
 //! `(min_disparity - 1) * 16` where there is none.
 
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
 use eidos_core::EidosError;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+use crate::EidosResult;
 use crate::sgm::{Directions, MAX_COST, PathRows};
 use crate::stereo::{DISP_SCALE, filter_speckles, median3};
-use crate::{EidosResult, GreyImage};
 
 /// OpenCV's `StereoSGBM` modes that this matcher runs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -178,8 +179,8 @@ impl StereoSgbm {
     /// (tight, `width * height`, OpenCV's fixed point).
     pub fn compute(
         &mut self,
-        left: GreyImage<'_>,
-        right: GreyImage<'_>,
+        left: BorrowedLuma<'_>,
+        right: BorrowedLuma<'_>,
         out: &mut Vec<i16>,
     ) -> EidosResult<()> {
         let r = self.resolve()?;
@@ -288,8 +289,8 @@ impl StereoSgbm {
     /// volume under `hh`): the running sums of OpenCV's `hsumBuf`.
     fn block_costs(
         &mut self,
-        left: GreyImage<'_>,
-        right: GreyImage<'_>,
+        left: BorrowedLuma<'_>,
+        right: BorrowedLuma<'_>,
         y: usize,
         r: &Resolved,
         min_x1: usize,
@@ -351,8 +352,8 @@ impl StereoSgbm {
     /// columns from `min_x1`, `labels` disparities each).
     fn row_pixel_costs(
         &mut self,
-        left: GreyImage<'_>,
-        right: GreyImage<'_>,
+        left: BorrowedLuma<'_>,
+        right: BorrowedLuma<'_>,
         y: usize,
         r: &Resolved,
         min_x1: usize,
@@ -368,9 +369,9 @@ impl StereoSgbm {
             buffer.resize(width, ftzero as u8);
         }
         for (image, sobel_at, reversed) in [(left, 0, false), (right, 2, true)] {
-            let row = image.row(y);
-            let north = image.row(y.saturating_sub(1));
-            let south = image.row((y + 1).min(image.height() - 1));
+            let row = image.line(y);
+            let north = image.line(y.saturating_sub(1));
+            let south = image.line((y + 1).min(image.height() - 1));
             for x in 1..width.saturating_sub(1) {
                 let g = |r: &[u8]| i32::from(r[x + 1]) - i32::from(r[x - 1]);
                 let at = if reversed { width - 1 - x } else { x };

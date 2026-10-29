@@ -12,7 +12,6 @@
 //! Each view carries its edge sharpness, measured on the frame's luma under
 //! its corners, for the session's blur check.
 
-use super::image::LumaRef;
 use super::view::{charuco_view, chessboard_view};
 use super::{CharucoBoard, CharucoDetector, ChessboardBoard, ChessboardDetector};
 use crate::EidosResult;
@@ -24,6 +23,7 @@ use eidos_calibration::{
 };
 use eidos_core::FrameLease;
 use eidos_core::catalog::OpParams;
+use eidos_frame::BorrowedLuma;
 
 /// The target a session detects.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,7 +109,7 @@ impl TargetDetector {
                 let Some(view) = chessboard_view(*board, &found) else {
                     return Ok(Vec::new());
                 };
-                let luma = LumaRef::from_frame(frame)?;
+                let luma = BorrowedLuma::from_frame(frame)?;
                 Ok(vec![TargetView {
                     tag: 0,
                     sharpness: sharpness(&luma, &found.corners),
@@ -126,7 +126,7 @@ impl TargetDetector {
                 let view = charuco_view(board, &found);
                 let positions: Vec<PixelCoordinate> =
                     found.corners.iter().map(|c| c.position).collect();
-                let luma = LumaRef::from_frame(frame)?;
+                let luma = BorrowedLuma::from_frame(frame)?;
                 Ok(vec![TargetView {
                     tag: 0,
                     sharpness: sharpness(&luma, &positions),
@@ -140,7 +140,7 @@ impl TargetDetector {
                     return Ok(Vec::new());
                 };
                 detector.apply_into(TrackedTagArgs { frame, level }, out)?;
-                let luma = LumaRef::from_frame(frame)?;
+                let luma = BorrowedLuma::from_frame(frame)?;
                 let object = square_object_corners(*tag_size);
                 let mut views = Vec::new();
                 let mut layout_points = Vec::new();
@@ -211,8 +211,8 @@ fn pair(object: Point2, image: PixelCoordinate) -> CalibrationPointPair {
 /// for the same contrast (the total change across an edge is the same either
 /// way, which is why the mean would not tell). About 1 is a one-pixel edge; 0 for a
 /// box too small or too flat to tell.
-pub fn sharpness(luma: &LumaRef<'_>, corners: &[PixelCoordinate]) -> f64 {
-    let (width, height) = (luma.width as i64, luma.height as i64);
+pub fn sharpness(luma: &BorrowedLuma<'_>, corners: &[PixelCoordinate]) -> f64 {
+    let (width, height) = (luma.width() as i64, luma.height() as i64);
     let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
     for c in corners {
         x0 = x0.min(c.u);
@@ -227,8 +227,8 @@ pub fn sharpness(luma: &LumaRef<'_>, corners: &[PixelCoordinate]) -> f64 {
     if x1 - x0 < 4 || y1 - y0 < 4 {
         return 0.0;
     }
-    let stride = luma.stride;
-    let at = |x: i64, y: i64| f64::from(luma.data[y as usize * stride + x as usize]);
+    let stride = luma.stride();
+    let at = |x: i64, y: i64| f64::from(luma.data()[y as usize * stride + x as usize]);
     let (mut peak, mut low, mut high) = (0.0f64, f64::MAX, f64::MIN);
     for y in y0..=y1 {
         for x in x0..=x1 {
@@ -280,7 +280,7 @@ mod tests {
         ];
         let measure = |blur: usize| {
             let (data, width, height) = edge_frame(blur);
-            let luma = LumaRef::new(&data, width, height, width).expect("luma");
+            let luma = BorrowedLuma::grey(&data, width, height, width).expect("luma");
             sharpness(&luma, &corners)
         };
         let sharp = measure(0);
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn a_flat_view_has_no_sharpness() {
         let data = vec![90u8; 32 * 32];
-        let luma = LumaRef::new(&data, 32, 32, 32).expect("luma");
+        let luma = BorrowedLuma::grey(&data, 32, 32, 32).expect("luma");
         let corners = [
             PixelCoordinate { u: 4.0, v: 4.0 },
             PixelCoordinate { u: 28.0, v: 4.0 },

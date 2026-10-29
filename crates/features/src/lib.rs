@@ -52,7 +52,7 @@ mod types;
 pub use brief::{Brief, BriefConfig};
 pub use fast::{FastConfig, FastDetector, FastType};
 pub use gftt::{GoodFeatures, GoodFeaturesConfig};
-pub use image::GreyImage;
+pub(crate) use image::grey_dimensions;
 pub use matcher::{BruteForceMatcher, KnnMatches, ratio_test};
 pub use orb::{ORB_DESCRIPTOR_BYTES, Orb, OrbConfig, OrbScore};
 pub use response::{CornerMeasure, MAX_BLOCK_SIZE, corner_harris, corner_min_eigen_val};

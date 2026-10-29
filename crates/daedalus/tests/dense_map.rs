@@ -7,6 +7,7 @@
 
 mod common;
 
+use eidos_frame::BorrowedLuma;
 use std::sync::Arc;
 
 use daedalus::data::daedalus_type::DaedalusTypeExpr;
@@ -20,7 +21,6 @@ use eidos_daedalus::dense::{
 use eidos_daedalus::mapping::{MAP_POSE_TYPE_KEY, MapPose};
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::CameraCalibration;
-use eidos_features::GreyImage;
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 use styx_core::daedalus::shared_frame_payload;
 
@@ -254,7 +254,7 @@ fn the_node_matches_the_mapper_it_wraps() {
     let mut hand_triangles = Vec::new();
     for index in 0..FRAMES {
         let f = frame(index);
-        let image = GreyImage::from_frame(&f).expect("grey");
+        let image = BorrowedLuma::from_frame(&f).expect("grey");
         let t_ns = index as i64 * FRAME_NS;
         mapper
             .push(&image, t_ns, Some(pose_of(index)))
@@ -328,7 +328,7 @@ fn a_budgeted_mapper_ends_where_the_one_shot_one_does() {
         let mut partial_ticks = 0usize;
         for index in 0..FRAMES {
             let f = frame(index);
-            let image = GreyImage::from_frame(&f).expect("grey");
+            let image = BorrowedLuma::from_frame(&f).expect("grey");
             let t_ns = index as i64 * FRAME_NS;
             let report = mapper
                 .push(&image, t_ns, Some(pose_of(index)))
@@ -382,7 +382,7 @@ fn adaptive_spacing_fits_the_keyframes_to_the_budget() {
             DenseMapper::new(config, &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
         for index in 0..FRAMES {
             let f = frame(index);
-            let image = GreyImage::from_frame(&f).expect("grey");
+            let image = BorrowedLuma::from_frame(&f).expect("grey");
             mapper
                 .push(&image, index as i64 * FRAME_NS, Some(pose_of(index)))
                 .expect("push");
@@ -435,7 +435,7 @@ fn the_end_of_the_stream_is_flushed_with_past_neighbours() {
         let mut last_emit = None;
         for index in 0..FRAMES {
             let f = frame(index);
-            let image = GreyImage::from_frame(&f).expect("grey");
+            let image = BorrowedLuma::from_frame(&f).expect("grey");
             mapper
                 .push(&image, index as i64 * FRAME_NS, Some(pose_of(index)))
                 .expect("push");

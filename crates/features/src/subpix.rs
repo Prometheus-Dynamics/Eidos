@@ -16,9 +16,11 @@
 //! (replicated). OpenCV's border sampling (`getRectSubPix`'s `adjustRect`)
 //! can differ from that for windows over the top or left edge.
 
+use crate::grey_dimensions;
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
-use crate::{EidosResult, GreyImage, KeyPoint};
+use crate::{EidosResult, KeyPoint};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
@@ -107,11 +109,11 @@ impl CornerSubPix {
     }
 
     /// Refines the positions of `corners` in place.
-    pub fn refine(&mut self, image: GreyImage<'_>, corners: &mut [KeyPoint]) -> EidosResult<()> {
+    pub fn refine(&mut self, image: BorrowedLuma<'_>, corners: &mut [KeyPoint]) -> EidosResult<()> {
         let config = self.config;
         let (weights, patch) = (&mut self.weights, &mut self.patch);
         self.metrics
-            .measure(FourCc::R8, FourCc::R8, image.dimensions(), || {
+            .measure(FourCc::R8, FourCc::R8, grey_dimensions(image), || {
                 refine_corners(image, config, weights, patch, corners)?;
                 let mut run = CvRun::new(CvPathKind::Native, CvBackendKind::Scalar);
                 run.input_pixels = (image.width() * image.height()) as u64;
@@ -122,7 +124,7 @@ impl CornerSubPix {
 }
 
 fn refine_corners(
-    image: GreyImage<'_>,
+    image: BorrowedLuma<'_>,
     config: CornerSubPixConfig,
     weights: &mut Vec<f32>,
     patch: &mut Vec<f32>,
@@ -226,7 +228,7 @@ fn refine_corners(
 /// 8-bit to `f32` (`getRectSubPix_8u32f`); border pixels are replicated
 /// for patches that reach outside the image.
 pub(crate) fn rect_sub_pix(
-    image: GreyImage<'_>,
+    image: BorrowedLuma<'_>,
     center: (f32, f32),
     win_w: usize,
     win_h: usize,
@@ -248,8 +250,8 @@ pub(crate) fn rect_sub_pix(
         let s = (1.0 - f64::from(a)) / f64::from(a);
         let (ix, iy) = (ix as usize, iy as usize);
         for i in 0..win_h {
-            let row = &image.row(iy + i)[ix..];
-            let next = &image.row(iy + i + 1)[ix..];
+            let row = &image.line(iy + i)[ix..];
+            let next = &image.line(iy + i + 1)[ix..];
             let out = &mut dst[i * win_w..(i + 1) * win_w];
             let mut prev = (1.0 - a) * (b1 * f32::from(row[0]) + b2 * f32::from(next[0]));
             for j in 0..win_w {

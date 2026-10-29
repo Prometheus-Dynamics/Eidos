@@ -1,8 +1,9 @@
 //! Plane-sweep depth on rendered scenes of known geometry.
 
 use super::scene::{Rect, Scene, fisheye, pinhole, pose};
-use crate::{CensusCost, DepthMap, GreyImage, PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView};
+use crate::{CensusCost, DepthMap, PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView};
 use eidos_calibration::{CameraCalibration, Se3Transform};
+use eidos_frame::BorrowedLuma;
 
 pub(super) type Camera = (CameraCalibration, usize, usize);
 
@@ -83,7 +84,7 @@ pub(super) fn sweep_view(
     let (calibration, width, height) = camera;
     let poses = poses();
     let view = |i: usize| SweepView {
-        image: GreyImage::tight(&rendered[i].0, *width, *height).unwrap(),
+        image: BorrowedLuma::tight_grey(&rendered[i].0, *width, *height).unwrap(),
         reference_from_camera: poses[i],
     };
     let neighbours: Vec<SweepView<'_>> = (0..rendered.len())
@@ -240,7 +241,7 @@ fn rejects_bad_input() {
     let (calibration, width, height) = pinhole();
     let image = vec![0u8; width * height];
     let view = SweepView {
-        image: GreyImage::tight(&image, width, height).unwrap(),
+        image: BorrowedLuma::tight_grey(&image, width, height).unwrap(),
         reference_from_camera: poses()[0],
     };
     let mut map = DepthMap::new();
@@ -269,7 +270,7 @@ fn rejects_bad_input() {
     }
     let small = vec![0u8; 16];
     let other = SweepView {
-        image: GreyImage::tight(&small, 4, 4).unwrap(),
+        image: BorrowedLuma::tight_grey(&small, 4, 4).unwrap(),
         reference_from_camera: poses()[1],
     };
     sweep.set_config(config());
@@ -291,7 +292,7 @@ fn stepped_sweep_is_compute() {
     let (calibration, width, height) = &camera;
     let poses = poses();
     let view = |i: usize| SweepView {
-        image: GreyImage::tight(&rendered[i].0, *width, *height).unwrap(),
+        image: BorrowedLuma::tight_grey(&rendered[i].0, *width, *height).unwrap(),
         reference_from_camera: poses[i],
     };
     let neighbours: Vec<SweepView<'_>> = (1..rendered.len()).map(view).collect();

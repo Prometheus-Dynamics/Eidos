@@ -251,7 +251,7 @@ impl PlaneFill {
                     // Gradient energy, a band of image rows a unit.
                     let end = (self.run.row + PREP_ROWS).min(height - 1);
                     for y in self.run.row..end {
-                        let (up, row, down) = (image.row(y - 1), image.row(y), image.row(y + 1));
+                        let (up, row, down) = (image.line(y - 1), image.line(y), image.line(y + 1));
                         for x in 1..width - 1 {
                             let dx = (i32::from(row[x + 1]) - i32::from(row[x - 1])).abs();
                             let dy = (i32::from(down[x]) - i32::from(up[x])).abs();

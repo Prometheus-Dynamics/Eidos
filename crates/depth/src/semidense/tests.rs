@@ -82,8 +82,8 @@ fn render(calibration: &CameraCalibration, pose: &Se3Transform, plane: f64) -> V
     out
 }
 
-fn image(pixels: &[u8]) -> GreyImage<'_> {
-    GreyImage::tight(pixels, WIDTH, HEIGHT).expect("tight image")
+fn image(pixels: &[u8]) -> BorrowedLuma<'_> {
+    BorrowedLuma::tight_grey(pixels, WIDTH, HEIGHT).expect("tight image")
 }
 
 /// The converged depths against the plane at `truth`: (converged, share of

@@ -11,19 +11,19 @@ description = "Dense depth for Eidos: multi-view plane-sweep stereo, semi-global
 [dependencies]
 eidos-calibration.workspace = true
 eidos-core.workspace = true
-eidos-frame = { workspace = true, optional = true }
+eidos-frame.workspace = true
 
 [dev-dependencies]
 eidos-calibration = { workspace = true, features = ["std"] }
 
 [features]
 default = ["std"]
-std = ["eidos-calibration/std", "eidos-core/std", "eidos-frame?/std"]
+std = ["eidos-calibration/std", "eidos-core/std", "eidos-frame/std"]
 # Vector kernels on eidos-frame's vector layer (`simd`: portable `wide`; `x86`
 # and `neon`: the architecture backends). The default build stays scalar.
-simd = ["dep:eidos-frame", "eidos-frame/simd"]
-x86 = ["dep:eidos-frame", "eidos-frame/x86"]
-neon = ["dep:eidos-frame", "eidos-frame/neon"]
+simd = ["eidos-frame/simd"]
+x86 = ["eidos-frame/x86"]
+neon = ["eidos-frame/neon"]
 
 # The workspace lints, with `unsafe_code` at deny rather than forbid: the
 # steady-state allocation test installs a counting global allocator.

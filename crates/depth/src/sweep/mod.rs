@@ -36,9 +36,9 @@ use crate::census::{
     census_planes_rows, census_words, pad_into, replicate_border,
 };
 use crate::depth_map::{DepthMap, Rays};
-use crate::image::GreyImage;
 use crate::image::{downsample_half, half_calibration};
 use crate::sgm::{BandRows, Bands, SgmPaths, aggregate_band_rows};
+use eidos_frame::BorrowedLuma;
 
 mod fill;
 pub(crate) mod spans;
@@ -70,7 +70,7 @@ const UNSEEN_LIST: i16 = i16::MAX;
 /// One image of the sweep and its camera pose.
 #[derive(Clone, Copy, Debug)]
 pub struct SweepView<'a> {
-    pub image: GreyImage<'a>,
+    pub image: BorrowedLuma<'a>,
     /// The camera's pose in the common reference frame: reference-frame
     /// point `= reference_from_camera * camera point`.
     pub reference_from_camera: Se3Transform,
@@ -1228,14 +1228,14 @@ impl PlaneSweep {
             .zip(&run.coarse_poses[1..])
             .map(|(grey, &pose)| {
                 Ok(SweepView {
-                    image: GreyImage::tight(grey, cw, ch)?,
+                    image: BorrowedLuma::tight_grey(grey, cw, ch)?,
                     reference_from_camera: pose,
                 })
             })
             .collect::<EidosResult<Vec<_>>>()?;
         if !run.coarse_begun {
             let reference = SweepView {
-                image: GreyImage::tight(&coarse_grey[0], cw, ch)?,
+                image: BorrowedLuma::tight_grey(&coarse_grey[0], cw, ch)?,
                 reference_from_camera: run.coarse_poses[0],
             };
             coarse.begin(&coarse_calibration, reference, &neighbours, None)?;
@@ -1456,7 +1456,7 @@ impl PlaneSweep {
     /// touched; the census reads the warps of the `warp` pixels.
     fn view_cost(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         v: usize,
         grid_len: usize,
         t: f32,
@@ -1477,7 +1477,7 @@ impl PlaneSweep {
     /// (`view_cost` in warp mode, one band of rows a unit).
     fn view_warp_rows(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         v: usize,
         grid_len: usize,
         t: f32,
@@ -1500,7 +1500,7 @@ impl PlaneSweep {
         let stride = width + 2 * radius;
         self.seen.resize(pixels, false);
         let (max_x, max_y) = ((width - 1) as f32, (height - 1) as f32);
-        let (data, image_stride) = (image.raw(), image.stride());
+        let (data, image_stride) = (image.data(), image.stride());
         // The warp lands in the padded image the census reads. Only the warp
         // pixels are written: the census reads nothing else.
         self.padded.resize(stride * (height + 2 * radius), 0);
@@ -1601,7 +1601,7 @@ impl PlaneSweep {
     #[allow(unsafe_code)]
     fn view_cost_words(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         v: usize,
         grid_len: usize,
         t: f32,
@@ -1626,7 +1626,7 @@ impl PlaneSweep {
     #[target_feature(enable = "popcnt")]
     unsafe fn view_cost_words_popcnt(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         v: usize,
         grid_len: usize,
         t: f32,
@@ -1640,7 +1640,7 @@ impl PlaneSweep {
     #[inline(always)]
     fn view_cost_words_body(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         v: usize,
         grid_len: usize,
         t: f32,
@@ -1898,9 +1898,9 @@ fn family_normals(
 /// The bilinear sample of `image` at `(x, y)` (inside the image) with
 /// 8-bit weights, rounded.
 #[inline]
-pub(super) fn sample_fixed(image: GreyImage<'_>, x: f32, y: f32) -> u8 {
+pub(super) fn sample_fixed(image: BorrowedLuma<'_>, x: f32, y: f32) -> u8 {
     sample_raw(
-        image.raw(),
+        image.data(),
         image.stride(),
         (image.width(), image.height()),
         x,
@@ -1933,7 +1933,7 @@ fn sample_raw(data: &[u8], stride: usize, (width, height): (usize, usize), x: f3
 /// The image halved `halvings` times (1 or 2), into `out` (`tmp` holds the
 /// first halving when there are two). Returns its size.
 fn halve(
-    image: GreyImage<'_>,
+    image: BorrowedLuma<'_>,
     halvings: usize,
     tmp: &mut Vec<u8>,
     out: &mut Vec<u8>,
@@ -1942,7 +1942,7 @@ fn halve(
         1 => downsample_half(image, out),
         2 => {
             let (w, h) = downsample_half(image, tmp)?;
-            downsample_half(GreyImage::tight(tmp, w, h)?, out)
+            downsample_half(BorrowedLuma::tight_grey(tmp, w, h)?, out)
         }
         _ => Err(EidosError::InvalidFrameDescriptor {
             reason: "coarse-to-fine sweep takes 1 or 2 halvings",
@@ -1951,10 +1951,10 @@ fn halve(
 }
 
 /// `image` copied tight into `out`.
-fn compact_into(image: GreyImage<'_>, out: &mut Vec<u8>) {
+fn compact_into(image: BorrowedLuma<'_>, out: &mut Vec<u8>) {
     out.clear();
     for y in 0..image.height() {
-        out.extend_from_slice(image.row(y));
+        out.extend_from_slice(image.line(y));
     }
 }
 

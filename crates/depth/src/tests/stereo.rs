@@ -4,12 +4,13 @@ use super::scene::{Scene, fisheye, pinhole, pose};
 use super::sweep::{planes_and_box, stats};
 use crate::stereo::{filter_speckles, median3};
 use crate::{
-    DISP_SCALE, DepthMap, GreyImage, RectifiedStereo, SgbmMode, StereoBm, StereoBmConfig,
-    StereoSgbm, StereoSgbmConfig, disparity_to_depth_map,
+    DISP_SCALE, DepthMap, RectifiedStereo, SgbmMode, StereoBm, StereoBmConfig, StereoSgbm,
+    StereoSgbmConfig, disparity_to_depth_map,
 };
 use eidos_calibration::{
     DistortionCoefficients, StereoCameraModel, StereoRectifyConfig, se3_compose, se3_inverse,
 };
+use eidos_frame::BorrowedLuma;
 
 const BASELINE: f64 = 0.12;
 
@@ -45,8 +46,8 @@ fn depth_of(disparity: &[i16], focal: f64, width: usize, height: usize) -> Depth
 fn sgbm_depth_of_a_rendered_pair() {
     let (left, right, truth, focal, width, height) = rectified_pair();
     let (l, r) = (
-        GreyImage::tight(&left, width, height).unwrap(),
-        GreyImage::tight(&right, width, height).unwrap(),
+        BorrowedLuma::tight_grey(&left, width, height).unwrap(),
+        BorrowedLuma::tight_grey(&right, width, height).unwrap(),
     );
     for mode in [SgbmMode::Sgbm, SgbmMode::Hh] {
         let mut sgbm = StereoSgbm::new(StereoSgbmConfig {
@@ -81,8 +82,8 @@ fn bm_depth_of_a_rendered_pair() {
     });
     let mut disparity = Vec::new();
     bm.compute(
-        GreyImage::tight(&left, width, height).unwrap(),
-        GreyImage::tight(&right, width, height).unwrap(),
+        BorrowedLuma::tight_grey(&left, width, height).unwrap(),
+        BorrowedLuma::tight_grey(&right, width, height).unwrap(),
         &mut disparity,
     )
     .unwrap();
@@ -113,8 +114,8 @@ fn rectified_fisheye_pair_gives_depth() {
     )
     .unwrap();
     stereo.rectify(
-        GreyImage::tight(&left, width, height).unwrap(),
-        GreyImage::tight(&right, width, height).unwrap(),
+        BorrowedLuma::tight_grey(&left, width, height).unwrap(),
+        BorrowedLuma::tight_grey(&right, width, height).unwrap(),
     );
     let (rw, rh) = stereo.size();
     let mut sgbm = StereoSgbm::new(StereoSgbmConfig {

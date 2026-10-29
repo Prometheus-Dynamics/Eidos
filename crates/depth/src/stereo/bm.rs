@@ -22,13 +22,14 @@
 //! scans them from the largest down). `min_disparity` must not be negative.
 
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
 use eidos_core::EidosError;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+use crate::EidosResult;
 use crate::stereo::{DISP_SCALE, DISP_SHIFT, filter_speckles};
-use crate::{EidosResult, GreyImage};
 
 /// OpenCV's `StereoBM` pre-filters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -141,8 +142,8 @@ impl StereoBm {
     /// (tight, `width * height`, OpenCV's fixed point).
     pub fn compute(
         &mut self,
-        left: GreyImage<'_>,
-        right: GreyImage<'_>,
+        left: BorrowedLuma<'_>,
+        right: BorrowedLuma<'_>,
         out: &mut Vec<i16>,
     ) -> EidosResult<()> {
         let (width, height) = (left.width(), left.height());
@@ -366,20 +367,24 @@ fn clip(v: i32, cap: i32) -> u8 {
 /// OpenCV's `prefilterXSobel`: rows in pairs (the row above the first is
 /// row 1, the row below the last is the one above it), the first and last
 /// column `cap`, and the last row of an odd-height image `cap` throughout.
-fn prefilter_xsobel(image: GreyImage<'_>, cap: i32, out: &mut Vec<u8>) {
+fn prefilter_xsobel(image: BorrowedLuma<'_>, cap: i32, out: &mut Vec<u8>) {
     let (width, height) = (image.width(), image.height());
     out.clear();
     out.resize(width * height, cap as u8);
     let mut y = 0;
     while y + 1 < height {
-        let r1 = image.row(y);
+        let r1 = image.line(y);
         let r0 = if y > 0 {
-            image.row(y - 1)
+            image.line(y - 1)
         } else {
-            image.row(1)
+            image.line(1)
         };
-        let r2 = image.row(y + 1);
-        let r3 = if y + 2 < height { image.row(y + 2) } else { r1 };
+        let r2 = image.line(y + 1);
+        let r3 = if y + 2 < height {
+            image.line(y + 2)
+        } else {
+            r1
+        };
         for x in 1..width - 1 {
             let g = |r: &[u8]| i32::from(r[x + 1]) - i32::from(r[x - 1]);
             let (d0, d1, d2, d3) = (g(r0), g(r1), g(r2), g(r3));
@@ -393,7 +398,7 @@ fn prefilter_xsobel(image: GreyImage<'_>, cap: i32, out: &mut Vec<u8>) {
 /// OpenCV's `prefilterNorm`: the centre (weight 4, plus its 4-neighbours)
 /// against the `size` box sum, in fixed point, clipped and shifted by `cap`.
 fn prefilter_norm(
-    image: GreyImage<'_>,
+    image: BorrowedLuma<'_>,
     size: usize,
     cap: i32,
     vsum: &mut Vec<i32>,
@@ -410,22 +415,22 @@ fn prefilter_norm(
     let pad = half + 1;
     vsum.clear();
     vsum.resize(width + 2 * pad, 0);
-    let row0 = image.row(0);
+    let row0 = image.line(0);
     for x in 0..width {
         vsum[pad + x] = i32::from(row0[x]) * (half as i32 + 2);
     }
     for yy in 1..half {
-        let row = image.row(yy.min(height - 1));
+        let row = image.line(yy.min(height - 1));
         for x in 0..width {
             vsum[pad + x] += i32::from(row[x]);
         }
     }
     for y in 0..height {
-        let top = image.row(y.saturating_sub(half + 1));
-        let bottom = image.row((y + half).min(height - 1));
-        let prev = image.row(y.saturating_sub(1));
-        let curr = image.row(y);
-        let next = image.row((y + 1).min(height - 1));
+        let top = image.line(y.saturating_sub(half + 1));
+        let bottom = image.line((y + half).min(height - 1));
+        let prev = image.line(y.saturating_sub(1));
+        let curr = image.line(y);
+        let next = image.line((y + 1).min(height - 1));
         for x in 0..width {
             vsum[pad + x] = (vsum[pad + x] + i32::from(bottom[x]) - i32::from(top[x])) & 0xFFFF;
         }

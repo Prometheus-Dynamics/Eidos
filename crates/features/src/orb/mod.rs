@@ -26,14 +26,16 @@
 //!   to a rounding boundary can differ by one and flip a test.
 //! - Only `WTA_K = 2` and `first_level = 0`, and no detection mask.
 
+use crate::grey_dimensions;
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
 use crate::fast::{FastScratch, detect_fast};
 use crate::image::round_even;
 use crate::pattern::ORB_PATTERN_31;
 use crate::pyramid::{PaddedView, Pyramid, level_centre};
 use crate::route::Route;
-use crate::{BinaryDescriptors, EidosResult, FastConfig, FastType, GreyImage, KeyPoint};
+use crate::{BinaryDescriptors, EidosResult, FastConfig, FastType, KeyPoint};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{
@@ -168,7 +170,7 @@ impl Orb {
     /// `detectAndCompute` without a mask), replacing both outputs.
     pub fn detect_and_compute(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         keypoints: &mut Vec<KeyPoint>,
         descriptors: &mut BinaryDescriptors,
     ) -> EidosResult<()> {
@@ -189,7 +191,7 @@ impl Orb {
         keypoints: &mut Vec<KeyPoint>,
         descriptors: &mut BinaryDescriptors,
     ) -> EidosResult<()> {
-        let image = GreyImage::from_frame(frame)?;
+        let image = BorrowedLuma::from_frame(frame)?;
         self.run(
             image,
             frame.meta().format.code,
@@ -202,7 +204,7 @@ impl Orb {
     /// Detects keypoints only.
     pub fn detect(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         keypoints: &mut Vec<KeyPoint>,
     ) -> EidosResult<()> {
         self.run(image, FourCc::R8, keypoints, None, Route::best())
@@ -216,14 +218,14 @@ impl Orb {
     /// needs.
     pub fn compute(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         keypoints: &mut Vec<KeyPoint>,
         descriptors: &mut BinaryDescriptors,
     ) -> EidosResult<()> {
         let config = self.config;
         validate(config)?;
         self.metrics
-            .measure(FourCc::R8, FourCc::R8, image.dimensions(), || {
+            .measure(FourCc::R8, FourCc::R8, grey_dimensions(image), || {
                 if keypoints.iter().any(|k| k.octave < 0) {
                     return Err(EidosError::InvalidFrameDescriptor {
                         reason: "ORB keypoint octaves must not be negative",
@@ -282,7 +284,7 @@ impl Orb {
 
     pub(crate) fn run(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         format: FourCc,
         keypoints: &mut Vec<KeyPoint>,
         descriptors: Option<&mut BinaryDescriptors>,
@@ -301,7 +303,7 @@ impl Orb {
             umax,
             ..
         } = self;
-        metrics.measure(format, FourCc::R8, image.dimensions(), || {
+        metrics.measure(format, FourCc::R8, grey_dimensions(image), || {
             pyramid.build(
                 image,
                 config.n_levels as usize,

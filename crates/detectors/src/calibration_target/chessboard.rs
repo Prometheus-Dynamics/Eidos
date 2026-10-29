@@ -38,12 +38,12 @@
 
 use super::board::ChessboardBoard;
 use super::image::{
-    Gray, LumaRef, grid_direction, local_maxima, median, positive_percentile, refine_corner,
-    saddle_response,
+    Gray, grid_direction, local_maxima, median, positive_percentile, refine_corner, saddle_response,
 };
 use crate::EidosResult;
 use eidos_calibration::PixelCoordinate;
 use eidos_core::FrameLease;
+use eidos_frame::BorrowedLuma;
 
 const SADDLE_SCALES: [f64; 3] = [2.0, 3.0, 4.5];
 /// Outward ring neighbours a whole board may lack inside the image (ring
@@ -133,12 +133,12 @@ impl ChessboardDetector {
 
     /// Detects the board in a one-byte luma frame.
     pub fn detect_frame(&self, frame: &FrameLease) -> EidosResult<Option<ChessboardDetection>> {
-        let luma = LumaRef::from_frame(frame)?;
+        let luma = BorrowedLuma::from_frame(frame)?;
         Ok(self.detect_luma(luma))
     }
 
     /// Detects the board in a borrowed one-byte luma plane.
-    pub fn detect_luma(&self, luma: LumaRef<'_>) -> Option<ChessboardDetection> {
+    pub fn detect_luma(&self, luma: BorrowedLuma<'_>) -> Option<ChessboardDetection> {
         let gray = Gray::from_luma(luma).blur(self.config.pre_blur_sigma);
         let candidates = self.candidates(&gray)?;
         let square = self.strongest_spacing(

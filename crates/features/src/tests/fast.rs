@@ -3,7 +3,8 @@ use alloc::vec::Vec;
 use super::scene::{fnv, scene};
 use crate::fast::detect_fast;
 use crate::route::Route;
-use crate::{FastConfig, FastDetector, FastType, GreyImage, KeyPoint};
+use crate::{FastConfig, FastDetector, FastType, KeyPoint};
+use eidos_frame::BorrowedLuma;
 
 fn kind_named(name: &str) -> FastType {
     match name {
@@ -34,7 +35,7 @@ fn fast_matches_opencv_digests() {
         let count: usize = f[6].parse().unwrap();
         let digest = u64::from_str_radix(f[7], 16).unwrap();
         let img = scene(w, h, seed);
-        let image = GreyImage::tight(&img, w, h).unwrap();
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
         for route in Route::all() {
             let mut out = Vec::new();
             let mut scratch = Default::default();
@@ -52,7 +53,7 @@ fn fast_matches_opencv_digests() {
 #[test]
 fn fast_keypoints_follow_opencv() {
     let img = scene(320, 240, 1);
-    let image = GreyImage::tight(&img, 320, 240).unwrap();
+    let image = BorrowedLuma::tight_grey(&img, 320, 240).unwrap();
     let mut detector = FastDetector::new(FastConfig {
         threshold: 20,
         ..FastConfig::default()
@@ -78,7 +79,7 @@ fn fast_finds_the_corners_of_a_square() {
             img[y * w + x] = 200;
         }
     }
-    let image = GreyImage::tight(&img, w, h).unwrap();
+    let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
     let mut out = Vec::new();
     let mut detector = FastDetector::new(FastConfig {
         nonmax_suppression: false,
@@ -110,7 +111,7 @@ fn fast_finds_the_corners_of_a_square() {
 #[test]
 fn fast_tiny_images_have_no_corners() {
     let img = [0u8; 36];
-    let image = GreyImage::tight(&img, 6, 6).unwrap();
+    let image = BorrowedLuma::tight_grey(&img, 6, 6).unwrap();
     let mut out = alloc::vec![KeyPoint::default()];
     FastDetector::new(FastConfig::default())
         .detect(image, &mut out)

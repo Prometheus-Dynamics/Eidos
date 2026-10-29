@@ -3,57 +3,7 @@
 //! saddle response that marks chessboard corners, gradient images, and
 //! sub-pixel corner refinement.
 
-use crate::EidosResult;
-use eidos_core::{EidosError, FrameLease};
-use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
-
-/// A borrowed one-byte luma plane with its row stride.
-#[derive(Clone, Copy, Debug)]
-pub struct LumaRef<'a> {
-    pub data: &'a [u8],
-    pub width: usize,
-    pub height: usize,
-    pub stride: usize,
-}
-
-impl<'a> LumaRef<'a> {
-    /// `None` when the dimensions do not fit `data`.
-    pub fn new(data: &'a [u8], width: usize, height: usize, stride: usize) -> Option<Self> {
-        if width == 0 || height == 0 || stride < width {
-            return None;
-        }
-        let required = (height - 1).checked_mul(stride)?.checked_add(width)?;
-        (data.len() >= required).then_some(Self {
-            data,
-            width,
-            height,
-            stride,
-        })
-    }
-
-    /// The first plane of `frame`, when it holds one byte of luma per pixel
-    /// (R8, GREY, NV12 luma; tight or strided), the same input the ArUco
-    /// detectors take.
-    pub fn from_frame(frame: &'a FrameLease) -> EidosResult<Self> {
-        let source = luma_source(frame, LumaPolicy::PreferNative)?;
-        if !matches!(source.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
-            return Err(EidosError::InvalidFrameDescriptor {
-                reason: "calibration target detection needs one-byte luma",
-            });
-        }
-        let rows = source.rows()?;
-        let plane = source.first_plane()?;
-        LumaRef::new(plane.data(), rows.width(), rows.len(), plane.stride()).ok_or(
-            EidosError::InvalidFrameDescriptor {
-                reason: "luma plane is smaller than its dimensions",
-            },
-        )
-    }
-
-    fn at(&self, x: usize, y: usize) -> f32 {
-        f32::from(self.data[y * self.stride + x])
-    }
-}
+use eidos_frame::BorrowedLuma;
 
 /// Float luma, row-major and tight.
 #[derive(Clone, Debug)]
@@ -64,16 +14,16 @@ pub(crate) struct Gray {
 }
 
 impl Gray {
-    pub(crate) fn from_luma(luma: LumaRef<'_>) -> Self {
-        let mut pixels = Vec::with_capacity(luma.width * luma.height);
-        for y in 0..luma.height {
-            for x in 0..luma.width {
-                pixels.push(luma.at(x, y));
+    pub(crate) fn from_luma(luma: BorrowedLuma<'_>) -> Self {
+        let mut pixels = Vec::with_capacity(luma.width() * luma.height());
+        for y in 0..luma.height() {
+            for x in 0..luma.width() {
+                pixels.push(f32::from(luma.at(x, y)));
             }
         }
         Self {
-            width: luma.width,
-            height: luma.height,
+            width: luma.width(),
+            height: luma.height(),
             pixels,
         }
     }

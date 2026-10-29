@@ -10,8 +10,9 @@ use eidos_calibration::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, square_object_corners,
 };
 use eidos_detectors::aruco::TrackedTagOutput;
+use eidos_frame::BorrowedLuma;
 use eidos_mapping::{
-    CameraSetup, FrameInput, GreyView, LiveMapper, MapSnapshot, MapperConfig, TrackingState,
+    CameraSetup, FrameInput, LiveMapper, MapSnapshot, MapperConfig, TrackingState,
 };
 
 const W: usize = 640;
@@ -91,12 +92,7 @@ fn deltas_apply_to_the_snapshot_and_the_pose_is_found() {
             .process(
                 FrameInput::new(
                     k * 33_333_333,
-                    GreyView {
-                        data: &pixels,
-                        width: W,
-                        height: H,
-                        stride: W,
-                    },
+                    BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
                 )
                 .with_tags(&tags),
             )
@@ -129,22 +125,9 @@ fn bad_frames_are_recoverable_and_the_mapper_stays_usable() {
     );
     let pixels = blank();
     let tags = detections(0.0, &[(7, 0.0)]);
-    let short = GreyView {
-        data: &pixels[..W],
-        width: W,
-        height: H,
-        stride: W,
-    };
-    let err = mapper
-        .process(FrameInput::new(0, short).with_tags(&tags))
-        .expect_err("a short buffer is refused");
-    assert!(err.is_recoverable());
-    let ok = GreyView {
-        data: &pixels,
-        width: W,
-        height: H,
-        stride: W,
-    };
+    // A short buffer cannot become a view: BorrowedLuma refuses it when built.
+    assert!(BorrowedLuma::grey(&pixels[..W], W, H, W).is_err());
+    let ok = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
     assert!(
         mapper
             .process(FrameInput::new(0, ok).with_tags(&tags))
@@ -187,12 +170,7 @@ fn a_known_layout_puts_the_outputs_in_its_frame() {
             .process(
                 FrameInput::new(
                     k * 33_333_333,
-                    GreyView {
-                        data: &pixels,
-                        width: W,
-                        height: H,
-                        stride: W,
-                    },
+                    BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
                 )
                 .with_tags(&tags),
             )
@@ -242,12 +220,7 @@ fn a_correct_pose_prior_keeps_a_tracked_camera_on_track() {
         let tags = detections(x, &[(7, 0.0)]);
         let input = FrameInput::new(
             k * 33_333_333,
-            GreyView {
-                data: &pixels,
-                width: W,
-                height: H,
-                stride: W,
-            },
+            BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
         )
         .with_tags(&tags)
         .with_pose_priors(&priors);
@@ -269,12 +242,7 @@ fn the_state_reads_coasting_for_the_whole_tagless_coast() {
     );
     let pixels = blank();
     let none = TrackedTagOutput::default();
-    let view = || GreyView {
-        data: &pixels,
-        width: W,
-        height: H,
-        stride: W,
-    };
+    let view = || BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
     let mut last_posed = 0;
     for k in 0..30usize {
         let tags = detections(-0.5 + 0.01 * k as f64, &[(7, 0.0)]);
@@ -309,12 +277,7 @@ fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
     for k in 0..30 {
         let x = -0.5 + 0.03 * k as f64;
         let tags = detections(x, &[(7, 0.0)]);
-        let view = GreyView {
-            data: &pixels,
-            width: W,
-            height: H,
-            stride: W,
-        };
+        let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
         mapper
             .process(FrameInput::new(k * 33_333_333, view).with_tags(&tags))
             .expect("a valid frame");
@@ -332,12 +295,7 @@ fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
     // comes from the map's layout, in the map's frame, before any bootstrap.
     let x = 0.2;
     let tags = detections(x, &[(7, 0.0)]);
-    let view = GreyView {
-        data: &pixels,
-        width: W,
-        height: H,
-        stride: W,
-    };
+    let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
     let out = loaded
         .process(FrameInput::new(0, view).with_tags(&tags))
         .expect("a valid frame");

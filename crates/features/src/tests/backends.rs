@@ -2,6 +2,7 @@
 //! around the vector lane counts, tiny images, noise and smooth content.
 
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
 use super::scene::Lcg;
 use crate::distance::{hamming_to_all, l2_to_all};
@@ -9,7 +10,7 @@ use crate::fast::{FastScratch, detect_fast};
 use crate::pyramid::Pyramid;
 use crate::response::{CornerMeasure, ResponseScratch, response_map};
 use crate::route::Route;
-use crate::{FastConfig, FastType, GreyImage};
+use crate::{FastConfig, FastType};
 
 const WIDTHS: [usize; 15] = [7, 8, 9, 15, 16, 17, 19, 22, 23, 31, 33, 40, 63, 64, 65];
 const HEIGHTS: [usize; 3] = [7, 9, 20];
@@ -52,7 +53,7 @@ fn images() -> impl Iterator<Item = (usize, usize, Vec<u8>)> {
 #[test]
 fn fast_routes_agree_with_scalar() {
     for (w, h, img) in images() {
-        let image = GreyImage::tight(&img, w, h).unwrap();
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
         for kind in [FastType::Type5_8, FastType::Type7_12, FastType::Type9_16] {
             for threshold in [0, 9, 40] {
                 for nonmax_suppression in [false, true] {
@@ -83,7 +84,7 @@ fn fast_routes_agree_with_scalar() {
 #[test]
 fn response_routes_agree_with_scalar() {
     for (w, h, img) in images() {
-        let image = GreyImage::tight(&img, w, h).unwrap();
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
         for bs in [1, 2, 3, 5, 8] {
             for measure in [
                 CornerMeasure::MinEigenValue,
@@ -132,7 +133,7 @@ fn pyramid_resize_routes_agree_with_scalar() {
         sizes.push((w, h, noise(w, h, (w + h) as u32, false)));
     }
     for (w, h, img) in sizes {
-        let image = GreyImage::tight(&img, w, h).unwrap();
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
         for scale in [1.2, 1.5, 2.0] {
             let mut want = Pyramid::default();
             want.build(image, 4, scale, 5, Route::Scalar);
@@ -163,7 +164,7 @@ fn pyramid_resize_routes_agree_with_scalar() {
 #[test]
 fn pyramid_smoothing_routes_agree_with_scalar() {
     for (w, h, img) in images() {
-        let image = GreyImage::tight(&img, w, h).unwrap();
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
         let mut want = Pyramid::default();
         want.build(image, 3, 1.2, 32, Route::Scalar);
         want.smooth(Route::Scalar);
@@ -250,7 +251,7 @@ fn orb_and_brief_routes_agree_with_scalar() {
         } else {
             super::scene::scene(w, h, seed)
         };
-        let image = GreyImage::tight(&img, w, h).unwrap();
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
         let run = |route| {
             let (mut kp, mut desc) = (Vec::new(), BinaryDescriptors::default());
             Orb::new(OrbConfig::default())

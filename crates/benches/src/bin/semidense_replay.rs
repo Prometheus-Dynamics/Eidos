@@ -20,6 +20,7 @@
 //! depth is fused into the volume at that moment, and its seeds carry into
 //! the new one. Per-frame cost is `update`'s time; fusion is timed apart.
 
+use eidos_frame::BorrowedLuma;
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
@@ -30,9 +31,7 @@ use eidos_calibration::{
     Se3Transform, Translation3,
 };
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
-use eidos_depth::{
-    DepthMap, GreyImage, SemiDenseConfig, SemiDenseFilter, downsample_half, half_calibration,
-};
+use eidos_depth::{DepthMap, SemiDenseConfig, SemiDenseFilter, downsample_half, half_calibration};
 use eidos_reconstruction::{
     CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlyFormat,
     PointCloud, PostConfig, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume,
@@ -215,7 +214,7 @@ fn halve_into(
     let (mut w, mut h) = (width, height);
     for step in 0..halvings {
         let src: &[u8] = if step == 0 { pixels } else { scratch };
-        (w, h) = downsample_half(GreyImage::tight(src, w, h)?, out)?;
+        (w, h) = downsample_half(BorrowedLuma::tight_grey(src, w, h)?, out)?;
         if step + 1 < halvings {
             core::mem::swap(scratch, out);
         }
@@ -573,7 +572,7 @@ fn main() -> Result<(), BoxError> {
                     )?;
                     key_ms.push(tick.elapsed().as_secs_f64() * 1e3);
                 }
-                let image = GreyImage::tight(&grey, hw, hh)?;
+                let image = BorrowedLuma::tight_grey(&grey, hw, hh)?;
                 let tick = Instant::now();
                 filter.set_reference(&half, image, pose)?;
                 key_ms.push(tick.elapsed().as_secs_f64() * 1e3);
@@ -586,7 +585,7 @@ fn main() -> Result<(), BoxError> {
                     posed_since: 0,
                 });
             } else if let Some(r) = reference.as_mut() {
-                let image = GreyImage::tight(&grey, hw, hh)?;
+                let image = BorrowedLuma::tight_grey(&grey, hw, hh)?;
                 let tick = Instant::now();
                 let report = filter.update(&half, image, pose)?;
                 let elapsed = tick.elapsed().as_secs_f64() * 1e3;

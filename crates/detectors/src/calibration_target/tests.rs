@@ -5,13 +5,14 @@ mod render;
 use super::view::{charuco_view, chessboard_view};
 use super::{
     BoardError, CharucoBoard, CharucoCorner, CharucoDetector, CharucoLayout, ChessboardBoard,
-    ChessboardDetector, LumaRef,
+    ChessboardDetector,
 };
 use eidos_aruco::ArucoDictionaryKind as Kind;
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraCalibrationConfig,
     CameraCalibrationFit, CameraIntrinsics, LensModel, PixelCoordinate, Point2, calibrate_camera,
 };
+use eidos_frame::BorrowedLuma;
 use eidos_test_fixtures::{FixtureSize, FrameFixture};
 use render::{
     Pose, Sim, camera, charuco_shade, chessboard_shade, chessboard_squares, pose, render,
@@ -73,8 +74,8 @@ fn frame_of(luma: &[u8]) -> eidos_core::FrameLease {
     frame
 }
 
-fn luma_of(luma: &[u8]) -> LumaRef<'_> {
-    LumaRef::new(luma, W, H, W).expect("luma")
+fn luma_of(luma: &[u8]) -> BorrowedLuma<'_> {
+    BorrowedLuma::grey(luma, W, H, W).expect("luma")
 }
 
 fn chess_render(sim: &Sim, pose: &Pose, board: ChessboardBoard, seed: u64) -> Vec<u8> {

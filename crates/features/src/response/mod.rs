@@ -19,10 +19,11 @@
 //! from these by a few ulps.
 
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
+use crate::EidosResult;
 use crate::image::reflect101;
 use crate::route::{self, Route};
-use crate::{EidosResult, GreyImage};
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 use eidos_core::{CvBackendKind, EidosError};
@@ -61,7 +62,7 @@ pub(crate) struct ResponseScratch {
 /// `cornerMinEigenVal(image, block_size, 3)` into `out` (row-major,
 /// `width * height`).
 pub fn corner_min_eigen_val(
-    image: GreyImage<'_>,
+    image: BorrowedLuma<'_>,
     block_size: u32,
     out: &mut Vec<f32>,
 ) -> EidosResult<()> {
@@ -79,7 +80,7 @@ pub fn corner_min_eigen_val(
 
 /// `cornerHarris(image, block_size, 3, k)` into `out` (row-major).
 pub fn corner_harris(
-    image: GreyImage<'_>,
+    image: BorrowedLuma<'_>,
     block_size: u32,
     k: f32,
     out: &mut Vec<f32>,
@@ -108,7 +109,7 @@ pub(crate) fn validate_block_size(block_size: u32) -> EidosResult<()> {
 /// The response map of `image` into `out`; returns the backend that wrote
 /// most of it.
 pub(crate) fn response_map(
-    image: GreyImage<'_>,
+    image: BorrowedLuma<'_>,
     block_size: u32,
     measure: CornerMeasure,
     scratch: &mut ResponseScratch,
@@ -204,7 +205,7 @@ pub(crate) fn response_map(
 /// The products of cov row `cov_y` (reflected into the image) summed along
 /// the row into ring slot `slot`.
 fn sum_cov_row(
-    image: GreyImage<'_>,
+    image: BorrowedLuma<'_>,
     cov_y: isize,
     slot: usize,
     scale: f32,
@@ -215,9 +216,9 @@ fn sum_cov_row(
     let (width, height) = (image.width(), image.height());
     let y = reflect101(cov_y, height);
     let rows = [
-        image.row(reflect101(y as isize - 1, height)),
-        image.row(y),
-        image.row(reflect101(y as isize + 1, height)),
+        image.line(reflect101(y as isize - 1, height)),
+        image.line(y),
+        image.line(reflect101(y as isize + 1, height)),
     ];
     let ResponseScratch { cov, row_sums, .. } = scratch;
     {

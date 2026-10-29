@@ -136,12 +136,13 @@ fn calibrate(args: &Args) -> Result<CameraCalibration, BoxError> {
         }
         let t_ns = index as i64 * 33_333_333;
         calibrator.observe(
-            eidos_mapping::GreyView {
-                data: &clip.pixels,
-                width: args.width as usize,
-                height: args.height as usize,
-                stride: args.width as usize,
-            },
+            eidos_frame::BorrowedLuma::grey(
+                &clip.pixels,
+                args.width as usize,
+                args.height as usize,
+                args.width as usize,
+            )
+            .expect("grey view"),
             None,
             t_ns,
         )?;

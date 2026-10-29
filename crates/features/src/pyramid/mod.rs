@@ -18,10 +18,11 @@
 
 use alloc::vec::Vec;
 use core::ops::Range;
+use eidos_frame::BorrowedLuma;
 
+use crate::KeyPoint;
 use crate::image::{reflect101, round_even};
 use crate::route::{self, Route};
-use crate::{GreyImage, KeyPoint};
 use eidos_core::CvBackendKind;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -148,7 +149,7 @@ impl Pyramid {
     /// with `route`'s kernels.
     pub(crate) fn build(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         levels: usize,
         scale_factor: f32,
         border: usize,
@@ -185,7 +186,7 @@ impl Pyramid {
             if level == 0 {
                 for y in 0..info.height {
                     let start = info.offset + (y + border) * info.stride + border;
-                    self.data[start..start + info.width].copy_from_slice(image.row(y));
+                    self.data[start..start + info.width].copy_from_slice(image.line(y));
                 }
             } else {
                 let prev = self.levels[level - 1];
@@ -211,7 +212,7 @@ impl Pyramid {
     }
 
     /// Level `level` without its padding.
-    pub(crate) fn level(&self, level: usize) -> GreyImage<'_> {
+    pub(crate) fn level(&self, level: usize) -> BorrowedLuma<'_> {
         interior(&self.data, self.levels[level], self.border)
     }
 
@@ -415,10 +416,10 @@ fn padded(data: &[u8], level: Level, border: usize) -> PaddedView<'_> {
     }
 }
 
-fn interior(data: &[u8], level: Level, border: usize) -> GreyImage<'_> {
+fn interior(data: &[u8], level: Level, border: usize) -> BorrowedLuma<'_> {
     let start = level.offset + border * level.stride + border;
     let len = (level.height - 1) * level.stride + level.width;
-    GreyImage::new(
+    BorrowedLuma::grey(
         &data[start..start + len],
         level.width,
         level.height,
@@ -500,7 +501,7 @@ fn linear_weights(
 
 /// [`resize_linear_exact`] into a tight `width x height` buffer (tests).
 #[cfg(test)]
-pub(crate) fn resize_exact(src: GreyImage<'_>, width: usize, height: usize) -> Vec<u8> {
+pub(crate) fn resize_exact(src: BorrowedLuma<'_>, width: usize, height: usize) -> Vec<u8> {
     let mut out = alloc::vec![0u8; width * height];
     let level = Level {
         width,
@@ -533,7 +534,7 @@ pub(crate) fn resize_exact(src: GreyImage<'_>, width: usize, height: usize) -> V
 /// columns with weights 256 and 0, which is OpenCV's `(h + 128) >> 8`.
 /// Both passes are integer, so `route`'s kernels give the same bytes.
 fn resize_linear_exact(
-    src: GreyImage<'_>,
+    src: BorrowedLuma<'_>,
     dst: &mut [u8],
     start: usize,
     level: Level,
@@ -572,7 +573,7 @@ fn resize_linear_exact(
             let row = y_offsets[y] as usize;
             (row, row + 1, y_weights[y])
         };
-        let (a, b) = (src.row(r0), src.row(r1));
+        let (a, b) = (src.line(r0), src.line(r1));
         let done = resize_column(a, b, c0, c1, column, route);
         for ((t, &a), &b) in column[done..].iter_mut().zip(&a[done..]).zip(&b[done..]) {
             *t = c0 * u16::from(a) + c1 * u16::from(b);

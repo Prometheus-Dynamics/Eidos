@@ -1,101 +1,13 @@
 //! The borrowed one-byte luma image every detector reads.
 
-use crate::EidosResult;
-use eidos_core::{CvDimensions, EidosError, FrameLease};
-use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
+use eidos_core::CvDimensions;
+use eidos_frame::BorrowedLuma;
 
-/// A borrowed 8-bit grey image: `height` rows of `width` pixels, each row
-/// starting `stride` bytes after the previous one.
-#[derive(Clone, Copy, Debug)]
-pub struct GreyImage<'a> {
-    data: &'a [u8],
-    width: usize,
-    height: usize,
-    stride: usize,
-}
-
-impl<'a> GreyImage<'a> {
-    /// An image over `data`; an error when the dimensions do not fit it.
-    pub fn new(data: &'a [u8], width: usize, height: usize, stride: usize) -> EidosResult<Self> {
-        let invalid = EidosError::InvalidFrameDescriptor {
-            reason: "grey image dimensions do not fit its data",
-        };
-        if width == 0 || height == 0 || stride < width {
-            return Err(invalid);
-        }
-        let required = (height - 1)
-            .checked_mul(stride)
-            .and_then(|bytes| bytes.checked_add(width))
-            .ok_or(EidosError::InvalidFrameDescriptor {
-                reason: "grey image dimensions overflow",
-            })?;
-        if data.len() < required {
-            return Err(invalid);
-        }
-        Ok(Self {
-            data,
-            width,
-            height,
-            stride,
-        })
-    }
-
-    /// A tightly packed image (`stride == width`).
-    pub fn tight(data: &'a [u8], width: usize, height: usize) -> EidosResult<Self> {
-        Self::new(data, width, height, width)
-    }
-
-    /// The luma plane of `frame`, when it stores one byte of luma per pixel
-    /// in its first plane (R8, GREY and the Y plane of NV12, NV21, I420 and
-    /// YV12; tight or strided).
-    pub fn from_frame(frame: &'a FrameLease) -> EidosResult<Self> {
-        let source = luma_source(frame, LumaPolicy::PreferNative)?;
-        if !matches!(source.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
-            return Err(EidosError::UnsupportedFormat {
-                fourcc: frame.meta().format.code,
-            });
-        }
-        let rows = source.rows()?;
-        let plane = source.first_plane()?;
-        Self::new(plane.data(), rows.width(), rows.len(), plane.stride())
-    }
-
-    pub fn width(&self) -> usize {
-        self.width
-    }
-
-    pub fn height(&self) -> usize {
-        self.height
-    }
-
-    pub fn stride(&self) -> usize {
-        self.stride
-    }
-
-    /// The bytes from the first pixel on (rows `stride` apart).
-    pub fn data(&self) -> &'a [u8] {
-        self.data
-    }
-
-    /// Row `y`, `width` pixels.
-    #[inline]
-    pub fn row(&self, y: usize) -> &'a [u8] {
-        let start = y * self.stride;
-        &self.data[start..start + self.width]
-    }
-
-    /// The size, for telemetry.
-    pub(crate) fn dimensions(&self) -> CvDimensions {
-        CvDimensions {
-            width: self.width as u32,
-            height: self.height as u32,
-        }
-    }
-
-    /// Pixel `(x, y)`.
-    #[inline]
-    pub fn at(&self, x: usize, y: usize) -> u8 {
-        self.data[y * self.stride + x]
+/// The size of a grey view, for telemetry.
+pub(crate) fn grey_dimensions(image: BorrowedLuma<'_>) -> CvDimensions {
+    CvDimensions {
+        width: image.width() as u32,
+        height: image.height() as u32,
     }
 }
 

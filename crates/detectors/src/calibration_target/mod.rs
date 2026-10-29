@@ -23,7 +23,6 @@ pub use charuco::{
     CharucoCorner, CharucoDetection, CharucoDetector, CharucoDetectorConfig, CharucoMarker,
 };
 pub use chessboard::{ChessboardDetection, ChessboardDetector, ChessboardDetectorConfig};
-pub use image::LumaRef;
 pub use targets::{LayoutTag, TargetDetector, TargetSpec, sharpness};
 
 #[cfg(test)]

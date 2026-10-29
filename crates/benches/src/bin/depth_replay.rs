@@ -33,6 +33,7 @@
 //! writes the depth (16-bit PGM, millimetres, 0 for none; `raw_` before
 //! the consistency check), the confidence
 //! (16-bit PGM, `65535 * margin`) and the frame itself (8-bit PGM).
+use eidos_frame::BorrowedLuma;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
@@ -45,8 +46,8 @@ use eidos_calibration::{
 };
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
 use eidos_depth::{
-    ConsistencyConfig, ConsistencyFilter, DepthMap, GreyImage, PlaneSweep, PlaneSweepConfig,
-    PosedDepth, SgmPaths, SweepView, downsample_half, half_calibration,
+    ConsistencyConfig, ConsistencyFilter, DepthMap, PlaneSweep, PlaneSweepConfig, PosedDepth,
+    SgmPaths, SweepView, downsample_half, half_calibration,
 };
 use eidos_io::{PnmEncoding, write_pnm};
 
@@ -372,7 +373,7 @@ fn load(
         return Ok(raw.clone());
     }
     let mut half = Vec::new();
-    downsample_half(GreyImage::tight(raw, width, height)?, &mut half)?;
+    downsample_half(BorrowedLuma::tight_grey(raw, width, height)?, &mut half)?;
     Ok(half)
 }
 
@@ -494,13 +495,13 @@ fn main() -> Result<(), BoxError> {
                 .iter()
                 .map(|&i| {
                     Ok(SweepView {
-                        image: GreyImage::tight(image_of(i), w, h)?,
+                        image: BorrowedLuma::tight_grey(image_of(i), w, h)?,
                         reference_from_camera: posed[i].pose,
                     })
                 })
                 .collect::<Result<_, BoxError>>()?;
             let view = SweepView {
-                image: GreyImage::tight(image_of(reference), w, h)?,
+                image: BorrowedLuma::tight_grey(image_of(reference), w, h)?,
                 reference_from_camera: posed[reference].pose,
             };
             let mut map = DepthMap::new();

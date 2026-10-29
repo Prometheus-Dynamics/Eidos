@@ -5,9 +5,10 @@ use super::{hex_f32, ulps};
 use crate::response::{CornerMeasure, ResponseScratch, response_map};
 use crate::route::Route;
 use crate::{
-    CornerSubPix, CornerSubPixConfig, GoodFeatures, GoodFeaturesConfig, GreyImage, KeyPoint,
+    CornerSubPix, CornerSubPixConfig, GoodFeatures, GoodFeaturesConfig, KeyPoint,
     corner_min_eigen_val,
 };
+use eidos_frame::BorrowedLuma;
 
 /// Sampled response maps against OpenCV 4.13's `cornerMinEigenVal` and
 /// `cornerHarris` (`data/corner_maps.txt`). OpenCV fuses multiply-adds on
@@ -17,7 +18,7 @@ use crate::{
 fn response_maps_match_opencv() {
     let (w, h) = (129, 97);
     let img = scene(w, h, 5);
-    let image = GreyImage::tight(&img, w, h).unwrap();
+    let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
     for line in include_str!("data/corner_maps.txt").lines() {
         let f: Vec<&str> = line.split_whitespace().collect();
         let bs: u32 = f[1].parse().unwrap();
@@ -66,19 +67,25 @@ fn min_eigenvalue_hand_checked() {
     let (w, h) = (20, 20);
     let flat = alloc::vec![77u8; w * h];
     let mut map = Vec::new();
-    corner_min_eigen_val(GreyImage::tight(&flat, w, h).unwrap(), 3, &mut map).unwrap();
+    corner_min_eigen_val(BorrowedLuma::tight_grey(&flat, w, h).unwrap(), 3, &mut map).unwrap();
     assert!(map.iter().all(|&v| v == 0.0));
     // Vertical edge at x = 10: gradients only along x, so lambda_min = 0.
     let edge: Vec<u8> = (0..w * h)
         .map(|i| if i % w >= 10 { 200 } else { 0 })
         .collect();
-    corner_min_eigen_val(GreyImage::tight(&edge, w, h).unwrap(), 3, &mut map).unwrap();
+    corner_min_eigen_val(BorrowedLuma::tight_grey(&edge, w, h).unwrap(), 3, &mut map).unwrap();
     assert!(map.iter().all(|&v| v.abs() < 1e-6));
     // dx at x = 9 and 10 is 200 * 4 * s, s = 1 / (4 * 3 * 255).
     let s = (1.0f64 / (4.0 * 3.0 * 255.0)) as f32;
     let g = 800.0 * s;
     let mut harris = Vec::new();
-    crate::corner_harris(GreyImage::tight(&edge, w, h).unwrap(), 3, 0.04, &mut harris).unwrap();
+    crate::corner_harris(
+        BorrowedLuma::tight_grey(&edge, w, h).unwrap(),
+        3,
+        0.04,
+        &mut harris,
+    )
+    .unwrap();
     // On the edge column the window holds two columns of g^2 three rows high.
     let a = 6.0 * g * g;
     let expected = -0.04 * a * a;
@@ -120,7 +127,7 @@ fn gftt_configs() -> Vec<GfttReference> {
 #[test]
 fn good_features_match_opencv() {
     let img = scene(320, 240, 1);
-    let image = GreyImage::tight(&img, 320, 240).unwrap();
+    let image = BorrowedLuma::tight_grey(&img, 320, 240).unwrap();
     for (config, expected) in gftt_configs() {
         for route in Route::all() {
             let mut out = Vec::new();
@@ -155,7 +162,7 @@ fn good_features_finds_a_quadrant_corner() {
         min_distance: 5.0,
         ..GoodFeaturesConfig::default()
     })
-    .detect(GreyImage::tight(&img, w, h).unwrap(), &mut out)
+    .detect(BorrowedLuma::tight_grey(&img, w, h).unwrap(), &mut out)
     .unwrap();
     assert_eq!(out.len(), 1);
     assert!((out[0].x - 19.5).abs() <= 0.5 && (out[0].y - 19.5).abs() <= 0.5);
@@ -166,7 +173,7 @@ fn good_features_finds_a_quadrant_corner() {
 #[test]
 fn corner_subpix_matches_opencv() {
     let img = scene(320, 240, 1);
-    let image = GreyImage::tight(&img, 320, 240).unwrap();
+    let image = BorrowedLuma::tight_grey(&img, 320, 240).unwrap();
     let mut lines = include_str!("data/subpix.txt").lines().peekable();
     let mut windows = 0;
     while let Some(line) = lines.next() {
@@ -235,7 +242,7 @@ fn corner_subpix_finds_the_centre_of_an_x_junction() {
             .collect();
         let mut points = [KeyPoint::new(cx - 1.2, cy + 1.4, 3.0)];
         CornerSubPix::new(CornerSubPixConfig::default())
-            .refine(GreyImage::tight(&img, w, h).unwrap(), &mut points)
+            .refine(BorrowedLuma::tight_grey(&img, w, h).unwrap(), &mut points)
             .unwrap();
         assert!((points[0].x - cx).abs() < 1e-3, "{}", points[0].x);
         assert!((points[0].y - cy).abs() < 1e-3, "{}", points[0].y);

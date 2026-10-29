@@ -11,6 +11,7 @@
 //! is tried on whatever it has. A fit is accepted only when it passes the
 //! checks of `check_fit`; a refusal says which check failed.
 
+use eidos_frame::BorrowedLuma;
 use std::collections::BTreeMap;
 
 use eidos_aruco::ArucoDictionaryKind;
@@ -24,7 +25,7 @@ use eidos_core::catalog::OpParams;
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_detectors::catalog::TrackedDetectorParams;
 
-use crate::api::{FitQuality, GreyView, MapError, SelfCalibration};
+use crate::api::{FitQuality, MapError, SelfCalibration};
 use crate::mapper::{
     MAX_CALIBRATION_VIEWS, Sighting, calibration_views, detect_tags, lease, sightings_of,
 };
@@ -197,15 +198,17 @@ impl TagCalibrator {
     /// caller's detector output for it; `None` runs the internal detector.
     pub fn observe(
         &mut self,
-        grey: GreyView<'_>,
+        grey: BorrowedLuma<'_>,
         tags: Option<&TrackedTagOutput>,
         t_ns: i64,
     ) -> Result<(), MapError> {
-        grey.validate()?;
-        if grey.width != self.config.width || grey.height != self.config.height {
+        if grey.width() != self.config.width || grey.height() != self.config.height {
             return Err(MapError::InvalidInput(format!(
                 "frame is {}x{}, the calibration runs at {}x{}",
-                grey.width, grey.height, self.config.width, self.config.height
+                grey.width(),
+                grey.height(),
+                self.config.width,
+                self.config.height
             )));
         }
         let frame = self.observed;

@@ -41,6 +41,7 @@
 //! binary PLY next to the JSON, which also holds a quarter-size inverse
 //! depth PNG per keyframe and the times of every step.
 
+use eidos_frame::BorrowedLuma;
 use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{BufReader, Read, Write};
@@ -54,9 +55,9 @@ use eidos_calibration::{
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
 use eidos_depth::{
     CensusCost, ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap,
-    FamilyCombine, FillReport, GreyImage, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig,
-    PlanePrior, PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SgmPaths,
-    SweepView, downsample_half, fit_planes, half_calibration,
+    FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, Plane, PlaneFill, PlaneFillConfig, PlanePrior,
+    PlanePriorConfig, PlaneSweep, PlaneSweepConfig, PosedDepth, RansacConfig, SgmPaths, SweepView,
+    downsample_half, fit_planes, half_calibration,
 };
 use eidos_reconstruction::{
     CloudConfig, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PlanarConfig,
@@ -641,7 +642,7 @@ fn halve_into(
     let (mut w, mut h) = (width, height);
     for step in 0..halvings {
         let src: &[u8] = if step == 0 { pixels } else { scratch };
-        (w, h) = downsample_half(GreyImage::tight(src, w, h)?, out)?;
+        (w, h) = downsample_half(BorrowedLuma::tight_grey(src, w, h)?, out)?;
         if step + 1 < halvings {
             core::mem::swap(scratch, out);
         }
@@ -957,9 +958,9 @@ fn main() -> Result<(), BoxError> {
             if chosen.is_empty() {
                 continue;
             }
-            let image = |f: usize| -> Result<GreyImage<'_>, BoxError> {
+            let image = |f: usize| -> Result<BorrowedLuma<'_>, BoxError> {
                 let k = kept.iter().find(|k| k.frame == f).ok_or("frame not kept")?;
-                Ok(GreyImage::tight(&k.grey, hw, hh)?)
+                Ok(BorrowedLuma::tight_grey(&k.grey, hw, hh)?)
             };
             let neighbours = chosen
                 .iter()

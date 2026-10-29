@@ -56,6 +56,7 @@
 //!
 //! The node is stateful and not `shareable`: the mapper owns its map.
 
+use eidos_frame::BorrowedLuma;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -68,7 +69,6 @@ use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_calibration::{Se3Transform, se3_quaternion};
 use eidos_core::FrameLease;
 use eidos_detectors::aruco::TrackedTagOutput;
-use eidos_features::GreyImage;
 use eidos_mapping as mapping;
 use serde::{Deserialize, Serialize};
 
@@ -1493,13 +1493,8 @@ pub fn mapping_live_map(
     let (width, height) = frame_size(&frame);
     let prior = self_cal_prior(calibration.as_ref(), lens, width, height)?;
     let calibration = calibration.filter(CameraCalibration::is_calibrated);
-    let image = GreyImage::from_frame(&frame).map_err(node_error)?;
-    let grey = mapping::GreyView {
-        data: image.data(),
-        width: image.width(),
-        height: image.height(),
-        stride: image.stride(),
-    };
+    let image = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
+    let grey = image;
     let t_ns = frame.meta().timestamp as i64;
     let external = fill_tags(
         &mut state.tags,
@@ -1668,7 +1663,7 @@ pub fn mapping_live_map(
     // The camera this frame is mapped with (online calibration may refine it
     // within the frame, which the next frame reports).
     let camera = mapper.camera();
-    let (frame_width, frame_height) = (grey.width, grey.height);
+    let (frame_width, frame_height) = (grey.width(), grey.height());
     let input = mapping::FrameInput::new(t_ns, grey);
     let input = match tags {
         Some(tags) => input.with_tags(tags),

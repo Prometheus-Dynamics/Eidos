@@ -5,12 +5,14 @@
 //! unchanged. OpenCV's contrib `BriefDescriptorExtractor` uses its own
 //! random pattern and box smoothing, which are not reproduced.
 
+use crate::grey_dimensions;
 use alloc::vec::Vec;
+use eidos_frame::BorrowedLuma;
 
 use crate::orb::{Sampler, run_by_image_border};
 use crate::pyramid::Pyramid;
 use crate::route::Route;
-use crate::{BinaryDescriptors, EidosResult, GreyImage, KeyPoint};
+use crate::{BinaryDescriptors, EidosResult, KeyPoint};
 use eidos_core::{
     CvMetricsState, CvOperationId, CvPathDeclaration, CvPathKind, CvRun, EidosError, FourCc,
     FrameLease,
@@ -87,7 +89,7 @@ impl Brief {
     /// are dropped from `keypoints`, as OpenCV's `compute` drops them.
     pub fn compute(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         keypoints: &mut Vec<KeyPoint>,
         descriptors: &mut BinaryDescriptors,
     ) -> EidosResult<()> {
@@ -101,7 +103,7 @@ impl Brief {
         keypoints: &mut Vec<KeyPoint>,
         descriptors: &mut BinaryDescriptors,
     ) -> EidosResult<()> {
-        let image = GreyImage::from_frame(frame)?;
+        let image = BorrowedLuma::from_frame(frame)?;
         self.compute_routed(
             image,
             frame.meta().format.code,
@@ -113,7 +115,7 @@ impl Brief {
 
     pub(crate) fn compute_routed(
         &mut self,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         format: FourCc,
         keypoints: &mut Vec<KeyPoint>,
         descriptors: &mut BinaryDescriptors,
@@ -131,7 +133,7 @@ impl Brief {
             pyramid,
             ..
         } = self;
-        metrics.measure(format, FourCc::R8, image.dimensions(), || {
+        metrics.measure(format, FourCc::R8, grey_dimensions(image), || {
             run_by_image_border(keypoints, image.width(), image.height(), border);
             pyramid.build(image, 1, 2.0, 3, route);
             let backend = pyramid.smooth_around(route, keypoints, false, sampler.reach(false));

@@ -28,7 +28,7 @@ use eidos_core::prelude::*;
 
 use crate::EidosResult;
 use crate::depth_map::{DepthMap, Rays};
-use crate::image::GreyImage;
+use eidos_frame::BorrowedLuma;
 
 #[cfg(test)]
 mod tests;
@@ -268,7 +268,7 @@ impl SemiDenseFilter {
     pub fn set_reference(
         &mut self,
         calibration: &CameraCalibration,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         reference_from_camera: Se3Transform,
     ) -> EidosResult<()> {
         let (width, height) = (image.width(), image.height());
@@ -283,7 +283,7 @@ impl SemiDenseFilter {
         self.reference.clear();
         self.reference.reserve(width * height);
         for y in 0..height {
-            self.reference.extend_from_slice(image.row(y));
+            self.reference.extend_from_slice(image.line(y));
         }
         let cell = self.config.cell_px.max(1);
         let cells_x = width.div_ceil(cell);
@@ -361,7 +361,7 @@ impl SemiDenseFilter {
     pub fn update(
         &mut self,
         calibration: &CameraCalibration,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         reference_from_camera: Se3Transform,
     ) -> EidosResult<UpdateReport> {
         self.frame += 1;
@@ -499,7 +499,7 @@ impl SemiDenseFilter {
     fn refine(
         &self,
         calibration: &CameraCalibration,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         motion: &Motion,
         index: usize,
     ) -> Option<(f64, f64)> {
@@ -593,7 +593,7 @@ impl SemiDenseFilter {
     fn score(
         &self,
         calibration: &CameraCalibration,
-        image: GreyImage<'_>,
+        image: BorrowedLuma<'_>,
         direction: &[f64; 3],
         translation: &[f64; 3],
         rho: f64,
@@ -713,7 +713,7 @@ fn peak_offset(scores: &[f32], k: usize) -> f64 {
 
 /// Bilinear grey value at a fractional position; the caller keeps the
 /// position inside the image.
-fn bilinear(image: GreyImage<'_>, x: f64, y: f64) -> f32 {
+fn bilinear(image: BorrowedLuma<'_>, x: f64, y: f64) -> f32 {
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = ((x - x0) as f32, (y - y0) as f32);
     let (x0, y0) = (x0 as usize, y0 as usize);

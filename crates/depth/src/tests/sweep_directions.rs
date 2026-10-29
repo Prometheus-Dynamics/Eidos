@@ -4,10 +4,11 @@
 use super::scene::{Rect, Scene, pinhole, pose};
 use super::sweep::{config, poses, render, stats, sweep_view};
 use crate::{
-    CensusCost, DepthMap, FamilyCombine, GreyImage, MAX_SWEEP_DIRECTIONS, PlaneFill,
-    PlaneFillConfig, PlaneSweepConfig, SweepView,
+    CensusCost, DepthMap, FamilyCombine, MAX_SWEEP_DIRECTIONS, PlaneFill, PlaneFillConfig,
+    PlaneSweepConfig, SweepView,
 };
 use eidos_calibration::{CameraCalibration, Point3, project_camera_point_checked};
+use eidos_frame::BorrowedLuma;
 
 /// A floor 1 m below the camera (scene `y` points down) that runs from 0.3
 /// to 12 m ahead: the lower half of the image sees it at grazing angles,
@@ -160,7 +161,7 @@ fn non_finite_directions_are_rejected() {
     let (camera, width, height) = pinhole();
     let rendered = render(&(camera, width, height), &floor_only());
     let view = SweepView {
-        image: GreyImage::tight(&rendered[0].0, width, height).unwrap(),
+        image: BorrowedLuma::tight_grey(&rendered[0].0, width, height).unwrap(),
         reference_from_camera: poses()[0],
     };
     let mut map = DepthMap::new();
@@ -221,7 +222,7 @@ fn unproject(px: usize, py: usize, camera: &CameraCalibration) -> [f64; 3] {
 
 fn view_of(image: &[u8]) -> SweepView<'_> {
     SweepView {
-        image: GreyImage::tight(image, 320, 240).unwrap(),
+        image: BorrowedLuma::tight_grey(image, 320, 240).unwrap(),
         reference_from_camera: pose([0.0, 0.0, 0.0], 0.0, 0.0),
     }
 }

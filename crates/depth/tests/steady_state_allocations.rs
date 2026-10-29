@@ -7,6 +7,7 @@
 //! stay zero.
 #![allow(unsafe_code)]
 
+use eidos_frame::BorrowedLuma;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
@@ -15,8 +16,8 @@ use eidos_calibration::{
     Se3Transform, Translation3,
 };
 use eidos_depth::{
-    ConsistencyConfig, ConsistencyFilter, DepthMap, GreyImage, PlaneSweep, PlaneSweepConfig,
-    PosedDepth, SgbmMode, StereoBm, StereoBmConfig, StereoSgbm, StereoSgbmConfig, SweepView,
+    ConsistencyConfig, ConsistencyFilter, DepthMap, PlaneSweep, PlaneSweepConfig, PosedDepth,
+    SgbmMode, StereoBm, StereoBmConfig, StereoSgbm, StereoSgbmConfig, SweepView,
 };
 
 struct CountingAllocator;
@@ -119,7 +120,7 @@ fn check(name: &str, mut run: impl FnMut(usize)) {
 fn depth_operations_do_not_allocate_per_frame() {
     let (w, h) = (96, 64);
     let frames = frames(w, h);
-    let image = |f: usize| GreyImage::tight(&frames[f], w, h).unwrap();
+    let image = |f: usize| BorrowedLuma::tight_grey(&frames[f], w, h).unwrap();
     let calibration = CameraCalibration {
         intrinsics: CameraIntrinsics {
             fx: 80.0,

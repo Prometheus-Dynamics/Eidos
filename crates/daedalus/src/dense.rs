@@ -53,6 +53,7 @@
 //! The node is stateful and not `shareable`: the volume and the frames are its
 //! own. Single core: nothing in this module spawns threads.
 
+use eidos_frame::BorrowedLuma;
 use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::sync::Arc;
@@ -66,11 +67,9 @@ use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_calibration::{CameraCalibration as Calibration, Se3Transform};
 use eidos_core::FrameLease;
 use eidos_depth::{
-    CoarseToFine, DepthMap, FamilyCombine, GreyImage as DepthGrey, MAX_SWEEP_DIRECTIONS, PlaneFill,
-    PlaneFillConfig, PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView, downsample_half,
-    half_calibration,
+    CoarseToFine, DepthMap, FamilyCombine, MAX_SWEEP_DIRECTIONS, PlaneFill, PlaneFillConfig,
+    PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView, downsample_half, half_calibration,
 };
-use eidos_features::GreyImage;
 use eidos_reconstruction::{
     DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, PostConfig, TriangleMesh,
     TsdfConfig, TsdfIntegrator, TsdfVolume, post_process,
@@ -950,7 +949,7 @@ fn halve(
     out: &mut Vec<u8>,
     scratch: &mut Vec<u8>,
 ) -> Result<(), String> {
-    let full = DepthGrey::new(pixels, width, height, stride).map_err(|e| format!("{e:?}"))?;
+    let full = BorrowedLuma::grey(pixels, width, height, stride).map_err(|e| format!("{e:?}"))?;
     if halvings == 0 {
         out.clear();
         for y in 0..height {
@@ -961,7 +960,7 @@ fn halve(
     let (mut w, mut h) = downsample_half(full, out).map_err(|e| format!("{e:?}"))?;
     for _ in 1..halvings {
         core::mem::swap(out, scratch);
-        let src = DepthGrey::tight(scratch, w, h).map_err(|e| format!("{e:?}"))?;
+        let src = BorrowedLuma::tight_grey(scratch, w, h).map_err(|e| format!("{e:?}"))?;
         (w, h) = downsample_half(src, out).map_err(|e| format!("{e:?}"))?;
     }
     Ok(())
@@ -984,7 +983,7 @@ fn view_of(
     height: usize,
 ) -> Result<SweepView<'_>, String> {
     Ok(SweepView {
-        image: DepthGrey::tight(grey, width, height).map_err(|e| format!("{e:?}"))?,
+        image: BorrowedLuma::tight_grey(grey, width, height).map_err(|e| format!("{e:?}"))?,
         reference_from_camera: pose,
     })
 }
@@ -1197,7 +1196,7 @@ impl DenseMapper {
     /// [`DenseConfig::end_frame`]) the stream's tail is flushed.
     pub fn push(
         &mut self,
-        grey: &GreyImage<'_>,
+        grey: &BorrowedLuma<'_>,
         t_ns: i64,
         pose: Option<Se3Transform>,
     ) -> Result<PushReport, String> {
@@ -1942,7 +1941,7 @@ pub fn dense_map(
     NodeError,
 > {
     wait_complete(&frame)?;
-    let image = GreyImage::from_frame(&frame).map_err(node_error)?;
+    let image = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
     let t_ns = frame.meta().timestamp as i64;
 
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node waits.

@@ -19,6 +19,7 @@
 
 #![allow(clippy::print_stdout, clippy::print_stderr)] // the table is the output
 
+use eidos_frame::BorrowedLuma;
 use std::error::Error;
 use std::hint::black_box;
 use std::path::PathBuf;
@@ -26,8 +27,8 @@ use std::time::Instant;
 
 use eidos_features::{
     BinaryDescriptors, Brief, BriefConfig, BruteForceMatcher, CornerSubPix, CornerSubPixConfig,
-    FastConfig, FastDetector, GoodFeatures, GoodFeaturesConfig, GreyImage, KeyPoint, KnnMatches,
-    Orb, OrbConfig, ratio_test,
+    FastConfig, FastDetector, GoodFeatures, GoodFeaturesConfig, KeyPoint, KnnMatches, Orb,
+    OrbConfig, ratio_test,
 };
 
 type BenchResult<T> = Result<T, Box<dyn Error>>;
@@ -170,7 +171,7 @@ fn main() -> BenchResult<()> {
     let args = parse_args()?;
     let (w, h) = (args.width, args.height);
     let pixels = load(&args)?;
-    let image = GreyImage::tight(&pixels, w, h)?;
+    let image = BorrowedLuma::tight_grey(&pixels, w, h)?;
     // The frame moved by (5, 3), for the matching rows.
     let shifted: Vec<u8> = (0..w * h)
         .map(|i| {
@@ -178,7 +179,7 @@ fn main() -> BenchResult<()> {
             pixels[y.saturating_sub(3) * w + x.saturating_sub(5)]
         })
         .collect();
-    let shifted_image = GreyImage::tight(&shifted, w, h)?;
+    let shifted_image = BorrowedLuma::tight_grey(&shifted, w, h)?;
 
     let mut rows = Vec::new();
     let mut keypoints: Vec<KeyPoint> = Vec::new();

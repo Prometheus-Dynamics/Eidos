@@ -12,6 +12,7 @@ description = "Live mapper for Eidos: one adaptive estimator of camera pose and 
 eidos-aruco.workspace = true
 eidos-calibration = { workspace = true, features = ["std"] }
 eidos-core = { workspace = true, features = ["std"] }
+eidos-frame = { workspace = true, features = ["std"] }
 eidos-detectors.workspace = true
 eidos-estimation = { workspace = true, features = ["std"] }
 eidos-features = { workspace = true, features = ["std"] }

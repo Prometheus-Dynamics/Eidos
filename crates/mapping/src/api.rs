@@ -18,6 +18,7 @@
 //! - Frame indices count the frames given to [`crate::LiveMapper::process`],
 //!   from 0.
 
+use eidos_frame::BorrowedLuma;
 use std::collections::HashMap;
 use std::hash::Hash;
 
@@ -257,43 +258,6 @@ impl CameraSetup {
     }
 }
 
-/// One grey frame: 8-bit, row-major. Row `y` starts at `y * stride` and its
-/// first `width` bytes are the pixels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GreyView<'a> {
-    pub data: &'a [u8],
-    pub width: usize,
-    pub height: usize,
-    /// Bytes from one row's start to the next (at least `width`).
-    pub stride: usize,
-}
-
-impl GreyView<'_> {
-    /// Checks the view's size and stride against its data.
-    pub fn validate(&self) -> Result<(), MapError> {
-        if self.width == 0 || self.height == 0 {
-            return Err(MapError::InvalidInput("empty frame".into()));
-        }
-        if self.stride < self.width {
-            return Err(MapError::InvalidInput(format!(
-                "stride {} is shorter than width {}",
-                self.stride, self.width
-            )));
-        }
-        let needed = self.stride * (self.height - 1) + self.width;
-        if self.data.len() < needed {
-            return Err(MapError::InvalidInput(format!(
-                "{} bytes given, {needed} needed for {}x{} at stride {}",
-                self.data.len(),
-                self.width,
-                self.height,
-                self.stride
-            )));
-        }
-        Ok(())
-    }
-}
-
 /// A pose known from outside the images, at one time: the rig's pose in the
 /// reference frame, with its covariance (`[rx, ry, rz, tx, ty, tz]`, as for
 /// [`PoseEstimate::covariance`]). The caller's sensor layer makes it; the
@@ -326,7 +290,7 @@ pub struct FrameInput<'a> {
     /// constraints against frames.
     pub t_ns: i64,
     /// The frame. Its size must match [`MapperConfig`]'s `width x height`.
-    pub grey: GreyView<'a>,
+    pub grey: BorrowedLuma<'a>,
     /// Tags seen in this frame, from the caller's detector: the detector's
     /// own output (its validated detections and their refined corners, in the
     /// detector's marker order). `None` runs the mapper's own detector.
@@ -337,7 +301,7 @@ pub struct FrameInput<'a> {
     /// of the level above it (checked on sampled rows) unless
     /// `pyramid_trusted` is set; the first level that fails the check and
     /// every level after it are built by the mapper.
-    pub pyramid: Option<&'a [GreyView<'a>]>,
+    pub pyramid: Option<&'a [BorrowedLuma<'a>]>,
     /// The caller vouches that `pyramid` is exact (the 2x2 box reduction
     /// above), so it is used without the sampled check. A provider with
     /// another filter (its own scaler) gives different output; judge it with
@@ -352,7 +316,7 @@ pub struct FrameInput<'a> {
 
 impl<'a> FrameInput<'a> {
     /// A frame with the mapper's own detector and no constraints.
-    pub fn new(t_ns: i64, grey: GreyView<'a>) -> Self {
+    pub fn new(t_ns: i64, grey: BorrowedLuma<'a>) -> Self {
         Self {
             t_ns,
             grey,
@@ -373,7 +337,7 @@ impl<'a> FrameInput<'a> {
 
     /// Coarser pyramid levels of the frame, finest first. Used where each is
     /// the 2x2 box reduction of the one above (see [`FrameInput::pyramid`]).
-    pub fn with_pyramid(mut self, levels: &'a [GreyView<'a>]) -> Self {
+    pub fn with_pyramid(mut self, levels: &'a [BorrowedLuma<'a>]) -> Self {
         self.pyramid = Some(levels);
         self.pyramid_trusted = false;
         self
@@ -381,7 +345,7 @@ impl<'a> FrameInput<'a> {
 
     /// [`FrameInput::with_pyramid`] without the exactness check (see
     /// [`FrameInput::pyramid_trusted`]).
-    pub fn with_trusted_pyramid(mut self, levels: &'a [GreyView<'a>]) -> Self {
+    pub fn with_trusted_pyramid(mut self, levels: &'a [BorrowedLuma<'a>]) -> Self {
         self.pyramid = Some(levels);
         self.pyramid_trusted = true;
         self
@@ -1381,26 +1345,8 @@ mod tests {
     #[test]
     fn grey_view_checks_stride_and_length() {
         let data = vec![0u8; 100];
-        let ok = GreyView {
-            data: &data,
-            width: 8,
-            height: 10,
-            stride: 10,
-        };
-        assert!(ok.validate().is_ok());
-        let short = GreyView {
-            data: &data,
-            width: 8,
-            height: 10,
-            stride: 16,
-        };
-        assert!(short.validate().is_err());
-        let narrow = GreyView {
-            data: &data,
-            width: 8,
-            height: 10,
-            stride: 4,
-        };
-        assert!(narrow.validate().is_err());
+        assert!(BorrowedLuma::grey(&data, 8, 10, 10).is_ok());
+        assert!(BorrowedLuma::grey(&data, 8, 10, 16).is_err());
+        assert!(BorrowedLuma::grey(&data, 8, 10, 4).is_err());
     }
 }
