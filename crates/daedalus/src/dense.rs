@@ -1096,8 +1096,7 @@ impl DenseMapper {
                 continue;
             }
             // No keyframe work this tick: the emit, when it is due.
-            let keyframes_done =
-                finished >= KEYFRAMES_PER_TICK || self.ready.is_empty();
+            let keyframes_done = finished >= KEYFRAMES_PER_TICK || self.ready.is_empty();
             if keyframes_done && (self.mesh_due(t_ns) || (end_of_stream && self.dirty)) {
                 self.start_job(MeshKind::Emit, t_ns);
                 continue;
@@ -1277,10 +1276,7 @@ impl DenseMapper {
         report: &mut PushReport,
     ) -> Result<bool, String> {
         let units = if deadline.is_some() { 1 } else { usize::MAX };
-        let (hw, hh) = (
-            self.width >> HALVINGS,
-            self.height >> HALVINGS,
-        );
+        let (hw, hh) = (self.width >> HALVINGS, self.height >> HALVINGS);
         let coarse = self.coarse_to_fine();
         let fill_planes = FILL_PLANES;
         let (min_depth, max_depth) = (self.config.min_depth_m, self.config.max_depth_m);
@@ -1436,10 +1432,9 @@ impl DenseMapper {
             self.preview_frame = job.key;
         }
 
-        let full_submap = SUBMAP_KEYFRAMES > 0
-            && self.keyframes_in_submap >= u64::from(SUBMAP_KEYFRAMES);
-        let capped = MAX_BLOCKS > 0
-            && self.volume.block_count() >= MAX_BLOCKS as usize;
+        let full_submap =
+            SUBMAP_KEYFRAMES > 0 && self.keyframes_in_submap >= u64::from(SUBMAP_KEYFRAMES);
+        let capped = MAX_BLOCKS > 0 && self.volume.block_count() >= MAX_BLOCKS as usize;
         if full_submap || capped {
             self.start_job(MeshKind::Freeze, t_ns);
         }

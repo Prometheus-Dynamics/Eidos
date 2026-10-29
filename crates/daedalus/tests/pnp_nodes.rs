@@ -10,8 +10,8 @@ use eidos_calibration::{
     project_camera_point, solve_pnp, square_object_corners, transform_point,
 };
 use eidos_daedalus::pnp::{
-    PnpConfig, PnpState, PoseRefineConfig, RansacPnpConfig,
-    SquarePnpConfig, pnp_impl, pnp_ransac_impl, pnp_refine_impl, pnp_square_impl,
+    PnpConfig, PnpState, PoseRefineConfig, RansacPnpConfig, SquarePnpConfig, pnp_impl,
+    pnp_ransac_impl, pnp_refine_impl, pnp_square_impl,
 };
 use eidos_daedalus::types::{
     CameraCalibration, ImagePoint, ImagePoints, ObjectPoint, ObjectPoints, PnpPose, Pose3,
