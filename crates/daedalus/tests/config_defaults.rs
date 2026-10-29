@@ -480,6 +480,38 @@ fn a_graph_still_setting_a_removed_config_port_loads() {
     common::compile(&registry, graph);
 }
 
+/// Graphs stored before the knob cleanup still set the folded ports (HeliOS
+/// sets most of them at their defaults): each such const input is skipped,
+/// so the graph compiles and the value is ignored.
+#[test]
+fn graphs_still_setting_folded_ports_load() {
+    let registry = common::registry();
+    let folded: &[(&str, &str, Value)] = &[
+        ("eidos:dense.map", "window", Value::Int(45)),
+        ("eidos:dense.map", "adaptive_spacing", Value::Bool(true)),
+        ("eidos:features.track", "detector", Value::String("shi_tomasi".into())),
+        ("eidos:features.track", "replenish_every", Value::Int(5)),
+        ("eidos:mapping.live_map", "lk_window", Value::Int(11)),
+        ("eidos:mapping.live_map", "placement_step_m", Value::Float(0.002)),
+        ("eidos:calibration.pnp", "algorithm", Value::String("sqpnp".into())),
+        ("eidos:calibration.pnp_ransac", "sample", Value::String("p3p".into())),
+        ("eidos:estimation.sim3_pose_graph", "function_tolerance", Value::Float(1e-10)),
+        ("eidos:aruco.multi_tag_pose", "inlier_threshold_px", Value::Float(4.0)),
+        ("eidos:aruco.quads", "subpixel", Value::Bool(true)),
+        ("eidos:calibration.camera", "max_views", Value::Int(400)),
+    ];
+    for (node, port, value) in folded {
+        let graph = registry
+            .graph_builder()
+            .expect("builder")
+            .try_node_id(node, "node")
+            .expect("node")
+            .const_input(&PortHandle::new("node", *port), Some(value.clone()))
+            .build();
+        common::compile(&registry, graph);
+    }
+}
+
 /// The composed effective default of every config port of the wired nodes, pinned:
 /// what a graph built with no constants runs on. Each entry is `(node id,
 /// [(port, default as JSON)])`; the port set of each node must match the table.
