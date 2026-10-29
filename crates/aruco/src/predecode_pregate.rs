@@ -1,7 +1,7 @@
 use crate::{ArucoDictionaryKind, ArucoQuad, DictionaryLookupTable, dictionary};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum PredecodeGridPregateOutcome {
+pub(crate) enum PredecodeGridPregateOutcome {
     Passed,
     Invalid,
     Range,
@@ -35,7 +35,7 @@ pub fn predecode_quad_grid_pregate_passes(
     ) == PredecodeGridPregateOutcome::Passed
 }
 
-pub fn predecode_quad_grid_pregate_outcome(
+pub(crate) fn predecode_quad_grid_pregate_outcome(
     data: &[u8],
     width: usize,
     height: usize,
