@@ -7,7 +7,6 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 ## [Unreleased]
 - **Daedalus: the serde wire types are pinned to their JSON (audit D5).** `tests/wire_mirrors.rs` serializes `CameraCalibration` (with its `CameraPrior`), `CameraExtrinsics` and `KnownTagPoses` to the JSON HeliOS decodes, and reads it back to the same value; a partial camera reads with defaults. This is the gate for any merge of the daedalus mirrors with the calibration types; no mirror is merged in this change.
 - **Aruco: the covariance alias is `PoseCovarianceMatrix` (audit D4).** `eidos_aruco::PoseCovariance` (`[[f64; 6]; 6]`) shared its name with `eidos_calibration::PoseCovariance` (a struct); it is renamed to `PoseCovarianceMatrix` in aruco, daedalus and the pose bench. HeliOS uses neither type.
-
 - **Benches: the bench-only helpers no other crate names are `pub(crate)`.** The bench binaries are unchanged in behaviour. No output change.
 - **Frame: the internal helpers no other crate names are `pub(crate)`.** The public API of eidos-frame is otherwise unchanged. No output change.
 - **Depth: the internal helpers no other crate names are `pub(crate)`.** The public API of eidos-depth is otherwise unchanged. No output change.
@@ -15,7 +14,6 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 - **Detectors: the internal helpers no other crate names are `pub(crate)`.** The public API of eidos-detectors is otherwise unchanged. No output change.
 - **Calibration: `SAME_POSE_DEG` is `pub(crate)`.** Only eidos-calibration uses it; the public API is otherwise unchanged. No output change.
 - **Aruco: two pre-decode gate helpers are `pub(crate)`.** Only eidos-aruco uses them; the public API of eidos-aruco is otherwise unchanged. No output change.
-- **Mask: `component_run_label_geometry_events_enabled` is `pub(crate)`.** Only eidos-mask uses it; the public API of eidos-mask is otherwise unchanged. No output change.
 - **Mask: `component_run_label_geometry_events_enabled` is `pub(crate)`.** Only eidos-mask uses it; the public API of eidos-mask is otherwise unchanged. No output change.
 - **Color: three helpers no other crate names are `pub(crate)`.** The API surface of `eidos-color` is unchanged for every consumer; checked with an all-targets, all-features workspace check. No output change.
 - **Calibration: pnp's robust weight is `robust_loss_weight`.** The solver's private `robust_weight` wrapper is removed; its two call sites call the residuals owner directly. No output change.
