@@ -2699,7 +2699,7 @@ where
     }
 }
 
-pub fn component_run_label_geometry_events_enabled() -> bool {
+pub(crate) fn component_run_label_geometry_events_enabled() -> bool {
     env_bool_run_label("EIDOS_MASK_ROW_LABEL_GEOMETRY_EVENTS")
         || env_bool_run_label("FASTEDGE_DIRECT_ONLINE_GEOM_SIDECAR")
         || env_bool_run_label("FASTEDGE_DIRECT_EXACT_ONLINE_GEOM_SIDECAR")
