@@ -74,61 +74,23 @@ pub enum FeatureDetector {
 }
 
 /// Detection and spread of `features.detect_points` and `features.track`.
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, DaedalusToValue)]
 pub struct FeaturePointsConfig {
-    #[port(
-        default = "shi_tomasi",
-        description = "Corner measure: Shi-Tomasi, Harris or FAST."
-    )]
+    /// Corner measure: Shi-Tomasi, Harris or FAST.
     pub detector: FeatureDetector,
-    #[port(
-        default = 200,
-        min = 1,
-        max = 100000,
-        description = "Most points kept (the target count of features.track)."
-    )]
+    /// Most points kept (the target count of features.track).
     pub max_points: u32,
-    #[port(
-        default = 8.0,
-        min = 1.0,
-        max = 4096.0,
-        description = "Points are at least this far apart, in pixels."
-    )]
+    /// Points are at least this far apart, in pixels.
     pub min_distance: f64,
-    #[port(
-        default = 0.01,
-        min = 0.000001,
-        max = 1.0,
-        description = "Shi-Tomasi and Harris: corners weaker than this fraction of the strongest are dropped."
-    )]
+    /// Shi-Tomasi and Harris: corners weaker than this fraction of the strongest are dropped.
     pub quality_level: f64,
-    #[port(
-        default = 3,
-        min = 1,
-        max = 31,
-        description = "Shi-Tomasi and Harris: side of the gradient-sum window."
-    )]
+    /// Shi-Tomasi and Harris: side of the gradient-sum window.
     pub block_size: u32,
-    #[port(
-        default = 20,
-        min = 0,
-        max = 255,
-        description = "FAST: brightness difference a circle pixel needs."
-    )]
+    /// FAST: brightness difference a circle pixel needs.
     pub fast_threshold: u8,
-    #[port(
-        default = 32,
-        min = 1,
-        max = 4096,
-        description = "Side of the grid cells the points are spread over, in pixels."
-    )]
+    /// Side of the grid cells the points are spread over, in pixels.
     pub cell_size: u32,
-    #[port(
-        default = 2,
-        min = 1,
-        max = 256,
-        description = "Most points in one grid cell; cells without a point are filled first."
-    )]
+    /// Most points in one grid cell; cells without a point are filled first.
     pub max_per_cell: u32,
 }
 
@@ -150,28 +112,13 @@ impl Default for FeaturePointsConfig {
 /// When `features.track` replenishes its tracks: when fewer than
 /// `replenish_below` of `max_points` are alive, and every `replenish_every`
 /// ticks at least (0 for never periodically).
-#[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
+#[derive(Clone, Copy, Debug, PartialEq, DaedalusToValue)]
 pub struct ReplenishConfig {
-    #[port(
-        default = 0.8,
-        min = 0.0,
-        max = 1.0,
-        description = "Replenish when fewer than this fraction of max_points are alive."
-    )]
+    /// Replenish when fewer than this fraction of max_points are alive.
     pub replenish_below: f64,
-    #[port(
-        default = 5,
-        min = 0,
-        max = 1000,
-        description = "Also replenish every this many ticks (0 for never)."
-    )]
+    /// Also replenish every this many ticks (0 for never).
     pub replenish_every: u32,
-    #[port(
-        default = 48,
-        min = 1,
-        max = 100000,
-        description = "Most empty grid cells a tick detects in; the cells are taken round-robin, so the cost per tick is bounded."
-    )]
+    /// Most empty grid cells a tick detects in; the cells are taken round-robin, so the cost per tick is bounded.
     pub detect_cells: u32,
 }
 
@@ -583,12 +530,22 @@ pub struct DetectPointsState {
 #[node(
     id = "features.detect_points",
     summary = "Grid-spread corners of the frame (Shi-Tomasi, Harris or FAST) as image points, at least a minimum distance apart",
-    inputs("frame", "mask", config = FeaturePointsConfig),
+    inputs("frame", "mask"),
     outputs("points"),
     state(DetectPointsState),
     shareable
 )]
-pub fn features_detect_points(
+pub fn features_detect_points_node(
+    frame: Arc<FrameLease>,
+    mask: Option<&Mask>,
+    state: &mut DetectPointsState,
+) -> Result<Arc<ImagePoints>, NodeError> {
+    features_detect_points_impl(frame, mask, FeaturePointsConfig::default(), state)
+}
+
+/// The grid-spread corners of `features.detect_points` with the settings
+/// given (the node runs them with the defaults).
+pub fn features_detect_points_impl(
     frame: Arc<FrameLease>,
     mask: Option<&Mask>,
     config: FeaturePointsConfig,
@@ -721,17 +678,29 @@ pub struct FeatureTracksState {
 #[node(
     id = "features.track",
     summary = "Feature tracks: LK-tracked corners with stable ids, failed points dropped, empty grid cells replenished",
-    inputs(
-        "frame",
-        "mask",
-        config = FeaturePointsConfig,
-        config = FeatureLkConfig,
-        config = ReplenishConfig
-    ),
+    inputs("frame", "mask", config = FeatureLkConfig),
     outputs("tracks"),
     state(FeatureTracksState)
 )]
-pub fn features_track(
+pub fn features_track_node(
+    frame: Arc<FrameLease>,
+    mask: Option<&Mask>,
+    follow: FeatureLkConfig,
+    state: &mut FeatureTracksState,
+) -> Result<Arc<FeatureTracks>, NodeError> {
+    features_track_impl(
+        frame,
+        mask,
+        FeaturePointsConfig::default(),
+        follow,
+        ReplenishConfig::default(),
+        state,
+    )
+}
+
+/// The feature tracks of `features.track` with the detection and replenishment
+/// settings given (the node runs them with the defaults).
+pub fn features_track_impl(
     frame: Arc<FrameLease>,
     mask: Option<&Mask>,
     detect: FeaturePointsConfig,

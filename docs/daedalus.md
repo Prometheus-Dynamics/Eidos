@@ -720,8 +720,8 @@ corners on its foreground, which is how a region of interest is given.
 
 | Node id | Inputs | Outputs | Config |
 | --- | --- | --- | --- |
-| `eidos:features.detect_points` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `points`: `eidos:image_points` | `detector` (`shi_tomasi` of shi_tomasi/harris/fast), `max_points` (200), `min_distance` (8), `quality_level` (0.01), `block_size` (3), `fast_threshold` (20), `cell_size` (32), `max_per_cell` (2) |
-| `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | the detection config above, plus the tracker's `window_radius` (7), `pyramid_levels` (4), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.001) (the LK tracker's window and iteration limits, with a stricter threshold, see below), and the replenish cadence `replenish_below` (0.8), `replenish_every` (5, 0 for never) and `detect_cells` (48) |
+| `eidos:features.detect_points` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `points`: `eidos:image_points` | none: Shi-Tomasi, 200 points at least 8 px apart, 32 px cells with 2 points each, quality 0.01, block 3 (fixed; `FeaturePointsConfig::default()`) |
+| `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | `window_radius` (7), `pyramid_levels` (4), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.001): the LK tracker's window and iteration limits, with a stricter threshold, see below. The detection and replenishment settings are fixed (the detection defaults above, replenish below 0.8 of 200 points, every 5 ticks, 48 cells a tick) |
 
 `eidos:image_points` is `{points: [{x, y}], image: {width, height}}`. Detection
 always sets `image` (the size of the frame the points are in). `image` is

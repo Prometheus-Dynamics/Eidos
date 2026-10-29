@@ -228,8 +228,8 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         pnp_ransac,
         pnp_refine,
         sim3_pose_graph,
-        features_detect_points,
-        features_track,
+        features_detect_points_node,
+        features_track_node,
         mapping_live_map,
         dense_map,
         calibration_camera

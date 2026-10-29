@@ -754,8 +754,9 @@ fn the_nodes_declare_their_typed_ports() {
     assert_eq!(key(&track.inputs, "frame"), "styx:framelease");
     assert_eq!(key(&track.inputs, "mask"), "eidos:mask");
     assert_eq!(key(&track.outputs, "tracks"), "eidos:feature_tracks");
-    // The detector's enum is a named type, as the ArUco enums are.
-    assert!(detect.inputs.iter().any(|port| port.name == "detector"));
+    // The settings are fixed: no config port reaches the node.
+    assert!(detect.inputs.iter().all(|port| port.name == "frame" || port.name == "mask"));
+    assert!(track.inputs.iter().all(|port| !matches!(port.name.as_str(), "detector" | "max_points" | "replenish_below")));
 }
 
 // Allocation calls on this thread, counted while `ALLOCATIONS` is armed.
