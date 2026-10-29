@@ -116,7 +116,7 @@ pub fn grayscale_arithmetic_strided_row(
     );
 }
 
-pub fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> u64 {
+pub(crate) fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> u64 {
     let len = prev.len().min(current.len());
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     {
@@ -133,7 +133,7 @@ pub fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> u64 {
     sum_abs_diff_native_row_scalar(&prev[..len], &current[..len])
 }
 
-pub fn sum_abs_diff_luma_strided_row(
+pub(crate) fn sum_abs_diff_luma_strided_row(
     stride: usize,
     width: usize,
     prev: &[u8],
@@ -158,7 +158,7 @@ pub fn sum_abs_diff_luma_strided_row(
     sum_abs_diff_luma_strided_row_scalar(stride, len, prev, current)
 }
 
-pub fn sum_abs_diff_packed_luma_row(
+pub(crate) fn sum_abs_diff_packed_luma_row(
     channels: PackedChannels,
     width: usize,
     prev: &[u8],
@@ -195,7 +195,7 @@ pub fn sum_abs_diff_packed_luma_row(
     }
 }
 
-pub fn sum_abs_diff_packed_luma_pair_row(
+pub(crate) fn sum_abs_diff_packed_luma_pair_row(
     prev_channels: PackedChannels,
     current_channels: PackedChannels,
     width: usize,
@@ -251,7 +251,7 @@ pub fn sum_abs_diff_packed_luma_pair_row(
     }
 }
 
-pub fn abs_diff_packed_luma_row(
+pub(crate) fn abs_diff_packed_luma_row(
     channels: PackedChannels,
     width: usize,
     prev: &[u8],

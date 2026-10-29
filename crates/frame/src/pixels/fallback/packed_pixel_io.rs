@@ -183,7 +183,7 @@ pub fn copy_u8_row(width: usize, src: &[u8], dst: &mut [u8]) -> EidosResult<usiz
     Ok(width)
 }
 
-pub fn copy_packed_row(
+pub(crate) fn copy_packed_row(
     channels: PackedChannels,
     width: usize,
     src: &[u8],

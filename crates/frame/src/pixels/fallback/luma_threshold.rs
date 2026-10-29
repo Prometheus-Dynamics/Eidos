@@ -1,5 +1,5 @@
 #[inline(always)]
-pub fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
+pub(crate) fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> u8 {
     packed_luma_rgb(pixel[offsets.0], pixel[offsets.1], pixel[offsets.2])
 }
 
@@ -126,7 +126,7 @@ pub fn threshold_packed_luma_row_with_backend(
     eidos_core::CvBackendKind::ScalarSpecialized
 }
 
-pub fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) {
+pub(crate) fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) {
     threshold_luma_native_row_with_backend(level, src, dst);
 }
 
@@ -174,7 +174,7 @@ fn portable_u8_backend(simd_prefix: usize) -> eidos_core::CvBackendKind {
     eidos_core::CvBackendKind::Scalar
 }
 
-pub fn threshold_luma_strided_row(
+pub(crate) fn threshold_luma_strided_row(
     level: u8,
     stride: usize,
     width: usize,
@@ -360,7 +360,7 @@ pub fn abs_diff_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> 
     )
 }
 
-pub fn min_max_u8_row(width: usize, src: &[u8]) -> EidosResult<Option<(u8, u8)>> {
+pub(crate) fn min_max_u8_row(width: usize, src: &[u8]) -> EidosResult<Option<(u8, u8)>> {
     let src = src.get(..width).ok_or(EidosError::InvalidFrameDescriptor {
         reason: "u8 min/max source row is shorter than visible width",
     })?;
@@ -376,7 +376,7 @@ pub fn min_max_u8_row(width: usize, src: &[u8]) -> EidosResult<Option<(u8, u8)>>
     Ok(Some((min_value, max_value)))
 }
 
-pub fn min_max_strided_u8_row(
+pub(crate) fn min_max_strided_u8_row(
     stride: usize,
     width: usize,
     src: &[u8],

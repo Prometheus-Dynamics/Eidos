@@ -200,7 +200,7 @@ pub fn downscale_2x2_u8_row_with_backend(
     eidos_core::CvBackendKind::Scalar
 }
 
-pub fn mask_apply_rgba_replace_packed_row(
+pub(crate) fn mask_apply_rgba_replace_packed_row(
     channels: PackedChannels,
     width: usize,
     mask: &[u8],
@@ -437,7 +437,7 @@ const PACKED3_KEEP_WORDS: [[u64; 3]; 256] = {
     table
 };
 
-pub fn source_over_packed4_row(
+pub(crate) fn source_over_packed4_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
@@ -449,7 +449,7 @@ pub fn source_over_packed4_row(
 
 /// [`source_over_packed4_row`], returning the backend that ran, or `None` when the
 /// layouts are not one shared four-channel layout.
-pub fn source_over_packed4_row_with_backend(
+pub(crate) fn source_over_packed4_row_with_backend(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
@@ -487,7 +487,7 @@ pub fn source_over_packed4_row_with_backend(
     Some(eidos_core::CvBackendKind::ScalarSpecialized)
 }
 
-pub fn additive_packed4_row(
+pub(crate) fn additive_packed4_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
@@ -499,7 +499,7 @@ pub fn additive_packed4_row(
 
 /// [`additive_packed4_row`], returning the backend that ran, or `None` when the
 /// layouts are not one shared four-channel layout.
-pub fn additive_packed4_row_with_backend(
+pub(crate) fn additive_packed4_row_with_backend(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
@@ -536,7 +536,7 @@ struct PackedOverlayLayout {
     a: Option<usize>,
 }
 
-pub fn overlay_packed_row(
+pub(crate) fn overlay_packed_row(
     src_channels: PackedChannels,
     dst_channels: PackedChannels,
     width: usize,
