@@ -619,3 +619,24 @@ fn apply_highlight_test_oracle(
         }
     }
 }
+
+#[test]
+fn strided_threshold_keeps_every_pixel_of_an_unpadded_last_row() {
+    // The last row of a plane may end at its last pixel, with no stride padding after it.
+    // Every pixel x sits at src[x * stride], so a row of `width` pixels needs
+    // `(width - 1) * stride + 1` bytes.
+    for stride in [2usize, 3, 4] {
+        for width in [1usize, 2, 5, 16, 17, 33, 64, 65, 100] {
+            let len = (width - 1) * stride + 1;
+            let src: Vec<u8> = (0..len)
+                .map(|index| ((index * 37 + 11) & 0xff) as u8)
+                .collect();
+            let expected: Vec<u8> = (0..width)
+                .map(|x| 0u8.wrapping_sub((src[x * stride] >= 128) as u8))
+                .collect();
+            let mut dst = vec![0u8; width];
+            crate::threshold_luma_strided_row(128, stride, width, &src, &mut dst);
+            assert_eq!(dst, expected, "stride {stride} width {width}");
+        }
+    }
+}

@@ -549,7 +549,8 @@ fn threshold_luma_strided_row_matches_scalar_oracle_for_tail_widths() {
             let dst_len = width.saturating_sub(width % 7);
             let mut dst = vec![0xA5; dst_len + 9];
             threshold_luma_strided_row(level, 2, width, &src[..src_len], &mut dst[..dst_len]);
-            let processed = width.min(available_pixels).min(dst_len);
+            // An odd width leaves one trailing byte, which is the sample of pixel `available_pixels`.
+            let processed = width.min(src_len.div_ceil(2)).min(dst_len);
             for x in 0..processed {
                 assert_eq!(
                     dst[x],

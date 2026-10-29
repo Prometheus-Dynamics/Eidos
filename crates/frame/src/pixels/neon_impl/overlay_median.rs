@@ -313,8 +313,8 @@ unsafe fn threshold_luma_native_row_neon(level: u8, src: &[u8], dst: &mut [u8]) 
 }
 
 unsafe fn threshold_luma_strided2_row_neon(level: u8, width: usize, src: &[u8], dst: &mut [u8]) {
-    let len = width.min(dst.len()).min(src.len() / 2);
-    let simd_len = len & !15;
+    let len = width.min(dst.len()).min(src.len().div_ceil(2));
+    let simd_len = len.min(src.len() / 2) & !15;
     let threshold = vdupq_n_u8(level);
     let mut x = 0usize;
     while x < simd_len {

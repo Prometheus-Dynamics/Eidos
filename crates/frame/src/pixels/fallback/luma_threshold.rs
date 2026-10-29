@@ -195,7 +195,9 @@ pub fn threshold_luma_strided_row_with_backend(
     if stride == 0 {
         return eidos_core::CvBackendKind::Scalar;
     }
-    let len = width.min(dst.len()).min(src.len() / stride);
+    // Pixel x sits at src[x * stride], so the source holds ceil(len / stride) pixels; an
+    // unpadded last row ends at its last pixel without the stride after it.
+    let len = width.min(dst.len()).min(src.len().div_ceil(stride));
     if level == 0 {
         dst[..len].fill(255);
         return eidos_core::CvBackendKind::Scalar;

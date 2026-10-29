@@ -189,8 +189,8 @@ unsafe fn range_mask_u8_row_sse2(
 
 #[target_feature(enable = "sse2")]
 unsafe fn threshold_luma_strided2_row_sse2(level: u8, width: usize, src: &[u8], dst: &mut [u8]) {
-    let len = width.min(dst.len()).min(src.len() / 2);
-    let simd_len = len & !15;
+    let len = width.min(dst.len()).min(src.len().div_ceil(2));
+    let simd_len = len.min(src.len() / 2) & !15;
     let byte_mask = _mm_set1_epi16(0x00ff);
     let sign = _mm_set1_epi8(i8::MIN);
     let threshold = _mm_xor_si128(_mm_set1_epi8(level.wrapping_sub(1) as i8), sign);
@@ -215,8 +215,8 @@ unsafe fn threshold_luma_strided2_row_sse2(level: u8, width: usize, src: &[u8], 
 
 #[target_feature(enable = "avx2")]
 unsafe fn threshold_luma_strided2_row_avx2(level: u8, width: usize, src: &[u8], dst: &mut [u8]) {
-    let len = width.min(dst.len()).min(src.len() / 2);
-    let simd_len = len & !31;
+    let len = width.min(dst.len()).min(src.len().div_ceil(2));
+    let simd_len = len.min(src.len() / 2) & !31;
     let byte_mask = _mm256_set1_epi16(0x00ff);
     let sign = _mm256_set1_epi8(i8::MIN);
     let threshold = _mm256_xor_si256(_mm256_set1_epi8(level.wrapping_sub(1) as i8), sign);

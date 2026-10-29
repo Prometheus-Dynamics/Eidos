@@ -201,8 +201,7 @@ fn threshold_luma_strided_row_scalar(
 /// stride loop remains available for every other layout.
 #[inline(never)]
 fn threshold_luma_strided2_row_scalar(level: u8, width: usize, src: &[u8], dst: &mut [u8]) {
-    let len = width.min(dst.len()).min(src.len() / 2);
-    let src = &src[..len * 2];
+    let len = width.min(dst.len()).min(src.len().div_ceil(2));
     let dst = &mut dst[..len];
     for (src, dst) in src.iter().step_by(2).zip(dst.iter_mut()) {
         *dst = 0u8.wrapping_sub((*src >= level) as u8);
