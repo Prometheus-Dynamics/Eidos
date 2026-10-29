@@ -3,7 +3,6 @@
 
 mod common;
 
-use daedalus::data::model::TypeExpr;
 use daedalus::registry::capability::NodeDecl;
 use daedalus::registry::ids::NodeId;
 use eidos_calibration::{
@@ -11,7 +10,7 @@ use eidos_calibration::{
     project_camera_point, solve_pnp, square_object_corners, transform_point,
 };
 use eidos_daedalus::pnp::{
-    PnpAlgorithm, PnpConfig, PnpState, PoseRefineConfig, RansacPnpConfig, RansacSample,
+    PnpConfig, PnpState, PoseRefineConfig, RansacPnpConfig,
     SquarePnpConfig, pnp_impl, pnp_ransac_impl, pnp_refine_impl, pnp_square_impl,
 };
 use eidos_daedalus::types::{
@@ -171,46 +170,41 @@ fn square_pnp_recovers_the_pose_of_a_tag() {
 }
 
 #[test]
-fn every_solver_recovers_the_pose_of_noise_free_points() {
+fn the_solver_recovers_the_pose_of_noise_free_points() {
+    // The node's solver is fixed (SQPnP); EPnP and P3P are checked in the
+    // calibration crate.
     let pose = truth();
     let object = object_grid();
     let pixels = project(&object, &pose, &calibration());
     let (objects, images) = (to_points(&object), to_pixels(&pixels));
-    for algorithm in [PnpAlgorithm::Sqpnp, PnpAlgorithm::Epnp, PnpAlgorithm::P3p] {
-        let mut state = PnpState::default();
-        let out = pnp_impl(
-            &objects,
-            &images,
-            Some(camera()),
-            PnpConfig {
-                algorithm,
-                refine_iterations: 20,
-            },
-            &mut state,
-        )
-        .expect("pnp");
-        assert!(out.valid, "{algorithm:?}");
-        assert_pose_near(&out.pose, &pose, 1e-6);
-        assert_eq!(out.inliers.len(), object.len());
+    let mut state = PnpState::default();
+    let out = pnp_impl(
+        &objects,
+        &images,
+        Some(camera()),
+        PnpConfig {
+            refine_iterations: 20,
+        },
+        &mut state,
+    )
+    .expect("pnp");
+    assert!(out.valid);
+    assert_pose_near(&out.pose, &pose, 1e-6);
+    assert_eq!(out.inliers.len(), object.len());
 
-        // The node is the solver, not a copy of it.
-        let direct = solve_pnp(
-            &object,
-            &pixels,
-            &calibration(),
-            match algorithm {
-                PnpAlgorithm::Sqpnp => PnpMethod::Sqpnp,
-                PnpAlgorithm::Epnp => PnpMethod::Epnp,
-                PnpAlgorithm::P3p => PnpMethod::P3p,
-            },
-            PnpRefineConfig {
-                max_iterations: 20,
-                loss: RobustLoss::L2,
-            },
-        )
-        .expect("direct solve");
-        assert_pose_near(&out.pose, &direct.camera_from_object, 1e-12);
-    }
+    // The node is the solver, not a copy of it.
+    let direct = solve_pnp(
+        &object,
+        &pixels,
+        &calibration(),
+        PnpMethod::Sqpnp,
+        PnpRefineConfig {
+            max_iterations: 20,
+            loss: RobustLoss::L2,
+        },
+    )
+    .expect("direct solve");
+    assert_pose_near(&out.pose, &direct.camera_from_object, 1e-12);
 }
 
 #[test]
@@ -230,8 +224,6 @@ fn ransac_finds_the_inliers_of_a_corrupted_set() {
         Some(camera()),
         RansacPnpConfig {
             max_iterations: 500,
-            seed: 7,
-            sample: RansacSample::P3p,
             ..RansacPnpConfig::default()
         },
         &mut state,
@@ -373,15 +365,8 @@ fn pnp_nodes_declare_their_typed_ports() {
         port_key(&general.inputs, "image_points"),
         "eidos:image_points"
     );
-    let algorithm = general
-        .inputs
-        .iter()
-        .find(|port| port.name == "algorithm")
-        .expect("algorithm port");
-    assert_eq!(
-        algorithm.schema,
-        Some(TypeExpr::Opaque("eidos:pnp_algorithm".into()))
-    );
+    // The solver and the RANSAC settings are fixed: no port names them.
+    assert!(general.inputs.iter().all(|port| port.name != "algorithm"));
 
     let ransac = decl("eidos:calibration.pnp_ransac");
     assert_eq!(port_key(&ransac.outputs, "pose"), "eidos:pnp_pose");

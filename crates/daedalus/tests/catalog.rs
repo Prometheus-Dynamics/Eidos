@@ -550,7 +550,6 @@ fn metre_and_pixel_ports_step_finely_and_enums_expose_their_options() {
         0.1
     );
     assert_eq!(step("eidos:calibration.pnp_square", "side"), 0.0001);
-    assert_eq!(step("eidos:calibration.pnp_ransac", "threshold_px"), 0.1);
     assert_eq!(step("eidos:dense.map", "min_depth_m"), 0.01);
     assert_eq!(step("eidos:dense.map", "max_depth_m"), 0.1);
     assert_eq!(step("eidos:detectors.tracked_detect", "roi_margin"), 1.0);

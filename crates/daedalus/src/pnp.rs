@@ -127,14 +127,20 @@ impl Default for SquarePnpConfig {
     }
 }
 
+/// Fixed settings of `calibration.pnp` and `calibration.pnp_ransac` (not
+/// ports): the solver (SQPnP, the global minimum for three or more points),
+/// and the RANSAC inlier threshold (8 px), confidence (0.99), seed (0) and
+/// sample (three points, P3P; EPnP on `RANSAC_SAMPLE_POINTS` points when set).
+const ALGORITHM: PnpAlgorithm = PnpAlgorithm::Sqpnp;
+const RANSAC_THRESHOLD_PX: f64 = 8.0;
+const RANSAC_CONFIDENCE: f64 = 0.99;
+const RANSAC_SEED: u32 = 0;
+const RANSAC_SAMPLE: RansacSample = RansacSample::P3p;
+const RANSAC_SAMPLE_POINTS: u32 = 5;
+
 /// `calibration.pnp`: the algorithm and the refinement.
 #[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
 pub struct PnpConfig {
-    #[port(
-        default = "sqpnp",
-        description = "Solver: sqpnp (global minimum, three or more points), epnp or p3p (three points, the rest choosing among its poses)."
-    )]
-    pub algorithm: PnpAlgorithm,
     #[port(
         default = 20,
         min = 0,
@@ -147,7 +153,6 @@ pub struct PnpConfig {
 impl Default for PnpConfig {
     fn default() -> Self {
         Self {
-            algorithm: PnpAlgorithm::Sqpnp,
             refine_iterations: 20,
         }
     }
@@ -158,46 +163,12 @@ impl Default for PnpConfig {
 #[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
 pub struct RansacPnpConfig {
     #[port(
-        default = 8.0,
-        min = 0.001,
-        max = 1000.0,
-        description = "Inlier threshold on a point's reprojection error in the distorted image, in pixels.",
-        meta(step = 0.1)
-    )]
-    pub threshold_px: f64,
-    #[port(
-        default = 0.99,
-        min = 0.000001,
-        max = 0.999999,
-        description = "Probability of drawing at least one outlier-free sample; the iteration count adapts to the best inlier ratio."
-    )]
-    pub confidence: f64,
-    #[port(
         default = 100,
         min = 1,
         max = 1000000,
         description = "Most samples drawn."
     )]
     pub max_iterations: u32,
-    #[port(
-        default = 0,
-        min = 0,
-        max = 1000000000,
-        description = "Seed of the sample generator: the same seed and input give the same pose."
-    )]
-    pub seed: u32,
-    #[port(
-        default = "p3p",
-        description = "Sample: p3p (three points, minimal) or epnp (sample_points points through EPnP)."
-    )]
-    pub sample: RansacSample,
-    #[port(
-        default = 5,
-        min = 4,
-        max = 64,
-        description = "Points per sample for the epnp sample."
-    )]
-    pub sample_points: u32,
     #[port(
         default = 20,
         min = 0,
@@ -210,12 +181,7 @@ pub struct RansacPnpConfig {
 impl Default for RansacPnpConfig {
     fn default() -> Self {
         Self {
-            threshold_px: 8.0,
-            confidence: 0.99,
             max_iterations: 100,
-            seed: 0,
-            sample: RansacSample::P3p,
-            sample_points: 5,
             refine_iterations: 20,
         }
     }
@@ -400,7 +366,7 @@ pub fn pnp(
         objects.as_slice(),
         pixels.as_slice(),
         &calibration,
-        config.algorithm.method(),
+        ALGORITHM.method(),
         refine_config(config.refine_iterations),
     );
     let count = objects.len();
@@ -443,17 +409,17 @@ pub fn pnp_ransac(
     object_into(object_points, objects);
     pixels_into(image_points, pixels);
     let calibration = calibration_of(camera);
-    let sample = match config.sample {
+    let sample = match RANSAC_SAMPLE {
         RansacSample::P3p => PnpRansacSample::P3p,
         RansacSample::Epnp => PnpRansacSample::Epnp {
-            points: config.sample_points as usize,
+            points: RANSAC_SAMPLE_POINTS as usize,
         },
     };
     let ransac_config = PnpRansacConfig {
-        threshold_px: config.threshold_px,
-        confidence: config.confidence,
+        threshold_px: RANSAC_THRESHOLD_PX,
+        confidence: RANSAC_CONFIDENCE,
         max_iterations: config.max_iterations as usize,
-        seed: u64::from(config.seed),
+        seed: u64::from(RANSAC_SEED),
         sample,
         refine: refine_config(config.refine_iterations),
     };

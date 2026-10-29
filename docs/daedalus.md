@@ -693,10 +693,10 @@ the op crates' descriptors.
 | Node id | Inputs | Outputs | Config |
 | --- | --- | --- | --- |
 | `eidos:calibration.pnp_square` | `corners`: `eidos:image_points` (4, in marker corner order), `camera`: `eidos:camera_calibration` (optional) | `pose`: `eidos:pnp_pose` | `side` (0.1 m), `refine_iterations` (20) |
-| `eidos:calibration.pnp` | `object_points`: `eidos:object_points`, `image_points`: `eidos:image_points`, `camera` (optional) | `pose`: `eidos:pnp_pose` | `algorithm` (`sqpnp` of sqpnp/epnp/p3p), `refine_iterations` (20) |
-| `eidos:calibration.pnp_ransac` | `object_points`, `image_points`, `camera` (optional) | `pose`: `eidos:pnp_pose` (inliers are the consensus set) | `threshold_px` (8), `confidence` (0.99), `max_iterations` (100), `seed` (0), `sample` (`p3p` of p3p/epnp), `sample_points` (5), `refine_iterations` (20) |
+| `eidos:calibration.pnp` | `object_points`: `eidos:object_points`, `image_points`: `eidos:image_points`, `camera` (optional) | `pose`: `eidos:pnp_pose` | `refine_iterations` (20); the solver is SQPnP (the global minimum for three or more points) |
+| `eidos:calibration.pnp_ransac` | `object_points`, `image_points`, `camera` (optional) | `pose`: `eidos:pnp_pose` (inliers are the consensus set) | `max_iterations` (100), `refine_iterations` (20); the sample is three points (P3P), the inlier threshold 8 px, confidence 0.99 and seed 0 (fixed) |
 | `eidos:calibration.pnp_refine` | `pose`: `eidos:pnp_pose`, `object_points`, `image_points`, `camera` (optional) | `pose`: `eidos:pnp_pose` | `refine_iterations` (20) |
-| `eidos:estimation.sim3_pose_graph` | `graph`: `eidos:sim3_graph` | `solution`: `eidos:sim3_solution` | `max_iterations` (100), `function_tolerance`, `gradient_tolerance`, `parameter_tolerance` (1e-10), `initial_lambda` (1e-4) |
+| `eidos:estimation.sim3_pose_graph` | `graph`: `eidos:sim3_graph` | `solution`: `eidos:sim3_solution` | `max_iterations` (100); the tolerances (1e-10) and the initial damping (1e-4) are fixed |
 
 PnP poses are `camera_from_object`. Without a `camera` the PnP nodes solve
 nothing and output `valid: false`. `calibration.pnp_square` gives the

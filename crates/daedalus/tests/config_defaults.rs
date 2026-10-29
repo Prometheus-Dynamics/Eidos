@@ -19,16 +19,11 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         "eidos:calibration.pnp_square",
         &["side", "refine_iterations"],
     ),
-    ("eidos:calibration.pnp", &["algorithm", "refine_iterations"]),
+    ("eidos:calibration.pnp", &["refine_iterations"]),
     (
         "eidos:calibration.pnp_ransac",
         &[
-            "threshold_px",
-            "confidence",
             "max_iterations",
-            "seed",
-            "sample",
-            "sample_points",
             "refine_iterations",
         ],
     ),
@@ -63,10 +58,6 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         "eidos:estimation.sim3_pose_graph",
         &[
             "max_iterations",
-            "function_tolerance",
-            "gradient_tolerance",
-            "parameter_tolerance",
-            "initial_lambda",
         ],
     ),
     (
@@ -512,20 +503,14 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
     (
         "eidos:calibration.pnp",
         &[
-            ("algorithm", r#"{"type":"String","value":"sqpnp"}"#),
             ("refine_iterations", r#"{"type":"Int","value":20}"#),
         ],
     ),
     (
         "eidos:calibration.pnp_ransac",
         &[
-            ("confidence", r#"{"type":"Float","value":0.99}"#),
             ("max_iterations", r#"{"type":"Int","value":100}"#),
             ("refine_iterations", r#"{"type":"Int","value":20}"#),
-            ("sample", r#"{"type":"String","value":"p3p"}"#),
-            ("sample_points", r#"{"type":"Int","value":5}"#),
-            ("seed", r#"{"type":"Int","value":0}"#),
-            ("threshold_px", r#"{"type":"Float","value":8.0}"#),
         ],
     ),
     (
@@ -542,12 +527,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
                 r#"{"type":"String","value":"apriltag_36h11"}"#,
             ),
             ("lens_model", r#"{"type":"String","value":"auto"}"#),
-            ("lk_levels", r#"{"type":"Int","value":4}"#),
-            ("lk_window", r#"{"type":"Int","value":11}"#),
-            ("max_corners", r#"{"type":"Int","value":450}"#),
             ("online_calibration", r#"{"type":"Bool","value":false}"#),
-            ("placement_step_m", r#"{"type":"Float","value":0.002}"#),
-            ("placement_step_rad", r#"{"type":"Float","value":0.0006}"#),
             ("snapshot_hz", r#"{"type":"Float","value":2.0}"#),
             ("tag_size_m", r#"{"type":"Float","value":0.1651}"#),
             ("target_tracks", r#"{"type":"Int","value":250}"#),
@@ -572,11 +552,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
     (
         "eidos:estimation.sim3_pose_graph",
         &[
-            ("function_tolerance", r#"{"type":"Float","value":1e-10}"#),
-            ("gradient_tolerance", r#"{"type":"Float","value":1e-10}"#),
-            ("initial_lambda", r#"{"type":"Float","value":0.0001}"#),
             ("max_iterations", r#"{"type":"Int","value":100}"#),
-            ("parameter_tolerance", r#"{"type":"Float","value":1e-10}"#),
         ],
     ),
     (

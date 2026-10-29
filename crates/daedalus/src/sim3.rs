@@ -32,45 +32,23 @@ pub struct Sim3SolveConfig {
         description = "Most steps tried, accepted or not."
     )]
     pub max_iterations: u32,
-    #[port(
-        default = 0.0000000001,
-        min = 0.0,
-        max = 1.0,
-        description = "Stop when an accepted step lowers the cost by less than this fraction."
-    )]
-    pub function_tolerance: f64,
-    #[port(
-        default = 0.0000000001,
-        min = 0.0,
-        max = 1.0,
-        description = "Stop when no gradient component exceeds this."
-    )]
-    pub gradient_tolerance: f64,
-    #[port(
-        default = 0.0000000001,
-        min = 0.0,
-        max = 1.0,
-        description = "Stop when the largest step is below this, relative to the largest state component."
-    )]
-    pub parameter_tolerance: f64,
-    #[port(
-        default = 0.0001,
-        min = 0.000000000001,
-        max = 1000000000000.0,
-        description = "Levenberg-Marquardt's first damping."
-    )]
-    pub initial_lambda: f64,
 }
+
+/// Fixed Levenberg-Marquardt settings of `estimation.sim3_pose_graph` (not
+/// ports): stop when an accepted step lowers the cost by less than
+/// `FUNCTION_TOLERANCE`, when no gradient component exceeds
+/// `GRADIENT_TOLERANCE`, or when the largest step is below
+/// `PARAMETER_TOLERANCE` relative to the state; the first damping is
+/// `INITIAL_LAMBDA`.
+const FUNCTION_TOLERANCE: f64 = 0.0000000001;
+const GRADIENT_TOLERANCE: f64 = 0.0000000001;
+const PARAMETER_TOLERANCE: f64 = 0.0000000001;
+const INITIAL_LAMBDA: f64 = 0.0001;
 
 impl Default for Sim3SolveConfig {
     fn default() -> Self {
-        let solver = Sim3Config::default();
         Self {
-            max_iterations: solver.max_iterations,
-            function_tolerance: solver.function_tolerance,
-            gradient_tolerance: solver.gradient_tolerance,
-            parameter_tolerance: solver.parameter_tolerance,
-            initial_lambda: solver.initial_lambda,
+            max_iterations: Sim3Config::default().max_iterations,
         }
     }
 }
@@ -79,10 +57,10 @@ impl Sim3SolveConfig {
     fn solver(&self) -> Sim3Config {
         Sim3Config {
             max_iterations: self.max_iterations,
-            function_tolerance: self.function_tolerance,
-            gradient_tolerance: self.gradient_tolerance,
-            parameter_tolerance: self.parameter_tolerance,
-            initial_lambda: self.initial_lambda,
+            function_tolerance: FUNCTION_TOLERANCE,
+            gradient_tolerance: GRADIENT_TOLERANCE,
+            parameter_tolerance: PARAMETER_TOLERANCE,
+            initial_lambda: INITIAL_LAMBDA,
         }
     }
 }
