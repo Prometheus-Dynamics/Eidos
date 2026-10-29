@@ -244,3 +244,26 @@ fn wrapping_and_reading_a_plane_makes_no_allocation() {
     assert_eq!(allocations, 0, "wrapping and reading must not allocate");
     assert_eq!(sum, (width * height) as u64 * 0x7f);
 }
+
+#[test]
+fn grey_constructors_and_indexed_access() {
+    // Three rows of four pixels at stride eight; the last row is not padded.
+    let bytes: Vec<u8> = (0..20).collect();
+    let view = BorrowedLuma::grey(&bytes, 4, 3, 8).expect("strided grey view");
+    assert_eq!(view.fourcc(), FourCc::GREY);
+    assert_eq!(view.line(1), &bytes[8..12]);
+    assert_eq!(view.line(2), &bytes[16..20]);
+    assert_eq!(view.at(2, 2), bytes[18]);
+    assert!(
+        BorrowedLuma::grey(&bytes, 4, 3, 3).is_err(),
+        "stride below width"
+    );
+    assert!(
+        BorrowedLuma::grey(&bytes[..19], 4, 3, 8).is_err(),
+        "unpadded last row is short"
+    );
+    let tight = BorrowedLuma::tight_grey(&bytes[..12], 4, 3).expect("tight grey view");
+    assert_eq!(tight.stride(), 4);
+    assert_eq!(tight.line(2), &bytes[8..12]);
+    assert!(BorrowedLuma::grey(&bytes, usize::MAX, 3, usize::MAX).is_err());
+}

@@ -4,7 +4,10 @@
 //! plane, a DMA buffer it mapped) wraps its luma plane with [`BorrowedLuma`]
 //! and hands the rows to a detector. Nothing is allocated or copied.
 
-use crate::{EidosError, EidosResult, FourCc, FrameFormatClass, LumaSourceKind};
+use crate::{
+    EidosError, EidosResult, FourCc, FrameFormatClass, FrameLease, LumaPolicy, LumaSourceKind,
+    luma_source,
+};
 
 /// A borrowed one-byte luma plane: GREY or R8, or the Y plane of NV12, NV21,
 /// I420 or YV12. Row `y` starts `stride` bytes after row `y - 1`, and its
@@ -64,6 +67,50 @@ impl<'a> BorrowedLuma<'a> {
             height,
             stride,
         })
+    }
+
+    /// A tightly packed or strided GREY view, `usize` dimensions: the same
+    /// checks as [`BorrowedLuma::new`] with `FourCc::GREY`.
+    pub fn grey(
+        data: &'a [u8],
+        width: usize,
+        height: usize,
+        stride: usize,
+    ) -> EidosResult<BorrowedLuma<'a>> {
+        let dims = || EidosError::InvalidFrameDescriptor {
+            reason: "luma dimensions exceed u32",
+        };
+        let width = u32::try_from(width).map_err(|_| dims())?;
+        let height = u32::try_from(height).map_err(|_| dims())?;
+        Self::new(FourCc::GREY, data, width, height, stride)
+    }
+
+    /// A tightly packed GREY view (`stride == width`).
+    pub fn tight_grey(
+        data: &'a [u8],
+        width: usize,
+        height: usize,
+    ) -> EidosResult<BorrowedLuma<'a>> {
+        Self::grey(data, width, height, width)
+    }
+
+    /// The first plane of `frame` as luma, when it stores one byte of luma
+    /// per pixel (R8, GREY, and the Y plane of NV12, NV21, I420 and YV12;
+    /// tight or strided). Nothing is copied.
+    pub fn from_frame(frame: &'a FrameLease) -> EidosResult<BorrowedLuma<'a>> {
+        let source = luma_source(frame, LumaPolicy::PreferNative)?;
+        let fourcc = frame.meta().format.code;
+        if !matches!(source.kind(), LumaSourceKind::Native | LumaSourceKind::Nv12) {
+            return Err(EidosError::UnsupportedFormat { fourcc });
+        }
+        let rows = source.rows()?;
+        let plane = source.first_plane()?;
+        let dims = || EidosError::InvalidFrameDescriptor {
+            reason: "luma dimensions exceed u32",
+        };
+        let width = u32::try_from(rows.width()).map_err(|_| dims())?;
+        let height = u32::try_from(rows.len()).map_err(|_| dims())?;
+        Self::new(fourcc, plane.data(), width, height, plane.stride())
     }
 
     /// The same checks as [`BorrowedLuma::new`], over `len` bytes at `ptr`,
@@ -133,6 +180,20 @@ impl<'a> BorrowedLuma<'a> {
         }
         let start = y * self.stride;
         self.data.get(start..start + self.width)
+    }
+
+    /// Row `y`: its `width` pixels. Panics past the last row, as slice
+    /// indexing does; the hot loops use it where `y` is already in range.
+    #[inline]
+    pub fn line(&self, y: usize) -> &'a [u8] {
+        let start = y * self.stride;
+        &self.data[start..start + self.width]
+    }
+
+    /// Pixel `(x, y)`. Panics outside the plane, as slice indexing does.
+    #[inline]
+    pub fn at(&self, x: usize, y: usize) -> u8 {
+        self.data[y * self.stride + x]
     }
 
     /// Every row, top to bottom, as `width` pixels each.
