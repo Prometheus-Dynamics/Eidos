@@ -56,7 +56,7 @@ pub(super) fn point_jacobian(
 /// The pixel's derivative with respect to the left perturbation `(w, v)` of
 /// a point `r`, which moves to `r + w x r + v`: `d/dw = J (-[r]x)` and
 /// `d/dv = J`, one row per pixel coordinate. The rotation columns come
-/// first, as in [`crate::PoseCovariance`].
+/// first, as in [`crate::PoseCovarianceMatrix`].
 pub(super) fn left_rows(jacobian: &PointJacobian, r: [f64; 3]) -> [[f64; 6]; 2] {
     let [px, py, pz] = r;
     let mut rows = [[0.0; 6]; 2];

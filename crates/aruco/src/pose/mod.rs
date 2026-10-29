@@ -175,7 +175,7 @@ impl TagPoseSolution {
         calibration: &CameraCalibration,
         tag_size_meters: f32,
         corner_sigma_px: f64,
-    ) -> Option<PoseCovariance> {
+    ) -> Option<PoseCovarianceMatrix> {
         self.covariance_best_with(
             calibration,
             tag_size_meters,
@@ -203,7 +203,7 @@ impl TagPoseSolution {
         tag_size_meters: f32,
         corner_sigma_px: f64,
         uncertainty: &PoseUncertainty,
-    ) -> Option<PoseCovariance> {
+    ) -> Option<PoseCovarianceMatrix> {
         self.covariances_with(calibration, tag_size_meters, corner_sigma_px, uncertainty)
             .0
     }
@@ -219,7 +219,7 @@ impl TagPoseSolution {
         tag_size_meters: f32,
         corner_sigma_px: f64,
         uncertainty: &PoseUncertainty,
-    ) -> (Option<PoseCovariance>, Option<PoseCovariance>) {
+    ) -> (Option<PoseCovarianceMatrix>, Option<PoseCovarianceMatrix>) {
         let side = f64::from(tag_size_meters);
         let best = self.solution.best.camera_from_object;
         let own = pose_covariance_with(best, side, calibration, corner_sigma_px, uncertainty);
@@ -253,7 +253,7 @@ impl TagPoseSolution {
         calibration: &CameraCalibration,
         tag_size_meters: f32,
         corner_sigma_px: f64,
-    ) -> Option<PoseCovariance> {
+    ) -> Option<PoseCovarianceMatrix> {
         let alternative = self.solution.alternative?;
         pose_covariance(
             alternative.camera_from_object,
@@ -271,7 +271,7 @@ impl TagPoseSolution {
         tag_size_meters: f32,
         corner_sigma_px: f64,
         uncertainty: &PoseUncertainty,
-    ) -> Option<PoseCovariance> {
+    ) -> Option<PoseCovarianceMatrix> {
         let alternative = self.solution.alternative?;
         pose_covariance_with(
             alternative.camera_from_object,
@@ -809,7 +809,7 @@ fn transform_point(rotation: RotationMatrix3, translation: [f32; 3], point: Poin
 /// A pose's 6x6 covariance, in the order (rotation, translation): the
 /// rotation as a camera-frame rotation vector in radians (the pose is
 /// perturbed as `exp([w]x) R`), then the translation in metres.
-pub type PoseCovariance = [[f64; 6]; 6];
+pub type PoseCovarianceMatrix = [[f64; 6]; 6];
 
 /// The error sources a tag pose covariance covers beyond the corners' own
 /// noise. The default is the honest model for a calibration that was
@@ -881,9 +881,9 @@ impl PoseUncertainty {
 /// plus the cross-product block `[t]x` in the translation rows. This is the
 /// convention the daedalus pose nodes emit.
 pub fn left_perturbation_covariance(
-    covariance: &PoseCovariance,
+    covariance: &PoseCovarianceMatrix,
     translation: [f64; 3],
-) -> PoseCovariance {
+) -> PoseCovarianceMatrix {
     let [tx, ty, tz] = translation;
     // Rows of M: the rotation rows are the identity; v = u + t x omega.
     let mut m = [[0.0f64; 6]; 6];
@@ -924,7 +924,7 @@ pub fn pose_covariance(
     side_m: f64,
     calibration: &CameraCalibration,
     corner_sigma_px: f64,
-) -> Option<PoseCovariance> {
+) -> Option<PoseCovarianceMatrix> {
     pose_covariance_with(
         camera_from_tag,
         side_m,
@@ -946,14 +946,14 @@ pub fn pose_covariance(
 /// With only the corner noise, `R = sigma^2 I` and this is `sigma^2
 /// (J^T J)^-1`. The derivatives are analytic (the `jacobian` module). The result is in
 /// the pose's own parameterisation (rotation first, then translation, the
-/// same as [`PoseCovariance`]).
+/// same as [`PoseCovarianceMatrix`]).
 pub fn pose_covariance_with(
     camera_from_tag: Se3Transform,
     side_m: f64,
     calibration: &CameraCalibration,
     corner_sigma_px: f64,
     uncertainty: &PoseUncertainty,
-) -> Option<PoseCovariance> {
+) -> Option<PoseCovarianceMatrix> {
     if !(side_m.is_finite() && side_m > 0.0 && corner_sigma_px.is_finite()) {
         return None;
     }
@@ -1016,7 +1016,7 @@ fn joint_covariance(
     calibration: &CameraCalibration,
     corner_sigma_px: f64,
     uncertainty: &PoseUncertainty,
-) -> Option<PoseCovariance> {
+) -> Option<PoseCovarianceMatrix> {
     let rotation = camera_from_reference.rotation;
     let intrinsics = uncertainty
         .intrinsics
@@ -1242,7 +1242,7 @@ pub fn multi_tag_covariance(
     known_tags: &KnownTagPoses,
     calibration: &CameraCalibration,
     corner_sigma_px: f64,
-) -> Option<PoseCovariance> {
+) -> Option<PoseCovarianceMatrix> {
     multi_tag_covariance_with(
         pose,
         known_tags,
@@ -1270,7 +1270,7 @@ pub fn multi_tag_covariance_with_scratch(
     corner_sigma_px: f64,
     uncertainty: &PoseUncertainty,
     scratch: &mut MultiTagCovarianceScratch,
-) -> Option<PoseCovariance> {
+) -> Option<PoseCovarianceMatrix> {
     if !pose.valid || !(corner_sigma_px.is_finite() && corner_sigma_px > 0.0) {
         return None;
     }
@@ -1323,7 +1323,7 @@ pub fn multi_tag_covariance_with(
     calibration: &CameraCalibration,
     corner_sigma_px: f64,
     uncertainty: &PoseUncertainty,
-) -> Option<PoseCovariance> {
+) -> Option<PoseCovarianceMatrix> {
     multi_tag_covariance_with_scratch(
         pose,
         known_tags,

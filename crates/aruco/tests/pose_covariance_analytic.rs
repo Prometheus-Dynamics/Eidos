@@ -10,7 +10,7 @@
 
 use eidos_aruco::{
     CameraCalibration, CameraIntrinsics, DistortionCoefficients, IntrinsicsSigma, KnownTag,
-    KnownTagPoses, LensModel, MultiTagCovarianceScratch, MultiTagPose, PoseCovariance,
+    KnownTagPoses, LensModel, MultiTagCovarianceScratch, MultiTagPose, PoseCovarianceMatrix,
     PoseUncertainty, multi_tag_covariance_with, multi_tag_covariance_with_scratch,
     pose_covariance_with,
 };
@@ -151,11 +151,11 @@ fn random_uncertainty(rng: &mut Random) -> PoseUncertainty {
 }
 
 /// The largest absolute entry of a 6 x 6 matrix.
-fn largest(m: &PoseCovariance) -> f64 {
+fn largest(m: &PoseCovarianceMatrix) -> f64 {
     m.iter().flatten().fold(0.0f64, |acc, v| acc.max(v.abs()))
 }
 
-fn assert_agrees(analytic: &PoseCovariance, reference: &PoseCovariance, what: &str) {
+fn assert_agrees(analytic: &PoseCovarianceMatrix, reference: &PoseCovarianceMatrix, what: &str) {
     let scale = largest(reference).max(f64::MIN_POSITIVE);
     let mut worst = 0.0f64;
     for a in 0..6 {
@@ -243,7 +243,7 @@ fn reference_invert6(mut m: [[f64; 6]; 6]) -> Option<[[f64; 6]; 6]> {
 
 /// `(J^T J)^-1 J^T R J (J^T J)^-1` for `rows` x 6 `columns` (column-major)
 /// and the row-major `rows` x `rows` residual covariance.
-fn reference_sandwich(columns: &[Vec<f64>], residual: &[Vec<f64>]) -> Option<PoseCovariance> {
+fn reference_sandwich(columns: &[Vec<f64>], residual: &[Vec<f64>]) -> Option<PoseCovarianceMatrix> {
     let rows = columns[0].len();
     let mut normal = [[0.0; 6]; 6];
     for i in 0..6 {
@@ -286,7 +286,7 @@ fn reference_pose_covariance(
     calibration: &CameraCalibration,
     corner_sigma_px: f64,
     uncertainty: &PoseUncertainty,
-) -> Option<PoseCovariance> {
+) -> Option<PoseCovarianceMatrix> {
     const STEP: f64 = 1e-6;
     let project = |delta: [f64; 6]| {
         let rotation = rotated([delta[0], delta[1], delta[2]], camera_from_tag.rotation);
@@ -373,7 +373,7 @@ fn reference_multi_covariance(
     calibration: &CameraCalibration,
     corner_sigma_px: f64,
     uncertainty: &PoseUncertainty,
-) -> Option<PoseCovariance> {
+) -> Option<PoseCovarianceMatrix> {
     let mut tags: Vec<ReferenceTag> = Vec::new();
     for tag in pose.tags.iter().filter(|tag| tag.inlier) {
         let known = known_tags.tag(tag.id)?;

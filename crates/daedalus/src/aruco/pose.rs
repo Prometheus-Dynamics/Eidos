@@ -134,9 +134,9 @@ pub enum CalibrationUncertainty {
 /// convention: a left perturbation in the pose's target frame, for the pose
 /// `pose` (see [`eidos_aruco::left_perturbation_covariance`]).
 fn left_in_target(
-    covariance: eidos_aruco::PoseCovariance,
+    covariance: eidos_aruco::PoseCovarianceMatrix,
     pose: eidos_calibration::Se3Transform,
-) -> eidos_aruco::PoseCovariance {
+) -> eidos_aruco::PoseCovarianceMatrix {
     let t = pose.translation;
     eidos_aruco::left_perturbation_covariance(&covariance, [t.x, t.y, t.z])
 }

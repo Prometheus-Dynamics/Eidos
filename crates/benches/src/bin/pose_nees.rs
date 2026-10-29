@@ -14,7 +14,7 @@
 //! pose of all known tags in the frame). Columns: kind, frame, id, the
 //! estimated `camera_from_object` as a row-major 3x3 rotation and a
 //! translation, the reference's, and the 6x6 row-major covariance in the
-//! [`eidos_aruco::PoseCovariance`] order (rotation increment, translation).
+//! [`eidos_aruco::PoseCovarianceMatrix`] order (rotation increment, translation).
 //!
 //! - `--intrinsics FILE`: a `camera` object as the synthetic scenes and the
 //!   offline maps hold it (fisheye, four distortion terms).

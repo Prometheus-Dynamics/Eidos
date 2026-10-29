@@ -185,7 +185,7 @@ pub struct RefinedCorners {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TagPoses {
     pub poses: eidos_aruco::TagPoses,
-    pub covariances: Vec<Option<eidos_aruco::PoseCovariance>>,
+    pub covariances: Vec<Option<eidos_aruco::PoseCovarianceMatrix>>,
 }
 
 /// An encoded file's bytes (`eidos:bytes`), for the decoders.
@@ -526,10 +526,10 @@ pub struct TagPoseSolutions {
     /// (`covariance_best_with`), parallel to `solutions.items`. Convention as
     /// [`TagPoses`]: `camera_from_tag`, left perturbation in the camera frame,
     /// 6 x 6 row-major.
-    pub covariances: Vec<Option<eidos_aruco::PoseCovariance>>,
+    pub covariances: Vec<Option<eidos_aruco::PoseCovarianceMatrix>>,
     /// Each solution's covariance of the other IPPE pose (single branch), in
     /// the same convention; empty when there is no alternative.
-    pub alternative_covariances: Vec<Option<eidos_aruco::PoseCovariance>>,
+    pub alternative_covariances: Vec<Option<eidos_aruco::PoseCovarianceMatrix>>,
 }
 
 /// A position, in the frame's length unit.
@@ -1265,7 +1265,7 @@ impl KnownTagPoses {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MultiTagPose {
     pub pose: eidos_calibration::MultiTagPose,
-    pub covariance: Option<eidos_aruco::PoseCovariance>,
+    pub covariance: Option<eidos_aruco::PoseCovarianceMatrix>,
 }
 
 pub(crate) fn bool_type() -> TypeExpr {
@@ -1522,7 +1522,7 @@ impl DaedalusTypeExpr for TagPoseSolutions {
 }
 
 /// A covariance as 36 row-major values, empty when there is none.
-fn covariance_value(covariance: Option<&eidos_aruco::PoseCovariance>) -> Value {
+fn covariance_value(covariance: Option<&eidos_aruco::PoseCovarianceMatrix>) -> Value {
     Value::List(match covariance {
         Some(matrix) => matrix
             .iter()
