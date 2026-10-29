@@ -10,7 +10,7 @@ use eidos_calibration::{
 /// A textured rectangle: `origin + a * u + b * v` for `a` in `[0, width]`,
 /// `b` in `[0, height]` (`u`, `v` unit and orthogonal).
 #[derive(Clone, Copy, Debug)]
-pub struct Rect {
+pub(crate) struct Rect {
     pub origin: [f64; 3],
     pub u: [f64; 3],
     pub v: [f64; 3],
@@ -25,7 +25,7 @@ impl Rect {
     }
 }
 
-pub struct Scene {
+pub(crate) struct Scene {
     pub rects: Vec<Rect>,
 }
 
@@ -224,7 +224,7 @@ fn scale(a: [f64; 3], s: f64) -> [f64; 3] {
 
 /// A camera pose: rotation by `yaw` about y then `pitch` about x, at
 /// `position`.
-pub fn pose(position: [f64; 3], yaw: f64, pitch: f64) -> Se3Transform {
+pub(crate) fn pose(position: [f64; 3], yaw: f64, pitch: f64) -> Se3Transform {
     let (cy, sy) = (yaw.cos(), yaw.sin());
     let (cp, sp) = (pitch.cos(), pitch.sin());
     let ry = [[cy, 0.0, sy], [0.0, 1.0, 0.0], [-sy, 0.0, cy]];
@@ -246,7 +246,7 @@ pub fn pose(position: [f64; 3], yaw: f64, pitch: f64) -> Se3Transform {
 }
 
 /// A 320x240 pinhole camera with mild radial distortion.
-pub fn pinhole() -> (CameraCalibration, usize, usize) {
+pub(crate) fn pinhole() -> (CameraCalibration, usize, usize) {
     (
         CameraCalibration {
             intrinsics: CameraIntrinsics {
@@ -271,7 +271,7 @@ pub fn pinhole() -> (CameraCalibration, usize, usize) {
 
 /// A 640x400 equidistant fisheye: the recorded test camera at half
 /// resolution (about 130 degrees across).
-pub fn fisheye() -> (CameraCalibration, usize, usize) {
+pub(crate) fn fisheye() -> (CameraCalibration, usize, usize) {
     (
         CameraCalibration {
             intrinsics: CameraIntrinsics {
