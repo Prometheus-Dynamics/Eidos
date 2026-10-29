@@ -171,11 +171,6 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
     (
         "eidos:aruco.multi_tag_pose",
         &[
-            "tag_refine_iterations",
-            "joint_iterations",
-            "huber_delta_px",
-            "inlier_threshold_px",
-            "min_inlier_tags",
             "calibration_uncertainty",
             "focal_sigma_px",
             "principal_sigma_px",
@@ -678,12 +673,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
             ),
             ("distortion_sigma", r#"{"type":"Float","value":0.0}"#),
             ("focal_sigma_px", r#"{"type":"Float","value":0.0}"#),
-            ("huber_delta_px", r#"{"type":"Float","value":2.0}"#),
-            ("inlier_threshold_px", r#"{"type":"Float","value":4.0}"#),
-            ("joint_iterations", r#"{"type":"Int","value":30}"#),
-            ("min_inlier_tags", r#"{"type":"Int","value":1}"#),
             ("principal_sigma_px", r#"{"type":"Float","value":0.0}"#),
-            ("tag_refine_iterations", r#"{"type":"Int","value":20}"#),
         ],
     ),
     (

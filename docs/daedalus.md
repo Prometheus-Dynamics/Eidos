@@ -288,7 +288,7 @@ solves every known tag on its own, scores each tag's two poses as camera
 hypotheses against all tags, refines the best few on all tags with a
 Cauchy loss, keeps the one that explains them best, then refines with a
 Huber loss on the tags it explains: a tag whose corners stay off by more
-than `inlier_threshold_px` (root mean square) is an outlier.
+than 4 px (root mean square) is an outlier.
 `camera_pose` (`eidos:multi_tag_pose`) holds `camera_from_reference` and
 `reference_from_camera`, `reference_from_rig` (with `has_rig`) when the
 `extrinsics` input (`eidos:camera_extrinsics`, `{rig_from_camera:
@@ -414,15 +414,11 @@ the marker's black square, in the unit the translations come out in) and
 camera is the `camera` input, not a config port.
 
 `aruco.multi_tag_pose` (`MultiTagPoseConfig`; the camera, extrinsics and
-known tags are inputs):
-
-| Port | Type | Default | Range | Meaning |
-| --- | --- | --- | --- | --- |
-| `tag_refine_iterations` | int | 20 | 0..=1000 | Refinement of each tag's own pose |
-| `joint_iterations` | int | 30 | 0..=1000 | Steps of each joint refinement |
-| `huber_delta_px` | float | 2 | 0.001..=1000 | Huber threshold of the joint refinement |
-| `inlier_threshold_px` | float | 4 | 0.001..=1000 | Root mean square error past which a tag is an outlier |
-| `min_inlier_tags` | int | 1 | 1..=1000 | Fewest inlier tags of a valid pose |
+known tags are inputs). Its solver settings are fixed: 20 steps refining each
+tag's own pose, 30 steps of each joint refinement, a Huber threshold of 2 px, a
+tag is an outlier past 4 px root mean square, and a valid pose needs 1 inlier
+tag. The ports are the calibration uncertainty (`calibration_uncertainty`) and
+its sigmas (`focal_sigma_px`, `principal_sigma_px`, `distortion_sigma`).
 
 ### Detector node groups
 

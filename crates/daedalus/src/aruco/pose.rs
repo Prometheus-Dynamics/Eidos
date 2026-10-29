@@ -393,43 +393,6 @@ pub fn pose(
 #[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
 pub struct MultiTagPoseConfig {
     #[port(
-        default = 20,
-        min = 0,
-        max = 1000,
-        description = "Levenberg-Marquardt steps refining each tag's own pose."
-    )]
-    pub tag_refine_iterations: u32,
-    #[port(
-        default = 30,
-        min = 0,
-        max = 1000,
-        description = "Levenberg-Marquardt steps of each joint refinement over all tags."
-    )]
-    pub joint_iterations: u32,
-    #[port(
-        default = 2.0,
-        min = 0.001,
-        max = 1000.0,
-        description = "Huber threshold of the joint refinement, in pixels.",
-        meta(step = 0.1)
-    )]
-    pub huber_delta_px: f64,
-    #[port(
-        default = 4.0,
-        min = 0.001,
-        max = 1000.0,
-        description = "A tag whose corners the joint pose misses by more than this root mean square, in pixels, is an outlier.",
-        meta(step = 0.1)
-    )]
-    pub inlier_threshold_px: f64,
-    #[port(
-        default = 1,
-        min = 1,
-        max = 1000,
-        description = "Fewest inlier tags of a valid pose."
-    )]
-    pub min_inlier_tags: u32,
-    #[port(
         default = "from_calibration",
         description = "Where the covariance's calibration uncertainty comes from: from_calibration (the camera's uncertainty, estimated when it has none), or estimated, known, custom (the sigmas below) as an override."
     )]
@@ -459,14 +422,20 @@ pub struct MultiTagPoseConfig {
     pub distortion_sigma: f64,
 }
 
+/// Fixed solver settings of `aruco.multi_tag_pose` (not ports): the
+/// Levenberg-Marquardt steps refining each tag's own pose (20) and the joint
+/// refinement over all tags (30), its Huber threshold (2 px), the
+/// root-mean-square error past which a tag is an outlier (4 px), and the
+/// fewest inlier tags of a valid pose (1).
+const TAG_REFINE_ITERATIONS: u32 = 20;
+const JOINT_ITERATIONS: u32 = 30;
+const HUBER_DELTA_PX: f64 = 2.0;
+const INLIER_THRESHOLD_PX: f64 = 4.0;
+const MIN_INLIER_TAGS: u32 = 1;
+
 impl Default for MultiTagPoseConfig {
     fn default() -> Self {
         Self {
-            tag_refine_iterations: 20,
-            joint_iterations: 30,
-            huber_delta_px: 2.0,
-            inlier_threshold_px: 4.0,
-            min_inlier_tags: 1,
             calibration_uncertainty: CalibrationUncertainty::FromCalibration,
             focal_sigma_px: 0.0,
             principal_sigma_px: 0.0,
@@ -496,13 +465,13 @@ impl MultiTagPoseConfig {
     pub fn solver_config(&self) -> eidos_aruco::MultiTagPoseConfig {
         eidos_aruco::MultiTagPoseConfig {
             tag_refine: PnpRefineConfig {
-                max_iterations: self.tag_refine_iterations,
+                max_iterations: TAG_REFINE_ITERATIONS,
                 ..PnpRefineConfig::default()
             },
-            max_iterations: self.joint_iterations,
-            huber_delta_px: self.huber_delta_px,
-            inlier_threshold_px: self.inlier_threshold_px,
-            min_inlier_tags: self.min_inlier_tags,
+            max_iterations: JOINT_ITERATIONS,
+            huber_delta_px: HUBER_DELTA_PX,
+            inlier_threshold_px: INLIER_THRESHOLD_PX,
+            min_inlier_tags: MIN_INLIER_TAGS,
         }
     }
 }

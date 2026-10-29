@@ -545,10 +545,6 @@ fn metre_and_pixel_ports_step_finely_and_enums_expose_their_options() {
     assert_eq!(step("eidos:aruco.pose", "tag_size_m"), 0.0001);
     assert_eq!(step("eidos:mapping.live_map", "tag_size_m"), 0.0001);
     assert_eq!(step("eidos:aruco.multi_tag_pose", "focal_sigma_px"), 0.1);
-    assert_eq!(
-        step("eidos:aruco.multi_tag_pose", "inlier_threshold_px"),
-        0.1
-    );
     assert_eq!(step("eidos:calibration.pnp_square", "side"), 0.0001);
     assert_eq!(step("eidos:dense.map", "min_depth_m"), 0.01);
     assert_eq!(step("eidos:dense.map", "max_depth_m"), 0.1);
