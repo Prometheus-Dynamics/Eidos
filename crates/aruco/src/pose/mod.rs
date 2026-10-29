@@ -56,7 +56,7 @@ use eidos_calibration::{
     INTRINSIC_PARAMETERS, KnownTagPoses, MultiTagPose, MultiTagPoseConfig, MultiTagPoseSolver,
     PixelCoordinate, PnpRefineConfig, Point2, Point3, RotationMatrix3, Se3Transform,
     SquarePoseSolution, TagCorners, Translation3, estimate_homography, placement_sigma_covariance,
-    project_camera_point, solve_square_pnp, square_object_corners, unproject_pixel,
+    project_camera_point, se3_inverse, solve_square_pnp, square_object_corners, unproject_pixel,
 };
 use eidos_core::EidosError;
 
@@ -1115,7 +1115,7 @@ fn dot(a: &[f64; 3], b: [f64; 3]) -> f64 {
 /// The increment `(w, u)` that takes `from` to `to` in the covariance's
 /// parameterisation: `to.R = exp([w]x) from.R` and `to.t - from.t = u`.
 fn relative_increment(to: Se3Transform, from: Se3Transform) -> [f64; 6] {
-    let r = mat3_mul(to.rotation.m, transpose3(from.rotation.m));
+    let r = mat3_mul(to.rotation.m, se3_inverse(from).rotation.m);
     let w = rotation_log(r);
     [
         w[0],
@@ -1124,14 +1124,6 @@ fn relative_increment(to: Se3Transform, from: Se3Transform) -> [f64; 6] {
         to.translation.x - from.translation.x,
         to.translation.y - from.translation.y,
         to.translation.z - from.translation.z,
-    ]
-}
-
-fn transpose3(m: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    [
-        [m[0][0], m[1][0], m[2][0]],
-        [m[0][1], m[1][1], m[2][1]],
-        [m[0][2], m[1][2], m[2][2]],
     ]
 }
 

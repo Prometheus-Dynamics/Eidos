@@ -40,9 +40,10 @@
 //! solvers allocate nothing; [`PnpSolver`] keeps its buffers between calls.
 
 use super::{PnpRefineConfig, PnpRefineResult, refine_pose_lm, solve_3x3, transform_point};
+use crate::lie::{Matrix3, Vector3, transpose3};
 use crate::stereo::linalg::{
-    IDENTITY, Mat3, SampleRng, column, cross, det, dot, mat_vec, norm, ransac_iterations, scale,
-    skew, svd3, symmetric_eigen, transpose,
+    IDENTITY, SampleRng, column, cross, det, dot, mat_vec, norm, ransac_iterations, scale, skew,
+    svd3, symmetric_eigen,
 };
 use crate::types::mat3_mul;
 use crate::{
@@ -51,8 +52,6 @@ use crate::{
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
-
-type Vec3 = [f64; 3];
 
 const IDENTITY_POSE: Se3Transform = Se3Transform {
     rotation: RotationMatrix3 { m: IDENTITY },
@@ -616,7 +615,7 @@ pub fn p3p(object: &[Point3; 3], normalized: &[Point2; 3]) -> P3pSolutions {
         let b2 = cross(n, b1);
         // The conics restricted to the plane are proportional; the larger
         // is the better conditioned.
-        let restrict = |m: &Mat3| [quad(m, b1), bilinear(m, b1, b2), quad(m, b2)];
+        let restrict = |m: &Matrix3| [quad(m, b1), bilinear(m, b1, b2), quad(m, b2)];
         let f1 = restrict(&d1);
         let f2 = restrict(&d2);
         let f = if max_abs3(f1) >= max_abs3(f2) { f1 } else { f2 };
@@ -653,7 +652,7 @@ pub fn p3p(object: &[Point3; 3], normalized: &[Point2; 3]) -> P3pSolutions {
 }
 
 /// The quadratic form `d_i^2 + d_j^2 - 2 c d_i d_j` as a symmetric matrix.
-fn pair_form((i, j): (usize, usize), c: f64) -> Mat3 {
+fn pair_form((i, j): (usize, usize), c: f64) -> Matrix3 {
     let mut m = [[0.0; 3]; 3];
     m[i][i] = 1.0;
     m[j][j] = 1.0;
@@ -666,14 +665,14 @@ fn pair_form((i, j): (usize, usize), c: f64) -> Mat3 {
 /// itself) of the pencil of two conics: the indefinite rank-2 member best
 /// conditioned, factored through its eigenvectors. Every real point on both
 /// conics lies on one of the planes.
-fn line_pair(d1: Mat3, d2: Mat3) -> Option<[Vec3; 2]> {
+fn line_pair(d1: Matrix3, d2: Matrix3) -> Option<[Vector3; 2]> {
     // det(d1 + g d2) = det d1 + g tr(adj(d1) d2) + g^2 tr(d1 adj(d2)) + g^3 det d2.
     let c0 = det(d1);
     let c1 = trace_product(adjugate(d1), d2);
     let c2 = trace_product(d1, adjugate(d2));
     let c3 = det(d2);
     let (roots, count) = cubic_roots(c3, c2, c1, c0);
-    let mut best: Option<(f64, [f64; 3], Mat3)> = None;
+    let mut best: Option<(f64, [f64; 3], Matrix3)> = None;
     for member in roots[..count]
         .iter()
         .map(|&g| add_m(d1, scale_m(d2, g)))
@@ -798,8 +797,8 @@ fn quadratic_directions(a: f64, b: f64, c: f64) -> ([(f64, f64); 2], usize) {
 }
 
 /// Gauss-Newton on the depths against the three squared distances.
-fn refine_depths(mut depths: Vec3, a: [f64; 3], c: [f64; 3]) -> Vec3 {
-    let residuals = |d: Vec3| {
+fn refine_depths(mut depths: Vector3, a: [f64; 3], c: [f64; 3]) -> Vector3 {
+    let residuals = |d: Vector3| {
         let mut r = [0.0; 3];
         for (k, &(i, j)) in PAIRS.iter().enumerate() {
             r[k] = d[i] * d[i] + d[j] * d[j] - 2.0 * c[k] * d[i] * d[j] - a[k];
@@ -836,14 +835,14 @@ fn refine_depths(mut depths: Vec3, a: [f64; 3], c: [f64; 3]) -> Vec3 {
 /// The rigid motion taking the object triangle `object` onto the camera
 /// triangle `camera` (equal side lengths), through the orthonormal frames
 /// both triangles span.
-fn align_triangles(object: &[Vec3; 3], camera: &[Vec3; 3]) -> Option<Se3Transform> {
-    let frame = |p: &[Vec3; 3]| -> Option<Mat3> {
+fn align_triangles(object: &[Vector3; 3], camera: &[Vector3; 3]) -> Option<Se3Transform> {
+    let frame = |p: &[Vector3; 3]| -> Option<Matrix3> {
         let e1 = unit(sub(p[1], p[0]))?;
         let normal = unit(cross(sub(p[1], p[0]), sub(p[2], p[0])))?;
         let e2 = cross(normal, e1);
         Some(from_columns([e1, e2, normal]))
     };
-    let rotation = mat3_mul(frame(camera)?, transpose(frame(object)?));
+    let rotation = mat3_mul(frame(camera)?, transpose3(frame(object)?));
     let object_centroid = scale(add(add(object[0], object[1]), object[2]), 1.0 / 3.0);
     let camera_centroid = scale(add(add(camera[0], camera[1]), camera[2]), 1.0 / 3.0);
     pose_from(
@@ -889,7 +888,7 @@ pub fn epnp(object: &[Point3], normalized: &[Point2]) -> Option<Se3Transform> {
 /// The points' centroid and the eigenvalues (descending) and eigenvectors
 /// (columns) of their scatter matrix; `None` for non-finite, coincident or
 /// collinear points.
-fn principal_axes(object: &[Point3]) -> Option<(Vec3, [f64; 3], Mat3)> {
+fn principal_axes(object: &[Point3]) -> Option<(Vector3, [f64; 3], Matrix3)> {
     let mut centroid = [0.0; 3];
     for p in object {
         centroid = add(centroid, point_array(p));
@@ -924,8 +923,8 @@ fn principal_axes(object: &[Point3]) -> Option<(Vec3, [f64; 3], Mat3)> {
 /// the standard deviations along them: EPnP's control points are the
 /// centroid and the centroid plus each spread along its axis.
 struct EpnpFrame {
-    centroid: Vec3,
-    axes: [Vec3; 3],
+    centroid: Vector3,
+    axes: [Vector3; 3],
     spreads: [f64; 3],
 }
 
@@ -943,7 +942,7 @@ impl EpnpFrame {
         alphas
     }
 
-    fn control(&self, j: usize) -> Vec3 {
+    fn control(&self, j: usize) -> Vector3 {
         if j == 0 {
             self.centroid
         } else {
@@ -994,8 +993,9 @@ fn epnp_with<const N: usize>(
     let (_, null) = symmetric_eigen_n(mtm);
     // null[k] holds every control point in the camera for weight vector k,
     // the smallest eigenvalue's first.
-    let control_of =
-        |k: usize, j: usize| -> Vec3 { [null[k][3 * j], null[k][3 * j + 1], null[k][3 * j + 2]] };
+    let control_of = |k: usize, j: usize| -> Vector3 {
+        [null[k][3 * j], null[k][3 * j + 1], null[k][3 * j + 2]]
+    };
     // L * products(beta) = rho over the control point pairs.
     let mut l = [[0.0; 10]; 6];
     let mut rho = [0.0; 6];
@@ -1220,9 +1220,9 @@ fn epnp_pose(
     normalized: &[Point2],
     frame: &EpnpFrame,
     controls: usize,
-    mut camera_controls: [Vec3; 4],
+    mut camera_controls: [Vector3; 4],
 ) -> Option<(Se3Transform, f64)> {
-    let camera_point = |cc: &[Vec3; 4], p: &Point3| {
+    let camera_point = |cc: &[Vector3; 4], p: &Point3| {
         let alphas = frame.alphas(p, controls);
         let mut c = [0.0; 3];
         for (control, &alpha) in cc.iter().zip(&alphas).take(controls) {
@@ -1412,7 +1412,7 @@ pub fn sqpnp(object: &[Point3], normalized: &[Point2]) -> Option<Se3Transform> {
 /// linearised) lies in the tangent space `[w]x R`, so it is the 3x3 solve
 /// for `w`; the step is then retracted onto SO(3) by the exponential map
 /// rather than projected back, halved while it raises the cost.
-fn sqp_rotation(omega: &[[f64; 9]; 9], mut rotation: Mat3) -> Mat3 {
+fn sqp_rotation(omega: &[[f64; 9]; 9], mut rotation: Matrix3) -> Matrix3 {
     let mut r = flatten(&rotation);
     let mut cost = quad9(omega, &r);
     for _ in 0..SQP_MAX_ITERATIONS {
@@ -1484,11 +1484,11 @@ fn quad9(omega: &[[f64; 9]; 9], r: &[f64; 9]) -> f64 {
     sum
 }
 
-fn rows_matrix(r: &[f64; 9]) -> Mat3 {
+fn rows_matrix(r: &[f64; 9]) -> Matrix3 {
     [[r[0], r[1], r[2]], [r[3], r[4], r[5]], [r[6], r[7], r[8]]]
 }
 
-fn flatten(m: &Mat3) -> [f64; 9] {
+fn flatten(m: &Matrix3) -> [f64; 9] {
     core::array::from_fn(|i| m[i / 3][i % 3])
 }
 
@@ -1496,17 +1496,17 @@ fn flatten(m: &Mat3) -> [f64; 9] {
 
 /// The rotation nearest `m` in the Frobenius norm (`U V^T` of its SVD,
 /// the last left vector flipped when that is a reflection).
-fn nearest_rotation(m: Mat3) -> Option<Mat3> {
+fn nearest_rotation(m: Matrix3) -> Option<Matrix3> {
     if !m.iter().flatten().all(|v| v.is_finite()) {
         return None;
     }
     let (mut u, _, v) = svd3(m);
-    let mut rotation = mat3_mul(u, transpose(v));
+    let mut rotation = mat3_mul(u, transpose3(v));
     if det(rotation) < 0.0 {
         for row in &mut u {
             row[2] = -row[2];
         }
-        rotation = mat3_mul(u, transpose(v));
+        rotation = mat3_mul(u, transpose3(v));
     }
     rotation
         .iter()
@@ -1515,7 +1515,7 @@ fn nearest_rotation(m: Mat3) -> Option<Mat3> {
         .then_some(rotation)
 }
 
-fn pose_from(rotation: Mat3, translation: Vec3) -> Option<Se3Transform> {
+fn pose_from(rotation: Matrix3, translation: Vector3) -> Option<Se3Transform> {
     let finite = rotation
         .iter()
         .flatten()
@@ -1654,7 +1654,7 @@ fn solve_dense<const R: usize, const C: usize>(
     Some(x)
 }
 
-fn invert3(m: Mat3) -> Option<Mat3> {
+fn invert3(m: Matrix3) -> Option<Matrix3> {
     let d = det(m);
     let size = frobenius(m);
     if d.is_nan() || d.abs() <= 1e-15 * size * size * size {
@@ -1665,7 +1665,7 @@ fn invert3(m: Mat3) -> Option<Mat3> {
 }
 
 /// The adjugate (transposed cofactor matrix): `adj(m) m = det(m) I`.
-fn adjugate(m: Mat3) -> Mat3 {
+fn adjugate(m: Matrix3) -> Matrix3 {
     let c =
         |r0: usize, r1: usize, c0: usize, c1: usize| m[r0][c0] * m[r1][c1] - m[r0][c1] * m[r1][c0];
     [
@@ -1675,7 +1675,7 @@ fn adjugate(m: Mat3) -> Mat3 {
     ]
 }
 
-fn trace_product(a: Mat3, b: Mat3) -> f64 {
+fn trace_product(a: Matrix3, b: Matrix3) -> f64 {
     let mut sum = 0.0;
     for i in 0..3 {
         for k in 0..3 {
@@ -1685,12 +1685,12 @@ fn trace_product(a: Mat3, b: Mat3) -> f64 {
     sum
 }
 
-fn from_columns(c: [Vec3; 3]) -> Mat3 {
+fn from_columns(c: [Vector3; 3]) -> Matrix3 {
     core::array::from_fn(|i| core::array::from_fn(|j| c[j][i]))
 }
 
 /// A unit vector orthogonal to the unit vector `u`.
-fn orthogonal_unit(u: Vec3) -> Vec3 {
+fn orthogonal_unit(u: Vector3) -> Vector3 {
     let axis = if u[0].abs() <= u[1].abs() && u[0].abs() <= u[2].abs() {
         [1.0, 0.0, 0.0]
     } else if u[1].abs() <= u[2].abs() {
@@ -1702,11 +1702,11 @@ fn orthogonal_unit(u: Vec3) -> Vec3 {
     scale(c, 1.0 / norm(c))
 }
 
-fn quad(m: &Mat3, v: Vec3) -> f64 {
+fn quad(m: &Matrix3, v: Vector3) -> f64 {
     dot(v, mat_vec(*m, v))
 }
 
-fn bilinear(m: &Mat3, u: Vec3, v: Vec3) -> f64 {
+fn bilinear(m: &Matrix3, u: Vector3, v: Vector3) -> f64 {
     dot(u, mat_vec(*m, v))
 }
 
@@ -1714,51 +1714,51 @@ fn max_abs3(v: [f64; 3]) -> f64 {
     v[0].abs().max(v[1].abs()).max(v[2].abs())
 }
 
-fn point_array(p: &Point3) -> Vec3 {
+fn point_array(p: &Point3) -> Vector3 {
     [p.x, p.y, p.z]
 }
 
-fn translation_array(pose: &Se3Transform) -> Vec3 {
+fn translation_array(pose: &Se3Transform) -> Vector3 {
     [pose.translation.x, pose.translation.y, pose.translation.z]
 }
 
-fn add(a: Vec3, b: Vec3) -> Vec3 {
+fn add(a: Vector3, b: Vector3) -> Vector3 {
     [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
 }
 
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
+fn sub(a: Vector3, b: Vector3) -> Vector3 {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
 
-fn norm2(v: Vec3) -> f64 {
+fn norm2(v: Vector3) -> f64 {
     dot(v, v)
 }
 
-fn distance2(a: Vec3, b: Vec3) -> f64 {
+fn distance2(a: Vector3, b: Vector3) -> f64 {
     norm2(sub(a, b))
 }
 
-fn distance(a: Vec3, b: Vec3) -> f64 {
+fn distance(a: Vector3, b: Vector3) -> f64 {
     distance2(a, b).sqrt()
 }
 
-fn unit(v: Vec3) -> Option<Vec3> {
+fn unit(v: Vector3) -> Option<Vector3> {
     let length = norm(v);
     (length > 1e-300 && length.is_finite()).then(|| scale(v, 1.0 / length))
 }
 
-fn add_m(a: Mat3, b: Mat3) -> Mat3 {
+fn add_m(a: Matrix3, b: Matrix3) -> Matrix3 {
     core::array::from_fn(|i| core::array::from_fn(|j| a[i][j] + b[i][j]))
 }
 
-fn sub_m(a: Mat3, b: Mat3) -> Mat3 {
+fn sub_m(a: Matrix3, b: Matrix3) -> Matrix3 {
     core::array::from_fn(|i| core::array::from_fn(|j| a[i][j] - b[i][j]))
 }
 
-fn scale_m(a: Mat3, s: f64) -> Mat3 {
+fn scale_m(a: Matrix3, s: f64) -> Matrix3 {
     core::array::from_fn(|i| core::array::from_fn(|j| a[i][j] * s))
 }
 
-fn frobenius(m: Mat3) -> f64 {
+fn frobenius(m: Matrix3) -> f64 {
     m.iter().flatten().map(|v| v * v).sum::<f64>().sqrt()
 }

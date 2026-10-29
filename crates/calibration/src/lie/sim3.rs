@@ -18,7 +18,7 @@
 //! Every function is closed form. Near zero angle and zero log-scale the
 //! series take over, so the maps are accurate at identity.
 
-use super::{Matrix3, Vector3, so3_exp, so3_hat, so3_log};
+use super::{Matrix3, Vector3, so3_exp, so3_hat, so3_log, transpose3};
 use crate::types::mat3_mul;
 use crate::{RotationMatrix3, Sim3Transform, Translation3};
 #[allow(unused_imports)]
@@ -223,14 +223,6 @@ fn exp_ratio(sigma: f64, theta: f64) -> (f64, f64) {
 
 fn complex_mul(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
     (a.0 * b.0 - a.1 * b.1, a.0 * b.1 + a.1 * b.0)
-}
-
-fn transpose3(m: Matrix3) -> Matrix3 {
-    [
-        [m[0][0], m[1][0], m[2][0]],
-        [m[0][1], m[1][1], m[2][1]],
-        [m[0][2], m[1][2], m[2][2]],
-    ]
 }
 
 fn mat3_vec(m: Matrix3, v: Vector3) -> Vector3 {

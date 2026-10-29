@@ -15,6 +15,7 @@ use crate::camera::bundle::{
     BlockLayout, LeastSquaresProblem, ViewPose, distortion_from, dlt_homography, initial_pose,
     levenberg_marquardt,
 };
+use crate::lie::{Matrix3, transpose3};
 use crate::types::mat3_mul;
 use crate::{
     CalibrationSolveError, CalibrationView, CameraCalibration, CameraIntrinsics,
@@ -25,7 +26,7 @@ use crate::{
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use super::linalg::{Mat3, mat_vec, transpose};
+use super::linalg::mat_vec;
 
 /// Settings for [`stereo_calibrate`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -131,7 +132,7 @@ pub fn stereo_calibrate(
         let pose_right = planar_view_pose(&observation.right, &right)?;
         let rl = rodrigues_to_matrix(pose_left.rotation).m;
         let rr = rodrigues_to_matrix(pose_right.rotation).m;
-        let r = mat3_mul(rr, transpose(rl));
+        let r = mat3_mul(rr, transpose3(rl));
         let tl = translation_array(pose_left.translation);
         let rtl = mat_vec(r, tl);
         let tr = translation_array(pose_right.translation);
@@ -317,7 +318,7 @@ impl StereoBundle<'_> {
         &self,
         params: &[f64],
         (left, right): (&CameraCalibration, &CameraCalibration),
-        rotation: &Mat3,
+        rotation: &Matrix3,
         index: usize,
         out: &mut Vec<f64>,
     ) {
@@ -370,7 +371,7 @@ fn project(camera: &CameraCalibration, point: [f64; 3]) -> Option<(f64, f64)> {
     Some((pixel.u, pixel.v))
 }
 
-fn target_to_camera(rotation: &Mat3, t: &[f64; 3], object: Point2) -> [f64; 3] {
+fn target_to_camera(rotation: &Matrix3, t: &[f64; 3], object: Point2) -> [f64; 3] {
     [
         rotation[0][0] * object.x + rotation[0][1] * object.y + t[0],
         rotation[1][0] * object.x + rotation[1][1] * object.y + t[1],
@@ -378,7 +379,7 @@ fn target_to_camera(rotation: &Mat3, t: &[f64; 3], object: Point2) -> [f64; 3] {
     ]
 }
 
-fn apply_pose(rotation: &Mat3, t: &[f64], point: [f64; 3]) -> [f64; 3] {
+fn apply_pose(rotation: &Matrix3, t: &[f64], point: [f64; 3]) -> [f64; 3] {
     let r = mat_vec(*rotation, point);
     [r[0] + t[0], r[1] + t[1], r[2] + t[2]]
 }

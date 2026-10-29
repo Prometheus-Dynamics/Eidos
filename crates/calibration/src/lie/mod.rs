@@ -60,6 +60,15 @@ pub fn so3_vee(m: Matrix3) -> Vector3 {
     ]
 }
 
+/// The transpose of a 3x3 matrix.
+pub(crate) fn transpose3(m: Matrix3) -> Matrix3 {
+    [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ]
+}
+
 /// The nearest rotation to a near-rotation matrix (polar projection). Long
 /// chains of products, and a transpose used as an inverse, let a rotation's
 /// small scale and skew error grow; projecting keeps it on SO(3).

@@ -2,19 +2,14 @@
 //! a symmetric eigensolver and the 3x3 SVD built on it, and the seedable
 //! generator RANSAC samples with.
 
+use crate::lie::{Matrix3, transpose3};
 use crate::types::mat3_mul;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-pub(crate) type Mat3 = [[f64; 3]; 3];
+pub(crate) const IDENTITY: Matrix3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
-pub(crate) const IDENTITY: Mat3 = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-
-pub(crate) fn transpose(m: Mat3) -> Mat3 {
-    core::array::from_fn(|i| core::array::from_fn(|j| m[j][i]))
-}
-
-pub(crate) fn mat_vec(m: Mat3, v: [f64; 3]) -> [f64; 3] {
+pub(crate) fn mat_vec(m: Matrix3, v: [f64; 3]) -> [f64; 3] {
     core::array::from_fn(|i| m[i][0] * v[0] + m[i][1] * v[1] + m[i][2] * v[2])
 }
 
@@ -39,33 +34,33 @@ pub(crate) fn scale(v: [f64; 3], s: f64) -> [f64; 3] {
 }
 
 /// `[t]x`: the matrix with `[t]x v = t x v`.
-pub(crate) fn skew(t: [f64; 3]) -> Mat3 {
+pub(crate) fn skew(t: [f64; 3]) -> Matrix3 {
     [[0.0, -t[2], t[1]], [t[2], 0.0, -t[0]], [-t[1], t[0], 0.0]]
 }
 
-pub(crate) fn det(m: Mat3) -> f64 {
+pub(crate) fn det(m: Matrix3) -> f64 {
     dot(m[0], cross(m[1], m[2]))
 }
 
-pub(crate) fn column(m: Mat3, j: usize) -> [f64; 3] {
+pub(crate) fn column(m: Matrix3, j: usize) -> [f64; 3] {
     [m[0][j], m[1][j], m[2][j]]
 }
 
-fn from_columns(c: [[f64; 3]; 3]) -> Mat3 {
+fn from_columns(c: [[f64; 3]; 3]) -> Matrix3 {
     core::array::from_fn(|i| core::array::from_fn(|j| c[j][i]))
 }
 
-pub(crate) fn frobenius(m: Mat3) -> f64 {
+pub(crate) fn frobenius(m: Matrix3) -> f64 {
     m.iter().flatten().map(|v| v * v).sum::<f64>().sqrt()
 }
 
-pub(crate) fn finite(m: &Mat3) -> bool {
+pub(crate) fn finite(m: &Matrix3) -> bool {
     m.iter().flatten().all(|v| v.is_finite())
 }
 
 /// Eigenvalues (descending) and eigenvectors (the matching columns) of a
 /// symmetric 3x3 matrix, by cyclic Jacobi rotations.
-pub(crate) fn symmetric_eigen(mut a: Mat3) -> ([f64; 3], Mat3) {
+pub(crate) fn symmetric_eigen(mut a: Matrix3) -> ([f64; 3], Matrix3) {
     let mut v = IDENTITY;
     let scale2 = frobenius(a).powi(2);
     for _ in 0..64 {
@@ -129,8 +124,8 @@ fn any_orthogonal(u: [f64; 3]) -> [f64; 3] {
 /// eigen decomposition of `a^T a`; a left vector whose singular value is
 /// negligible is completed orthogonally, so rank-deficient input (a
 /// fundamental or essential matrix) still gives an orthogonal `U`.
-pub(crate) fn svd3(a: Mat3) -> (Mat3, [f64; 3], Mat3) {
-    let (values, v) = symmetric_eigen(mat3_mul(transpose(a), a));
+pub(crate) fn svd3(a: Matrix3) -> (Matrix3, [f64; 3], Matrix3) {
+    let (values, v) = symmetric_eigen(mat3_mul(transpose3(a), a));
     let s = values.map(|l| l.max(0.0).sqrt());
     let tolerance = s[0] * 1e-10;
     let left = |j: usize| -> Option<[f64; 3]> {
@@ -167,7 +162,7 @@ pub(crate) fn svd3(a: Mat3) -> (Mat3, [f64; 3], Mat3) {
 }
 
 /// `U diag(s) V^T`.
-pub(crate) fn compose_svd(u: Mat3, s: [f64; 3], v: Mat3) -> Mat3 {
+pub(crate) fn compose_svd(u: Matrix3, s: [f64; 3], v: Matrix3) -> Matrix3 {
     core::array::from_fn(|i| {
         core::array::from_fn(|j| (0..3).map(|k| u[i][k] * s[k] * v[j][k]).sum())
     })

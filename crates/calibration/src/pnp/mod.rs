@@ -21,6 +21,7 @@
 //! Nothing here allocates: the square solver works on arrays and the
 //! refinement streams its normal equations over the caller's slices.
 
+use crate::lie::transpose3;
 use crate::types::{intrinsic_step, mat3_mul, shift_intrinsic_parameter};
 use crate::{
     CameraCalibration, INTRINSIC_PARAMETERS, IntrinsicsSigma, PixelCoordinate, Point2, Point3,
@@ -211,7 +212,16 @@ pub fn ippe_square(normalized: &[Point2; 4], side: f64) -> Option<[Se3Transform;
     let (ra, rb) = ippe_rotations([[j00, j01], [j10, j11]], h[0][2], h[1][2])?;
     let ta = planar_translation(&object, normalized, &ra)?;
     let tb = planar_translation(&object, normalized, &rb)?;
-    Some([se3(ra, ta), se3(rb, tb)])
+    Some([
+        Se3Transform {
+            rotation: ra,
+            translation: ta,
+        },
+        Se3Transform {
+            rotation: rb,
+            translation: tb,
+        },
+    ])
 }
 
 /// The homography `H` (`h[2][2] = 1`) taking the plane points `object`
@@ -240,7 +250,7 @@ fn ippe_rotations(j: [[f64; 2]; 2], p: f64, q: f64) -> Option<(RotationMatrix3, 
         [-ax * ay * d, 1.0 - ay * ay * d, -ay],
         [ax, ay, 1.0 - (ax * ax + ay * ay) * d],
     ];
-    let rv = transpose(to_z);
+    let rv = transpose3(to_z);
     let b00 = rv[0][0] - p * rv[2][0];
     let b01 = rv[0][1] - p * rv[2][1];
     let b10 = rv[1][0] - q * rv[2][0];
@@ -811,26 +821,11 @@ pub fn rotation_angle_between(a: &RotationMatrix3, b: &RotationMatrix3) -> f64 {
     ((trace - 1.0) * 0.5).clamp(-1.0, 1.0).acos()
 }
 
-fn se3(rotation: RotationMatrix3, translation: Translation3) -> Se3Transform {
-    Se3Transform {
-        rotation,
-        translation,
-    }
-}
-
 fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
-    ]
-}
-
-fn transpose(m: [[f64; 3]; 3]) -> [[f64; 3]; 3] {
-    [
-        [m[0][0], m[1][0], m[2][0]],
-        [m[0][1], m[1][1], m[2][1]],
-        [m[0][2], m[1][2], m[2][2]],
     ]
 }
 
