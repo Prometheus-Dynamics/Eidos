@@ -202,7 +202,7 @@ pub struct LevelSlices {
 /// bottom, searched as their rows land: the windows the frame's plan gives
 /// when it is not a full search, and the quads of each one searched so far.
 #[derive(Clone, Debug, Default)]
-pub struct WindowSlices {
+pub(crate) struct WindowSlices {
     rois: Vec<FrameRoi>,
     /// Per window: its quads' span in `quads`, once searched.
     spans: Vec<Option<(usize, usize)>>,

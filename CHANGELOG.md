@@ -8,6 +8,7 @@ The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 - **Daedalus: the serde wire types are pinned to their JSON (audit D5).** `tests/wire_mirrors.rs` serializes `CameraCalibration` (with its `CameraPrior`), `CameraExtrinsics` and `KnownTagPoses` to the JSON HeliOS decodes, and reads it back to the same value; a partial camera reads with defaults. This is the gate for any merge of the daedalus mirrors with the calibration types; no mirror is merged in this change.
 - **Aruco: the covariance alias is `PoseCovarianceMatrix` (audit D4).** `eidos_aruco::PoseCovariance` (`[[f64; 6]; 6]`) shared its name with `eidos_calibration::PoseCovariance` (a struct); it is renamed to `PoseCovarianceMatrix` in aruco, daedalus and the pose bench. HeliOS uses neither type.
 
+- **Detectors: the internal helpers no other crate names are `pub(crate)`.** The public API of eidos-detectors is otherwise unchanged. No output change.
 - **Calibration: `SAME_POSE_DEG` is `pub(crate)`.** Only eidos-calibration uses it; the public API is otherwise unchanged. No output change.
 - **Aruco: two pre-decode gate helpers are `pub(crate)`.** Only eidos-aruco uses them; the public API of eidos-aruco is otherwise unchanged. No output change.
 - **Mask: `component_run_label_geometry_events_enabled` is `pub(crate)`.** Only eidos-mask uses it; the public API of eidos-mask is otherwise unchanged. No output change.
