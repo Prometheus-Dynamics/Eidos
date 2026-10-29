@@ -24,7 +24,6 @@
 //!   snapshots from frames, tags and features.
 //! - [`dense`]: the dense reconstruction (`dense.map`): keyframe plane sweeps
 //!   from the posed frames, fused into a bounded TSDF with a rate-limited mesh.
-//! - [`tracking`]: pyramidal Lucas-Kanade point tracking (`motion.track_points`).
 //! - [`feature_tracks`]: grid-spread corner detection (`features.detect_points`)
 //!   and feature tracks with stable ids that replenish empty cells (`features.track`).
 //! - [`sim3`]: the Sim(3) keyframe pose graph (`estimation.sim3_pose_graph`).
@@ -49,7 +48,6 @@ pub mod pnp;
 pub mod sim3;
 mod support;
 pub mod templates;
-pub mod tracking;
 pub mod types;
 
 use calibration::{
@@ -75,7 +73,6 @@ use pnp::{
 };
 use sim3::{Sim3PoseGraphNode, Sim3PoseGraphNodeHandle};
 use styx_core::daedalus::StyxFramesPlugin;
-use tracking::{TrackPointsNode, TrackPointsNodeHandle};
 
 use aruco::{
     CalibrationUncertainty, DecodeNode, DecodeNodeHandle, Dictionary, Lens, LossSearch,
@@ -230,7 +227,6 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         pnp,
         pnp_ransac,
         pnp_refine,
-        track_points,
         sim3_pose_graph,
         features_detect_points,
         features_track,

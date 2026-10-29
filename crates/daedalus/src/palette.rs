@@ -391,7 +391,6 @@ const ENTRIES: &[Entry] = &[
     ),
     node("motion.scene_change", "Scene change", "motion"),
     node("motion.sparse_flow", "Sparse optical flow (LK)", "motion"),
-    node("motion.track_points", "Track points (LK)", "motion"),
     node(
         "motion.threshold_difference",
         "Threshold difference",

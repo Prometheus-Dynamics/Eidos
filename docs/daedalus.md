@@ -696,7 +696,6 @@ the op crates' descriptors.
 | `eidos:calibration.pnp` | `object_points`: `eidos:object_points`, `image_points`: `eidos:image_points`, `camera` (optional) | `pose`: `eidos:pnp_pose` | `algorithm` (`sqpnp` of sqpnp/epnp/p3p), `refine_iterations` (20) |
 | `eidos:calibration.pnp_ransac` | `object_points`, `image_points`, `camera` (optional) | `pose`: `eidos:pnp_pose` (inliers are the consensus set) | `threshold_px` (8), `confidence` (0.99), `max_iterations` (100), `seed` (0), `sample` (`p3p` of p3p/epnp), `sample_points` (5), `refine_iterations` (20) |
 | `eidos:calibration.pnp_refine` | `pose`: `eidos:pnp_pose`, `object_points`, `image_points`, `camera` (optional) | `pose`: `eidos:pnp_pose` | `refine_iterations` (20) |
-| `eidos:motion.track_points` | `frame`: `styx:framelease`, `points`: `eidos:image_points` | `tracked`: `eidos:tracked_points` | `window_radius` (7), `pyramid_levels` (3), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.0001) |
 | `eidos:estimation.sim3_pose_graph` | `graph`: `eidos:sim3_graph` | `solution`: `eidos:sim3_solution` | `max_iterations` (100), `function_tolerance`, `gradient_tolerance`, `parameter_tolerance` (1e-10), `initial_lambda` (1e-4) |
 
 PnP poses are `camera_from_object`. Without a `camera` the PnP nodes solve
@@ -704,12 +703,6 @@ nothing and output `valid: false`. `calibration.pnp_square` gives the
 ambiguity of its two IPPE poses. `calibration.pnp_refine` passes its input
 pose through unchanged when there is nothing to refine or the refinement finds
 no solution.
-
-`motion.track_points` keeps the previous frame's luma in its state and tracks
-with the previous frame's pyramid reused. The first frame (and a frame of
-another size) gives every point `pending`. A point that is not finite is
-`invalid`, and one outside the frame is `out_of_bounds`; neither is tracked and
-neither fails the tick. The output has one point per input point, in order.
 
 The Sim(3) graph takes its nodes, edges and anchors as one value. Edge
 `measurement` is node `to` seen from node `from` (`S_from^-1 S_to`); every
@@ -728,12 +721,12 @@ corners on its foreground, which is how a region of interest is given.
 | Node id | Inputs | Outputs | Config |
 | --- | --- | --- | --- |
 | `eidos:features.detect_points` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `points`: `eidos:image_points` | `detector` (`shi_tomasi` of shi_tomasi/harris/fast), `max_points` (200), `min_distance` (8), `quality_level` (0.01), `block_size` (3), `fast_threshold` (20), `cell_size` (32), `max_per_cell` (2) |
-| `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | the detection config above, plus the tracker's `window_radius` (7), `pyramid_levels` (4), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.001) (`motion.track_points`' window and iteration limits, with a stricter threshold, see below), and the replenish cadence `replenish_below` (0.8), `replenish_every` (5, 0 for never) and `detect_cells` (48) |
+| `eidos:features.track` | `frame`: `styx:framelease`, `mask`: `eidos:mask` (optional) | `tracks`: `eidos:feature_tracks` | the detection config above, plus the tracker's `window_radius` (7), `pyramid_levels` (4), `max_iterations` (10), `epsilon` (0.01), `min_eigenvalue` (0.001) (the LK tracker's window and iteration limits, with a stricter threshold, see below), and the replenish cadence `replenish_below` (0.8), `replenish_every` (5, 0 for never) and `detect_cells` (48) |
 
 `eidos:image_points` is `{points: [{x, y}], image: {width, height}}`. Detection
 always sets `image` (the size of the frame the points are in). `image` is
 optional on input: a graph constant may still be a plain list of `{x, y}`, as
-`motion.track_points` and the PnP nodes have always read it. `features.detect_points`
+the PnP nodes have always read it. `features.detect_points`
 takes the detector's corners (Shi-Tomasi or Harris
 through the features crate's `GoodFeatures`, or FAST 9/16 through
 `FastDetector`), strongest first, and keeps them at least `min_distance` apart.
@@ -742,11 +735,11 @@ takes one per cell that has none, a second fills the cells up to
 `max_per_cell`, and the output stops at `max_points`. The points come out in
 that order. The features crate's catalog ops (`eidos:features.good_features`,
 `eidos:features.fast`, ...) hand out keypoints (`eidos:keypoints`), which do not
-chain into `motion.track_points`; `detect_points` is the step that gives
+chain into `features.track`; `detect_points` is the step that gives
 `eidos:image_points`.
 
 `features.track` keeps tracks across frames. Each tick it follows the previous
-tick's points into the frame with the LK tracker of `motion.track_points`, and
+tick's points into the frame with the LK tracker (`FeatureLkConfig`), and
 drops the ones that did not track, left the frame, or are not finite. When fewer
 than `max_points` are left it detects corners and adds them, first in grid cells
 with no track and then in cells below `max_per_cell`, each at least
@@ -764,8 +757,7 @@ place: the detector reads the frame's rows at its stride. The
 quality level of Shi-Tomasi and Harris is relative to the strongest corner of
 each rectangle, not of the frame. A full track set costs the tracker alone.
 
-`features.track` follows its tracks with `FeatureLkConfig` (not the
-`motion.track_points` config, whose defaults are unchanged). Its
+`features.track` follows its tracks with `FeatureLkConfig`. Its
 `min_eigenvalue` of 1e-3 rejects the windows of sensor noise that 1e-4 followed:
 on a noisy synthetic room a 1e-4 threshold drifts a median 82 px in 30 frames,
 1e-3 0.6 px, with more tracks lost (replenishment makes up for them).
@@ -1191,7 +1183,7 @@ no node; the flow planners report under the ids of `motion.sparse_flow` and
 `motion.block_flow`.
 
 The catalog's detectors above hand out keypoints (`eidos:keypoints`). For image
-points that chain into `motion.track_points`, see `eidos:features.detect_points`
+points, see `eidos:features.detect_points`
 below.
 
 <!-- catalog:start -->

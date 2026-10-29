@@ -11,8 +11,7 @@
 //!
 //! `features.track` keeps tracks across frames. Each tick it follows the
 //! previous tick's points into this frame with the pyramidal Lucas-Kanade
-//! tracker of `motion.track_points` (with `FeatureLkConfig`), drops
-//! the points that failed, left the frame or came out non-finite, and, when
+//! tracker (`FeatureLkConfig`), drops the points that failed, left the frame or came out non-finite, and, when
 //! fewer than `max_points` are left, detects corners and adds them: first in
 //! grid cells with no track, then in cells below `max_per_cell`, and always
 //! at least `min_distance` from every live track. A track keeps its id for
@@ -185,8 +184,9 @@ impl Default for ReplenishConfig {
     }
 }
 
-/// The LK tracker of `features.track`: `motion.track_points`' window and
-/// iteration limits, with a `min_eigenvalue` of 1e-3. At 1e-4 the tracker
+/// The LK tracker of `features.track`: a 7-pixel window radius, 4 pyramid
+/// levels and 10 iterations (OpenCV's `calcOpticalFlowPyrLK` terms), with a
+/// `min_eigenvalue` of 1e-3. At 1e-4 the tracker
 /// follows windows of sensor noise and drifts on them (the synthetic room's
 /// lag-1 error); a stricter threshold loses more tracks, which replenishment
 /// makes up for.
@@ -764,8 +764,8 @@ pub fn features_track(
         outputs,
     } = state;
 
-    // Follow the live tracks into this frame, as `motion.track_points` does
-    // with its previous frame's pyramid.
+    // Follow the live tracks into this frame, reusing the previous frame's
+    // pyramid.
     let lk = tracker.get(follow, FeatureLkConfig::tracker);
     motion_points.clear();
     motion_points.extend(tracks.iter().map(|track| MotionPoint {
