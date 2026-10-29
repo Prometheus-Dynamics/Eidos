@@ -479,7 +479,7 @@ struct ChainKey {
 /// The packed pyramids of the previous and current frame and the previous
 /// frame's Scharr derivatives, kept between calls.
 #[derive(Default)]
-pub struct LucasKanadeWorkspace {
+pub(crate) struct LucasKanadeWorkspace {
     levels: Vec<Level>,
     scharr: ScharrRows,
     patch: Patch,
