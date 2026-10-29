@@ -30,7 +30,7 @@ pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {
     (hue, saturation, max)
 }
 
-pub fn rgb_to_encoded_hsv(rgb: Rgb8) -> Rgb8 {
+pub(crate) fn rgb_to_encoded_hsv(rgb: Rgb8) -> Rgb8 {
     rgb_to_encoded_hsv_with_tables(rgb, rgb_to_encoded_hsv_tables())
 }
 
@@ -124,7 +124,7 @@ pub fn hsv_to_rgb(h: f32, s: f32, v: f32) -> Rgb8 {
     }
 }
 
-pub fn encoded_hsv_to_rgb(h: u8, s: u8, v: u8) -> Rgb8 {
+pub(crate) fn encoded_hsv_to_rgb(h: u8, s: u8, v: u8) -> Rgb8 {
     let hue = &encoded_hue_table()[h as usize];
     let (chroma_product, m) = encoded_hsv_value_components(s, v);
     let x = hsv_x_byte(v, chroma_product, hue.x_factor_255);
@@ -273,7 +273,7 @@ pub fn lab_to_rgb8(lab: LabF32) -> Rgb8 {
 }
 
 #[allow(dead_code)]
-pub fn encoded_lab_to_rgb8(l: u8, a: u8, b: u8) -> Rgb8 {
+pub(crate) fn encoded_lab_to_rgb8(l: u8, a: u8, b: u8) -> Rgb8 {
     let tables = encoded_lab_tables();
     let srgb = linear_to_srgb_unit_table();
     encoded_lab_to_rgb8_with_tables(l, a, b, tables, srgb)
