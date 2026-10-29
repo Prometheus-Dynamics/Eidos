@@ -1085,9 +1085,6 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         "eidos:calibration.camera",
         &[
             ("lens_model", r#"{"type":"String","value":"auto"}"#),
-            ("max_views", r#"{"type":"Int","value":400}"#),
-            ("min_sharpness", r#"{"type":"Float","value":0.0}"#),
-            ("min_size_px", r#"{"type":"Float","value":0.0}"#),
         ],
     ),
 ];

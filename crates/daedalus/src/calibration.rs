@@ -21,7 +21,7 @@
 //!
 //! The node is stateful and not `shareable`: it owns the views. Each tick
 //! allocates its small outputs; the views themselves are bounded by
-//! `max_views`.
+//! `MAX_VIEWS`.
 
 use std::sync::Arc;
 
@@ -218,47 +218,19 @@ pub struct CalibrationConfig {
         advanced = false
     )]
     pub lens_model: LensSetting,
-    #[port(
-        default = 400,
-        min = 12,
-        max = 100000,
-        description = "Most views kept. Once full, a new view replaces the kept view nearest another one, when it is more distinct.",
-        label = "Most views kept",
-        group = "Views",
-        advanced = true
-    )]
-    pub max_views: u32,
-    #[port(
-        default = 0.0,
-        min = 0.0,
-        max = 100000.0,
-        description = "Smallest corner spacing a view may have, pixels (0: 40 for tags, 20 for boards).",
-        label = "Smallest view corner spacing",
-        unit = "px",
-        group = "Views",
-        advanced = true,
-        meta(step = 1.0)
-    )]
-    pub min_size_px: f64,
-    #[port(
-        default = 0.0,
-        min = 0.0,
-        max = 1.0,
-        description = "Smallest edge sharpness a view may have (mean gradient over the view's contrast; 0 keeps every view).",
-        label = "Smallest view sharpness",
-        group = "Views",
-        advanced = true
-    )]
-    pub min_sharpness: f64,
 }
+
+/// Fixed settings of `calibration.camera` (not ports): the views kept, the
+/// smallest corner spacing (0: 40 px for tags, 20 px for boards) and the
+/// smallest edge sharpness (0 keeps every view).
+const MAX_VIEWS: u32 = 400;
+const MIN_SIZE_PX: f64 = 0.0;
+const MIN_SHARPNESS: f64 = 0.0;
 
 impl Default for CalibrationConfig {
     fn default() -> Self {
         Self {
             lens_model: LensSetting::Auto,
-            max_views: 400,
-            min_size_px: 0.0,
-            min_sharpness: 0.0,
         }
     }
 }
@@ -383,11 +355,11 @@ pub fn session_config(
         ),
         _ => None,
     };
-    session.max_views = config.max_views as usize;
-    session.min_sharpness = config.min_sharpness;
+    session.max_views = MAX_VIEWS as usize;
+    session.min_sharpness = MIN_SHARPNESS;
     let tags = matches!(target.map(|t| t.kind), Some(TargetKind::Tags) | None);
-    session.min_cell_px = if config.min_size_px > 0.0 {
-        config.min_size_px
+    session.min_cell_px = if MIN_SIZE_PX > 0.0 {
+        MIN_SIZE_PX
     } else if tags {
         40.0
     } else {

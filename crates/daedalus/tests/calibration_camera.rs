@@ -165,9 +165,6 @@ fn drop_views_and_reset_take_the_kept_views_out() {
 fn the_config_defaults_are_the_documented_ones() {
     let config = CalibrationConfig::default();
     assert_eq!(config.lens_model, LensSetting::Auto);
-    assert_eq!(config.max_views, 400);
-    assert_eq!(config.min_size_px, 0.0);
-    assert_eq!(config.min_sharpness, 0.0);
 }
 
 /// A target as a graph constant (JSON) deserializes into the input type, for

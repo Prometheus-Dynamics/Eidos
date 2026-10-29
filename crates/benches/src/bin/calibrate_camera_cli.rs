@@ -367,9 +367,6 @@ fn run() -> BoxResult<()> {
     let args = parse_args()?;
     let config = CalibrationConfig {
         lens_model: args.lens,
-        max_views: args.max_views,
-        min_size_px: args.min_size,
-        min_sharpness: args.min_sharpness,
     };
     let spec = spec_of(&args.target).map_err(|e| format!("{e:?}"))?;
     let prior: Option<CameraPrior> = match &args.prior {
@@ -384,6 +381,14 @@ fn run() -> BoxResult<()> {
         args.height,
     )
     .map_err(|e| format!("{e:?}"))?;
+    // The view limits are the bench's own flags (the node's are fixed): a
+    // zero minimum size keeps the target's automatic spacing.
+    let mut settings = settings;
+    settings.max_views = args.max_views as usize;
+    settings.min_sharpness = args.min_sharpness;
+    if args.min_size > 0.0 {
+        settings.min_cell_px = args.min_size;
+    }
     let mut session = TargetSession::new(settings);
     let mut detector = TargetDetector::new(spec);
     let layout_tags = match &args.target.layout {
