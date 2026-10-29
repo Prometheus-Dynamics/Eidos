@@ -21,7 +21,7 @@
 //! `TagCalibrator` and produce no pose (status `bootstrapping`, reason
 //! `calibrating k/N frames, t/T s: ...`). The window closes when the tag views
 //! are diverse enough (in time, image coverage, tilt and rotation), not after a
-//! fixed count: `calibration_frames` and `calibration_seconds` are its hard caps.
+//! fixed count: `CALIBRATION_FRAMES` and `CALIBRATION_SECONDS` are its hard caps.
 //! A fit that fails its checks (a bound lens coefficient, an uncertain focal
 //! length, an fx/fy disagreement, a poor held-out error) is refused: the reason
 //! says which check failed and the window keeps collecting. At a cap the fit is
@@ -140,27 +140,6 @@ pub struct MappingConfig {
     )]
     pub dictionary: Dictionary,
     #[port(
-        default = 11,
-        min = 3,
-        max = 63,
-        description = "Lucas-Kanade window side, in pixels.",
-        label = "Tracker window",
-        unit = "px",
-        group = "Tracking",
-        advanced = true
-    )]
-    pub lk_window: u32,
-    #[port(
-        default = 4,
-        min = 1,
-        max = 8,
-        description = "Pyramid levels of the Lucas-Kanade tracker.",
-        label = "Tracker pyramid levels",
-        group = "Tracking",
-        advanced = true
-    )]
-    pub lk_levels: u8,
-    #[port(
         default = 250,
         min = 1,
         max = 100000,
@@ -170,16 +149,6 @@ pub struct MappingConfig {
         advanced = false
     )]
     pub target_tracks: u32,
-    #[port(
-        default = 450,
-        min = 1,
-        max = 100000,
-        description = "Most corners detected to top the tracks up.",
-        label = "Most corners detected per frame",
-        group = "Tracking",
-        advanced = true
-    )]
-    pub max_corners: u32,
     #[port(
         default = 2.0,
         min = 0.0,
@@ -192,28 +161,6 @@ pub struct MappingConfig {
     )]
     pub snapshot_hz: f64,
     #[port(
-        default = 7200,
-        min = 1,
-        max = 100000,
-        description = "Most frames the self-calibration may take when no calibration input is connected; at the cap the fit is tried on the views so far.",
-        label = "Calibration frame cap",
-        unit = "frames",
-        group = "Calibration",
-        advanced = true
-    )]
-    pub calibration_frames: u32,
-    #[port(
-        default = 60.0,
-        min = 0.0,
-        max = 3600.0,
-        description = "Most seconds of frame timestamps the self-calibration may take (the time cap, with calibration_frames: whichever comes first).",
-        label = "Calibration time cap",
-        unit = "s",
-        group = "Calibration",
-        advanced = true
-    )]
-    pub calibration_seconds: f64,
-    #[port(
         default = "auto",
         description = "Lens model the self-calibration estimates: auto takes the lens of an uncalibrated calibration input (fx or fy 0) as its hint, unless that lens is unknown, and otherwise chooses pinhole or fisheye from the tag views by held-out error; pinhole or fisheye fix it.",
         label = "Lens model",
@@ -221,28 +168,6 @@ pub struct MappingConfig {
         advanced = false
     )]
     pub lens_model: LensSetting,
-    #[port(
-        default = 0.002,
-        min = 0.0,
-        max = 0.1,
-        description = "Per-frame step of the chain's random walk, metres: the placement uncertainty of a tag placed at frame f grows with the walk up to f (0: the placement fit alone).",
-        label = "Tag placement walk step",
-        unit = "m",
-        group = "Map",
-        advanced = true
-    )]
-    pub placement_step_m: f64,
-    #[port(
-        default = 0.0006,
-        min = 0.0,
-        max = 0.5,
-        description = "The same per-frame step, radians (the rotation part of the walk).",
-        label = "Tag placement rotation step",
-        unit = "rad",
-        group = "Map",
-        advanced = true
-    )]
-    pub placement_step_rad: f64,
     #[port(
         default = 256,
         min = 1,
@@ -274,21 +199,27 @@ pub struct MappingConfig {
     pub online_calibration: bool,
 }
 
+/// Fixed settings of `mapping.live_map` (not ports): the tracker's LK window
+/// (pixels) and pyramid levels, the corners detected to top the tracks up, the
+/// self-calibration's caps (frames, and seconds of frame timestamps: whichever
+/// comes first), and the chain's per-frame placement random walk (metres and
+/// radians; the mapper's defaults).
+const LK_WINDOW: u32 = 11;
+const LK_LEVELS: u8 = 4;
+const MAX_CORNERS: u32 = 450;
+const CALIBRATION_FRAMES: u32 = 7200;
+const CALIBRATION_SECONDS: f64 = 60.0;
+const PLACEMENT_STEP_M: f64 = mapping::DEFAULT_PLACEMENT_STEP_M;
+const PLACEMENT_STEP_RAD: f64 = mapping::DEFAULT_PLACEMENT_STEP_RAD;
+
 impl Default for MappingConfig {
     fn default() -> Self {
         Self {
             tag_size_m: 0.1651,
             dictionary: Dictionary::AprilTag36h11,
-            lk_window: 11,
-            lk_levels: 4,
             target_tracks: 250,
-            max_corners: 450,
             snapshot_hz: 2.0,
-            calibration_frames: 7200,
-            calibration_seconds: 60.0,
             lens_model: LensSetting::Auto,
-            placement_step_m: mapping::DEFAULT_PLACEMENT_STEP_M,
-            placement_step_rad: mapping::DEFAULT_PLACEMENT_STEP_RAD,
             delta_log_max_count: mapping::DEFAULT_DELTA_LOG_DELTAS as u32,
             delta_log_max_bytes: mapping::DEFAULT_DELTA_LOG_BYTES as u32,
             online_calibration: false,
@@ -1267,10 +1198,10 @@ fn self_cal_lens(
 fn tracker_config(config: &MappingConfig) -> mapping::TrackerConfig {
     mapping::TrackerConfig {
         dictionary: config.dictionary.kind(),
-        lk_window: config.lk_window,
-        lk_levels: config.lk_levels,
+        lk_window: LK_WINDOW,
+        lk_levels: LK_LEVELS,
         target_tracks: config.target_tracks as usize,
-        max_corners: config.max_corners,
+        max_corners: MAX_CORNERS,
     }
 }
 
@@ -1282,8 +1213,8 @@ fn mapper_config(key: &BuildKey) -> mapping::MapperConfig {
     );
     config.tracker = tracker_config(&key.config);
     config.reference = key.layout.as_ref().map(KnownTagPoses::to_known_tags);
-    config.placement_step_m = key.config.placement_step_m;
-    config.placement_step_rad = key.config.placement_step_rad;
+    config.placement_step_m = PLACEMENT_STEP_M;
+    config.placement_step_rad = PLACEMENT_STEP_RAD;
     config.online_calibration = key.config.online_calibration;
     config.rig_from_camera = key
         .extrinsics
@@ -1576,7 +1507,7 @@ pub fn mapping_live_map(
             started_ns,
         } => {
             let seconds = (t_ns - *started_ns) as f64 * 1e-9;
-            let cap = *frames >= config.calibration_frames || seconds >= config.calibration_seconds;
+            let cap = *frames >= CALIBRATION_FRAMES || seconds >= CALIBRATION_SECONDS;
             Some((calibrator.step(cap), *frames, seconds))
         }
         _ => None,
@@ -1603,7 +1534,7 @@ pub fn mapping_live_map(
         Some((Ok(mapping::CalibrationStep::Collecting { status }), frames, seconds)) => {
             Some(format!(
                 "calibrating {frames}/{} frames, {seconds:.1}/{:.0} s: {status}",
-                config.calibration_frames, config.calibration_seconds
+                CALIBRATION_FRAMES, CALIBRATION_SECONDS
             ))
         }
         Some((Err(error), _, _)) => {

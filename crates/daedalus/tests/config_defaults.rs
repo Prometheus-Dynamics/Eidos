@@ -38,15 +38,8 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         &[
             "tag_size_m",
             "dictionary",
-            "lk_window",
-            "lk_levels",
             "target_tracks",
-            "max_corners",
             "snapshot_hz",
-            "calibration_frames",
-            "calibration_seconds",
-            "placement_step_m",
-            "placement_step_rad",
             "delta_log_max_count",
             "delta_log_max_bytes",
             "online_calibration",
@@ -542,8 +535,6 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
     (
         "eidos:mapping.live_map",
         &[
-            ("calibration_frames", r#"{"type":"Int","value":7200}"#),
-            ("calibration_seconds", r#"{"type":"Float","value":60.0}"#),
             ("delta_log_max_bytes", r#"{"type":"Int","value":1048576}"#),
             ("delta_log_max_count", r#"{"type":"Int","value":256}"#),
             (

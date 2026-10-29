@@ -954,12 +954,12 @@ Config (each value a constant on its port): `tag_size_m` (0.1651),
 `delta_log_max_count` (256) and `delta_log_max_bytes` (1048576), the caps of
 `delta_log`, `online_calibration` (false) to refine the intrinsics and lens during the
 map optimization (`MapperConfig::online_calibration`; a prototype, off by default),
-`dictionary` (`apriltag_36h11`), the tracker's `lk_window` (11), `lk_levels` (4),
-`target_tracks` (250) and `max_corners` (450), `snapshot_hz` (2.0),
-`calibration_frames` (7200) and `calibration_seconds` (60.0), the caps of the
-self-calibration window (see below), and `map_budget_us` (accepted and not
-enforced until the mapper's stage 3). `placement_step_m` (0.002) and `placement_step_rad`
-(0.0006) are the per-frame steps of the chain's random walk, in the camera frame:
+`dictionary` (`apriltag_36h11`), `target_tracks` (250) and `snapshot_hz` (2.0).
+The tracker's LK window (11 px), pyramid levels (4) and corners to top up (450)
+are fixed, as are the caps of the self-calibration window (7200 frames and 60 s,
+see below). The per-frame steps of the chain's random walk, `placement_step_m`
+(0.002) and `placement_step_rad` (0.0006), are fixed too, at the mapper's
+defaults. Their meaning, in the camera frame:
 each frame's step is moved to the map frame by that frame's pose, and a tag
 placed at frame `f` carries the walk up to `f` as its `placement_covariance` (in
 the reference frame). The mapper cannot see its own drift; these are a
@@ -978,7 +978,7 @@ for the fit are chosen for their spread, not their size: greedily, each next vie
 is the candidate farthest from those chosen in image position, range, tilt and
 in-plane rotation, so the corners reach the frame's edges, where the distortion
 shows. After a refusal the next try comes after 25 more views. At
-`calibration_frames` or `calibration_seconds`, whichever comes first, the fit is
+7200 frames or 60 s of frame timestamps, whichever comes first, the fit is
 tried on the views so far whatever their diversity. The fit is accepted only if
 it passes four checks: the focal lengths are plausible, the principal point is
 within 20 % of the image size of the image centre, and no lens coefficient is at
