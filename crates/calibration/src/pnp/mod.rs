@@ -27,7 +27,7 @@ use crate::{
     CameraCalibration, INTRINSIC_PARAMETERS, IntrinsicsSigma, PixelCoordinate, Point2, Point3,
     RobustLoss, RodriguesVector, RotationMatrix3, Se3Transform, Translation3,
     homography::solve_linear_8x8, project_camera_point_checked, project_camera_point_with_jacobian,
-    rodrigues_to_matrix, unproject_pixel,
+    robust_loss_weight, rodrigues_to_matrix, unproject_pixel,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -588,7 +588,7 @@ pub fn refine_pose_covariance_with(
         let (pixel, jp) = project_camera_point_with_jacobian(camera, calibration)?;
         let r = [i.u - pixel.u, i.v - pixel.v];
         let squared = r[0] * r[0] + r[1] * r[1];
-        let weight = robust_weight(squared.sqrt(), loss);
+        let weight = robust_loss_weight(squared.sqrt(), loss);
         weighted_sq += weight * squared;
         let q = rotated;
         let d_rot = [[0.0, q[2], -q[1]], [-q[2], 0.0, q[0]], [q[1], -q[0], 0.0]];
@@ -726,11 +726,6 @@ fn robust_rho(squared: f64, loss: RobustLoss) -> f64 {
     loss.evaluate(squared)[0]
 }
 
-/// The IRLS weight of a residual of length `e` (`rho'(e^2)`).
-fn robust_weight(e: f64, loss: RobustLoss) -> f64 {
-    crate::robust_loss_weight(e, loss)
-}
-
 /// `J^T W J` and `J^T W r` of the pixel residuals at `pose`, over the
 /// rotation increment (first three) and translation (last three).
 fn normal_equations(
@@ -752,8 +747,8 @@ fn normal_equations(
         };
         let (pixel, jp) = project_camera_point_with_jacobian(camera, calibration)?;
         let r = [i.u - pixel.u, i.v - pixel.v];
-        let weight =
-            weights.map_or(1.0, |w| w[n]) * robust_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), loss);
+        let weight = weights.map_or(1.0, |w| w[n])
+            * robust_loss_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), loss);
         // d camera / d omega = -[R X]x, so column k is e_k x (R X).
         let q = rotated;
         let d_rot = [[0.0, q[2], -q[1]], [-q[2], 0.0, q[0]], [q[1], -q[0], 0.0]];
