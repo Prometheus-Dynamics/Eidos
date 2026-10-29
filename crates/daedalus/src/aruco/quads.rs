@@ -70,12 +70,11 @@ pub struct QuadConfig {
         description = "Contours from this bounding-box side on that Douglas-Peucker leaves with 5 to 8 vertices are retried on the hull of those vertices; 0 turns it off."
     )]
     pub hull_fallback_min_side: u32,
-    #[port(
-        default = true,
-        description = "Also output sub-pixel corners (pixel-edge outline, centre-correct rescale), which decode samples at."
-    )]
-    pub subpixel: bool,
 }
+
+/// Sub-pixel corners are always output (pixel-edge outline, centre-correct
+/// rescale): decode samples at them (not a port).
+const SUBPIXEL: bool = true;
 
 impl Default for QuadConfig {
     fn default() -> Self {
@@ -87,7 +86,6 @@ impl Default for QuadConfig {
             dp_min_x100: 100,
             solid_max_side: 12,
             hull_fallback_min_side: 16,
-            subpixel: true,
         }
     }
 }
@@ -202,7 +200,7 @@ pub fn quads(
         |out| {
             out.quads.items.clear();
             out.quads.items.extend_from_slice(&found.items);
-            subpixel_quads_to_frame(&out.quads, &placement, config.subpixel, &mut out.subpixel);
+            subpixel_quads_to_frame(&out.quads, &placement, SUBPIXEL, &mut out.subpixel);
             rescale_quads_to_frame(&mut out.quads, &placement);
             out.frame_width = placement.frame_width;
             out.frame_height = placement.frame_height;
@@ -266,7 +264,7 @@ pub fn quads_from_runs(
                 phases = finder
                     .apply_runs_into(&runs.runs, &mut out.quads)?
                     .substage_ns;
-                subpixel_quads_to_frame(&out.quads, &placement, config.subpixel, &mut out.subpixel);
+                subpixel_quads_to_frame(&out.quads, &placement, SUBPIXEL, &mut out.subpixel);
                 rescale_quads_to_frame(&mut out.quads, &placement);
                 out.frame_width = placement.frame_width;
                 out.frame_height = placement.frame_height;

@@ -307,7 +307,7 @@ node, exactly like `FrameLease::with_box_pyramid`; false thresholds the full
 frame instead. The mask and runs record where they sit (`PyramidPlacement`),
 and the quad nodes rescale their quads to the full frame with
 `scale_coord_between_levels`, where decode, validation and refinement read
-the pixels. With `subpixel` (default true) they also hand on sub-pixel
+the pixels. They also hand on sub-pixel
 corners (`rescale_quads_subpixel`: the contour's pixel-edge outline mapped
 with the level's pixel centres), which decode samples at, and validation
 and refinement start from; without them small markers found on the
@@ -371,7 +371,6 @@ the variants) and take a variant by name, case-insensitive, or by index.
 | `dp_min_x100` | int | 100 | 0..=10000 | Smallest Douglas-Peucker tolerance, hundredths of a pixel |
 | `solid_max_side` | int | 12 | 0..=65535 | Runs route: components without a hole are skipped from this bounding-box side on; 0 traces all, like the mask route |
 | `hull_fallback_min_side` | int | 16 | 0..=65535 | Contours from this bounding-box side on with 5 to 8 Douglas-Peucker vertices are retried on the hull of those vertices; 0 turns it off |
-| `subpixel` | bool | true | | Also output sub-pixel corners for decode, validation and refinement |
 
 `aruco.decode` (`DecodeConfig`):
 
@@ -437,8 +436,8 @@ stage nodes, so per-stage telemetry and the zero-copy hand-offs stay.
 `eidos:detectors.aruco_tracked` (`aruco_4x4_50`) and
 `eidos:detectors.apriltag_tracked` (`apriltag_36h11`) are the detector
 groups with tag tracking: the same input, the same outputs, every config
-port of the detector group (same names, defaults and meaning; `subpixel` is
-always on and decode's own `validate` always off, as in the group) plus the
+port of the detector group (same names, defaults and meaning; decode's own
+`validate` is always off, as in the group) plus the
 tracking ports below. A host swaps one for the other without rewiring, or
 picks with `templates::SearchMode`. Inside are stage nodes, one per stage,
 which the planner expands the group into, so each stage has its own node
@@ -485,7 +484,7 @@ Every stage that reads pixels also reads the group's `frame` input.
   ports rebuild only their stage (the single node dropped the tracks on any
   port).
 - **`detectors.track_windows`** (`MaskPrepConfig` and `QuadConfig`;
-  `subpixel` is always on) runs `eidos_detectors::aruco::TrackWindowSearch`,
+  sub-pixel corners are always on) runs `eidos_detectors::aruco::TrackWindowSearch`,
   mask prep and the quad search inside the windows, and outputs quads like
   `aruco.quads_from_runs`; on a full search it passes the full search's
   quads on unchanged. Then `aruco.decode` (its own validation off),

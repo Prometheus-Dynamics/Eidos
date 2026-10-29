@@ -105,7 +105,6 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "dp_min_x100",
             "solid_max_side",
             "hull_fallback_min_side",
-            "subpixel",
         ],
     ),
     (
@@ -118,7 +117,6 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "dp_min_x100",
             "solid_max_side",
             "hull_fallback_min_side",
-            "subpixel",
         ],
     ),
     (
@@ -271,7 +269,6 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "dp_min_x100",
             "solid_max_side",
             "hull_fallback_min_side",
-            "subpixel",
         ],
     ),
     (
@@ -595,7 +592,6 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
             ("min_points", r#"{"type":"Int","value":4}"#),
             ("min_width", r#"{"type":"Int","value":4}"#),
             ("solid_max_side", r#"{"type":"Int","value":12}"#),
-            ("subpixel", r#"{"type":"Bool","value":true}"#),
         ],
     ),
     (
@@ -608,7 +604,6 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
             ("min_points", r#"{"type":"Int","value":4}"#),
             ("min_width", r#"{"type":"Int","value":4}"#),
             ("solid_max_side", r#"{"type":"Int","value":12}"#),
-            ("subpixel", r#"{"type":"Bool","value":true}"#),
         ],
     ),
     (
@@ -779,7 +774,6 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
             ("pyramid_level", r#"{"type":"Int","value":1}"#),
             ("radius", r#"{"type":"Int","value":3}"#),
             ("solid_max_side", r#"{"type":"Int","value":12}"#),
-            ("subpixel", r#"{"type":"Bool","value":true}"#),
         ],
     ),
     (
