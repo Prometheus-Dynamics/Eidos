@@ -793,16 +793,18 @@ pipeline of `dense_map_replay`. Inputs: `frame` (GREY), `pose`
   keyframe): `frame`, `width`, `height`, `inverse_depth` (u8 bytes, half the
   sweep size, near bright, 0 for none).
 
-Config: `key_every`, `window`, `causal`, `views`, `voxel_m`, `min_depth_m`,
-`max_depth_m`, `planes` (96), `halvings`, `coarse_band`, `coarse_halvings`,
-`coarse_planes` (24), `census_radius`, `sweep_up` (the floor family),
-`sweep_opposite` (off: the ceiling family, a third more sweep work), `fill_planes`, `depth_weight_m`,
-`silhouette_weight`, `max_weight`, `min_weight`, `submap_keyframes`,
-`max_blocks`, `min_component`, `mesh_hz`, `depth_hz`, `keyframes_per_tick`,
-`max_pending`, `budget_ms`, `budget_fraction`, `adaptive_spacing`,
-`end_frame`. Defaults are the bench's quality run (96 planes, coarse 24, the
-floor family alone; 48 planes and the ceiling family before), with the budget
-below.
+Config: `key_every`, `voxel_m`, `min_depth_m`, `max_depth_m`, `planes` (96),
+`sweep_up` (the floor family), `sweep_opposite` (off: the ceiling family, a
+third more sweep work), `mesh_hz`, `depth_hz`, `budget_ms`, `end_frame`.
+Defaults are the bench's quality run (96 planes, the floor family alone; 48
+planes and the ceiling family before), with the budget below. The other
+settings are fixed constants of the node (`dense.rs`): the neighbour window
+(`WINDOW` 45 frames, non-causal), 2 neighbour views, the frame downscale
+(`HALVINGS` 2) and the coarse-to-fine sweep (`COARSE_*`: 24 planes at one
+halving, a band of 4), census radius 3, the textureless fill, the fusion and
+volume settings (`DEPTH_WEIGHT_M`, `MAX_WEIGHT`, `MIN_WEIGHT`,
+`SUBMAP_KEYFRAMES` 20, `MAX_BLOCKS` 49152, `MIN_COMPONENT` 30), one keyframe
+per tick, a queue of 16 (`MAX_PENDING`), and adaptive spacing (`ADAPTIVE_SPACING`).
 
 Budget and keyframe spacing (one core). `dense.map` shares its core with the
 tag detection and `mapping.live_map` of the same graph; it never runs on a core
@@ -811,18 +813,16 @@ frame): about a quarter of an 8.3 ms frame at 120 fps, the rest for the tags
 (0.3 to 0.6 ms on x86, 0.7 ms p50 and 1.5 ms p99 on the CM5) and `live_map`
 (about 5 to 7.5 ms p50 on x86, and more in its window-adjustment spikes). A
 keyframe's sweep, fill and integration, and the mesh emit, run in steps until
-the tick's budget is spent. `budget_fraction` above 0 sets the budget as a share
-of the frame period, measured from the frame timestamps (0.25 at 120 fps is
-about 2.1 ms) and replaces `budget_ms`.
+the tick's budget is spent.
 
-The keyframes are spaced to fit the budget (`adaptive_spacing`, default on). The
+The keyframes are spaced to fit the budget (`ADAPTIVE_SPACING`, always on with a budget). The
 work of each keyframe is measured (its steps plus the mesh work since the last
 keyframe, an EWMA with weight 0.25), and the next keyframe waits
 `ceil(cost_ms / budget_ms)` frames, at least `key_every`. A keyframe needs a
 new view (5 cm or 5 degrees from the last keyframe's) unless it has waited
 twice the spacing. Until the first keyframe is measured one keyframe is queued
 at a time. Keyframes are therefore queued only when the budget can finish them,
-and `max_pending` (safety net) should not drop. The sustained keyframe rate is
+and the queue (`MAX_PENDING`, a safety net) should not drop. The sustained keyframe rate is
 about `budget_ms / cost_ms` per frame.
 
 Measured on the test video (x86, one core, `dense_map_node_bench --flush 1`,
@@ -834,7 +834,7 @@ Measured on the test video (x86, one core, `dense_map_node_bench --flush 1`,
 | adaptive, 2 ms (default) | 8 | 0 | 2.5 / 7.0 / 10.7 | 1,552 | 1,152 |
 | adaptive, 4 ms | 17 | 0 | 4.5 / 8.3 / 29.2 | 8,614 | 5,996 |
 | adaptive, 8 ms | 34 | 0 | 8.6 / 12.1 / 13.7 | 18,877 | 13,143 |
-| 2 ms, `adaptive_spacing` off | 23 kept, 306 dropped | 306 | 2.6 / 5.5 / 8.4 | 12,619 | 8,835 |
+| 2 ms, `adaptive_spacing` off (a port until the knob cleanup; measured then) | 23 kept, 306 dropped | 306 | 2.6 / 5.5 / 8.4 | 12,619 | 8,835 |
 
 The whole-keyframe run takes 177 s of CPU, the budgeted 2 ms run 10 s, and the
 tick p99 includes work outside the budget (frame halving, the keyframe copies
@@ -847,16 +847,16 @@ queue drops 306 of 329 keyframes at the same budget.
 integration and the mesh emit run in one tick, so the tick blocks for a whole
 keyframe (about 0.5 s on x86, more on the CM5), and keyframes come every
 `key_every` posed frames, dropping the oldest from the queue (or, with a
-budget and `adaptive_spacing` off, the most redundant). Use it only where
-nothing else runs on the core. `adaptive_spacing` off with a budget keeps the
-fixed `key_every` keyframes and the queue (the earlier default).
+budget, the most redundant). Use it only where
+nothing else runs on the core. A budget with fixed spacing (the earlier
+`adaptive_spacing` off) is no longer a setting.
 
 Limits and costs. A keyframe's steps are sliced by the budget (see above);
 with `budget_ms` 0 a keyframe is swept and integrated in one call (the depth
 code has no slicing): on one x86 core about 375 ms sweep and 88 ms integration
 (test video, 323 keyframes, 2042 frames, 237 s wall with 63 mesh emits; longest
-tick 2.0 s). `keyframes_per_tick` caps keyframes per tick; `max_pending` caps
-the queue. Non-causal keyframes wait `window` frames for their neighbours;
+tick 2.0 s). One keyframe runs per tick and the queue holds 16; non-causal keyframes wait
+45 frames (`WINDOW`) for their neighbours;
 `end_frame` (the stream's length, set by the host) flushes the tail with
 earlier neighbours, but the keyframes still queued then need ticks to run, so
 a host that ends the stream should keep ticking until `pending` is 0. `max_blocks` caps the TSDF

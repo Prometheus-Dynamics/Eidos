@@ -7,7 +7,6 @@
 
 mod common;
 
-use eidos_frame::BorrowedLuma;
 use std::sync::Arc;
 
 use daedalus::data::daedalus_type::DaedalusTypeExpr;
@@ -21,6 +20,7 @@ use eidos_daedalus::dense::{
 use eidos_daedalus::mapping::{MAP_POSE_TYPE_KEY, MapPose};
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::CameraCalibration;
+use eidos_frame::BorrowedLuma;
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 use styx_core::daedalus::shared_frame_payload;
 
@@ -306,76 +306,15 @@ fn the_node_matches_the_mapper_it_wraps() {
     assert!(hand_triangles.iter().any(|&(v, _)| v > 0), "an empty mesh");
 }
 
-/// A mapper with a time budget per tick takes its keyframes in steps, and
-/// once drained it holds the volume a one-shot mapper holds: the same mesh
-/// bytes, keyframes and submaps. Nothing is dropped (the queue is long). The
-/// keyframes are the fixed `key_every` ones here (adaptive spacing follows
-/// measured time, so its keyframes differ run to run).
+/// Adaptive spacing: a budget too small for a keyframe spaces the keyframes
+/// out (the cost, measured, is the spacing's numerator), and nothing is queued
+/// only to be dropped.
 #[test]
-fn a_budgeted_mapper_ends_where_the_one_shot_one_does() {
+fn adaptive_spacing_fits_the_keyframes_to_the_budget() {
     let cal = calibration().calibration();
     let run = |budget_ms: f64| {
         let config = DenseConfig {
             budget_ms,
-            max_pending: 1000,
-            adaptive_spacing: false,
-            ..test_config()
-        };
-        let mut mapper =
-            DenseMapper::new(config, &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
-        // Ticks that ran keyframe steps without finishing one: a keyframe
-        // spans ticks under a budget.
-        let mut partial_ticks = 0usize;
-        for index in 0..FRAMES {
-            let f = frame(index);
-            let image = BorrowedLuma::from_frame(&f).expect("grey");
-            let t_ns = index as i64 * FRAME_NS;
-            let report = mapper
-                .push(&image, t_ns, Some(pose_of(index)))
-                .expect("push");
-            if report.processed == 0 && report.sweep_ms + report.integrate_ms > 0.0 {
-                partial_ticks += 1;
-            }
-        }
-        let drained = mapper.drain(FRAMES as i64 * FRAME_NS).expect("drain");
-        let mut mesh = eidos_reconstruction::TriangleMesh::default();
-        mapper.build_mesh(FRAMES as i64 * FRAME_NS, &mut mesh);
-        if budget_ms > 0.0 {
-            assert!(partial_ticks > 0, "no tick ended inside a keyframe");
-        }
-        assert!(drained.processed <= mapper.keyframes());
-        (
-            mesh,
-            mapper.keyframes(),
-            mapper.submaps(),
-            mapper.dropped_keyframes(),
-        )
-    };
-    let (one_shot, keys, submaps, dropped) = run(0.0);
-    assert!(keys >= 2, "only {keys} keyframes");
-    assert_eq!(dropped, 0);
-    let (budgeted, budget_keys, budget_submaps, budget_dropped) = run(0.25);
-    assert_eq!(budget_dropped, 0);
-    assert_eq!((budget_keys, budget_submaps), (keys, submaps));
-    assert!(!one_shot.positions.is_empty(), "an empty mesh");
-    assert_eq!(budgeted.positions, one_shot.positions, "positions");
-    assert_eq!(budgeted.normals, one_shot.normals, "normals");
-    assert_eq!(budgeted.grey, one_shot.grey, "grey");
-    assert_eq!(budgeted.triangles, one_shot.triangles, "triangles");
-}
-
-/// Adaptive spacing: a budget too small for a keyframe spaces the keyframes
-/// out (the cost, measured, is the spacing's numerator), nothing is queued
-/// only to be dropped, and the budget follows the frame period when
-/// `budget_fraction` is set.
-#[test]
-fn adaptive_spacing_fits_the_keyframes_to_the_budget() {
-    let cal = calibration().calibration();
-    let run = |budget_ms: f64, fraction: f64| {
-        let config = DenseConfig {
-            budget_ms,
-            budget_fraction: fraction,
-            max_pending: 16,
             ..test_config()
         };
         let mut mapper =
@@ -392,7 +331,7 @@ fn adaptive_spacing_fits_the_keyframes_to_the_budget() {
     };
     // A starved budget: the spacing grows past the key_every rule, and the
     // keyframes accepted are few enough that none is dropped.
-    let starved = run(0.001, 0.0);
+    let starved = run(0.001);
     assert!(starved.cost_ms() > 0.0, "no keyframe was measured");
     assert!(starved.spacing() > u64::from(test_config().key_every));
     assert_eq!(starved.dropped_keyframes(), 0);
@@ -400,19 +339,12 @@ fn adaptive_spacing_fits_the_keyframes_to_the_budget() {
     // exact count, and emulated runs are slower.
     assert!(starved.arrived() < 10, "{} arrivals", starved.arrived());
     // A generous budget keeps the key_every spacing (and keyframes come).
-    let generous = run(1000.0, 0.0);
+    let generous = run(1000.0);
     assert_eq!(generous.spacing(), u64::from(test_config().key_every));
     assert!(generous.arrived() >= 2, "{} arrivals", generous.arrived());
     assert_eq!(generous.dropped_keyframes(), 0);
-    // The budget as a fraction of the frame period (100 ms frames).
-    let fraction = run(2.0, 0.5);
-    assert!(
-        (fraction.budget_ms() - 50.0).abs() < 1e-9,
-        "budget {}",
-        fraction.budget_ms()
-    );
     // With no budget at all the keyframes are the fixed rule.
-    let none = run(0.0, 0.0);
+    let none = run(0.0);
     assert_eq!(none.budget_ms(), 0.0);
     assert_eq!(none.spacing(), u64::from(test_config().key_every));
 }
@@ -425,7 +357,6 @@ fn the_end_of_the_stream_is_flushed_with_past_neighbours() {
     let cal = calibration().calibration();
     let run = |end_frame: u32| {
         let config = DenseConfig {
-            max_pending: 1000,
             mesh_hz: 0.001,
             end_frame,
             ..test_config()

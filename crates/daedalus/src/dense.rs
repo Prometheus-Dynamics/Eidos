@@ -2,8 +2,8 @@
 //!
 //! One node wraps [`DenseMapper`], the keyframe pipeline of the dense bench
 //! (`dense_map_replay`): every `key_every`-th posed frame is a keyframe, its
-//! depth comes from a plane sweep against up to `views` posed neighbours
-//! within `window` frames, the depth is fused into a TSDF volume, and the
+//! depth comes from a plane sweep against up to `VIEWS` posed neighbours
+//! within `WINDOW` frames, the depth is fused into a TSDF volume, and the
 //! surface is meshed.
 //!
 //! Inputs: `frame` (`styx:framelease`, GREY), `pose` (`eidos:map_pose`, the
@@ -28,25 +28,24 @@
 //! `budget_ms` is spent, so a keyframe takes several ticks. The keyframes are
 //! spaced to fit that budget: the work of each keyframe is measured (an EWMA
 //! over the keyframes, mesh work included) and the next keyframe waits
-//! `ceil(cost / budget)` frames, at least `key_every` (`adaptive_spacing`). A
+//! `ceil(cost / budget)` frames, at least `key_every` (`ADAPTIVE_SPACING`). A
 //! keyframe with a new view (5 cm or 5 degrees from the last one) is preferred;
 //! without one it waits twice the spacing. So a keyframe is queued only when
-//! the budget can finish it, and the queue (`max_pending`) is a safety net that
-//! should not drop. `budget_fraction` sets the budget as a share of the frame
-//! period instead. `timing` reports the budget, the spacing, the measured cost,
+//! the budget can finish it, and the queue (`MAX_PENDING`) is a safety net that
+//! should not drop. `timing` reports the budget, the spacing, the measured cost,
 //! and the keyframe rate. With `budget_ms` 0 the mapper runs whole keyframes:
 //! a keyframe's sweep, fill and integration, and the emit, run in one tick (the
 //! tick blocks for a whole keyframe, about 0.5 s on x86 and more on the CM5), and
 //! every `key_every`-th posed frame is a keyframe, dropped from the queue when
 //! it overflows. That mode suits a machine where nothing else runs, not a graph
-//! that shares its core. A non-causal keyframe waits `window` frames for its
-//! later neighbours (`causal` uses only earlier frames and waits for none), and
+//! that shares its core. A non-causal keyframe waits `WINDOW` frames for its
+//! later neighbours (`CAUSAL` uses only earlier frames and waits for none), and
 //! `end_frame` flushes the stream's tail with earlier neighbours only.
 //!
-//! The TSDF is bounded: `max_blocks` caps the allocated blocks. Integration
+//! The TSDF is bounded: `MAX_BLOCKS` caps the allocated blocks. Integration
 //! past the cap skips the new blocks (reported as `dropped_blocks`), and the
 //! volume is then frozen as a submap, its mesh kept, and a fresh volume starts.
-//! `submap_keyframes` freezes a submap every so many keyframes, as the bench
+//! `SUBMAP_KEYFRAMES` freezes a submap every so many keyframes, as the bench
 //! does. Frozen meshes stay in the output, so the mesh grows with the scene
 //! while the TSDF memory does not.
 //!
@@ -83,6 +82,45 @@ pub const DENSE_MESH_TYPE_KEY: &str = "eidos:dense_mesh";
 pub const DENSE_TIMING_TYPE_KEY: &str = "eidos:dense_timing";
 pub const DENSE_DEPTH_TYPE_KEY: &str = "eidos:dense_depth";
 
+/// Fixed settings of `dense.map` (not ports): the values the node has always
+/// run with. Keyframes take neighbours from `WINDOW` frames either side (a
+/// non-causal keyframe waits that long; `CAUSAL` uses earlier frames only),
+/// `VIEWS` per keyframe. `HALVINGS` is the frame's downscale before the sweep
+/// (2: quarter size) and `COARSE_*` the coarse-to-fine sweep (a band of
+/// `COARSE_BAND` planes around its result, 0 for a full search).
+/// `CENSUS_RADIUS` 3 is a 7x7 census window; `FILL_PLANES` fills
+/// textureless regions from a plane where the neighbours agree.
+/// Fusion: `DEPTH_WEIGHT_M` is the weight (M / depth)^2, capped at 1 and
+/// normalized per keyframe (0 for none); `SILHOUETTE_WEIGHT` 1 weighs
+/// observations near silhouettes as any other; `MAX_WEIGHT` caps a voxel's
+/// accumulated weight; `MIN_WEIGHT` is the weight a surface voxel needs to be
+/// meshed (2: seen by two keyframes). `SUBMAP_KEYFRAMES` freezes a submap and
+/// releases its volume; `MAX_BLOCKS` caps the volume's blocks (past it new
+/// blocks are skipped and the submap is frozen); `MIN_COMPONENT` drops mesh
+/// pieces of fewer triangles. Pacing: `KEYFRAMES_PER_TICK` keyframes per tick
+/// at most, `MAX_PENDING` keyframes queued (a safety net; adaptive spacing
+/// keeps the queue short), and `ADAPTIVE_SPACING` spaces keyframes by the
+/// measured cost so the work fits the budget (`DenseConfig::budget_ms`).
+const WINDOW: u32 = 45;
+const CAUSAL: bool = false;
+const VIEWS: u32 = 2;
+const HALVINGS: u32 = 2;
+const COARSE_BAND: u32 = 4;
+const COARSE_HALVINGS: u32 = 1;
+const COARSE_PLANES: u32 = 24;
+const CENSUS_RADIUS: u32 = 3;
+const FILL_PLANES: bool = true;
+const DEPTH_WEIGHT_M: f64 = 3.0;
+const SILHOUETTE_WEIGHT: f64 = 1.0;
+const MAX_WEIGHT: f64 = 16.0;
+const MIN_WEIGHT: f64 = 2.0;
+const SUBMAP_KEYFRAMES: u32 = 20;
+const MAX_BLOCKS: u32 = 49152;
+const MIN_COMPONENT: u32 = 30;
+const KEYFRAMES_PER_TICK: u32 = 1;
+const MAX_PENDING: u32 = 16;
+const ADAPTIVE_SPACING: bool = true;
+
 /// Settings of `dense.map`. The defaults are the quality settings of the
 /// bench run `--sweep-dirs up --fill-planes --max-depth 8` (quarter-size
 /// sweep, coarse-to-fine band 4, submaps of 20 keyframes), plus the work and
@@ -100,35 +138,6 @@ pub struct DenseConfig {
         advanced = false
     )]
     pub key_every: u32,
-    #[port(
-        default = 45,
-        min = 1,
-        max = 100000,
-        description = "Frames either side of a keyframe its neighbours come from (non-causal: the keyframe waits this long).",
-        label = "Neighbour window",
-        unit = "frames",
-        group = "Keyframes",
-        advanced = true
-    )]
-    pub window: u32,
-    #[port(
-        default = false,
-        description = "Neighbours from earlier frames only, so a keyframe is swept at once.",
-        label = "Causal neighbours",
-        group = "Keyframes",
-        advanced = true
-    )]
-    pub causal: bool,
-    #[port(
-        default = 2,
-        min = 1,
-        max = 16,
-        description = "Neighbour views per keyframe.",
-        label = "Neighbour views",
-        group = "Keyframes",
-        advanced = true
-    )]
-    pub views: u32,
     #[port(
         default = 0.04,
         min = 0.001,
@@ -176,61 +185,6 @@ pub struct DenseConfig {
     )]
     pub planes: u32,
     #[port(
-        default = 2,
-        min = 0,
-        max = 3,
-        description = "Halvings of the frame before the sweep (2: quarter size).",
-        label = "Frame downscale",
-        unit = "halvings",
-        group = "Sweep",
-        advanced = true
-    )]
-    pub halvings: u32,
-    #[port(
-        default = 4,
-        min = 0,
-        max = 16,
-        description = "Coarse-to-fine band in planes (0: a full search).",
-        label = "Coarse-to-fine band",
-        unit = "planes",
-        group = "Sweep",
-        advanced = true
-    )]
-    pub coarse_band: u32,
-    #[port(
-        default = 1,
-        min = 0,
-        max = 3,
-        description = "Halvings of the coarse sweep.",
-        label = "Coarse sweep downscale",
-        unit = "halvings",
-        group = "Sweep",
-        advanced = true
-    )]
-    pub coarse_halvings: u32,
-    #[port(
-        default = 24,
-        min = 3,
-        max = 512,
-        description = "Planes of the coarse sweep.",
-        label = "Coarse sweep planes",
-        unit = "planes",
-        group = "Sweep",
-        advanced = true
-    )]
-    pub coarse_planes: u32,
-    #[port(
-        default = 3,
-        min = 1,
-        max = 3,
-        description = "Census window radius (3 is 7x7).",
-        label = "Census radius",
-        unit = "px",
-        group = "Matching",
-        advanced = true
-    )]
-    pub census_radius: u32,
-    #[port(
         default = true,
         description = "Sweep the plane family along the up axis (a floor).",
         label = "Sweep the floor family",
@@ -246,89 +200,6 @@ pub struct DenseConfig {
         advanced = false
     )]
     pub sweep_opposite: bool,
-    #[port(
-        default = true,
-        description = "Fill textureless regions from a plane where the neighbours agree.",
-        label = "Fill textureless regions",
-        group = "Sweep",
-        advanced = true
-    )]
-    pub fill_planes: bool,
-    #[port(
-        default = 3.0,
-        min = 0.0,
-        max = 100.0,
-        description = "Fusion weight (M / depth)^2, capped at 1, normalized per keyframe; 0 for none.",
-        label = "Depth weight scale",
-        unit = "m",
-        group = "Fusion",
-        advanced = true,
-        meta(step = 0.01)
-    )]
-    pub depth_weight_m: f64,
-    #[port(
-        default = 1.0,
-        min = 0.0,
-        max = 1.0,
-        description = "Weight of observations near silhouettes (1: as any other).",
-        label = "Silhouette weight",
-        group = "Fusion",
-        advanced = true
-    )]
-    pub silhouette_weight: f64,
-    #[port(
-        default = 16.0,
-        min = 0.1,
-        max = 255.0,
-        description = "Cap on a voxel's accumulated weight (a low cap follows changes faster).",
-        label = "Voxel weight cap",
-        group = "Volume",
-        advanced = true
-    )]
-    pub max_weight: f64,
-    #[port(
-        default = 2.0,
-        min = 0.0,
-        max = 1000.0,
-        description = "Surface voxels need at least this weight to be meshed (2: seen by two keyframes).",
-        label = "Meshing weight",
-        group = "Mesh",
-        advanced = true
-    )]
-    pub min_weight: f64,
-    #[port(
-        default = 20,
-        min = 0,
-        max = 100000,
-        description = "Keyframes per submap; a submap is frozen and its volume released (0: one volume).",
-        label = "Keyframes per submap",
-        unit = "keyframes",
-        group = "Volume",
-        advanced = true
-    )]
-    pub submap_keyframes: u32,
-    #[port(
-        default = 49152,
-        min = 0,
-        max = 1000000,
-        description = "Cap on the volume's blocks (0: none). Past it new blocks are skipped and the submap is frozen.",
-        label = "Volume block cap",
-        unit = "blocks",
-        group = "Volume",
-        advanced = true
-    )]
-    pub max_blocks: u32,
-    #[port(
-        default = 30,
-        min = 0,
-        max = 1000000,
-        description = "Connected mesh pieces of fewer triangles are dropped (0: keep all).",
-        label = "Smallest mesh piece",
-        unit = "triangles",
-        group = "Mesh",
-        advanced = true
-    )]
-    pub min_component: u32,
     #[port(
         default = 1.0,
         min = 0.0,
@@ -352,28 +223,6 @@ pub struct DenseConfig {
     )]
     pub depth_hz: f64,
     #[port(
-        default = 1,
-        min = 1,
-        max = 16,
-        description = "Keyframes swept and integrated per tick at most.",
-        label = "Keyframes per tick",
-        unit = "keyframes",
-        group = "Pacing",
-        advanced = true
-    )]
-    pub keyframes_per_tick: u32,
-    #[port(
-        default = 16,
-        min = 1,
-        max = 100000,
-        description = "Keyframes waiting to be processed; beyond this the oldest (or, with a budget, the most redundant) is dropped. Adaptive spacing keeps the queue short, so this is a safety net.",
-        label = "Pending keyframes cap",
-        unit = "keyframes",
-        group = "Pacing",
-        advanced = true
-    )]
-    pub max_pending: u32,
-    #[port(
         default = 2.0,
         min = 0.0,
         max = 1000.0,
@@ -384,25 +233,6 @@ pub struct DenseConfig {
         advanced = false
     )]
     pub budget_ms: f64,
-    #[port(
-        default = 0.0,
-        min = 0.0,
-        max = 1.0,
-        description = "Budget as a share of the frame period, from the frame timestamps (0: use budget_ms). Above 0 it replaces budget_ms.",
-        label = "Work budget share",
-        unit = "fraction of frame period",
-        group = "Pacing",
-        advanced = true
-    )]
-    pub budget_fraction: f64,
-    #[port(
-        default = true,
-        description = "Space keyframes by the measured cost so the work fits the budget, and prefer new views (needs a budget; off: every key_every-th posed frame).",
-        label = "Adaptive keyframe spacing",
-        group = "Pacing",
-        advanced = true
-    )]
-    pub adaptive_spacing: bool,
     #[port(
         default = 0,
         min = 0,
@@ -420,35 +250,15 @@ impl Default for DenseConfig {
     fn default() -> Self {
         Self {
             key_every: 6,
-            window: 45,
-            causal: false,
-            views: 2,
             voxel_m: 0.04,
             min_depth_m: 0.3,
             max_depth_m: 8.0,
             planes: 96,
-            halvings: 2,
-            coarse_band: 4,
-            coarse_halvings: 1,
-            coarse_planes: 24,
-            census_radius: 3,
             sweep_up: true,
             sweep_opposite: false,
-            fill_planes: true,
-            depth_weight_m: 3.0,
-            silhouette_weight: 1.0,
-            max_weight: 16.0,
-            min_weight: 2.0,
-            submap_keyframes: 20,
-            max_blocks: 49152,
-            min_component: 30,
             mesh_hz: 1.0,
             depth_hz: 0.5,
-            keyframes_per_tick: 1,
-            max_pending: 16,
             budget_ms: 2.0,
-            budget_fraction: 0.0,
-            adaptive_spacing: true,
             end_frame: 0,
         }
     }
@@ -485,7 +295,7 @@ pub struct DenseTiming {
     /// `waiting` (no calibration), `running`, or `no_pose` (a frame with no
     /// pose yet is kept but not posed).
     pub state: &'static str,
-    /// Keyframes processed this tick (0 or `keyframes_per_tick` at most).
+    /// Keyframes processed this tick (0 or 1).
     pub processed: u64,
     /// Keyframes made, integrated and dropped so far.
     pub keyframes: u64,
@@ -515,7 +325,7 @@ pub struct DenseTiming {
     pub cost_ms: f64,
     /// Keyframes accepted so far, including any dropped from the queue.
     pub arrived: u64,
-    /// Blocks the integration skipped past `max_blocks`, this tick.
+    /// Blocks the integration skipped past `MAX_BLOCKS`, this tick.
     pub dropped_blocks: u64,
     pub submaps: u64,
     pub blocks: u64,
@@ -812,9 +622,6 @@ const MIN_BASELINE_M: f64 = 0.10;
 const NOVEL_DEG: f64 = 5.0;
 /// Weight of the newest keyframe in the measured cost (EWMA).
 const COST_ALPHA: f64 = 0.25;
-/// Weight of the newest frame interval in the frame period (EWMA).
-const PERIOD_ALPHA: f64 = 0.1;
-
 /// The keyframe pipeline without the graph: frames and poses in, a TSDF
 /// volume with its frozen submaps out. `DenseMapper` is what the node runs
 /// per tick, and what the parity test drives.
@@ -871,9 +678,6 @@ pub struct DenseMapper {
     cost_ms: Option<f64>,
     work_ms: f64,
     work_at_key_ms: f64,
-    /// The frame period (EWMA, ns) and the last frame's time.
-    period_ns: Option<f64>,
-    last_t_ns: Option<i64>,
     /// Frames fed so far, keyframes made, keyframes dropped.
     frames: u64,
     keyframes: u64,
@@ -997,7 +801,7 @@ impl DenseMapper {
         width: usize,
         height: usize,
     ) -> Result<Self, String> {
-        let half = half_of(calibration, config.halvings);
+        let half = half_of(calibration, HALVINGS);
         let mut directions = [None; MAX_SWEEP_DIRECTIONS];
         if config.sweep_up {
             directions[0] = Some([0.0, 1.0, 0.0]);
@@ -1006,7 +810,7 @@ impl DenseMapper {
             min_depth: config.min_depth_m,
             max_depth: config.max_depth_m,
             planes: config.planes as usize,
-            census_radius: config.census_radius as usize,
+            census_radius: CENSUS_RADIUS as usize,
             cost_radius: 2,
             p2: 240,
             min_margin: 0.25,
@@ -1017,15 +821,15 @@ impl DenseMapper {
             ..PlaneSweepConfig::default()
         });
         let volume = TsdfVolume::new(TsdfConfig {
-            max_weight: config.max_weight as f32,
-            max_blocks: config.max_blocks as usize,
+            max_weight: MAX_WEIGHT as f32,
+            max_blocks: MAX_BLOCKS as usize,
             ..TsdfConfig::with_voxel_size(config.voxel_m as f32)
         })
         .map_err(|e| format!("{e:?}"))?;
         let integrator = TsdfIntegrator::new(IntegrationConfig {
             min_depth: config.min_depth_m as f32,
             max_depth: config.max_depth_m as f32,
-            silhouette_weight: config.silhouette_weight as f32,
+            silhouette_weight: SILHOUETTE_WEIGHT as f32,
             free_space_carving: false,
             ..IntegrationConfig::default()
         })
@@ -1059,8 +863,6 @@ impl DenseMapper {
             cost_ms: None,
             work_ms: 0.0,
             work_at_key_ms: 0.0,
-            period_ns: None,
-            last_t_ns: None,
             frames: 0,
             keyframes: 0,
             dropped_keyframes: 0,
@@ -1086,22 +888,15 @@ impl DenseMapper {
         self.frames
     }
 
-    /// The per-tick budget in milliseconds (0: whole keyframes): the share of
-    /// the frame period when `budget_fraction` is set and a period is known,
-    /// else `budget_ms`.
+    /// The per-tick budget in milliseconds (0: whole keyframes).
     pub fn budget_ms(&self) -> f64 {
-        match self.period_ns {
-            Some(period) if self.config.budget_fraction > 0.0 => {
-                self.config.budget_fraction * period / 1e6
-            }
-            _ => self.config.budget_ms,
-        }
+        self.config.budget_ms
     }
 
     /// Whether keyframes are spaced by the measured cost (an adaptive
     /// spacing with a budget).
     fn adaptive(&self) -> bool {
-        self.config.adaptive_spacing && self.budget_ms() > 0.0
+        ADAPTIVE_SPACING && self.budget_ms() > 0.0
     }
 
     /// Frames the spacing rule asks between keyframes, given a measured cost
@@ -1176,7 +971,7 @@ impl DenseMapper {
     /// keyframes and a keyframe in progress are kept. The new calibration is
     /// used from the next keyframe on (a keyframe in progress keeps its own).
     pub fn set_calibration(&mut self, calibration: &Calibration) {
-        self.pending_half = Some(half_of(calibration, self.config.halvings));
+        self.pending_half = Some(half_of(calibration, HALVINGS));
     }
 
     /// Takes a pending refit in when no keyframe is in progress.
@@ -1189,7 +984,7 @@ impl DenseMapper {
     }
 
     /// Feeds one frame (its grey at full size) and its pose, if posed, then
-    /// runs the work due: keyframes (up to `keyframes_per_tick` finished),
+    /// runs the work due: keyframes (one per tick at most),
     /// a freeze of a full submap, and a mesh emit when `mesh_hz` allows. With
     /// a budget each is run in steps until the budget is spent. The emit
     /// comes out with [`take_emit`](Self::take_emit). At `end_frame` (see
@@ -1202,27 +997,17 @@ impl DenseMapper {
     ) -> Result<PushReport, String> {
         let frame = self.frames;
         self.frames += 1;
-        if let Some(last) = self.last_t_ns
-            && t_ns > last
-        {
-            let dt = (t_ns - last) as f64;
-            self.period_ns = Some(match self.period_ns {
-                None => dt,
-                Some(p) => p + PERIOD_ALPHA * (dt - p),
-            });
-        }
-        self.last_t_ns = Some(t_ns);
         let mut buffer = self.spare.pop().unwrap_or_default();
         halve(
             grey.data(),
             self.width,
             self.height,
             grey.stride(),
-            self.config.halvings as usize,
+            HALVINGS as usize,
             &mut buffer,
             &mut self.scratch,
         )?;
-        let window = u64::from(self.config.window);
+        let window = u64::from(WINDOW);
         if let Some(p) = pose {
             let far = self
                 .sparse
@@ -1270,7 +1055,7 @@ impl DenseMapper {
         // A keyframe whose neighbours have all come in is copied with them,
         // so the window moving on cannot change it.
         while let Some(&key) = self.pending.front() {
-            if !(self.config.causal || frame >= key + window) {
+            if !(CAUSAL || frame >= key + window) {
                 break;
             }
             self.pending.pop_front();
@@ -1293,7 +1078,7 @@ impl DenseMapper {
                 continue;
             }
             if self.active.is_none()
-                && finished < self.config.keyframes_per_tick
+                && finished < KEYFRAMES_PER_TICK
                 && let Some(job) = self.ready.pop_front()
             {
                 self.active = Some(Box::new(job));
@@ -1312,7 +1097,7 @@ impl DenseMapper {
             }
             // No keyframe work this tick: the emit, when it is due.
             let keyframes_done =
-                finished >= self.config.keyframes_per_tick || self.ready.is_empty();
+                finished >= KEYFRAMES_PER_TICK || self.ready.is_empty();
             if keyframes_done && (self.mesh_due(t_ns) || (end_of_stream && self.dirty)) {
                 self.start_job(MeshKind::Emit, t_ns);
                 continue;
@@ -1375,13 +1160,13 @@ impl DenseMapper {
         }
     }
 
-    /// Keeps at most `max_pending` keyframes waiting. Without a budget the
+    /// Keeps at most `MAX_PENDING` keyframes waiting. Without a budget the
     /// oldest goes. With a budget the one whose pose is nearest its
     /// predecessor (the smallest baseline) goes, so the kept keyframes stay
     /// spread along the path; a keyframe in progress is never dropped.
     fn drop_overflow(&mut self) {
         while self.pending.len() + self.ready.len() + usize::from(self.active.is_some())
-            > self.config.max_pending as usize
+            > MAX_PENDING as usize
         {
             if self.budget_ms() > 0.0 && self.ready.len() > 1 {
                 let mut previous = self.last_key_pose;
@@ -1409,10 +1194,10 @@ impl DenseMapper {
     }
 
     /// Keyframe `key`'s job, with its neighbours chosen and copied, or
-    /// `None` when it has none (or its frame has gone). `causal` takes the
+    /// `None` when it has none (or its frame has gone). `CAUSAL` takes the
     /// earlier frames only.
     fn snapshot(&self, key: u64, causal: bool) -> Option<Job> {
-        let window = u64::from(self.config.window);
+        let window = u64::from(WINDOW);
         let key_index = self.kept.iter().position(|k| k.frame == key)?;
         let key_pose = self.kept[key_index].pose?;
         let candidates = |before: bool| -> Vec<(u64, Se3Transform)> {
@@ -1427,8 +1212,8 @@ impl DenseMapper {
                 .filter_map(|k| k.pose.map(|p| (k.frame, p)))
                 .collect()
         };
-        let views = self.config.views as usize;
-        let causal = causal || self.config.causal;
+        let views = VIEWS as usize;
+        let causal = causal || CAUSAL;
         let mut chosen: Vec<u64> = if causal {
             pick(&key_pose, &candidates(true), views)
         } else {
@@ -1493,13 +1278,13 @@ impl DenseMapper {
     ) -> Result<bool, String> {
         let units = if deadline.is_some() { 1 } else { usize::MAX };
         let (hw, hh) = (
-            self.width >> self.config.halvings,
-            self.height >> self.config.halvings,
+            self.width >> HALVINGS,
+            self.height >> HALVINGS,
         );
         let coarse = self.coarse_to_fine();
-        let fill_planes = self.config.fill_planes;
+        let fill_planes = FILL_PLANES;
         let (min_depth, max_depth) = (self.config.min_depth_m, self.config.max_depth_m);
-        let weight_m = self.config.depth_weight_m;
+        let weight_m = DEPTH_WEIGHT_M;
         let Some(job) = self.active.as_mut() else {
             return Ok(true);
         };
@@ -1618,11 +1403,11 @@ impl DenseMapper {
 
     /// The coarse-to-fine settings of the sweep (`None`: a full search).
     fn coarse_to_fine(&self) -> Option<CoarseToFine> {
-        let band = self.config.coarse_band as usize;
+        let band = COARSE_BAND as usize;
         (band > 0).then_some(CoarseToFine {
             band,
-            halvings: self.config.coarse_halvings as usize,
-            planes: self.config.coarse_planes as usize,
+            halvings: COARSE_HALVINGS as usize,
+            planes: COARSE_PLANES as usize,
         })
     }
 
@@ -1651,10 +1436,10 @@ impl DenseMapper {
             self.preview_frame = job.key;
         }
 
-        let full_submap = self.config.submap_keyframes > 0
-            && self.keyframes_in_submap >= u64::from(self.config.submap_keyframes);
-        let capped = self.config.max_blocks > 0
-            && self.volume.block_count() >= self.config.max_blocks as usize;
+        let full_submap = SUBMAP_KEYFRAMES > 0
+            && self.keyframes_in_submap >= u64::from(SUBMAP_KEYFRAMES);
+        let capped = MAX_BLOCKS > 0
+            && self.volume.block_count() >= MAX_BLOCKS as usize;
         if full_submap || capped {
             self.start_job(MeshKind::Freeze, t_ns);
         }
@@ -1666,7 +1451,7 @@ impl DenseMapper {
         self.extractor.begin(
             &self.volume,
             &ExtractionConfig {
-                min_weight: self.config.min_weight as f32,
+                min_weight: MIN_WEIGHT as f32,
             },
         );
         self.mesh_job = Some(MeshJob {
@@ -1720,7 +1505,7 @@ impl DenseMapper {
                         &mut Vec::new(),
                         voxel,
                         &PostConfig {
-                            min_component: self.config.min_component as usize,
+                            min_component: MIN_COMPONENT as usize,
                             ..PostConfig::default()
                         },
                     );
