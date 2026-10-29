@@ -48,7 +48,7 @@ pub const AMBIGUITY_ERROR_FLOOR_PX: f64 = 1e-6;
 /// there, and their error ratio then says nothing about a choice. Measured on
 /// synthetic head-on squares at 1.5 m: converged pairs sit below 1.5 degrees,
 /// genuine flips at 9 to 25 degrees.
-pub const SAME_POSE_DEG: f64 = 3.0;
+pub(crate) const SAME_POSE_DEG: f64 = 3.0;
 
 /// Damping past which a refinement stops: no step that small lowers the
 /// cost, so the pose is at a minimum (to rounding).
