@@ -130,6 +130,7 @@ neon = [
 ]
 rvv = [
     "eidos-aruco?/rvv",
+    "eidos-contour/rvv",
     "eidos-detectors?/rvv",
     "eidos-mask/rvv",
 ]

@@ -42,6 +42,7 @@ neon = [
 ]
 rvv = [
     "eidos-aruco/rvv",
+    "eidos-contour/rvv",
     "eidos-frame/rvv",
     "eidos-mask/rvv",
 ]

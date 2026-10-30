@@ -52,10 +52,7 @@ pub fn polygon_perimeter(points: &[PointI], closed: bool) -> f32 {
     };
     // The same additions in the same order as indexing `(i + 1) % len`,
     // without a division per point.
-    let mut sum = 0.0;
-    for pair in points.windows(2) {
-        sum += distance(pair[0], pair[1]);
-    }
+    let mut sum = open_path_length(points);
     if last == points.len() {
         sum += distance(points[points.len() - 1], points[0]);
     }

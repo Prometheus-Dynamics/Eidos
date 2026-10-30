@@ -1,3 +1,5 @@
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 use crate::analysis::geometry::analyze_contour;
 use crate::analysis::shape_match::contour_shape_metrics;
 use crate::{
@@ -156,6 +158,12 @@ const LINE_LANES: usize = 8;
 /// contour.
 #[inline]
 fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f32, usize) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        if let Some(found) = rvv::farthest_from_line(points, dx, dy, line_term) {
+            return found;
+        }
+    }
     let numerator_sq = |point: PointI| {
         let numerator = ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
         numerator * numerator
@@ -236,6 +244,22 @@ pub(crate) fn signed_log_hu(hu: HuMoments) -> [f64; 7] {
             value.signum() * value.abs().log10().abs()
         }
     })
+}
+
+/// The sum of the edge lengths of an open polyline, added in order from
+/// `0.0`. The RVV kernel gives the same sum with the same order.
+pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        if let Some(sum) = rvv::open_path_length(points) {
+            return sum;
+        }
+    }
+    let mut sum = 0.0;
+    for pair in points.windows(2) {
+        sum += distance(pair[0], pair[1]);
+    }
+    sum
 }
 
 pub(crate) fn distance(a: PointI, b: PointI) -> f32 {

@@ -25,6 +25,7 @@ rayon = ["std", "eidos-frame/rayon", "eidos-geometry/rayon", "eidos-mask/rayon"]
 simd = ["eidos-frame/simd", "eidos-geometry/simd", "eidos-mask/simd"]
 neon = ["eidos-frame/neon", "eidos-geometry/neon", "eidos-mask/neon"]
 x86 = ["eidos-frame/x86", "eidos-geometry/x86", "eidos-mask/x86"]
+rvv = ["eidos-frame/rvv", "eidos-mask/rvv"]
 # Wall time of each phase of the run-based quad search in
 # `ContourCandidateQuadRunsReport` (zero without it). Diagnostics only.
 run-quads-substage-timing = []
@@ -32,5 +33,24 @@ run-quads-substage-timing = []
 # umbrella the ArUco stage timers forward to.
 stage-timing = ["run-quads-substage-timing"]
 
-[lints]
-workspace = true
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_lifetimes = "deny"
+unused_attributes = "deny"
+
+[lints.clippy]
+# Row kernels pass explicit plane/stride operands and use indexed loops
+# whose linked code is audited; keep those shapes.
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+# Zero-guarded divisions read more clearly than `checked_div` chains.
+manual_checked_ops = "allow"
+# Pixel and lane loops walk `chunks_exact` slices whose codegen is audited;
+# `as_chunks` arrays (the clippy 1.99 suggestion) would change those shapes.
+chunks_exact_to_as_chunks = "allow"
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"
