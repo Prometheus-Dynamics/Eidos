@@ -334,8 +334,10 @@ impl TagCalibrator {
                 || self.seconds_since_view() >= TAG_LOSS_SECONDS)
     }
 
-    /// Refits the camera from every view so far, warm-started from the
-    /// accepted calibration. The new fit replaces it only when it passes the
+    /// Refits the camera from every view so far, cold from Zhang's start and
+    /// without the prior (a refit warm-started from the accepted calibration
+    /// was tried: it settled in a worse minimum whose held-out error still
+    /// improved). The new fit replaces the accepted one only when it passes the
     /// checks of `check_fit`, its held-out error is no larger than the
     /// current calibration's on the same held-out views, and it moves the
     /// intrinsics by more than their sigmas. Returns the accepted calibration
