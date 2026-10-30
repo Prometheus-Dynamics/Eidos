@@ -746,6 +746,10 @@ fn the_graph_mesh_outputs_digest_for_identity() {
             meshes += 1;
         }
     }
-    eprintln!("DENSE_MESH_DIGEST {hash:016x} meshes {meshes} submaps {last_submaps}");
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
+        "DENSE_MESH_DIGEST {hash:016x} meshes {meshes} submaps {last_submaps}"
+    );
     assert!(meshes > 0, "no mesh in {GRAPH_FRAMES} frames");
 }
