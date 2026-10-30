@@ -550,24 +550,22 @@ fn run(args: Args) -> Result<(), BoxError> {
     let started = Instant::now();
     let mut build_s = 0.0f64;
     let mut frame = args.skip;
-    // Each posed frame's output as the mapper exports it (reference frame),
-    // at the time it was made: the covariance a consumer would have had.
-    let mut estimates: BTreeMap<usize, (PoseEstimate, bool)> = BTreeMap::new();
-    // The records of the posed frames wait here until no map step can still
-    // edit them (a window step edits the pose of an earlier frame), then go to
+    // The posed frames' records wait here until no map step can still edit
+    // them (a window step edits the pose of an earlier frame); then they go to
     // the part file that becomes the output's `live` array.
-    let mut pending: Vec<TrajectoryRecord> = Vec::new();
-    let live_part_path = format!("{}.live-part", args.out);
-    let mut live_part = std::io::BufWriter::new(File::create(&live_part_path)?);
-    let mut live_count = 0usize;
+    let mut pending: Vec<PendingLive> = Vec::new();
+    let mut live = JsonPart::create(format!("{}.live-part", args.out))?;
     let mut source_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut frame_ms: Vec<f64> = Vec::new();
     let mut stages = StageHistory::default();
     // Each frame's weak candidate (a lone small or ambiguous tag, beside the
     // main track), written as its own array.
-    let mut weak_entries: Vec<serde_json::Value> = Vec::new();
+    let mut weak = JsonPart::create(format!("{}.weak-part", args.out))?;
     // The detector's corners per frame, as CSV when --tag-log is given.
-    let mut tag_csv = String::new();
+    let mut tag_log = match &args.tag_log {
+        Some(path) => Some(std::io::BufWriter::new(File::create(path)?)),
+        None => None,
+    };
     // Tags are the mapper's own detections, or none (an empty detector output).
     let no_tags = TrackedTagOutput::default();
     while frame < args.frames && reader.next(&mut pixels) {
@@ -641,37 +639,42 @@ fn run(args: Args) -> Result<(), BoxError> {
         // The output's frame numbers are the mapper's (a map continues its own;
         // a cold start with --skip numbers from 0), so the records are keyed by it.
         let mapped = output.frame;
-        for t in output.observed {
-            use std::fmt::Write as _;
-            let _ = write!(tag_csv, "{mapped},{}", t.id);
-            for c in &t.corners {
-                let _ = write!(tag_csv, ",{},{}", c.u, c.v);
+        if let Some(log) = tag_log.as_mut() {
+            for t in output.observed {
+                write!(log, "{mapped},{}", t.id)?;
+                for c in &t.corners {
+                    write!(log, ",{},{}", c.u, c.v)?;
+                }
+                writeln!(log)?;
             }
-            tag_csv.push('\n');
         }
         let aligned = output.alignment.aligned;
-        if let Some(pose) = output.pose {
-            estimates.insert(mapped, (pose, aligned));
-        }
+        let estimate = output.pose;
         frame_ms.push(output.total_ms);
         for ((name, ms), stage_frame) in output.stage_ms.iter().zip(output.stage_frames) {
             stages.record(*stage_frame, name, *ms);
         }
         for (revised_frame, pose) in output.revised {
-            if let Some(p) = pending.iter_mut().rev().find(|p| p.frame == *revised_frame) {
-                p.pose = *pose;
+            if let Some(p) = pending
+                .iter_mut()
+                .rev()
+                .find(|p| p.record.frame == *revised_frame)
+            {
+                p.record.pose = *pose;
             }
         }
-        if let Some(record) = output.record {
-            pending.push(record.clone());
+        if let (Some(record), Some(estimate)) = (output.record, estimate) {
+            pending.push(PendingLive {
+                record: record.clone(),
+                estimate,
+                aligned,
+            });
         }
         if output.pending_map == 0 {
             flush_live(
                 &mut pending,
-                &mut live_part,
-                &estimates,
+                &mut live,
                 args.reference.is_some(),
-                &mut live_count,
                 &mut source_counts,
             )?;
         }
@@ -692,7 +695,7 @@ fn run(args: Args) -> Result<(), BoxError> {
                 "aligned": aligned,
             });
             entry["frame"] = mapped.into();
-            weak_entries.push(entry);
+            weak.push(&entry)?;
         }
         frame += 1;
     }
@@ -729,20 +732,20 @@ fn run(args: Args) -> Result<(), BoxError> {
         ..
     } = run;
     for (revised_frame, pose) in &revised {
-        if let Some(p) = pending.iter_mut().rev().find(|p| p.frame == *revised_frame) {
-            p.pose = *pose;
+        if let Some(p) = pending
+            .iter_mut()
+            .rev()
+            .find(|p| p.record.frame == *revised_frame)
+        {
+            p.record.pose = *pose;
         }
     }
     flush_live(
         &mut pending,
-        &mut live_part,
-        &estimates,
+        &mut live,
         args.reference.is_some(),
-        &mut live_count,
         &mut source_counts,
     )?;
-    live_part.flush()?;
-    drop(live_part);
     let mut sorted = frame_ms.clone();
     sorted.sort_by(f64::total_cmp);
     let pct = |p: f64| sorted[((sorted.len() as f64 - 1.0) * p) as usize];
@@ -755,7 +758,7 @@ fn run(args: Args) -> Result<(), BoxError> {
     );
     eprintln!(
         "posed {} of {frame} frames: tags {}, tags and features {}, features only {}, relocalized on tags {}, on features {} ({relocalized} attempts kept)",
-        live_count,
+        live.count,
         by_source("tags"),
         by_source("tags and features"),
         by_source("features only"),
@@ -815,11 +818,12 @@ fn run(args: Args) -> Result<(), BoxError> {
     serde_json::to_writer(&mut out, &args.height)?;
     field(&mut out, "live")?;
     out.write_all(b"[")?;
-    std::io::copy(&mut File::open(&live_part_path)?, &mut out)?;
-    std::fs::remove_file(&live_part_path)?;
+    live.copy_into(&mut out)?;
     out.write_all(b"]")?;
     field(&mut out, "weak")?;
-    serde_json::to_writer(&mut out, &weak_entries)?;
+    out.write_all(b"[")?;
+    weak.copy_into(&mut out)?;
+    out.write_all(b"]")?;
     field(&mut out, "loop_closures")?;
     serde_json::to_writer(&mut out, &loop_closures)?;
     field(&mut out, "loop_edges")?;
@@ -908,8 +912,8 @@ fn run(args: Args) -> Result<(), BoxError> {
     serde_json::to_writer(&mut out, &args.width)?;
     out.write_all(b"}")?;
     out.flush()?;
-    if let Some(path) = &args.tag_log {
-        std::fs::write(path, &tag_csv)?;
+    if let (Some(mut log), Some(path)) = (tag_log, &args.tag_log) {
+        log.flush()?;
         eprintln!("wrote {path}");
     }
     eprintln!("wrote {}", args.out);
@@ -1040,28 +1044,63 @@ fn live_entry(
     entry
 }
 
+/// One posed frame waiting for its `live` entry: its record (which a window
+/// step may still edit), and the output it was exported with.
+struct PendingLive {
+    record: TrajectoryRecord,
+    estimate: PoseEstimate,
+    aligned: bool,
+}
+
 /// Writes the records that no map step can still edit, in frame order, as the
-/// `live` array's entries (a comma before each but the first).
+/// `live` array's entries.
 fn flush_live(
-    pending: &mut Vec<TrajectoryRecord>,
-    part: &mut impl std::io::Write,
-    estimates: &BTreeMap<usize, (PoseEstimate, bool)>,
+    pending: &mut Vec<PendingLive>,
+    live: &mut JsonPart,
     reference: bool,
-    count: &mut usize,
     sources: &mut BTreeMap<&'static str, usize>,
 ) -> Result<(), BoxError> {
-    for l in pending.drain(..) {
-        let (estimate, aligned) = estimates
-            .get(&l.frame)
-            .ok_or_else(|| format!("posed frame {} has no exported estimate", l.frame))?;
-        if *count > 0 {
-            part.write_all(b",")?;
-        }
-        serde_json::to_writer(&mut *part, &live_entry(&l, estimate, *aligned, reference))?;
-        *count += 1;
-        *sources.entry(l.source).or_default() += 1;
+    for p in pending.drain(..) {
+        live.push(&live_entry(&p.record, &p.estimate, p.aligned, reference))?;
+        *sources.entry(p.record.source).or_default() += 1;
     }
     Ok(())
+}
+
+/// A JSON array's elements, written as the run goes to a part file that the
+/// output copies in later, so the replay keeps none of them in memory.
+struct JsonPart {
+    path: String,
+    out: std::io::BufWriter<File>,
+    count: usize,
+}
+
+impl JsonPart {
+    fn create(path: String) -> Result<Self, BoxError> {
+        let out = std::io::BufWriter::new(File::create(&path)?);
+        Ok(Self {
+            path,
+            out,
+            count: 0,
+        })
+    }
+
+    fn push(&mut self, value: &serde_json::Value) -> Result<(), BoxError> {
+        if self.count > 0 {
+            self.out.write_all(b",")?;
+        }
+        serde_json::to_writer(&mut self.out, value)?;
+        self.count += 1;
+        Ok(())
+    }
+
+    /// Copies the elements (without brackets) into `out` and removes the part file.
+    fn copy_into(mut self, out: &mut impl Write) -> Result<(), BoxError> {
+        self.out.flush()?;
+        std::io::copy(&mut File::open(&self.path)?, out)?;
+        std::fs::remove_file(&self.path)?;
+        Ok(())
+    }
 }
 
 /// Each stage's `(frame, ms)` samples in the order the stages first ran: the
