@@ -25,6 +25,8 @@ use std::hash::Hash;
 use eidos_calibration::{CameraCalibration, KnownTagPoses, PixelCoordinate, Point3, Se3Transform};
 use eidos_estimation::PoseSigma;
 
+use crate::mapper::TrajectoryRecord;
+
 /// Errors from the mapper and the calibrator.
 ///
 /// Every payload is a message, so the error is `Send + Sync`.
@@ -699,6 +701,15 @@ pub struct FrameOutput<'a> {
     /// Per-stage timings of this frame, in milliseconds, in the order the
     /// stages ran (a stage that did not run is absent).
     pub stage_ms: &'a [(&'static str, f64)],
+    /// The frame each entry of `stage_ms` belongs to (a map step can run for
+    /// an earlier frame than this one).
+    pub stage_frames: &'a [usize],
+    /// This frame's trajectory record, when it got a pose. A later window
+    /// step may edit its pose: see `revised`.
+    pub record: Option<&'a TrajectoryRecord>,
+    /// Earlier frames' trajectory records whose pose a window step edited
+    /// during this call, as `(frame, pose)`. The record is otherwise final.
+    pub revised: &'a [(usize, Se3Transform)],
     /// Total time in `process`, milliseconds.
     pub total_ms: f64,
     /// The part of `total_ms` spent on map work: window bundle adjustment,

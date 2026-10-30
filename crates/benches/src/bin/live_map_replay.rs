@@ -40,7 +40,7 @@ use eidos_calibration::{
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_mapping::{
     CalibrationConfig, CalibrationStep, CameraSetup, FrameInput, LiveMapper, MapRun, MapperConfig,
-    PoseEstimate, StageLog, TagCalibrator,
+    PoseEstimate, TagCalibrator, TrajectoryRecord,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -553,6 +553,16 @@ fn run(args: Args) -> Result<(), BoxError> {
     // Each posed frame's output as the mapper exports it (reference frame),
     // at the time it was made: the covariance a consumer would have had.
     let mut estimates: BTreeMap<usize, (PoseEstimate, bool)> = BTreeMap::new();
+    // The records of the posed frames wait here until no map step can still
+    // edit them (a window step edits the pose of an earlier frame), then go to
+    // the part file that becomes the output's `live` array.
+    let mut pending: Vec<TrajectoryRecord> = Vec::new();
+    let live_part_path = format!("{}.live-part", args.out);
+    let mut live_part = std::io::BufWriter::new(File::create(&live_part_path)?);
+    let mut live_count = 0usize;
+    let mut source_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut frame_ms: Vec<f64> = Vec::new();
+    let mut stages = StageHistory::default();
     // Each frame's weak candidate (a lone small or ambiguous tag, beside the
     // main track), written as its own array.
     let mut weak_entries: Vec<serde_json::Value> = Vec::new();
@@ -643,6 +653,28 @@ fn run(args: Args) -> Result<(), BoxError> {
         if let Some(pose) = output.pose {
             estimates.insert(mapped, (pose, aligned));
         }
+        frame_ms.push(output.total_ms);
+        for ((name, ms), stage_frame) in output.stage_ms.iter().zip(output.stage_frames) {
+            stages.record(*stage_frame, name, *ms);
+        }
+        for (revised_frame, pose) in output.revised {
+            if let Some(p) = pending.iter_mut().rev().find(|p| p.frame == *revised_frame) {
+                p.pose = *pose;
+            }
+        }
+        if let Some(record) = output.record {
+            pending.push(record.clone());
+        }
+        if output.pending_map == 0 {
+            flush_live(
+                &mut pending,
+                &mut live_part,
+                &estimates,
+                args.reference.is_some(),
+                &mut live_count,
+                &mut source_counts,
+            )?;
+        }
         if let Some(w) = output.weak {
             let r = &w.reference_from_camera;
             let mut entry = serde_json::json!({
@@ -680,8 +712,7 @@ fn run(args: Args) -> Result<(), BoxError> {
     let run = mapper.finish();
     let MapRun {
         ba_ms,
-        frame_ms,
-        live,
+        revised,
         loop_closures,
         loop_edges,
         map_runs,
@@ -691,17 +722,31 @@ fn run(args: Args) -> Result<(), BoxError> {
         points,
         refined,
         tags: map_tags,
-        stage_ms,
         evidence,
         failures,
         relocalized,
         calibration: calibration_info,
         ..
     } = run;
+    for (revised_frame, pose) in &revised {
+        if let Some(p) = pending.iter_mut().rev().find(|p| p.frame == *revised_frame) {
+            p.pose = *pose;
+        }
+    }
+    flush_live(
+        &mut pending,
+        &mut live_part,
+        &estimates,
+        args.reference.is_some(),
+        &mut live_count,
+        &mut source_counts,
+    )?;
+    live_part.flush()?;
+    drop(live_part);
     let mut sorted = frame_ms.clone();
     sorted.sort_by(f64::total_cmp);
     let pct = |p: f64| sorted[((sorted.len() as f64 - 1.0) * p) as usize];
-    let by_source = |name: &str| live.iter().filter(|l| l.source == name).count();
+    let by_source = |name: &str| source_counts.get(name).copied().unwrap_or(0);
     eprintln!(
         "live run: {frame} frames in {total_s:.1} s; per frame p50 {:.1} ms p90 {:.1} ms ({}, one core)",
         pct(0.5),
@@ -710,7 +755,7 @@ fn run(args: Args) -> Result<(), BoxError> {
     );
     eprintln!(
         "posed {} of {frame} frames: tags {}, tags and features {}, features only {}, relocalized on tags {}, on features {} ({relocalized} attempts kept)",
-        live.len(),
+        live_count,
         by_source("tags"),
         by_source("tags and features"),
         by_source("features only"),
@@ -726,8 +771,8 @@ fn run(args: Args) -> Result<(), BoxError> {
     );
     eprintln!("failures: {failures:?}");
     eprintln!("stages ({}, one core):", std::env::consts::ARCH);
-    stage_ms.report(frame);
-    stage_table(&stage_ms, frame, &frame_ms);
+    stages.report(frame);
+    stage_table(&stages, frame, &frame_ms);
     let map_total: f64 = map_runs.iter().map(|m| m.1).sum();
     eprintln!(
         "map optimizations: {} runs, {:.1} s in total, last rms {:.3} px",
@@ -770,49 +815,8 @@ fn run(args: Args) -> Result<(), BoxError> {
     serde_json::to_writer(&mut out, &args.height)?;
     field(&mut out, "live")?;
     out.write_all(b"[")?;
-    for (n, l) in live.iter().enumerate() {
-        if n > 0 {
-            out.write_all(b",")?;
-        }
-        let (estimate, aligned) = estimates
-            .get(&l.frame)
-            .ok_or_else(|| format!("posed frame {} has no exported estimate", l.frame))?;
-        let mut entry = serde_json::json!({
-            "frame": l.frame,
-            "rotation": l.pose.rotation.m,
-            "position": [l.pose.translation.x, l.pose.translation.y, l.pose.translation.z],
-            "tags": l.tags,
-            "points": l.points,
-            "rms_px": l.rms_px,
-            "source": l.source,
-            "sigma_pos": l.sigma.position_m,
-            "sigma_rot_deg": l.sigma.rotation_deg,
-            "covariance": estimate.covariance.iter().flatten().copied().collect::<Vec<f64>>(),
-        });
-        if args.reference.is_some() {
-            let r = &estimate.reference_from_camera;
-            entry["reference_rotation"] = r.rotation.m.into();
-            entry["reference_position"] =
-                serde_json::json!([r.translation.x, r.translation.y, r.translation.z]);
-            // Before the map is aligned to the layout the pose is in the map's own frame.
-            entry["aligned"] = (*aligned).into();
-        }
-        if l.hyps.len() >= 2 {
-            entry["hyps"] = l.hyps.iter().map(|h| serde_json::json!({
-                "position": [h.pose.translation.x, h.pose.translation.y, h.pose.translation.z],
-                "rotation": h.pose.rotation.m,
-                "weight": h.weight,
-                "rms_px": h.rms_px,
-                "kept": h.kept,
-                "source": h.source,
-            })).collect::<Vec<_>>().into();
-        }
-        if !l.why.is_empty() {
-            entry["chosen"] = l.chosen.into();
-            entry["why"] = l.why.clone().into();
-        }
-        serde_json::to_writer(&mut out, &entry)?;
-    }
+    std::io::copy(&mut File::open(&live_part_path)?, &mut out)?;
+    std::fs::remove_file(&live_part_path)?;
     out.write_all(b"]")?;
     field(&mut out, "weak")?;
     serde_json::to_writer(&mut out, &weak_entries)?;
@@ -880,7 +884,7 @@ fn run(args: Args) -> Result<(), BoxError> {
     }
     out.write_all(b"]")?;
     field(&mut out, "stage_ms")?;
-    stage_ms.write_json(&mut out)?;
+    stages.write_json(&mut out)?;
     field(&mut out, "tag_size")?;
     serde_json::to_writer(&mut out, &side)?;
     field(&mut out, "tags")?;
@@ -985,6 +989,140 @@ fn grey_view(pixels: &[u8], width: usize, height: usize) -> BorrowedLuma<'_> {
     BorrowedLuma::grey(pixels, width, height, width).expect("grey view")
 }
 
+/// One posed frame's `live` entry, as the run record writes it.
+fn live_entry(
+    l: &TrajectoryRecord,
+    estimate: &PoseEstimate,
+    aligned: bool,
+    reference: bool,
+) -> serde_json::Value {
+    let mut entry = serde_json::json!({
+        "frame": l.frame,
+        "rotation": l.pose.rotation.m,
+        "position": [l.pose.translation.x, l.pose.translation.y, l.pose.translation.z],
+        "tags": l.tags,
+        "points": l.points,
+        "rms_px": l.rms_px,
+        "source": l.source,
+        "sigma_pos": l.sigma.position_m,
+        "sigma_rot_deg": l.sigma.rotation_deg,
+        "covariance": estimate.covariance.iter().flatten().copied().collect::<Vec<f64>>(),
+    });
+    if reference {
+        let r = &estimate.reference_from_camera;
+        entry["reference_rotation"] = r.rotation.m.into();
+        entry["reference_position"] =
+            serde_json::json!([r.translation.x, r.translation.y, r.translation.z]);
+        // Before the map is aligned to the layout the pose is in the map's own frame.
+        entry["aligned"] = aligned.into();
+    }
+    if l.hyps.len() >= 2 {
+        entry["hyps"] = l
+            .hyps
+            .iter()
+            .map(|h| {
+                serde_json::json!({
+                    "position": [h.pose.translation.x, h.pose.translation.y, h.pose.translation.z],
+                    "rotation": h.pose.rotation.m,
+                    "weight": h.weight,
+                    "rms_px": h.rms_px,
+                    "kept": h.kept,
+                    "source": h.source,
+                })
+            })
+            .collect::<Vec<_>>()
+            .into();
+    }
+    if !l.why.is_empty() {
+        entry["chosen"] = l.chosen.into();
+        entry["why"] = l.why.clone().into();
+    }
+    entry
+}
+
+/// Writes the records that no map step can still edit, in frame order, as the
+/// `live` array's entries (a comma before each but the first).
+fn flush_live(
+    pending: &mut Vec<TrajectoryRecord>,
+    part: &mut impl std::io::Write,
+    estimates: &BTreeMap<usize, (PoseEstimate, bool)>,
+    reference: bool,
+    count: &mut usize,
+    sources: &mut BTreeMap<&'static str, usize>,
+) -> Result<(), BoxError> {
+    for l in pending.drain(..) {
+        let (estimate, aligned) = estimates
+            .get(&l.frame)
+            .ok_or_else(|| format!("posed frame {} has no exported estimate", l.frame))?;
+        if *count > 0 {
+            part.write_all(b",")?;
+        }
+        serde_json::to_writer(&mut *part, &live_entry(&l, estimate, *aligned, reference))?;
+        *count += 1;
+        *sources.entry(l.source).or_default() += 1;
+    }
+    Ok(())
+}
+
+/// Each stage's `(frame, ms)` samples in the order the stages first ran: the
+/// replay's own record of the mapper's per-frame stage times.
+#[derive(Default)]
+struct StageHistory {
+    names: Vec<&'static str>,
+    ms: Vec<Vec<(usize, f64)>>,
+}
+
+impl StageHistory {
+    fn record(&mut self, frame: usize, name: &'static str, ms: f64) {
+        match self.names.iter().position(|n| *n == name) {
+            Some(i) => self.ms[i].push((frame, ms)),
+            None => {
+                self.names.push(name);
+                self.ms.push(vec![(frame, ms)]);
+            }
+        }
+    }
+
+    /// Prints each stage's mean and median (stderr).
+    pub fn report(&self, frames: usize) {
+        for (name, ms) in self.names.iter().zip(&self.ms) {
+            let mut sorted: Vec<f64> = ms.iter().map(|m| m.1).collect();
+            sorted.sort_by(f64::total_cmp);
+            let total: f64 = sorted.iter().sum();
+            eprintln!(
+                "  {name:<14} mean/frame {:7.2} ms   p50 when run {:7.2} ms   runs {}",
+                total / frames as f64,
+                sorted[sorted.len() / 2],
+                ms.len()
+            );
+        }
+    }
+
+    /// Writes each stage's times as `[frame, ms]` pairs, as an object with
+    /// its keys sorted.
+    pub fn write_json(&self, out: &mut impl std::io::Write) -> Result<(), BoxError> {
+        let mut order: Vec<usize> = (0..self.names.len()).collect();
+        order.sort_by_key(|&i| self.names[i]);
+        out.write_all(b"{")?;
+        for (n, &i) in order.iter().enumerate() {
+            if n > 0 {
+                out.write_all(b",")?;
+            }
+            serde_json::to_writer(&mut *out, self.names[i])?;
+            out.write_all(b":[")?;
+            for (m, (frame, ms)) in self.ms[i].iter().enumerate() {
+                if m > 0 {
+                    out.write_all(b",")?;
+                }
+                serde_json::to_writer(&mut *out, &(frame, ms))?;
+            }
+            out.write_all(b"]")?;
+        }
+        out.write_all(b"}")?;
+        Ok(())
+    }
+}
+
 /// Parses `LIVE_EVIDENCE` ("1299,1865,400-1100") into inclusive frame ranges.
 fn parse_ranges(spec: Option<&str>) -> Vec<(usize, usize)> {
     spec.unwrap_or("")
@@ -999,7 +1137,7 @@ fn parse_ranges(spec: Option<&str>) -> Vec<(usize, usize)> {
 /// The per-frame profile: each stage's milliseconds over every frame (a frame
 /// the stage does not run in counts 0) and over the frames it runs in, as
 /// p50, p90 and max, plus the frame total over the frames the mapper ran.
-fn stage_table(stages: &StageLog, frames: usize, frame_ms: &[f64]) {
+fn stage_table(stages: &StageHistory, frames: usize, frame_ms: &[f64]) {
     fn pct(sorted: &[f64], p: f64) -> f64 {
         if sorted.is_empty() {
             return 0.0;

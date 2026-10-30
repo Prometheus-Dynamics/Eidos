@@ -804,13 +804,13 @@ fn projection(reference_from_camera: &Se3Transform) -> ProjectionMatrix3x4 {
     ])
 }
 
-/// Time per frame in each stage: the log for the breakdown, and the
-/// current frame's stages (for [`FrameOutput::stage_ms`]).
+/// The stages of the frame being processed, and the frame each one is
+/// labelled with (a map step can run for an earlier frame). Nothing is kept
+/// across frames: the caller keeps what it needs from [`FrameOutput`].
 #[derive(Default)]
-pub struct StageLog {
-    pub names: Vec<&'static str>,
-    pub ms: Vec<Vec<(usize, f64)>>,
+pub(crate) struct StageLog {
     pub current: Vec<(&'static str, f64)>,
+    pub frames: Vec<usize>,
 }
 
 impl StageLog {
@@ -824,52 +824,7 @@ impl StageLog {
 
     fn add_ms(&mut self, frame: usize, name: &'static str, ms: f64) {
         self.current.push((name, ms));
-        match self.names.iter().position(|n| *n == name) {
-            Some(i) => self.ms[i].push((frame, ms)),
-            None => {
-                self.names.push(name);
-                self.ms.push(vec![(frame, ms)]);
-            }
-        }
-    }
-
-    /// Prints each stage's mean and median (stderr).
-    pub fn report(&self, frames: usize) {
-        for (name, ms) in self.names.iter().zip(&self.ms) {
-            let mut sorted: Vec<f64> = ms.iter().map(|m| m.1).collect();
-            sorted.sort_by(f64::total_cmp);
-            let total: f64 = sorted.iter().sum();
-            eprintln!(
-                "  {name:<14} mean/frame {:7.2} ms   p50 when run {:7.2} ms   runs {}",
-                total / frames as f64,
-                sorted[sorted.len() / 2],
-                ms.len()
-            );
-        }
-    }
-
-    /// Writes each stage's times as `[frame, ms]` pairs, as an object with
-    /// its keys sorted.
-    pub fn write_json(&self, out: &mut impl std::io::Write) -> Result<(), BoxError> {
-        let mut order: Vec<usize> = (0..self.names.len()).collect();
-        order.sort_by_key(|&i| self.names[i]);
-        out.write_all(b"{")?;
-        for (n, &i) in order.iter().enumerate() {
-            if n > 0 {
-                out.write_all(b",")?;
-            }
-            serde_json::to_writer(&mut *out, self.names[i])?;
-            out.write_all(b":[")?;
-            for (m, (frame, ms)) in self.ms[i].iter().enumerate() {
-                if m > 0 {
-                    out.write_all(b",")?;
-                }
-                serde_json::to_writer(&mut *out, &(frame, ms))?;
-            }
-            out.write_all(b"]")?;
-        }
-        out.write_all(b"}")?;
-        Ok(())
+        self.frames.push(frame);
     }
 }
 
@@ -1756,7 +1711,7 @@ fn kept_solution(problem: &PoseProblem, rms_px: f64, keep: &[bool]) -> Solution 
 
 /// One frame's record in the live trajectory, in the map's own frame (as
 /// the run record writes it; [`PoseEstimate`] is the reference-frame output).
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct TrajectoryRecord {
     pub frame: usize,
     pub pose: Se3Transform,
@@ -1810,7 +1765,9 @@ struct FrontEnd {
     back_out: Vec<SparseFlowObservation>,
     guesses: Vec<MotionPoint>,
     tracks: Vec<Track>,
-    live: Vec<TrajectoryRecord>,
+    /// The trajectory records a window step may still edit: the last two, and
+    /// those of frames with a pending window apply (see `process`).
+    live: VecDeque<TrajectoryRecord>,
     keyframe_sightings: BTreeMap<usize, Vec<Sighting>>,
     prev: Option<Arc<FrameLease>>,
     corners_buf: Vec<KeyPoint>,
@@ -1821,8 +1778,11 @@ struct FrontEnd {
     alternates: Vec<(&'static str, Se3Transform)>,
     starts: Vec<MotionPoint>,
     flow_out: Vec<SparseFlowObservation>,
-    frame_ms: Vec<f64>,
+    /// This frame's total time in `process`, milliseconds.
+    frame_ms: f64,
     stages: StageLog,
+    /// Records of earlier frames that a window step edited this call.
+    revised: Vec<(usize, Se3Transform)>,
     brief: Brief,
     pending_desc: Vec<KeyPoint>,
     reloc_corners: Vec<KeyPoint>,
@@ -2088,7 +2048,7 @@ impl LiveMapper {
                     ..SparseLucasKanadeConfig::default()
                 }),
                 tracks: Vec::new(),
-                live: Vec::new(),
+                live: VecDeque::new(),
                 weak: None,
                 weak_last: None,
                 map_drift: [0.0; 6],
@@ -2106,8 +2066,9 @@ impl LiveMapper {
                 back_pts: Vec::new(),
                 back_out: Vec::new(),
                 guesses: Vec::new(),
-                frame_ms: Vec::new(),
+                frame_ms: 0.0,
                 stages: StageLog::new(),
+                revised: Vec::new(),
                 brief: Brief::new(BriefConfig::default()),
                 pending_desc: Vec::new(),
                 reloc_corners: Vec::new(),
@@ -2212,6 +2173,8 @@ impl LiveMapper {
         }
         let frame = self.front.frame;
         self.front.stages.current.clear();
+        self.front.stages.frames.clear();
+        self.front.revised.clear();
         self.map.delta.clear();
         let provided = input.pyramid.map(|views| Provided {
             views,
@@ -2230,6 +2193,26 @@ impl LiveMapper {
         self.map.seq += 1;
         self.map.delta.seq = self.map.seq;
         self.map.delta.run_id = self.map.run_id;
+        // A record stays while a pending window apply may still edit it; the
+        // last two always stay (the constant velocity and the anchor read them).
+        let oldest_edit = self
+            .map
+            .jobs
+            .iter()
+            .filter_map(|job| match job {
+                MapJob::WindowApply { frame } => Some(*frame),
+                _ => None,
+            })
+            .min();
+        while self.front.live.len() > 2
+            && self
+                .front
+                .live
+                .front()
+                .is_some_and(|l| oldest_edit.is_none_or(|edit| l.frame < edit))
+        {
+            self.front.live.pop_front();
+        }
         Ok(self.output(frame, input.t_ns))
     }
 
@@ -3677,7 +3660,7 @@ impl LiveMapper {
                 .filter(|w| frame - w.frame <= LONE_ANCHOR_FRAMES)
                 .map(|w| w.pose)
                 .or_else(|| {
-                    live.last()
+                    live.back()
                         .filter(|l| frame - l.frame <= LONE_ANCHOR_FRAMES)
                         .map(|l| l.pose)
                 });
@@ -3847,7 +3830,7 @@ impl LiveMapper {
                     (true, _) => "features only",
                 };
             }
-            live.push(TrajectoryRecord {
+            live.push_back(TrajectoryRecord {
                 frame,
                 pose,
                 tags: tags_in_view.clone(),
@@ -3923,8 +3906,8 @@ impl LiveMapper {
             ref mut prev,
             ref mut corners_buf,
             ref mut taken,
-            ref mut frame_ms,
             ref mut stages,
+            ref mut frame_ms,
             ref mut detected,
             ref mut detected_frame,
             ..
@@ -3994,7 +3977,7 @@ impl LiveMapper {
         }
         stages.add(frame, "new corners", t_new);
         *prev = Some(current);
-        frame_ms.push(tick.elapsed().as_secs_f64() * 1e3);
+        *frame_ms = tick.elapsed().as_secs_f64() * 1e3;
 
         let (next, state, anchor) = align_to_layout(reference.as_ref(), tags);
         let placement = anchor.and_then(|id| {
@@ -4069,7 +4052,7 @@ impl LiveMapper {
     /// The frame's output: its status, its pose in the reference frame, the
     /// map's alignment, the timings and the delta.
     fn output(&self, frame: usize, t_ns: i64) -> FrameOutput<'_> {
-        let live = self.front.live.last().filter(|l| l.frame == frame);
+        let live = self.front.live.back().filter(|l| l.frame == frame);
         let status = match live {
             Some(l) => Status {
                 state: if l.source.contains("relocalized") {
@@ -4087,7 +4070,7 @@ impl LiveMapper {
                 },
             },
             None => Status {
-                state: match self.front.live.last() {
+                state: match self.front.live.back() {
                     // A pending candidate is a relocalization in progress: lost.
                     _ if self.front.reloc_candidate.is_some() => TrackingState::Lost,
                     None => TrackingState::Bootstrapping,
@@ -4126,7 +4109,10 @@ impl LiveMapper {
             calibration: self.calibration_info,
             alignment: self.map.alignment,
             stage_ms: &self.front.stages.current,
-            total_ms: self.front.frame_ms.last().copied().unwrap_or(0.0),
+            stage_frames: &self.front.stages.frames,
+            record: live,
+            revised: &self.front.revised,
+            total_ms: self.front.frame_ms,
             map_ms,
             pending_map: self.map.jobs.len(),
             delta: &self.map.delta,
@@ -4460,6 +4446,7 @@ impl LiveMapper {
             tag_iterations: TAG_MAP_ITERATIONS,
             warm: false,
         };
+        self.front.revised.clear();
         run_map_jobs(&mut self.map, &mut self.front, &ctx, None).expect("map work finishes");
         let snap = self.snapshot();
         let points = self
@@ -4478,8 +4465,7 @@ impl LiveMapper {
         MapRun {
             frames: self.front.frame,
             ba_ms: self.map.ba_ms,
-            frame_ms: self.front.frame_ms,
-            live: self.front.live,
+            revised: self.front.revised,
             loop_closures: self.front.loop_closures,
             loop_edges: self.front.loop_edges,
             map_runs: self.map.map_runs,
@@ -4489,7 +4475,6 @@ impl LiveMapper {
             points,
             refined: snap.trajectory,
             tags: snap.tags,
-            stage_ms: self.front.stages,
             evidence: self.front.evidence,
             failures: self.front.failures,
             relocalized: self.front.relocalized,
@@ -5325,6 +5310,7 @@ fn window_apply(
         ref mut tracks,
         ref mut live,
         ref mut stages,
+        ref mut revised,
         ref keyframe_sightings,
         ..
     } = *front;
@@ -5405,6 +5391,7 @@ fn window_apply(
         }
         if let Some(l) = live.iter_mut().rev().find(|l| l.frame == frame) {
             l.pose = poses[&frame];
+            revised.push((frame, l.pose));
         }
     }
     *ba_built = false;
@@ -5669,11 +5656,11 @@ fn tag_map(
 pub struct MapRun {
     /// Frames processed.
     pub frames: usize,
-    /// Milliseconds of each window bundle adjustment, and of each frame.
+    /// Milliseconds of each window bundle adjustment.
     pub ba_ms: Vec<f64>,
-    pub frame_ms: Vec<f64>,
-    /// The live trajectory: one record per frame that got a pose.
-    pub live: Vec<TrajectoryRecord>,
+    /// Edits to earlier frames' trajectory records made by the final map
+    /// steps (see [`FrameOutput::revised`]).
+    pub revised: Vec<(usize, Se3Transform)>,
     /// `(from, to, miss_m)` per loop closure, and the pose-graph edges.
     pub loop_closures: Vec<(usize, usize, f64)>,
     pub loop_edges: Vec<(usize, usize, bool, f64)>,
@@ -5688,7 +5675,6 @@ pub struct MapRun {
     pub points: Vec<PointRecord>,
     pub refined: Vec<PosedFrame>,
     pub tags: Vec<TagRecord>,
-    pub stage_ms: StageLog,
     pub evidence: Vec<serde_json::Value>,
     pub failures: BTreeMap<&'static str, usize>,
     pub relocalized: usize,

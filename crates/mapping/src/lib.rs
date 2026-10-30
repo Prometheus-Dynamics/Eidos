@@ -26,4 +26,4 @@ pub use mapfile::{
     Covariance6, DESCRIPTOR_BYTES, FileKeyframe, FilePoint, FileTag, MAP_FILE_MAGIC,
     MAP_FILE_VERSION, MapFile,
 };
-pub use mapper::{LiveMapper, MapRun, OnlineRun, StageLog, TrajectoryRecord};
+pub use mapper::{LiveMapper, MapRun, OnlineRun, TrajectoryRecord};
