@@ -157,7 +157,6 @@ struct Run {
     block: usize,
     /// The next volume block the carving looks at.
     carve: usize,
-    last_run: Option<([i32; 3], [i32; 3])>,
     max_depth_seen: f32,
     report: IntegrationReport,
 }
@@ -349,7 +348,6 @@ impl TsdfIntegrator {
         let origin = self.run.origin;
         let stride = config.allocation_stride;
         let mut report = self.run.report;
-        let mut last_run = self.run.last_run;
         let mut max_depth_seen = self.run.max_depth_seen;
         let visit = &mut self.visit;
         let pass = volume.pass;
@@ -405,7 +403,7 @@ impl TsdfIntegrator {
             {
                 continue;
             }
-            let mut list = |coords: [i32; 3]| match volume.block_index(coords) {
+            let list = |coords: [i32; 3]| match volume.block_index(coords) {
                 Some(index) => {
                     if volume.stamp[index] != pass {
                         volume.stamp[index] = pass;
@@ -421,33 +419,11 @@ impl TsdfIntegrator {
                     None => report.dropped_blocks += 1,
                 },
             };
-            let (first, last) = (a.map(floor_i32), b.map(floor_i32));
-            if (0..3).all(|i| (first[i] - last[i]).abs() <= 1) {
-                // Ends in neighbouring blocks: list every block of the
-                // box they span (at most 2x2x2), which holds the
-                // segment, and which the previous pixel listed already
-                // when its segment ended in the same two blocks. (At
-                // most a few blocks beside the band come in extra.)
-                if last_run == Some((first, last)) {
-                    continue;
-                }
-                last_run = Some((first, last));
-                let lo = [0, 1, 2].map(|i| first[i].min(last[i]));
-                let hi = [0, 1, 2].map(|i| first[i].max(last[i]));
-                for z in lo[2]..=hi[2] {
-                    for y in lo[1]..=hi[1] {
-                        for x in lo[0]..=hi[0] {
-                            list([x, y, z]);
-                        }
-                    }
-                }
-            } else {
-                last_run = None;
-                walk_blocks(a, b, list);
-            }
+            // The blocks the segment crosses, exactly: the blocks it only
+            // grazes at a corner are not visited.
+            walk_blocks(a, b, list);
         }
         self.run.report = report;
-        self.run.last_run = last_run;
         self.run.max_depth_seen = max_depth_seen;
     }
 
