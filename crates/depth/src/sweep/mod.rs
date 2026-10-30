@@ -409,7 +409,6 @@ pub struct PlaneSweep {
     word_tmp: Vec<u64>,
     up_grey: Vec<u8>,
     distances: Vec<u16>,
-    row_sums: Vec<u8>,
     /// Per box sum, its cost on the 0..255 scale.
     scale: Vec<u16>,
     carry: Vec<i16>,
@@ -454,8 +453,8 @@ pub struct PlaneSweep {
     needed: RowSpans,
     warp: RowSpans,
     scratch_spans: Vec<(usize, usize)>,
-    box_cols: Vec<u32>,
-    box_acc: Vec<u32>,
+    box_cols: Vec<u16>,
+    box_acc: Vec<u16>,
     /// Cost evaluations so far in this call (see [`SweepReport::plane_pairs`]).
     evaluated: usize,
     coarse_tmp: Vec<u8>,
@@ -1531,6 +1530,24 @@ impl PlaneSweep {
                     let (a, b) = (self.row_nodes[i], self.row_nodes[i + 1]);
                     let span = (cell_x1 - cell_x0).max(1) as f32;
                     let step = [(b[0] - a[0]) / span, (b[1] - a[1]) / span];
+                    // The position is monotonic along the cell, so where both
+                    // ends sample inside the image away from its last row and
+                    // column, every pixel between does: no checks, no clamps.
+                    let interior = |x: usize| {
+                        let t = (x - cell_x0) as f32;
+                        let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
+                        px >= 0.0 && py >= 0.0 && px < max_x && py < max_y
+                    };
+                    if xa < xb && interior(xa) && interior(xb - 1) {
+                        let dst = &mut self.padded[warped_row + xa..warped_row + xb];
+                        for (x, d) in (xa..xb).zip(dst) {
+                            let t = (x - cell_x0) as f32;
+                            let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
+                            *d = sample_interior(data, image_stride, px, py);
+                        }
+                        self.seen[y * width + xa..y * width + xb].fill(true);
+                        continue;
+                    }
                     for x in xa..xb {
                         let t = (x - cell_x0) as f32;
                         let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
@@ -1572,7 +1589,6 @@ impl PlaneSweep {
             bits,
             &self.needed,
             rows,
-            &mut self.row_sums,
             &mut self.distances,
         );
     }
@@ -1924,6 +1940,28 @@ fn sample_raw(data: &[u8], stride: usize, (width, height): (usize, usize), x: f3
         y0 = height - 2;
         fy = 256;
     }
+    bilinear(data, stride, x0, y0, fx, fy)
+}
+
+/// [`sample_raw`] at a position at least a pixel inside the last column and
+/// row (`x < width - 1`, `y < height - 1`), with no clamp.
+#[inline(always)]
+fn sample_interior(data: &[u8], stride: usize, x: f32, y: f32) -> u8 {
+    let (xi, yi) = ((x * 256.0) as u32, (y * 256.0) as u32);
+    bilinear(
+        data,
+        stride,
+        (xi >> 8) as usize,
+        (yi >> 8) as usize,
+        xi & 255,
+        yi & 255,
+    )
+}
+
+/// The bilinear sample at `(x0, y0)` plus the 8-bit fractions `fx`, `fy`
+/// (256: the far pixel).
+#[inline(always)]
+fn bilinear(data: &[u8], stride: usize, x0: usize, y0: usize, fx: u32, fy: u32) -> u8 {
     let at = y0 * stride + x0;
     let top = u32::from(data[at]) * (256 - fx) + u32::from(data[at + 1]) * fx;
     let bottom = u32::from(data[at + stride]) * (256 - fx) + u32::from(data[at + stride + 1]) * fx;

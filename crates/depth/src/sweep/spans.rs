@@ -80,6 +80,14 @@ impl RowSpans {
     ) {
         self.clear();
         for y in 0..height {
+            // A window whose entering row is the one that left holds the same
+            // rows as the last: the same spans (tiles make this the rule).
+            if y > rows && y + rows < height && src.row(y + rows) == src.row(y - rows - 1) {
+                let last = self.rows[y - 1]..self.rows[y];
+                self.spans.extend_from_within(last);
+                self.end_row();
+                continue;
+            }
             scratch.clear();
             for yy in y.saturating_sub(rows)..=(y + rows).min(height - 1) {
                 for &(a, b) in src.row(yy) {
@@ -143,5 +151,41 @@ mod tests {
         assert_eq!(out.row(0), &[(0, 9)][..]);
         assert_eq!(out.row(1), &[(0, 9)][..]);
         assert_eq!(out.row(2), &[(4, 9)][..]);
+    }
+
+    #[test]
+    fn dilation_of_tiles_matches_the_pixel_mask() {
+        // Tiles of 4 on a 37 x 29 frame, on at random: the dilated spans are
+        // the pixels within the rows and columns of an on pixel.
+        let (width, height, tile) = (37usize, 29usize, 4usize);
+        let (tiles_x, tiles_y) = (width.div_ceil(tile), height.div_ceil(tile));
+        let mut seed = 0x2545_f491_u32;
+        for _ in 0..20 {
+            let tile_on: Vec<bool> = (0..tiles_x * tiles_y)
+                .map(|_| {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 17;
+                    seed ^= seed << 5;
+                    seed.is_multiple_of(3)
+                })
+                .collect();
+            let mut src = RowSpans::default();
+            src.set_tiles(&tile_on, tiles_x, tile, width, height);
+            for (rows, cols) in [(0, 0), (2, 2), (3, 5), (5, 3)] {
+                let mut out = RowSpans::default();
+                out.dilate_from(&src, rows, cols, width, height, &mut Vec::new());
+                for y in 0..height {
+                    for x in 0..width {
+                        let expected =
+                            (y.saturating_sub(rows)..=(y + rows).min(height - 1)).any(|yy| {
+                                (x.saturating_sub(cols)..=(x + cols).min(width - 1))
+                                    .any(|xx| tile_on[(yy / tile) * tiles_x + xx / tile])
+                            });
+                        let got = out.row(y).iter().any(|&(a, b)| a <= x && x < b);
+                        assert_eq!(got, expected, "({x}, {y}) rows {rows} cols {cols}");
+                    }
+                }
+            }
+        }
     }
 }

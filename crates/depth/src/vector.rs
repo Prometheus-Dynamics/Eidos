@@ -29,7 +29,6 @@ pub(crate) fn census_distances(
     bits: u16,
     spans: &RowSpans,
     rows: core::ops::Range<usize>,
-    _acc: &mut Vec<u8>,
     out: &mut Vec<u16>,
 ) {
     let stride = width + 2 * radius;
@@ -368,7 +367,6 @@ mod tests {
                 let bits = planes as u16;
                 let mut scalar_out = vec![7u16; width * height];
                 let mut vector_out = vec![7u16; width * height];
-                let (mut a, mut b) = (Vec::new(), Vec::new());
                 census_distances_scalar(
                     &reference,
                     &padded,
@@ -379,7 +377,6 @@ mod tests {
                     bits,
                     &spans,
                     0..height,
-                    &mut a,
                     &mut scalar_out,
                 );
                 census_distances(
@@ -392,7 +389,6 @@ mod tests {
                     bits,
                     &spans,
                     0..height,
-                    &mut b,
                     &mut vector_out,
                 );
                 assert_eq!(scalar_out, vector_out, "{width}x{height} radius {radius}");

@@ -123,9 +123,9 @@ pub(crate) fn census_words(
     }
 }
 
-/// The pixels per chunk a census span is computed in (see
+/// The pixels a census chunk computes at once (see
 /// [`census_distances_scalar`]).
-const CHUNK: usize = 32;
+const CHUNK: usize = 16;
 
 /// The census Hamming distance per pixel of a padded warped image against
 /// the reference's census planes ([`census_planes`]), into `out`: the number
@@ -145,7 +145,6 @@ pub(crate) fn census_distances_scalar(
     bits: u16,
     spans: &RowSpans,
     rows: core::ops::Range<usize>,
-    acc: &mut Vec<u8>,
     out: &mut Vec<u16>,
 ) {
     let stride = width + 2 * radius;
@@ -157,39 +156,96 @@ pub(crate) fn census_distances_scalar(
         shifts[count] = dy * stride as isize + dx;
         count += 1;
     }
-    // The census has at most 48 bits, so a byte per row sum is exact. Each
-    // span is computed in whole chunks of CHUNK pixels: the planes' loops
-    // then run without a scalar tail, and the pixels past a span's end are
-    // computed too (the box sums never read them).
+    let shifts = &shifts[..count];
+    let plane_len = width * height;
+    // A span is computed in chunks of CHUNK pixels from its start, the last
+    // one ending at the span's end (it may start before the span, inside the
+    // row); a row narrower than a chunk goes pixel by pixel. Only the span's
+    // own pixels are written.
     for y in rows {
+        let centre_row = (y + radius) * stride + radius;
         for &(sx0, sx1) in spans.row(y) {
-            let x0 = sx0 & !(CHUNK - 1);
-            let x1 = sx1.next_multiple_of(CHUNK).min(width);
-            let len = x1 - x0;
-            acc.clear();
-            acc.resize(len, 0);
-            let centre_at = (y + radius) * stride + radius + x0;
-            let centre = &padded[centre_at..][..len];
-            for (plane, &shift) in shifts[..count].iter().enumerate() {
-                let from = (centre_at as isize + shift) as usize;
-                let neighbour = &padded[from..][..len];
-                let refs = &reference[(plane * height + y) * width + x0..][..len];
-                for (((d, &r), &n), &c) in acc.iter_mut().zip(refs).zip(neighbour).zip(centre) {
-                    *d += r ^ u8::from(n < c);
+            if width < CHUNK {
+                for x in sx0..sx1 {
+                    let sum = census_sums::<1>(
+                        reference,
+                        padded,
+                        shifts,
+                        plane_len,
+                        centre_row,
+                        y * width,
+                        x,
+                    );
+                    let at = y * width + x;
+                    write_distances(&mut out[at..at + 1], &seen[at..at + 1], bits, &sum);
                 }
+                continue;
             }
-            // Only the span's own pixels are written (the chunk's others are
-            // computed and dropped, as the contract of the kernel says).
-            let dst = &mut out[y * width + sx0..y * width + sx1];
-            let sums = &acc[sx0 - x0..sx1 - x0];
-            for ((d, &a), &s) in dst
-                .iter_mut()
-                .zip(sums)
-                .zip(&seen[y * width + sx0..y * width + sx1])
-            {
-                *d = if s { u16::from(a) } else { bits };
+            let mut x = sx0;
+            while x < sx1 {
+                let start = if x + CHUNK <= sx1 {
+                    x
+                } else {
+                    sx1.max(CHUNK) - CHUNK
+                };
+                let sum = census_sums::<CHUNK>(
+                    reference,
+                    padded,
+                    shifts,
+                    plane_len,
+                    centre_row,
+                    y * width,
+                    start,
+                );
+                let to = sx1.min(x + CHUNK);
+                let at = y * width;
+                write_distances(
+                    &mut out[at + x..at + to],
+                    &seen[at + x..at + to],
+                    bits,
+                    &sum[x - start..],
+                );
+                x += CHUNK;
             }
         }
+    }
+}
+
+/// The census distances of the `N` pixels from `x` of a row (`centre_row`
+/// its first pixel in the padded image, `row` in the reference planes). At
+/// most 48 bits per census, so a byte per sum is exact.
+#[inline(always)]
+fn census_sums<const N: usize>(
+    reference: &[u8],
+    padded: &[u8],
+    shifts: &[isize],
+    plane_len: usize,
+    centre_row: usize,
+    row: usize,
+    x: usize,
+) -> [u8; N] {
+    let centre_at = centre_row + x;
+    let centre: &[u8; N] = padded[centre_at..][..N].try_into().unwrap();
+    let mut sum = [0u8; N];
+    for (plane, &shift) in shifts.iter().enumerate() {
+        let neighbour: &[u8; N] = padded[(centre_at as isize + shift) as usize..][..N]
+            .try_into()
+            .unwrap();
+        let refs: &[u8; N] = reference[plane * plane_len + row + x..][..N]
+            .try_into()
+            .unwrap();
+        for i in 0..N {
+            sum[i] += refs[i] ^ u8::from(neighbour[i] < centre[i]);
+        }
+    }
+    sum
+}
+
+/// The census sums `sums` into `out`, `bits` where unseen.
+#[inline(always)]
+fn write_distances(out: &mut [u16], seen: &[bool], bits: u16, sums: &[u8]) {
+    for ((d, &a), &s) in out.iter_mut().zip(sums).zip(seen) {
+        *d = if s { u16::from(a) } else { bits };
     }
 }
 
@@ -216,7 +272,7 @@ pub(crate) fn box_span_sums(
     height: usize,
     radius: usize,
     spans: &RowSpans,
-    cols: &mut Vec<u32>,
+    cols: &mut Vec<u16>,
     out: &mut Vec<u16>,
 ) {
     out.resize(width * height, 0);
@@ -240,12 +296,12 @@ pub(crate) fn box_span_sums(
                 if inside {
                     let window = &src[row + x0 - radius..row + x1 + radius];
                     for (c, &v) in cols.iter_mut().zip(window) {
-                        *c += u32::from(v);
+                        *c += v;
                     }
                 } else {
                     for (j, c) in cols.iter_mut().enumerate() {
                         let x = (x0 as isize - r + j as isize).clamp(0, w - 1) as usize;
-                        *c += u32::from(src[row + x]);
+                        *c += src[row + x];
                     }
                 }
             }
@@ -255,7 +311,7 @@ pub(crate) fn box_span_sums(
             dst.fill(0);
             for k in 0..=2 * radius {
                 for (d, &c) in dst.iter_mut().zip(&cols[k..]) {
-                    *d += c as u16;
+                    *d += c;
                 }
             }
         }
@@ -273,8 +329,8 @@ pub(crate) fn box_merge_seen(
     height: usize,
     radius: usize,
     spans: &RowSpans,
-    cols: &mut Vec<u32>,
-    acc: &mut Vec<u32>,
+    cols: &mut Vec<u16>,
+    acc: &mut Vec<u16>,
     seen: &[bool],
     scale: &[u16],
     counts: &mut [u8],
@@ -290,7 +346,7 @@ pub(crate) fn box_merge_seen(
             acc.resize(len_out, 0);
             if radius == 0 {
                 for (a, &v) in acc.iter_mut().zip(&src[base + x0..base + x1]) {
-                    *a = u32::from(v);
+                    *a = v;
                 }
             } else {
                 let len = len_out + 2 * radius;
@@ -302,12 +358,12 @@ pub(crate) fn box_merge_seen(
                     if inside {
                         let window = &src[row + x0 - radius..row + x1 + radius];
                         for (c, &v) in cols.iter_mut().zip(window) {
-                            *c += u32::from(v);
+                            *c += v;
                         }
                     } else {
                         for (j, c) in cols.iter_mut().enumerate() {
                             let x = (x0 as isize - r + j as isize).clamp(0, w - 1) as usize;
-                            *c += u32::from(src[row + x]);
+                            *c += src[row + x];
                         }
                     }
                 }
