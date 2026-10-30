@@ -988,7 +988,9 @@ impl DenseMapper {
     /// a freeze of a full submap, and a mesh emit when `mesh_hz` allows. With
     /// a budget each is run in steps until the budget is spent. The emit
     /// comes out with [`take_emit`](Self::take_emit). At `end_frame` (see
-    /// [`DenseConfig::end_frame`]) the stream's tail is flushed.
+    /// [`DenseConfig::end_frame`]) the stream's tail is flushed, and every
+    /// keyframe it leaves runs in that tick (whatever the budget), then the
+    /// emit.
     pub fn push(
         &mut self,
         grey: &BorrowedLuma<'_>,
@@ -1066,8 +1068,10 @@ impl DenseMapper {
         self.apply_pending_calibration();
         let mut report = PushReport::default();
         let mut counted = 0.0;
+        // The stream's last frame runs every keyframe still waiting, whatever
+        // the budget: no later frame comes to share the core with.
         let budget = self.budget_ms();
-        let deadline = (budget > 0.0)
+        let deadline = (budget > 0.0 && !end_of_stream)
             .then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64(budget / 1e3));
         let mut finished = 0;
         loop {
@@ -1078,7 +1082,7 @@ impl DenseMapper {
                 continue;
             }
             if self.active.is_none()
-                && finished < KEYFRAMES_PER_TICK
+                && (end_of_stream || finished < KEYFRAMES_PER_TICK)
                 && let Some(job) = self.ready.pop_front()
             {
                 self.active = Some(Box::new(job));
@@ -1096,7 +1100,8 @@ impl DenseMapper {
                 continue;
             }
             // No keyframe work this tick: the emit, when it is due.
-            let keyframes_done = finished >= KEYFRAMES_PER_TICK || self.ready.is_empty();
+            let keyframes_done =
+                (finished >= KEYFRAMES_PER_TICK && !end_of_stream) || self.ready.is_empty();
             if keyframes_done && (self.mesh_due(t_ns) || (end_of_stream && self.dirty)) {
                 self.start_job(MeshKind::Emit, t_ns);
                 continue;

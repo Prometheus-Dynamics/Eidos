@@ -68,7 +68,12 @@ fn value_noise(x: f64, y: f64, cell: f64, seed: u32) -> f64 {
 /// Frame `index`: the near patch (|x| < 0.45, |y| < 0.3 at its depth) and
 /// the background behind it, the camera at `index * STEP_M` along x.
 fn frame(index: usize) -> Arc<FrameLease> {
-    let camera_x = index as f64 * STEP_M;
+    frame_stepped(index, STEP_M)
+}
+
+/// Frame `index` with the camera `step_m` metres per frame along x.
+fn frame_stepped(index: usize, step_m: f64) -> Arc<FrameLease> {
+    let camera_x = index as f64 * step_m;
     let (cx, cy) = (f64::from(WIDTH) / 2.0, f64::from(HEIGHT) / 2.0);
     let mut frame = FrameFixture::new(FixtureSize {
         width: WIDTH,
@@ -112,12 +117,17 @@ fn calibration() -> CameraCalibration {
 
 /// The camera pose of frame `index`: translation along x, no rotation.
 fn pose_of(index: usize) -> Se3Transform {
+    pose_stepped(index, STEP_M)
+}
+
+/// The camera pose of frame `index` with `step_m` metres per frame along x.
+fn pose_stepped(index: usize, step_m: f64) -> Se3Transform {
     Se3Transform {
         rotation: RotationMatrix3 {
             m: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
         },
         translation: Translation3 {
-            x: index as f64 * STEP_M,
+            x: index as f64 * step_m,
             y: 0.0,
             z: 0.0,
         },
@@ -618,4 +628,46 @@ fn keyframes_finish_across_calibration_refits() {
         full_size_run_refit(|i| i as f64 * 0.002, 1500, FRAME_NS_120FPS, 2.0, 20, true);
     assert!(timing.keyframes > 0, "no keyframe processed: {timing:?}");
     assert!(meshes > 0, "no mesh: {timing:?}");
+}
+
+/// A short clip ends before its keyframes have their later neighbours: 24
+/// posed frames 4 cm apart, a keyframe every 2nd frame, no budget, and the
+/// stream ends at the last frame. The end flushes every keyframe still
+/// waiting, in the same tick, so the mesh the end emits has vertices.
+#[test]
+fn a_short_clip_flushed_at_its_end_emits_a_mesh_with_vertices() {
+    const SHORT_FRAMES: usize = 24;
+    const SHORT_STEP_M: f64 = 0.04;
+    let config = DenseConfig {
+        key_every: 2,
+        end_frame: SHORT_FRAMES as u32,
+        ..test_config()
+    };
+    let mut state = DenseState::default();
+    let mut last = None;
+    let mut timing = None;
+    for index in 0..SHORT_FRAMES {
+        let mut posed = map_pose(index);
+        if let Some(estimate) = posed.estimate.as_mut() {
+            estimate.reference_from_camera = pose_stepped(index, SHORT_STEP_M);
+        }
+        let (mesh, t, _depth) = dense_map_impl(
+            frame_stepped(index, SHORT_STEP_M),
+            Arc::new(posed),
+            Some(calibration()),
+            config,
+            &mut state,
+        )
+        .expect("node tick");
+        if let Some(mesh) = mesh {
+            last = Some(mesh);
+        }
+        timing = Some(t);
+    }
+    let timing = timing.expect("timing");
+    let mesh = last.expect("no mesh at the stream's end");
+    assert_eq!(mesh.frame, SHORT_FRAMES as u64 - 1, "{timing:?}");
+    assert!(mesh.vertices > 0, "empty mesh at the end: {timing:?}");
+    assert!(timing.keyframes >= 2, "{timing:?}");
+    assert_eq!(timing.pending, 0, "{timing:?}");
 }
