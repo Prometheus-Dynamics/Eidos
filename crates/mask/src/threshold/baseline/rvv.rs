@@ -259,6 +259,48 @@ unsafe fn radius3_interior_loop(
     );
 }
 
+/// Packs `bytes` into `words`, 64 bytes per word: bit `i` of word `k` is the
+/// low bit of byte `64 * k + i`, the layout of the scalar `pack_bytes_to_bits`
+/// on each 64-byte group. `bytes` holds `words.len() * 64` bytes. The store
+/// is `vsm.v`, which writes each strip's mask bits packed, LSB first; a
+/// strip is a multiple of 8 lanes because VLMAX at e8/m8 is `VLEN`. Returns
+/// false without V, and then `words` is untouched.
+pub(crate) fn pack_bytes_to_words(bytes: &[u8], words: &mut [u64]) -> bool {
+    let n = words.len() * 64;
+    if n == 0 || !available() {
+        return n == 0;
+    }
+    assert!(bytes.len() >= n);
+    unsafe { pack_bits_loop(bytes.as_ptr(), words.as_mut_ptr().cast::<u8>(), n) };
+    true
+}
+
+#[inline(never)]
+unsafe fn pack_bits_loop(src: *const u8, dst: *mut u8, n: usize) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        "2:",
+        "vsetvli {vl}, {n}, e8, m8, ta, ma",
+        "vle8.v v8, ({src})",
+        "vand.vi v8, v8, 1",
+        "vmsne.vi v0, v8, 0",
+        "vsm.v v0, ({dst})",
+        "add {src}, {src}, {vl}",
+        "srli {t}, {vl}, 3",
+        "add {dst}, {dst}, {t}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        t = out(reg) _,
+        n = inout(reg) n => _,
+        src = inout(reg) src => _,
+        dst = inout(reg) dst => _,
+        options(nostack),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,6 +444,49 @@ mod tests {
                     let want = u8::from(window < threshold) ^ invert;
                     assert_eq!(got[k], want, "n={n} k={k} count={count}");
                 }
+            }
+        }
+    }
+
+    /// The scalar `pack_bytes_to_bits` rule on each 64-byte group: bit `i` is
+    /// the low bit of byte `i`.
+    fn pack_reference(bytes: &[u8]) -> Vec<u64> {
+        bytes
+            .chunks_exact(64)
+            .map(|group| {
+                group
+                    .iter()
+                    .enumerate()
+                    .fold(0u64, |acc, (i, &b)| acc | (u64::from(b & 1) << i))
+            })
+            .collect()
+    }
+
+    #[test]
+    fn pack_words_match_scalar_bit_pack() {
+        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+        for groups in 0..=4usize {
+            for round in 0..24 {
+                // Half the rounds are 0/1 bytes as the threshold writes them,
+                // the rest arbitrary bytes (only the low bit counts).
+                let bytes: Vec<u8> = if round % 2 == 0 {
+                    (0..groups * 64).map(|_| rng.below(2) as u8).collect()
+                } else {
+                    rng.bytes(groups * 64)
+                };
+                let mut words = vec![0xdead_beef_u64; groups];
+                let handled = pack_bytes_to_words(&bytes, &mut words);
+                if !available() {
+                    assert!(!handled || groups == 0);
+                    assert!(words.iter().all(|&w| w == 0xdead_beef) || groups == 0);
+                    continue;
+                }
+                assert!(handled);
+                assert_eq!(
+                    words,
+                    pack_reference(&bytes),
+                    "groups={groups} round={round}"
+                );
             }
         }
     }

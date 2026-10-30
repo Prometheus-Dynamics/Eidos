@@ -538,14 +538,13 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
         }
         // Bytes past `end` in the last word are stale 0/1 values of an
         // earlier span; `append_bit_runs` drops their lanes.
-        for (word, group) in bytes
-            .chunks_exact(64)
-            .take((end - x).div_ceil(64))
-            .enumerate()
-        {
+        let groups = (end - x).div_ceil(64);
+        let mut words = [0u64; CHUNK / 64];
+        pack_groups(&bytes, groups, &mut words);
+        for (word, bits) in words[..groups].iter().enumerate() {
             let base = x + word * 64;
             let lanes = (end - base).min(64);
-            crate::types::append_bit_runs(pack_bytes_to_bits(group), lanes, base, run_start, runs);
+            crate::types::append_bit_runs(*bits, lanes, base, run_start, runs);
         }
         x = end;
     }
@@ -589,6 +588,22 @@ fn radius3_interior_bytes<const STRIDE: usize>(
             .saturating_add(raise)
             .saturating_sub(lower);
         out[k] = u8::from(window < threshold) ^ invert;
+    }
+}
+
+/// Packs the first `groups` 64-byte groups of `bytes` into `words`, one word
+/// per group. The RVV kernel does all of them with mask stores when V is
+/// present; otherwise each group goes through [`pack_bytes_to_bits`].
+#[inline(always)]
+fn pack_groups(bytes: &[u8], groups: usize, words: &mut [u64]) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        if super::rvv::pack_bytes_to_words(&bytes[..groups * 64], &mut words[..groups]) {
+            return;
+        }
+    }
+    for (word, group) in bytes.chunks_exact(64).take(groups).enumerate() {
+        words[word] = pack_bytes_to_bits(group);
     }
 }
 
