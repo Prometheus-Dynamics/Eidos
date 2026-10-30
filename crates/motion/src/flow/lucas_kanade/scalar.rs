@@ -131,31 +131,49 @@ pub(super) fn difference_window(
 /// bits: eight products of magnitude at most `8192 * 8192` stay below `2^31`.
 const DOT_BLOCK: usize = 8;
 
-/// The exact sum of products `a[i] * b[i]`, for values of magnitude at most
-/// 8192 (the kernels' scale: Scharr derivatives and window values reach
-/// 8160). Blocks of [`DOT_BLOCK`] products sum in 32 bits, which the
-/// compiler vectorizes; the blocks add up in 64 bits.
+/// The Gram sums of two windows, `(a . a, a . b, b . b)`, one pass over both.
+/// Values are at most 8192 in magnitude, so blocks of [`DOT_BLOCK`] products
+/// sum exactly in 32 bits.
 #[inline]
-pub(super) fn dot(a: &[i16], b: &[i16]) -> i64 {
-    debug_assert!(a.iter().chain(b).all(|v| v.unsigned_abs() <= 8192));
-    let mut total = 0i64;
-    let (a_blocks, b_blocks) = (a.chunks_exact(DOT_BLOCK), b.chunks_exact(DOT_BLOCK));
-    let (a_tail, b_tail) = (a_blocks.remainder(), b_blocks.remainder());
-    for (x, y) in a_blocks.zip(b_blocks) {
-        let mut block = 0i32;
+pub(super) fn gram(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
+    let (mut xx, mut xy, mut yy) = (0i64, 0i64, 0i64);
+    for (x, y) in a.chunks(DOT_BLOCK).zip(b.chunks(DOT_BLOCK)) {
+        let (mut bxx, mut bxy, mut byy) = (0i32, 0i32, 0i32);
         for (&p, &q) in x.iter().zip(y) {
-            block += p as i32 * q as i32;
+            let (p, q) = (p as i32, q as i32);
+            bxx += p * p;
+            bxy += p * q;
+            byy += q * q;
         }
-        total += block as i64;
+        xx += bxx as i64;
+        xy += bxy as i64;
+        yy += byy as i64;
     }
-    for (&p, &q) in a_tail.iter().zip(b_tail) {
-        total += p as i64 * q as i64;
-    }
-    total
+    (xx, xy, yy)
 }
 
-/// The exact sum of absolute values, in blocks of [`DOT_BLOCK`] as in
-/// [`dot`].
+/// The sums `(a . x, a . y)` of one window against two others, one pass over
+/// `a`, blocked as in [`gram`].
+#[inline]
+pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
+    let (mut sx, mut sy) = (0i64, 0i64);
+    for ((ca, cx), cy) in a
+        .chunks(DOT_BLOCK)
+        .zip(x.chunks(DOT_BLOCK))
+        .zip(y.chunks(DOT_BLOCK))
+    {
+        let (mut bx, mut by) = (0i32, 0i32);
+        for ((&p, &u), &v) in ca.iter().zip(cx).zip(cy) {
+            bx += p as i32 * u as i32;
+            by += p as i32 * v as i32;
+        }
+        sx += bx as i64;
+        sy += by as i64;
+    }
+    (sx, sy)
+}
+
+/// The exact sum of absolute values, in blocks of [`DOT_BLOCK`].
 #[inline]
 pub(super) fn abs_sum(a: &[i16]) -> i64 {
     let blocks = a.chunks_exact(DOT_BLOCK);

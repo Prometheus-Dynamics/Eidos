@@ -209,31 +209,73 @@ fn flush(lanes: __m128i, total: &mut i64) {
     *total += buf.iter().map(|&v| v as i64).sum::<i64>();
 }
 
-/// The exact sum of products `a[i] * b[i]`, for values of magnitude at most
-/// 8192 (see [`scalar::dot`]).
-pub(super) fn dot(a: &[i16], b: &[i16]) -> i64 {
+/// The Gram sums of two windows (see [`scalar::gram`]), one pass.
+pub(super) fn gram(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     let n = a.len().min(b.len());
-    let (a, b) = (&a[..n], &b[..n]);
-    let mut total = 0i64;
-    let mut acc = zero();
+    let (mut xx, mut xy, mut yy) = (0i64, 0i64, 0i64);
+    let (mut axx, mut axy, mut ayy) = (zero(), zero(), zero());
     let mut pending = 0;
     let mut x = 0;
     while x + 8 <= n {
+        let (va, vb) = (load8_i16(&a[x..]), load8_i16(&b[x..]));
         // SAFETY: SSE2 is the x86-64 baseline.
-        acc = unsafe { _mm_add_epi32(acc, _mm_madd_epi16(load8_i16(&a[x..]), load8_i16(&b[x..]))) };
+        unsafe {
+            axx = _mm_add_epi32(axx, _mm_madd_epi16(va, va));
+            axy = _mm_add_epi32(axy, _mm_madd_epi16(va, vb));
+            ayy = _mm_add_epi32(ayy, _mm_madd_epi16(vb, vb));
+        }
         x += 8;
         pending += 1;
         if pending == FLUSH_VECTORS {
-            flush(acc, &mut total);
-            acc = zero();
+            flush(axx, &mut xx);
+            flush(axy, &mut xy);
+            flush(ayy, &mut yy);
+            (axx, axy, ayy) = (zero(), zero(), zero());
             pending = 0;
         }
     }
-    flush(acc, &mut total);
+    flush(axx, &mut xx);
+    flush(axy, &mut xy);
+    flush(ayy, &mut yy);
     for i in x..n {
-        total += a[i] as i64 * b[i] as i64;
+        xx += a[i] as i64 * a[i] as i64;
+        xy += a[i] as i64 * b[i] as i64;
+        yy += b[i] as i64 * b[i] as i64;
     }
-    total
+    (xx, xy, yy)
+}
+
+/// The sums `(a . x, a . y)` of one window against two others (see
+/// [`scalar::dot2`]), one pass over `a`.
+pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
+    let n = a.len().min(x.len()).min(y.len());
+    let (mut sx, mut sy) = (0i64, 0i64);
+    let (mut acc_x, mut acc_y) = (zero(), zero());
+    let mut pending = 0;
+    let mut i = 0;
+    while i + 8 <= n {
+        let va = load8_i16(&a[i..]);
+        // SAFETY: SSE2 is the x86-64 baseline.
+        unsafe {
+            acc_x = _mm_add_epi32(acc_x, _mm_madd_epi16(va, load8_i16(&x[i..])));
+            acc_y = _mm_add_epi32(acc_y, _mm_madd_epi16(va, load8_i16(&y[i..])));
+        }
+        i += 8;
+        pending += 1;
+        if pending == FLUSH_VECTORS {
+            flush(acc_x, &mut sx);
+            flush(acc_y, &mut sy);
+            (acc_x, acc_y) = (zero(), zero());
+            pending = 0;
+        }
+    }
+    flush(acc_x, &mut sx);
+    flush(acc_y, &mut sy);
+    for k in i..n {
+        sx += a[k] as i64 * x[k] as i64;
+        sy += a[k] as i64 * y[k] as i64;
+    }
+    (sx, sy)
 }
 
 /// The exact sum of absolute values.
@@ -423,8 +465,12 @@ mod tests {
                 assert_eq!(got, want, "difference_window size {size}");
 
                 let (x, y) = (&derivs_x[..size * size], &derivs_y[..size * size]);
-                assert_eq!(dot(x, y), scalar::dot(x, y), "dot size {size}");
-                assert_eq!(dot(x, x), scalar::dot(x, x), "dot size {size}");
+                assert_eq!(gram(x, y), scalar::gram(x, y), "gram size {size}");
+                assert_eq!(
+                    dot2(&values, x, y),
+                    scalar::dot2(&values, x, y),
+                    "dot2 size {size}"
+                );
                 assert_eq!(
                     abs_sum(&want),
                     scalar::abs_sum(&want),
@@ -435,12 +481,13 @@ mod tests {
     }
 
     #[test]
-    fn dot_stays_exact_at_the_flush_bound() {
+    fn gram_stays_exact_at_the_flush_bound() {
         // Every product at the extreme 8160 * 8160, over several flush blocks.
         for len in [8, 255, 256, 257, 441, 1000] {
             let a = vec![8160i16; len];
             let b = vec![-8160i16; len];
-            assert_eq!(dot(&a, &b), scalar::dot(&a, &b), "len {len}");
+            assert_eq!(gram(&a, &b), scalar::gram(&a, &b), "len {len}");
+            assert_eq!(dot2(&a, &b, &b), scalar::dot2(&a, &b, &b), "len {len}");
         }
     }
 

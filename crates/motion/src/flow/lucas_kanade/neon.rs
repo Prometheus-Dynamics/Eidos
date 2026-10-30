@@ -8,12 +8,12 @@
 //! their own tail.
 
 use core::arch::aarch64::{
-    int16x4_t, int16x8_t, int32x4_t, int64x2_t, uint32x4_t, vabsq_s16, vaddl_u8, vaddq_s16,
-    vaddq_u16, vaddq_u32, vaddvq_s64, vaddvq_u32, vcombine_s16, vcombine_u8, vdup_n_s16,
-    vdupq_n_s16, vdupq_n_s32, vdupq_n_s64, vdupq_n_u16, vdupq_n_u32, vget_high_s16, vget_high_u8,
-    vget_low_s16, vget_low_u8, vld1_u8, vld1q_s16, vld2q_u8, vmlal_s16, vmovl_u8, vmull_s16,
-    vmulq_s16, vpadalq_s32, vpaddlq_u16, vreinterpretq_s16_u16, vreinterpretq_u16_s16,
-    vrshrn_n_s32, vshrn_n_u16, vst1q_s16, vst1q_u8, vsubq_s16,
+    int16x4_t, int16x8_t, int32x4_t, uint32x4_t, vabsq_s16, vaddl_u8, vaddq_s16, vaddq_u16,
+    vaddq_u32, vaddvq_s64, vaddvq_u32, vcombine_s16, vcombine_u8, vdup_n_s16, vdupq_n_s16,
+    vdupq_n_s32, vdupq_n_s64, vdupq_n_u16, vdupq_n_u32, vget_high_s16, vget_high_u8, vget_low_s16,
+    vget_low_u8, vld1_u8, vld1q_s16, vld2q_u8, vmlal_s16, vmovl_u8, vmull_s16, vmulq_s16,
+    vpadalq_s32, vpaddlq_u16, vreinterpretq_s16_u16, vreinterpretq_u16_s16, vrshrn_n_s32,
+    vshrn_n_u16, vst1q_s16, vst1q_u8, vsubq_s16,
 };
 
 use super::{Bilinear, VALUE_SHIFT, WEIGHT_BITS, scalar};
@@ -289,39 +289,102 @@ unsafe fn difference_window_neon(
     }
 }
 
-/// The exact sum of products `a[i] * b[i]`.
-pub(super) fn dot(a: &[i16], b: &[i16]) -> i64 {
+/// The Gram sums of two windows (see [`scalar::gram`]), one pass.
+pub(super) fn gram(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     let n = a.len().min(b.len());
     let full = n - n % LANES;
     // SAFETY: NEON is part of the AArch64 baseline; `full` elements of both
     // slices are in bounds.
-    let head = unsafe { dot_neon(&a[..full], &b[..full]) };
-    head + scalar::dot(&a[full..n], &b[full..n])
+    let (mut xx, mut xy, mut yy) = unsafe { gram_neon(&a[..full], &b[..full]) };
+    for i in full..n {
+        xx += a[i] as i64 * a[i] as i64;
+        xy += a[i] as i64 * b[i] as i64;
+        yy += b[i] as i64 * b[i] as i64;
+    }
+    (xx, xy, yy)
 }
 
-/// Products accumulate in 32-bit lanes, flushed to 64 bits every
-/// [`DOT_FLUSH_CHUNKS`] chunks, so the sums are exact.
+/// [`gram`] over whole chunks; products accumulate in 32-bit lanes, flushed to
+/// 64 bits every [`DOT_FLUSH_CHUNKS`] chunks, so the sums are exact.
 #[target_feature(enable = "neon")]
-unsafe fn dot_neon(a: &[i16], b: &[i16]) -> i64 {
+unsafe fn gram_neon(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     let chunks = a.len() / LANES;
-    let mut total: int64x2_t = vdupq_n_s64(0);
+    let (mut txx, mut txy, mut tyy) = (vdupq_n_s64(0), vdupq_n_s64(0), vdupq_n_s64(0));
     let mut i = 0;
     let mut done = 0;
     while done < chunks {
         let block = (chunks - done).min(DOT_FLUSH_CHUNKS);
-        let (mut lo, mut hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
+        let (mut xx_lo, mut xx_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
+        let (mut xy_lo, mut xy_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
+        let (mut yy_lo, mut yy_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
         for _ in 0..block {
             // SAFETY: `i + LANES <= a.len() == b.len()`.
             let (x, y) = unsafe { (vld1q_s16(a.as_ptr().add(i)), vld1q_s16(b.as_ptr().add(i))) };
-            lo = vmlal_s16(lo, vget_low_s16(x), vget_low_s16(y));
-            hi = vmlal_s16(hi, vget_high_s16(x), vget_high_s16(y));
+            let (xl, xh) = (vget_low_s16(x), vget_high_s16(x));
+            let (yl, yh) = (vget_low_s16(y), vget_high_s16(y));
+            xx_lo = vmlal_s16(xx_lo, xl, xl);
+            xx_hi = vmlal_s16(xx_hi, xh, xh);
+            xy_lo = vmlal_s16(xy_lo, xl, yl);
+            xy_hi = vmlal_s16(xy_hi, xh, yh);
+            yy_lo = vmlal_s16(yy_lo, yl, yl);
+            yy_hi = vmlal_s16(yy_hi, yh, yh);
             i += LANES;
         }
-        total = vpadalq_s32(total, lo);
-        total = vpadalq_s32(total, hi);
+        txx = vpadalq_s32(vpadalq_s32(txx, xx_lo), xx_hi);
+        txy = vpadalq_s32(vpadalq_s32(txy, xy_lo), xy_hi);
+        tyy = vpadalq_s32(vpadalq_s32(tyy, yy_lo), yy_hi);
         done += block;
     }
-    vaddvq_s64(total)
+    (vaddvq_s64(txx), vaddvq_s64(txy), vaddvq_s64(tyy))
+}
+
+/// The sums `(a . x, a . y)` of one window against two others (see
+/// [`scalar::dot2`]), one pass over `a`.
+pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
+    let n = a.len().min(x.len()).min(y.len());
+    let full = n - n % LANES;
+    // SAFETY: NEON is part of the AArch64 baseline; `full` elements of each
+    // slice are in bounds.
+    let (mut sx, mut sy) = unsafe { dot2_neon(&a[..full], &x[..full], &y[..full]) };
+    for k in full..n {
+        sx += a[k] as i64 * x[k] as i64;
+        sy += a[k] as i64 * y[k] as i64;
+    }
+    (sx, sy)
+}
+
+/// [`dot2`] over whole chunks, flushed as [`gram_neon`] flushes.
+#[target_feature(enable = "neon")]
+unsafe fn dot2_neon(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
+    let chunks = a.len() / LANES;
+    let (mut tx, mut ty) = (vdupq_n_s64(0), vdupq_n_s64(0));
+    let mut i = 0;
+    let mut done = 0;
+    while done < chunks {
+        let block = (chunks - done).min(DOT_FLUSH_CHUNKS);
+        let (mut x_lo, mut x_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
+        let (mut y_lo, mut y_hi) = (vdupq_n_s32(0), vdupq_n_s32(0));
+        for _ in 0..block {
+            // SAFETY: `i + LANES <= a.len() == x.len() == y.len()`.
+            let (va, vx, vy) = unsafe {
+                (
+                    vld1q_s16(a.as_ptr().add(i)),
+                    vld1q_s16(x.as_ptr().add(i)),
+                    vld1q_s16(y.as_ptr().add(i)),
+                )
+            };
+            let (al, ah) = (vget_low_s16(va), vget_high_s16(va));
+            x_lo = vmlal_s16(x_lo, al, vget_low_s16(vx));
+            x_hi = vmlal_s16(x_hi, ah, vget_high_s16(vx));
+            y_lo = vmlal_s16(y_lo, al, vget_low_s16(vy));
+            y_hi = vmlal_s16(y_hi, ah, vget_high_s16(vy));
+            i += LANES;
+        }
+        tx = vpadalq_s32(vpadalq_s32(tx, x_lo), x_hi);
+        ty = vpadalq_s32(vpadalq_s32(ty, y_lo), y_hi);
+        done += block;
+    }
+    (vaddvq_s64(tx), vaddvq_s64(ty))
 }
 
 /// The exact sum of absolute values.
@@ -546,8 +609,12 @@ mod tests {
                 assert_eq!(got, want, "difference_window size {size}");
 
                 let (x, y) = (&derivs_x[..size * size], &derivs_y[..size * size]);
-                assert_eq!(dot(x, y), scalar::dot(x, y), "dot size {size}");
-                assert_eq!(dot(x, x), scalar::dot(x, x), "dot size {size}");
+                assert_eq!(gram(x, y), scalar::gram(x, y), "gram size {size}");
+                assert_eq!(
+                    dot2(&values, x, y),
+                    scalar::dot2(&values, x, y),
+                    "dot2 size {size}"
+                );
                 assert_eq!(
                     abs_sum(&want),
                     scalar::abs_sum(&want),
@@ -558,12 +625,13 @@ mod tests {
     }
 
     #[test]
-    fn dot_stays_exact_at_the_flush_bound() {
+    fn gram_stays_exact_at_the_flush_bound() {
         // Every product at the extreme 8160 * 8160, over several flush blocks.
         for len in [8, 255, 256, 257, 441, 1000] {
             let a = vec![8160i16; len];
             let b = vec![-8160i16; len];
-            assert_eq!(dot(&a, &b), scalar::dot(&a, &b), "len {len}");
+            assert_eq!(gram(&a, &b), scalar::gram(&a, &b), "len {len}");
+            assert_eq!(dot2(&a, &b, &b), scalar::dot2(&a, &b, &b), "len {len}");
         }
     }
 

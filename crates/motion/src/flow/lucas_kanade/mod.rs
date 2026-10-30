@@ -1055,10 +1055,12 @@ fn sample_prev_patch(
             kernel::interp_window_planes(&gather.prev_dy, taps, 0, size, weights, &mut patch.dy);
         }
     }
-    let a11 = kernel::dot(&patch.dx, &patch.dx) as f32 * GRADIENT_SCALE;
-    let a12 = kernel::dot(&patch.dx, &patch.dy) as f32 * GRADIENT_SCALE;
-    let a22 = kernel::dot(&patch.dy, &patch.dy) as f32 * GRADIENT_SCALE;
-    (a11, a12, a22)
+    let (xx, xy, yy) = kernel::gram(&patch.dx, &patch.dy);
+    (
+        xx as f32 * GRADIENT_SCALE,
+        xy as f32 * GRADIENT_SCALE,
+        yy as f32 * GRADIENT_SCALE,
+    )
 }
 
 /// The Scharr derivatives of the `taps` x `taps` window taps with top-left
@@ -1289,8 +1291,8 @@ fn track_point(
                 break;
             }
             fill_difference(level, window, nx, ny, weights, gather, patch);
-            let b1 = kernel::dot(&patch.diff, &patch.dx) as f32 * GRADIENT_SCALE;
-            let b2 = kernel::dot(&patch.diff, &patch.dy) as f32 * GRADIENT_SCALE;
+            let (d1, d2) = kernel::dot2(&patch.diff, &patch.dx, &patch.dy);
+            let (b1, b2) = (d1 as f32 * GRADIENT_SCALE, d2 as f32 * GRADIENT_SCALE);
             let step = (
                 (a12 * b2 - a22 * b1) * inverse,
                 (a12 * b1 - a11 * b2) * inverse,
