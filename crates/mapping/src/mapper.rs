@@ -16,6 +16,7 @@ use crate::calibrate::{MIN_VIEW_SIDE_PX, VIEW_GAP_S, tag_geometry};
 use crate::mapfile::{FileKeyframe, FilePoint, FileTag, MapFile};
 use eidos_frame::BorrowedLuma;
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::ops::{Index, RangeInclusive};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -1857,13 +1858,70 @@ struct FrontEnd {
     boot_chains: Vec<Vec<BootSample>>,
 }
 
+/// Values by frame in a dense vector: frame `f` is slot `f`, so a map keeps
+/// one entry per frame without a `BTreeMap`'s node overhead.
+#[derive(Clone)]
+struct FrameVec<T> {
+    slots: Vec<Option<T>>,
+}
+
+impl<T> Default for FrameVec<T> {
+    fn default() -> Self {
+        Self { slots: Vec::new() }
+    }
+}
+
+impl<T> FrameVec<T> {
+    fn get(&self, f: &usize) -> Option<&T> {
+        self.slots.get(*f).and_then(Option::as_ref)
+    }
+
+    fn contains_key(&self, f: &usize) -> bool {
+        self.get(f).is_some()
+    }
+
+    fn insert(&mut self, f: usize, value: T) {
+        if self.slots.len() <= f {
+            self.slots.resize_with(f + 1, || None);
+        }
+        self.slots[f] = Some(value);
+    }
+
+    /// The frames that hold a value, ascending.
+    fn keys(&self) -> impl Iterator<Item = usize> + '_ {
+        self.slots
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.is_some())
+            .map(|(f, _)| f)
+    }
+
+    /// The values of the frames in `range`, ascending.
+    fn range_mut(&mut self, range: RangeInclusive<usize>) -> impl Iterator<Item = (usize, &mut T)> {
+        let end = (*range.end() + 1).min(self.slots.len());
+        let start = (*range.start()).min(end);
+        self.slots[start..end]
+            .iter_mut()
+            .enumerate()
+            .filter_map(move |(i, slot)| slot.as_mut().map(|v| (start + i, v)))
+    }
+}
+
+impl<T> Index<&usize> for FrameVec<T> {
+    type Output = T;
+
+    fn index(&self, f: &usize) -> &T {
+        self.get(f).expect("the frame has a value")
+    }
+}
+
 /// The map: poses, points, tags, keyframes, bundle adjustment and delta bookkeeping.
 struct MapState {
     tags: BTreeMap<u32, (Se3Transform, usize)>,
     reference_tag: u32,
     pending: HashMap<u32, Vec<(Se3Transform, [PixelCoordinate; 4])>>,
     points: Vec<MapPoint>,
-    poses: BTreeMap<usize, Se3Transform>,
+    poses: FrameVec<Se3Transform>,
     keyframes: Vec<usize>,
     map_desc: BinaryDescriptors,
     desc_point: Vec<usize>,
@@ -1871,7 +1929,7 @@ struct MapState {
     ba_poses: Vec<(usize, PoseId)>,
     ba_points: Vec<Option<LandmarkId>>,
     solver: Solver,
-    cov_of: BTreeMap<usize, [[f64; 6]; 6]>,
+    cov_of: FrameVec<[[f64; 6]; 6]>,
     /// Each placed tag's placement covariance, in the map frame (see
     /// [`TagRecord::covariance`]).
     tag_cov: BTreeMap<u32, [[f64; 6]; 6]>,
@@ -2084,7 +2142,7 @@ impl LiveMapper {
                 reference_tag: u32::MAX,
                 pending: HashMap::new(),
                 points: Vec::new(),
-                poses: BTreeMap::new(),
+                poses: FrameVec::default(),
                 keyframes: Vec::new(),
                 map_desc: BinaryDescriptors::new(32),
                 desc_point: Vec::new(),
@@ -2092,7 +2150,7 @@ impl LiveMapper {
                 ba_poses: Vec::new(),
                 ba_points: Vec::new(),
                 solver: Solver::new(),
-                cov_of: BTreeMap::new(),
+                cov_of: FrameVec::default(),
                 tag_cov: BTreeMap::new(),
                 tag_excess: BTreeMap::new(),
                 walk: [[0.0; 6]; 6],
@@ -3109,7 +3167,7 @@ impl LiveMapper {
                             .collect(),
                     });
                     dirty_poses.extend(last..=frame);
-                    for (&f, p) in poses.range_mut(last..=frame) {
+                    for (f, p) in poses.range_mut(last..=frame) {
                         let k = node_of(f);
                         let relative = se3_compose(se3_inverse(old[k]), *p);
                         let s = fix.scales[k];
@@ -3950,7 +4008,7 @@ impl LiveMapper {
         });
         if next != *reference_from_map || align != *alignment_cov {
             *reference_from_map = next;
-            dirty_poses.extend(poses.keys().copied());
+            dirty_poses.extend(poses.keys());
             dirty_points.extend(0..points.len());
             dirty_tags.extend(tags.keys().copied());
         }
@@ -4325,8 +4383,9 @@ impl LiveMapper {
         let trajectory = self
             .map
             .poses
-            .iter()
-            .map(|(&frame, &pose)| PosedFrame {
+            .keys()
+            .map(|frame| (frame, self.map.poses[&frame]))
+            .map(|(frame, pose)| PosedFrame {
                 frame,
                 pose: to_reference(&to_ref, &pose),
                 sigma: posed_sigma(
@@ -4524,7 +4583,7 @@ fn solve3(a: [[f64; 3]; 3], b: [f64; 3]) -> Option<[f64; 3]> {
 fn reanchor_points(
     points: &mut [MapPoint],
     tracks: &mut [Track],
-    poses: &BTreeMap<usize, Se3Transform>,
+    poses: &FrameVec<Se3Transform>,
     calibration: &CameraCalibration,
     dirty: &mut Vec<usize>,
 ) {
@@ -4609,7 +4668,7 @@ fn online_fit(
     reference_tag: u32,
     keyframes: &[usize],
     sightings: &BTreeMap<usize, Vec<Sighting>>,
-    poses: &BTreeMap<usize, Se3Transform>,
+    poses: &FrameVec<Se3Transform>,
     width: usize,
     height: usize,
     covariance: bool,
@@ -5217,7 +5276,7 @@ fn tag_corner_sigma(excess: &BTreeMap<u32, f64>, id: u32) -> f64 {
 fn update_tag_excess(
     excess: &mut BTreeMap<u32, f64>,
     tags: &BTreeMap<u32, (Se3Transform, usize)>,
-    poses: &BTreeMap<usize, Se3Transform>,
+    poses: &FrameVec<Se3Transform>,
     window: &[(usize, PoseId)],
     sightings: &BTreeMap<usize, Vec<Sighting>>,
     camera: &RigCamera,
