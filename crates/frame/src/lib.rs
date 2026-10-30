@@ -47,6 +47,9 @@ mod pixels;
 pub mod row_execution;
 #[doc(hidden)]
 pub mod row_kernels;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[doc(hidden)]
+pub mod rvv;
 mod sources;
 mod types;
 mod validation;

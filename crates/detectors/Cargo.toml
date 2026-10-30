@@ -40,6 +40,11 @@ neon = [
     "eidos-frame/neon",
     "eidos-mask/neon",
 ]
+rvv = [
+    "eidos-aruco/rvv",
+    "eidos-frame/rvv",
+    "eidos-mask/rvv",
+]
 # Sub-step timers of the ArUco stages (`eidos_aruco::stage_record`).
 stage-timing = ["eidos-aruco/stage-timing"]
 x86 = [

@@ -12,5 +12,8 @@ targets = [
     "thumbv7em-none-eabihf",
     "aarch64-unknown-none",
     "riscv32imc-unknown-none-elf",
+    # RISC-V Linux with the V extension: the rvv backends, cross checks and
+    # the qemu test runs (scripts/qemu-riscv64.sh).
+    "riscv64gc-unknown-linux-musl",
 ]
 profile = "minimal"

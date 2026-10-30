@@ -48,6 +48,7 @@ pub const fn support_backend_is_compiled(backend: CvBackendKind) -> bool {
         | CvBackendKind::X86Sse41
         | CvBackendKind::X86Avx2 => compiled.x86,
         CvBackendKind::Neon => compiled.neon,
+        CvBackendKind::Rvv => cfg!(all(feature = "rvv", target_arch = "riscv64")),
     }
 }
 
@@ -72,6 +73,7 @@ pub fn support_backend_is_available(backend: CvBackendKind) -> bool {
         | CvBackendKind::X86Sse41
         | CvBackendKind::X86Avx2 => x86_backend_is_available(backend),
         CvBackendKind::Neon => neon_backend_is_available(),
+        CvBackendKind::Rvv => rvv_backend_is_available(),
         CvBackendKind::Unknown => false,
         CvBackendKind::Scalar | CvBackendKind::ScalarSpecialized => true,
     }
@@ -452,6 +454,7 @@ const fn backend_kind_label(backend: CvBackendKind) -> &'static str {
         CvBackendKind::X86Sse41 => "x86-sse4.1",
         CvBackendKind::X86Avx2 => "x86-avx2",
         CvBackendKind::Neon => "neon",
+        CvBackendKind::Rvv => "rvv",
     }
 }
 
@@ -574,6 +577,17 @@ fn x86_backend_is_available(backend: CvBackendKind) -> bool {
     #[cfg(not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))))]
     {
         let _ = backend;
+        false
+    }
+}
+
+fn rvv_backend_is_available() -> bool {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        eidos_frame::rvv::available()
+    }
+    #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+    {
         false
     }
 }

@@ -45,6 +45,9 @@ impl SupportBackendAxis {
             | CvBackendKind::X86Sse41
             | CvBackendKind::X86Avx2 => Some(Self::X86),
             CvBackendKind::Neon => Some(Self::Neon),
+            // No route-matrix axis for RVV yet; its kernels report through the
+            // operation metrics only.
+            CvBackendKind::Rvv => None,
         }
     }
 }
@@ -1136,6 +1139,7 @@ pub const fn backend_kind_label(backend: CvBackendKind) -> &'static str {
         CvBackendKind::X86Avx2 => "x86-avx2",
         CvBackendKind::Neon => "neon",
         CvBackendKind::PortableSimd => "portable-simd",
+        CvBackendKind::Rvv => "rvv",
     }
 }
 

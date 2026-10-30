@@ -21,6 +21,7 @@ std = ["eidos-core/std"]
 rayon = ["std", "dep:rayon"]
 simd = ["dep:wide"]
 neon = []
+rvv = []
 x86 = []
 
 [lints.rust]

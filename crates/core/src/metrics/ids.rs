@@ -398,6 +398,7 @@ pub enum CvBackendKind {
     X86Avx2 = 6,
     Neon = 7,
     PortableSimd = 8,
+    Rvv = 9,
 }
 
 impl CvBackendKind {
@@ -413,6 +414,7 @@ impl CvBackendKind {
             Self::X86Avx2 => "x86-avx2",
             Self::Neon => "neon",
             Self::PortableSimd => "portable-simd",
+            Self::Rvv => "rvv",
         }
     }
 }
@@ -437,6 +439,7 @@ impl<'de> Deserialize<'de> for CvBackendKind {
             6 => Ok(Self::X86Avx2),
             7 => Ok(Self::Neon),
             8 => Ok(Self::PortableSimd),
+            9 => Ok(Self::Rvv),
             value => Err(serde::de::Error::custom(format!(
                 "unknown CvBackendKind id {value}"
             ))),

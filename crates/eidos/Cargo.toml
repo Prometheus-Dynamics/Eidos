@@ -128,6 +128,11 @@ neon = [
     "eidos-motion/neon",
     "eidos-sampling/neon",
 ]
+rvv = [
+    "eidos-aruco?/rvv",
+    "eidos-detectors?/rvv",
+    "eidos-mask/rvv",
+]
 x86 = [
     "eidos-reconstruction/x86",
     "eidos-depth/x86",
