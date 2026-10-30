@@ -231,7 +231,7 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
     assert!(!map.bytes.is_empty());
 
     let mut loaded = MappingState::default();
-    let (pose, _delta, snapshot, _timing, _log, out) = mapping_live_map_impl(
+    let (pose, _delta, _snapshot, _timing, _log, out) = mapping_live_map_impl(
         frame(12),
         None,
         None,
@@ -246,9 +246,30 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
     )
     .expect("first tick of the loaded run");
     assert!(out.is_none());
-    // The map's tag places the first frame: the relocalized state, not a bootstrap.
+    // The map's tag places the first frame, as a candidate: it is not output
+    // until independent evidence confirms it, and it is not a bootstrap.
+    assert_eq!(pose.state, "lost", "reason: {}", pose.reason);
+    assert_eq!(pose.reason, "relocalization candidate, not verified yet");
+    assert!(
+        pose.estimate.is_none(),
+        "no pose before the candidate is confirmed"
+    );
+    let (pose, _delta, snapshot, _timing, _log, _out) = mapping_live_map_impl(
+        frame(13),
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        Some(Arc::clone(&map)),
+        None,
+        config(),
+        &mut loaded,
+    )
+    .expect("second tick of the loaded run");
     assert_eq!(pose.state, "relocalized", "reason: {}", pose.reason);
-    assert!(pose.estimate.is_some(), "posed on the first frame");
+    assert!(pose.estimate.is_some(), "posed on the second frame");
     let snapshot = snapshot.expect("the first tick takes a snapshot");
     assert_eq!(snapshot.snapshot.tags.len(), TAG_CENTRES.len());
 }

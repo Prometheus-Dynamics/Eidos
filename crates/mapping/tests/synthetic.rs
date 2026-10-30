@@ -274,13 +274,16 @@ fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
     let config = || MapperConfig::new(TAG_SIDE, W, H);
     let mut mapper = LiveMapper::new(config(), CameraSetup::Known(cal));
     let pixels = blank();
-    for k in 0..30 {
-        let x = -0.5 + 0.03 * k as f64;
-        let tags = detections(x, &[(7, 0.0)]);
+    let mut offset = 0.0;
+    for k in 0..POSED {
+        let tags = two_tags(path_x(k));
         let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
-        mapper
-            .process(FrameInput::new(k * 33_333_333, view).with_tags(&tags))
+        let out = mapper
+            .process(FrameInput::new(k as i64 * 33_333_333, view).with_tags(&tags))
             .expect("a valid frame");
+        if k + 1 == POSED {
+            offset = out.pose.expect("posed").reference_from_camera.translation.x - path_x(k);
+        }
     }
     let mut first = Vec::new();
     mapper.save_map(&mut first).expect("writes to memory");
@@ -293,22 +296,43 @@ fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
 
     // A new run starts mid-scene: the first frame sees the tag, and the pose
     // comes from the map's layout, in the map's frame, before any bootstrap.
-    let x = 0.2;
-    let tags = detections(x, &[(7, 0.0)]);
+    let x = 0.04;
+    let tags = two_tags(x);
     let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
     let out = loaded
         .process(FrameInput::new(0, view).with_tags(&tags))
         .expect("a valid frame");
-    assert_eq!(out.frame, 30, "frame numbers continue from the map");
-    let pose = out.pose.expect("the loaded tag poses the first frame");
+    assert_eq!(out.frame, POSED, "frame numbers continue from the map");
+    assert!(
+        out.pose.is_none(),
+        "the start is a candidate until the next frame agrees"
+    );
+    let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
+    let out = loaded
+        .process(FrameInput::new(1, view).with_tags(&tags))
+        .expect("a valid frame");
+    let pose = out.pose.expect("the loaded tag poses the confirmed start");
     let t = pose.reference_from_camera.translation;
-    assert!((t.x - x).abs() < 0.05, "x {} vs {x}", t.x);
+    assert!(
+        (t.x - x - offset).abs() < 0.05,
+        "x {} vs {}",
+        t.x,
+        x + offset
+    );
     assert!((t.z + 1.0).abs() < 0.05, "z {}", t.z);
+    // The start was a candidate, never committed, so the first keyframe of
+    // the new run is the next multiple of five.
+    for k in 2..=5usize {
+        let view = BorrowedLuma::grey(&pixels, W, H, W).expect("grey view");
+        loaded
+            .process(FrameInput::new((POSED + k) as i64 * 33_333_333, view).with_tags(&tags))
+            .expect("a valid frame");
+    }
     let snapshot = loaded.snapshot();
-    assert_eq!(snapshot.tags.len(), 1);
+    assert_eq!(snapshot.tags.len(), 2);
     // The saved keyframes stay, and the new run adds its own after them.
     assert!(snapshot.keyframes.starts_with(&mapper.snapshot().keyframes));
-    assert_eq!(snapshot.keyframes.last(), Some(&30));
+    assert_eq!(snapshot.keyframes.last(), Some(&65));
 }
 
 #[test]
@@ -323,4 +347,133 @@ fn a_map_for_other_frames_or_tags_is_refused() {
     assert!(LiveMapper::with_map(small, &mut bytes.as_slice()).is_err());
     let other_tags = MapperConfig::new(0.1, W, H);
     assert!(LiveMapper::with_map(other_tags, &mut bytes.as_slice()).is_err());
+}
+
+/// The camera's x at frame `k` of the path the relocalization tests drive:
+/// small, so both tags stay in view.
+fn path_x(k: usize) -> f64 {
+    -0.05 + 0.002 * k as f64
+}
+
+/// Frames the camera is posed for before the tags vanish (long enough for
+/// both tags to be mapped), and the frame the tags are back at: past the
+/// feature coast, so the camera is lost by then.
+const POSED: usize = 60;
+const RETURN: usize = 120;
+
+/// Two tags, a fixed layout: a lone tag confirms nothing on its own.
+fn two_tags(x: f64) -> TrackedTagOutput {
+    detections(x, &[(7, 0.0), (8, 0.3)])
+}
+
+fn view_at(pixels: &[u8]) -> BorrowedLuma<'_> {
+    BorrowedLuma::grey(pixels, W, H, W).expect("grey view")
+}
+
+/// Poses the camera along the path for frames `0..POSED`, then loses the
+/// tags until `RETURN`. Returns the map's frame offset from the path: the
+/// map's frame is set by its reference tag, not by the path's origin.
+fn lose_camera(mapper: &mut LiveMapper, pixels: &[u8]) -> f64 {
+    let none = TrackedTagOutput::default();
+    let mut offset = 0.0;
+    for k in 0..RETURN {
+        let tags = if k < POSED {
+            two_tags(path_x(k))
+        } else {
+            none.clone()
+        };
+        let input = FrameInput::new(k as i64 * 33_333_333, view_at(pixels)).with_tags(&tags);
+        let out = mapper.process(input).expect("a valid frame");
+        assert_eq!(out.pose.is_some(), k < POSED, "frame {k}");
+        if k + 1 == POSED {
+            offset = out.pose.expect("posed").reference_from_camera.translation.x - path_x(k);
+        }
+    }
+    offset
+}
+
+fn at(k: usize) -> i64 {
+    k as i64 * 33_333_333
+}
+
+#[test]
+fn a_tag_relocalization_commits_once_the_next_frame_agrees() {
+    let mut mapper = LiveMapper::new(
+        MapperConfig::new(TAG_SIDE, W, H),
+        CameraSetup::Known(camera()),
+    );
+    let pixels = blank();
+    let offset = lose_camera(&mut mapper, &pixels);
+    // The tags are back: the first frame is a candidate, not output.
+    let out = mapper
+        .process(FrameInput::new(at(RETURN), view_at(&pixels)).with_tags(&two_tags(path_x(RETURN))))
+        .expect("a valid frame");
+    assert!(out.pose.is_none(), "the candidate is not output");
+    assert_eq!(out.status.state, TrackingState::Lost);
+    assert_eq!(
+        out.status.reason,
+        "relocalization candidate, not verified yet"
+    );
+    // The next frame agrees: it commits, as relocalized.
+    let next = RETURN + 1;
+    let out = mapper
+        .process(FrameInput::new(at(next), view_at(&pixels)).with_tags(&two_tags(path_x(next))))
+        .expect("a valid frame");
+    let pose = out.pose.expect("the confirmed relocalization is posed");
+    assert_eq!(out.status.state, TrackingState::Relocalized);
+    assert_eq!(out.status.reason, "relocalization confirmed by two tags");
+    let x = pose.reference_from_camera.translation.x;
+    assert!(
+        (x - path_x(next) - offset).abs() < 0.05,
+        "estimate {x} vs truth"
+    );
+}
+
+#[test]
+fn a_candidate_a_later_frame_contradicts_is_never_posed_and_waits_for_agreement() {
+    // The tags come back where the camera is (a candidate). The next frame shows
+    // them 0.4 m away, a jump no motion explains: nothing is posed from it, the
+    // candidate waits, and the frame after agrees, so the true pose confirms.
+    let mut mapper = LiveMapper::new(
+        MapperConfig::new(TAG_SIDE, W, H),
+        CameraSetup::Known(camera()),
+    );
+    let pixels = blank();
+    let offset = lose_camera(&mut mapper, &pixels);
+    let seen = |k: usize| -> TrackedTagOutput {
+        if k == RETURN + 1 {
+            two_tags(path_x(k) + 0.4)
+        } else {
+            two_tags(path_x(k))
+        }
+    };
+    for k in RETURN..RETURN + 3 {
+        let out = mapper
+            .process(FrameInput::new(at(k), view_at(&pixels)).with_tags(&seen(k)))
+            .expect("a valid frame");
+        if let Some(pose) = &out.pose {
+            let x = pose.reference_from_camera.translation.x;
+            assert!(
+                (x - path_x(k) - offset).abs() < 0.05,
+                "frame {k}: a posed frame must be the camera's, estimate {x}"
+            );
+        }
+        match k - RETURN {
+            0 | 1 => {
+                assert!(out.pose.is_none(), "frame {k} is not posed yet");
+                assert_eq!(
+                    out.status.reason,
+                    "relocalization candidate, not verified yet"
+                );
+            }
+            _ => {
+                assert!(
+                    out.pose.is_some(),
+                    "the agreeing frame confirms the candidate"
+                );
+                assert_eq!(out.status.state, TrackingState::Relocalized);
+                assert_eq!(out.status.reason, "relocalization confirmed by two tags");
+            }
+        }
+    }
 }

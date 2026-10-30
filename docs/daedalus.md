@@ -888,8 +888,10 @@ Saved maps. A map is saved on the rising edge of `save`: the tick then gives
 bytes start a later run through `map`, so an FRC robot can build a field map in
 practice, keep the bytes, and localize at match start before it sees a tag. A
 loaded run relocalizes on its first frames (a visible tag of the map, else the
-frame's descriptors against the map's points), and its first snapshot is the
-loaded map. Its points refine from new sightings, held to their saved
+frame's descriptors against the map's points); the pose is output once
+independent evidence confirms it (see `docs/map-format.md`), so the first frame
+is a candidate. Its first snapshot is
+the loaded map. Its points refine from new sightings, held to their saved
 covariances; its keyframes and the first new keyframe anchor it. Frame numbers
 continue from the map's frame count. The host keeps the bytes (a file, say).
 

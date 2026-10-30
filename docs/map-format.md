@@ -76,6 +76,36 @@ the first snapshot of a run that loads it.
   `RELOC_GAP_MAX_NS`), so at most ten a second once the map has failed for a
   while: the time share is bounded by the backoff, and the cost per attempt
   grows with the map.
+- **A relocalized pose is confirmed by independent evidence before it commits.**
+  The frame it is found in is a candidate: it is neither output as posed (its
+  state reads `lost` with the reason `relocalization candidate, not verified
+  yet`) nor mapped. The frames after it are checked against evidence that does
+  not come from the candidate's own tracks:
+  - **A tag candidate** is confirmed by guided matching at its pose. Each map
+    point in view is paired with the detected corner, among all of them, whose
+    descriptor best matches it within 10 px of its projection (the radius
+    doubles per pyramid level), with at most 64 of 256 bits different and a
+    ratio test among the corners in that radius. At least 12 matches confirm
+    it. The pose is then refined once by PnP on those matches, and the refined
+    pose is kept if it agrees with the candidate within 0.3 m. The match count is
+    the discriminator. On the test recording a true candidate gives 17 matches
+    at the median (29 at the tag return after the off-window, 56 at the 90th
+    percentile), and a wrong room map at most 5. The RMS of the matches is about
+    7 px at this radius, so it is only a sanity bound (8 px), not a test; the
+    reported RMS is the refined one when the refinement is kept.
+  - **On a map with no feature points** (fewer than 50 descriptors) a tag
+    candidate is confirmed by two tags in view whose pose agrees with it.
+  - **A feature candidate** is confirmed by a tag in view that agrees with it, or
+    else by a fresh match of the frame's descriptors against the map (at least
+    12 inliers, RMS below 3.5 px, agreeing within 0.3 m).
+  - A candidate that no check confirms within `COAST` frames is dropped with
+    its tracks (reason `relocalization candidate rejected`), and the search
+    backs off as after a failed attempt.
+  A confirmed frame reads as relocalized, with the reason `relocalization
+  confirmed by guided features`, `relocalization confirmed by feature match`,
+  `relocalization confirmed by tags` or `relocalization confirmed by two tags`.
+  A lone tag confirms nothing by itself: one tag fits its own corners whatever
+  the layout says.
 - **Keyframes are fixed.** A loaded keyframe's pose is an anchor of the window
   adjustment and does not move. Loop corrections start at the run's own tag
   views, so they do not move it either.

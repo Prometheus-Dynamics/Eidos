@@ -79,6 +79,21 @@ const RELOC_GAP_MAX_NS: i64 = 100_000_000;
 /// Corners a relocalization attempt matches against a loaded map (the
 /// strongest ones): the attempt's cost is its corners times the map's points.
 const RELOC_LOADED_QUERIES: usize = 150;
+/// Inliers a feature relocalization needs, and the features a map must have
+/// for one to be tried (the same gate as the search itself).
+const RELOC_MIN_INLIERS: usize = 12;
+const RELOC_MIN_MAP_POINTS: usize = 50;
+/// A tag candidate is confirmed by at least this many guided matches. The
+/// count is the discriminator: on the test recording a true candidate gives a
+/// median of 17 matches (29 at the tag return after the off-window), a wrong
+/// room map at most 5. The guided RMS is a sanity bound only (its reprojection
+/// error is near 7 px at this search radius, for true and wrong alike).
+const GUIDED_MIN_INLIERS: usize = 12;
+const GUIDED_MAX_RMS_PX: f64 = 8.0;
+/// A relocalized pose is confirmed by independent evidence that agrees with it
+/// within this distance (see `confirmation`). Frames that pass no check wait up
+/// to `COAST` frames, then the candidate is dropped.
+const RELOC_AGREE_M: f64 = 0.3;
 /// A tag corner's pixel noise in the window adjustment: the corner
 /// detector's floor, measured at about 0.3 px. Features keep 1 px.
 const TAG_CORNER_SIGMA_PX: f64 = 0.3;
@@ -900,6 +915,185 @@ fn boot_step_holds(prev: &BootSample, cur: &BootSample) -> bool {
         })
 }
 
+/// The independent pose that confirms a relocalization candidate, with its rms
+/// and the features it rests on, or none. `fix` is a fresh feature match of
+/// this frame against the map (not the candidate's tracks), `tag` the frame's
+/// tag pose. A tag candidate needs the feature match; on a map with no feature
+/// points it needs two tags in view whose pose agrees instead. A feature
+/// candidate is confirmed by a tag in view that agrees, else by the match.
+fn confirmation(
+    candidate: &RelocCandidate,
+    fix: Option<(Se3Transform, f64, usize)>,
+    guided: Option<GuidedCheck>,
+    tag: Option<Se3Transform>,
+    tags_in_view: usize,
+    map_points: usize,
+) -> Option<(Se3Transform, f64, usize, &'static str)> {
+    let agrees = |p: &Se3Transform| pose_distance(p, &candidate.pose) <= RELOC_AGREE_M;
+    let by_fix = fix
+        .filter(|(p, _, _)| agrees(p))
+        .map(|(p, rms, n)| (p, rms, n, "relocalization confirmed by feature match"));
+    let by_tags = tag
+        .filter(|p| agrees(p))
+        .filter(|_| tags_in_view >= 2 || !candidate.tag_based)
+        .map(|p| {
+            let reason = if candidate.tag_based {
+                "relocalization confirmed by two tags"
+            } else {
+                "relocalization confirmed by tags"
+            };
+            (p, candidate.rms_px, 0, reason)
+        });
+    if candidate.tag_based {
+        // The decision reads the guided RMS and count; the reported pose and RMS
+        // are the refinement's when it was kept.
+        let by_guided = guided
+            .filter(|&(n, rms, _)| n >= GUIDED_MIN_INLIERS && rms <= GUIDED_MAX_RMS_PX)
+            .map(|(n, rms, refined)| {
+                let (pose, reported) = refined.unwrap_or((candidate.pose, rms));
+                (
+                    pose,
+                    reported,
+                    n,
+                    "relocalization confirmed by guided features",
+                )
+            });
+        // A map with no feature points has nothing to match: two agreeing tags confirm.
+        by_guided.or_else(|| {
+            (map_points < RELOC_MIN_MAP_POINTS)
+                .then_some(by_tags)
+                .flatten()
+        })
+    } else {
+        by_tags.or(by_fix)
+    }
+}
+
+/// Search radius of a guided match, in pixels on pyramid level 0 (a corner on
+/// level `o` allows `2^o` times as much).
+const GUIDED_RADIUS_PX: f64 = 10.0;
+/// The most Hamming bits (of 256) a guided match may differ by.
+const GUIDED_HAMMING: u32 = 64;
+/// Ratio of the best to the second-best corner in the radius, as in the global match.
+const GUIDED_RATIO: f32 = 0.8;
+
+/// A guided check's result: its match count, RMS, and the refined pose with its
+/// RMS when the refinement is kept.
+type GuidedCheck = (usize, f64, Option<(Se3Transform, f64)>);
+
+/// Hamming distance of two descriptor rows.
+fn hamming_row(a: &[u64], b: &[u64]) -> u32 {
+    a.iter().zip(b).map(|(x, y)| (x ^ y).count_ones()).sum()
+}
+
+/// Guided matching at a candidate pose: every map point in view is paired with
+/// the detected corner that best matches its descriptor within a radius of its
+/// projection (the radius grows with the corner's pyramid level), with a ratio
+/// test among the corners in that radius. A corner keeps its best match. Returns
+/// the matched corners and the RMS of their reprojection errors (px). A pose
+/// that is right on the map gives many matches; a wrong one gives almost none,
+/// since a random corner rarely lies near a projection and matches its bits.
+fn guided_fix(
+    pose: Se3Transform,
+    corners: &[KeyPoint],
+    corner_desc: &BinaryDescriptors,
+    map_desc: &BinaryDescriptors,
+    desc_point: &[usize],
+    points: &[MapPoint],
+    calibration: CameraCalibration,
+    (width, height): (usize, usize),
+) -> (usize, f64, Vec<(Point3, PixelCoordinate)>) {
+    let inv = se3_inverse(pose);
+    let top_octave = corners.iter().map(|k| k.octave.max(0)).max().unwrap_or(0);
+    let cell = GUIDED_RADIUS_PX * f64::from(1u32 << top_octave.min(8));
+    let cols = (width as f64 / cell).ceil() as usize + 1;
+    let rows = (height as f64 / cell).ceil() as usize + 1;
+    let mut grid = vec![Vec::new(); cols * rows];
+    let cell_of = |u: f64, v: f64| {
+        let cx = ((u / cell).max(0.0) as usize).min(cols - 1);
+        let cy = ((v / cell).max(0.0) as usize).min(rows - 1);
+        (cx, cy)
+    };
+    for (i, k) in corners.iter().enumerate() {
+        let (cx, cy) = cell_of(f64::from(k.x), f64::from(k.y));
+        grid[cy * cols + cx].push(i);
+    }
+    // Per corner: its best Hamming distance and squared reprojection error.
+    let mut best: Vec<Option<(u32, f64, usize)>> = vec![None; corners.len()];
+    for (j, &point) in desc_point.iter().enumerate().take(map_desc.len()) {
+        let pt = &points[point];
+        if !pt.valid {
+            continue;
+        }
+        let q = apply(&inv, pt.p);
+        if q.z <= 0.0 {
+            continue;
+        }
+        let Some(px) = project_camera_point(q, calibration) else {
+            continue;
+        };
+        if !(px.u >= 0.0 && px.u < width as f64 && px.v >= 0.0 && px.v < height as f64) {
+            continue;
+        }
+        let (cx, cy) = cell_of(px.u, px.v);
+        let row = map_desc.row(j);
+        let (mut top, mut second) = ((u32::MAX, usize::MAX, 0.0f64), u32::MAX);
+        for gy in cy.saturating_sub(1)..=(cy + 1).min(rows - 1) {
+            for gx in cx.saturating_sub(1)..=(cx + 1).min(cols - 1) {
+                for &i in &grid[gy * cols + gx] {
+                    let k = corners[i];
+                    let (du, dv) = (f64::from(k.x) - px.u, f64::from(k.y) - px.v);
+                    let d2 = du * du + dv * dv;
+                    let r = GUIDED_RADIUS_PX * f64::from(1u32 << k.octave.clamp(0, 8));
+                    if d2 > r * r {
+                        continue;
+                    }
+                    let h = hamming_row(row, corner_desc.row(i));
+                    if h < top.0 {
+                        second = top.0;
+                        top = (h, i, d2);
+                    } else if h < second {
+                        second = h;
+                    }
+                }
+            }
+        }
+        if top.1 == usize::MAX || top.0 > GUIDED_HAMMING {
+            continue;
+        }
+        if second != u32::MAX && top.0 as f32 >= GUIDED_RATIO * second as f32 {
+            continue;
+        }
+        if best[top.1].is_none_or(|(h, _, _)| top.0 < h) {
+            best[top.1] = Some((top.0, top.2, point));
+        }
+    }
+    let (n, sum) = best
+        .iter()
+        .flatten()
+        .fold((0usize, 0.0f64), |(n, s), &(_, d2, _)| (n + 1, s + d2));
+    let rms = if n > 0 {
+        (sum / n as f64).sqrt()
+    } else {
+        f64::INFINITY
+    };
+    let pairs = best
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| {
+            let &(_, _, point) = b.as_ref()?;
+            Some((
+                points[point].p,
+                PixelCoordinate {
+                    u: f64::from(corners[i].x),
+                    v: f64::from(corners[i].y),
+                },
+            ))
+        })
+        .collect();
+    (n, rms, pairs)
+}
+
 /// How far apart two camera poses are: metres of translation plus half a
 /// metre per radian of rotation.
 fn pose_distance(a: &Se3Transform, b: &Se3Transform) -> f64 {
@@ -976,6 +1170,23 @@ struct Track {
     obs: Vec<Obs>,
     point: Option<usize>,
     alive: bool,
+    /// The track of a relocalization candidate: it keeps its point so the
+    /// next frames can check the candidate, and is dropped if it is rejected.
+    candidate: bool,
+}
+
+/// A relocalized pose that the frames after it must confirm before the
+/// mapper commits it (see `confirmation`).
+#[derive(Clone, Copy)]
+struct RelocCandidate {
+    pose: Se3Transform,
+    /// The pose's source label, committed with it.
+    source: &'static str,
+    /// Its rms and whether it came from tags (its check differs).
+    rms_px: f64,
+    tag_based: bool,
+    /// Frames since it was found that did not confirm it.
+    waited: usize,
 }
 
 /// Drops the tracks that are dead and whose last sighting has left the
@@ -1621,6 +1832,8 @@ struct FrontEnd {
     good_matches: Vec<DMatch>,
     row: [u8; 32],
     relocalized: usize,
+    /// A relocalized pose awaiting confirmation by the frames after it.
+    reloc_candidate: Option<RelocCandidate>,
     /// Feature relocalization backoff: the next attempt's time and the wait (ns).
     reloc_due_ns: i64,
     reloc_gap_ns: i64,
@@ -1847,6 +2060,7 @@ impl LiveMapper {
                 good_matches: Vec::new(),
                 row: [0u8; 32],
                 relocalized: 0,
+                reloc_candidate: None,
                 reloc_due_ns: 0,
                 reloc_gap_ns: 0,
                 doubted: 0,
@@ -2086,6 +2300,7 @@ impl LiveMapper {
             ref mut knn,
             ref mut good_matches,
             ref mut relocalized,
+            ref mut reloc_candidate,
             ref mut doubted,
             ref mut alternates_carried,
             ref mut loop_edges,
@@ -2315,6 +2530,11 @@ impl LiveMapper {
             .filter(|(f, _)| frame - f <= COAST)
             .map(|(_, p)| *p);
         let mut predicted = predicted_cv;
+        // A pending relocalization candidate is the prediction the next
+        // frames are checked against.
+        if let Some(c) = reloc_candidate.as_ref() {
+            predicted = Some(c.pose);
+        }
         let mapped = KnownTagPoses::new(
             tags.iter()
                 .map(|(&id, &(reference_from_tag, _))| KnownTag {
@@ -2359,6 +2579,11 @@ impl LiveMapper {
         // The tags' own pose this frame when they leave no doubt: two tags
         // or more, or one that is not ambiguous.
         let mut tag_pose: Option<Se3Transform> = None;
+        // A pending candidate's independent check: this frame's feature match
+        // against the map (see `confirmation`).
+        let mut fix: Option<(Se3Transform, f64, usize)> = None;
+        // A pending tag candidate's guided match at its pose: (matches, rms px).
+        let mut guided: Option<GuidedCheck> = None;
         let mut lone_ambiguity: Option<f64> = None;
         // The lone tag's weak candidate of this frame, output beside the track.
         let mut held: Option<WeakRecord> = None;
@@ -2588,7 +2813,60 @@ impl LiveMapper {
                 *boot_chains = next;
             }
         }
-        if initial.is_none() && map_desc.len() >= 50 && t_ns >= *reloc_due_ns {
+        let pending = reloc_candidate.is_some();
+        // A pending tag candidate is checked by guided matching at its pose; the
+        // global match is for the other candidates and for the search itself.
+        let tag_pending = reloc_candidate.as_ref().is_some_and(|c| c.tag_based);
+        if tag_pending && map_desc.len() >= RELOC_MIN_MAP_POINTS {
+            let t_guided = Instant::now();
+            good.detect_frame(&current, &mut *detected)?;
+            *detected_frame = Some(frame);
+            reloc_corners.clone_from(&*detected);
+            brief.compute(
+                BorrowedLuma::from_frame(&current)?,
+                &mut *reloc_corners,
+                &mut *reloc_desc,
+            )?;
+            if let Some(c) = reloc_candidate.as_ref() {
+                let (n, rms, pairs) = guided_fix(
+                    c.pose,
+                    reloc_corners,
+                    reloc_desc,
+                    map_desc,
+                    desc_point,
+                    points,
+                    calibration,
+                    (width, height),
+                );
+                // One refinement on the matches: a PnP over them, kept if it agrees
+                // with the candidate.
+                let refined = (n >= GUIDED_MIN_INLIERS && pairs.len() >= 6)
+                    .then(|| {
+                        let (object, image): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
+                        solve_pnp_ransac(
+                            &object,
+                            &image,
+                            &calibration,
+                            PnpRansacConfig {
+                                threshold_px: 6.0,
+                                max_iterations: 400,
+                                ..PnpRansacConfig::default()
+                            },
+                        )
+                        .ok()
+                    })
+                    .flatten()
+                    .map(|f| (se3_inverse(f.camera_from_object), f.rms_px))
+                    .filter(|(p, _)| pose_distance(p, &c.pose) <= RELOC_AGREE_M);
+                guided = Some((n, rms, refined));
+            }
+            stages.add(frame, "relocalize", t_guided);
+        }
+        if (initial.is_none() || pending)
+            && !tag_pending
+            && map_desc.len() >= RELOC_MIN_MAP_POINTS
+            && (pending || t_ns >= *reloc_due_ns)
+        {
             let t_reloc = Instant::now();
             good.detect_frame(&current, &mut *detected)?;
             *detected_frame = Some(frame);
@@ -2627,25 +2905,36 @@ impl LiveMapper {
                             ..PnpRansacConfig::default()
                         },
                     )
-                    && found.inliers.len() >= 12
+                    && found.inliers.len() >= RELOC_MIN_INLIERS
                     && found.rms_px < 3.5
                 {
-                    initial = Some(se3_inverse(found.camera_from_object));
-                    reloc_pose = initial;
-                    source = "features (relocalized)";
-                    *relocalized += 1;
-                    // The inliers become tracks of their points again.
-                    for &i in &found.inliers {
-                        tracks.push(Track {
-                            obs: vec![Obs::new(frame, image[i])],
-                            point: Some(owner[i]),
-                            alive: true,
-                        });
+                    if pending {
+                        // A pending candidate is checked against a fresh match
+                        // of this frame, not against its own tracks.
+                        fix = Some((
+                            se3_inverse(found.camera_from_object),
+                            found.rms_px,
+                            found.inliers.len(),
+                        ));
+                    } else {
+                        initial = Some(se3_inverse(found.camera_from_object));
+                        reloc_pose = initial;
+                        source = "features (relocalized)";
+                        *relocalized += 1;
+                        // The inliers become tracks of their points again.
+                        for &i in &found.inliers {
+                            tracks.push(Track {
+                                obs: vec![Obs::new(frame, image[i])],
+                                point: Some(owner[i]),
+                                alive: true,
+                                candidate: true,
+                            });
+                        }
                     }
                 }
             }
             stages.add(frame, "relocalize", t_reloc);
-            if initial.is_none() {
+            if initial.is_none() && !pending {
                 // A failed attempt waits twice as long as the one before it.
                 *reloc_gap_ns = (*reloc_gap_ns * 2).clamp(RELOC_GAP_MIN_NS, RELOC_GAP_MAX_NS);
                 *reloc_due_ns = t_ns + *reloc_gap_ns;
@@ -3417,6 +3706,57 @@ impl LiveMapper {
             );
             alternates_carried.clear();
         }
+        // A relocalized pose commits only once independent evidence confirms it
+        // (see `confirmation`). Until then the frame is neither output nor
+        // mapped. A candidate no check confirms within `COAST` frames is
+        // dropped with its tracks, and the search waits out a backoff.
+        if let Some(c) = reloc_candidate.take() {
+            let confirmed = confirmation(
+                &c,
+                fix,
+                guided,
+                tag_pose,
+                tags_in_view.len(),
+                map_desc.len(),
+            );
+            if let Some((pose, rms, used_points, reason)) = confirmed {
+                for t in tracks.iter_mut() {
+                    t.candidate = false;
+                }
+                solved = Some((pose, rms, used_points));
+                source = c.source;
+                why = (reason, 0.0, used_points);
+            } else if c.waited + 1 < COAST {
+                *reloc_candidate = Some(RelocCandidate {
+                    waited: c.waited + 1,
+                    ..c
+                });
+                solved = None;
+                why = ("relocalization candidate, not verified yet", 0.0, 0);
+            } else {
+                for t in tracks.iter_mut().filter(|t| t.candidate) {
+                    t.alive = false;
+                    t.point = None;
+                    t.candidate = false;
+                }
+                solved = None;
+                why = ("relocalization candidate rejected", 0.0, 0);
+                *reloc_gap_ns = (*reloc_gap_ns * 2).clamp(RELOC_GAP_MIN_NS, RELOC_GAP_MAX_NS);
+                *reloc_due_ns = t_ns + *reloc_gap_ns;
+            }
+        } else if let Some((pose, rms, _)) = solved
+            && source.contains("relocalized")
+        {
+            *reloc_candidate = Some(RelocCandidate {
+                pose,
+                source,
+                rms_px: rms,
+                tag_based: source.starts_with("tags"),
+                waited: 0,
+            });
+            solved = None;
+            why = ("relocalization candidate, not verified yet", 0.0, 0);
+        }
         if !tags_in_view.is_empty() {
             *last_mapped_view = Some(frame);
         }
@@ -3589,6 +3929,7 @@ impl LiveMapper {
                         obs,
                         point: None,
                         alive: true,
+                        candidate: false,
                     });
                 }
             }
@@ -3678,10 +4019,19 @@ impl LiveMapper {
                 } else {
                     TrackingState::Tracking
                 },
-                reason: l.source,
+                // A relocalized frame reads why it was confirmed (the last reason
+                // is set by this frame's candidate check); other frames read how
+                // their pose was found.
+                reason: if l.source.contains("relocalized") {
+                    self.front.last_reason
+                } else {
+                    l.source
+                },
             },
             None => Status {
                 state: match self.front.live.last() {
+                    // A pending candidate is a relocalization in progress: lost.
+                    _ if self.front.reloc_candidate.is_some() => TrackingState::Lost,
                     None => TrackingState::Bootstrapping,
                     Some(l) if frame.saturating_sub(l.frame) <= self.front.coast_limit => {
                         TrackingState::Coasting

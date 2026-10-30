@@ -60,6 +60,8 @@ Plain data the caller owns:
    - else match the frame's ORB to the keyframes near the predicted pose;
    - else match against all keyframes, with PnP + RANSAC in every case.
    If none works, start a new session from two views (essential matrix).
+   A relocalized pose is a candidate until independent evidence confirms it (see
+   `docs/map-format.md`): it is not output or mapped before then.
 5. **Keyframe decision** from tracked-point loss, parallax and time, and a
    new tag in view. The keyframe goes to the back end with its ORB, computed
    only on keyframes.
