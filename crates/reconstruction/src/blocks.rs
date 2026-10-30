@@ -6,7 +6,9 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use crate::volume::{BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, decode_tsdf, neighbour_slot};
+use crate::volume::{
+    BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, decode_grey, decode_tsdf, neighbour_slot,
+};
 
 /// Padded side of a block: its voxels plus one on each side (local
 /// `-1..=9`), so every cube and every central difference of the block's
@@ -80,6 +82,7 @@ impl Pad {
         has_grey: bool,
     ) {
         let neighbours = volume.neighbours[block];
+        let weight_scale = volume.weight_scale();
         for pz in 0..PAD {
             let (dz, sz) = split(pz);
             for py in 0..PAD {
@@ -105,7 +108,7 @@ impl Pad {
                         .zip(values)
                         .enumerate()
                     {
-                        let v = if weight > 0.0 && weight >= min_weight {
+                        let v = if weight > 0 && f32::from(weight) / weight_scale >= min_weight {
                             decode_tsdf(value)
                         } else {
                             f32::NAN
@@ -115,7 +118,12 @@ impl Pad {
                         neg_row |= u16::from(v < 0.0) << (px + i);
                     }
                     if has_grey {
-                        self.grey[dst..dst + len].copy_from_slice(&volume.grey[src..src + len]);
+                        for (out, &g) in self.grey[dst..dst + len]
+                            .iter_mut()
+                            .zip(&volume.grey[src..src + len])
+                        {
+                            *out = decode_grey(g);
+                        }
                     }
                 }
                 self.obs[py + PAD * pz] = obs_row;

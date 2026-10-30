@@ -148,6 +148,26 @@ impl MeshExtractor {
         self.rebuilt
     }
 
+    /// Heap bytes the extractor keeps between extractions (capacity): the
+    /// cached block meshes and the working lists.
+    pub fn memory_bytes(&self) -> usize {
+        let blocks: usize = self
+            .blocks
+            .iter()
+            .map(|b| {
+                b.positions.capacity() * 12
+                    + b.normals.capacity() * 12
+                    + b.grey.capacity()
+                    + b.triangles.capacity() * 6
+            })
+            .sum();
+        self.blocks.capacity() * core::mem::size_of::<BlockMesh>()
+            + blocks
+            + self.marks.capacity() / 8
+            + self.list.capacity() * 4
+            + self.bases.capacity() * 4
+    }
+
     /// Replaces `mesh` with the zero level set of `volume`.
     ///
     /// Every cube of eight neighbouring voxel centres whose corners are all

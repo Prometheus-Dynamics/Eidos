@@ -151,7 +151,7 @@ impl MeshExtractor {
                             }
                         }
                     };
-                    let weight = volume.weight[index];
+                    let weight = volume.weight_of(index);
                     if weight < min_weight {
                         observed = false;
                         break;
@@ -212,7 +212,10 @@ impl MeshExtractor {
                         mesh.normals.push(normal);
                         if has_grey {
                             let (ia, ib) = (indices[a], indices[b]);
-                            let (ga, gb) = (volume.grey[ia], volume.grey[ib]);
+                            let (ga, gb) = (
+                                crate::volume::decode_grey(volume.grey[ia]),
+                                crate::volume::decode_grey(volume.grey[ib]),
+                            );
                             let g = ga + (gb - ga) * t;
                             mesh.grey.push(g.round().clamp(0.0, 255.0) as u8);
                         }
@@ -255,7 +258,7 @@ pub fn extract_surface_points(volume: &TsdfVolume, config: &CloudConfig, cloud: 
         let base = block * BLOCK_VOXELS;
         for local in 0..BLOCK_VOXELS {
             let index = base + local;
-            let weight = volume.weight[index];
+            let weight = volume.weight_of(index);
             if weight <= 0.0 || weight < min_weight {
                 continue;
             }
@@ -307,9 +310,11 @@ pub fn extract_surface_points(volume: &TsdfVolume, config: &CloudConfig, cloud: 
             ]);
             cloud.normals.push(normal);
             if has_grey {
-                cloud
-                    .grey
-                    .push(volume.grey[index].round().clamp(0.0, 255.0) as u8);
+                cloud.grey.push(
+                    crate::volume::decode_grey(volume.grey[index])
+                        .round()
+                        .clamp(0.0, 255.0) as u8,
+                );
             }
         }
     }

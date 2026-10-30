@@ -767,6 +767,9 @@ fn halve(
         let src = BorrowedLuma::tight_grey(scratch, w, h).map_err(|e| format!("{e:?}"))?;
         (w, h) = downsample_half(src, out).map_err(|e| format!("{e:?}"))?;
     }
+    // The buffers swap between the sizes, so `out` may hold a larger one's
+    // capacity: kept frames would hold it for their whole window.
+    out.shrink_to_fit();
     Ok(())
 }
 

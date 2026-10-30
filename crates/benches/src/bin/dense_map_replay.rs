@@ -83,6 +83,8 @@ struct Args {
     planes: usize,
     causal: bool,
     snap_every: usize,
+    /// Memory probe: a line per this-many keyframes (0: off).
+    mem_every: usize,
     min_weight: f32,
     consistency: f64,
     confidence_weight: bool,
@@ -189,6 +191,7 @@ fn parse_args() -> Result<Args, BoxError> {
         planes: 96,
         causal: false,
         snap_every: 5,
+        mem_every: 0,
         min_weight: 2.0,
         consistency: 0.0,
         confidence_weight: false,
@@ -331,6 +334,7 @@ fn parse_args() -> Result<Args, BoxError> {
             "--max-depth" => args.max_depth = value.parse()?,
             "--planes" => args.planes = value.parse()?,
             "--snap-every" => args.snap_every = value.parse()?,
+            "--mem-report" => args.mem_every = value.parse()?,
             "--min-weight" => args.min_weight = value.parse()?,
             "--consistency" => args.consistency = value.parse()?,
             "--census-radius" => args.census_radius = value.parse()?,
@@ -647,6 +651,9 @@ fn halve_into(
             core::mem::swap(scratch, out);
         }
     }
+    // The buffers swap between the sizes, so `out` may hold a larger one's
+    // capacity: kept frames would hold it for their whole window.
+    out.shrink_to_fit();
     Ok(())
 }
 
@@ -707,6 +714,22 @@ fn rss_checkpoint(stage: &str, keyframes: usize) {
         field("VmRSS:"),
         field("VmHWM:")
     );
+}
+
+/// Resident and peak memory in MB now, from `/proc/self/status`.
+fn rss_now() -> (f64, f64) {
+    let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
+        return (0.0, 0.0);
+    };
+    let field = |name: &str| {
+        status
+            .lines()
+            .find(|l| l.starts_with(name))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|kb| kb.parse::<f64>().ok())
+            .map_or(0.0, |kb| kb / 1024.0)
+    };
+    (field("VmRSS:"), field("VmHWM:"))
 }
 
 /// Runs `call`; when the heap shim is preloaded and `warm`, tallies its heap
@@ -1096,6 +1119,53 @@ fn main() -> Result<(), BoxError> {
             if keyframe_count == 1 || keyframe_count == 50 || keyframe_count == 200 {
                 rss_checkpoint("keyframe", keyframe_count);
             }
+            if args.mem_every > 0
+                && (keyframe_count == 1 || keyframe_count.is_multiple_of(args.mem_every))
+            {
+                let mb = |b: usize| b as f64 / 1048576.0;
+                let live = heap.map_or(0, |h| h.snapshot().live_bytes as usize);
+                let kept_bytes: usize = kept.iter().map(|k| k.grey.capacity()).sum::<usize>()
+                    + spare.iter().map(|v| v.capacity()).sum::<usize>();
+                let prev_bytes: usize = previous
+                    .iter()
+                    .map(|(m, _)| {
+                        m.depth.capacity() * 4 + m.confidence.capacity() * 4 + m.views.capacity()
+                    })
+                    .sum();
+                let mesh_bytes = |m: &TriangleMesh| {
+                    m.positions.capacity() * 12
+                        + m.normals.capacity() * 12
+                        + m.grey.capacity()
+                        + m.triangles.capacity() * 12
+                };
+                let known = volume.memory_bytes()
+                    + extractor.memory_bytes()
+                    + mesh_bytes(&frozen)
+                    + mesh_bytes(&piece)
+                    + kept_bytes
+                    + prev_bytes
+                    + surface.capacity() * 48
+                    + cloud.positions.capacity() * 24
+                    + seen.capacity() * 40;
+                let (rss, hwm) = rss_now();
+                eprintln!(
+                    "mem kf {keyframe_count}: live {:.1} rss {:.1} hwm {:.1} | known {:.1}: volume {:.1} extractor {:.1} frozen {:.1} piece {:.1} kept {:.1} prev {:.1} surface {:.1} cloud {:.1} seen {:.1} | other {:.1} | submaps {submaps}",
+                    mb(live),
+                    rss,
+                    hwm,
+                    mb(known),
+                    mb(volume.memory_bytes()),
+                    mb(extractor.memory_bytes()),
+                    mb(mesh_bytes(&frozen)),
+                    mb(mesh_bytes(&piece)),
+                    mb(kept_bytes),
+                    mb(prev_bytes),
+                    mb(surface.capacity() * 48),
+                    mb(cloud.positions.capacity() * 24),
+                    mb(seen.capacity() * 40),
+                    mb(live.saturating_sub(known)),
+                );
+            }
             if keyframe_count.is_multiple_of(args.snap_every) {
                 let tick = Instant::now();
                 snapshot(
@@ -1130,8 +1200,11 @@ fn main() -> Result<(), BoxError> {
                 );
                 append_mesh(&mut frozen, &piece);
                 frozen_submap.resize(frozen.positions.len(), submaps as u32);
-                // The submap's volume is done: give its memory back.
+                // The submap's volume is done: give its memory back, and the
+                // extractor's cached meshes of it (the next volume rebuilds
+                // its own, as `DenseMapper` does).
                 volume.release();
+                extractor = MeshExtractor::new();
                 seen.clear();
                 submaps += 1;
             }

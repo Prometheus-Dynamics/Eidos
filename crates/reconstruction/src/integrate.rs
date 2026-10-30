@@ -13,8 +13,8 @@ use eidos_frame::vector::{F32Of, F32x, U8Kernel, U8x, dispatch};
 use crate::depth::{DepthImage, ReconstructionError, ReconstructionResult};
 use crate::rays::RayTable;
 use crate::volume::{
-    BLOCK_SIDE, BLOCK_VOXELS, GREY_WEIGHT_SCALE, Rigid, TsdfVolume, decode_tsdf, encode_tsdf,
-    floor_i32,
+    BLOCK_SIDE, BLOCK_VOXELS, GREY_SCALE, GREY_WEIGHT_SCALE, Rigid, TsdfVolume, decode_grey,
+    decode_tsdf, encode_tsdf, floor_i32,
 };
 
 /// How a depth image is integrated.
@@ -654,19 +654,21 @@ impl TsdfIntegrator {
                 }
                 let observed = (sdf * inv_truncation).min(1.0);
                 let index = base + local;
-                let old_weight = volume.weight[index];
+                let old_weight = volume.weight_of(index);
                 let total = old_weight + weight;
                 let stored = decode_tsdf(volume.tsdf[index]);
                 volume.tsdf[index] = encode_tsdf((stored * old_weight + observed * weight) / total);
-                volume.weight[index] = total.min(max_weight);
+                volume.weight[index] = volume.encode_weight(total.min(max_weight));
                 if store_grey
                     && sdf.abs() <= grey_band
                     && let Some(grey) = image.grey(u, v)
                 {
                     let old = f32::from(volume.grey_weight[index]) / GREY_WEIGHT_SCALE;
                     let grey_total = old + weight;
-                    volume.grey[index] =
-                        (volume.grey[index] * old + f32::from(grey) * weight) / grey_total;
+                    let average = (decode_grey(volume.grey[index]) * old
+                        + f32::from(grey) * weight)
+                        / grey_total;
+                    volume.grey[index] = (average * GREY_SCALE).round() as u16;
                     volume.grey_weight[index] =
                         (grey_total.min(max_weight) * GREY_WEIGHT_SCALE).round() as u16;
                 }

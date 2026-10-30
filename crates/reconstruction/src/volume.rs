@@ -151,10 +151,15 @@ pub struct TsdfVolume {
     /// Signed distance per voxel, `TSDF_SCALE` times the stored value in
     /// `[-1, 1]` (see [`encode_tsdf`]).
     pub(crate) tsdf: Paged<i16>,
-    pub(crate) weight: Paged<f32>,
-    /// Running grey average per voxel (0-255). A `u8` would stop moving
-    /// once a new view's share of the average is under half a level.
-    pub(crate) grey: Paged<f32>,
+    /// Accumulated weight in `weight_scale` steps per unit (see
+    /// [`TsdfVolume::weight_of`]): `0..=max_weight` spans the whole `u16`.
+    pub(crate) weight: Paged<u16>,
+    /// Steps per unit of weight: `WEIGHT_CODE_MAX / max_weight`.
+    weight_scale: f32,
+    /// Running grey average per voxel, in `1 / GREY_SCALE` steps of 0-255.
+    /// A `u8` would stop moving once a new view's share of the average is
+    /// under half a level.
+    pub(crate) grey: Paged<u16>,
     /// Accumulated weight of the grey average, in `1 / GREY_WEIGHT_SCALE`.
     pub(crate) grey_weight: Paged<u16>,
     /// The integration pass that last listed each block: a block whose
@@ -175,6 +180,7 @@ impl Clone for TsdfVolume {
             neighbours: self.neighbours.clone(),
             tsdf: self.tsdf.clone(),
             weight: self.weight.clone(),
+            weight_scale: self.weight_scale,
             grey: self.grey.clone(),
             grey_weight: self.grey_weight.clone(),
             stamp: self.stamp.clone(),
@@ -189,6 +195,7 @@ impl TsdfVolume {
         config.validate()?;
         Ok(Self {
             uid: next_uid(),
+            weight_scale: WEIGHT_CODE_MAX / config.max_weight,
             config,
             map: KeyMap::default(),
             coords: Vec::new(),
@@ -325,9 +332,9 @@ impl TsdfVolume {
         self.neighbours.push(table);
         self.coords.push(coords);
         self.tsdf.push_block(TSDF_UNOBSERVED);
-        self.weight.push_block(0.0);
+        self.weight.push_block(0);
         if self.config.store_grey {
-            self.grey.push_block(0.0);
+            self.grey.push_block(0);
             self.grey_weight.push_block(0);
         }
         self.stamp.push(0);
@@ -347,13 +354,37 @@ impl TsdfVolume {
         Some(self.voxel_at(block * BLOCK_VOXELS + local_index(coords)))
     }
 
+    /// The accumulated weight of voxel `index`.
+    #[inline]
+    pub(crate) fn weight_of(&self, index: usize) -> f32 {
+        f32::from(self.weight[index]) / self.weight_scale
+    }
+
+    /// The weight code of accumulated weight `weight` (never 0 for a
+    /// weight above 0: a tiny weight still counts as observed).
+    #[inline]
+    pub(crate) fn encode_weight(&self, weight: f32) -> u16 {
+        if weight > 0.0 {
+            (weight * self.weight_scale)
+                .round()
+                .clamp(1.0, WEIGHT_CODE_MAX) as u16
+        } else {
+            0
+        }
+    }
+
+    /// Steps per unit of the weight codes (see [`Self::encode_weight`]).
+    #[inline]
+    pub(crate) fn weight_scale(&self) -> f32 {
+        self.weight_scale
+    }
+
     #[inline]
     pub(crate) fn voxel_at(&self, index: usize) -> Voxel {
-        let weight = self.weight[index];
         Voxel {
             tsdf: decode_tsdf(self.tsdf[index]),
-            weight,
-            grey: self.grey.get(index).copied().unwrap_or(0.0),
+            weight: self.weight_of(index),
+            grey: self.grey.get(index).map_or(0.0, |&g| decode_grey(g)),
             // The grey average is weighted like the surface (see integrate).
             grey_weight: f32::from(self.grey_weight.get(index).copied().unwrap_or(0))
                 / GREY_WEIGHT_SCALE,
@@ -407,6 +438,18 @@ pub(crate) fn encode_tsdf(value: f32) -> i16 {
 #[inline]
 pub(crate) fn decode_tsdf(stored: i16) -> f32 {
     f32::from(stored) / TSDF_SCALE
+}
+
+/// Largest weight code (`u16`): a volume's weights are spread over
+/// `0..=WEIGHT_CODE_MAX` in steps of `max_weight / WEIGHT_CODE_MAX`.
+pub(crate) const WEIGHT_CODE_MAX: f32 = 65535.0;
+/// Steps per grey level of the stored grey average (`u16`, 0-255).
+pub(crate) const GREY_SCALE: f32 = 65535.0 / 255.0;
+
+/// A stored grey average in grey levels.
+#[inline]
+pub(crate) fn decode_grey(stored: u16) -> f32 {
+    f32::from(stored) / GREY_SCALE
 }
 
 /// Scale of the stored grey weight (`u16`): steps of `1 / GREY_WEIGHT_SCALE`.
@@ -471,7 +514,7 @@ impl<'a> VoxelLookup<'a> {
     #[inline]
     pub fn tsdf(&mut self, coords: [i32; 3], min_weight: f32) -> Option<f32> {
         let index = self.index(coords)?;
-        let weight = self.volume.weight[index];
+        let weight = self.volume.weight_of(index);
         (weight > 0.0 && weight >= min_weight).then(|| decode_tsdf(self.volume.tsdf[index]))
     }
 
@@ -528,7 +571,7 @@ impl<'a> VoxelLookup<'a> {
                     base[2] + ((corner >> 2) & 1) as i32,
                 ])?,
             };
-            let weight = self.volume.weight[index];
+            let weight = self.volume.weight_of(index);
             if weight <= 0.0 || weight < min_weight {
                 return None;
             }
@@ -582,13 +625,13 @@ impl<'a> VoxelLookup<'a> {
                     base[2] + ((corner >> 2) & 1) as i32,
                 ])?,
             };
-            let weight = self.volume.weight[index];
+            let weight = self.volume.weight_of(index);
             if weight <= 0.0 || weight < min_weight {
                 return None;
             }
             *value = decode_tsdf(self.volume.tsdf[index]);
             if has_grey {
-                greys[corner] = self.volume.grey[index];
+                greys[corner] = decode_grey(self.volume.grey[index]);
             }
         }
         let [fx, fy, fz] = frac;
