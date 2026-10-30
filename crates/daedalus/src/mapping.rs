@@ -375,7 +375,7 @@ fn vector_type() -> TypeExpr {
 
 /// `{translation, rotation: {w, x, y, z}}`, like the camera poses of the
 /// other nodes.
-fn pose_type() -> TypeExpr {
+pub(crate) fn pose_type() -> TypeExpr {
     struct_type(&[
         ("translation", vector_type()),
         (
@@ -390,7 +390,7 @@ fn pose_type() -> TypeExpr {
     ])
 }
 
-fn pose_value(pose: &Se3Transform) -> Value {
+pub(crate) fn pose_value(pose: &Se3Transform) -> Value {
     let q = se3_quaternion(pose);
     let t = pose.translation;
     Value::Struct(vec![

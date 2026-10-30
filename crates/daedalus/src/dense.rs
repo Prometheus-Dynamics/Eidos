@@ -20,6 +20,29 @@
 //! - `depth` (`eidos:dense_depth`, at most `depth_hz` times a second, after a
 //!   keyframe): inverse depth as 8-bit bytes at half the sweep size, for a
 //!   preview.
+//! - `mesh_chunk` (`eidos:dense_mesh_chunks`, only on ticks that have one): the
+//!   submap meshes, in submap-local coordinates. A frozen submap's chunk is
+//!   sent once, when it freezes (`kind` `frozen`, revision 0); the volume's
+//!   chunk (`kind` `current`) is sent with every mesh and replaces the last.
+//!   Each chunk is `inverse(anchor) x world` for its vertices, so the chunks
+//!   transformed by their submap's pose (`transforms`) are the mesh of
+//!   `mesh`. A batch holds the chunks of one tick (a flush at the end of a
+//!   stream can finish several keyframes in one tick).
+//! - `transforms` (`eidos:dense_transforms`, only on ticks that have one): the
+//!   world-from-submap pose and revision of each submap that was created or
+//!   corrected this tick. Created: its anchor (the pose of its first keyframe),
+//!   revision 0. Corrections (`DenseMapper::correct_submap`) bump the revision
+//!   and resend only the pose; the geometry is never resent.
+//! - `status` (`eidos:dense_status`, every tick): `keyframes`, `submaps` (the
+//!   frozen count), `bytes` (the mesh geometry the mapper holds: frozen
+//!   submaps, the volume's last piece and the emit's piece) and the `epoch`.
+//!
+//! The epoch (`eidos:dense_*` batches and status) identifies the mapper's run:
+//! it is set when the node creates a mapper (the first calibrated frame, a new
+//! build key: config, width or height) and when the node drops it (the
+//! calibration is lost). A consumer drops everything it holds when the epoch
+//! changes. A refit keeps it. Its first value is the start time (nanoseconds,
+//! masked to 63 bits), so a restarted node does not reuse one.
 //!
 //! Work per tick, on one core shared with the tag and live-map work of the
 //! same graph (never a core of its own). The default is a budget: every step
@@ -74,13 +97,16 @@ use eidos_reconstruction::{
     TsdfConfig, TsdfIntegrator, TsdfVolume, post_process,
 };
 
-use crate::mapping::MapPose;
+use crate::mapping::{MapPose, pose_type, pose_value};
 use crate::support::{OutputPool, node_error, wait_complete};
 use crate::types::CameraCalibration;
 
 pub const DENSE_MESH_TYPE_KEY: &str = "eidos:dense_mesh";
 pub const DENSE_TIMING_TYPE_KEY: &str = "eidos:dense_timing";
 pub const DENSE_DEPTH_TYPE_KEY: &str = "eidos:dense_depth";
+pub const DENSE_MESH_CHUNKS_TYPE_KEY: &str = "eidos:dense_mesh_chunks";
+pub const DENSE_TRANSFORMS_TYPE_KEY: &str = "eidos:dense_transforms";
+pub const DENSE_STATUS_TYPE_KEY: &str = "eidos:dense_status";
 
 /// Fixed settings of `dense.map` (not ports): the values the node has always
 /// run with. Keyframes take neighbours from `WINDOW` frames either side (a
@@ -342,6 +368,73 @@ pub struct DenseDepth {
     pub inverse_depth: Vec<u8>,
 }
 
+/// One submap's mesh in submap-local coordinates (an item of
+/// [`DenseMeshChunks`]).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DenseChunk {
+    pub submap: u64,
+    /// 0 for a frozen chunk; a current chunk counts its updates from 1 for
+    /// each submap.
+    pub revision: u64,
+    /// `frozen` (final: it supersedes the current chunk of the same submap),
+    /// `current` (the volume: replaced by the next), or `removed` (a tombstone
+    /// with empty geometry). `removed` is reserved: no submap is dropped or
+    /// merged, so the node never sends it.
+    pub kind: &'static str,
+    pub vertices: u64,
+    pub triangles: u64,
+    /// `x, y, z` per vertex, f32 little-endian, in submap-local coordinates.
+    pub positions: Vec<u8>,
+    /// Unit normals in submap-local coordinates, f32 little-endian.
+    pub normals: Vec<u8>,
+    /// Grey per vertex (empty when the volume keeps none).
+    pub grey: Vec<u8>,
+    /// Three u32 little-endian vertex indices per triangle, into this chunk.
+    pub indices: Vec<u8>,
+}
+
+/// The chunks of one tick (`eidos:dense_mesh_chunks`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DenseMeshChunks {
+    pub frame: u64,
+    pub t_ns: i64,
+    pub epoch: u64,
+    pub chunks: Vec<DenseChunk>,
+}
+
+/// A submap's pose: `pose` maps its local frame into the world, `revision`
+/// counts its corrections (0 at creation).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DenseSubmapTransform {
+    pub submap: u64,
+    pub revision: u64,
+    pub pose: Se3Transform,
+}
+
+/// The submap transforms that changed this tick (`eidos:dense_transforms`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct DenseTransforms {
+    pub frame: u64,
+    pub t_ns: i64,
+    pub epoch: u64,
+    pub entries: Vec<DenseSubmapTransform>,
+}
+
+/// The mapper's counts and the geometry it holds (`eidos:dense_status`).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct DenseStatus {
+    pub frame: u64,
+    pub t_ns: i64,
+    pub epoch: u64,
+    pub keyframes: u64,
+    /// Frozen submaps.
+    pub submaps: u64,
+    /// Bytes of mesh geometry the mapper holds: the frozen submaps (the
+    /// full-mesh port needs them), the volume's last piece and the last
+    /// emit's piece. The TSDF volume is in `timing` (`volume_bytes`).
+    pub bytes: u64,
+}
+
 // ---------------------------------------------------------------- type keys
 
 fn entry(name: &str, value: Value) -> StructFieldValue {
@@ -381,6 +474,144 @@ fn bytes_type() -> TypeExpr {
 
 fn bytes(v: &[u8]) -> Value {
     Value::Bytes(Cow::Owned(v.to_vec()))
+}
+
+fn list(item: TypeExpr) -> TypeExpr {
+    TypeExpr::List(Box::new(item))
+}
+
+/// The keyed chunk and transform types carry a `u64` as an int: the epoch is
+/// masked to 63 bits, so it stays non-negative.
+const EPOCH_MASK: u64 = i64::MAX as u64;
+
+impl DenseChunk {
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("submap", int()),
+            ("revision", int()),
+            ("kind", string_type()),
+            ("vertices", int()),
+            ("triangles", int()),
+            ("positions", bytes_type()),
+            ("normals", bytes_type()),
+            ("grey", bytes_type()),
+            ("indices", bytes_type()),
+        ])
+    }
+
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            entry("submap", Value::Int(self.submap as i64)),
+            entry("revision", Value::Int(self.revision as i64)),
+            entry("kind", Value::String(Cow::Borrowed(self.kind))),
+            entry("vertices", Value::Int(self.vertices as i64)),
+            entry("triangles", Value::Int(self.triangles as i64)),
+            entry("positions", bytes(&self.positions)),
+            entry("normals", bytes(&self.normals)),
+            entry("grey", bytes(&self.grey)),
+            entry("indices", bytes(&self.indices)),
+        ])
+    }
+}
+
+impl DaedalusTypeExpr for DenseMeshChunks {
+    const TYPE_KEY: &'static str = DENSE_MESH_CHUNKS_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("frame", int()),
+            ("t_ns", int()),
+            ("epoch", int()),
+            ("chunks", list(DenseChunk::type_expr())),
+        ])
+    }
+}
+
+impl ToValue for DenseMeshChunks {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            entry("frame", Value::Int(self.frame as i64)),
+            entry("t_ns", Value::Int(self.t_ns)),
+            entry("epoch", Value::Int(self.epoch as i64)),
+            entry(
+                "chunks",
+                Value::List(self.chunks.iter().map(DenseChunk::to_value).collect()),
+            ),
+        ])
+    }
+}
+
+impl DaedalusTypeExpr for DenseTransforms {
+    const TYPE_KEY: &'static str = DENSE_TRANSFORMS_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("frame", int()),
+            ("t_ns", int()),
+            ("epoch", int()),
+            (
+                "entries",
+                list(struct_type(&[
+                    ("submap", int()),
+                    ("revision", int()),
+                    ("pose", pose_type()),
+                ])),
+            ),
+        ])
+    }
+}
+
+impl ToValue for DenseTransforms {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            entry("frame", Value::Int(self.frame as i64)),
+            entry("t_ns", Value::Int(self.t_ns)),
+            entry("epoch", Value::Int(self.epoch as i64)),
+            entry(
+                "entries",
+                Value::List(
+                    self.entries
+                        .iter()
+                        .map(|e| {
+                            Value::Struct(vec![
+                                entry("submap", Value::Int(e.submap as i64)),
+                                entry("revision", Value::Int(e.revision as i64)),
+                                entry("pose", pose_value(&e.pose)),
+                            ])
+                        })
+                        .collect(),
+                ),
+            ),
+        ])
+    }
+}
+
+impl DaedalusTypeExpr for DenseStatus {
+    const TYPE_KEY: &'static str = DENSE_STATUS_TYPE_KEY;
+
+    fn type_expr() -> TypeExpr {
+        struct_type(&[
+            ("frame", int()),
+            ("t_ns", int()),
+            ("epoch", int()),
+            ("keyframes", int()),
+            ("submaps", int()),
+            ("bytes", int()),
+        ])
+    }
+}
+
+impl ToValue for DenseStatus {
+    fn to_value(&self) -> Value {
+        Value::Struct(vec![
+            entry("frame", Value::Int(self.frame as i64)),
+            entry("t_ns", Value::Int(self.t_ns)),
+            entry("epoch", Value::Int(self.epoch as i64)),
+            entry("keyframes", Value::Int(self.keyframes as i64)),
+            entry("submaps", Value::Int(self.submaps as i64)),
+            entry("bytes", Value::Int(self.bytes as i64)),
+        ])
+    }
 }
 
 impl DaedalusTypeExpr for DenseMesh {
@@ -701,6 +932,28 @@ pub struct DenseMapper {
     /// The last keyframe's preview is ready for the node to take.
     preview: Option<DepthMap>,
     preview_frame: u64,
+    /// Whether the submap chunks are packed (the node turns them on; a mapper
+    /// that nothing drains keeps none).
+    chunked: bool,
+    /// Every submap's anchor and pose, by submap id. The current volume's is
+    /// the last one, once its first keyframe has finished.
+    submap_poses: Vec<SubmapPose>,
+    /// The current volume's chunk revision (updates since its anchor).
+    current_revision: u64,
+    /// Chunks and transform changes not yet taken by the node.
+    out_chunks: Vec<DenseChunk>,
+    out_transforms: Vec<DenseSubmapTransform>,
+}
+
+/// A submap's frame and pose. `anchor` is the submap's local frame: its
+/// chunks are `inverse(anchor) x world`, so it never changes once geometry is
+/// sent. `pose` is the world-from-submap the consumer applies; it equals the
+/// anchor until a correction changes it, and `revision` counts those changes.
+#[derive(Clone, Copy, Debug)]
+struct SubmapPose {
+    anchor: Se3Transform,
+    pose: Se3Transform,
+    revision: u64,
 }
 
 /// The fusion weights of a keyframe's depth: `(M / depth)^2` capped at 1,
@@ -885,6 +1138,11 @@ impl DenseMapper {
             mesh_count: 0,
             preview: None,
             preview_frame: 0,
+            chunked: false,
+            submap_poses: Vec::new(),
+            current_revision: 0,
+            out_chunks: Vec::new(),
+            out_transforms: Vec::new(),
         })
     }
 
@@ -1425,6 +1683,25 @@ impl DenseMapper {
     /// is full (the freeze is a job of its own, run before the next keyframe).
     fn finish(&mut self, job: Job, t_ns: i64) {
         self.keyframes += 1;
+        if self.keyframes_in_submap == 0 {
+            // A new volume: its anchor is this keyframe's pose, and its id is
+            // the next one (frozen submaps are numbered in order).
+            let id = self.submaps;
+            debug_assert_eq!(self.submap_poses.len() as u64, id);
+            self.submap_poses.push(SubmapPose {
+                anchor: job.key_pose,
+                pose: job.key_pose,
+                revision: 0,
+            });
+            self.current_revision = 0;
+            if self.chunked {
+                self.out_transforms.push(DenseSubmapTransform {
+                    submap: id,
+                    revision: 0,
+                    pose: job.key_pose,
+                });
+            }
+        }
         self.keyframes_in_submap += 1;
         self.dirty = true;
         self.last_key_pose = Some(job.key_pose);
@@ -1532,14 +1809,35 @@ impl DenseMapper {
                         self.frozen.grey.len(),
                     ];
                     core::mem::swap(&mut self.piece, &mut self.emit_piece);
+                    // The volume's chunk, if it has an anchor (a volume that
+                    // was just frozen has none until its first keyframe).
+                    let id = self.submaps;
+                    if self.chunked && self.submap_poses.len() as u64 == id + 1 {
+                        self.current_revision += 1;
+                        let anchor = self.submap_poses[id as usize].anchor;
+                        self.out_chunks.push(local_chunk(
+                            &anchor,
+                            &self.emit_piece,
+                            id,
+                            self.current_revision,
+                            "current",
+                        ));
+                    }
                     job.stage = MeshStage::Done;
                 }
                 MeshStage::Store => {
+                    let id = self.submaps;
+                    if self.chunked {
+                        let anchor = self.submap_poses[id as usize].anchor;
+                        self.out_chunks
+                            .push(local_chunk(&anchor, &self.piece, id, 0, "frozen"));
+                    }
                     append_mesh(&mut self.frozen, &self.piece);
                     self.volume.release();
                     self.extractor = MeshExtractor::new();
                     self.keyframes_in_submap = 0;
                     self.submaps += 1;
+                    self.current_revision = 0;
                     job.stage = MeshStage::Done;
                 }
                 MeshStage::Done => {}
@@ -1651,6 +1949,58 @@ impl DenseMapper {
         report.mesh_ms
     }
 
+    /// Turns the submap chunk outputs on or off. Off, the mapper packs no
+    /// chunks and queues no transforms (the full mesh is unaffected).
+    pub fn set_chunked(&mut self, on: bool) {
+        self.chunked = on;
+    }
+
+    /// The chunks packed since the last take (see [`set_chunked`](Self::set_chunked)).
+    pub fn take_chunks(&mut self) -> Vec<DenseChunk> {
+        core::mem::take(&mut self.out_chunks)
+    }
+
+    /// The submap transforms created since the last take.
+    pub fn take_transforms(&mut self) -> Vec<DenseSubmapTransform> {
+        core::mem::take(&mut self.out_transforms)
+    }
+
+    /// Sets a submap's world-from-submap pose (a correction: loop closure or a
+    /// pose-graph update). Its revision goes up and the new transform is
+    /// queued; its geometry is not resent, since the chunks stay in the anchor
+    /// frame. Returns false for an unknown submap id.
+    pub fn correct_submap(&mut self, submap: u64, pose: Se3Transform) -> bool {
+        let Some(entry) = self.submap_poses.get_mut(submap as usize) else {
+            return false;
+        };
+        entry.pose = pose;
+        entry.revision += 1;
+        if self.chunked {
+            self.out_transforms.push(DenseSubmapTransform {
+                submap,
+                revision: entry.revision,
+                pose,
+            });
+        }
+        true
+    }
+
+    /// The submap pose of `submap` (its world-from-submap and revision).
+    pub fn submap_transform(&self, submap: u64) -> Option<DenseSubmapTransform> {
+        let entry = self.submap_poses.get(submap as usize)?;
+        Some(DenseSubmapTransform {
+            submap,
+            revision: entry.revision,
+            pose: entry.pose,
+        })
+    }
+
+    /// Bytes of mesh geometry held: the frozen submaps, the volume's piece and
+    /// the pending emit's piece (see [`DenseStatus::bytes`]).
+    pub fn geometry_bytes(&self) -> u64 {
+        mesh_bytes(&self.frozen) + mesh_bytes(&self.piece) + mesh_bytes(&self.emit_piece)
+    }
+
     /// Mesh outputs so far.
     pub fn mesh_count(&self) -> u64 {
         self.mesh_count
@@ -1722,6 +2072,63 @@ fn append_mesh(mesh: &mut TriangleMesh, piece: &TriangleMesh) {
     );
 }
 
+/// Bytes of a mesh's arrays (positions and normals f32, grey u8, triangles u32).
+fn mesh_bytes(mesh: &TriangleMesh) -> u64 {
+    (mesh.positions.len() * 12
+        + mesh.normals.len() * 12
+        + mesh.grey.len()
+        + mesh.triangles.len() * 12) as u64
+}
+
+/// A mesh in submap-local coordinates: each vertex `inverse(anchor) x p`, each
+/// normal rotated by the anchor's transpose, and the grey and triangles as
+/// they are. Computed in f64, stored as f32 like the full mesh.
+fn local_chunk(
+    anchor: &Se3Transform,
+    mesh: &TriangleMesh,
+    submap: u64,
+    revision: u64,
+    kind: &'static str,
+) -> DenseChunk {
+    let r = anchor.rotation.m;
+    let t = anchor.translation;
+    let mut chunk = DenseChunk {
+        submap,
+        revision,
+        kind,
+        vertices: mesh.positions.len() as u64,
+        triangles: mesh.triangles.len() as u64,
+        positions: Vec::with_capacity(mesh.positions.len() * 12),
+        normals: Vec::with_capacity(mesh.normals.len() * 12),
+        grey: mesh.grey.clone(),
+        indices: Vec::with_capacity(mesh.triangles.len() * 12),
+    };
+    for p in &mesh.positions {
+        let d = [
+            f64::from(p[0]) - t.x,
+            f64::from(p[1]) - t.y,
+            f64::from(p[2]) - t.z,
+        ];
+        for column in 0..3 {
+            let v = r[0][column] * d[0] + r[1][column] * d[1] + r[2][column] * d[2];
+            chunk.positions.extend_from_slice(&(v as f32).to_le_bytes());
+        }
+    }
+    for n in &mesh.normals {
+        let n = [f64::from(n[0]), f64::from(n[1]), f64::from(n[2])];
+        for column in 0..3 {
+            let v = r[0][column] * n[0] + r[1][column] * n[1] + r[2][column] * n[2];
+            chunk.normals.extend_from_slice(&(v as f32).to_le_bytes());
+        }
+    }
+    for tri in &mesh.triangles {
+        for v in tri {
+            chunk.indices.extend_from_slice(&v.to_le_bytes());
+        }
+    }
+    chunk
+}
+
 // ---------------------------------------------------------------- the node
 
 /// What the node builds the mapper from. A change of any of them starts the
@@ -1733,26 +2140,48 @@ struct BuildKey {
     height: u32,
 }
 
-/// `dense.map`'s state: the mapper, its build key and the reused outputs.
+/// `dense.map`'s state: the mapper, its build key, the run's epoch and the
+/// reused outputs.
 #[derive(Default)]
 pub struct DenseState {
     built: Option<BuildKey>,
     /// The calibration the mapper uses (a refit replaces it in place).
     calibration: Option<Calibration>,
     mapper: Option<Box<DenseMapper>>,
+    /// The run's epoch (see the module docs): set on each mapper creation or
+    /// drop, from the start time at the first.
+    epoch: Option<u64>,
     meshes: OutputPool<DenseMesh>,
     depths: OutputPool<DenseDepth>,
     timings: OutputPool<DenseTiming>,
+    statuses: OutputPool<DenseStatus>,
     preview: Vec<u8>,
 }
 
+/// The epoch's first value: the start time, masked to 63 bits.
+fn start_epoch() -> u64 {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos() as u64);
+    nanos & EPOCH_MASK
+}
+
+/// Starts a new run: the consumer drops what it holds.
+fn bump_epoch(state: &mut DenseState) {
+    state.epoch = Some(match state.epoch {
+        None => start_epoch(),
+        Some(epoch) => epoch.wrapping_add(1) & EPOCH_MASK,
+    });
+}
+
 /// `dense.map`: the dense reconstruction of the posed frames, with the mesh,
-/// timing and a depth preview of each tick.
+/// timing and a depth preview of each tick, and the submap chunks, transforms
+/// and status of the chunked output.
 #[node(
     id = "dense.map",
     summary = "Dense reconstruction: keyframe plane sweeps from the posed frames, fused into a bounded TSDF with a rate-limited mesh",
     inputs("frame", "pose", "calibration", config = DenseConfig),
-    outputs("mesh", "timing", "depth"),
+    outputs("mesh", "timing", "depth", "mesh_chunk", "transforms", "status"),
     state(DenseState)
 )]
 #[allow(clippy::type_complexity)]
@@ -1767,6 +2196,9 @@ pub fn dense_map(
         Option<Arc<DenseMesh>>,
         Arc<DenseTiming>,
         Option<Arc<DenseDepth>>,
+        Option<Arc<DenseMeshChunks>>,
+        Option<Arc<DenseTransforms>>,
+        Arc<DenseStatus>,
     ),
     NodeError,
 > {
@@ -1777,9 +2209,12 @@ pub fn dense_map(
     // An uncalibrated camera (`fx` or `fy` 0) is no calibration: the node waits.
     let Some(calibration) = calibration.filter(CameraCalibration::is_calibrated) else {
         state.built = None;
-        state.mapper = None;
+        if state.mapper.take().is_some() {
+            bump_epoch(state);
+        }
         let timing = timing_output(state, 0, t_ns, "waiting", None)?;
-        return Ok((None, timing, None));
+        let status = status_output(state, 0, t_ns, None)?;
+        return Ok((None, timing, None, None, None, status));
     };
     let key = BuildKey {
         config,
@@ -1788,12 +2223,14 @@ pub fn dense_map(
     };
     let camera = calibration.calibration();
     if state.built.as_ref() != Some(&key) {
-        // A new config or frame size: a new mapper.
-        let mapper = DenseMapper::new(config, &camera, key.width as usize, key.height as usize)
+        // A new config or frame size: a new mapper, so a new run.
+        let mut mapper = DenseMapper::new(config, &camera, key.width as usize, key.height as usize)
             .map_err(NodeError::Handler)?;
+        mapper.set_chunked(true);
         state.mapper = Some(Box::new(mapper));
         state.built = Some(key);
         state.calibration = Some(camera);
+        bump_epoch(state);
     } else if state.calibration.as_ref() != Some(&camera) {
         // A refit (self-calibration): the mapper keeps its volume and its work.
         if let Some(mapper) = state.mapper.as_mut() {
@@ -1801,6 +2238,7 @@ pub fn dense_map(
         }
         state.calibration = Some(camera);
     }
+    let epoch = state.epoch.unwrap_or(0);
     let mapper = state.mapper.as_mut().expect("built above");
     let posed = pose.estimate.as_ref().map(|e| e.reference_from_camera);
     let report = mapper
@@ -1813,6 +2251,8 @@ pub fn dense_map(
     };
     let frame_index = mapper.frames() - 1;
 
+    let chunks = mapper.take_chunks();
+    let transforms = mapper.take_transforms();
     let mut mesh_out = None;
     let mesh_ms = report.mesh_ms;
     if mapper.consume_emit() {
@@ -1837,6 +2277,23 @@ pub fn dense_map(
         mesh_out = Some(out);
     }
 
+    let mesh_chunk = (!chunks.is_empty()).then(|| {
+        Arc::new(DenseMeshChunks {
+            frame: frame_index,
+            t_ns,
+            epoch,
+            chunks,
+        })
+    });
+    let transform_out = (!transforms.is_empty()).then(|| {
+        Arc::new(DenseTransforms {
+            frame: frame_index,
+            t_ns,
+            epoch,
+            entries: transforms,
+        })
+    });
+
     let mut depth_out = None;
     if let Some((preview_frame, w, h)) = mapper.take_preview(&mut state.preview) {
         let out = state.depths.fill(
@@ -1854,6 +2311,11 @@ pub fn dense_map(
     }
 
     let mapper = state.mapper.as_ref().expect("built above");
+    let status_counts = (
+        mapper.keyframes(),
+        mapper.submaps(),
+        mapper.geometry_bytes(),
+    );
     let (submaps, blocks, volume_bytes) = mapper.volume_stats();
     let timing = timing_output(
         state,
@@ -1876,7 +2338,43 @@ pub fn dense_map(
             arrived: mapper.arrived(),
         }),
     )?;
-    Ok((mesh_out, timing, depth_out))
+    let status = status_output(state, frame_index, t_ns, Some(status_counts))?;
+    Ok((
+        mesh_out,
+        timing,
+        depth_out,
+        mesh_chunk,
+        transform_out,
+        status,
+    ))
+}
+
+/// The tick's status: the counts and the geometry held (all zero, with the
+/// epoch of the last run, while the node waits).
+fn status_output(
+    state: &mut DenseState,
+    frame: u64,
+    t_ns: i64,
+    counts: Option<(u64, u64, u64)>,
+) -> Result<Arc<DenseStatus>, NodeError> {
+    let epoch = state.epoch.unwrap_or(0);
+    state.statuses.fill(
+        || Ok::<_, NodeError>(DenseStatus::default()),
+        |status| {
+            *status = DenseStatus {
+                frame,
+                t_ns,
+                epoch,
+                ..DenseStatus::default()
+            };
+            if let Some((keyframes, submaps, bytes)) = counts {
+                status.keyframes = keyframes;
+                status.submaps = submaps;
+                status.bytes = bytes;
+            }
+            Ok::<(), NodeError>(())
+        },
+    )
 }
 
 struct TimingCounts {

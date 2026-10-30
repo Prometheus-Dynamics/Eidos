@@ -57,7 +57,7 @@ use calibration::{
 use daedalus::plugin;
 use daedalus::registry::capability::PluginManifest;
 use daedalus::runtime::plugins::{Plugin, PluginInstallContext, PluginRegistry, PluginResult};
-use dense::{DenseDepth, DenseMesh, DenseTiming};
+use dense::{DenseDepth, DenseMesh, DenseMeshChunks, DenseStatus, DenseTiming, DenseTransforms};
 use dense::{DenseMapNode, DenseMapNodeHandle};
 use feature_tracks::{
     FeatureDetector, FeaturesDetectPointsNode, FeaturesDetectPointsNodeHandle, FeaturesTrackNode,
@@ -199,6 +199,9 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         DenseMesh,
         DenseTiming,
         DenseDepth,
+        DenseMeshChunks,
+        DenseTransforms,
+        DenseStatus,
         CalibrationTarget,
         CalibrationViewIds,
         CalibrationFrameView,

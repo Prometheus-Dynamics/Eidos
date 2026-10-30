@@ -17,7 +17,8 @@ use daedalus::transport::Payload;
 use eidos_calibration::{RotationMatrix3, Se3Transform, Translation3};
 use eidos_core::FrameLease;
 use eidos_daedalus::dense::{
-    DenseConfig, DenseDepth, DenseMapper, DenseMesh, DenseState, DenseTiming, dense_map_impl,
+    DenseChunk, DenseConfig, DenseDepth, DenseMapper, DenseMesh, DenseMeshChunks, DenseState,
+    DenseStatus, DenseSubmapTransform, DenseTiming, DenseTransforms, dense_map_impl,
 };
 use eidos_daedalus::mapping::{MAP_POSE_TYPE_KEY, MapPose};
 use eidos_daedalus::templates::ports;
@@ -277,7 +278,7 @@ fn the_node_matches_the_mapper_it_wraps() {
             hand_meshes.push(mesh);
         }
 
-        let (mesh, _timing, _depth) = dense_map_impl(
+        let (mesh, _timing, _depth, ..) = dense_map_impl(
             Arc::clone(&f),
             Arc::new(map_pose(index)),
             Some(calibration()),
@@ -504,7 +505,7 @@ fn full_size_run_refit(
     let mut timing = None;
     let mut meshes = 0;
     for index in 0..frames {
-        let (mesh, t, _depth) = dense_map_impl(
+        let (mesh, t, _depth, ..) = dense_map_impl(
             frame_at(index),
             Arc::new(pose(index)),
             Some(CameraCalibration {
@@ -653,7 +654,7 @@ fn a_short_clip_flushed_at_its_end_emits_a_mesh_with_vertices() {
         if let Some(estimate) = posed.estimate.as_mut() {
             estimate.reference_from_camera = pose_stepped(index, SHORT_STEP_M);
         }
-        let (mesh, t, _depth) = dense_map_impl(
+        let (mesh, t, _depth, ..) = dense_map_impl(
             frame_stepped(index, SHORT_STEP_M),
             Arc::new(posed),
             Some(calibration()),
@@ -752,4 +753,371 @@ fn the_graph_mesh_outputs_digest_for_identity() {
         "DENSE_MESH_DIGEST {hash:016x} meshes {meshes} submaps {last_submaps}"
     );
     assert!(meshes > 0, "no mesh in {GRAPH_FRAMES} frames");
+}
+
+/// Little-endian f32s and u32s of a byte buffer.
+fn f32s(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect()
+}
+
+fn u32s(bytes: &[u8]) -> Vec<u32> {
+    bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| u32::from_le_bytes(*b))
+        .collect()
+}
+
+/// A submap-local point (or direction, with `translate` false) in the world.
+fn to_world(pose: &Se3Transform, local: [f32; 3], translate: bool) -> [f64; 3] {
+    let r = pose.rotation.m;
+    let l = local.map(f64::from);
+    let t = if translate {
+        [pose.translation.x, pose.translation.y, pose.translation.z]
+    } else {
+        [0.0; 3]
+    };
+    [0, 1, 2].map(|i| r[i][0] * l[0] + r[i][1] * l[1] + r[i][2] * l[2] + t[i])
+}
+
+/// The chunk outputs over a graph run of `GRAPH_FRAMES`, whole keyframes (the
+/// same run on any machine). Each tick, in order: the chunk batch, then the
+/// transforms, then the mesh, so a tick's mesh is compared with the chunks
+/// that came with it.
+///
+/// Checks: each frozen chunk comes once, in submap order, at revision 0; the
+/// current chunk is the open submap and its revision counts up; a current
+/// chunk comes only with a mesh; the transforms have one entry per submap, in
+/// order, at revision 0; the epoch is one value for the run; the status agrees
+/// with the timing; and at every mesh, the frozen chunks plus this tick's
+/// current chunk, moved to the world by their transforms, are the mesh
+/// (vertices, normals, triangles) within 1e-4 m.
+#[test]
+fn the_submap_chunks_add_up_to_the_mesh_in_a_graph() {
+    let registry = common::registry();
+    let node = |port: &str| PortHandle::new("node", port);
+    let mut builder = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>(ports::FRAME)
+        .and_then(|builder| builder.try_node_id("eidos:dense.map", "node"))
+        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
+        .expect("graph");
+    builder = builder
+        .input_typed::<MapPose>("pose")
+        .and_then(|b| b.input_typed::<CameraCalibration>("calibration"))
+        .and_then(|b| b.try_connect("pose", &node("pose")))
+        .and_then(|b| b.try_connect("calibration", &node("calibration")))
+        .expect("inputs");
+    for output in ["mesh", "timing", "mesh_chunk", "transforms", "status"] {
+        builder = builder
+            .try_connect(&node(output), output)
+            .expect("connect output");
+    }
+    let config = DenseConfig {
+        budget_ms: 0.0,
+        ..DenseConfig::default()
+    };
+    if let Value::Struct(members) = config.to_value() {
+        for member in members {
+            builder = builder.const_input(&node(&member.name), Some(member.value));
+        }
+    }
+    let mut host = common::compile(&registry, builder.build());
+
+    let mut frozen: Vec<DenseChunk> = Vec::new();
+    let mut poses: Vec<DenseSubmapTransform> = Vec::new();
+    let mut epoch: Option<u64> = None;
+    let mut meshes = 0usize;
+    let mut currents = 0usize;
+    let mut updated = 0usize;
+    let mut last_current: Option<(u64, u64)> = None;
+    let mut max_dev = 0f64;
+    let mut last_status: Option<DenseStatus> = None;
+    let mut last_timing: Option<DenseTiming> = None;
+    let mut held_bytes = 0u64;
+    for index in 0..GRAPH_FRAMES {
+        host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
+        host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
+        host.push_payload(
+            "calibration",
+            Payload::owned(CameraCalibration::TYPE_KEY, calibration()),
+        );
+        host.tick()
+            .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        let timing_payload = host.take_payload("timing").expect("timing");
+        let timing = timing_payload
+            .get_ref::<DenseTiming>()
+            .expect("timing type");
+
+        let chunk_payload = host.take_payload("mesh_chunk");
+        let mut current_now: Option<DenseChunk> = None;
+        if let Some(payload) = chunk_payload.as_ref() {
+            let batch = payload.get_ref::<DenseMeshChunks>().expect("chunk type");
+            assert_eq!(batch.frame, index as u64);
+            assert!(!batch.chunks.is_empty(), "an empty chunk batch");
+            assert_eq!(*epoch.get_or_insert(batch.epoch), batch.epoch);
+            for chunk in &batch.chunks {
+                match chunk.kind {
+                    "frozen" => {
+                        assert_eq!(chunk.submap, frozen.len() as u64, "frozen order");
+                        assert_eq!(chunk.revision, 0, "frozen revision");
+                        held_bytes += (chunk.positions.len()
+                            + chunk.normals.len()
+                            + chunk.grey.len()
+                            + chunk.indices.len()) as u64;
+                        frozen.push(chunk.clone());
+                    }
+                    "current" => {
+                        assert_eq!(
+                            chunk.submap,
+                            frozen.len() as u64,
+                            "current is the open submap"
+                        );
+                        let expected = match last_current {
+                            Some((submap, revision)) if submap == chunk.submap => revision + 1,
+                            _ => 1,
+                        };
+                        assert_eq!(chunk.revision, expected, "current revision");
+                        if chunk.revision > 1 {
+                            updated += 1;
+                        }
+                        last_current = Some((chunk.submap, chunk.revision));
+                        currents += 1;
+                        current_now = Some(chunk.clone());
+                    }
+                    other => panic!("chunk kind {other} at tick {index}"),
+                }
+            }
+        }
+
+        if let Some(payload) = host.take_payload("transforms") {
+            let batch = payload
+                .get_ref::<DenseTransforms>()
+                .expect("transforms type");
+            assert_eq!(*epoch.get_or_insert(batch.epoch), batch.epoch);
+            for entry in &batch.entries {
+                assert_eq!(entry.submap, poses.len() as u64, "transform order");
+                assert_eq!(entry.revision, 0, "transform revision");
+                poses.push(*entry);
+            }
+        }
+
+        let status_payload = host.take_payload("status").expect("status");
+        let status = status_payload
+            .get_ref::<DenseStatus>()
+            .expect("status type");
+        assert_eq!(status.frame, index as u64);
+        assert_eq!(status.submaps, timing.submaps, "status submaps");
+        assert_eq!(status.keyframes, timing.keyframes, "status keyframes");
+        assert_eq!(*epoch.get_or_insert(status.epoch), status.epoch);
+        assert!(
+            status.bytes >= held_bytes,
+            "status bytes below the frozen geometry"
+        );
+        last_status = Some(status.clone());
+        last_timing = Some(timing.clone());
+
+        if let Some(payload) = host.take_payload("mesh") {
+            let mesh = payload.get_ref::<DenseMesh>().expect("mesh type");
+            meshes += 1;
+            assert!(
+                current_now.is_none() || last_current.is_some(),
+                "a current chunk without a mesh"
+            );
+            // The mesh is the frozen chunks, then the current one.
+            let mut world: Vec<[f64; 3]> = Vec::new();
+            let mut normals: Vec<[f64; 3]> = Vec::new();
+            let mut triangles: Vec<[u32; 3]> = Vec::new();
+            for chunk in frozen.iter().chain(current_now.iter()) {
+                let pose = poses[chunk.submap as usize].pose;
+                let base = world.len() as u32;
+                let local = f32s(&chunk.positions);
+                for v in local.as_chunks::<3>().0 {
+                    world.push(to_world(&pose, [v[0], v[1], v[2]], true));
+                }
+                for n in f32s(&chunk.normals).as_chunks::<3>().0 {
+                    normals.push(to_world(&pose, [n[0], n[1], n[2]], false));
+                }
+                for t in u32s(&chunk.indices).as_chunks::<3>().0 {
+                    triangles.push([t[0] + base, t[1] + base, t[2] + base]);
+                }
+            }
+            assert_eq!(world.len() as u64, mesh.vertices, "vertices, mesh {meshes}");
+            assert_eq!(
+                triangles.len() as u64,
+                mesh.triangles,
+                "triangles, mesh {meshes}"
+            );
+            let mesh_positions = f32s(&mesh.positions);
+            let mesh_normals = f32s(&mesh.normals);
+            for (i, p) in world.iter().enumerate() {
+                for k in 0..3 {
+                    let dev = (p[k] - f64::from(mesh_positions[3 * i + k])).abs();
+                    max_dev = max_dev.max(dev);
+                    let dev = (normals[i][k] - f64::from(mesh_normals[3 * i + k])).abs();
+                    max_dev = max_dev.max(dev);
+                }
+            }
+            let mesh_triangles: Vec<u32> = triangles.iter().flatten().copied().collect();
+            assert_eq!(
+                mesh_triangles,
+                u32s(&mesh.indices),
+                "indices, mesh {meshes}"
+            );
+        }
+    }
+    let timing = last_timing.expect("timing");
+    let status = last_status.expect("status");
+    assert!(meshes > 0, "no mesh in {GRAPH_FRAMES} frames");
+    assert!(status.bytes > 0, "no geometry held at the end");
+    assert!(currents > 0, "no current chunk");
+    assert!(updated > 0, "the current chunk never updated");
+    assert!(timing.submaps >= 2, "{timing:?}");
+    assert_eq!(
+        frozen.len() as u64,
+        timing.submaps,
+        "each frozen chunk once"
+    );
+    assert!(
+        poses.len() as u64 == timing.submaps || poses.len() as u64 == timing.submaps + 1,
+        "transforms: {} for {} submaps",
+        poses.len(),
+        timing.submaps
+    );
+    assert!(
+        epoch.is_some_and(|e| e > 0 && e <= i64::MAX as u64),
+        "epoch"
+    );
+    assert_eq!(status.epoch, epoch.unwrap_or(0));
+    assert!(
+        max_dev < 1e-4,
+        "submap-local chunks differ from the mesh by {max_dev} m"
+    );
+    use std::io::Write;
+    let _ = writeln!(
+        std::io::stderr(),
+        "DENSE_CHUNKS frozen {} current {} updated {} transforms {} max_dev {max_dev:.2e} bytes {}",
+        frozen.len(),
+        currents,
+        updated,
+        poses.len(),
+        status.bytes
+    );
+}
+
+/// The chunk ports with no config set: a real graph on the defaults. Once the
+/// first submap's chunk comes out, its transform is there with revision 0, the
+/// batches and the status share one epoch, and the mesh comes with the current
+/// chunk.
+#[test]
+fn the_chunk_ports_run_in_a_graph_with_no_config_set() {
+    let registry = common::registry();
+    let node = |port: &str| PortHandle::new("node", port);
+    let mut builder = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>(ports::FRAME)
+        .and_then(|builder| builder.try_node_id("eidos:dense.map", "node"))
+        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
+        .expect("graph");
+    builder = builder
+        .input_typed::<MapPose>("pose")
+        .and_then(|b| b.input_typed::<CameraCalibration>("calibration"))
+        .and_then(|b| b.try_connect("pose", &node("pose")))
+        .and_then(|b| b.try_connect("calibration", &node("calibration")))
+        .expect("inputs");
+    for output in ["mesh", "mesh_chunk", "transforms", "status"] {
+        builder = builder
+            .try_connect(&node(output), output)
+            .expect("connect output");
+    }
+    let mut host = common::compile(&registry, builder.build());
+    let check_outputs = !cfg!(target_arch = "aarch64");
+    let (mut batches, mut transforms, mut meshes) = (0, 0, 0);
+    let mut epoch = None;
+    let mut index = 0;
+    while index < GRAPH_FRAMES && (batches == 0 || transforms == 0 || meshes == 0 || !check_outputs)
+    {
+        host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
+        host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
+        host.push_payload(
+            "calibration",
+            Payload::owned(CameraCalibration::TYPE_KEY, calibration()),
+        );
+        host.tick()
+            .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        let status_payload = host.take_payload("status").expect("status");
+        let status = status_payload
+            .get_ref::<DenseStatus>()
+            .expect("status type");
+        assert_eq!(*epoch.get_or_insert(status.epoch), status.epoch);
+        if let Some(payload) = host.take_payload("mesh_chunk") {
+            let batch = payload.get_ref::<DenseMeshChunks>().expect("chunk type");
+            assert_eq!(batch.epoch, status.epoch);
+            batches += 1;
+        }
+        if let Some(payload) = host.take_payload("transforms") {
+            let batch = payload
+                .get_ref::<DenseTransforms>()
+                .expect("transforms type");
+            assert_eq!(batch.epoch, status.epoch);
+            for entry in &batch.entries {
+                assert_eq!(entry.revision, 0);
+            }
+            transforms += 1;
+        }
+        if host.take_payload("mesh").is_some() {
+            meshes += 1;
+        }
+        index += 1;
+    }
+    if check_outputs {
+        assert!(batches > 0, "no chunk in {index} frames");
+        assert!(transforms > 0, "no transforms in {index} frames");
+        assert!(meshes > 0, "no mesh in {index} frames");
+    }
+}
+
+/// A correction (`DenseMapper::correct_submap`) bumps the submap's revision and
+/// queues its new pose, and no geometry: the chunks stay in the anchor frame.
+#[test]
+fn a_submap_correction_resends_its_pose_and_no_geometry() {
+    let config = test_config();
+    let cal = calibration().calibration();
+    let mut mapper =
+        DenseMapper::new(config, &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+    mapper.set_chunked(true);
+    for index in 0..60 {
+        let f = frame(index);
+        let image = BorrowedLuma::from_frame(&f).expect("grey");
+        mapper
+            .push(&image, index as i64 * FRAME_NS, Some(pose_of(index)))
+            .expect("push");
+    }
+    let created = mapper.take_transforms();
+    assert_eq!(created.len(), 1, "one submap is created: {created:?}");
+    assert_eq!(created[0].submap, 0);
+    assert_eq!(created[0].revision, 0);
+    let mut shifted = pose_of(0);
+    shifted.translation.z += 0.5;
+    mapper.take_chunks();
+    assert!(mapper.correct_submap(0, shifted));
+    assert!(!mapper.correct_submap(9, shifted), "no such submap");
+    assert!(
+        mapper.take_chunks().is_empty(),
+        "a correction sent geometry"
+    );
+    let corrected = mapper.take_transforms();
+    assert_eq!(corrected.len(), 1);
+    assert_eq!(corrected[0].submap, 0);
+    assert_eq!(corrected[0].revision, 1);
+    assert_eq!(corrected[0].pose, shifted);
+    assert_eq!(mapper.submap_transform(0).map(|t| t.revision), Some(1));
 }
