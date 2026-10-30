@@ -105,8 +105,8 @@ const WINDOW: u32 = 45;
 const CAUSAL: bool = false;
 const VIEWS: u32 = 2;
 const HALVINGS: u32 = 2;
-const COARSE_BAND: u32 = 4;
-const COARSE_HALVINGS: u32 = 1;
+const COARSE_BAND: u32 = 3;
+const COARSE_HALVINGS: u32 = 2;
 const COARSE_PLANES: u32 = 24;
 const CENSUS_RADIUS: u32 = 3;
 const FILL_PLANES: bool = true;
@@ -123,8 +123,8 @@ const ADAPTIVE_SPACING: bool = true;
 
 /// Settings of `dense.map`. The defaults are the quality settings of the
 /// bench run `--sweep-dirs up --fill-planes --max-depth 8` (quarter-size
-/// sweep, coarse-to-fine band 4, submaps of 20 keyframes), plus the work and
-/// memory limits.
+/// sweep, coarse-to-fine band 3 over a 1/16-size coarse pass, submaps of 20
+/// keyframes), plus the work and memory limits.
 #[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
 pub struct DenseConfig {
     #[port(
