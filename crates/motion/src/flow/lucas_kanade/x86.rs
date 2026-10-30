@@ -399,9 +399,26 @@ pub(super) fn scharr_horizontal(
     }
 }
 
-/// The 2x2 area reduction and the residual window are the scalar kernels on
-/// x86: both measured faster there (see the changelog entry).
-pub(super) use super::scalar::{difference_window, reduce_row};
+/// The residual of a window: its bilinear pixel values (the SSE2 interp) minus
+/// the previous patch's `values`, in [`super::VALUE_ONE`] units. The residual
+/// stays within a pixel value's range, so the subtraction is exact in `i16`.
+pub(super) fn difference_window(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    out: &mut [i16],
+) {
+    interp_window_pixels(src, stride, origin, size, w, out);
+    for (o, &v) in out[..size * size].iter_mut().zip(values) {
+        *o -= v;
+    }
+}
+
+/// The 2x2 area reduction is the scalar kernel on x86 (it measured faster there).
+pub(super) use super::scalar::reduce_row;
 
 #[cfg(test)]
 mod tests {
