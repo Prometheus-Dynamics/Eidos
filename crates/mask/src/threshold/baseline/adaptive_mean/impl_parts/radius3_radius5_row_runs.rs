@@ -528,31 +528,67 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
             bytes[px - x] = pixel(px);
         }
         if middle_end > middle_start {
-            let n = middle_end - middle_start;
             let sums = &column_sums[middle_start - RADIUS..middle_end + RADIUS];
             let src = &src_data[middle_start * STRIDE..];
             let out = &mut bytes[middle_start - x..middle_end - x];
-            let (c0, c1, c2, c3) = (&sums[..n], &sums[1..n + 1], &sums[2..n + 2], &sums[3..n + 3]);
-            let (c4, c5, c6) = (&sums[4..n + 4], &sums[5..n + 5], &sums[6..n + 6]);
-            for k in 0..n {
-                let window = c0[k] + c1[k] + c2[k] + c3[k] + c4[k] + c5[k] + c6[k] + half;
-                let threshold = (u16::from(src[k * STRIDE]) * count)
-                    .saturating_add(raise)
-                    .saturating_sub(lower);
-                out[k] = u8::from(window < threshold) ^ invert;
-            }
+            radius3_interior_bytes::<STRIDE>(src, sums, count, half, raise, lower, invert, out);
         }
         for px in middle_end..end {
             bytes[px - x] = pixel(px);
         }
         // Bytes past `end` in the last word are stale 0/1 values of an
         // earlier span; `append_bit_runs` drops their lanes.
-        for (word, group) in bytes.chunks_exact(64).take((end - x).div_ceil(64)).enumerate() {
+        for (word, group) in bytes
+            .chunks_exact(64)
+            .take((end - x).div_ceil(64))
+            .enumerate()
+        {
             let base = x + word * 64;
             let lanes = (end - base).min(64);
             crate::types::append_bit_runs(pack_bytes_to_bits(group), lanes, base, run_start, runs);
         }
         x = end;
+    }
+}
+
+/// The interior bytes of [`radius3_row_bits_into_runs`]: `out[k]` is 1 when
+/// pixel `k` of `src` passes its 7-column window (`sums` holds the
+/// `out.len() + 6` column sums), XOR `invert`. The RVV kernel computes the
+/// same bytes for stride 1 when V is present.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn radius3_interior_bytes<const STRIDE: usize>(
+    src: &[u8],
+    sums: &[u16],
+    count: u16,
+    half: u16,
+    raise: u16,
+    lower: u16,
+    invert: u8,
+    out: &mut [u8],
+) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        if STRIDE == 1
+            && super::rvv::radius3_interior_bytes(src, sums, count, half, raise, lower, invert, out)
+        {
+            return;
+        }
+    }
+    let n = out.len();
+    let (c0, c1, c2, c3) = (
+        &sums[..n],
+        &sums[1..n + 1],
+        &sums[2..n + 2],
+        &sums[3..n + 3],
+    );
+    let (c4, c5, c6) = (&sums[4..n + 4], &sums[5..n + 5], &sums[6..n + 6]);
+    for k in 0..n {
+        let window = c0[k] + c1[k] + c2[k] + c3[k] + c4[k] + c5[k] + c6[k] + half;
+        let threshold = (u16::from(src[k * STRIDE]) * count)
+            .saturating_add(raise)
+            .saturating_sub(lower);
+        out[k] = u8::from(window < threshold) ^ invert;
     }
 }
 
@@ -728,4 +764,3 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
         });
     }
 }
-

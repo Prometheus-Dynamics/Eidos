@@ -27,6 +27,8 @@ mod neon;
     )
 ))]
 mod row_bounds_guard_tests;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 pub(crate) use global_levels::*;
