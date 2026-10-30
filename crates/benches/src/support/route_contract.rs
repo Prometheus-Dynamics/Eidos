@@ -21,10 +21,17 @@ pub enum SupportBackendAxis {
     PortableSimd = 1,
     X86 = 2,
     Neon = 3,
+    Rvv = 4,
 }
 
 impl SupportBackendAxis {
-    pub const ALL: [Self; 4] = [Self::Scalar, Self::PortableSimd, Self::X86, Self::Neon];
+    pub const ALL: [Self; 5] = [
+        Self::Scalar,
+        Self::PortableSimd,
+        Self::X86,
+        Self::Neon,
+        Self::Rvv,
+    ];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -32,6 +39,7 @@ impl SupportBackendAxis {
             Self::PortableSimd => "portable-simd",
             Self::X86 => "x86",
             Self::Neon => "neon",
+            Self::Rvv => "rvv",
         }
     }
 
@@ -45,9 +53,7 @@ impl SupportBackendAxis {
             | CvBackendKind::X86Sse41
             | CvBackendKind::X86Avx2 => Some(Self::X86),
             CvBackendKind::Neon => Some(Self::Neon),
-            // No route-matrix axis for RVV yet; its kernels report through the
-            // operation metrics only.
-            CvBackendKind::Rvv => None,
+            CvBackendKind::Rvv => Some(Self::Rvv),
         }
     }
 }
@@ -180,6 +186,7 @@ pub struct SupportRouteAvailability {
     pub portable_simd: bool,
     pub x86: bool,
     pub neon: bool,
+    pub rvv: bool,
     pub serial: bool,
     pub rayon: bool,
 }
@@ -191,6 +198,7 @@ impl SupportRouteAvailability {
             portable_simd: true,
             x86: true,
             neon: true,
+            rvv: true,
             serial: true,
             rayon: true,
         }
@@ -202,6 +210,7 @@ impl SupportRouteAvailability {
             portable_simd: false,
             x86: false,
             neon: false,
+            rvv: false,
             serial: false,
             rayon: false,
         }
@@ -213,6 +222,7 @@ impl SupportRouteAvailability {
             SupportBackendAxis::PortableSimd => self.portable_simd,
             SupportBackendAxis::X86 => self.x86,
             SupportBackendAxis::Neon => self.neon,
+            SupportBackendAxis::Rvv => self.rvv,
         }
     }
 
@@ -231,6 +241,7 @@ impl From<super::CompiledSupportCapabilities> for SupportRouteAvailability {
             portable_simd: compiled.portable_simd,
             x86: compiled.x86,
             neon: compiled.neon,
+            rvv: compiled.rvv,
             serial: compiled.serial,
             rayon: compiled.rayon,
         }

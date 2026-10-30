@@ -77,6 +77,7 @@ pub struct CompiledRouteProfile {
     pub portable_simd: bool,
     pub x86: bool,
     pub neon: bool,
+    pub rvv: bool,
     pub rayon: bool,
 }
 
@@ -87,6 +88,7 @@ impl CompiledRouteProfile {
             portable_simd: cfg!(feature = "simd"),
             x86: cfg!(feature = "x86"),
             neon: cfg!(feature = "neon"),
+            rvv: cfg!(feature = "rvv"),
             rayon: cfg!(feature = "rayon"),
         }
     }
@@ -103,6 +105,7 @@ impl CompiledRouteProfile {
             portable_simd,
             x86,
             neon,
+            rvv: false,
             rayon,
         }
     }
@@ -119,6 +122,9 @@ impl CompiledRouteProfile {
         }
         if self.neon {
             features.push("neon");
+        }
+        if self.rvv {
+            features.push("rvv");
         }
         if self.rayon {
             features.push("rayon");
@@ -154,6 +160,7 @@ impl CompiledRouteProfile {
             SupportBackendAxis::PortableSimd => self.portable_simd,
             SupportBackendAxis::X86 => self.x86 && matches!(self.target_arch, "x86" | "x86_64"),
             SupportBackendAxis::Neon => self.neon && matches!(self.target_arch, "aarch64"),
+            SupportBackendAxis::Rvv => self.rvv && matches!(self.target_arch, "riscv64"),
         }
     }
 }

@@ -4,6 +4,7 @@ use eidos_motion::ThresholdDifference;
 const PORTABLE_SIMD_UNSUPPORTED: &str = "ThresholdDifference has no portable-SIMD dispatch route";
 const X86_UNSUPPORTED: &str = "ThresholdDifference has no x86-specific dispatch route";
 const NEON_UNSUPPORTED: &str = "ThresholdDifference has no NEON-specific dispatch route";
+const RVV_UNSUPPORTED: &str = "ThresholdDifference has no RVV-specific dispatch route";
 const RAYON_UNSUPPORTED: &str =
     "ThresholdDifference currently executes serially and does not dispatch through Rayon";
 pub const THRESHOLD_DIFFERENCE_ROUTE_VARIANT: &str = "low16_high32_hysteresis3x3";
@@ -91,6 +92,9 @@ const fn threshold_difference_backend_status(backend: SupportBackendAxis) -> Sup
         },
         SupportBackendAxis::Neon => SupportRouteStatus::Unsupported {
             reason: NEON_UNSUPPORTED,
+        },
+        SupportBackendAxis::Rvv => SupportRouteStatus::Unsupported {
+            reason: RVV_UNSUPPORTED,
         },
     }
 }

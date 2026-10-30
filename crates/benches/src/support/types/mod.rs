@@ -52,6 +52,7 @@ pub struct CompiledSupportCapabilities {
     pub portable_simd: bool,
     pub x86: bool,
     pub neon: bool,
+    pub rvv: bool,
     pub serial: bool,
     pub rayon: bool,
 }

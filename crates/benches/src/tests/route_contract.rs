@@ -413,7 +413,7 @@ fn threshold_difference_contract_exactly_expands_all_declared_paths_and_profiles
 
     assert_eq!(declared.len(), 20);
     assert_eq!(contracted, declared);
-    assert_eq!(contracts.len(), 20 * 4 * 2);
+    assert_eq!(contracts.len(), 20 * 5 * 2);
 
     let unique_rows = contracts
         .iter()
@@ -428,7 +428,7 @@ fn threshold_difference_contract_exactly_expands_all_declared_paths_and_profiles
             )
         })
         .collect::<BTreeSet<_>>();
-    assert_eq!(unique_rows.len(), 160);
+    assert_eq!(unique_rows.len(), 200);
 
     for declaration in ThresholdDifference::supported_paths() {
         let profiles = contracts
@@ -441,7 +441,7 @@ fn threshold_difference_contract_exactly_expands_all_declared_paths_and_profiles
             })
             .map(|contract| (contract.backend as u8, contract.executor as u8))
             .collect::<BTreeSet<_>>();
-        assert_eq!(profiles.len(), 8);
+        assert_eq!(profiles.len(), 10);
     }
 }
 
@@ -465,7 +465,7 @@ fn median_5x5_and_speckle_contracts_exactly_expand_declared_format_paths() {
     ] {
         validate_support_route_manifest(&contracts).expect("valid filter route manifest");
         assert_eq!(declared.len(), 20);
-        assert_eq!(contracts.len(), 160);
+        assert_eq!(contracts.len(), 200);
         assert!(contracts.iter().all(|contract| {
             contract.crate_name == "filter"
                 && contract.operation == operation
@@ -509,7 +509,7 @@ fn median_5x5_and_speckle_contracts_exactly_expand_declared_format_paths() {
                 })
                 .collect::<BTreeSet<_>>()
                 .len(),
-            160
+            200
         );
     }
 }
@@ -517,7 +517,7 @@ fn median_5x5_and_speckle_contracts_exactly_expand_declared_format_paths() {
 #[test]
 fn median_5x5_keeps_every_applicable_backend_and_executor_as_owed_work() {
     let contracts = median_5x5_route_contracts();
-    assert_eq!(contracts.len(), 160);
+    assert_eq!(contracts.len(), 200);
     assert!(contracts.iter().all(|contract| {
         contract.backend_status == SupportRouteStatus::Required
             && contract.executor_status == SupportRouteStatus::Required
@@ -527,7 +527,7 @@ fn median_5x5_keeps_every_applicable_backend_and_executor_as_owed_work() {
 #[test]
 fn speckle_keeps_packed_backends_and_executors_as_owed_work() {
     let contracts = speckle_radius1_route_contracts();
-    assert_eq!(contracts.len(), 160);
+    assert_eq!(contracts.len(), 200);
     assert!(contracts.iter().all(|contract| {
         contract.backend_status == SupportRouteStatus::Required
             && contract.executor_status == SupportRouteStatus::Required
@@ -565,6 +565,7 @@ fn threshold_difference_contract_statuses_match_current_runtime_dispatch_truth()
             ((SupportBackendAxis::PortableSimd, "unsupported"), 40),
             ((SupportBackendAxis::X86, "unsupported"), 40),
             ((SupportBackendAxis::Neon, "unsupported"), 40),
+            ((SupportBackendAxis::Rvv, "unsupported"), 40),
         ])
     );
 
@@ -580,8 +581,8 @@ fn threshold_difference_contract_statuses_match_current_runtime_dispatch_truth()
     assert_eq!(
         executor_counts,
         BTreeMap::from([
-            ((SupportExecutorAxis::Serial, "required"), 80),
-            ((SupportExecutorAxis::Rayon, "unsupported"), 80),
+            ((SupportExecutorAxis::Serial, "required"), 100),
+            ((SupportExecutorAxis::Rayon, "unsupported"), 100),
         ])
     );
 
@@ -621,7 +622,7 @@ fn threshold_difference_manifest_is_deterministic_and_valid_csv() {
     let manifest = support_route_manifest_csv(&contracts).expect("manifest CSV");
     let reversed_manifest = support_route_manifest_csv(&reversed).expect("reversed manifest CSV");
     assert_eq!(manifest, reversed_manifest);
-    assert_eq!(manifest.lines().count(), 161);
+    assert_eq!(manifest.lines().count(), 201);
 
     let mut reader = csv::Reader::from_reader(manifest.as_bytes());
     let headers = reader.headers().expect("CSV headers").clone();
@@ -630,7 +631,7 @@ fn threshold_difference_manifest_is_deterministic_and_valid_csv() {
         .records()
         .collect::<Result<Vec<_>, _>>()
         .expect("parse route manifest");
-    assert_eq!(records.len(), 160);
+    assert_eq!(records.len(), 200);
     assert!(records.iter().all(|record| record.len() == headers.len()));
 }
 
@@ -671,7 +672,7 @@ fn registered_route_contracts_are_exactly_the_three_explicitly_migrated_variants
             ),
         ])
     );
-    assert_eq!(registered.len(), 480);
+    assert_eq!(registered.len(), 600);
 
     let summary = support_route_contract_summary(&registered).expect("route summary");
     assert_eq!(
@@ -680,11 +681,11 @@ fn registered_route_contracts_are_exactly_the_three_explicitly_migrated_variants
             public_operations: 3,
             configured_variants: 3,
             format_paths: 60,
-            combined_profiles: 480,
-            fully_required_profiles: 340,
-            backend_routes: 240,
-            backend_required: 180,
-            backend_unsupported: 60,
+            combined_profiles: 600,
+            fully_required_profiles: 420,
+            backend_routes: 300,
+            backend_required: 220,
+            backend_unsupported: 80,
             backend_inapplicable: 0,
             executor_routes: 120,
             executor_required: 100,
@@ -699,7 +700,7 @@ fn registered_route_contracts_are_exactly_the_three_explicitly_migrated_variants
             "fully_required_profiles,backend_routes,backend_required,backend_unsupported,",
             "backend_inapplicable,executor_routes,executor_required,executor_unsupported,",
             "executor_inapplicable\n",
-            "3,3,60,480,340,240,180,60,0,120,100,20,0\n"
+            "3,3,60,600,420,300,220,80,0,120,100,20,0\n"
         )
     );
 }
@@ -722,7 +723,7 @@ fn threshold_difference_metrics_validate_all_profiles_without_crediting_exclusio
     )
     .expect("validations");
 
-    assert_eq!(validations.len(), 8);
+    assert_eq!(validations.len(), 10);
     assert!(validations.iter().all(|validation| validation.accepted()));
     assert_eq!(
         validations
@@ -736,7 +737,7 @@ fn threshold_difference_metrics_validate_all_profiles_without_crediting_exclusio
             .iter()
             .filter(|validation| validation.executor_covered())
             .count(),
-        4
+        5
     );
     assert_eq!(
         validations
@@ -783,7 +784,7 @@ fn threshold_difference_metrics_validate_all_profiles_without_crediting_exclusio
         .records()
         .collect::<Result<Vec<_>, _>>()
         .expect("parse validation CSV");
-    assert_eq!(records.len(), 8);
+    assert_eq!(records.len(), 10);
     assert!(records.iter().all(|record| record.len() == headers.len()));
 }
 

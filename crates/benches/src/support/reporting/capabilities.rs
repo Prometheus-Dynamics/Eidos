@@ -27,6 +27,7 @@ pub const fn compiled_support_capabilities() -> CompiledSupportCapabilities {
             any(target_arch = "x86", target_arch = "x86_64")
         )),
         neon: cfg!(all(feature = "neon", target_arch = "aarch64")),
+        rvv: cfg!(all(feature = "rvv", target_arch = "riscv64")),
         serial: true,
         rayon: cfg!(feature = "rayon"),
     }
@@ -189,6 +190,7 @@ pub fn support_capabilities_markdown(reports: &[SupportBenchmarkReport]) -> Stri
     push_gate(&mut out, "kernel", "portable-simd", compiled.portable_simd);
     push_gate(&mut out, "kernel", "x86", compiled.x86);
     push_gate(&mut out, "kernel", "neon", compiled.neon);
+    push_gate(&mut out, "kernel", "rvv", compiled.rvv);
     push_gate(&mut out, "executor", "serial", compiled.serial);
     push_gate(&mut out, "executor", "rayon", compiled.rayon);
 
