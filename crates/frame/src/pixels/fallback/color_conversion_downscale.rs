@@ -211,7 +211,7 @@ pub(crate) fn mask_apply_rgba_replace_packed_row(
     true
 }
 
-/// [`mask_apply_rgba_replace_packed_row`], returning the backend that ran.
+/// `mask_apply_rgba_replace_packed_row`, returning the backend that ran.
 pub fn mask_apply_rgba_replace_packed_row_with_backend(
     channels: PackedChannels,
     width: usize,
@@ -547,7 +547,7 @@ pub(crate) fn overlay_packed_row(
     overlay_packed_row_with_backend(src_channels, dst_channels, width, src, dst, blend).map(|_| ())
 }
 
-/// [`overlay_packed_row`], returning the backend that ran. The same-layout
+/// `overlay_packed_row`, returning the backend that ran. The same-layout
 /// copy and every layout-converting path are scalar (`ScalarSpecialized`).
 pub fn overlay_packed_row_with_backend(
     src_channels: PackedChannels,

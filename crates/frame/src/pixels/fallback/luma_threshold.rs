@@ -130,7 +130,7 @@ pub(crate) fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) {
     threshold_luma_native_row_with_backend(level, src, dst);
 }
 
-/// [`threshold_luma_native_row`] that also returns the backend that ran.
+/// `threshold_luma_native_row` that also returns the backend that ran.
 pub fn threshold_luma_native_row_with_backend(
     level: u8,
     src: &[u8],
@@ -184,7 +184,7 @@ pub(crate) fn threshold_luma_strided_row(
     threshold_luma_strided_row_with_backend(level, stride, width, src, dst);
 }
 
-/// [`threshold_luma_strided_row`] that also returns the backend that ran.
+/// `threshold_luma_strided_row` that also returns the backend that ran.
 pub fn threshold_luma_strided_row_with_backend(
     level: u8,
     stride: usize,
