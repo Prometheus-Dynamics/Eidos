@@ -10,6 +10,8 @@ mod common;
 use std::sync::Arc;
 
 use daedalus::data::daedalus_type::DaedalusTypeExpr;
+use daedalus::data::model::Value;
+use daedalus::data::to_value::ToValue;
 use daedalus::runtime::handles::PortHandle;
 use daedalus::transport::Payload;
 use eidos_calibration::{RotationMatrix3, Se3Transform, Translation3};
@@ -670,4 +672,80 @@ fn a_short_clip_flushed_at_its_end_emits_a_mesh_with_vertices() {
     assert!(mesh.vertices > 0, "empty mesh at the end: {timing:?}");
     assert!(timing.keyframes >= 2, "{timing:?}");
     assert_eq!(timing.pending, 0, "{timing:?}");
+}
+
+/// Every mesh output of the no-config graph over `GRAPH_FRAMES`, hashed
+/// (FNV-1a over the counts and bytes): the emit path's byte-identity check.
+/// Printed as `DENSE_MESH_DIGEST`, so two builds can be compared.
+#[test]
+fn the_graph_mesh_outputs_digest_for_identity() {
+    let registry = common::registry();
+    let node = |port: &str| PortHandle::new("node", port);
+    let mut builder = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>(ports::FRAME)
+        .and_then(|builder| builder.try_node_id("eidos:dense.map", "node"))
+        .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
+        .expect("graph");
+    builder = builder
+        .input_typed::<MapPose>("pose")
+        .and_then(|b| b.input_typed::<CameraCalibration>("calibration"))
+        .and_then(|b| b.try_connect("pose", &node("pose")))
+        .and_then(|b| b.try_connect("calibration", &node("calibration")))
+        .expect("inputs");
+    for output in ["mesh", "timing"] {
+        builder = builder
+            .try_connect(&node(output), output)
+            .expect("connect output");
+    }
+    // Whole keyframes, one per tick (no time budget), so the outputs do not
+    // depend on how long the machine takes.
+    let config = DenseConfig {
+        budget_ms: 0.0,
+        ..DenseConfig::default()
+    };
+    if let Value::Struct(members) = config.to_value() {
+        for member in members {
+            builder = builder.const_input(&node(&member.name), Some(member.value));
+        }
+    }
+    let mut host = common::compile(&registry, builder.build());
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    let mut feed = |bytes: &[u8]| {
+        for &b in bytes {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x100_0000_01b3);
+        }
+    };
+    let (mut meshes, mut last_submaps) = (0usize, 0u64);
+    for index in 0..GRAPH_FRAMES {
+        host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
+        host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
+        host.push_payload(
+            "calibration",
+            Payload::owned(CameraCalibration::TYPE_KEY, calibration()),
+        );
+        host.tick()
+            .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        let timing = host.take_payload("timing").expect("timing");
+        last_submaps = timing
+            .get_ref::<DenseTiming>()
+            .expect("timing type")
+            .submaps;
+        if let Some(mesh) = host.take_payload("mesh") {
+            let mesh = mesh.get_ref::<DenseMesh>().expect("mesh type");
+            feed(&mesh.seq.to_le_bytes());
+            feed(&mesh.frame.to_le_bytes());
+            feed(&mesh.vertices.to_le_bytes());
+            feed(&mesh.triangles.to_le_bytes());
+            feed(&mesh.positions);
+            feed(&mesh.normals);
+            feed(&mesh.grey);
+            feed(&mesh.indices);
+            meshes += 1;
+        }
+    }
+    eprintln!("DENSE_MESH_DIGEST {hash:016x} meshes {meshes} submaps {last_submaps}");
+    assert!(meshes > 0, "no mesh in {GRAPH_FRAMES} frames");
 }

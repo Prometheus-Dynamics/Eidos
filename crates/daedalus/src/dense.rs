@@ -646,7 +646,8 @@ pub struct DenseMapper {
     integrator: TsdfIntegrator,
     extractor: MeshExtractor,
     /// Frozen submaps: their meshes, with the volume's current mesh added on
-    /// each emit.
+    /// each emit. Frozen geometry only grows, so an emit is the prefix of it
+    /// that its counts name, plus `emit_piece`.
     frozen: TriangleMesh,
     /// The volume's mesh at the last extraction (its allocations reused).
     piece: TriangleMesh,
@@ -666,7 +667,11 @@ pub struct DenseMapper {
     /// The mesh job in progress, its output once emitted, and whether one is
     /// waiting to be taken.
     mesh_job: Option<MeshJob>,
-    emit: TriangleMesh,
+    /// The pending emit's volume mesh (taken from `piece` at the emit, which
+    /// the next extraction writes over) and the frozen counts it follows
+    /// (vertices, triangles, grey).
+    emit_piece: TriangleMesh,
+    emit_frozen: [usize; 3],
     emitted: bool,
     /// The pose of the last keyframe finished (for the overflow policy).
     last_key_pose: Option<Se3Transform>,
@@ -858,7 +863,8 @@ impl DenseMapper {
             ready: VecDeque::new(),
             active: None,
             mesh_job: None,
-            emit: TriangleMesh::default(),
+            emit_piece: TriangleMesh::default(),
+            emit_frozen: [0; 3],
             emitted: false,
             last_key_pose: None,
             arrival: None,
@@ -1518,9 +1524,14 @@ impl DenseMapper {
                     };
                 }
                 MeshStage::Join => {
-                    self.emit.clear();
-                    append_mesh(&mut self.emit, &self.frozen);
-                    append_mesh(&mut self.emit, &self.piece);
+                    // No copy: the piece moves aside, and the next extraction
+                    // writes into the buffer it leaves behind.
+                    self.emit_frozen = [
+                        self.frozen.positions.len(),
+                        self.frozen.triangles.len(),
+                        self.frozen.grey.len(),
+                    ];
+                    core::mem::swap(&mut self.piece, &mut self.emit_piece);
                     job.stage = MeshStage::Done;
                 }
                 MeshStage::Store => {
@@ -1560,12 +1571,70 @@ impl DenseMapper {
     /// caller's old buffers are reused next time). Returns whether there was
     /// one since the last take.
     pub fn take_emit(&mut self, out: &mut TriangleMesh) -> bool {
-        if !self.emitted {
+        if !self.consume_emit() {
             return false;
         }
-        self.emitted = false;
-        core::mem::swap(out, &mut self.emit);
+        let [vertices, triangles, grey] = self.emit_frozen;
+        out.clear();
+        out.positions
+            .extend_from_slice(&self.frozen.positions[..vertices]);
+        out.normals
+            .extend_from_slice(&self.frozen.normals[..vertices]);
+        out.grey.extend_from_slice(&self.frozen.grey[..grey]);
+        out.triangles
+            .extend_from_slice(&self.frozen.triangles[..triangles]);
+        append_mesh(out, &self.emit_piece);
         true
+    }
+
+    /// Whether an emit is pending, and clears it: the emit's geometry stays
+    /// until the next extraction, so [`pack_pending_emit`](Self::pack_pending_emit)
+    /// reads it right after this in the same tick.
+    pub fn consume_emit(&mut self) -> bool {
+        core::mem::take(&mut self.emitted)
+    }
+
+    /// Packs the pending emit (the frozen submaps it follows, then its volume
+    /// piece) into `out`'s byte buffers, with no intermediate copy. Only
+    /// valid right after [`consume_emit`](Self::consume_emit) returned true.
+    pub fn pack_pending_emit(&self, out: &mut DenseMesh) {
+        let [vertices, triangles, grey] = self.emit_frozen;
+        let (frozen, piece) = (&self.frozen, &self.emit_piece);
+        out.positions.clear();
+        for p in frozen.positions[..vertices]
+            .iter()
+            .chain(piece.positions.iter())
+        {
+            for v in p {
+                out.positions.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        out.normals.clear();
+        for n in frozen.normals[..vertices]
+            .iter()
+            .chain(piece.normals.iter())
+        {
+            for v in n {
+                out.normals.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        out.grey.clear();
+        out.grey.extend_from_slice(&frozen.grey[..grey]);
+        out.grey.extend_from_slice(&piece.grey);
+        out.indices.clear();
+        for t in &frozen.triangles[..triangles] {
+            for v in t {
+                out.indices.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+        let offset = vertices as u32;
+        for t in &piece.triangles {
+            for v in t {
+                out.indices.extend_from_slice(&(v + offset).to_le_bytes());
+            }
+        }
+        out.vertices = (vertices + piece.positions.len()) as u64;
+        out.triangles = (triangles + piece.triangles.len()) as u64;
     }
 
     /// Builds the mesh of the frozen submaps and the volume (post-processed)
@@ -1653,32 +1722,6 @@ fn append_mesh(mesh: &mut TriangleMesh, piece: &TriangleMesh) {
     );
 }
 
-/// Packs `mesh` into `out`'s byte buffers (f32 and u32 little-endian).
-fn pack_mesh(mesh: &TriangleMesh, out: &mut DenseMesh) {
-    out.positions.clear();
-    for p in &mesh.positions {
-        for v in p {
-            out.positions.extend_from_slice(&v.to_le_bytes());
-        }
-    }
-    out.normals.clear();
-    for n in &mesh.normals {
-        for v in n {
-            out.normals.extend_from_slice(&v.to_le_bytes());
-        }
-    }
-    out.grey.clear();
-    out.grey.extend_from_slice(&mesh.grey);
-    out.indices.clear();
-    for t in &mesh.triangles {
-        for v in t {
-            out.indices.extend_from_slice(&v.to_le_bytes());
-        }
-    }
-    out.vertices = mesh.positions.len() as u64;
-    out.triangles = mesh.triangles.len() as u64;
-}
-
 // ---------------------------------------------------------------- the node
 
 /// What the node builds the mapper from. A change of any of them starts the
@@ -1697,7 +1740,6 @@ pub struct DenseState {
     /// The calibration the mapper uses (a refit replaces it in place).
     calibration: Option<Calibration>,
     mapper: Option<Box<DenseMapper>>,
-    mesh_buffers: TriangleMesh,
     meshes: OutputPool<DenseMesh>,
     depths: OutputPool<DenseDepth>,
     timings: OutputPool<DenseTiming>,
@@ -1773,11 +1815,12 @@ pub fn dense_map(
 
     let mut mesh_out = None;
     let mesh_ms = report.mesh_ms;
-    if mapper.take_emit(&mut state.mesh_buffers) {
+    if mapper.consume_emit() {
         let seq = mapper.mesh_count();
         let (submaps, _, _) = mapper.volume_stats();
         let keyframes = mapper.keyframes();
-        let (voxel_m, mesh_buffers) = (mapper.config().voxel_m, &state.mesh_buffers);
+        let voxel_m = mapper.config().voxel_m;
+        let packer: &DenseMapper = mapper;
         let out = state.meshes.fill(
             || Ok::<_, NodeError>(DenseMesh::default()),
             |out| {
@@ -1787,7 +1830,7 @@ pub fn dense_map(
                 out.keyframes = keyframes;
                 out.submaps = submaps as u64;
                 out.voxel_m = voxel_m;
-                pack_mesh(mesh_buffers, out);
+                packer.pack_pending_emit(out);
                 Ok::<(), NodeError>(())
             },
         )?;
