@@ -81,13 +81,18 @@ struct Args {
     tags_off: Option<(usize, usize)>,
     /// Refine the intrinsics and lens online (the mapper's prototype hook).
     online_calib: bool,
-    /// Coarser levels given to the mapper (`--pyramid`): `none` lets the
-    /// mapper build its own; `box` and `bilinear` are CPU-built companions
-    /// (all levels the tracker uses), `box1` and `bilinear1` only level 1
-    /// (the rest built by the mapper). Built outside the mapper's timing.
+    /// Coarser levels given to the mapper (`--pyramid`). The default `box`
+    /// mimics the shipped input: the host's ISP attaches three half-size
+    /// levels to every frame (the 2x2 box reduction, rounded; the ISP's own
+    /// filter is not known to this repo, so this is the assumed one). `none`
+    /// gives the mapper the bare frame, which builds the same levels itself.
+    /// `box1` and `bilinear1` give only level 1 (the rest built by the
+    /// mapper), `bilinear` a bilinear 2x downscale. Built outside the mapper's
+    /// timing.
     pyramid: PyramidSource,
-    /// `--pyramid-trust 1`: the mapper uses the levels without its exactness
-    /// check.
+    /// `--pyramid-trust 0`: the mapper checks each level against the 2x2 box
+    /// reduction and builds the rest itself at the first mismatch. The default
+    /// trusts the levels, as the host's contract does.
     pyramid_trust: bool,
     /// The map work's budget per frame, microseconds (see `MapperConfig::map_budget_us`).
     map_budget_us: Option<u64>,
@@ -155,8 +160,8 @@ fn parse() -> Result<Args, BoxError> {
         tags_until: usize::MAX,
         tags_off: None,
         online_calib: false,
-        pyramid: PyramidSource::None,
-        pyramid_trust: false,
+        pyramid: PyramidSource::Box(usize::MAX),
+        pyramid_trust: true,
         map_budget_us: None,
         placement_step_m: 0.0,
         placement_step_rad: 0.0,

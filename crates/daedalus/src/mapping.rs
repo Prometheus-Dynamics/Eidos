@@ -1375,6 +1375,20 @@ fn log_output(
 
 /// `mapping.live_map`: the live mapper of the frames, with the pose, map
 /// delta, snapshot and timing of each tick.
+/// The frame's attached pyramid levels (companions at levels 1, 2, ...,
+/// finest first), as views for the mapper. The levels stop at the first one
+/// missing.
+fn host_pyramid(frame: &FrameLease) -> Result<Vec<BorrowedLuma<'_>>, NodeError> {
+    let mut levels = Vec::new();
+    for level in 1..=u8::MAX {
+        let Some(companion) = frame.pyramid_level(level) else {
+            break;
+        };
+        levels.push(BorrowedLuma::from_frame(companion).map_err(node_error)?);
+    }
+    Ok(levels)
+}
+
 #[node(
     id = "mapping.live_map",
     summary = "Live mapper: camera pose and a growing map from tags and features, with per-tick deltas and rate-limited snapshots",
@@ -1596,6 +1610,14 @@ pub fn mapping_live_map(
     let camera = mapper.camera();
     let (frame_width, frame_height) = (grey.width(), grey.height());
     let input = mapping::FrameInput::new(t_ns, grey);
+    // The host's half-size levels (the frame's pyramid companions) are read in
+    // place: the mapper builds only the levels the host does not attach.
+    let host_levels = host_pyramid(&frame)?;
+    let input = if host_levels.is_empty() {
+        input
+    } else {
+        input.with_trusted_pyramid(&host_levels)
+    };
     let input = match tags {
         Some(tags) => input.with_tags(tags),
         None => input,
