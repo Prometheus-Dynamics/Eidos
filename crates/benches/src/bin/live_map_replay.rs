@@ -231,31 +231,47 @@ fn parse() -> Result<Args, BoxError> {
     Ok(args)
 }
 
-/// The input files' frames, in order.
+/// The input files' frames, in order. Each file is opened when it becomes
+/// current and dropped once read, so only one read-ahead buffer is live.
 struct FrameReader {
-    readers: Vec<BufReader<File>>,
+    paths: Vec<String>,
+    /// The frame size in bytes, the read-ahead buffer's size is twice it.
+    size: usize,
     current: usize,
+    reader: Option<BufReader<File>>,
 }
 
 impl FrameReader {
     fn open(args: &Args) -> Result<Self, BoxError> {
-        let size = args.width * args.height;
-        let readers = args
-            .raws
-            .iter()
-            .map(|p| File::open(p).map(|f| BufReader::with_capacity(size * 2, f)))
-            .collect::<Result<_, _>>()?;
+        // Every file must open now, as before; the handles are closed until used.
+        for p in &args.raws {
+            File::open(p)?;
+        }
         Ok(Self {
-            readers,
+            paths: args.raws.clone(),
+            size: args.width * args.height,
             current: 0,
+            reader: None,
         })
     }
 
     fn next(&mut self, pixels: &mut [u8]) -> bool {
-        while self.current < self.readers.len() {
-            if self.readers[self.current].read_exact(pixels).is_ok() {
+        while self.current < self.paths.len() {
+            if self.reader.is_none() {
+                match File::open(&self.paths[self.current]) {
+                    Ok(f) => self.reader = Some(BufReader::with_capacity(self.size * 2, f)),
+                    Err(_) => {
+                        self.current += 1;
+                        continue;
+                    }
+                }
+            }
+            if let Some(reader) = self.reader.as_mut()
+                && reader.read_exact(pixels).is_ok()
+            {
                 return true;
             }
+            self.reader = None;
             self.current += 1;
         }
         false
