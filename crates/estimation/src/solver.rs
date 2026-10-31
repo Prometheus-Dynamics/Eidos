@@ -18,6 +18,16 @@
 //!    from the gain ratio (Nielsen's rule); Gauss-Newton stops when a full
 //!    step does not reduce the cost.
 //!
+//! With [`SolverConfig::relinearize_above`] (eliminated landmarks only), the
+//! steps after the first move few variables far, so they keep most
+//! reprojections' Jacobians: the Schur terms are kept summed (`sum_l Y_l
+//! H_lp`), and a step relinearizes only the reprojections whose Jacobian has
+//! moved by that fraction, replacing their terms in `H` and their landmarks'
+//! in the sum. The others take their residuals at the trial values from
+//! `r + J dx` when that change is small, else from a projection, and the
+//! gradient is summed again from every residual. The kept landmarks keep the
+//! damping of their last elimination until a rejected step rebuilds the sum.
+//!
 //! The solver owns only scratch: the analysis (variable layout, ordering,
 //! factor pattern) is kept while the graph's structure is unchanged, and
 //! every buffer is reused, so repeated solves of a problem of the same
@@ -77,6 +87,16 @@ pub struct SolverConfig {
     pub parameter_tolerance: f64,
     /// Levenberg-Marquardt's first damping.
     pub initial_lambda: f64,
+    /// With eliminated landmarks: a reprojection keeps its Jacobian, and its
+    /// terms in `H` and the Schur complement, until the steps since its
+    /// linearization have changed the Jacobian by about this fraction (its
+    /// point's move in the camera over the point's depth, plus the camera's
+    /// rotation, summed over the steps). The cost is evaluated at every
+    /// step and the gradient summed again with the kept Jacobians, so the
+    /// solve converges to the same minimum up to that fraction. A step that
+    /// would linearize more than a quarter of the factors again takes the
+    /// whole linearization. `0` linearizes every factor at every step.
+    pub relinearize_above: f64,
 }
 
 impl Default for SolverConfig {
@@ -91,6 +111,7 @@ impl Default for SolverConfig {
             gradient_tolerance: 1e-10,
             parameter_tolerance: 1e-8,
             initial_lambda: 1e-4,
+            relinearize_above: 0.0,
         }
     }
 }
@@ -181,6 +202,12 @@ impl SolveReport {
 
 const NONE: usize = usize::MAX;
 
+/// With kept Jacobians: a reprojection whose step changes its residual by
+/// less than this (whitened) takes the residual's linear prediction `r + J dx`
+/// at the trial instead of being projected there; the prediction's error is
+/// second order in the step, far below the cost's rounding at this size.
+const PREDICT_BELOW: f64 = 0.025;
+
 /// Most system blocks the Schur complement's slot table is kept for (the
 /// table has the square of it entries, 4 bytes each).
 const SLOT_TABLE_BLOCKS: usize = 1024;
@@ -194,6 +221,13 @@ std::thread_local! {
 
 /// The top bit of a packed slot: the stored block is transposed.
 const SLOT_TRANSPOSED: u32 = 1 << 31;
+
+#[cfg(test)]
+std::thread_local! {
+    /// The kept-Jacobian steps this thread's solvers took (the tests check
+    /// that a solve took them).
+    pub(crate) static KEPT_STEPS: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
 
 /// Where a factor's blocks go.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -274,6 +308,54 @@ pub struct Solver {
     history: Vec<IterationRecord>,
     /// The solve begun and not yet finished or dropped (see `resume`).
     run: Option<Run>,
+    /// Each factor's pool (compact reprojection or general) and index in it.
+    pool: Vec<(bool, usize)>,
+    enabled_factors: usize,
+    /// Kept Jacobians (`SolverConfig::relinearize_above`): the eliminated
+    /// landmarks' Schur terms summed, negated (`-sum Y H^T` in the system's
+    /// layout), whether they are current, and `sum Y g`.
+    schur_c: Vec<f64>,
+    schur_rhs: Vec<f64>,
+    schur_current: bool,
+    /// Whether this solve keeps Jacobians, and whether the tables below are
+    /// built for the analysed structure.
+    keep: bool,
+    kept_ready: bool,
+    /// The enabled reprojections and the other enabled factors.
+    kept_reps: Vec<KeptReprojection>,
+    kept_general: Vec<usize>,
+    /// Per factor: the robust weight its terms in `H` were taken with.
+    kept_weight: Vec<f64>,
+    /// Per kept reprojection: its Jacobian's relative change since its
+    /// linearization and in this step, and its residual at the trial.
+    kept_motion: Vec<f64>,
+    step_motion: Vec<f64>,
+    /// Per kept reprojection: its point's depth in the camera at its
+    /// linearization; per pose block and landmark: the step's translation
+    /// and rotation, and displacement.
+    kept_depth: Vec<f64>,
+    step_translation: Vec<f64>,
+    step_rotation: Vec<f64>,
+    step_displacement: Vec<f64>,
+    /// The kept reprojections the trial evaluates.
+    exact: Vec<u32>,
+    trial_residuals: Vec<[f64; 2]>,
+    /// The factors linearized again after a step, and their eliminated
+    /// landmarks (marked).
+    refresh: Vec<usize>,
+    touched: Vec<usize>,
+    touched_mark: Vec<bool>,
+}
+
+/// An enabled reprojection as the kept steps walk it: its factor, its
+/// compact linearization, its pose's scalar offset in the system and its
+/// eliminated landmark (`u32::MAX` when fixed).
+#[derive(Clone, Copy, Debug, Default)]
+struct KeptReprojection {
+    factor: u32,
+    index: u32,
+    pose: u32,
+    landmark: u32,
 }
 
 /// A solve in progress: what [`Solver::resume`] carries between calls.
@@ -326,6 +408,22 @@ impl Solver {
             true,
             &mut self.lin,
         );
+        self.schur_current = false;
+        self.keep = config.relinearize_above > 0.0 && self.schur;
+        if self.keep && !self.kept_ready {
+            self.prepare_kept(graph);
+        }
+        if self.keep {
+            // Kept steps evaluate into the trial pools by index.
+            let (lin, trial) = (&self.lin, &mut self.trial_lin);
+            trial
+                .reprojections
+                .resize(lin.reprojections.len(), Reprojected::default());
+            trial
+                .general
+                .resize(lin.general.len(), Linearization::new(0));
+            trial.valid.resize(lin.valid.len(), false);
+        }
         let lm = config.method == Method::LevenbergMarquardt;
         let mut run = Run {
             report: SolveReport {
@@ -398,6 +496,7 @@ impl Solver {
         let mut linearized = run.linearized;
         let mut max_gradient = run.max_gradient;
         let report = &mut run.report;
+        let keep = config.relinearize_above > 0.0 && self.schur;
         while report.iterations < limit {
             if !linearized {
                 self.linearize_all(graph);
@@ -416,7 +515,14 @@ impl Solver {
                 lambda,
                 ..IterationRecord::default()
             };
-            if !self.solve_step(lambda) {
+            let solved = if keep {
+                self.solve_step_kept(lambda)
+            } else {
+                self.solve_step(lambda)
+            };
+            if !solved {
+                // The sums are redone at the next damping.
+                self.schur_current = false;
                 self.history.push(record);
                 if !lm {
                     report.termination = Termination::LinearSolverFailed;
@@ -430,19 +536,31 @@ impl Solver {
                 }
                 continue;
             }
+            // A step that moves few factors by `relinearize_above` keeps the
+            // others' Jacobians.
+            let mut predicted_cost = 0.0;
+            let partial = keep && {
+                let (refresh, cost) = self.kept_motions(graph, config.relinearize_above);
+                predicted_cost = cost;
+                refresh * 4 <= self.enabled_factors
+            };
             let predicted = self.predicted_decrease(lambda);
             let (step_norm, state_norm) = self.retract(graph);
             record.step_norm = step_norm;
             // The solve's last step needs only the cost at the trial: no
             // linearization follows it.
-            let (trial_cost, trial_invalid) = linearize_into(
-                &graph.factors,
-                &self.trial_poses,
-                &self.trial_landmarks,
-                &graph.cameras,
-                report.iterations < config.max_iterations,
-                &mut self.trial_lin,
-            );
+            let (trial_cost, trial_invalid) = if partial {
+                self.kept_trial(graph, predicted_cost)
+            } else {
+                linearize_into(
+                    &graph.factors,
+                    &self.trial_poses,
+                    &self.trial_landmarks,
+                    &graph.cameras,
+                    report.iterations < config.max_iterations,
+                    &mut self.trial_lin,
+                )
+            };
             record.trial_cost = trial_cost;
             let decrease = cost - trial_cost;
             let ratio = if predicted > 0.0 {
@@ -479,6 +597,7 @@ impl Solver {
                 }
                 lambda *= nu;
                 nu *= 2.0;
+                self.schur_current = false;
                 if lambda > 1e32 {
                     report.termination = Termination::NoProgress;
                     break;
@@ -487,7 +606,9 @@ impl Solver {
             }
             core::mem::swap(&mut graph.poses, &mut self.trial_poses);
             core::mem::swap(&mut graph.landmarks, &mut self.trial_landmarks);
-            core::mem::swap(&mut self.lin, &mut self.trial_lin);
+            if !partial {
+                core::mem::swap(&mut self.lin, &mut self.trial_lin);
+            }
             report.accepted_steps += 1;
             let previous = cost;
             cost = trial_cost;
@@ -499,12 +620,21 @@ impl Solver {
                 lambda = lambda.max(1e-15);
                 nu = 2.0;
             }
+            if partial {
+                self.apply_kept(graph, lambda, config.relinearize_above);
+                linearized = true;
+                max_gradient = self.max_gradient();
+            }
             if decrease <= config.function_tolerance * previous {
                 report.termination = Termination::FunctionTolerance;
                 break;
             }
             if step_norm <= config.parameter_tolerance * (state_norm + config.parameter_tolerance) {
                 report.termination = Termination::ParameterTolerance;
+                break;
+            }
+            if partial && max_gradient <= config.gradient_tolerance {
+                report.termination = Termination::GradientTolerance;
                 break;
             }
         }
@@ -683,7 +813,77 @@ impl Solver {
             scratch.clear();
             scratch.resize(most, [0.0; 18]);
         }
+        self.kept_ready = false;
         false
+    }
+
+    /// The kept steps' tables for the analysed structure (see
+    /// `SolverConfig::relinearize_above`): the factors' pools, the enabled
+    /// reprojections with their blocks, and the per-factor and per-landmark
+    /// scratch.
+    fn prepare_kept(&mut self, graph: &FactorGraph) {
+        self.pool.clear();
+        let (mut reprojection, mut general) = (0, 0);
+        for factor in &graph.factors {
+            if matches!(factor.kind, FactorKind::Reprojection { .. }) {
+                self.pool.push((true, reprojection));
+                reprojection += 1;
+            } else {
+                self.pool.push((false, general));
+                general += 1;
+            }
+        }
+        self.enabled_factors = graph.factors.iter().filter(|f| f.enabled).count();
+        self.schur_c.clear();
+        self.schur_c.resize(self.system.values_mut().len(), 0.0);
+        self.schur_rhs.clear();
+        self.schur_rhs.resize(self.system.scalar_dim(), 0.0);
+        self.kept_reps.clear();
+        self.kept_general.clear();
+        for (f, factor) in graph.factors.iter().enumerate() {
+            if !factor.enabled {
+                continue;
+            }
+            let FactorKind::Reprojection { pose, landmark, .. } = factor.kind else {
+                self.kept_general.push(f);
+                continue;
+            };
+            let b = self.pose_block[pose];
+            self.kept_reps.push(KeptReprojection {
+                factor: f as u32,
+                index: self.pool[f].1 as u32,
+                pose: if b == NONE {
+                    u32::MAX
+                } else {
+                    self.system.offset(b) as u32
+                },
+                landmark: match self.landmark_block[landmark] {
+                    NONE => u32::MAX,
+                    l => l as u32,
+                },
+            });
+        }
+        self.kept_weight.clear();
+        self.kept_weight.resize(graph.factors.len(), 0.0);
+        let kept = self.kept_reps.len();
+        for buffer in [&mut self.kept_motion, &mut self.step_motion] {
+            buffer.clear();
+            buffer.resize(kept, 0.0);
+        }
+        self.trial_residuals.clear();
+        self.trial_residuals.resize(kept, [0.0; 2]);
+        self.kept_depth.clear();
+        self.kept_depth.resize(kept, 1.0);
+        let poses = self.system.scalar_dim() / 6;
+        self.step_translation.clear();
+        self.step_translation.resize(poses + 1, 0.0);
+        self.step_rotation.clear();
+        self.step_rotation.resize(poses + 1, 0.0);
+        self.step_displacement.clear();
+        self.step_displacement.resize(self.landmarks, 0.0);
+        self.touched_mark.clear();
+        self.touched_mark.resize(self.landmarks, false);
+        self.kept_ready = true;
     }
 
     /// The system block of a variable that is not eliminated, else NONE.
@@ -732,6 +932,11 @@ impl Solver {
 
     /// Builds `H` and `g` at the graph's values.
     fn linearize_all(&mut self, graph: &FactorGraph) {
+        self.schur_current = false;
+        if self.keep {
+            self.kept_weight.fill(0.0);
+            self.kept_motion.fill(0.0);
+        }
         self.system.zero();
         self.gradient.fill(0.0);
         self.lm_h.fill([0.0; 9]);
@@ -759,6 +964,9 @@ impl Solver {
                 if w > 0.0 {
                     let vars = factor.variables();
                     self.accumulate(f, vars, 2, w, &lin.residual, &lin.pose, &lin.point);
+                    if self.keep {
+                        self.kept_weight[f] = w;
+                    }
                 }
             } else {
                 let lin = &lins.general[k];
@@ -767,10 +975,18 @@ impl Solver {
                     let vars = factor.variables();
                     let [ja, jb] = &lin.jacobians;
                     self.accumulate(f, vars, lin.dim, w, &lin.residual, ja, jb);
+                    if self.keep {
+                        self.kept_weight[f] = w;
+                    }
                 }
             }
         }
         self.lin = lins;
+        if self.keep {
+            for i in 0..self.kept_reps.len() {
+                self.kept_depth[i] = self.camera_depth(graph, i);
+            }
+        }
         // Marquardt's scaling from the undamped diagonal.
         for b in 0..self.dims.len() {
             let offset = self.system.offset(b);
@@ -793,6 +1009,21 @@ impl Solver {
         ja: &[[f64; CA]],
         jb: &[[f64; CB]],
     ) {
+        self.accumulate_parts::<true, true, CA, CB>(f, vars, rows, w, residual, ja, jb);
+    }
+
+    /// [`Self::accumulate`]'s `H` terms (`H`) and gradient terms (`G`).
+    #[allow(clippy::too_many_arguments)]
+    fn accumulate_parts<const H: bool, const G: bool, const CA: usize, const CB: usize>(
+        &mut self,
+        f: usize,
+        vars: [Option<Variable>; 2],
+        rows: usize,
+        w: f64,
+        residual: &[f64],
+        ja: &[[f64; CA]],
+        jb: &[[f64; CB]],
+    ) {
         let slots = self.slots[f];
         for v in 0..2 {
             let Some(var) = vars[v] else { continue };
@@ -800,29 +1031,47 @@ impl Solver {
             match slots.diag[v] {
                 Dest::None | Dest::Edge(_) => {}
                 Dest::System(slot, offset) => {
-                    let gradient = &mut self.gradient[offset..];
-                    // The factorization reads a diagonal block's lower
-                    // triangle only.
-                    let values = &mut self.system.values_mut()[slot.offset..];
-                    if v == 0 {
-                        add_jtr(rows, d, w, ja, residual, gradient);
-                        add_jtj_lower(rows, d, w, ja, values);
-                    } else {
-                        add_jtr(rows, d, w, jb, residual, gradient);
-                        add_jtj_lower(rows, d, w, jb, values);
+                    if G {
+                        let gradient = &mut self.gradient[offset..];
+                        if v == 0 {
+                            add_jtr(rows, d, w, ja, residual, gradient);
+                        } else {
+                            add_jtr(rows, d, w, jb, residual, gradient);
+                        }
+                    }
+                    if H {
+                        // The factorization reads a diagonal block's lower
+                        // triangle only.
+                        let values = &mut self.system.values_mut()[slot.offset..];
+                        if v == 0 {
+                            add_jtj_lower(rows, d, w, ja, values);
+                        } else {
+                            add_jtj_lower(rows, d, w, jb, values);
+                        }
                     }
                 }
                 Dest::Landmark(l) => {
-                    let (g, h) = (&mut self.lm_g[l], &mut self.lm_h[l]);
-                    if v == 0 {
-                        add_jtr(rows, 3, w, ja, residual, g);
-                        add_jtj(rows, 3, 3, w, ja, ja, h, false);
-                    } else {
-                        add_jtr(rows, 3, w, jb, residual, g);
-                        add_jtj(rows, 3, 3, w, jb, jb, h, false);
+                    if G {
+                        let g = &mut self.lm_g[l];
+                        if v == 0 {
+                            add_jtr(rows, 3, w, ja, residual, g);
+                        } else {
+                            add_jtr(rows, 3, w, jb, residual, g);
+                        }
+                    }
+                    if H {
+                        let h = &mut self.lm_h[l];
+                        if v == 0 {
+                            add_jtj(rows, 3, 3, w, ja, ja, h, false);
+                        } else {
+                            add_jtj(rows, 3, 3, w, jb, jb, h, false);
+                        }
                     }
                 }
             }
+        }
+        if !H {
+            return;
         }
         if let [Some(a), Some(b)] = vars {
             let (da, db) = (a.dim(), b.dim());
@@ -867,99 +1116,8 @@ impl Solver {
         }
         if self.schur {
             for l in 0..self.landmarks {
-                let mut h = [[0.0; 3]; 3];
-                for x in 0..3 {
-                    for y in 0..3 {
-                        h[x][y] = self.lm_h[l][x * 3 + y];
-                    }
-                    h[x][x] += lambda * self.lm_h[l][x * 4].clamp(1e-6, 1e32);
-                }
-                let Some(lower) = cholesky_lower(h) else {
+                if !self.eliminate(l, lambda, true, 1.0, false) {
                     return false;
-                };
-                let inv = crate::linalg::small::inverse_from_cholesky(&lower);
-                for x in 0..3 {
-                    for y in 0..3 {
-                        self.lm_inv[l][x * 3 + y] = inv[x][y];
-                    }
-                }
-                let (start, end) = (self.lm_edge_ptr[l], self.lm_edge_ptr[l + 1]);
-                for e in start..end {
-                    // Y = H_pl H_ll^-1; rhs_p += Y g_l.
-                    let hp = &self.edge_h[e];
-                    let mut y = [0.0; 18];
-                    for x in 0..6 {
-                        for c in 0..3 {
-                            y[x * 3 + c] = hp[x * 3] * inv[0][c]
-                                + hp[x * 3 + 1] * inv[1][c]
-                                + hp[x * 3 + 2] * inv[2][c];
-                        }
-                    }
-                    self.landmark_y[e - start] = y;
-                    self.landmark_yt[e - start] = transpose_6x3(&y);
-                    self.landmark_ht[e - start] = transpose_6x3(hp);
-                    let offset = self.system.offset(self.edge_pose[e]);
-                    let g = self.lm_g[l];
-                    for x in 0..6 {
-                        self.rhs[offset + x] +=
-                            y[x * 3] * g[0] + y[x * 3 + 1] * g[1] + y[x * 3 + 2] * g[2];
-                    }
-                }
-                // S_ab -= Y_a H_bl^T.
-                for ea in start..end {
-                    let a = self.edge_pose[ea];
-                    for eb in ea..end {
-                        let b = self.edge_pose[eb];
-                        let slot = if !self.slot_table.is_empty() {
-                            let packed = self.slot_table[a * self.dims.len() + b];
-                            Slot {
-                                offset: (packed & !SLOT_TRANSPOSED) as usize,
-                                transposed: packed & SLOT_TRANSPOSED != 0,
-                            }
-                        } else if ea == eb {
-                            self.system.diag_slot(a)
-                        } else {
-                            self.system.slot(a, b)
-                        };
-                        // S_ab -= Y_a H_b^T, each entry `(ya0 hb0 + ya1 hb1)
-                        // + ya2 hb2` as written out, along contiguous rows
-                        // of the transposed blocks.
-                        let t = &mut self.system.values_mut()[slot.offset..slot.offset + 36];
-                        if ea == eb {
-                            // A diagonal block: its lower triangle, which is
-                            // all the factorization reads.
-                            let (ya, hbt) =
-                                (&self.landmark_y[ea - start], &self.landmark_ht[eb - start]);
-                            for x in 0..6 {
-                                let (y0, y1, y2) = (ya[x * 3], ya[x * 3 + 1], ya[x * 3 + 2]);
-                                let row = &mut t[x * 6..x * 6 + 6];
-                                for c in 0..=x {
-                                    row[c] -= y0 * hbt[c] + y1 * hbt[6 + c] + y2 * hbt[12 + c];
-                                }
-                            }
-                        } else if slot.transposed {
-                            // t[c][x] -= (Y_a H_b^T)[x][c]: rows of Y_a^T.
-                            let (yat, hb) = (&self.landmark_yt[ea - start], &self.edge_h[eb]);
-                            for c in 0..6 {
-                                let (h0, h1, h2) = (hb[c * 3], hb[c * 3 + 1], hb[c * 3 + 2]);
-                                let row = &mut t[c * 6..c * 6 + 6];
-                                for x in 0..6 {
-                                    row[x] -= yat[x] * h0 + yat[6 + x] * h1 + yat[12 + x] * h2;
-                                }
-                            }
-                        } else {
-                            // t[x][c] -= (Y_a H_b^T)[x][c]: rows of H_b^T.
-                            let (ya, hbt) =
-                                (&self.landmark_y[ea - start], &self.landmark_ht[eb - start]);
-                            for x in 0..6 {
-                                let (y0, y1, y2) = (ya[x * 3], ya[x * 3 + 1], ya[x * 3 + 2]);
-                                let row = &mut t[x * 6..x * 6 + 6];
-                                for c in 0..6 {
-                                    row[c] -= y0 * hbt[c] + y1 * hbt[6 + c] + y2 * hbt[12 + c];
-                                }
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -970,28 +1128,549 @@ impl Solver {
         if !self.step.iter().all(|s| s.is_finite()) {
             return false;
         }
-        if self.schur {
+        if self.schur && !self.back_substitute() {
+            return false;
+        }
+        true
+    }
+
+    /// The eliminated landmarks' steps from the poses': `dl = H_ll^-1 (-g_l -
+    /// H_lp dx)` into `lm_step`; `false` when one is not finite.
+    fn back_substitute(&mut self) -> bool {
+        for l in 0..self.landmarks {
+            let mut b = [-self.lm_g[l][0], -self.lm_g[l][1], -self.lm_g[l][2]];
+            for e in self.lm_edge_ptr[l]..self.lm_edge_ptr[l + 1] {
+                let offset = self.system.offset(self.edge_pose[e]);
+                let hp = &self.edge_h[e];
+                for x in 0..6 {
+                    let dx = self.step[offset + x];
+                    for c in 0..3 {
+                        b[c] -= hp[x * 3 + c] * dx;
+                    }
+                }
+            }
+            let inv = &self.lm_inv[l];
+            let mut out = [0.0; 3];
+            for x in 0..3 {
+                out[x] = inv[x * 3] * b[0] + inv[x * 3 + 1] * b[1] + inv[x * 3 + 2] * b[2];
+            }
+            if !out.iter().all(|v| v.is_finite()) {
+                return false;
+            }
+            self.lm_step[l] = out;
+        }
+        true
+    }
+
+    /// [`Self::solve_step`] with kept Jacobians: the reduced system from the
+    /// summed Schur terms (redone at `lambda` unless current) and the
+    /// landmark gradients of this step.
+    fn solve_step_kept(&mut self, lambda: f64) -> bool {
+        if !self.schur_current {
+            self.schur_c.fill(0.0);
             for l in 0..self.landmarks {
-                let mut b = [-self.lm_g[l][0], -self.lm_g[l][1], -self.lm_g[l][2]];
-                for e in self.lm_edge_ptr[l]..self.lm_edge_ptr[l + 1] {
-                    let offset = self.system.offset(self.edge_pose[e]);
-                    let hp = &self.edge_h[e];
+                if !self.eliminate(l, lambda, true, 1.0, true) {
+                    return false;
+                }
+            }
+            self.schur_current = true;
+        }
+        // rhs_p = -g_p + sum Y g_l, Y = H_pl H_ll^-1.
+        self.schur_rhs.fill(0.0);
+        for l in 0..self.landmarks {
+            let inv = &self.lm_inv[l];
+            let g = self.lm_g[l];
+            let ig = [
+                inv[0] * g[0] + inv[1] * g[1] + inv[2] * g[2],
+                inv[3] * g[0] + inv[4] * g[1] + inv[5] * g[2],
+                inv[6] * g[0] + inv[7] * g[1] + inv[8] * g[2],
+            ];
+            for e in self.lm_edge_ptr[l]..self.lm_edge_ptr[l + 1] {
+                let offset = self.system.offset(self.edge_pose[e]);
+                let hp = &self.edge_h[e];
+                for x in 0..6 {
+                    self.schur_rhs[offset + x] +=
+                        hp[x * 3] * ig[0] + hp[x * 3 + 1] * ig[1] + hp[x * 3 + 2] * ig[2];
+                }
+            }
+        }
+        self.system.restore();
+        if lambda > 0.0 {
+            for b in 0..self.dims.len() {
+                let offset = self.system.offset(b);
+                for k in 0..self.dims[b] {
+                    self.system
+                        .add_diagonal(b, k, lambda * self.scale[offset + k]);
+                }
+            }
+        }
+        for (v, c) in self.system.values_mut().iter_mut().zip(&self.schur_c) {
+            *v += c;
+        }
+        for ((r, g), c) in self.rhs.iter_mut().zip(&self.gradient).zip(&self.schur_rhs) {
+            *r = c - g;
+        }
+        if !self.system.factor() {
+            return false;
+        }
+        self.system.solve(&self.rhs, &mut self.step);
+        if !self.step.iter().all(|s| s.is_finite()) {
+            return false;
+        }
+        self.back_substitute()
+    }
+
+    /// The kept step's first pass over the reprojections: each one's
+    /// Jacobian change under the step (see `relinearize_above`) and predicted
+    /// residual change `J dx` (kept Jacobian); a residual change under
+    /// [`PREDICT_BELOW`] gives the trial residual `r + J dx` and its cost
+    /// term, the others are listed for evaluation at the trial values.
+    /// Returns how many factors would be linearized again (the Jacobian
+    /// change since their linearization above `above`) and the predicted
+    /// cost terms' sum.
+    fn kept_motions(&mut self, graph: &FactorGraph, above: f64) -> (usize, f64) {
+        // The step's size per pose and landmark.
+        for b in 0..self.step_translation.len().saturating_sub(1) {
+            let d = &self.step[b * 6..b * 6 + 6];
+            self.step_translation[b] = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+            self.step_rotation[b] = (d[3] * d[3] + d[4] * d[4] + d[5] * d[5]).sqrt();
+        }
+        for (out, d) in self.step_displacement.iter_mut().zip(&self.lm_step) {
+            *out = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        }
+        let mut refresh = self.kept_general.len();
+        let mut cost = 0.0;
+        self.exact.clear();
+        for (i, rep) in self.kept_reps.iter().enumerate() {
+            let f = rep.factor as usize;
+            if !self.lin.valid[f] {
+                self.step_motion[i] = 0.0;
+                self.exact.push(i as u32);
+                refresh += 1;
+                continue;
+            }
+            let lin = &self.lin.reprojections[rep.index as usize];
+            let mut r = [0.0; 2];
+            // The Jacobian's relative change: the point's move in the camera
+            // over its depth, and the rotation.
+            let mut moved = 0.0;
+            let mut turned = 0.0;
+            if rep.pose != u32::MAX {
+                let o = rep.pose as usize;
+                let dx = &self.step[o..o + 6];
+                for (out, j) in r.iter_mut().zip(&lin.pose) {
+                    *out = j[0] * dx[0]
+                        + j[1] * dx[1]
+                        + j[2] * dx[2]
+                        + j[3] * dx[3]
+                        + j[4] * dx[4]
+                        + j[5] * dx[5];
+                }
+                moved += self.step_translation[o / 6];
+                turned = self.step_rotation[o / 6];
+            }
+            if rep.landmark != u32::MAX {
+                let l = rep.landmark as usize;
+                let dl = &self.lm_step[l];
+                for (out, j) in r.iter_mut().zip(&lin.point) {
+                    *out += j[0] * dl[0] + j[1] * dl[1] + j[2] * dl[2];
+                }
+                moved += self.step_displacement[l];
+            }
+            let change = moved / self.kept_depth[i] + turned;
+            self.step_motion[i] = change;
+            if self.kept_motion[i] + change > above {
+                refresh += 1;
+            }
+            let m = r[0] * r[0] + r[1] * r[1];
+            if m < PREDICT_BELOW * PREDICT_BELOW {
+                let p = [lin.residual[0] + r[0], lin.residual[1] + r[1]];
+                self.trial_residuals[i] = p;
+                cost += 0.5 * graph.factors[f].loss.evaluate(p[0] * p[0] + p[1] * p[1])[0];
+            } else {
+                self.exact.push(i as u32);
+            }
+        }
+        (refresh, cost)
+    }
+
+    /// Kept reprojection `i`'s point depth in its camera at the graph's values.
+    fn camera_depth(&self, graph: &FactorGraph, i: usize) -> f64 {
+        let f = self.kept_reps[i].factor as usize;
+        let FactorKind::Reprojection {
+            pose,
+            camera,
+            landmark,
+            ..
+        } = graph.factors[f].kind
+        else {
+            return 1.0;
+        };
+        let (pose, point) = (&graph.poses[pose], graph.landmarks[landmark]);
+        let (r_wb, t_wb) = (pose.rotation.m, pose.translation);
+        let d = [point[0] - t_wb.x, point[1] - t_wb.y, point[2] - t_wb.z];
+        let mut p_b = [0.0; 3];
+        for (k, value) in p_b.iter_mut().enumerate() {
+            *value = r_wb[0][k] * d[0] + r_wb[1][k] * d[1] + r_wb[2][k] * d[2];
+        }
+        let body = &graph.cameras[camera].body_from_camera;
+        let (r_bc, t_bc) = (body.rotation.m, body.translation);
+        let e = [p_b[0] - t_bc.x, p_b[1] - t_bc.y, p_b[2] - t_bc.z];
+        let z = r_bc[0][2] * e[0] + r_bc[1][2] * e[1] + r_bc[2][2] * e[2];
+        // Behind or at the camera: refreshed at any move.
+        z.max(1e-6)
+    }
+
+    /// The cost and invalid count at the trial values of a kept step: the
+    /// predicted terms plus the listed reprojections' (evaluated, no
+    /// Jacobians) and the general factors' (linearized in full).
+    fn kept_trial(&mut self, graph: &FactorGraph, predicted: f64) -> (f64, usize) {
+        let mut cost = predicted;
+        let mut invalid = 0;
+        for rep in &self.kept_reps {
+            self.trial_lin.valid[rep.factor as usize] = true;
+        }
+        let mut scratch = Reprojected::default();
+        for &i in &self.exact {
+            let rep = self.kept_reps[i as usize];
+            let f = rep.factor as usize;
+            let factor = &graph.factors[f];
+            if linearize_reprojection(
+                factor,
+                &self.trial_poses,
+                &self.trial_landmarks,
+                &graph.cameras,
+                false,
+                &mut scratch,
+            ) {
+                self.trial_residuals[i as usize] = scratch.residual;
+                cost += 0.5 * factor.loss.evaluate(scratch.squared_norm())[0];
+            } else {
+                self.trial_lin.valid[f] = false;
+                invalid += 1;
+            }
+        }
+        for &f in &self.kept_general {
+            let factor = &graph.factors[f];
+            let (_, k) = self.pool[f];
+            match linearize(
+                factor,
+                &self.trial_poses,
+                &self.trial_landmarks,
+                &graph.cameras,
+                true,
+            ) {
+                Some(l) => {
+                    self.trial_lin.general[k] = l;
+                    self.trial_lin.valid[f] = true;
+                    cost += 0.5 * factor.loss.evaluate(l.squared_norm())[0];
+                }
+                None => {
+                    self.trial_lin.valid[f] = false;
+                    invalid += 1;
+                }
+            }
+        }
+        (cost, invalid)
+    }
+
+    /// Takes an accepted kept step: every reprojection takes its trial
+    /// residual and the gradient is summed again with the kept Jacobians and
+    /// the current robust weights; then the factors that moved by `above`
+    /// since their linearization (or changed validity), and the general
+    /// ones, are linearized again at the graph's (new) values, their terms in
+    /// `H` and the gradient replaced and their landmarks' Schur terms redone
+    /// at `lambda`.
+    fn apply_kept(&mut self, graph: &FactorGraph, lambda: f64, above: f64) {
+        #[cfg(test)]
+        KEPT_STEPS.with(|n| n.set(n.get() + 1));
+        self.gradient.fill(0.0);
+        self.lm_g.fill([0.0; 3]);
+        self.refresh.clear();
+        self.touched.clear();
+        for (i, rep) in self.kept_reps.iter().enumerate() {
+            let f = rep.factor as usize;
+            let trial_valid = self.trial_lin.valid[f];
+            if self.lin.valid[f] != trial_valid || self.kept_motion[i] + self.step_motion[i] > above
+            {
+                self.refresh.push(i);
+                if rep.landmark != u32::MAX && !self.touched_mark[rep.landmark as usize] {
+                    self.touched_mark[rep.landmark as usize] = true;
+                    self.touched.push(rep.landmark as usize);
+                }
+            }
+            if !trial_valid {
+                continue;
+            }
+            self.kept_motion[i] += self.step_motion[i];
+            let lin = &mut self.lin.reprojections[rep.index as usize];
+            let r = self.trial_residuals[i];
+            lin.residual = r;
+            if !self.lin.valid[f] {
+                // Invalid until now: linearized below.
+                continue;
+            }
+            let w = graph.factors[f].loss.evaluate(r[0] * r[0] + r[1] * r[1])[1];
+            if w <= 0.0 {
+                continue;
+            }
+            let (r0, r1) = (w * r[0], w * r[1]);
+            if rep.pose != u32::MAX {
+                let g = &mut self.gradient[rep.pose as usize..rep.pose as usize + 6];
+                for (c, g) in g.iter_mut().enumerate() {
+                    *g += lin.pose[0][c] * r0 + lin.pose[1][c] * r1;
+                }
+            }
+            if rep.landmark != u32::MAX {
+                let g = &mut self.lm_g[rep.landmark as usize];
+                for (c, g) in g.iter_mut().enumerate() {
+                    *g += lin.point[0][c] * r0 + lin.point[1][c] * r1;
+                }
+            }
+        }
+        for &f in &self.kept_general {
+            for var in graph.factors[f].variables().iter().flatten() {
+                if let Variable::Landmark(l) = *var {
+                    let b = self.landmark_block[l];
+                    if b != NONE && !self.touched_mark[b] {
+                        self.touched_mark[b] = true;
+                        self.touched.push(b);
+                    }
+                }
+            }
+        }
+        let touched = core::mem::take(&mut self.touched);
+        let refresh = core::mem::take(&mut self.refresh);
+        if self.schur_current {
+            for &l in &touched {
+                self.eliminate(l, lambda, false, -1.0, true);
+            }
+        }
+        self.system.restore();
+        let mut lins = core::mem::take(&mut self.lin);
+        for &i in &refresh {
+            let rep = self.kept_reps[i];
+            let (f, k) = (rep.factor as usize, rep.index as usize);
+            let factor = &graph.factors[f];
+            let vars = factor.variables();
+            // Out with the kept terms: H's at the kept weight, the gradient's
+            // at the current one.
+            if lins.valid[f] {
+                let r = &lins.reprojections[k];
+                let w = self.kept_weight[f];
+                if w > 0.0 {
+                    self.accumulate_parts::<true, false, 6, 3>(
+                        f,
+                        vars,
+                        2,
+                        -w,
+                        &r.residual,
+                        &r.pose,
+                        &r.point,
+                    );
+                }
+                if self.trial_lin.valid[f] {
+                    let w = factor.loss.evaluate(r.squared_norm())[1];
+                    if w > 0.0 {
+                        self.accumulate_parts::<false, true, 6, 3>(
+                            f,
+                            vars,
+                            2,
+                            -w,
+                            &r.residual,
+                            &r.pose,
+                            &r.point,
+                        );
+                    }
+                }
+            }
+            self.kept_weight[f] = 0.0;
+            self.kept_motion[i] = 0.0;
+            self.kept_depth[i] = self.camera_depth(graph, i);
+            let valid = linearize_reprojection(
+                factor,
+                &graph.poses,
+                &graph.landmarks,
+                &graph.cameras,
+                true,
+                &mut lins.reprojections[k],
+            );
+            lins.valid[f] = valid;
+            if !valid {
+                continue;
+            }
+            let r = &lins.reprojections[k];
+            let w = factor.loss.evaluate(r.squared_norm())[1];
+            if w > 0.0 {
+                self.accumulate(f, vars, 2, w, &r.residual, &r.pose, &r.point);
+                self.kept_weight[f] = w;
+            }
+        }
+        let general = core::mem::take(&mut self.kept_general);
+        for &f in &general {
+            let factor = &graph.factors[f];
+            let vars = factor.variables();
+            let (_, k) = self.pool[f];
+            if lins.valid[f] {
+                let r = &lins.general[k];
+                let w = self.kept_weight[f];
+                if w > 0.0 {
+                    let [ja, jb] = &r.jacobians;
+                    self.accumulate_parts::<true, false, 6, 6>(
+                        f,
+                        vars,
+                        r.dim,
+                        -w,
+                        &r.residual,
+                        ja,
+                        jb,
+                    );
+                }
+            }
+            self.kept_weight[f] = 0.0;
+            lins.valid[f] = self.trial_lin.valid[f];
+            if !lins.valid[f] {
+                continue;
+            }
+            lins.general[k] = self.trial_lin.general[k];
+            let r = &lins.general[k];
+            let w = factor.loss.evaluate(r.squared_norm())[1];
+            if w > 0.0 {
+                let [ja, jb] = &r.jacobians;
+                self.accumulate(f, vars, r.dim, w, &r.residual, ja, jb);
+                self.kept_weight[f] = w;
+            }
+        }
+        self.kept_general = general;
+        self.lin = lins;
+        for b in 0..self.dims.len() {
+            let offset = self.system.offset(b);
+            for k in 0..self.dims[b] {
+                self.scale[offset + k] = self.system.diagonal(b, k).clamp(1e-6, 1e32);
+            }
+        }
+        self.system.save();
+        for &l in &touched {
+            self.touched_mark[l] = false;
+            if self.schur_current && !self.eliminate(l, lambda, true, 1.0, true) {
+                self.schur_current = false;
+            }
+        }
+        self.touched = touched;
+        self.refresh = refresh;
+    }
+
+    /// Eliminates landmark `l`: its damped `H_ll^-1` into `lm_inv` when
+    /// `invert` (else the stored one is used), then its Schur terms, `sign`
+    /// times: `S -= Y H^T` on the system and `rhs += Y g`, or with `sum` into
+    /// `schur_c` and `schur_rhs`. `false` when the damped block is not
+    /// positive definite.
+    fn eliminate(&mut self, l: usize, lambda: f64, invert: bool, sign: f64, sum: bool) -> bool {
+        if invert {
+            let mut h = [[0.0; 3]; 3];
+            for x in 0..3 {
+                for y in 0..3 {
+                    h[x][y] = self.lm_h[l][x * 3 + y];
+                }
+                h[x][x] += lambda * self.lm_h[l][x * 4].clamp(1e-6, 1e32);
+            }
+            let Some(lower) = cholesky_lower(h) else {
+                return false;
+            };
+            let inv = crate::linalg::small::inverse_from_cholesky(&lower);
+            for x in 0..3 {
+                for y in 0..3 {
+                    self.lm_inv[l][x * 3 + y] = inv[x][y];
+                }
+            }
+        }
+        let stored = self.lm_inv[l];
+        let inv: [[f64; 3]; 3] =
+            core::array::from_fn(|x| [stored[x * 3], stored[x * 3 + 1], stored[x * 3 + 2]]);
+        let (start, end) = (self.lm_edge_ptr[l], self.lm_edge_ptr[l + 1]);
+        for e in start..end {
+            // Y = H_pl H_ll^-1; rhs_p += Y g_l.
+            let hp = &self.edge_h[e];
+            let mut y = [0.0; 18];
+            for x in 0..6 {
+                for c in 0..3 {
+                    y[x * 3 + c] = hp[x * 3] * inv[0][c]
+                        + hp[x * 3 + 1] * inv[1][c]
+                        + hp[x * 3 + 2] * inv[2][c];
+                }
+            }
+            self.landmark_y[e - start] = y;
+            self.landmark_yt[e - start] = transpose_6x3(&y);
+            self.landmark_ht[e - start] = transpose_6x3(hp);
+            let offset = self.system.offset(self.edge_pose[e]);
+            let g = self.lm_g[l];
+            let rhs = if sum {
+                &mut self.schur_rhs
+            } else {
+                &mut self.rhs
+            };
+            for x in 0..6 {
+                rhs[offset + x] +=
+                    sign * (y[x * 3] * g[0] + y[x * 3 + 1] * g[1] + y[x * 3 + 2] * g[2]);
+            }
+        }
+        // S_ab -= Y_a H_bl^T.
+        for ea in start..end {
+            let a = self.edge_pose[ea];
+            for eb in ea..end {
+                let b = self.edge_pose[eb];
+                let slot = if !self.slot_table.is_empty() {
+                    let packed = self.slot_table[a * self.dims.len() + b];
+                    Slot {
+                        offset: (packed & !SLOT_TRANSPOSED) as usize,
+                        transposed: packed & SLOT_TRANSPOSED != 0,
+                    }
+                } else if ea == eb {
+                    self.system.diag_slot(a)
+                } else {
+                    self.system.slot(a, b)
+                };
+                // S_ab -= Y_a H_b^T, each entry `(ya0 hb0 + ya1 hb1)
+                // + ya2 hb2` as written out, along contiguous rows
+                // of the transposed blocks.
+                let values = if sum {
+                    &mut self.schur_c[..]
+                } else {
+                    self.system.values_mut()
+                };
+                let t = &mut values[slot.offset..slot.offset + 36];
+                if ea == eb {
+                    // A diagonal block: its lower triangle, which is
+                    // all the factorization reads.
+                    let (ya, hbt) = (&self.landmark_y[ea - start], &self.landmark_ht[eb - start]);
                     for x in 0..6 {
-                        let dx = self.step[offset + x];
-                        for c in 0..3 {
-                            b[c] -= hp[x * 3 + c] * dx;
+                        let (y0, y1, y2) = (ya[x * 3], ya[x * 3 + 1], ya[x * 3 + 2]);
+                        let row = &mut t[x * 6..x * 6 + 6];
+                        for c in 0..=x {
+                            row[c] -= sign * (y0 * hbt[c] + y1 * hbt[6 + c] + y2 * hbt[12 + c]);
+                        }
+                    }
+                } else if slot.transposed {
+                    // t[c][x] -= (Y_a H_b^T)[x][c]: rows of Y_a^T.
+                    let (yat, hb) = (&self.landmark_yt[ea - start], &self.edge_h[eb]);
+                    for c in 0..6 {
+                        let (h0, h1, h2) = (hb[c * 3], hb[c * 3 + 1], hb[c * 3 + 2]);
+                        let row = &mut t[c * 6..c * 6 + 6];
+                        for x in 0..6 {
+                            row[x] -= sign * (yat[x] * h0 + yat[6 + x] * h1 + yat[12 + x] * h2);
+                        }
+                    }
+                } else {
+                    // t[x][c] -= (Y_a H_b^T)[x][c]: rows of H_b^T.
+                    let (ya, hbt) = (&self.landmark_y[ea - start], &self.landmark_ht[eb - start]);
+                    for x in 0..6 {
+                        let (y0, y1, y2) = (ya[x * 3], ya[x * 3 + 1], ya[x * 3 + 2]);
+                        let row = &mut t[x * 6..x * 6 + 6];
+                        for c in 0..6 {
+                            row[c] -= sign * (y0 * hbt[c] + y1 * hbt[6 + c] + y2 * hbt[12 + c]);
                         }
                     }
                 }
-                let inv = &self.lm_inv[l];
-                let mut out = [0.0; 3];
-                for x in 0..3 {
-                    out[x] = inv[x * 3] * b[0] + inv[x * 3 + 1] * b[1] + inv[x * 3 + 2] * b[2];
-                }
-                if !out.iter().all(|v| v.is_finite()) {
-                    return false;
-                }
-                self.lm_step[l] = out;
             }
         }
         true

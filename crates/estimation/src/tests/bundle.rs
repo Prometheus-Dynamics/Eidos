@@ -439,3 +439,123 @@ fn a_sliced_solve_matches_the_one_shot_solve() {
         assert_eq!(solver.resume(&mut sliced, &config, slice), whole);
     }
 }
+
+/// `scene`'s graph with Huber losses, one observation in twenty moved 20-60
+/// px, and loose priors on every tenth landmark (general factors among the
+/// reprojections).
+fn kept_problem(seed: u64, cameras: Vec<RigCamera>) -> (Scene, FactorGraph) {
+    let mut rng = Rng::new(seed);
+    let scene = scene(&mut rng, 10, 200, cameras);
+    let mut graph = build(&mut rng, &scene, 0.5, RobustLoss::Huber { delta: 2.0 });
+    for f in (0..graph.factors.len()).step_by(20) {
+        if let crate::graph::FactorKind::Reprojection { observation, .. } =
+            &mut graph.factors[f].kind
+        {
+            let (a, d) = (
+                rng.range(0.0, core::f64::consts::TAU),
+                rng.range(20.0, 60.0),
+            );
+            observation.pixel.u += d * a.cos();
+            observation.pixel.v += d * a.sin();
+        }
+    }
+    for (l, point) in scene.points.iter().enumerate().step_by(10) {
+        let position = Point3 {
+            x: point[0],
+            y: point[1],
+            z: point[2],
+        };
+        graph
+            .add_landmark_prior(
+                LandmarkId(l),
+                LandmarkPrior::isotropic(Timestamp(0), position, 0.5),
+                RobustLoss::Huber { delta: 2.0 },
+            )
+            .unwrap();
+    }
+    (scene, graph)
+}
+
+#[test]
+fn kept_jacobians_reach_the_same_minimum() {
+    for (seed, cameras) in [(5, stereo_rig()), (6, mixed_rig())] {
+        let (scene, graph) = kept_problem(seed, cameras);
+        let mut plain = graph.clone();
+        let full = Solver::new().solve(&mut plain, &tight());
+        assert!(full.converged(), "{full:?}");
+        let before = crate::solver::KEPT_STEPS.with(|n| n.get());
+        let mut kept = graph.clone();
+        let config = SolverConfig {
+            relinearize_above: 1e-3,
+            ..tight()
+        };
+        let report = Solver::new().solve(&mut kept, &config);
+        let steps = crate::solver::KEPT_STEPS.with(|n| n.get()) - before;
+        assert!(report.converged(), "{report:?}");
+        assert!(steps >= 3, "seed {seed}: {steps} kept steps");
+        let relative = (report.final_cost - full.final_cost) / full.final_cost;
+        assert!(relative.abs() < 1e-6, "seed {seed}: cost {relative:e}");
+        for (a, b) in plain.poses().iter().zip(kept.poses()) {
+            let (t, r) = pose_error(a, b);
+            assert!(t < 1e-5 && r < 1e-6, "seed {seed}: {t} m {r} rad");
+        }
+        assert!(
+            (landmark_rms(&kept, &scene.points) - landmark_rms(&plain, &scene.points)).abs() < 1e-5
+        );
+    }
+}
+
+#[test]
+fn kept_jacobians_stay_off_without_elimination_or_a_threshold() {
+    let (_, graph) = kept_problem(7, stereo_rig());
+    let mut plain = graph.clone();
+    let reference = Solver::new().solve(&mut plain, &SolverConfig::default());
+    let before = crate::solver::KEPT_STEPS.with(|n| n.get());
+    // Without eliminated landmarks the threshold does nothing.
+    let mut g = graph.clone();
+    let config = SolverConfig {
+        eliminate_landmarks: false,
+        relinearize_above: 1e-3,
+        ..SolverConfig::default()
+    };
+    let other = Solver::new().solve(&mut g, &config);
+    assert!(other.converged(), "{other:?}");
+    assert_eq!(crate::solver::KEPT_STEPS.with(|n| n.get()), before);
+    // A zero threshold is the plain solve, bit for bit.
+    let mut again = graph.clone();
+    let config = SolverConfig {
+        relinearize_above: 0.0,
+        ..SolverConfig::default()
+    };
+    assert_eq!(Solver::new().solve(&mut again, &config), reference);
+    assert_eq!(again.poses(), plain.poses());
+}
+
+#[test]
+fn a_sliced_kept_solve_matches_the_one_shot_solve() {
+    let (_, graph) = kept_problem(9, mixed_rig());
+    let config = SolverConfig {
+        max_iterations: 40,
+        relinearize_above: 1e-3,
+        ..tight()
+    };
+    let mut whole_graph = graph.clone();
+    let mut whole_solver = Solver::new();
+    let whole = whole_solver.solve(&mut whole_graph, &config);
+    assert!(whole.accepted_steps > 3, "{whole:?}");
+    for slice in [1, 2, 5] {
+        let mut sliced = graph.clone();
+        let mut solver = Solver::new();
+        solver.begin(&sliced, &config);
+        let mut report;
+        loop {
+            report = solver.resume(&mut sliced, &config, slice);
+            if solver.finished() {
+                break;
+            }
+        }
+        assert_eq!(report, whole, "slice {slice}");
+        assert_eq!(sliced.poses(), whole_graph.poses(), "slice {slice}");
+        assert_eq!(solver.history(), whole_solver.history(), "slice {slice}");
+    }
+}

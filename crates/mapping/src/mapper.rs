@@ -77,6 +77,11 @@ const FEATURE_ONLY_FRAMES: usize = 30;
 /// The fewest points a window keyframe must share with the keyframes before
 /// it to be adjusted against them (see `window_build`).
 const WINDOW_LINK_POINTS: usize = 6;
+/// The window BA keeps a sighting's Jacobian until the steps since its
+/// linearization have changed it by about this fraction (its point's move in
+/// the camera over its depth, plus the rotation): the iterations after the
+/// first move few points far, so most sightings keep theirs.
+const WINDOW_RELINEARIZE: f64 = 3e-3;
 /// Feature relocalization while lost backs off: the wait doubles after each
 /// failed attempt, from one frame at 120 fps up to a tenth of a second.
 const RELOC_GAP_MIN_NS: i64 = 8_333_333;
@@ -5820,6 +5825,7 @@ fn window_build(
 fn window_config() -> SolverConfig {
     SolverConfig {
         max_iterations: BA_ITERATIONS,
+        relinearize_above: WINDOW_RELINEARIZE,
         ..SolverConfig::default()
     }
 }
