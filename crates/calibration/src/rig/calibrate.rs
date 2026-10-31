@@ -523,17 +523,36 @@ fn solve_rig(
     // other poses are known, choosing the candidate that explains them best.
     // When that stalls with a camera unknown, a hand-eye solve over the
     // rig's motion places it.
+    // Only the views whose chain holds a variable give it a candidate or a
+    // cost, so each variable walks its own views (in the views' order).
+    let mut related: Vec<Vec<usize>> = vec![Vec::new(); variables.len()];
+    for (u, view) in used.iter().enumerate() {
+        for (k, &variable) in view.chain[..view.links].iter().enumerate() {
+            if !view.chain[..k].contains(&variable) {
+                related[variable].push(u);
+            }
+        }
+    }
+    #[cfg(test)]
+    let all: Vec<usize> = (0..used.len()).collect();
     loop {
         let mut progressed = false;
         for variable in 0..variables.len() {
             if poses[variable].is_some() {
                 continue;
             }
-            let candidates = used
-                .iter()
-                .filter_map(|view| candidate_pose(view, variable, &poses));
+            #[cfg(test)]
+            let walk = if PREVIOUS_PATHS.with(|previous| previous.get()) {
+                &all
+            } else {
+                &related[variable]
+            };
+            #[cfg(not(test))]
+            let walk = &related[variable];
+            let views_of = || walk.iter().map(|&u| &used[u]);
+            let candidates = views_of().filter_map(|view| candidate_pose(view, variable, &poses));
             let best = best_candidate(candidates, |candidate| {
-                used.iter()
+                views_of()
                     .filter_map(|view| {
                         let camera_from_target =
                             chain_pose(view, &poses, Some((variable, candidate)))?;
@@ -1416,6 +1435,11 @@ std::thread_local! {
     /// Makes this thread's [`calibrate_rig`] solve the dense normal
     /// equations, the reference the eliminating solve is tested against.
     pub(crate) static DENSE_REFERENCE: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+    /// Makes this thread's [`calibrate_rig`] take its previous paths (the
+    /// initialisation walking every view per variable, the normal blocks
+    /// summed point by point in place), which the current ones must match
+    /// bit for bit.
+    pub(crate) static PREVIOUS_PATHS: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
 }
 
 /// Where one entry of a residual block goes in [`ReducedNormal`].
@@ -1425,6 +1449,15 @@ enum Entry {
     Local(usize),
     /// A border column, and its place among the eliminated pose's border
     /// columns (unused when the view has none).
+    Border(usize, usize),
+}
+
+/// A cell of [`ReducedNormal`]'s blocks that a pair of a view's entries
+/// sums into: its index, and the mirror cell's in the symmetric blocks.
+#[derive(Clone, Copy)]
+enum Cell {
+    Local(usize, usize),
+    Coupling(usize),
     Border(usize, usize),
 }
 
@@ -1598,6 +1631,112 @@ impl ReducedNormal {
 
     /// Builds the blocks at `state` (the dense `normal_equations`, split).
     fn accumulate(&mut self, problem: &RigProblem<'_>, state: &RigState) {
+        #[cfg(test)]
+        if PREVIOUS_PATHS.with(|previous| previous.get()) {
+            return self.accumulate_pointwise(problem, state);
+        }
+        let n = self.border;
+        self.h_bb.fill(0.0);
+        self.g_b.fill(0.0);
+        self.h_ll.fill([0.0; 36]);
+        self.g_l.fill([0.0; 6]);
+        self.h_lb.fill(0.0);
+        let mut block = ([0usize; BLOCK_COLUMNS], [[0.0; BLOCK_COLUMNS]; 2]);
+        for (v, view) in problem.used.iter().enumerate() {
+            let pv = &problem.views[view.index];
+            let rejected = &problem.rejected[view.first_point..view.first_point + pv.object.len()];
+            let local = self.view_local[v];
+            let entries = &self.entries[self.entry_ptr[v]..self.entry_ptr[v + 1]];
+            let (m, base) = if local == usize::MAX {
+                (0, 0)
+            } else {
+                let start = self.ptr[local];
+                (self.ptr[local + 1] - start, 6 * start)
+            };
+            // The view's cells, gathered into a dense block: each cell takes
+            // this view's points in order, exactly as if summed in place
+            // (a view's entries are distinct columns, so no two of its pairs
+            // share a cell), and goes back with its mirror after them.
+            let count = entries.len();
+            let place = |a: usize, b: usize| -> Cell {
+                match (entries[a], entries[b]) {
+                    (Entry::Local(ka), Entry::Local(kb)) => Cell::Local(ka * 6 + kb, kb * 6 + ka),
+                    (Entry::Local(ka), Entry::Border(_, place))
+                    | (Entry::Border(_, place), Entry::Local(ka)) => {
+                        Cell::Coupling(base + ka * m + place)
+                    }
+                    (Entry::Border(ia, _), Entry::Border(ib, _)) => {
+                        Cell::Border(ia * n + ib, ib * n + ia)
+                    }
+                }
+            };
+            let mut h = [[0.0; BLOCK_COLUMNS]; BLOCK_COLUMNS];
+            let mut g = [0.0; BLOCK_COLUMNS];
+            for a in 0..count {
+                g[a] = match entries[a] {
+                    Entry::Local(ka) => self.g_l[local][ka],
+                    Entry::Border(ia, _) => self.g_b[ia],
+                };
+                for b in a..count {
+                    h[a][b] = match place(a, b) {
+                        Cell::Local(i, _) => self.h_ll[local][i],
+                        Cell::Coupling(i) => self.h_lb[i],
+                        Cell::Border(i, _) => self.h_bb[i],
+                    };
+                }
+            }
+            for ((object, pixel), rejected) in pv.object.iter().zip(&pv.image).zip(rejected) {
+                if *rejected {
+                    continue;
+                }
+                let Some((r, points)) = problem.block(state, view, *object, *pixel, &mut block)
+                else {
+                    continue;
+                };
+                debug_assert_eq!(points, count);
+                let w = robust_loss_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), problem.loss);
+                let j = &block.1;
+                for a in 0..count {
+                    g[a] += w * (j[0][a] * r[0] + j[1][a] * r[1]);
+                }
+                // Each pair's product is symmetric (`j_a j_b` and `j_b j_a`
+                // are the same two products in the same sum), and each cell
+                // of the blocks takes one term per point, so the upper
+                // triangle's products fill both mirror cells unchanged.
+                for a in 0..count {
+                    let row = &mut h[a];
+                    for b in a..count {
+                        row[b] += w * (j[0][a] * j[0][b] + j[1][a] * j[1][b]);
+                    }
+                }
+            }
+            for a in 0..count {
+                match entries[a] {
+                    Entry::Local(ka) => self.g_l[local][ka] = g[a],
+                    Entry::Border(ia, _) => self.g_b[ia] = g[a],
+                }
+                for b in a..count {
+                    let value = h[a][b];
+                    match place(a, b) {
+                        Cell::Local(i, mirror) => {
+                            self.h_ll[local][i] = value;
+                            self.h_ll[local][mirror] = value;
+                        }
+                        Cell::Coupling(i) => self.h_lb[i] = value,
+                        Cell::Border(i, mirror) => {
+                            self.h_bb[i] = value;
+                            self.h_bb[mirror] = value;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// [`Self::accumulate`] point by point into the blocks: the previous
+    /// form, which the gathered one must match bit for bit.
+    #[cfg(test)]
+    fn accumulate_pointwise(&mut self, problem: &RigProblem<'_>, state: &RigState) {
         let n = self.border;
         self.h_bb.fill(0.0);
         self.g_b.fill(0.0);

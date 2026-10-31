@@ -24,7 +24,7 @@ mod calibrate;
 mod pose;
 
 #[cfg(test)]
-pub(crate) use calibrate::DENSE_REFERENCE;
+pub(crate) use calibrate::{DENSE_REFERENCE, PREVIOUS_PATHS};
 pub use calibrate::{
     RigCalibrationConfig, RigCalibrationFit, RigFramePose, RigStaticTargetPose, RigTarget,
     RigTargetPose, RigTargetView, RigViewCache, calibrate_rig, calibrate_rig_cached,

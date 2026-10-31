@@ -559,8 +559,8 @@ fn board_view(
 /// Checks every camera's solved extrinsics against the truth: within the
 /// given bounds, and plausible under the fit's covariance (chi-square, 6
 /// dof, 99.9 %: 22.5).
-/// `calibrate_rig`, checked against the same solve on the dense normal
-/// equations: the reduced (Schur complement) solve must take the same steps
+/// `calibrate_rig`, checked bit for bit against its previous paths, and
+/// against the same solve on the dense normal equations: the reduced (Schur complement) solve must take the same steps
 /// and reach the same result to rounding. The lens coefficients and the
 /// focal lengths are nearly interchangeable, so rounding in the last steps
 /// moves them by a few parts in 1e8; the tolerance is 1e-7 relative.
@@ -571,6 +571,10 @@ fn calibrate_matching_dense(
     config: RigCalibrationConfig,
 ) -> Result<RigCalibrationFit, CalibrationSolveError> {
     let fit = calibrate_rig(cameras, targets, views, config);
+    crate::rig::PREVIOUS_PATHS.with(|previous| previous.set(true));
+    let previous = calibrate_rig(cameras, targets, views, config);
+    crate::rig::PREVIOUS_PATHS.with(|previous| previous.set(false));
+    assert_eq!(fit, previous, "the previous paths' solve differs");
     crate::rig::DENSE_REFERENCE.with(|dense| dense.set(true));
     let dense = calibrate_rig(cameras, targets, views, config);
     crate::rig::DENSE_REFERENCE.with(|dense| dense.set(false));
