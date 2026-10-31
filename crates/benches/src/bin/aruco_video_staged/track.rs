@@ -882,7 +882,8 @@ impl TrackBench {
 
     /// Prints the report; with `--track-check`, errors when a criterion
     /// fails.
-    pub(crate) fn finish(mut self, frames: usize) -> BoxResult<()> {
+    pub(crate) fn finish(mut self, frames: usize) -> BoxResult<Vec<serde_json::Value>> {
+        let mut summaries = Vec::new();
         if let Some(out) = self.log.as_mut() {
             out.flush()?;
         }
@@ -904,6 +905,7 @@ impl TrackBench {
         }
         for tracked in &mut self.tracked {
             tracked.print(frames, self.level_pixels);
+            summaries.push(tracked.summary(frames));
             tracked.print_breakdown(self.frame_size, misses_out.as_mut())?;
             let every = tracked.every as usize;
             let worst_latency = tracked.latencies.iter().copied().max().unwrap_or(0);
@@ -927,13 +929,13 @@ impl TrackBench {
         }
         if failures.is_empty() {
             println!("track_check ok");
-            return Ok(());
+            return Ok(summaries);
         }
         println!("track_check FAILED: {}", failures.join("; "));
         if self.check {
             return Err(failures.join("; ").into());
         }
-        Ok(())
+        Ok(summaries)
     }
 }
 
@@ -1511,6 +1513,25 @@ impl Tracked {
             rows.join("; ")
         );
         Ok(())
+    }
+
+    /// The `--summary-json` entry; call after `print`, which sorts the
+    /// timing vectors.
+    fn summary(&self, frames: usize) -> serde_json::Value {
+        let timing = |values: &[f64]| super::summary::timing_json(values);
+        serde_json::json!({
+            "full_every": self.every,
+            "frames": frames,
+            "tracked_frames": self.tracked_frames,
+            "full_frames": self.full_ms.len(),
+            "detections": { "matched": self.matched, "extra": self.extra },
+            "timing_ms": {
+                "all": timing(&self.all_ms),
+                "tracked": timing(&self.tracked_ms),
+                "research": timing(&self.research_ms),
+                "full": timing(&self.full_ms),
+            },
+        })
     }
 
     fn print(&mut self, frames: usize, level_pixels: u64) {

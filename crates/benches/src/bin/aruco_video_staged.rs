@@ -47,7 +47,7 @@
 //!     [--dark-border on|off] [--max-correction BITS] [--error-correction-percent P]
 //!     [--jsonl OUT] [--quads OUT] [--losses OUT] [--unmatched OUT] [--unmatched-crops DIR]
 //!     [--sha256-prefix HEX] [--stage-repeat N] [--max-order-shifts N]
-//!     [--stage-detail OUT.jsonl] [--fps F]
+//!     [--stage-detail OUT.jsonl] [--fps F] [--summary-json PATH|-]
 //! ```
 //!
 //! `--stage-detail OUT.jsonl` writes one stage record per frame of the first
@@ -79,6 +79,12 @@
 //! longest miss run, new-tag latency, extra detections, the corner error
 //! distribution, and per-frame cost of tracked and full-search frames (see
 //! `track.rs`; `--track-check` fails the run when a criterion fails).
+//!
+//! `--summary-json PATH` writes one JSON object with the run's identity
+//! (build, backends, CPU, clock), configuration and the per-frame timing
+//! percentiles the report prints, for a CI controller to collect (fields in
+//! `docs/benchmark-bundle-schema.md`). `-` prints it as the last line of
+//! standard output, after the text report.
 //!
 //! Pin it to one core (`taskset -c N`) for timing. The video is read frame by
 //! frame, so it never has to fit in memory; `--runs N` reads it N times and
@@ -125,6 +131,8 @@ mod detail;
 mod order;
 #[path = "aruco_video_staged/reference.rs"]
 mod reference;
+#[path = "aruco_video_staged/summary.rs"]
+mod summary;
 #[path = "aruco_video_staged/track.rs"]
 mod track;
 
@@ -206,6 +214,8 @@ struct Args {
     fps: Option<f64>,
     /// `--track`: tracked detection against full search.
     track: track::TrackArgs,
+    /// `--summary-json PATH|-`: a machine-readable summary of the run.
+    summary_json: Option<PathBuf>,
 }
 
 const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stride S] \
@@ -216,7 +226,7 @@ const USAGE: &str = "aruco_video_staged --video RAW --width W --height H [--stri
 [--weak-refine none|default|single] [--dark-border on|off] [--max-correction BITS] \
 [--error-correction-percent P] [--jsonl OUT] [--quads OUT] [--losses OUT] [--unmatched OUT] \
 [--unmatched-crops DIR] [--sha256-prefix HEX] [--stage-repeat N] [--max-order-shifts N] \
-[--stage-detail OUT.jsonl] [--fps F] [TRACK OPTIONS]";
+[--stage-detail OUT.jsonl] [--fps F] [--summary-json PATH|-] [TRACK OPTIONS]";
 
 fn parse_args() -> BoxResult<Args> {
     let mut video = None;
@@ -257,6 +267,7 @@ fn parse_args() -> BoxResult<Args> {
         stage_detail: None,
         fps: None,
         track: track::TrackArgs::default(),
+        summary_json: None,
     };
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
@@ -359,6 +370,7 @@ fn parse_args() -> BoxResult<Args> {
             }
             "--stage-detail" => args.stage_detail = Some(PathBuf::from(value("--stage-detail")?)),
             "--fps" => args.fps = Some(value("--fps")?.parse()?),
+            "--summary-json" => args.summary_json = Some(PathBuf::from(value("--summary-json")?)),
             "--help" | "-h" => {
                 println!("{USAGE}\nTRACK OPTIONS: {}", track::TRACK_USAGE);
                 std::process::exit(0);
@@ -935,6 +947,7 @@ fn ms(start: Instant, end: Instant) -> f64 {
 
 fn main() -> BoxResult<()> {
     let args = parse_args()?;
+    let freq_start = summary::cpu_freq_khz();
     let reference = match &args.reference {
         Some(path) => Some(load_reference_csv(path)?),
         None => None,
@@ -1238,14 +1251,26 @@ fn main() -> BoxResult<()> {
         reference.is_some(),
         wall_s,
     );
-    if let Some(track) = track_bench {
-        track.finish(accuracy.frames)?;
-    }
+    let track_summary = match track_bench {
+        Some(track) => track.finish(accuracy.frames)?,
+        None => Vec::new(),
+    };
     if let (Some(detail), Some(path)) = (stage_detail, &args.stage_detail) {
         detail.finish(path)?;
     }
     if let Some(frame) = last_frame {
         print_heap(&mut pipeline, &frame)?;
+    }
+    if let Some(path) = &args.summary_json {
+        summary::write(
+            path,
+            &args,
+            &accuracy,
+            &timings,
+            track_summary,
+            wall_s,
+            freq_start,
+        )?;
     }
     if let Some(max) = args.max_order_shifts {
         let shifted = accuracy
