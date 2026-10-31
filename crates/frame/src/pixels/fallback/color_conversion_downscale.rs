@@ -3,7 +3,7 @@ pub fn horizontal_3tap_luma_row_u16(data: &[u8], width: usize, out: &mut [u16]) 
     if len == 0 {
         return;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::horizontal_3tap_luma_row_u16(&data[..len], &mut out[..len]) {
             return;
@@ -28,7 +28,7 @@ pub fn horizontal_3tap_luma_row_u32(data: &[u8], width: usize, out: &mut [u32]) 
     if len == 0 {
         return;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::horizontal_3tap_luma_row_u32(&data[..len], &mut out[..len]) {
             return;
@@ -86,10 +86,10 @@ pub fn try_rgb_to_ycbcr_packed_row_accelerated(
     ) {
         return None;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::rgb_to_ycbcr_packed_row(src_channels, dst_channels, width, src, dst) {
-            return Some(eidos_core::CvBackendKind::Neon);
+            return Some(crate::NEON_BACKEND);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -101,7 +101,7 @@ pub fn try_rgb_to_ycbcr_packed_row_accelerated(
         }
     }
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let _ = (width, src, dst);
@@ -151,10 +151,10 @@ pub fn try_ycbcr_to_rgb_packed_row_accelerated(
     ) {
         return None;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::ycbcr_to_rgb_packed_row(src_channels, dst_channels, width, src, dst) {
-            return Some(eidos_core::CvBackendKind::Neon);
+            return Some(crate::NEON_BACKEND);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -166,7 +166,7 @@ pub fn try_ycbcr_to_rgb_packed_row_accelerated(
         }
     }
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let _ = (width, src, dst);
@@ -184,10 +184,10 @@ pub fn downscale_2x2_u8_row_with_backend(
     dst: &mut [u8],
 ) -> eidos_core::CvBackendKind {
     let len = dst.len().min(row0.len() / 2).min(row1.len() / 2);
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::downscale_2x2_u8_row(row0, row1, &mut dst[..len]) {
-            return eidos_core::CvBackendKind::Neon;
+            return crate::NEON_BACKEND;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -219,10 +219,10 @@ pub fn mask_apply_rgba_replace_packed_row_with_backend(
     row: &mut [u8],
     color: Rgba8,
 ) -> eidos_core::CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::mask_apply_rgba_replace_packed_row(channels, width, mask, row, color) {
-            return eidos_core::CvBackendKind::Neon;
+            return crate::NEON_BACKEND;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -461,10 +461,10 @@ pub(crate) fn source_over_packed4_row_with_backend(
     {
         return None;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::source_over_packed4_row(width, src, dst) {
-            return Some(eidos_core::CvBackendKind::Neon);
+            return Some(crate::NEON_BACKEND);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -511,10 +511,10 @@ pub(crate) fn additive_packed4_row_with_backend(
     {
         return None;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::additive_packed4_row(width, src, dst) {
-            return Some(eidos_core::CvBackendKind::Neon);
+            return Some(crate::NEON_BACKEND);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -638,7 +638,7 @@ pub fn median_3x3_u8_clamp_row(
         return;
     }
     dst[0] = median_3x3_u8_clamp_pixel(row0, row1, row2, 0, len);
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let mut x = neon::median_3x3_u8_clamp_row(row0, row1, row2, len, dst);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let mut x = x86::median_3x3_u8_clamp_row(row0, row1, row2, len, dst);
@@ -646,14 +646,14 @@ pub fn median_3x3_u8_clamp_row(
         feature = "simd",
         not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
         ))
     ))]
     let mut x = crate::row_kernels::simd::median_3x3_u8_clamp_interior(row0, row1, row2, dst);
     #[cfg(not(any(
         feature = "simd",
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
     )))]
     let mut x = median_3x3_u8_clamp_scalar_blocks(row0, row1, row2, len, dst);
     while x < len.saturating_sub(1) {
@@ -669,7 +669,7 @@ pub fn median_3x3_u8_clamp_row(
 #[cfg(not(any(
     feature = "simd",
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
+    all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
 )))]
 #[inline]
 fn median_3x3_u8_clamp_scalar_blocks(
@@ -714,7 +714,7 @@ fn median_3x3_u8_clamp_scalar_blocks(
 #[cfg(not(any(
     feature = "simd",
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
+    all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
 )))]
 #[inline]
 fn median9_u8_blocks(mut values: [[u8; 16]; 9]) -> [u8; 16] {
@@ -774,10 +774,10 @@ pub fn gradient_3x3_magnitude_u8_clamp_row(
         return CvBackendKind::ScalarSpecialized;
     }
     dst[0] = gradient_3x3_magnitude_u8_clamp_pixel(mode, row0, row1, row2, 0, len);
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let (x, vector) = (
         neon::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst),
-        CvBackendKind::Neon,
+        crate::NEON_BACKEND,
     );
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let (x, vector) = x86::gradient_3x3_magnitude_u8_clamp_row(mode, row0, row1, row2, len, dst);
@@ -785,7 +785,7 @@ pub fn gradient_3x3_magnitude_u8_clamp_row(
         feature = "simd",
         not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
         ))
     ))]
     let (x, vector) = if crate::row_kernels::simd::gradient_is_preferred() {
@@ -801,7 +801,7 @@ pub fn gradient_3x3_magnitude_u8_clamp_row(
     #[cfg(not(any(
         feature = "simd",
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
     )))]
     let (x, vector) = (1usize, CvBackendKind::ScalarSpecialized);
     let _ = gradient_3x3_magnitude_u8_clamp_scalar_interior(mode, row0, row1, row2, x, len, dst);
@@ -901,7 +901,7 @@ fn gradient_3x3_magnitude_u8_clamp_scalar_interior(
 }
 
 pub fn first_nonzero_u8(values: &[u8]) -> Option<usize> {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         neon::first_nonzero_u8(values)
     }
@@ -911,7 +911,7 @@ pub fn first_nonzero_u8(values: &[u8]) -> Option<usize> {
     }
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
     )))]
     {
         first_nonzero_u8_scalar(values)
@@ -919,7 +919,7 @@ pub fn first_nonzero_u8(values: &[u8]) -> Option<usize> {
 }
 
 pub fn last_nonzero_u8(values: &[u8]) -> Option<usize> {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         neon::last_nonzero_u8(values)
     }
@@ -929,7 +929,7 @@ pub fn last_nonzero_u8(values: &[u8]) -> Option<usize> {
     }
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
     )))]
     {
         last_nonzero_u8_scalar(values)
@@ -937,7 +937,7 @@ pub fn last_nonzero_u8(values: &[u8]) -> Option<usize> {
 }
 
 pub fn slice_has_nonzero_u8(values: &[u8]) -> bool {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         neon::slice_has_nonzero_u8(values)
     }
@@ -947,7 +947,7 @@ pub fn slice_has_nonzero_u8(values: &[u8]) -> bool {
     }
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
     )))]
     {
         slice_has_nonzero_u8_scalar(values)
@@ -955,7 +955,7 @@ pub fn slice_has_nonzero_u8(values: &[u8]) -> bool {
 }
 
 pub fn slice_has_zero_u8(values: &[u8]) -> bool {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         neon::slice_has_zero_u8(values)
     }
@@ -965,7 +965,7 @@ pub fn slice_has_zero_u8(values: &[u8]) -> bool {
     }
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
     )))]
     {
         slice_has_zero_u8_scalar(values)

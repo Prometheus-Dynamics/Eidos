@@ -32,7 +32,10 @@ pub use median5_backend::{
 #[cfg(feature = "simd")]
 pub mod simd;
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 pub mod neon;
 
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]

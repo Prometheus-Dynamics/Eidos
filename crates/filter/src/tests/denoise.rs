@@ -1421,7 +1421,7 @@ fn expected_speckle_3x3_backend(width: usize, height: usize, threshold: u8) -> C
         return match plan.backend() {
             Speckle3x3RowPairBackend::X86Sse2 => CvBackendKind::X86Sse2,
             Speckle3x3RowPairBackend::X86Avx2 => CvBackendKind::X86Avx2,
-            Speckle3x3RowPairBackend::Neon => CvBackendKind::Neon,
+            Speckle3x3RowPairBackend::Neon => eidos_frame::NEON_BACKEND,
             Speckle3x3RowPairBackend::PortableSimd => CvBackendKind::PortableSimd,
         };
     }

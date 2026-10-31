@@ -4,6 +4,9 @@ pub(super) fn packed_luma_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe {
         match channels {
             PackedChannels::Rgb => packed_luma_row_bpp3_neon::<0, 1, 2, false>(width, src, dst),
@@ -21,6 +24,9 @@ pub(super) fn packed_luma_row_rounded(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe {
         match channels {
             PackedChannels::Rgb => packed_luma_row_bpp3_neon::<0, 1, 2, true>(width, src, dst),
@@ -33,14 +39,23 @@ pub(super) fn packed_luma_row_rounded(
 }
 
 pub(super) fn fill_packed4_row(width: usize, row: &mut [u8], pattern: [u8; 4]) -> usize {
+    if !crate::neon_ready() {
+        return 0;
+    }
     unsafe { fill_packed4_row_neon(width, row, pattern) }
 }
 
 pub(super) fn fill_u8_row(width: usize, row: &mut [u8], value: u8) -> usize {
+    if !crate::neon_ready() {
+        return 0;
+    }
     unsafe { fill_u8_row_neon(width, row, value) }
 }
 
 pub(super) fn threshold_luma_native_row(level: u8, src: &[u8], dst: &mut [u8]) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe { threshold_luma_native_row_neon(level, src, dst) };
     true
 }
@@ -52,6 +67,9 @@ pub(super) fn threshold_packed_luma_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe {
         match channels {
             PackedChannels::Rgb => {
@@ -78,6 +96,9 @@ pub(super) fn threshold_luma_strided_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     if stride != 2 {
         return false;
     }
@@ -86,6 +107,9 @@ pub(super) fn threshold_luma_strided_row(
 }
 
 pub(super) fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8]) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     if stride != 2 {
         return false;
     }
@@ -94,6 +118,9 @@ pub(super) fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mu
 }
 
 pub(super) fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> Option<u64> {
+    if !crate::neon_ready() {
+        return None;
+    }
     Some(unsafe { sum_abs_diff_native_row_neon(prev, current) })
 }
 
@@ -103,6 +130,9 @@ pub(super) fn sum_abs_diff_luma_strided_row(
     prev: &[u8],
     current: &[u8],
 ) -> Option<u64> {
+    if !crate::neon_ready() {
+        return None;
+    }
     if stride != 2 {
         return None;
     }
@@ -115,6 +145,9 @@ pub(super) fn sum_abs_diff_packed_luma_row(
     prev: &[u8],
     current: &[u8],
 ) -> Option<u64> {
+    if !crate::neon_ready() {
+        return None;
+    }
     Some(unsafe {
         match channels {
             PackedChannels::Rgb => {
@@ -140,6 +173,9 @@ pub(super) fn abs_diff_packed_luma_row(
     current: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe {
         match channels {
             PackedChannels::Rgb => {
@@ -165,6 +201,9 @@ pub(super) fn swap_rgb_bgr_packed_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     match channels {
         PackedChannels::Rgba | PackedChannels::Bgra => {
             unsafe { swap_rgb_bgr_bpp4_neon(width, src, dst) };
@@ -181,6 +220,9 @@ pub(super) fn mask_apply_rgba_replace_packed_row(
     row: &mut [u8],
     color: Rgba8,
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     match channels {
         PackedChannels::Rgba => {
             unsafe { mask_apply_rgba_replace_bpp4_neon::<0, 1, 2>(width, mask, row, color) };
@@ -201,6 +243,9 @@ pub(super) fn rgb_to_ycbcr_packed_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     match (src_channels, dst_channels) {
         (PackedChannels::Rgba, PackedChannels::Rgba) => unsafe {
             rgb_to_ycbcr_bpp4_neon::<0, 1, 2, 0, 1, 2>(width, src, dst);
@@ -229,6 +274,9 @@ pub(super) fn ycbcr_to_rgb_packed_row(
     src: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     match (src_channels, dst_channels) {
         (PackedChannels::Rgba, PackedChannels::Rgba) => unsafe {
             ycbcr_to_rgb_bpp4_neon::<0, 1, 2, 0, 1, 2>(width, src, dst);
@@ -251,11 +299,17 @@ pub(super) fn ycbcr_to_rgb_packed_row(
 }
 
 pub(super) fn source_over_packed4_row(width: usize, src: &[u8], dst: &mut [u8]) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe { source_over_packed4_row_neon(width, src, dst) };
     true
 }
 
 pub(super) fn additive_packed4_row(width: usize, src: &[u8], dst: &mut [u8]) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe { additive_packed4_row_neon(width, src, dst) };
     true
 }
@@ -270,6 +324,9 @@ pub(super) fn packed_luma_difference_mask_row(
     current: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe {
         match (prev_channels, current_channels) {
             (PackedChannels::Rgb, PackedChannels::Rgb) => {
@@ -364,6 +421,9 @@ pub(super) fn grayscale_arithmetic_native_row(
     rhs: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe { grayscale_arithmetic_native_row_neon(mode, threshold, lhs, rhs, dst) };
     true
 }
@@ -377,6 +437,9 @@ pub(super) fn grayscale_arithmetic_strided_row(
     rhs: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     if stride != 2 {
         return false;
     }
@@ -385,6 +448,9 @@ pub(super) fn grayscale_arithmetic_strided_row(
 }
 
 pub(super) fn saturating_sub_constant_u8_row(row: &mut [u8], value: u8) -> usize {
+    if !crate::neon_ready() {
+        return 0;
+    }
     unsafe { saturating_sub_constant_u8_row_neon(row, value) }
 }
 
@@ -394,14 +460,23 @@ pub(super) fn masked_saturating_add_else_sub_u8_row(
     add_value: u8,
     sub_value: u8,
 ) -> usize {
+    if !crate::neon_ready() {
+        return 0;
+    }
     unsafe { masked_saturating_add_else_sub_u8_row_neon(mask, row, add_value, sub_value) }
 }
 
 pub(super) fn abs_diff_u8_row(lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> usize {
+    if !crate::neon_ready() {
+        return 0;
+    }
     unsafe { binary_u8_row_neon::<0>(lhs, rhs, dst) }
 }
 
 pub(super) fn range_mask_u8_row(min_value: u8, max_value: u8, src: &[u8], dst: &mut [u8]) -> usize {
+    if !crate::neon_ready() {
+        return 0;
+    }
     unsafe { range_mask_u8_row_neon(min_value, max_value, src, dst) }
 }
 
@@ -411,11 +486,17 @@ pub(super) fn combine_binary_mask_row(
     rhs: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe { combine_binary_mask_row_neon(mode, lhs, rhs, dst) };
     true
 }
 
 pub(super) fn invert_mask_row(row: &mut [u8]) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe { invert_mask_row_neon(row) };
     true
 }
@@ -425,6 +506,9 @@ pub(super) fn gate_mask_by_threshold_row(
     gradient: &[u8],
     min_gradient: u8,
 ) -> usize {
+    if !crate::neon_ready() {
+        return 0;
+    }
     unsafe { gate_mask_by_threshold_row_neon(mask, gradient, min_gradient) }
 }
 
@@ -435,21 +519,33 @@ pub(super) fn binary_morphology_3x3_inner_row(
     next: &[u8],
     dst: &mut [u8],
 ) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe { binary_morphology_3x3_inner_row_neon(mode, prev, curr, next, dst) };
     true
 }
 
 pub(super) fn horizontal_3tap_luma_row_u16(data: &[u8], out: &mut [u16]) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe { horizontal_3tap_luma_row_u16_neon(data, out) };
     true
 }
 
 pub(super) fn horizontal_3tap_luma_row_u32(data: &[u8], out: &mut [u32]) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe { horizontal_3tap_luma_row_u32_neon(data, out) };
     true
 }
 
 pub(super) fn downscale_2x2_u8_row(row0: &[u8], row1: &[u8], dst: &mut [u8]) -> bool {
+    if !crate::neon_ready() {
+        return false;
+    }
     unsafe { downscale_2x2_u8_row_neon(row0, row1, dst) };
     true
 }
@@ -461,6 +557,9 @@ pub(super) fn median_3x3_u8_clamp_row(
     width: usize,
     dst: &mut [u8],
 ) -> usize {
+    if !crate::neon_ready() {
+        return 0;
+    }
     unsafe { median_3x3_u8_clamp_row_neon(row0, row1, row2, width, dst) }
 }
 
@@ -472,22 +571,41 @@ pub(super) fn gradient_3x3_magnitude_u8_clamp_row(
     width: usize,
     dst: &mut [u8],
 ) -> usize {
+    if !crate::neon_ready() {
+        return 0;
+    }
     unsafe { gradient_3x3_magnitude_u8_clamp_row_neon(mode, row0, row1, row2, width, dst) }
 }
 
 pub(super) fn first_nonzero_u8(values: &[u8]) -> Option<usize> {
+    // The answer itself, not a handled flag: without NEON the scalar twin.
+    if !crate::neon_ready() {
+        return super::first_nonzero_u8_scalar(values);
+    }
     unsafe { first_nonzero_u8_neon(values) }
 }
 
 pub(super) fn last_nonzero_u8(values: &[u8]) -> Option<usize> {
+    // The answer itself, not a handled flag: without NEON the scalar twin.
+    if !crate::neon_ready() {
+        return super::last_nonzero_u8_scalar(values);
+    }
     unsafe { last_nonzero_u8_neon(values) }
 }
 
 pub(super) fn slice_has_nonzero_u8(values: &[u8]) -> bool {
+    // The answer itself, not a handled flag: without NEON the scalar twin.
+    if !crate::neon_ready() {
+        return super::slice_has_nonzero_u8_scalar(values);
+    }
     unsafe { slice_has_nonzero_u8_neon(values) }
 }
 
 pub(super) fn slice_has_zero_u8(values: &[u8]) -> bool {
+    // The answer itself, not a handled flag: without NEON the scalar twin.
+    if !crate::neon_ready() {
+        return super::slice_has_zero_u8_scalar(values);
+    }
     unsafe { slice_has_zero_u8_neon(values) }
 }
 

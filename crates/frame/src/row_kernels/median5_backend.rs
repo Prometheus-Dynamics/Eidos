@@ -6,7 +6,10 @@
     not(any(
         feature = "simd",
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )
     )),
     allow(dead_code, unused_imports)
 )]
@@ -88,10 +91,11 @@ impl Median5x5RowPairPlan {
             }
         }
 
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if width >= 16
-            && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
-        {
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if width >= 16 && crate::neon_ready() {
             return Some(Self {
                 kernel: super::neon::median_5x5_row_pair,
                 backend: Median5x5RowPairBackend::Neon,
@@ -607,8 +611,11 @@ mod tests {
             }
         }
 
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        {
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if crate::neon_ready() {
             assert_eq!(
                 Median5x5RowPairPlan::detect(16)
                     .expect("NEON median plan")
@@ -618,7 +625,10 @@ mod tests {
         }
 
         // The remaining backends are only compiled where NEON is not.
-        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        #[cfg(not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )))]
         {
             #[cfg(feature = "simd")]
             if super::super::simd::is_hardware_accelerated() {
@@ -660,7 +670,10 @@ mod tests {
         }
     }
 
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     #[test]
     fn neon_median5_pair_matches_oracle() {
         exercise_backend(

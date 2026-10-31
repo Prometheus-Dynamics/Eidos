@@ -68,5 +68,35 @@ pub use sources::*;
 pub use types::*;
 pub use validation::*;
 
+/// Whether the `neon` kernels may run on this core: always on aarch64, where
+/// NEON is in the base ISA, and on 32-bit ARM when [`armv7::available`] found
+/// it. Every armv7 `neon` entry checks it first and declines (scalar code
+/// runs) without NEON.
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
+#[doc(hidden)]
+#[inline(always)]
+pub fn neon_ready() -> bool {
+    #[cfg(target_arch = "aarch64")]
+    {
+        true
+    }
+    #[cfg(target_arch = "arm")]
+    {
+        armv7::available()
+    }
+}
+
+/// The backend the `neon` kernels report: `CvBackendKind::NeonArmv7` on
+/// 32-bit ARM, `CvBackendKind::Neon` elsewhere (aarch64).
+#[doc(hidden)]
+pub const NEON_BACKEND: eidos_core::CvBackendKind = if cfg!(target_arch = "arm") {
+    eidos_core::CvBackendKind::NeonArmv7
+} else {
+    eidos_core::CvBackendKind::Neon
+};
+
 #[cfg(test)]
 mod tests;

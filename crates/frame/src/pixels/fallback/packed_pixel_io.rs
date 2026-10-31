@@ -99,18 +99,18 @@ pub fn fill_packed4_pattern_row_with_backend(
     if len == 0 {
         return eidos_core::CvBackendKind::ScalarSpecialized;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let mut x = neon::fill_packed4_row(len, row, pattern);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let mut x = x86::fill_packed4_row(len, row, pattern);
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
     )))]
     let mut x = 0usize;
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let backend = if x > 0 {
-        eidos_core::CvBackendKind::Neon
+        crate::NEON_BACKEND
     } else {
         eidos_core::CvBackendKind::ScalarSpecialized
     };
@@ -122,7 +122,7 @@ pub fn fill_packed4_pattern_row_with_backend(
     };
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
     )))]
     let backend = eidos_core::CvBackendKind::ScalarSpecialized;
     while x < len {
@@ -145,10 +145,10 @@ pub fn fill_u8_row_with_backend(
     value: u8,
 ) -> eidos_core::CvBackendKind {
     let len = width.min(row.len());
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let (start, simd_backend) = (
         neon::fill_u8_row(len, row, value),
-        eidos_core::CvBackendKind::Neon,
+        crate::NEON_BACKEND,
     );
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let (start, simd_backend) = (
@@ -157,7 +157,7 @@ pub fn fill_u8_row_with_backend(
     );
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
     )))]
     let (start, simd_backend) = (0usize, eidos_core::CvBackendKind::Scalar);
     row[start..len].fill(value);
@@ -211,7 +211,7 @@ pub fn saturating_sub_constant_u8_row(width: usize, row: &mut [u8], value: u8) {
     if value == 0 {
         return;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let start = neon::saturating_sub_constant_u8_row(&mut row[..len], value);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::saturating_sub_constant_u8_row(&mut row[..len], value);
@@ -219,13 +219,13 @@ pub fn saturating_sub_constant_u8_row(width: usize, row: &mut [u8], value: u8) {
         feature = "simd",
         not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
         ))
     ))]
     let start = crate::row_kernels::simd::saturating_sub_constant_u8_prefix(&mut row[..len], value);
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
         feature = "simd"
     )))]
     let start = 0usize;
@@ -243,7 +243,7 @@ pub fn masked_saturating_add_else_sub_u8_row(
     if len == 0 {
         return;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let start = neon::masked_saturating_add_else_sub_u8_row(
         &mask[..len],
         &mut row[..len],
@@ -261,7 +261,7 @@ pub fn masked_saturating_add_else_sub_u8_row(
         feature = "simd",
         not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
         ))
     ))]
     let start = crate::row_kernels::simd::masked_saturating_add_else_sub_u8_prefix(
@@ -272,7 +272,7 @@ pub fn masked_saturating_add_else_sub_u8_row(
     );
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
         feature = "simd"
     )))]
     let start = 0usize;

@@ -1,8 +1,14 @@
 use super::*;
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_frame_rows_match_scalar_oracles_across_fixture_shapes() {
+    if !crate::neon_ready() {
+        return;
+    }
     fn fixture(name: &str, width: usize, salt: usize) -> Vec<u8> {
         match name {
             "flat" => vec![(salt as u8).wrapping_mul(17).wrapping_add(29); width],

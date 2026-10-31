@@ -215,9 +215,15 @@ fn rounded_packed_luma_row_matches_nearest_integer_oracle_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for channels in [
         PackedChannels::Rgb,
         PackedChannels::Bgr,
@@ -243,9 +249,15 @@ fn neon_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_threshold_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for channels in [
         PackedChannels::Rgb,
         PackedChannels::Bgr,
@@ -352,9 +364,15 @@ fn packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs() {
+    if !crate::neon_ready() {
+        return;
+    }
     for prev_channels in [
         PackedChannels::Rgb,
         PackedChannels::Bgr,

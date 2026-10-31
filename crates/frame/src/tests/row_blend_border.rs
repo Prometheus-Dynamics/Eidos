@@ -1,8 +1,14 @@
 use super::*;
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_packed4_blend_rows_match_scalar_oracles_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for width in [0usize, 1, 2, 7, 15, 16, 17, 31, 32, 33, 47, 95] {
         let src: Vec<u8> = (0..width * 4)
             .map(|index| ((index * 19 + width * 7 + 3) & 0xff) as u8)

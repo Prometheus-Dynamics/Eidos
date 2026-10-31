@@ -12,7 +12,7 @@ pub fn packed_luma_difference_mask_row(
     current: &[u8],
     dst: &mut [u8],
 ) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::packed_luma_difference_mask_row(
             prev_channels,
@@ -587,7 +587,7 @@ fn split_masked_packed_row<'mask, 'row, const BPP: usize>(
 type MaskHighlightScalarRowKernel = fn(&MaskHighlightPackedRowPlan, &[u8], &mut [u8]);
 #[cfg(any(
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
+    all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
 ))]
 type MaskHighlightVectorRowKernel = unsafe fn(usize, &[u8], &mut [u8], u8, u8, u8);
 
@@ -596,7 +596,7 @@ enum MaskHighlightPackedRowKernel {
     Scalar(MaskHighlightScalarRowKernel),
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     X86Ssse3(MaskHighlightVectorRowKernel),
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     Neon(MaskHighlightVectorRowKernel),
 }
 
@@ -670,17 +670,17 @@ impl MaskHighlightPackedRowPlan {
                 ),
             );
         }
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         if BPP == 4
             && width >= 16
-            && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
+            && crate::neon_ready()
         {
             return Self::new_layout::<BPP, R, G, B>(
                 width,
                 r,
                 g,
                 b,
-                eidos_core::CvBackendKind::Neon,
+                crate::NEON_BACKEND,
                 MaskHighlightPackedRowKernel::Neon(
                     neon::mask_highlight_replace_bpp4_neon::<R, G, B>,
                 ),
@@ -720,17 +720,17 @@ impl MaskHighlightPackedRowPlan {
                 ),
             );
         }
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         if BPP == 4
             && width >= 16
-            && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
+            && crate::neon_ready()
         {
             return Self::new_layout::<BPP, R, G, B>(
                 width,
                 r,
                 g,
                 b,
-                eidos_core::CvBackendKind::Neon,
+                crate::NEON_BACKEND,
                 MaskHighlightPackedRowKernel::Neon(
                     neon::mask_highlight_average_bpp4_neon::<R, G, B>,
                 ),
@@ -770,17 +770,17 @@ impl MaskHighlightPackedRowPlan {
                 ),
             );
         }
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         if BPP == 4
             && width >= 16
-            && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
+            && crate::neon_ready()
         {
             return Self::new_layout::<BPP, R, G, B>(
                 width,
                 r,
                 g,
                 b,
-                eidos_core::CvBackendKind::Neon,
+                crate::NEON_BACKEND,
                 MaskHighlightPackedRowKernel::Neon(
                     neon::mask_highlight_additive_bpp4_neon::<R, G, B>,
                 ),
@@ -832,7 +832,7 @@ impl MaskHighlightPackedRowPlan {
                 // The only constructor for this variant checks SSSE3 once.
                 unsafe { kernel(self.width, mask, row, self.r, self.g, self.b) };
             }
-            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
             MaskHighlightPackedRowKernel::Neon(kernel) => {
                 // The only constructor for this variant checks NEON once.
                 unsafe { kernel(self.width, mask, row, self.r, self.g, self.b) };
@@ -1162,17 +1162,17 @@ fn mask_apply_rgba_additive_packed_row_scalar<
     }
 }
 
-#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
+#[cfg_attr(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))), allow(dead_code))]
 pub(super) fn first_nonzero_u8_scalar(values: &[u8]) -> Option<usize> {
     values.iter().position(|&value| value != 0)
 }
 
-#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
+#[cfg_attr(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))), allow(dead_code))]
 pub(super) fn last_nonzero_u8_scalar(values: &[u8]) -> Option<usize> {
     values.iter().rposition(|&value| value != 0)
 }
 
-#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
+#[cfg_attr(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))), allow(dead_code))]
 pub(super) fn slice_has_nonzero_u8_scalar(values: &[u8]) -> bool {
     let mut chunks = values.chunks_exact(size_of::<u64>());
     for chunk in &mut chunks {
@@ -1183,7 +1183,7 @@ pub(super) fn slice_has_nonzero_u8_scalar(values: &[u8]) -> bool {
     chunks.remainder().iter().any(|&value| value != 0)
 }
 
-#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
+#[cfg_attr(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))), allow(dead_code))]
 pub(super) fn slice_has_zero_u8_scalar(values: &[u8]) -> bool {
     const LO_BITS: u64 = 0x0101_0101_0101_0101;
     const HI_BITS: u64 = 0x8080_8080_8080_8080;

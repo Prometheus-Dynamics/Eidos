@@ -201,7 +201,10 @@ fn accelerated_ycbcr_row_attempts_reject_non_bpp4_pairs_without_writing() {
 
 #[cfg(not(any(
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )
 )))]
 #[test]
 fn accelerated_ycbcr_row_attempts_report_false_and_do_not_run_without_hardware_features() {
@@ -326,9 +329,15 @@ fn accelerated_ycbcr_row_attempts_report_x86_kernel_selection_exactly() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn accelerated_ycbcr_row_attempts_report_neon_kernel_selection() {
+    if !crate::neon_ready() {
+        return;
+    }
     let width = 13;
     let src: Vec<u8> = (0..width * 4)
         .map(|index| ((index * 23 + 11) & 0xff) as u8)
@@ -343,7 +352,7 @@ fn accelerated_ycbcr_row_attempts_report_neon_kernel_selection() {
                     width,
                     &src,
                     &mut vec![0x5a; src.len()],
-                ) == Some(eidos_core::CvBackendKind::Neon)
+                ) == Some(crate::NEON_BACKEND)
             );
             assert!(
                 try_ycbcr_to_rgb_packed_row_accelerated(
@@ -352,15 +361,21 @@ fn accelerated_ycbcr_row_attempts_report_neon_kernel_selection() {
                     width,
                     &src,
                     &mut vec![0xa5; src.len()],
-                ) == Some(eidos_core::CvBackendKind::Neon)
+                ) == Some(crate::NEON_BACKEND)
             );
         }
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_packed4_mask_apply_rows_cover_channel_orders_and_unaligned_oracles() {
+    if !crate::neon_ready() {
+        return;
+    }
     for channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
         let bpp = channels.bytes_per_pixel();
         for width in [0usize, 1, 2, 3, 7, 15, 16, 17, 31, 32, 33, 65] {
@@ -395,9 +410,15 @@ fn neon_packed4_mask_apply_rows_cover_channel_orders_and_unaligned_oracles() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_packed4_ycbcr_rows_match_scalar_oracles_for_unaligned_channel_orders() {
+    if !crate::neon_ready() {
+        return;
+    }
     for src_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
         for dst_channels in [PackedChannels::Rgba, PackedChannels::Bgra] {
             let bpp = 4;

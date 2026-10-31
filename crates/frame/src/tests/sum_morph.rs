@@ -84,9 +84,15 @@ fn abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_sum_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for channels in [
         PackedChannels::Rgb,
         PackedChannels::Bgr,
@@ -120,9 +126,15 @@ fn neon_sum_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn neon_abs_diff_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
+    if !crate::neon_ready() {
+        return;
+    }
     for channels in [
         PackedChannels::Rgb,
         PackedChannels::Bgr,

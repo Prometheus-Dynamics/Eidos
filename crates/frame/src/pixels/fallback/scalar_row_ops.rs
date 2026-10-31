@@ -470,7 +470,7 @@ fn binary_u8_row(
     Ok(len)
 }
 
-#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(dead_code))]
+#[cfg_attr(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))), allow(dead_code))]
 #[cfg(not(any(
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
     feature = "simd"
@@ -500,7 +500,7 @@ pub(crate) mod test_x86 {
 
 }
 
-#[cfg(all(test, feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(test, feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
 #[allow(dead_code)]
 pub(crate) mod test_neon {
     use super::{

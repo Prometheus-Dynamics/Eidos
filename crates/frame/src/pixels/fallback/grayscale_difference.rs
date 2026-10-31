@@ -10,7 +10,7 @@ pub fn grayscale_arithmetic_native_row(
         dst[..len].fill(255);
         return;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::grayscale_arithmetic_native_row(
             mode,
@@ -38,7 +38,7 @@ pub fn grayscale_arithmetic_native_row(
         feature = "simd",
         not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
         ))
     ))]
     if mode == GrayscaleArithmeticMode::AbsDiff
@@ -77,7 +77,7 @@ pub fn grayscale_arithmetic_strided_row(
         dst[..len].fill(255);
         return;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::grayscale_arithmetic_strided_row(
             mode,
@@ -118,7 +118,7 @@ pub fn grayscale_arithmetic_strided_row(
 
 pub(crate) fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> u64 {
     let len = prev.len().min(current.len());
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if let Some(sum) = neon::sum_abs_diff_native_row(&prev[..len], &current[..len]) {
             return sum;
@@ -143,7 +143,7 @@ pub(crate) fn sum_abs_diff_luma_strided_row(
         return 0;
     }
     let len = width.min(prev.len() / stride).min(current.len() / stride);
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if let Some(sum) = neon::sum_abs_diff_luma_strided_row(stride, len, prev, current) {
             return sum;
@@ -167,7 +167,7 @@ pub(crate) fn sum_abs_diff_packed_luma_row(
     let len = width
         .min(prev.len() / channels.bytes_per_pixel())
         .min(current.len() / channels.bytes_per_pixel());
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if let Some(sum) = neon::sum_abs_diff_packed_luma_row(channels, len, prev, current) {
             return sum;
@@ -262,7 +262,7 @@ pub(crate) fn abs_diff_packed_luma_row(
         .min(dst.len())
         .min(prev.len() / channels.bytes_per_pixel())
         .min(current.len() / channels.bytes_per_pixel());
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::abs_diff_packed_luma_row(channels, len, prev, current, &mut dst[..len]) {
             return;
@@ -502,7 +502,7 @@ pub fn combine_binary_mask_row(
     dst: &mut [u8],
 ) {
     let len = lhs.len().min(rhs.len()).min(dst.len());
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::combine_binary_mask_row(mode, &lhs[..len], &rhs[..len], &mut dst[..len]) {
             return;
@@ -518,7 +518,7 @@ pub fn combine_binary_mask_row(
 }
 
 pub fn invert_mask_row(row: &mut [u8]) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::invert_mask_row(row) {
             return;
@@ -548,10 +548,10 @@ pub fn gate_mask_by_threshold_row_with_backend(
     if min_gradient == 0 {
         return eidos_core::CvBackendKind::Scalar;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let (start, simd_backend) = (
         neon::gate_mask_by_threshold_row(&mut mask[..len], &gradient[..len], min_gradient),
-        eidos_core::CvBackendKind::Neon,
+        crate::NEON_BACKEND,
     );
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let (start, simd_backend) = (
@@ -560,7 +560,7 @@ pub fn gate_mask_by_threshold_row_with_backend(
     );
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
     )))]
     let (start, simd_backend) = (0usize, eidos_core::CvBackendKind::Scalar);
     for x in start..len {
@@ -586,7 +586,7 @@ pub fn binary_morphology_3x3_inner_row(
     if len < 3 {
         return;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::binary_morphology_3x3_inner_row(
             mode,
@@ -614,7 +614,7 @@ pub fn binary_morphology_3x3_inner_row(
         feature = "simd",
         not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
         ))
     ))]
     let start = crate::row_kernels::simd::binary_morphology_3x3_u8_inner_row(
@@ -628,7 +628,7 @@ pub fn binary_morphology_3x3_inner_row(
         feature = "simd",
         not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
         ))
     )))]
     let start = 1usize;
@@ -653,10 +653,10 @@ pub fn swap_rgb_bgr_packed_row_with_backend(
     src: &[u8],
     dst: &mut [u8],
 ) -> eidos_core::CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::swap_rgb_bgr_packed_row(channels, width, src, dst) {
-            return eidos_core::CvBackendKind::Neon;
+            return crate::NEON_BACKEND;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]

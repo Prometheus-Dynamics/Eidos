@@ -4,7 +4,7 @@ pub(crate) fn packed_luma_fast(pixel: &[u8], offsets: (usize, usize, usize)) -> 
 }
 
 pub fn packed_luma_row(channels: PackedChannels, width: usize, src: &[u8], dst: &mut [u8]) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::packed_luma_row(channels, width, src, dst) {
             return;
@@ -29,7 +29,7 @@ pub fn packed_luma_row(channels: PackedChannels, width: usize, src: &[u8], dst: 
 /// This is deliberately separate from [`packed_luma_row`], whose truncating
 /// policy is part of the existing low-level CV row contract.
 pub fn packed_luma_row_rounded(channels: PackedChannels, width: usize, src: &[u8], dst: &mut [u8]) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::packed_luma_row_rounded(channels, width, src, dst) {
             return;
@@ -101,10 +101,10 @@ pub fn threshold_packed_luma_row_with_backend(
         dst[..len].fill(255);
         return eidos_core::CvBackendKind::Scalar;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::threshold_packed_luma_row(channels, level, len, src, dst) {
-            return eidos_core::CvBackendKind::Neon;
+            return crate::NEON_BACKEND;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -141,10 +141,10 @@ pub fn threshold_luma_native_row_with_backend(
         dst[..len].fill(255);
         return eidos_core::CvBackendKind::Scalar;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::threshold_luma_native_row(level, &src[..len], &mut dst[..len]) {
-            return eidos_core::CvBackendKind::Neon;
+            return crate::NEON_BACKEND;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -202,10 +202,10 @@ pub fn threshold_luma_strided_row_with_backend(
         dst[..len].fill(255);
         return eidos_core::CvBackendKind::Scalar;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::threshold_luma_strided_row(level, stride, len, src, &mut dst[..len]) {
-            return eidos_core::CvBackendKind::Neon;
+            return crate::NEON_BACKEND;
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -243,7 +243,7 @@ pub fn range_mask_u8_row_with_backend(
     let src = src.get(..len).ok_or(EidosError::InvalidFrameDescriptor {
         reason: "u8 range mask source row is shorter than visible width",
     })?;
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let start = neon::range_mask_u8_row(min_value, max_value, src, &mut dst[..len]);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let start = x86::range_mask_u8_row(min_value, max_value, src, &mut dst[..len]);
@@ -251,21 +251,21 @@ pub fn range_mask_u8_row_with_backend(
         feature = "simd",
         not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
         ))
     ))]
     let start = crate::row_kernels::simd::range_mask(min_value, max_value, src, &mut dst[..len]);
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
         feature = "simd"
     )))]
     let start = 0usize;
     for (src, dst) in src[start..].iter().zip(dst[start..].iter_mut()) {
         *dst = 0u8.wrapping_sub((min_value <= *src && *src <= max_value) as u8);
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    let vector_backend = eidos_core::CvBackendKind::Neon;
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
+    let vector_backend = crate::NEON_BACKEND;
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     let vector_backend = eidos_core::CvBackendKind::X86Sse2;
     // The portable kernel returns the whole length; its vector body covers
@@ -274,7 +274,7 @@ pub fn range_mask_u8_row_with_backend(
         feature = "simd",
         not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64")
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
         ))
     ))]
     let (start, vector_backend) = (
@@ -287,7 +287,7 @@ pub fn range_mask_u8_row_with_backend(
     );
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
         feature = "simd"
     )))]
     let vector_backend = eidos_core::CvBackendKind::ScalarSpecialized;
@@ -337,7 +337,7 @@ pub fn abs_diff_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> 
         lhs,
         rhs,
         dst,
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         neon::abs_diff_u8_row,
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         x86::abs_diff_u8_row,
@@ -345,13 +345,13 @@ pub fn abs_diff_u8_row(width: usize, lhs: &[u8], rhs: &[u8], dst: &mut [u8]) -> 
             feature = "simd",
             not(any(
                 all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-                all(feature = "neon", target_arch = "aarch64")
+                all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
             ))
         ))]
         crate::row_kernels::simd::absdiff_u8,
         #[cfg(not(any(
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
             feature = "simd"
         )))]
         zero_binary_u8_row,
@@ -909,7 +909,7 @@ pub fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8])
         return;
     }
     let len = width.min(dst.len()).min(src.len() / stride);
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::luma_strided_row(stride, len, src, &mut dst[..len]) {
             return;

@@ -20,6 +20,9 @@
 //! `s16`-`s31` (callee-saved `d8`-`d15`) across the block is then corrupted.
 #![allow(unsafe_code)]
 
+#[doc(hidden)]
+pub mod neon;
+
 use core::sync::atomic::{AtomicU8, Ordering};
 
 const UNKNOWN: u8 = 0;

@@ -6,7 +6,10 @@
     not(any(
         feature = "simd",
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )
     )),
     allow(dead_code, unused_imports)
 )]
@@ -75,10 +78,11 @@ impl Speckle3x3RowPairInteriorPlan {
             }
         }
 
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if width >= 18
-            && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
-        {
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if width >= 18 && crate::neon_ready() {
             return Some(Self {
                 kernel: super::neon::speckle_3x3_row_pair_interior,
                 backend: Speckle3x3RowPairBackend::Neon,
@@ -374,8 +378,11 @@ mod tests {
             }
         }
 
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        {
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if crate::neon_ready() {
             assert_eq!(
                 Speckle3x3RowPairInteriorPlan::detect(18)
                     .expect("NEON Speckle plan")
@@ -385,7 +392,10 @@ mod tests {
         }
 
         // The remaining backends are only compiled where NEON is not.
-        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        #[cfg(not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )))]
         {
             #[cfg(feature = "simd")]
             if super::super::simd::is_hardware_accelerated() {
@@ -461,7 +471,10 @@ mod tests {
         ));
     }
 
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     #[test]
     fn neon_speckle_pair_matches_oracle() {
         exercise_backend(
