@@ -222,6 +222,18 @@ pub unsafe fn vpaddq_u8(a: uint8x16_t, b: uint8x16_t) -> uint8x16_t {
 pub unsafe fn vpaddlq_u8(a: uint8x16_t) -> uint16x8_t {
     uint16x8_t(d2!("vpaddl.u8", a.0), d2!("vpaddl.u8", a.1))
 }
+#[inline(always)]
+pub unsafe fn vpaddlq_u16(a: uint16x8_t) -> uint32x4_t {
+    uint32x4_t(d2!("vpaddl.u16", a.0), d2!("vpaddl.u16", a.1))
+}
+#[inline(always)]
+pub unsafe fn vpaddlq_u32(a: uint32x4_t) -> uint64x2_t {
+    uint64x2_t(d2!("vpaddl.u32", a.0), d2!("vpaddl.u32", a.1))
+}
+#[inline(always)]
+pub unsafe fn vmvnq_u8(a: uint8x16_t) -> uint8x16_t {
+    uint8x16_t(d2!("vmvn", a.0), d2!("vmvn", a.1))
+}
 
 /// `vpadal` into an accumulator half (in place).
 macro_rules! padal {
@@ -361,6 +373,17 @@ pub unsafe fn vminv_u8(a: uint8x8_t) -> u8 {
         "vmov.u8 {r}, d16[0]"
     ) as u8
 }
+/// Wrapping sum of the eight `u8` lanes.
+#[inline(always)]
+pub unsafe fn vaddv_u8(a: uint8x8_t) -> u8 {
+    reduce_d!(
+        a.0,
+        "vpadd.i8 d16, d16, d16",
+        "vpadd.i8 d16, d16, d16",
+        "vpadd.i8 d16, d16, d16",
+        "vmov.u8 {r}, d16[0]"
+    ) as u8
+}
 /// Wrapping sum of the eight `u16` lanes.
 #[inline(always)]
 pub unsafe fn vaddvq_u16(a: uint16x8_t) -> u16 {
@@ -438,6 +461,7 @@ reinterpret_q! {
     vreinterpretq_u16_s16: int16x8_t -> uint16x8_t;
     vreinterpretq_u16_u8: uint8x16_t -> uint16x8_t;
     vreinterpretq_u64_u8: uint8x16_t -> uint64x2_t;
+    vreinterpretq_u32_u8: uint8x16_t -> uint32x4_t;
     vreinterpretq_u8_u16: uint16x8_t -> uint8x16_t;
     vreinterpretq_u8_u32: uint32x4_t -> uint8x16_t;
 }
@@ -453,6 +477,15 @@ pub unsafe fn vget_lane_u64<const N: i32>(a: uint64x1_t) -> u64 {
 #[inline(always)]
 pub unsafe fn vgetq_lane_u64<const N: i32>(a: uint64x2_t) -> u64 {
     if N == 0 { a.0.to_bits() } else { a.1.to_bits() }
+}
+#[inline(always)]
+pub unsafe fn vgetq_lane_u8<const N: i32>(a: uint8x16_t) -> u8 {
+    let half = if N < 8 { a.0 } else { a.1 };
+    (half.to_bits() >> (8 * (N % 8))) as u8
+}
+#[inline(always)]
+pub unsafe fn vcreate_u8(bits: u64) -> uint8x8_t {
+    uint8x8_t(f64::from_bits(bits))
 }
 #[inline(always)]
 pub unsafe fn vgetq_lane_u16<const N: i32>(a: uint16x8_t) -> u16 {
@@ -1111,6 +1144,31 @@ mod tests {
                 assert_eq!(
                     get16(l2.1).to_vec(),
                     (0..16).map(|i| a[2 * i + 1]).collect::<Vec<_>>()
+                );
+                // Pairwise widening, not, lanes, create, byte sum.
+                let p32 = get_u32(vpaddlq_u16(ua));
+                for i in 0..4 {
+                    assert_eq!(
+                        p32[i],
+                        u32::from(lanes16[2 * i]) + u32::from(lanes16[2 * i + 1])
+                    );
+                }
+                let p64 = vpaddlq_u32(vreinterpretq_u32_u8(va));
+                let w = get_u32(vreinterpretq_u32_u8(va));
+                assert_eq!(vgetq_lane_u64::<1>(p64), u64::from(w[2]) + u64::from(w[3]));
+                assert_eq!(
+                    get16(vmvnq_u8(va)).to_vec(),
+                    a[..16].iter().map(|v| !v).collect::<Vec<_>>()
+                );
+                assert_eq!(vgetq_lane_u8::<11>(va), a[11]);
+                assert_eq!(vgetq_lane_u8::<3>(va), a[3]);
+                assert_eq!(
+                    get8(vcreate_u8(0x0807_0605_0403_0201)),
+                    [1, 2, 3, 4, 5, 6, 7, 8]
+                );
+                assert_eq!(
+                    vaddv_u8(vget_high_u8(va)),
+                    a[8..16].iter().fold(0u8, |s, &v| s.wrapping_add(v))
                 );
                 // Select and the lane-wise forms.
                 let mask = vcgtq_u8(va, vb);
