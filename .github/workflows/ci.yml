@@ -85,6 +85,9 @@ jobs:
       - name: Run clippy
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
+      - name: Check the acceleration inventory
+        run: python3 scripts/accel_inventory.py check
+
       - name: Check for downstream names
         run: ./scripts/check-standalone-names.sh
 

@@ -621,6 +621,50 @@ const CASES: &[Case] = &[
     },
 ];
 
+/// The acceleration-inventory ops (eidos-accel-registry) a case checks: the
+/// sweep's output covers its census and SGM stages too.
+#[cfg(feature = "gpu")]
+fn inventory_ops(case_op: &str) -> &'static [&'static str] {
+    match case_op {
+        "gpu.invert" => &["eidos.mask.invert"],
+        "depth.plane_sweep" => &[
+            "eidos.depth.plane_sweep",
+            "eidos.depth.census_transform",
+            "eidos.depth.sgm_aggregate",
+        ],
+        "reconstruction.integrate" => &["eidos.reconstruction.tsdf_integrate"],
+        _ => &[],
+    }
+}
+
+/// Records a GPU variant's result as conformance evidence (with
+/// `ACCEL_RESULTS_DIR` set, as in `scripts/ci-accel.sh`). The variant is the
+/// backend label without its `gpu` prefix (`gpu-fragment` is `fragment`).
+#[cfg(feature = "gpu")]
+fn record_gpu(
+    case_op: &str,
+    backend: &str,
+    device: Option<&eidos_daedalus::gpu::GpuDevice>,
+    result: &Result<String, String>,
+) {
+    let variant = backend.strip_prefix("gpu-");
+    let adapter = device.map(|d| format!("{} ({:?})", d.info.name, d.info.backend));
+    for op in inventory_ops(case_op) {
+        let mut evidence = daedalus_accel::Evidence::new(op, daedalus_accel::Backend::Gpu);
+        if let Some(v) = variant {
+            evidence = evidence.variant(v);
+        }
+        if let Some(a) = adapter.as_deref() {
+            evidence = evidence.adapter(a);
+        }
+        // A failure is reported (and fails the test) below, after every case
+        // ran; here it is only recorded.
+        let _ = std::panic::catch_unwind(|| {
+            daedalus_accel::conform_with(evidence, || result.clone().map(|_| ()))
+        });
+    }
+}
+
 #[test]
 fn every_backend_matches_the_reference() {
     #[cfg(feature = "gpu")]
@@ -671,7 +715,10 @@ fn every_backend_matches_the_reference() {
         #[cfg(feature = "gpu")]
         for ((backend, _), worst) in case.gpu.iter().zip(worst_gpu) {
             match worst {
-                Some(result) => report(backend, result),
+                Some(result) => {
+                    record_gpu(case.op, backend, device.as_ref(), &result);
+                    report(backend, result)
+                }
                 None => eprintln!("conformance {} {backend} skipped", case.op),
             }
         }

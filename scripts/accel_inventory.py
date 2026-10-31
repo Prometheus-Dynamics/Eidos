@@ -1,0 +1,1035 @@
+#!/usr/bin/env python3
+"""Eidos acceleration inventory: every accelerated op on every backend.
+
+Writes Eidos's tables in the shared acceleration inventory (daedalus-accel):
+`crates/accel-registry/src/tables.rs`, one `Op` per op and one `Kernel` per
+op and backend, from the families in `docs/accel/eidos-ops.toml` and a scan
+of the code. Each backend's entry is implemented (with its kernel source and
+the test that checks it against scalar), a gap, impossible or not
+data-parallel. This script never decides `pass`: conformance tests record CI
+evidence through `daedalus_accel::conform`, and Daedalus's `accel-matrix`
+renders docs/backend-matrix.{md,csv} from the registry dump and that evidence
+(`scripts/ci-accel.sh` runs every backend lane and then renders).
+
+Kernels are found in the code, not written down. The script walks every
+crate's module tree from `lib.rs`, carrying each `mod` declaration's `cfg`
+down to the files below it, and evaluates every `cfg` under one build per
+backend:
+
+| Backend | Build | Baseline (same target, no backend feature) |
+| --- | --- | --- |
+| x86 | x86_64, feature `x86` | x86_64 |
+| neon | aarch64, feature `neon` | aarch64 |
+| armv7 | arm (Linux), feature `neon` | arm |
+| rvv | riscv64, feature `rvv` | riscv64 |
+| gpu | x86_64, feature `gpu` | x86_64 |
+
+A file is a kernel file of a backend when it compiles in that build and not
+in its baseline, or holds code that does (a `cfg` true in the build and
+false in its baseline, the backend's intrinsics, or `vsetvli` assembly).
+Kernels generic over `eidos_frame::vector`'s lane types run on the layer's
+AVX2/SSE2, aarch64 NEON and armv7 NEON forms, so they count for those three;
+the layer has no RVV or GPU form. GPU kernels are the WGSL shaders and the
+host code that compiles only with `gpu`.
+
+Which op of a family a backend serves comes from the route telemetry ledger
+(docs/backend-coverage.csv: x86 and neon) where the op is observed there,
+from the manifest's `<backend>_ops` lists otherwise, and for armv7 from the
+neon cell plus armv7 kernel files in the family.
+
+Tests are found the same way, in the family's files and `tests` globs: a test
+compiled only in a backend's build checks that backend; an ungated test whose
+name says it compares against a reference (`COMPARISON`) checks every
+backend the family has a kernel for, since the lanes run the crate's tests in
+each backend build; `named_tests` adds tests elsewhere.
+
+`check` (CI) fails when a kernel file is claimed by no family, a claim
+matches nothing, a family marks a backend impossible while its own files hold
+a kernel for it, a listed or named test does not exist, or the tables are
+stale. So a kernel on any backend needs a row before it lands.
+
+    scripts/accel_inventory.py write [--csv]  # the tables (and docs/accel/*.csv)
+    scripts/accel_inventory.py check          # CI
+    scripts/accel_inventory.py files          # kernel files and their backends
+    scripts/accel_inventory.py totals         # planning totals and the gaps
+"""
+
+from __future__ import annotations
+
+import argparse
+import csv
+import fnmatch
+import io
+import pathlib
+import re
+import sys
+import tomllib
+from collections import defaultdict
+from dataclasses import dataclass, field
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CRATES = ROOT / "crates"
+MANIFEST = ROOT / "docs/accel/eidos-ops.toml"
+LEDGER = ROOT / "docs/backend-coverage.csv"
+OUT_OPS = ROOT / "docs/accel/eidos-ops.csv"
+OUT_KERNELS = ROOT / "docs/accel/eidos-kernels.csv"
+# ISA-extension candidates and the V3D status per op, until the shared
+# registry carries them (Kernel.extensions / Op.extension_candidates).
+OUT_CANDIDATES = ROOT / "docs/accel/eidos-candidates.csv"
+REPO = "eidos"
+
+BACKENDS = ("scalar", "x86", "neon", "armv7", "rvv", "gpu")
+VECTOR_BACKENDS = ("x86", "neon", "armv7")
+# Crates whose sources are tools, not library kernels.
+SKIP_CRATES = {"benches", "nostd-smoke", "macros", "test-fixtures", "accel-registry"}
+
+# Test names that say the test compares a path against a reference.
+COMPARISON = re.compile(
+    r"scalar|reference|portable|naive|backend|vector|lanes|simd|neon|x86|rvv|armv7|"
+    r"avx|sse|kernel|fallback|exact|byte_for_byte|bit_for_bit|twin|identical|bitwise"
+)
+
+
+@dataclass(frozen=True)
+class Lane:
+    arch: str
+    features: frozenset[str]
+    os: str = "linux"
+    test: bool = False
+
+    def with_test(self) -> "Lane":
+        return Lane(self.arch, self.features, self.os, True)
+
+
+def lane(arch: str, *features: str) -> Lane:
+    return Lane(arch, frozenset(("std",) + features))
+
+
+LANES = {
+    "scalar": (lane("x86_64"), lane("x86_64")),
+    "x86": (lane("x86_64", "x86"), lane("x86_64")),
+    "neon": (lane("aarch64", "neon"), lane("aarch64")),
+    "armv7": (lane("arm", "neon"), lane("arm")),
+    "rvv": (lane("riscv64", "rvv"), lane("riscv64")),
+    "gpu": (lane("x86_64", "gpu"), lane("x86_64")),
+}
+
+INTRINSICS = {
+    "x86": re.compile(r"core::arch::x86|std::arch::x86|\b_mm(256)?_\w+\("),
+    "neon": re.compile(r"core::arch::aarch64|std::arch::aarch64|\bv(ld|st)1q?_[us]\d+\("),
+    "armv7": re.compile(r"eidos_frame::armv7|crate::armv7|\bneon_ready\("),
+    "rvv": re.compile(r"\bvsetvli\b"),
+}
+# Kernels written once over eidos_frame::vector's lane types.
+VECTOR_LAYER = re.compile(
+    r"\b(U8x|I16x|I32x|F32x|U16x)\b|vector::dispatch|\bdispatch_vector\b|eidos_frame::vector"
+)
+
+
+# ---------------------------------------------------------------- cfg
+
+
+def _split_args(text: str) -> list[str]:
+    out, depth, start, quote = [], 0, 0, False
+    for i, ch in enumerate(text):
+        if ch == '"':
+            quote = not quote
+        elif quote:
+            continue
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            out.append(text[start:i])
+            start = i + 1
+    out.append(text[start:])
+    return [part.strip() for part in out if part.strip()]
+
+
+def cfg_eval(expr: str, lane: Lane) -> bool:
+    """Evaluates one `cfg` predicate. Unknown keys are false."""
+    expr = expr.strip()
+    m = re.fullmatch(r"(all|any|not)\s*\((.*)\)", expr, re.S)
+    if m:
+        args = _split_args(m.group(2))
+        if m.group(1) == "all":
+            return all(cfg_eval(a, lane) for a in args)
+        if m.group(1) == "any":
+            return any(cfg_eval(a, lane) for a in args)
+        return not cfg_eval(args[0], lane) if args else True
+    m = re.fullmatch(r'(\w+)\s*=\s*"([^"]*)"', expr)
+    if m:
+        key, value = m.groups()
+        if key == "feature":
+            return value in lane.features
+        if key == "target_arch":
+            return value == lane.arch
+        if key == "target_os":
+            return value == lane.os
+        if key == "target_pointer_width":
+            return value == ("32" if lane.arch == "arm" else "64")
+        if key == "target_feature":
+            return {
+                "x86_64": value in ("sse", "sse2"),
+                "aarch64": value == "neon",
+            }.get(lane.arch, False)
+        if key == "target_endian":
+            return value == "little"
+        return False
+    if expr == "test":
+        return lane.test
+    if expr in ("unix", "debug_assertions"):
+        return True
+    return False  # miri, windows, doc, unknown idents
+
+
+def cfgs_hold(cfgs: tuple[str, ...], lane: Lane) -> bool:
+    return all(cfg_eval(c, lane) for c in cfgs)
+
+
+ATTR = r"#!?\[(?:[^\[\]\"]|\"[^\"]*\"|\[[^\]]*\])*\]"
+MOD_DECL = re.compile(
+    rf"((?:{ATTR}\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(r#)?(\w+)\s*(;|\{{)"
+)
+INCLUDE = re.compile(rf"((?:{ATTR}\s*)*)include!\(\s*\"([^\"]+)\"\s*\)")
+CFG_ATTR = re.compile(r"#\[cfg\((.*)\)\]\s*$", re.S)
+PATH_ATTR = re.compile(r'#\[path\s*=\s*"([^"]+)"\]')
+ANY_CFG = re.compile(r"(?:#\[cfg|cfg!|#\[cfg_attr)\s*\(")
+TEST_FN = re.compile(
+    rf"((?:{ATTR}\s*)*)(?:pub(?:\s*\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)"
+)
+
+
+def strip_comments(text: str) -> str:
+    text = re.sub(r"/\*.*?\*/", lambda m: "\n" * m.group(0).count("\n"), text, flags=re.S)
+    return re.sub(r"//[^\n]*", "", text)
+
+
+def attrs_cfgs(attrs: str) -> tuple[str, ...]:
+    out = []
+    for a in re.findall(ATTR, attrs):
+        m = CFG_ATTR.match(a)
+        if m and not a.startswith("#!"):
+            out.append(m.group(1))
+    return tuple(out)
+
+
+def balanced(text: str, start: int) -> int:
+    """Index after the `)` closing the `(` at `start`."""
+    depth = 0
+    for i in range(start, len(text)):
+        if text[i] == "(":
+            depth += 1
+        elif text[i] == ")":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+    return len(text)
+
+
+def brace_end(text: str, start: int) -> int:
+    """Index after the `}` closing the `{` at `start` (strings ignored)."""
+    depth, i, n = 0, start, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+@dataclass
+class Test:
+    name: str
+    path: str  # file, relative to crates/
+    cfgs: tuple[str, ...]
+
+
+@dataclass
+class SourceFile:
+    path: str  # relative to crates/
+    cfgs: tuple[str, ...]
+    lines: int = 0
+    kernels: set[str] = field(default_factory=set)
+    vector_layer: bool = False
+    tests: list[Test] = field(default_factory=list)
+
+    @property
+    def is_test(self) -> bool:
+        return not cfgs_hold(self.cfgs, LANES["scalar"][0]) and cfgs_hold(
+            self.cfgs, LANES["scalar"][0].with_test()
+        )
+
+
+def compiled_in(cfgs: tuple[str, ...], backend: str, *, test: bool = True) -> bool:
+    """Whether code under `cfgs` builds in the backend's lane and not in its baseline."""
+    on, off = LANES[backend]
+    if test:
+        on, off = on.with_test(), off.with_test()
+    return cfgs_hold(cfgs, on) and not cfgs_hold(cfgs, off)
+
+
+def builds_in(cfgs: tuple[str, ...], backend: str) -> bool:
+    return cfgs_hold(cfgs, LANES[backend][0].with_test())
+
+
+def inline_mod_spans(text: str) -> list[tuple[int, int, tuple[str, ...]]]:
+    spans = []
+    for m in MOD_DECL.finditer(text):
+        if m.group(4) == "{":
+            open_at = m.end() - 1
+            spans.append((open_at, brace_end(text, open_at), attrs_cfgs(m.group(1))))
+    return spans
+
+
+def scan_file(sf: SourceFile, text: str) -> None:
+    sf.lines = text.count("\n") + 1
+    code = strip_comments(text)
+    spans = inline_mod_spans(code)
+
+    def enclosing(pos: int) -> tuple[str, ...]:
+        out: tuple[str, ...] = ()
+        for start, end, cfgs in spans:
+            if start <= pos < end:
+                out += cfgs
+        return out
+
+    for backend in BACKENDS[1:]:
+        if not builds_in(sf.cfgs, backend):
+            continue
+        if compiled_in(sf.cfgs, backend):
+            sf.kernels.add(backend)
+            continue
+        for m in ANY_CFG.finditer(code):
+            open_at = m.end() - 1
+            expr = code[open_at + 1 : balanced(code, open_at) - 1]
+            if m.group(0).startswith("#[cfg_attr"):
+                expr = _split_args(expr)[0] if _split_args(expr) else ""
+            cfgs = sf.cfgs + enclosing(m.start()) + (expr,)
+            if compiled_in(cfgs, backend):
+                sf.kernels.add(backend)
+                break
+        if backend in INTRINSICS and INTRINSICS[backend].search(code):
+            sf.kernels.add(backend)
+    if VECTOR_LAYER.search(code) and not sf.path.startswith("frame/src/vector/"):
+        sf.vector_layer = True
+    for m in TEST_FN.finditer(code):
+        attrs = m.group(1)
+        if not re.search(r"#\[(tokio::)?test\]", attrs):
+            continue
+        cfgs = sf.cfgs + enclosing(m.start()) + attrs_cfgs(attrs)
+        sf.tests.append(Test(m.group(2), sf.path, cfgs))
+
+
+def child_path(parent: pathlib.Path, name: str, path_attr: str | None) -> pathlib.Path | None:
+    if parent.name in ("lib.rs", "mod.rs", "main.rs"):
+        base = parent.parent
+    else:
+        base = parent.parent / parent.stem
+    if path_attr:
+        p = (parent.parent / path_attr) if parent.name in ("lib.rs", "mod.rs") else (base / path_attr)
+        return p if p.exists() else None
+    for cand in (base / f"{name}.rs", base / name / "mod.rs"):
+        if cand.exists():
+            return cand
+    return None
+
+
+def walk(root_file: pathlib.Path, cfgs: tuple[str, ...], files: dict[str, SourceFile]) -> None:
+    rel = str(root_file.relative_to(CRATES))
+    if rel in files:
+        return
+    sf = SourceFile(rel, cfgs)
+    files[rel] = sf
+    text = root_file.read_text(errors="ignore")
+    scan_file(sf, text)
+    code = strip_comments(text)
+    spans = inline_mod_spans(code)
+
+    def enclosing(pos: int) -> tuple[str, ...]:
+        return tuple(c for start, end, cs in spans if start <= pos < end for c in cs)
+
+    def mod_dir(pos: int) -> pathlib.Path:
+        # `mod a { mod b; }` resolves b under a/.
+        base = root_file if root_file.name in ("lib.rs", "mod.rs") else root_file.parent / root_file.stem / "x.rs"
+        names = []
+        for m in MOD_DECL.finditer(code):
+            if m.group(4) == "{":
+                open_at = m.end() - 1
+                if open_at < pos < brace_end(code, open_at):
+                    names.append(m.group(3))
+        p = base.parent
+        for n in names:
+            p = p / n
+        return p / "mod.rs"
+
+    for m in MOD_DECL.finditer(code):
+        if m.group(4) != ";":
+            continue
+        attrs = m.group(1)
+        pa = PATH_ATTR.search(attrs)
+        parent = root_file
+        if enclosing(m.start()) or any(s < m.start() < e for s, e, _ in spans):
+            parent = mod_dir(m.start())
+        child = child_path(parent, m.group(3), pa.group(1) if pa else None)
+        if child is None:
+            continue
+        walk(child, cfgs + enclosing(m.start()) + attrs_cfgs(attrs), files)
+    for m in INCLUDE.finditer(code):
+        target = root_file.parent / m.group(2)
+        if target.exists() and target.suffix == ".rs":
+            walk(target, cfgs + enclosing(m.start()) + attrs_cfgs(m.group(1)), files)
+
+
+def scan_crates() -> dict[str, SourceFile]:
+    files: dict[str, SourceFile] = {}
+    for crate in sorted(p for p in CRATES.iterdir() if p.is_dir()):
+        if crate.name in SKIP_CRATES:
+            continue
+        lib = crate / "src/lib.rs"
+        if lib.exists():
+            walk(lib, (), files)
+        for tests_dir in ("tests",):
+            for t in sorted((crate / tests_dir).glob("*.rs")):
+                walk(t, ("test",), files)
+    for wgsl in sorted(CRATES.rglob("*.wgsl")):
+        rel = str(wgsl.relative_to(CRATES))
+        sf = SourceFile(rel, ('feature = "gpu"',), wgsl.read_text().count("\n") + 1, {"gpu"})
+        files[rel] = sf
+    return files
+
+
+def kernel_backends(sf: SourceFile) -> set[str]:
+    out = set(sf.kernels)
+    if sf.vector_layer and not sf.is_test:
+        out |= set(VECTOR_BACKENDS)
+    return out
+
+
+
+# ---------------------------------------------------------------- inventory
+
+# The shared registry's backend names (daedalus-accel).
+REGISTRY_BACKEND = {
+    "scalar": "Scalar",
+    "x86": "X86Avx2",
+    "neon": "Neon64",
+    "armv7": "Neon32",
+    "rvv": "Rvv",
+    "gpu": "Gpu",
+}
+LEDGER_AXIS = {"x86": "x86", "neon": "neon"}
+CPU_SIMD = ("x86", "neon", "armv7", "rvv")
+
+
+def glob_match(path: str, pattern: str) -> bool:
+    if pattern.endswith("/**"):
+        return path.startswith(pattern[:-2])
+    return fnmatch.fnmatchcase(path, pattern)
+
+
+def load_manifest() -> dict:
+    with MANIFEST.open("rb") as f:
+        return tomllib.load(f)
+
+
+def resolve_reason(manifest: dict, reason: str) -> str:
+    if reason.startswith("@"):
+        return manifest["plans"][reason[1:]]
+    return reason
+
+
+def load_ledger() -> dict[tuple[str, str], dict[str, set[str]]]:
+    """(crate, op) -> axis -> statuses seen."""
+    out: dict[tuple[str, str], dict[str, set[str]]] = defaultdict(lambda: defaultdict(set))
+    if LEDGER.exists():
+        for row in csv.DictReader(LEDGER.open()):
+            out[(row["crate"], row["operation"])][row["axis"]].add(row["status"])
+    return out
+
+
+@dataclass
+class Cell:
+    op: str
+    crate: str
+    family: str
+    backend: str
+    cell: str
+    reason: str = ""
+    evidence: str = ""
+    sources: list[str] = field(default_factory=list)
+    tests: list[str] = field(default_factory=list)
+    # Ungated comparison tests (they run in every build, portable SIMD too).
+    generic: list[str] = field(default_factory=list)
+    lines: int = 0
+
+
+def family_files(fam: dict, files: dict[str, SourceFile], key: str) -> list[SourceFile]:
+    pats = fam.get(key, [])
+    return [sf for sf in files.values() if any(glob_match(sf.path, p) for p in pats)]
+
+
+def tests_for(fam_files: list[SourceFile], backend: str, kernel: bool) -> list[Test]:
+    out = []
+    for sf in fam_files:
+        for t in sf.tests:
+            if not builds_in(t.cfgs, backend if backend != "scalar" else "scalar"):
+                continue
+            if backend == "scalar":
+                out.append(t)
+            elif compiled_in(t.cfgs, backend):
+                out.append(t)
+            elif kernel and cfgs_hold(t.cfgs, LANES["scalar"][0].with_test()) and COMPARISON.search(t.name):
+                out.append(t)
+    return out
+
+
+def op_tokens(op: str, fam: dict) -> list[str]:
+    hint = fam.get("op_dirs", {}).get(op)
+    words = [w for w in op.split("_") if len(w) > 2 and w not in ("the", "and", "luma", "rgb")]
+    return ([hint] if hint else []) + words
+
+
+def rank_sources(srcs: list[SourceFile], op: str, fam: dict, backend: str | None = None) -> list[SourceFile]:
+    toks = op_tokens(op, fam)
+
+    def score(sf: SourceFile) -> tuple:
+        path = "/" + sf.path
+        dedicated = bool(backend and re.search(
+            rf"/({backend}|{backend}_impl|{'x86_impl' if backend == 'x86' else 'neon_impl' if backend in ('neon', 'armv7') else backend})[./]", path))
+        return (-sum(t in path for t in toks), -dedicated, -sf.lines)
+
+    return sorted(srcs, key=score)
+
+
+def rank_tests(tests: list[Test], backend: str, op: str, fam: dict, sources: list[str]) -> list[Test]:
+    toks = op_tokens(op, fam)
+    dirs = {s.rsplit("/", 1)[0].removeprefix("crates/") for s in sources[:1]}
+
+    def score(t: Test) -> tuple:
+        gated = backend != "scalar" and compiled_in(t.cfgs, backend)
+        near = any(t.path.startswith(d) for d in dirs)
+        named = sum(w in t.name or w in t.path for w in toks)
+        return (-gated, -named, -near, -bool(COMPARISON.search(t.name)), t.path, t.name)
+
+    return sorted(tests, key=score)
+
+
+def named_test_exists(spec: str, files: dict[str, SourceFile]) -> bool:
+    path, _, name = spec.rpartition("::")
+    sf = files.get(path)
+    return sf is not None and any(t.name == name for t in sf.tests)
+
+
+def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
+    manifest = load_manifest()
+    files = scan_crates()
+    ledger = load_ledger()
+    errors: list[str] = []
+    cells: list[Cell] = []
+    ops: list[dict] = []
+
+    claimed: set[str] = set()
+    for fam in manifest["family"]:
+        for pat in fam.get("claims", []) + fam.get("tests", []) + fam.get("gpu_claims", []):
+            hits = [p for p in files if glob_match(p, pat)]
+            if not hits:
+                errors.append(f"{fam['id']}: claim {pat!r} matches no source file")
+            claimed.update(hits)
+    for sf in files.values():
+        if not sf.is_test and kernel_backends(sf) and sf.path not in claimed:
+            errors.append(
+                f"{sf.path}: kernel file ({','.join(sorted(kernel_backends(sf)))}) claimed by no family in {MANIFEST.relative_to(ROOT)}"
+            )
+
+    for fam in manifest["family"]:
+        if fam.get("infrastructure"):
+            continue
+        crate = fam["crate"]
+        src = [sf for sf in family_files(fam, files, "claims") if not sf.is_test]
+        test_files = family_files(fam, files, "claims") + family_files(fam, files, "tests")
+        evidence = {b: [sf for sf in src if b in kernel_backends(sf)] for b in BACKENDS[1:]}
+        evidence["gpu"] += [sf for sf in family_files(fam, files, "gpu_claims") if "gpu" in sf.kernels]
+        impossible = fam.get("impossible", {})
+        plan = fam.get("plan", {})
+        plan_skip = fam.get("plan_skip", {})
+        for b, reason in impossible.items():
+            if evidence.get(b):
+                errors.append(f"{fam['id']}: {b} marked impossible but {evidence[b][0].path} has a {b} kernel")
+        for b, specs in fam.get("named_tests", {}).items():
+            for spec in specs:
+                if not named_test_exists(spec, files):
+                    errors.append(f"{fam['id']}: named test {spec} not found")
+        for op in fam["ops"]:
+            op_id = f"{REPO}.{crate}.{op}"
+            ops.append({"id": op_id, "crate": f"eidos-{crate}", "family": fam["id"], "summary": fam["summary"],
+                        "scalar": f"crates/{src[0].path}" if src else ""})
+            led = ledger.get((crate, op), {})
+            impl: dict[str, bool] = {}
+            for b in BACKENDS[1:]:
+                listed = fam.get(f"{b}_ops")
+                if listed is not None:
+                    impl[b] = op in listed and bool(evidence[b])
+                    if op in listed and not evidence[b]:
+                        errors.append(f"{op_id}: listed in {b}_ops but the family has no {b} kernel file")
+                elif b in LEDGER_AXIS and led.get(LEDGER_AXIS[b]):
+                    impl[b] = "covered" in led[LEDGER_AXIS[b]] and bool(evidence[b])
+                elif b == "armv7":
+                    impl[b] = impl.get("neon", False) and bool(evidence["armv7"])
+                elif b in ("rvv", "gpu"):
+                    impl[b] = False
+                else:
+                    impl[b] = bool(evidence[b])
+            for b in BACKENDS:
+                reason = fam.get("impossible_ops", {}).get(op, {}).get(b) or impossible.get(b)
+                planned = fam.get("plan_ops", {}).get(op, {}).get(b) or (
+                    plan.get(b) if b not in plan_skip.get(op, []) else None
+                )
+                c = Cell(op_id, crate, fam["id"], b, "")
+                if b == "scalar":
+                    has_kernel = True
+                    plain = [sf for sf in src if not kernel_backends(sf)] or src
+                    c.sources = [f"crates/{sf.path}" for sf in rank_sources(plain, op, fam)[:1]]
+                else:
+                    has_kernel = impl[b]
+                    c.sources = [f"crates/{sf.path}" for sf in rank_sources(evidence[b], op, fam, b)] if has_kernel else []
+                    c.lines = sum(sf.lines for sf in evidence[b]) if has_kernel else 0
+                if reason and not has_kernel:
+                    c.cell, c.reason = "impossible", resolve_reason(manifest, reason)
+                    cells.append(c)
+                    continue
+                if not has_kernel:
+                    c.cell = "gap"
+                    gpu_reason = "per-pixel or per-element work: possible on the GPU, no kernel yet"
+                    c.reason = (resolve_reason(manifest, planned) if planned
+                                else gpu_reason if b == "gpu" else "no kernel on this backend yet")
+                    cells.append(c)
+                    continue
+                found = rank_tests(tests_for(test_files, b, has_kernel), b, op, fam, c.sources)
+                named = fam.get("named_tests", {}).get(b, [])
+                c.tests = [f"crates/{n}" for n in named] + [f"crates/{t.path}::{t.name}" for t in found[:3]]
+                c.generic = [f"crates/{t.path}::{t.name}" for t in found
+                             if cfgs_hold(t.cfgs, LANES["scalar"][0].with_test()) and COMPARISON.search(t.name)][:1]
+                # Pass needs CI evidence (daedalus_accel::conform records,
+                # rendered by accel-matrix); here a kernel is only tested or not.
+                if c.tests:
+                    c.cell, c.evidence = "untested", "test: " + c.tests[0]
+                else:
+                    c.cell, c.evidence = "untested", "no test compares this backend against scalar"
+                cells.append(c)
+    return cells, ops, errors, files
+
+
+def render(cells: list[Cell], ops: list[dict]) -> tuple[str, str]:
+    a = io.StringIO()
+    w = csv.writer(a, lineterminator="\n")
+    w.writerow(["id", "crate", "family", "summary", "scalar"])
+    for o in ops:
+        w.writerow([o["id"], o["crate"], o["family"], o["summary"], o["scalar"]])
+    b = io.StringIO()
+    w = csv.writer(b, lineterminator="\n")
+    w.writerow(["repo", "op", "backend", "registry_backend", "cell", "reason", "evidence", "source", "test", "lines"])
+    for c in cells:
+        w.writerow([REPO, c.op, c.backend, REGISTRY_BACKEND[c.backend], c.cell, c.reason, c.evidence,
+                    " ".join(c.sources), " ".join(c.tests), c.lines or ""])
+    return a.getvalue(), b.getvalue()
+
+
+# The target hardware that has each extension (Gaia's CPU profiles).
+EXTENSION_HARDWARE = {
+    "dotprod": "CM5, RK3588S (A76); RK3566 (A55)",
+    "fp16": "CM5, RK3588S (A76); RK3566 (A55)",
+    "crc32": "CM5, RK3588S (A76); RK3566 (A55); RK3576 (A72+A53); RK3562 (A53)",
+    "i8mm": "none of the targets (newer Arm cores only)",
+    "sve2": "none of the targets (newer Arm cores only)",
+    "zbb": "K230D (C908)",
+    "zba": "K230D (C908)",
+    "zbs": "K230D (C908)",
+}
+
+
+def extension_hardware(backend: str, ext: str) -> str:
+    key = ext.split()[0].split("/")[0]
+    if backend == "x86":
+        return "desktop and server x86 (runtime-detected)"
+    return EXTENSION_HARDWARE.get(key, "")
+
+
+def render_candidates(cells: list[Cell], manifest: dict) -> str:
+    fams = {f["id"]: f for f in manifest["family"]}
+    gpu = {c.op: c for c in cells if c.backend == "gpu"}
+    out = io.StringIO()
+    w = csv.writer(out, lineterminator="\n")
+    w.writerow(["op", "kind", "backend", "candidate", "gain_rank", "hardware", "detail"])
+    for c in cells:
+        if c.backend != "scalar":
+            continue
+        fam = fams[c.family]
+        name = c.op.split(".", 2)[2]
+        for b, exts in fam.get("extensions", {}).items():
+            for e in exts:
+                ext, _, why = e.partition(": ")
+                w.writerow([c.op, "extension", b, ext, fam.get("extension_gain", ""), extension_hardware(b, ext), why])
+        g = gpu[c.op]
+        if g.cell == "impossible":
+            v3d, detail = "impossible", g.reason
+        elif name in fam.get("v3d_today", []):
+            v3d, detail = "runs today", "GPU kernel runs on V3D"
+        elif g.cell != "gap":
+            v3d, detail = "possible", "GPU kernel exists; not run on V3D yet"
+        else:
+            v3d, detail = "possible", "no GPU kernel yet; a V3D form would be a fragment pass"
+        w.writerow([c.op, "v3d", "gpu", v3d, "", "CM5 (Broadcom V3D, Mesa v3dv)", detail])
+    return out.getvalue()
+
+
+def cmd_write(args: argparse.Namespace) -> int:
+    cells, ops, errors, files = build()
+    for e in errors:
+        print(f"error: {e}", file=sys.stderr)
+    a, b = render(cells, ops)
+    if args.csv:
+        OUT_OPS.write_text(a)
+        OUT_KERNELS.write_text(b)
+    TABLES.write_text(render_tables(cells, ops, files, load_manifest()))
+    OUT_CANDIDATES.write_text(render_candidates(cells, load_manifest()))
+    print(f"wrote {TABLES.relative_to(ROOT)} ({len(ops)} ops, {len(cells)} cells)")
+    return 1 if errors else 0
+
+
+def cmd_check(args: argparse.Namespace) -> int:
+    cells, ops, errors, files = build()
+    tables = render_tables(cells, ops, files, load_manifest())
+    if not OUT_CANDIDATES.exists() or OUT_CANDIDATES.read_text() != render_candidates(cells, load_manifest()):
+        errors.append(f"{OUT_CANDIDATES.relative_to(ROOT)} is stale: run scripts/accel_inventory.py write")
+    if not TABLES.exists() or TABLES.read_text() != tables:
+        errors.append(f"{TABLES.relative_to(ROOT)} is stale: run scripts/accel_inventory.py write")
+    for e in errors:
+        print(f"error: {e}", file=sys.stderr)
+    if not errors:
+        print(f"accel inventory up to date: {len(ops)} ops, {len(cells)} cells")
+    return 1 if errors else 0
+
+
+def cmd_totals(args: argparse.Namespace) -> int:
+    cells, ops, _, _ = build()
+    a, b = render(cells, ops)
+    rows = list(csv.DictReader(io.StringIO(b)))
+    for r in rows:
+        if r["cell"] == "untested":
+            r["cell"] = "kernel+test" if r["evidence"].startswith("test:") else "kernel, no test"
+    kinds = ("kernel+test", "kernel, no test", "gap", "impossible")
+    print("| Backend | cells | " + " | ".join(kinds) + " |")
+    print("| --- | ---: | " + " | ".join("---:" for _ in kinds) + " |")
+    for b in BACKENDS:
+        rs = [r for r in rows if r["backend"] == b]
+        print(f"| {b} | {len(rs)} | " + " | ".join(str(sum(r['cell'] == k for r in rs)) for k in kinds) + " |")
+    rs = rows
+    print(f"| all | {len(rs)} | " + " | ".join(str(sum(r['cell'] == k for r in rs)) for k in kinds) + " |")
+    # Gaps by crate, with the size of the NEON (else x86) reference.
+    manifest = load_manifest()
+    files = scan_crates()
+    fam_of = {}
+    for r in csv.DictReader(io.StringIO(a)):
+        fam_of[r["id"]] = r["family"]
+    ref_lines = {}
+    for fam in manifest["family"]:
+        src = [sf for sf in family_files(fam, files, "claims") if not sf.is_test]
+        for b in ("neon", "x86"):
+            n = sum(sf.lines for sf in src if b in sf.kernels)
+            if n:
+                ref_lines[fam["id"]] = (b, n)
+                break
+    for b in BACKENDS[1:]:
+        gaps = defaultdict(list)
+        for r in rows:
+            if r["backend"] == b and r["cell"] == "gap":
+                gaps[fam_of[r["op"]]].append(r["op"].split(".", 2)[2])
+        if not gaps:
+            continue
+        print(f"\n## {b} gaps ({sum(len(v) for v in gaps.values())})")
+        for fam, opl in sorted(gaps.items()):
+            ref = ref_lines.get(fam)
+            ref_s = f"{ref[0]} ref {ref[1]} lines" if ref else "no SIMD reference"
+            print(f"- {fam} ({len(opl)} ops; {ref_s}): {', '.join(opl)}")
+    return 0
+
+
+# ---------------------------------------------------------------- registry
+
+REGISTRY_DIR = ROOT / "crates/accel-registry"
+TABLES = REGISTRY_DIR / "src/tables.rs"
+# The shared gate's marker scan (daedalus-accel matrix.rs): a file holding one
+# of these is a kernel's source or an exemption.
+MARKERS = ("core::arch::", "std::arch::", "#[target_feature", "asm!(", "multiversion!",
+           "create_compute_pipeline", "create_render_pipeline", "FragmentPass::new(", "@compute")
+# GPU variants the conformance harness checks, per op.
+GPU_VARIANTS = {
+    "eidos.depth.plane_sweep": ("fragment", "compute", "fragment-lines"),
+    "eidos.depth.census_transform": ("fragment", "compute", "fragment-lines"),
+    "eidos.depth.sgm_aggregate": ("fragment", "compute", "fragment-lines"),
+    "eidos.reconstruction.tsdf_integrate": ("fragment", "compute", "fragment-pages", "compute-pages"),
+}
+NOT_PER_ELEMENT = {
+    "vector_layer", "bitset_row_scan", "sparse_lucas_kanade", "corner_subpix",
+    "flood_fill_seeded", "flood_fill_luma_tolerance", "approximate_douglas_peucker",
+    "contour_perimeter", "contour_area_and_hull",
+    "suzuki_abe_external_border_following", "suzuki_abe_ccomp_border_following",
+    "suzuki_abe_ccomp_border_following_release_scratch", "link_runs_external_boundaries",
+    "link_runs_ccomp_boundaries", "connected_component_boundaries",
+    "connected_component_external_boundaries",
+}
+FIXED_FUNCTION = (
+    "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op"
+)
+# Ops a target's fixed-function unit can compute: the Rockchip RGA (scale,
+# rotate, flip, crop, colour-space conversion, alpha blend), the V3D TFU
+# (format conversion) and the ISPs' scalers. Styx drives these units; an
+# Eidos route to them is a gap until it exists.
+FIXED_FUNCTION_UNITS = {
+    "resize_nearest": "RGA, ISP scaler", "resize_linear": "RGA, ISP scaler",
+    "resize_area": "RGA, ISP scaler", "resize_cubic": "RGA (bicubic)",
+    "flip": "RGA", "rotate": "RGA (90/180/270)", "crop": "RGA, ISP crop",
+    "warp_affine_identity_copy": "RGA, DMA copy", "copy": "RGA, DMA copy",
+    "rgb_to_ycbcr": "RGA, V3D TFU", "ycbcr_to_rgb": "RGA, V3D TFU", "yuv_to_rgb": "RGA, V3D TFU",
+    "convert_to_luma": "RGA, ISP", "channel_swap": "RGA", "in_place_channel_swap": "RGA",
+    "bayer_demosaic_to_rgb": "ISP", "bayer_demosaic_bilinear_3x3_to_rgb": "ISP",
+    "bayer_to_luma": "ISP", "alpha_premultiply": "RGA", "overlay_frame": "RGA blend",
+    "overlay_frame_source_over": "RGA blend", "overlay_frame_additive": "RGA blend",
+    "overlay_frame_replace": "RGA blend",
+}
+
+
+def fixed_function(op: str) -> str | None:
+    unit = FIXED_FUNCTION_UNITS.get(op.split(".", 2)[2])
+    return f"{unit} can compute it; no Eidos route to the unit yet (Styx drives it)" if unit else None
+
+
+def rust_str(text: str) -> str:
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def test_path(spec: str) -> str:
+    """crates/<c>/src/a/b.rs::name -> eidos_<c>::a::b::name (libtest's path)."""
+    path, _, name = spec.rpartition("::")
+    parts = path.split("/")
+    crate = "eidos_" + parts[1].replace("-", "_")
+    rest = parts[2:]
+    if rest and rest[0] == "tests":
+        return f"{crate}::tests/{rest[-1]}::{name}"
+    rest = rest[1:]  # src
+    mods = [r[:-3] if r.endswith(".rs") else r for r in rest]
+    if mods and mods[-1] in ("mod", "lib"):
+        mods = mods[:-1]
+    return "::".join([crate, *mods, name])
+
+
+def x86_flavours(sources: list[SourceFile]) -> set[str]:
+    out = set()
+    for sf in sources:
+        text = (CRATES / sf.path).read_text(errors="ignore")
+        if sf.vector_layer or re.search(r"avx2|_mm256_", text):
+            out.add("X86Avx2")
+        if sf.vector_layer or re.search(r"sse2|ssse3|sse4|\b_mm_\w+\(", text):
+            out.add("X86Sse2")
+    return out or {"X86Avx2", "X86Sse2"}
+
+
+def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list[str], list[str]]:
+    """Rust `Kernel` expressions and the marker files they name."""
+    kernels, used = [], set()
+    by_path = {f"crates/{p}": sf for p, sf in files.items()}
+    ledger = load_ledger()
+    for c in cells:
+        op = c.op
+        status_missing = None
+        if c.cell == "impossible":
+            status_missing = f"Status::Impossible({rust_str(c.reason)})"
+        elif c.cell == "gap":
+            status_missing = f"Status::Gap({rust_str(c.reason)})"
+        names = {"scalar": ["Scalar"], "neon": ["Neon64"], "armv7": ["Neon32"], "rvv": ["Rvv"], "gpu": ["Gpu"]}.get(c.backend)
+        if c.backend == "x86":
+            names = ["X86Avx2", "X86Sse2"]
+        for name in names:
+            backend = f"Backend::{name}"
+            if status_missing:
+                kernels.append(f"    Kernel::missing({rust_str(op)}, {backend}, {status_missing}),")
+                continue
+            srcs = [by_path[s] for s in c.sources if s in by_path]
+            if c.backend == "x86" and name not in x86_flavours(srcs):
+                kernels.append(f"    Kernel::missing({rust_str(op)}, {backend}, Status::Gap(\"no {name} form of the x86 kernel\")),")
+                continue
+            # The dedicated backend file, else the largest kernel file.
+            ded = [sf for sf in srcs if re.search(rf"/({c.backend}|{c.backend}_impl|x86_impl|neon_impl|armv7|rvv)[./]", "/" + sf.path)]
+            primary = (ded or sorted(srcs, key=lambda sf: -sf.lines) or [None])[0]
+            source = f"crates/{primary.path}" if primary else (c.sources[0] if c.sources else "")
+            used.update(c.sources)
+            test = test_path(c.tests[0]) if c.tests else ""
+            if not test:
+                kernels.append(f"    Kernel::missing({rust_str(op)}, {backend}, Status::Gap(\"kernel exists ({source}) but no test checks it against scalar\")),")
+                continue
+            variants = GPU_VARIANTS.get(op, (None,)) if c.backend == "gpu" else (None,)
+            for v in variants:
+                k = f"Kernel::implemented({rust_str(op)}, {backend}, {rust_str(source)}, {rust_str(test)})"
+                if v:
+                    k += f".with_variant({rust_str(v)})"
+                kernels.append(f"    {k},")
+        if c.backend == "scalar":
+            ff = fixed_function(op)
+            kind = "Gap" if ff else "Impossible"
+            kernels.append(f"    Kernel::missing({rust_str(op)}, Backend::FixedFunction, Status::{kind}({rust_str(ff or FIXED_FUNCTION)})),")
+        if c.backend == "x86":
+            # Portable SIMD (`simd`, the `wide` lanes) from the telemetry ledger.
+            crate, opname = op.split(".", 2)[1:]
+            led = ledger.get((crate, opname), {}).get("portable-simd", set())
+            vec = [s for s in c.sources if s in by_path and by_path[s].vector_layer]
+            if "covered" in led and c.generic and vec:
+                kernels.append(f"    Kernel::implemented({rust_str(op)}, Backend::PortableSimd, {rust_str(vec[0])}, {rust_str(test_path(c.generic[0]))}),")
+            elif c.cell == "impossible":
+                kernels.append(f"    Kernel::missing({rust_str(op)}, Backend::PortableSimd, Status::Impossible({rust_str(c.reason)})),")
+            else:
+                kernels.append(f"    Kernel::missing({rust_str(op)}, Backend::PortableSimd, Status::Gap(\"no portable-SIMD kernel\")),")
+    # Runtime-picked variants (the manifest's [[family.variants]]).
+    for fam in load_manifest()["family"]:
+        for v in fam.get("variants", []):
+            spec = f"{v['source']}"
+            if spec not in files:
+                raise SystemExit(f"{fam['id']}: variant source {spec} not found")
+            if not named_test_exists(v["test"], files):
+                raise SystemExit(f"{fam['id']}: variant test {v['test']} not found")
+            for opname in v["ops"]:
+                op = f"{REPO}.{fam['crate']}.{opname}"
+                k = (f"Kernel::implemented({rust_str(op)}, Backend::{REGISTRY_BACKEND[v['backend']]}, "
+                     f"{rust_str('crates/' + spec)}, {rust_str(test_path('crates/' + v['test']))})"
+                     f".with_variant({rust_str(v['variant'])})")
+                if v.get("extensions"):
+                    k += ".with_extensions(&[" + ", ".join("Ext::" + e for e in v["extensions"]) + "])"
+                kernels.append(f"    {k},")
+                used.add("crates/" + spec)
+    return kernels, sorted(used)
+
+
+def marker_files() -> list[str]:
+    out = []
+    for p in sorted(CRATES.rglob("*")):
+        if p.suffix not in (".rs", ".wgsl") or not p.is_file():
+            continue
+        rel = "crates/" + str(p.relative_to(CRATES))
+        if any(x in rel for x in ("/tests/", "/benches/", "/examples/", "/target/")) or rel.endswith(("_tests.rs", "/tests.rs")):
+            continue
+        if p.suffix == ".wgsl" or any(m in p.read_text(errors="ignore") for m in MARKERS):
+            out.append(rel)
+    return out
+
+
+def rustfmt(text: str) -> str:
+    """The text as `cargo fmt` leaves it (the tables are checked by fmt too)."""
+    import subprocess
+
+    done = subprocess.run(["rustfmt", "--edition", "2024", "--emit", "stdout"], input=text,
+                          capture_output=True, text=True, check=True, cwd=ROOT)
+    return done.stdout
+
+
+# Manifest extension names (the first word of each `extensions` entry) as the
+# shared registry's `Ext` sets. Entries with no `Ext` (SSE4.2 CRC32) stay in
+# docs/accel/eidos-candidates.csv only.
+EXT_SETS = {
+    "dotprod": ["Dotprod"], "fp16": ["Fp16"], "i8mm": ["I8mm"], "crc32": ["Crc32"],
+    "sve2": ["Sve2"], "zba": ["Zba"], "zbb": ["Zbb"], "zbs": ["Zbs"],
+    "popcnt": ["Popcnt"], "bmi2": ["Bmi2"], "bmi1": ["Bmi2"], "bmi1/bmi2": ["Bmi2"],
+    "avx512": ["Avx512f"], "avx512bw": ["Avx512bw"], "avx512bw/vnni": ["Avx512bw", "Avx512vnni"],
+    "avx512vbmi": ["Avx512bw"],
+}
+EXT_BACKEND = {"neon": "Neon64", "x86": "X86Avx2", "rvv": "Rvv"}
+
+
+def candidate_sets(fam: dict) -> list[tuple[str, list[str]]]:
+    out: list[tuple[str, list[str]]] = []
+    for b, exts in fam.get("extensions", {}).items():
+        for e in exts:
+            key = e.split(":")[0].split()[0]
+            ext = EXT_SETS.get(key)
+            if ext and (EXT_BACKEND[b], ext) not in out:
+                out.append((EXT_BACKEND[b], ext))
+    return out
+
+
+def render_tables(cells: list[Cell], ops: list[dict], files: dict[str, SourceFile], manifest: dict) -> str:
+    kernels, _ = registry_rows(cells, files)
+    sources = set()
+    for k in kernels:
+        m = re.search(r'Kernel::implemented\("[^"]*", Backend::\w+, "([^"]+)"', k)
+        if m:
+            sources.add(m.group(1))
+    exempt = []
+    for rel in marker_files():
+        if rel in sources:
+            continue
+        fam = next((f for f in manifest["family"]
+                    if any(glob_match(rel[7:], g) for g in f.get("claims", []) + f.get("gpu_claims", []))), None)
+        if fam is None:
+            reason = "unclaimed: add it to a family in docs/accel/eidos-ops.toml"
+        elif fam.get("infrastructure"):
+            reason = f"backend plumbing ({fam['summary']})"
+        else:
+            reason = f"dispatch or helper code of {fam['id']}; its kernels are registered under the family's ops"
+        exempt.append(f"    Exempt {{ path: {rust_str(rel)}, reason: {rust_str(reason)} }},")
+    fams = {f["id"]: f for f in manifest["family"]}
+    op_lines = []
+    for o in ops:
+        name = o["id"].split(".", 2)[2]
+        expr = f"Op::new({rust_str(o['id'])}, {rust_str(o['summary'])}, {rust_str(o['scalar'])})"
+        if name in NOT_PER_ELEMENT:
+            expr += ".not_per_element()"
+        sets = candidate_sets(fams[o["family"]])
+        if sets:
+            expr += ".could_use(&[" + ", ".join(
+                f"(Backend::{b}, &[{', '.join('Ext::' + e for e in exts)}])" for b, exts in sets) + "])"
+        op_lines.append(f"    {expr},")
+    return rustfmt(
+        "// @generated by scripts/accel_inventory.py from docs/accel/eidos-ops.toml and the\n"
+        "// code; do not edit. Regenerate with `scripts/accel_inventory.py write`.\n\n"
+        "use daedalus_accel::{Backend, Exempt, Ext, Kernel, Op, Status};\n\n"
+        f"pub(crate) static OPS: &[Op] = &[\n" + "\n".join(op_lines) + "\n];\n\n"
+        f"pub(crate) static KERNELS: &[Kernel] = &[\n" + "\n".join(kernels) + "\n];\n\n"
+        f"pub(crate) static EXEMPT: &[Exempt] = &[\n" + "\n".join(exempt) + "\n];\n"
+    )
+
+
+def cmd_files(args: argparse.Namespace) -> int:
+    files = scan_crates()
+    for sf in files.values():
+        if sf.is_test:
+            continue
+        ks = kernel_backends(sf)
+        if ks:
+            vec = "\tvector" if sf.vector_layer else ""
+            print(f"{sf.path}\t{sf.lines}\t{','.join(b for b in BACKENDS if b in ks)}{vec}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    sub = parser.add_subparsers(dest="command", required=True)
+    w = sub.add_parser("write")
+    w.add_argument("--csv", action="store_true", help="also write the inventory CSVs under docs/accel/ (planning view)")
+    w.set_defaults(func=cmd_write)
+    sub.add_parser("check").set_defaults(func=cmd_check)
+    sub.add_parser("files").set_defaults(func=cmd_files)
+    sub.add_parser("totals").set_defaults(func=cmd_totals)
+    args = parser.parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

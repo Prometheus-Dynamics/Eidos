@@ -218,58 +218,71 @@ mod tests {
 
     #[test]
     fn path_length_matches_ordered_scalar_sum() {
-        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-        for len in (0..40).chain([63, 64, 65, 200, 1001]) {
-            for spread in [3u32, 50, 4000] {
-                let points: Vec<PointI> = (0..len)
-                    .map(|_| PointI {
-                        x: rng.below(spread) - (spread / 2) as i32,
-                        y: rng.below(spread),
-                    })
-                    .collect();
-                let mut want = 0.0f32;
-                for pair in points.windows(2) {
-                    let dx = (pair[0].x - pair[1].x) as f32;
-                    let dy = (pair[0].y - pair[1].y) as f32;
-                    want += (dx * dx + dy * dy).sqrt();
+        crate::accel::conform(
+            "eidos.contour.contour_perimeter",
+            daedalus_accel::Backend::Neon32,
+            || {
+                let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+                for len in (0..40).chain([63, 64, 65, 200, 1001]) {
+                    for spread in [3u32, 50, 4000] {
+                        let points: Vec<PointI> = (0..len)
+                            .map(|_| PointI {
+                                x: rng.below(spread) - (spread / 2) as i32,
+                                y: rng.below(spread),
+                            })
+                            .collect();
+                        let mut want = 0.0f32;
+                        for pair in points.windows(2) {
+                            let dx = (pair[0].x - pair[1].x) as f32;
+                            let dy = (pair[0].y - pair[1].y) as f32;
+                            want += (dx * dx + dy * dy).sqrt();
+                        }
+                        match open_path_length(&points) {
+                            Some(got) => assert_eq!(got.to_bits(), want.to_bits(), "len={len}"),
+                            None => assert!(len < 2 || !available()),
+                        }
+                    }
                 }
-                match open_path_length(&points) {
-                    Some(got) => assert_eq!(got.to_bits(), want.to_bits(), "len={len}"),
-                    None => assert!(len < 2 || !available()),
-                }
-            }
-        }
+            },
+        );
     }
 
     #[test]
     fn farthest_scan_matches_strict_scan() {
-        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
-        for case in 0..3000 {
-            let len = 1 + rng.below(70) as usize;
-            let spread = if case % 2 == 0 { 4 } else { 3000 };
-            let points: Vec<PointI> = (0..len)
-                .map(|_| PointI {
-                    x: rng.below(spread),
-                    y: rng.below(spread),
-                })
-                .collect();
-            let (dx, dy) = (rng.below(spread) as f32 - 7.0, rng.below(spread) as f32);
-            let line_term = rng.below(spread) as f32 * 3.0 - 11.0;
-            let (mut max, mut index) = (0.0f32, 0usize);
-            for (i, point) in points.iter().enumerate() {
-                let numerator = ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
-                if numerator * numerator > max {
-                    max = numerator * numerator;
-                    index = i;
+        crate::accel::conform(
+            "eidos.contour.approximate_douglas_peucker",
+            daedalus_accel::Backend::Neon32,
+            || {
+                let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+                for case in 0..3000 {
+                    let len = 1 + rng.below(70) as usize;
+                    let spread = if case % 2 == 0 { 4 } else { 3000 };
+                    let points: Vec<PointI> = (0..len)
+                        .map(|_| PointI {
+                            x: rng.below(spread),
+                            y: rng.below(spread),
+                        })
+                        .collect();
+                    let (dx, dy) = (rng.below(spread) as f32 - 7.0, rng.below(spread) as f32);
+                    let line_term = rng.below(spread) as f32 * 3.0 - 11.0;
+                    let (mut max, mut index) = (0.0f32, 0usize);
+                    for (i, point) in points.iter().enumerate() {
+                        let numerator =
+                            ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
+                        if numerator * numerator > max {
+                            max = numerator * numerator;
+                            index = i;
+                        }
+                    }
+                    match farthest_from_line(&points, dx, dy, line_term) {
+                        Some((got, at)) => {
+                            assert_eq!(got.to_bits(), max.to_bits(), "case {case}");
+                            assert_eq!(at, index, "case {case}");
+                        }
+                        None => assert!(!available()),
+                    }
                 }
-            }
-            match farthest_from_line(&points, dx, dy, line_term) {
-                Some((got, at)) => {
-                    assert_eq!(got.to_bits(), max.to_bits(), "case {case}");
-                    assert_eq!(at, index, "case {case}");
-                }
-                None => assert!(!available()),
-            }
-        }
+            },
+        );
     }
 }

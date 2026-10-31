@@ -341,58 +341,64 @@ mod tests {
 
     #[test]
     fn column_sum_updates_match_scalar() {
-        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-        for &n in &LENGTHS {
-            for _ in 0..8 {
-                let add = rng.bytes(n + 3);
-                let sub = rng.bytes(n + 3);
-                let base: Vec<u16> = (0..n).map(|_| rng.next() as u16).collect();
+        crate::accel::conform(
+            "eidos.mask.threshold_adaptive_mean",
+            daedalus_accel::Backend::Rvv,
+            || {
+                let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+                for &n in &LENGTHS {
+                    for _ in 0..8 {
+                        let add = rng.bytes(n + 3);
+                        let sub = rng.bytes(n + 3);
+                        let base: Vec<u16> = (0..n).map(|_| rng.next() as u16).collect();
 
-                let mut got = base.clone();
-                let done = add_u8_to_u16_row(&add, 1, &mut got);
-                let mut want = base.clone();
-                for x in 0..n {
-                    want[x] = want[x].wrapping_add(u16::from(add[x]));
-                }
-                if available() {
-                    assert_eq!(done, n);
-                    assert_eq!(got, want, "add n={n}");
-                } else {
-                    assert_eq!(done, 0);
-                    assert_eq!(got, base);
-                }
+                        let mut got = base.clone();
+                        let done = add_u8_to_u16_row(&add, 1, &mut got);
+                        let mut want = base.clone();
+                        for x in 0..n {
+                            want[x] = want[x].wrapping_add(u16::from(add[x]));
+                        }
+                        if available() {
+                            assert_eq!(done, n);
+                            assert_eq!(got, want, "add n={n}");
+                        } else {
+                            assert_eq!(done, 0);
+                            assert_eq!(got, base);
+                        }
 
-                let mut got = base.clone();
-                let done = add_sub_u8_rows_to_u16_row(&add, &sub, 1, &mut got);
-                let mut want = base.clone();
-                for x in 0..n {
-                    want[x] = want[x]
-                        .wrapping_add(u16::from(add[x]))
-                        .wrapping_sub(u16::from(sub[x]));
-                }
-                if available() {
-                    assert_eq!(done, n);
-                    assert_eq!(got, want, "add_sub n={n}");
-                } else {
-                    assert_eq!(done, 0);
-                    assert_eq!(got, base);
-                }
+                        let mut got = base.clone();
+                        let done = add_sub_u8_rows_to_u16_row(&add, &sub, 1, &mut got);
+                        let mut want = base.clone();
+                        for x in 0..n {
+                            want[x] = want[x]
+                                .wrapping_add(u16::from(add[x]))
+                                .wrapping_sub(u16::from(sub[x]));
+                        }
+                        if available() {
+                            assert_eq!(done, n);
+                            assert_eq!(got, want, "add_sub n={n}");
+                        } else {
+                            assert_eq!(done, 0);
+                            assert_eq!(got, base);
+                        }
 
-                let mut got = base.clone();
-                let done = subtract_u8_from_u16_row(&sub, 1, &mut got);
-                let mut want = base.clone();
-                for x in 0..n {
-                    want[x] = want[x].wrapping_sub(u16::from(sub[x]));
+                        let mut got = base.clone();
+                        let done = subtract_u8_from_u16_row(&sub, 1, &mut got);
+                        let mut want = base.clone();
+                        for x in 0..n {
+                            want[x] = want[x].wrapping_sub(u16::from(sub[x]));
+                        }
+                        if available() {
+                            assert_eq!(done, n);
+                            assert_eq!(got, want, "subtract n={n}");
+                        } else {
+                            assert_eq!(done, 0);
+                            assert_eq!(got, base);
+                        }
+                    }
                 }
-                if available() {
-                    assert_eq!(done, n);
-                    assert_eq!(got, want, "subtract n={n}");
-                } else {
-                    assert_eq!(done, 0);
-                    assert_eq!(got, base);
-                }
-            }
-        }
+            },
+        );
     }
 
     #[test]
@@ -407,45 +413,51 @@ mod tests {
 
     #[test]
     fn interior_bytes_match_scalar_window_rule() {
-        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
-        for &n in &LENGTHS {
-            for _ in 0..16 {
-                // A radius-3 window is seven columns over `vertical` rows, so
-                // `count` is 7..=49 and each column sum is at most 255 * 7.
-                let vertical = 1 + rng.below(7);
-                let count = (7 * vertical) as u16;
-                let half = count / 2;
-                let src = rng.bytes(n);
-                let sums: Vec<u16> = (0..n + 6)
-                    .map(|_| rng.below(vertical * 255) as u16)
-                    .collect();
-                let (raise, lower) = if rng.below(2) == 0 {
-                    (rng.next() as u16, 0)
-                } else {
-                    (0, rng.next() as u16)
-                };
-                let invert = rng.below(2) as u8;
+        crate::accel::conform(
+            "eidos.mask.threshold_adaptive_mean",
+            daedalus_accel::Backend::Rvv,
+            || {
+                let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+                for &n in &LENGTHS {
+                    for _ in 0..16 {
+                        // A radius-3 window is seven columns over `vertical` rows, so
+                        // `count` is 7..=49 and each column sum is at most 255 * 7.
+                        let vertical = 1 + rng.below(7);
+                        let count = (7 * vertical) as u16;
+                        let half = count / 2;
+                        let src = rng.bytes(n);
+                        let sums: Vec<u16> = (0..n + 6)
+                            .map(|_| rng.below(vertical * 255) as u16)
+                            .collect();
+                        let (raise, lower) = if rng.below(2) == 0 {
+                            (rng.next() as u16, 0)
+                        } else {
+                            (0, rng.next() as u16)
+                        };
+                        let invert = rng.below(2) as u8;
 
-                let mut got = vec![0xa5u8; n];
-                let handled = radius3_interior_bytes(
-                    &src, &sums, count, half, raise, lower, invert, &mut got,
-                );
-                if !available() {
-                    assert!(!handled);
-                    assert!(got.iter().all(|&b| b == 0xa5));
-                    continue;
+                        let mut got = vec![0xa5u8; n];
+                        let handled = radius3_interior_bytes(
+                            &src, &sums, count, half, raise, lower, invert, &mut got,
+                        );
+                        if !available() {
+                            assert!(!handled);
+                            assert!(got.iter().all(|&b| b == 0xa5));
+                            continue;
+                        }
+                        assert!(handled);
+                        for k in 0..n {
+                            let window: u16 = sums[k..k + 7].iter().sum::<u16>() + half;
+                            let threshold = (u16::from(src[k]) * count)
+                                .saturating_add(raise)
+                                .saturating_sub(lower);
+                            let want = u8::from(window < threshold) ^ invert;
+                            assert_eq!(got[k], want, "n={n} k={k} count={count}");
+                        }
+                    }
                 }
-                assert!(handled);
-                for k in 0..n {
-                    let window: u16 = sums[k..k + 7].iter().sum::<u16>() + half;
-                    let threshold = (u16::from(src[k]) * count)
-                        .saturating_add(raise)
-                        .saturating_sub(lower);
-                    let want = u8::from(window < threshold) ^ invert;
-                    assert_eq!(got[k], want, "n={n} k={k} count={count}");
-                }
-            }
-        }
+            },
+        );
     }
 
     /// The scalar `pack_bytes_to_bits` rule on each 64-byte group: bit `i` is
@@ -464,30 +476,36 @@ mod tests {
 
     #[test]
     fn pack_words_match_scalar_bit_pack() {
-        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
-        for groups in 0..=4usize {
-            for round in 0..24 {
-                // Half the rounds are 0/1 bytes as the threshold writes them,
-                // the rest arbitrary bytes (only the low bit counts).
-                let bytes: Vec<u8> = if round % 2 == 0 {
-                    (0..groups * 64).map(|_| rng.below(2) as u8).collect()
-                } else {
-                    rng.bytes(groups * 64)
-                };
-                let mut words = vec![0xdead_beef_u64; groups];
-                let handled = pack_bytes_to_words(&bytes, &mut words);
-                if !available() {
-                    assert!(!handled || groups == 0);
-                    assert!(words.iter().all(|&w| w == 0xdead_beef) || groups == 0);
-                    continue;
+        crate::accel::conform(
+            "eidos.mask.threshold_adaptive_mean",
+            daedalus_accel::Backend::Rvv,
+            || {
+                let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+                for groups in 0..=4usize {
+                    for round in 0..24 {
+                        // Half the rounds are 0/1 bytes as the threshold writes them,
+                        // the rest arbitrary bytes (only the low bit counts).
+                        let bytes: Vec<u8> = if round % 2 == 0 {
+                            (0..groups * 64).map(|_| rng.below(2) as u8).collect()
+                        } else {
+                            rng.bytes(groups * 64)
+                        };
+                        let mut words = vec![0xdead_beef_u64; groups];
+                        let handled = pack_bytes_to_words(&bytes, &mut words);
+                        if !available() {
+                            assert!(!handled || groups == 0);
+                            assert!(words.iter().all(|&w| w == 0xdead_beef) || groups == 0);
+                            continue;
+                        }
+                        assert!(handled);
+                        assert_eq!(
+                            words,
+                            pack_reference(&bytes),
+                            "groups={groups} round={round}"
+                        );
+                    }
                 }
-                assert!(handled);
-                assert_eq!(
-                    words,
-                    pack_reference(&bytes),
-                    "groups={groups} round={round}"
-                );
-            }
-        }
+            },
+        );
     }
 }

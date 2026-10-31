@@ -25,6 +25,9 @@ echo "==> Checking file sizes"
 echo "==> Checking for downstream names"
 "$root_dir/scripts/check-standalone-names.sh"
 
+echo "==> Checking the acceleration inventory (every SIMD/GPU kernel file has a row)"
+python3 "$root_dir/scripts/accel_inventory.py" check
+
 echo "==> Running clippy"
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 

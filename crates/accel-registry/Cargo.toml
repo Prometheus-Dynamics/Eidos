@@ -1,0 +1,18 @@
+[package]
+name = "eidos-accel-registry"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+rust-version.workspace = true
+description = "Eidos's tables in the shared acceleration inventory (daedalus-accel): every accelerated op, per backend."
+publish = false
+
+[dependencies]
+# The shared inventory types. Only this crate and the op crates' tests use
+# it; no library crate depends on it.
+daedalus-accel = { workspace = true }
+
+[lints]
+workspace = true

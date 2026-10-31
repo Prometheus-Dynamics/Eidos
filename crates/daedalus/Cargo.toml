@@ -38,6 +38,8 @@ thiserror.workspace = true
 serde_json = { version = "1.0.149", default-features = false, features = ["alloc"], optional = true }
 
 [dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
 # `alloc` only, like Daedalus: `std` would change the features of a crate
 # `FrameLease` depends on, so the test host's frame type would differ from
 # the one in the separately built plugin library (`tests/dylib_load.rs`).

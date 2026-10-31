@@ -508,6 +508,7 @@ mod tests {
 
     #[test]
     fn neon_adaptive_mean_radius3_row_matches_scalar_prefix() {
+        crate::accel::conform("eidos.mask.threshold_adaptive_mean", daedalus_accel::Backend::Neon64, || {
         for stride in [1, 2] {
             for width in [0, 1, 2, 6, 7, 8, 15, 16, 17, 31, 32, 33, 65, 1920] {
                 let src = row(width, stride, 37);
@@ -533,6 +534,7 @@ mod tests {
                 assert_eq!(actual, expected, "stride {stride} width {width}");
             }
         }
+    });
     }
 
     #[test]

@@ -233,48 +233,55 @@ mod tests {
 
     #[test]
     fn extreme_indices_match_the_scalar_passes() {
-        let mut state = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next = |bound: u64| {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state % bound
-        };
-        for case in 0..3000 {
-            let len = 1 + next(80) as usize;
-            let points: Vec<PointI> = (0..len)
-                .map(|_| {
-                    // Small spreads for ties; a few saturating extremes.
-                    let spread = if case % 3 == 0 { 5 } else { 2000 };
-                    let wide = case % 17 == 0 && next(4) == 0;
-                    PointI {
-                        x: if wide {
-                            i32::MAX - next(3) as i32
-                        } else {
-                            next(spread) as i32 - 1000
-                        },
-                        y: if wide {
-                            i32::MIN + next(3) as i32
-                        } else {
-                            next(spread) as i32
-                        },
+        crate::accel::conform(
+            "eidos.contour.contour_area_and_hull",
+            daedalus_accel::Backend::Neon32,
+            || {
+                let mut state = 0x9e37_79b9_7f4a_7c15u64;
+                let mut next = |bound: u64| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state % bound
+                };
+                for case in 0..3000 {
+                    let len = 1 + next(80) as usize;
+                    let points: Vec<PointI> = (0..len)
+                        .map(|_| {
+                            // Small spreads for ties; a few saturating extremes.
+                            let spread = if case % 3 == 0 { 5 } else { 2000 };
+                            let wide = case % 17 == 0 && next(4) == 0;
+                            PointI {
+                                x: if wide {
+                                    i32::MAX - next(3) as i32
+                                } else {
+                                    next(spread) as i32 - 1000
+                                },
+                                y: if wide {
+                                    i32::MIN + next(3) as i32
+                                } else {
+                                    next(spread) as i32
+                                },
+                            }
+                        })
+                        .collect();
+                    let sum = |p: &PointI| p.x.saturating_add(p.y);
+                    let diff = |p: &PointI| p.x.saturating_sub(p.y);
+                    let keys: [&dyn Fn(&PointI) -> i32; 4] = [&|p| p.x, &|p| p.y, &sum, &diff];
+                    let mut want = [0u32; 8];
+                    for (k, key) in keys.iter().enumerate() {
+                        let low = points.iter().map(key).min().unwrap();
+                        let high = points.iter().map(key).max().unwrap();
+                        want[2 * k] = points.iter().position(|p| key(p) == low).unwrap() as u32;
+                        want[2 * k + 1] =
+                            points.iter().position(|p| key(p) == high).unwrap() as u32;
                     }
-                })
-                .collect();
-            let sum = |p: &PointI| p.x.saturating_add(p.y);
-            let diff = |p: &PointI| p.x.saturating_sub(p.y);
-            let keys: [&dyn Fn(&PointI) -> i32; 4] = [&|p| p.x, &|p| p.y, &sum, &diff];
-            let mut want = [0u32; 8];
-            for (k, key) in keys.iter().enumerate() {
-                let low = points.iter().map(key).min().unwrap();
-                let high = points.iter().map(key).max().unwrap();
-                want[2 * k] = points.iter().position(|p| key(p) == low).unwrap() as u32;
-                want[2 * k + 1] = points.iter().position(|p| key(p) == high).unwrap() as u32;
-            }
-            match extreme_indices(&points) {
-                Some(got) => assert_eq!(got, want, "case {case} {points:?}"),
-                None => assert!(!available()),
-            }
-        }
+                    match extreme_indices(&points) {
+                        Some(got) => assert_eq!(got, want, "case {case} {points:?}"),
+                        None => assert!(!available()),
+                    }
+                }
+            },
+        );
     }
 }

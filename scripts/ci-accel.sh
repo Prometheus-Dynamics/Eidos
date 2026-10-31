@@ -1,0 +1,200 @@
+#!/usr/bin/env bash
+# The acceleration lanes: runs the crates' tests once per backend with the
+# conformance evidence on (daedalus_accel::conform appends JSON lines to
+# ACCEL_RESULTS_DIR), dumps the Eidos registry (eidos-accel-registry), and
+# renders docs/backend-matrix.{md,csv} with Daedalus's `accel-matrix`.
+#
+#   scripts/ci-accel.sh OUT_DIR [LANE...]
+#
+# Lanes (default: all):
+#   x86           host x86_64, the crate's std/simd/x86 features
+#   aarch64       qemu-aarch64, std,neon,simd
+#   armv7         qemu-arm -cpu cortex-a7, std,neon, built with +neon:
+#                 daedalus-accel's conform counts ARMv7 NEON (and RVV) only
+#                 when the target feature is in the rustflags (stable `cfg`
+#                 cannot see it there), and Eidos's kernels detect NEON at run
+#                 time (EIDOS_ARMV7_NEON=1)
+#   rvv128 rvv256 rvv512
+#                 qemu-riscv64 -cpu rv64,v=true,vlen=N, std,rvv, built with +v
+#                 (crates with an `rvv` feature)
+#   gpu           eidos-daedalus backend conformance with `gpu` on lavapipe
+#                 (Mesa's CPU Vulkan driver; the default adapter if it is missing)
+#   render        the registry dump and docs/backend-matrix.{md,csv}
+#
+# CRATES (env) narrows the crates of the CPU lanes (default: every crate with
+# a `neon` feature). ACCEL_MATRIX (env) is the accel-matrix binary; without it
+# the render lane installs it from the pinned Daedalus rev into OUT_DIR. A lane
+# whose toolchain (target, qemu, linker) is missing is skipped with a note;
+# its cells stay untested. Each lane's test log is OUT_DIR/<lane>.log and its
+# evidence OUT_DIR/results/<lane>/.
+set -uo pipefail
+
+root_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root_dir"
+
+out="${1:?usage: ci-accel.sh OUT_DIR [LANE...]}"
+shift
+mkdir -p "$out"
+out="$(cd "$out" && pwd)"
+lanes=("$@")
+if [[ ${#lanes[@]} -eq 0 ]]; then
+    lanes=(x86 aarch64 armv7 rvv128 rvv256 rvv512 gpu render)
+fi
+accel_rev="$(sed -n 's/^daedalus-accel = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)"
+
+if [[ -n "${CRATES:-}" ]]; then
+    read -r -a crates <<<"$CRATES"
+else
+    crates=()
+    for toml in crates/*/Cargo.toml; do
+        name="$(basename "$(dirname "$toml")")"
+        case "$name" in benches | nostd-smoke | daedalus | daedalus-plugin | eidos) continue ;; esac
+        grep -q '^neon *=' "$toml" && crates+=("eidos-$name")
+    done
+fi
+
+# The kernels as shipped: opt-level 3 with no overflow checks or debug
+# assertions (a dev build does not vectorise, and the asm check counts packed
+# instructions only), without debug info.
+export CARGO_PROFILE_TEST_OPT_LEVEL="${CARGO_PROFILE_TEST_OPT_LEVEL:-3}"
+export CARGO_PROFILE_TEST_OVERFLOW_CHECKS="${CARGO_PROFILE_TEST_OVERFLOW_CHECKS:-false}"
+export CARGO_PROFILE_TEST_DEBUG_ASSERTIONS="${CARGO_PROFILE_TEST_DEBUG_ASSERTIONS:-false}"
+export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-false}"
+export CARGO_PROFILE_DEV_OPT_LEVEL="${CARGO_PROFILE_DEV_OPT_LEVEL:-3}"
+export CARGO_PROFILE_DEV_OVERFLOW_CHECKS="${CARGO_PROFILE_DEV_OVERFLOW_CHECKS:-false}"
+export CARGO_PROFILE_DEV_DEBUG_ASSERTIONS="${CARGO_PROFILE_DEV_DEBUG_ASSERTIONS:-false}"
+export CARGO_PROFILE_DEV_DEBUG="${CARGO_PROFILE_DEV_DEBUG:-false}"
+export ACCEL_REV="${ACCEL_REV:-$(git rev-parse --short HEAD 2>/dev/null)}"
+
+has() { grep -q "^$2 *=" "crates/${1#eidos-}/Cargo.toml"; }
+features_of() {
+    local c="$1" f=()
+    shift
+    for feature in "$@"; do has "$c" "$feature" && f+=("$feature"); done
+    local IFS=,
+    echo "${f[*]}"
+}
+target_installed() { rustup target list --installed 2>/dev/null | grep -qx "$1"; }
+
+fail=0
+# run LANE CRATE CARGO_SUBCOMMAND ARGS...: one crate's tests, evidence into the lane's dir.
+run() {
+    local lane="$1" crate="$2"
+    shift 2
+    echo "### $lane $crate: cargo $*" | tee -a "$out/$lane.log"
+    local start status
+    start=$(wc -l <"$out/$lane.log")
+    ACCEL_RESULTS_DIR="$out/results/$lane" cargo "$1" -p "$crate" "${@:2}" >>"$out/$lane.log" 2>&1
+    status=$?
+    tail -n +"$((start + 1))" "$out/$lane.log" | grep -E '^test result|FAILED' || true
+    if [[ $status -ne 0 ]]; then
+        echo "LANE-FAILED $lane $crate" | tee -a "$out/$lane.log"
+        fail=$((fail + 1))
+    fi
+}
+
+lane_x86() {
+    export ACCEL_TARGET=x86_64-unknown-linux-gnu ACCEL_RUNNER=native
+    for c in "${crates[@]}"; do
+        run x86 "$c" test --no-default-features --features "$(features_of "$c" std simd x86)"
+    done
+}
+
+lane_aarch64() {
+    local t=aarch64-unknown-linux-musl
+    if ! target_installed $t || ! command -v qemu-aarch64-static >/dev/null; then
+        echo "LANE-SKIPPED aarch64: $t or qemu-aarch64-static missing" | tee -a "$out/aarch64.log"
+        return
+    fi
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=qemu-aarch64-static
+    export ACCEL_TARGET=$t ACCEL_RUNNER=qemu-aarch64
+    for c in "${crates[@]}"; do
+        run aarch64 "$c" test --target $t --no-default-features --features "$(features_of "$c" std neon simd)"
+    done
+}
+
+lane_armv7() {
+    local t=armv7-unknown-linux-musleabihf
+    if ! target_installed $t || ! command -v qemu-arm-static >/dev/null; then
+        echo "LANE-SKIPPED armv7: $t or qemu-arm-static missing" | tee -a "$out/armv7.log"
+        return
+    fi
+    export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUSTFLAGS="-C linker=rust-lld -C linker-flavor=ld.lld -C target-feature=+neon"
+    export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABIHF_RUNNER="$root_dir/scripts/qemu-arm.sh"
+    export ACCEL_TARGET=$t ACCEL_RUNNER="qemu-arm cortex-a7"
+    for c in "${crates[@]}"; do
+        ARM_QEMU_CPU=cortex-a7 EIDOS_ARMV7_NEON=1 ARM_EXPECT_NEON=1 \
+            run armv7 "$c" test --target $t --no-default-features --features "$(features_of "$c" std neon)"
+    done
+}
+
+lane_rvv() {
+    local vlen="$1" lane="rvv$1" t=riscv64gc-unknown-linux-musl
+    if ! target_installed $t || ! command -v qemu-riscv64-static >/dev/null; then
+        echo "LANE-SKIPPED $lane: $t or qemu-riscv64-static missing" | tee -a "$out/$lane.log"
+        return
+    fi
+    # rust-lld cannot link the musl startup objects for riscv64; zig cc can.
+    local linker="${RISCV64_MUSL_LINKER:-}"
+    if [[ -z "$linker" ]]; then
+        if ! command -v zig >/dev/null; then
+            echo "LANE-SKIPPED $lane: no riscv64 musl linker (set RISCV64_MUSL_LINKER or install zig)" | tee -a "$out/$lane.log"
+            return
+        fi
+        linker="$out/riscv64-musl-cc"
+        printf '#!/bin/sh\nexec zig cc -target riscv64-linux-musl "$@"\n' >"$linker"
+        chmod +x "$linker"
+    fi
+    export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_LINKER="$linker"
+    export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUSTFLAGS="-C target-feature=+v"
+    export CARGO_TARGET_RISCV64GC_UNKNOWN_LINUX_MUSL_RUNNER="$root_dir/scripts/qemu-riscv64.sh"
+    export ACCEL_TARGET=$t ACCEL_RUNNER="qemu-riscv64 vlen=$vlen"
+    for c in "${crates[@]}"; do
+        has "$c" rvv || continue
+        RVV_QEMU_CPU="rv64,v=true,vlen=$vlen" RVV_EXPECT_V=1 \
+            run "$lane" "$c" test --target $t --no-default-features --features "$(features_of "$c" std rvv)"
+    done
+}
+
+lane_gpu() {
+    local icd
+    icd="$(ls /usr/share/vulkan/icd.d/lvp_icd.*x86_64*.json 2>/dev/null | head -1)"
+    if [[ -n "$icd" ]]; then
+        export VK_ICD_FILENAMES="$icd" VK_DRIVER_FILES="$icd"
+    else
+        echo "note: lavapipe ICD not found; the conformance test uses the default adapter" | tee -a "$out/gpu.log"
+    fi
+    export ACCEL_TARGET=x86_64-unknown-linux-gnu ACCEL_RUNNER=native
+    run gpu eidos-daedalus test --features gpu --test backend_conformance -- --nocapture
+    # The conformance test passes without an adapter (it skips the GPU
+    # variants, and records nothing for them).
+    grep -q '^conformance gpu adapter' "$out/gpu.log" || echo "LANE-SKIPPED gpu: no Vulkan adapter" | tee -a "$out/gpu.log"
+}
+
+lane_render() {
+    ACCEL_REGISTRY_OUT="$out/registry.json" cargo test -q -p eidos-accel-registry >>"$out/render.log" 2>&1 \
+        || { echo "LANE-FAILED render: registry dump" | tee -a "$out/render.log"; fail=$((fail + 1)); return; }
+    local matrix="${ACCEL_MATRIX:-}"
+    if [[ -z "$matrix" ]]; then
+        matrix="$out/accel/bin/accel-matrix"
+        [[ -x "$matrix" ]] || cargo install -q --git https://github.com/Prometheus-Dynamics/Daedalus.git \
+            --rev "$accel_rev" daedalus-accel --features generator --root "$out/accel" >>"$out/render.log" 2>&1
+    fi
+    local args=(render --registry "$out/registry.json" --scan . --out docs/)
+    mkdir -p "$out/results"
+    args+=(--results "$out/results") # every lane's evidence (read recursively)
+    [[ -f docs/backend-matrix.csv ]] && args+=(--baseline docs/backend-matrix.csv)
+    "$matrix" "${args[@]}" 2>&1 | tee -a "$out/render.log"
+    [[ ${PIPESTATUS[0]} -eq 0 ]] || { echo "LANE-FAILED render" | tee -a "$out/render.log"; fail=$((fail + 1)); }
+}
+
+for lane in "${lanes[@]}"; do
+    case "$lane" in
+        x86 | aarch64 | armv7 | gpu | render) : >"$out/$lane.log"; "lane_$lane" ;;
+        rvv128 | rvv256 | rvv512) : >"$out/$lane.log"; lane_rvv "${lane#rvv}" ;;
+        *) echo "unknown lane $lane" >&2; exit 2 ;;
+    esac
+done
+echo "ACCEL_DONE fail=$fail"
+exit $((fail > 0))

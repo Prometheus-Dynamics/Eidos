@@ -21,6 +21,8 @@ pub(crate) const MASK_FORMATS: [eidos_core::FourCc; 2] =
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+#[cfg(test)]
+mod accel;
 mod bitmask_runs;
 mod byte_component_prune;
 mod byte_component_roi;

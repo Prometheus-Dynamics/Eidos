@@ -142,6 +142,7 @@ mod tests {
 
     #[test]
     fn x86_adaptive_mean_radius3_row_matches_scalar_prefix() {
+        crate::accel::conform("eidos.mask.threshold_adaptive_mean", daedalus_accel::Backend::X86Avx2, || {
         if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
             return;
         }
@@ -170,6 +171,7 @@ mod tests {
                 assert_eq!(actual, expected, "stride {stride} width {width}");
             }
         }
+    });
     }
 
     #[test]

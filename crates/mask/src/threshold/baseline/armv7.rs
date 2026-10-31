@@ -452,40 +452,46 @@ mod tests {
 
     #[test]
     fn column_sum_updates_match_scalar() {
-        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-        for stride in [1usize, 2] {
-            for &n in &LENGTHS {
-                for _ in 0..4 {
-                    let add = rng.bytes(n * stride + 3);
-                    let sub = rng.bytes(n * stride + 3);
-                    let base: Vec<u16> = (0..n).map(|_| rng.next() as u16).collect();
-                    check_sums(
-                        &base,
-                        n,
-                        |s| add_u8_to_u16_row(&add, stride, s),
-                        |x, s| s.wrapping_add(u16::from(add[x * stride])),
-                        "add",
-                    );
-                    check_sums(
-                        &base,
-                        n,
-                        |s| add_sub_u8_rows_to_u16_row(&add, &sub, stride, s),
-                        |x, s| {
-                            s.wrapping_add(u16::from(add[x * stride]))
-                                .wrapping_sub(u16::from(sub[x * stride]))
-                        },
-                        "add_sub",
-                    );
-                    check_sums(
-                        &base,
-                        n,
-                        |s| subtract_u8_from_u16_row(&sub, stride, s),
-                        |x, s| s.wrapping_sub(u16::from(sub[x * stride])),
-                        "subtract",
-                    );
+        crate::accel::conform(
+            "eidos.mask.threshold_adaptive_mean",
+            daedalus_accel::Backend::Neon32,
+            || {
+                let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+                for stride in [1usize, 2] {
+                    for &n in &LENGTHS {
+                        for _ in 0..4 {
+                            let add = rng.bytes(n * stride + 3);
+                            let sub = rng.bytes(n * stride + 3);
+                            let base: Vec<u16> = (0..n).map(|_| rng.next() as u16).collect();
+                            check_sums(
+                                &base,
+                                n,
+                                |s| add_u8_to_u16_row(&add, stride, s),
+                                |x, s| s.wrapping_add(u16::from(add[x * stride])),
+                                "add",
+                            );
+                            check_sums(
+                                &base,
+                                n,
+                                |s| add_sub_u8_rows_to_u16_row(&add, &sub, stride, s),
+                                |x, s| {
+                                    s.wrapping_add(u16::from(add[x * stride]))
+                                        .wrapping_sub(u16::from(sub[x * stride]))
+                                },
+                                "add_sub",
+                            );
+                            check_sums(
+                                &base,
+                                n,
+                                |s| subtract_u8_from_u16_row(&sub, stride, s),
+                                |x, s| s.wrapping_sub(u16::from(sub[x * stride])),
+                                "subtract",
+                            );
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 
     #[test]
@@ -500,78 +506,94 @@ mod tests {
 
     #[test]
     fn interior_bytes_match_scalar_window_rule() {
-        let mut rng = Rng(0x2545_f491_4f6c_dd1d);
-        for stride in [1usize, 2] {
-            for &n in &LENGTHS {
-                for _ in 0..8 {
-                    // A radius-3 window is seven columns over `vertical` rows,
-                    // so `count` is 7..=49 and each column sum at most 255 * 7.
-                    let vertical = 1 + rng.below(7);
-                    let count = (7 * vertical) as u16;
-                    let half = count / 2;
-                    let src = rng.bytes(n * stride);
-                    let sums: Vec<u16> = (0..n + 6)
-                        .map(|_| rng.below(vertical * 255 + 1) as u16)
-                        .collect();
-                    let shift = (rng.below(40) as i32 - 20) * i32::from(count);
-                    let (raise, lower) = if shift >= 0 {
-                        (shift as u16, 0)
-                    } else {
-                        (0, (-shift) as u16)
-                    };
-                    for invert in [0u8, 1] {
-                        let want: Vec<u8> = (0..n)
-                            .map(|k| {
-                                let window = sums[k..k + 7].iter().sum::<u16>() + half;
-                                let threshold = (u16::from(src[k * stride]) * count)
-                                    .saturating_add(raise)
-                                    .saturating_sub(lower);
-                                u8::from(window < threshold) ^ invert
-                            })
-                            .collect();
-                        let mut got = vec![0xAAu8; n];
-                        let done = radius3_interior_bytes(
-                            &src, stride, &sums, count, half, raise, lower, invert, &mut got,
-                        );
-                        assert_eq!(done, if available() { n & !7 } else { 0 });
-                        assert_eq!(&got[..done], &want[..done], "n={n} stride={stride}");
-                        assert!(got[done..].iter().all(|&b| b == 0xAA), "wrote past {done}");
+        crate::accel::conform(
+            "eidos.mask.threshold_adaptive_mean",
+            daedalus_accel::Backend::Neon32,
+            || {
+                let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+                for stride in [1usize, 2] {
+                    for &n in &LENGTHS {
+                        for _ in 0..8 {
+                            // A radius-3 window is seven columns over `vertical` rows,
+                            // so `count` is 7..=49 and each column sum at most 255 * 7.
+                            let vertical = 1 + rng.below(7);
+                            let count = (7 * vertical) as u16;
+                            let half = count / 2;
+                            let src = rng.bytes(n * stride);
+                            let sums: Vec<u16> = (0..n + 6)
+                                .map(|_| rng.below(vertical * 255 + 1) as u16)
+                                .collect();
+                            let shift = (rng.below(40) as i32 - 20) * i32::from(count);
+                            let (raise, lower) = if shift >= 0 {
+                                (shift as u16, 0)
+                            } else {
+                                (0, (-shift) as u16)
+                            };
+                            for invert in [0u8, 1] {
+                                let want: Vec<u8> = (0..n)
+                                    .map(|k| {
+                                        let window = sums[k..k + 7].iter().sum::<u16>() + half;
+                                        let threshold = (u16::from(src[k * stride]) * count)
+                                            .saturating_add(raise)
+                                            .saturating_sub(lower);
+                                        u8::from(window < threshold) ^ invert
+                                    })
+                                    .collect();
+                                let mut got = vec![0xAAu8; n];
+                                let done = radius3_interior_bytes(
+                                    &src, stride, &sums, count, half, raise, lower, invert,
+                                    &mut got,
+                                );
+                                assert_eq!(done, if available() { n & !7 } else { 0 });
+                                assert_eq!(&got[..done], &want[..done], "n={n} stride={stride}");
+                                assert!(
+                                    got[done..].iter().all(|&b| b == 0xAA),
+                                    "wrote past {done}"
+                                );
+                            }
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
     }
 
     #[test]
     fn pack_matches_scalar_bit_layout() {
-        let mut rng = Rng(0x1234_5678_9abc_def1);
-        for groups in 0..5usize {
-            for _ in 0..16 {
-                // 0/1 bytes as the threshold writes them, and arbitrary bytes
-                // (only the low bit counts).
-                for arbitrary in [false, true] {
-                    let bytes: Vec<u8> = (0..groups * 64)
-                        .map(|_| {
-                            let b = rng.next() as u8;
-                            if arbitrary { b } else { b & 1 }
-                        })
-                        .collect();
-                    let want: Vec<u64> = bytes
-                        .chunks_exact(64)
-                        .map(|g| {
-                            g.iter()
-                                .enumerate()
-                                .fold(0u64, |w, (i, &b)| w | (u64::from(b & 1) << i))
-                        })
-                        .collect();
-                    let mut got = vec![0x5555_5555_5555_5555u64; groups];
-                    let packed = pack_bytes_to_words(&bytes, &mut got);
-                    assert_eq!(packed, available() || groups == 0);
-                    if packed {
-                        assert_eq!(got, want, "groups={groups}");
+        crate::accel::conform(
+            "eidos.mask.threshold_adaptive_mean",
+            daedalus_accel::Backend::Neon32,
+            || {
+                let mut rng = Rng(0x1234_5678_9abc_def1);
+                for groups in 0..5usize {
+                    for _ in 0..16 {
+                        // 0/1 bytes as the threshold writes them, and arbitrary bytes
+                        // (only the low bit counts).
+                        for arbitrary in [false, true] {
+                            let bytes: Vec<u8> = (0..groups * 64)
+                                .map(|_| {
+                                    let b = rng.next() as u8;
+                                    if arbitrary { b } else { b & 1 }
+                                })
+                                .collect();
+                            let want: Vec<u64> = bytes
+                                .chunks_exact(64)
+                                .map(|g| {
+                                    g.iter()
+                                        .enumerate()
+                                        .fold(0u64, |w, (i, &b)| w | (u64::from(b & 1) << i))
+                                })
+                                .collect();
+                            let mut got = vec![0x5555_5555_5555_5555u64; groups];
+                            let packed = pack_bytes_to_words(&bytes, &mut got);
+                            assert_eq!(packed, available() || groups == 0);
+                            if packed {
+                                assert_eq!(got, want, "groups={groups}");
+                            }
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
     }
 }

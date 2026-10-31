@@ -206,32 +206,42 @@ mod tests {
 
     #[test]
     fn farthest_matches_the_scalar_scan() {
-        let mut rng = Rng(0x4d59_5dd1_2f0b_7a13);
-        for len in [1usize, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 33, 100, 257, 1000] {
-            for round in 0..40 {
-                // Coarse coordinates make equal values (ties) common, which
-                // is where the first-index rule matters.
-                let span = if round % 2 == 0 { 6 } else { 4000 };
-                let points: Vec<PointI> = (0..len)
-                    .map(|_| PointI {
-                        x: rng.coord(span),
-                        y: rng.coord(span),
-                    })
-                    .collect();
-                let dx = rng.coord(span) as f32;
-                let dy = rng.coord(span) as f32;
-                let line_term = rng.coord(span * 3) as f32;
-                let want = reference(&points, dx, dy, line_term);
-                match farthest_from_line(&points, dx, dy, line_term) {
-                    None => assert!(!available()),
-                    Some(got) => {
-                        assert!(available());
-                        assert_eq!(got.0.to_bits(), want.0.to_bits(), "len={len} round={round}");
-                        assert_eq!(got.1, want.1, "len={len} round={round}");
+        crate::accel::conform(
+            "eidos.contour.approximate_douglas_peucker",
+            daedalus_accel::Backend::Rvv,
+            || {
+                let mut rng = Rng(0x4d59_5dd1_2f0b_7a13);
+                for len in [1usize, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 33, 100, 257, 1000] {
+                    for round in 0..40 {
+                        // Coarse coordinates make equal values (ties) common, which
+                        // is where the first-index rule matters.
+                        let span = if round % 2 == 0 { 6 } else { 4000 };
+                        let points: Vec<PointI> = (0..len)
+                            .map(|_| PointI {
+                                x: rng.coord(span),
+                                y: rng.coord(span),
+                            })
+                            .collect();
+                        let dx = rng.coord(span) as f32;
+                        let dy = rng.coord(span) as f32;
+                        let line_term = rng.coord(span * 3) as f32;
+                        let want = reference(&points, dx, dy, line_term);
+                        match farthest_from_line(&points, dx, dy, line_term) {
+                            None => assert!(!available()),
+                            Some(got) => {
+                                assert!(available());
+                                assert_eq!(
+                                    got.0.to_bits(),
+                                    want.0.to_bits(),
+                                    "len={len} round={round}"
+                                );
+                                assert_eq!(got.1, want.1, "len={len} round={round}");
+                            }
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
     }
 
     /// The scalar loop of `polygon_perimeter`: the edges added in order.
@@ -247,26 +257,36 @@ mod tests {
 
     #[test]
     fn path_length_matches_the_ordered_scalar_sum() {
-        let mut rng = Rng(0x0bad_5eed_1234_5679);
-        for len in [2usize, 3, 4, 5, 7, 8, 9, 15, 16, 17, 33, 100, 257, 1000] {
-            for round in 0..30 {
-                let span = if round % 2 == 0 { 40 } else { 60_000 };
-                let points: Vec<PointI> = (0..len)
-                    .map(|_| PointI {
-                        x: rng.coord(span),
-                        y: rng.coord(span),
-                    })
-                    .collect();
-                let want = path_reference(&points);
-                match open_path_length(&points) {
-                    None => assert!(!available()),
-                    Some(got) => {
-                        assert!(available());
-                        assert_eq!(got.to_bits(), want.to_bits(), "len={len} round={round}");
+        crate::accel::conform(
+            "eidos.contour.contour_perimeter",
+            daedalus_accel::Backend::Rvv,
+            || {
+                let mut rng = Rng(0x0bad_5eed_1234_5679);
+                for len in [2usize, 3, 4, 5, 7, 8, 9, 15, 16, 17, 33, 100, 257, 1000] {
+                    for round in 0..30 {
+                        let span = if round % 2 == 0 { 40 } else { 60_000 };
+                        let points: Vec<PointI> = (0..len)
+                            .map(|_| PointI {
+                                x: rng.coord(span),
+                                y: rng.coord(span),
+                            })
+                            .collect();
+                        let want = path_reference(&points);
+                        match open_path_length(&points) {
+                            None => assert!(!available()),
+                            Some(got) => {
+                                assert!(available());
+                                assert_eq!(
+                                    got.to_bits(),
+                                    want.to_bits(),
+                                    "len={len} round={round}"
+                                );
+                            }
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
     }
 
     #[test]

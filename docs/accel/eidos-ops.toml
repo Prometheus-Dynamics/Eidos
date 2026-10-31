@@ -1,0 +1,499 @@
+# Eidos acceleration inventory: the op list behind the shared backend matrix.
+#
+# One [[family]] per kernel family. A family claims its source files (globs
+# relative to crates/) and lists the public ops it serves; each op becomes one
+# `eidos.<crate>.<op>` row. `scripts/accel_inventory.py` derives every cell
+# from the code, the tests and docs/backend-coverage.csv; this file holds only
+# what code cannot say:
+#
+# - `claims`: the family's source files (every SIMD or GPU kernel file must be
+#   claimed by some family; `check` fails otherwise);
+# - `tests`: extra test files to search (the claimed files are always searched);
+# - `ops`: the ops (names as in docs/backend-coverage.csv where they exist);
+# - `plan.<backend>` / `plan_ops.<op>.<backend>`: for a gap that needs more
+#   than a port, the technique to try (`@name` refers to [plans]);
+# - `impossible.<backend>` / `impossible_ops.<op>.<backend>`: only where the
+#   hardware lacks what the op needs (an instruction, a unit), with that
+#   reason. "Not data-parallel", "probably slower" and "not worth it" are not
+#   reasons: such cells are gaps with a plan, the hint in the plan's text;
+# - `rvv_ops` / `gpu_ops`: the ops whose RVV or GPU kernels exist (the files
+#   alone cannot say which op of a shared family they serve);
+# - `x86_ops` / `neon_ops` / `armv7_ops`: the same, for families that the
+#   telemetry ledger does not observe;
+# - `gpu_claims`: the GPU host files and shaders (in eidos-daedalus) of the
+#   family's GPU kernels;
+# - `op_dirs`: a path fragment naming the op's own files, where the op name
+#   alone does not (it ranks the kernel source and the test picked per op);
+# - `[[family.variants]]`: extra kernels of one backend picked at run time
+#   (backend, ops, variant, source, test as `file::fn`, extensions);
+# - `named_tests.<backend>`: tests outside the claimed files, as `file::fn`.
+#
+# Backends: scalar, x86, neon (aarch64), armv7 (32-bit NEON), rvv, gpu.
+#
+# ISA extensions (`extensions.<backend>`): extensions that would materially
+# speed the family up, as candidate extension variants, until the shared
+# registry has `Kernel.extensions` / `Op.extension_candidates`. Deployments
+# build generic armv8-a, so every extension kernel is runtime-detected. What
+# the target hardware has:
+# - CM5 and RK3588S (Cortex-A76): dotprod, fp16, crc32; no i8mm, no SVE;
+# - RK3566 (Cortex-A55): dotprod, fp16;
+# - RK3576 (Cortex-A72 + A53) and RK3562 (Cortex-A53): crc32, aes, sha2
+#   only: no dotprod, no fp16, so they keep the base NEON kernels;
+# - K230D (C908): RVV 1.0 at VLEN 128, Zba, Zbb, Zbs (no Zvbb);
+# - SVE/SVE2 and i8mm: newer Arm cores only; AVX-512: desktop and server x86.
+# `extension_gain` ranks the expected gain: 1 is the largest.
+#
+# V3D (the CM5's Broadcom GPU, Mesa v3dv): every op with a GPU cell that is
+# not impossible can run there, as a fragment pass (docs/gpu.md);
+# `v3d_today` lists the ops whose GPU kernel already runs on V3D. NPUs (the
+# K230D KPU, Rockchip NPUs) are out of scope for this release: NPU work waits
+# for model workloads.
+
+[plans]
+# Plans reused below.
+border_following_cpu = "hint, serial chain: SIMD the 8-neighbour probe of each step (the neighbourhood code in one register, a table for the next direction) and the row scans that find border starts"
+border_following_gpu = "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)"
+flood_cpu = "hint, serial frontier: scanline SIMD flood (span extension by vector compares, the next rows' seeds from span masks)"
+flood_gpu = "hint, serial frontier: label propagation from the seeds (GPU connected components, iterated to a fixed point)"
+memcpy = "rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls"
+
+# ---------------------------------------------------------------- frame
+
+[[family]]
+id = "frame.vector_layer"
+extensions.neon = ["sve2: a vector-length-agnostic form of the lane traits (newer cores only)"]
+extensions.x86 = ["avx512bw: a 64-lane form of the lane traits"]
+extension_gain = 2
+crate = "frame"
+summary = "eidos_frame::vector: U8x/I16x/I32x/F32x lane types that every vector-layer kernel is written over"
+claims = ["frame/src/vector/**"]
+ops = ["vector_layer"]
+x86_ops = ["vector_layer"]
+neon_ops = ["vector_layer"]
+armv7_ops = ["vector_layer"]
+# An RVV form of the lane traits would give every vector-layer family below
+# an RVV path at once; it is the single largest RVV item.
+plan.gpu = "a WGSL form of the lane traits (bytes packed four to a u32, vec4<u32> registers) so vector-layer kernels compile to shaders"
+
+[[family]]
+id = "frame.runtime"
+crate = "frame"
+summary = "backend runtime support: armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection"
+claims = ["frame/src/armv7/**", "frame/src/rvv.rs", "frame/src/lib.rs", "frame/src/arm_core.rs"]
+infrastructure = true
+ops = []
+
+[[family]]
+id = "frame.row_kernels"
+crate = "frame"
+summary = "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)"
+claims = [
+  "frame/src/pixels/**",
+  "frame/src/row_kernels/**",
+  "frame/src/sources/stats.rs",
+  "frame/src/window_stats.rs",
+]
+ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
+x86_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
+neon_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
+armv7_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
+
+[[family]]
+id = "scratch.bitset"
+extensions.x86 = ["bmi1 tzcnt"]
+extensions.rvv = ["zbb ctz"]
+extension_gain = 5
+crate = "scratch"
+summary = "bitset row scans (any/all/first set) for scratch label and visit maps"
+claims = ["scratch/src/**"]
+ops = ["bitset_row_scan"]
+x86_ops = ["bitset_row_scan"]
+neon_ops = ["bitset_row_scan"]
+armv7_ops = ["bitset_row_scan"]
+plan.gpu = "a GPU bitset (u32 words, atomicOr sets, workgroup reductions for any/all/first) for the GPU traversals"
+
+# ---------------------------------------------------------------- color
+
+[[family]]
+id = "color.conversions"
+extensions.neon = ["dotprod: udot for weighted channel sums (RGB to luma, YCbCr)", "i8mm: 3x3 colour matrices (newer cores only)"]
+extensions.x86 = ["avx512bw/vnni: weighted channel sums", "avx512vbmi: byte permutes for channel order"]
+extension_gain = 3
+crate = "color"
+summary = "packed colour conversions, channel order, alpha, Bayer, luma"
+claims = ["color/src/rows/**", "color/src/ops/**"]
+ops = [
+  "adjust_color", "alpha_premultiply", "alpha_unpremultiply", "apply_mask",
+  "bayer_demosaic_bilinear_3x3_to_rgb", "bayer_demosaic_to_rgb", "bayer_to_luma",
+  "channel_swap", "in_place_channel_swap", "convert_to_luma",
+  "rgb_to_hsv", "hsv_to_rgb", "rgb_to_hls", "hls_to_rgb", "rgb_to_lab", "lab_to_rgb",
+  "rgb_to_luv", "luv_to_rgb", "rgb_to_xyz", "xyz_to_rgb", "rgb_to_ycbcr", "ycbcr_to_rgb",
+  "yuv_to_rgb", "threshold_color", "merge_masks",
+  "histogram_color", "joint_histogram", "measure_color_percentiles", "measure_color_stats",
+]
+
+# ---------------------------------------------------------------- filter
+
+[[family]]
+id = "filter.blur"
+extensions.neon = ["dotprod: udot for u8 box and binomial window sums", "fp16: bilateral and guided weights, if the gate allows"]
+extensions.x86 = ["avx512bw: byte window sums"]
+extensions.rvv = ["zba: row address arithmetic"]
+extension_gain = 2
+crate = "filter"
+summary = "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters"
+claims = ["filter/src/blur/**", "filter/src/lanes.rs", "filter/src/types/**"]
+ops = [
+  "blur_box", "blur_gaussian", "blur_median", "blur_median_radius2", "denoise_speckles",
+  "filter_bilateral", "filter_fast_guided", "filter_local", "filter_local_range_radius2",
+]
+
+[[family]]
+id = "filter.edges"
+crate = "filter"
+summary = "gradients, Sobel/Scharr/Prewitt, Canny, LoG, DoG, edge luma, non-max suppression"
+claims = ["filter/src/edges/**"]
+ops = [
+  "compute_gradient", "sobel_edges", "scharr_edges", "prewitt_edges", "canny",
+  "laplacian_of_gaussian", "difference_of_gaussians", "edge_luma", "non_max_suppression",
+]
+
+[[family]]
+id = "filter.convolution"
+extensions.neon = ["dotprod: udot/sdot for 3x3 and 5x5 u8 kernels", "i8mm: usmmla for mixed-sign u8 x s8 kernels (newer cores only)", "fp16: the f32 convolution, if the gate allows"]
+extensions.x86 = ["avx512bw/vnni: vpdpbusd for u8 x s8 kernels"]
+extension_gain = 2
+crate = "filter"
+summary = "integer and f32 convolution"
+claims = ["filter/src/convolution/**"]
+ops = ["convolve_luma", "convolve_luma_f32"]
+
+[[family]]
+id = "filter.adjustments"
+crate = "filter"
+summary = "LUT, gamma, stretch, normalisation, tile gain maps, sharpening, histogram equalisation, CLAHE"
+claims = ["filter/src/adjustments/**", "filter/src/clahe/**"]
+ops = [
+  "apply_lut", "gamma_correction", "log_intensity_correction", "contrast_stretch",
+  "min_max_normalize", "equalize_histogram", "high_boost_sharpen", "unsharp_mask",
+  "integral_mean_stddev_normalize", "row_ring_mean_stddev_normalize",
+  "tile_mean_gain_map_correction", "tile_mean_stddev_fixed_point_normalize",
+  "tile_mean_stddev_normalize", "tile_percentile_contrast_stretch", "clahe", "clahe_64bin",
+]
+
+[[family]]
+id = "filter.pyramid"
+crate = "filter"
+summary = "Gaussian/Laplacian pyramid build and fusion"
+claims = ["filter/src/pyramid/**"]
+ops = ["build_pyramid"]
+
+# ---------------------------------------------------------------- geometry
+
+[[family]]
+id = "geometry.resample"
+extensions.neon = ["dotprod: fixed-point 2- and 4-tap sums", "fp16: bilinear weights, if the gate allows"]
+extensions.x86 = ["avx512: gathers for remaps"]
+extension_gain = 3
+crate = "geometry"
+summary = "resize, remap, affine and perspective warps, flip, rotate, crop"
+claims = ["geometry/src/**"]
+ops = [
+  "resize_nearest", "resize_linear", "resize_area", "resize_cubic", "resize_lanczos3",
+  "remap", "remap_linear", "remap_cubic", "remap_lanczos3", "remap_general_nearest",
+  "remap_prepared_fixed_point_linear", "remap_prepared_compact_fixed_point_linear",
+  "remap_prepared_translation_nearest",
+  "warp_affine_linear", "warp_affine_cubic", "warp_affine_lanczos3",
+  "warp_affine_identity_copy", "warp_affine_translation_nearest",
+  "warp_perspective_linear", "warp_perspective_cubic", "warp_perspective_lanczos3",
+  "flip", "rotate", "crop",
+]
+plan_ops.crop = { x86 = "@memcpy", neon = "@memcpy", armv7 = "@memcpy", rvv = "@memcpy" }
+plan_ops.warp_affine_identity_copy = { x86 = "@memcpy", neon = "@memcpy", armv7 = "@memcpy", rvv = "@memcpy" }
+
+# ---------------------------------------------------------------- mask
+
+[[family]]
+id = "mask.threshold"
+extensions.neon = ["dotprod: udot for the adaptive window column sums"]
+extensions.x86 = ["bmi2 pext/pdep and tzcnt: bitmask run extraction", "avx512bw: window sums and byte-to-bit packing"]
+extensions.rvv = ["zbb ctz/clz/cpop: bitmask runs", "zbs: bit sets"]
+extension_gain = 2
+crate = "mask"
+summary = "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds"
+claims = [
+  "mask/src/threshold/**", "mask/src/row_threshold_runs.rs", "mask/src/tile_mean.rs",
+  "mask/src/tile_mean/**", "mask/src/luma_vector.rs", "mask/src/derived_luma_vector.rs",
+]
+ops = [
+  "threshold", "threshold_otsu", "threshold_triangle", "threshold_adaptive_mean",
+  "threshold_adaptive_mean_radius8", "threshold_adaptive_gaussian", "threshold_bradley_roth",
+  "threshold_sauvola", "threshold_niblack", "threshold_integral_sauvola",
+  "threshold_integral_niblack", "threshold_mean_sauvola_cascade", "threshold_hysteresis",
+]
+rvv_ops = ["threshold_adaptive_mean"]
+
+[[family]]
+id = "mask.ops"
+v3d_today = []
+crate = "mask"
+summary = "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction"
+claims = ["mask/src/ops/**", "mask/src/byte_mask_pixel_count.rs"]
+ops = [
+  "invert", "combine", "fill", "copy", "apply_luma_arithmetic", "morphology",
+  "morphology_dilate_rect_radius2", "morphology_erode_rect_radius2", "hit_or_miss",
+  "reconstruct_morphology",
+]
+plan_ops.copy = { x86 = "@memcpy", neon = "@memcpy", armv7 = "@memcpy", rvv = "@memcpy" }
+gpu_claims = ["daedalus/src/gpu/invert.rs", "daedalus/src/gpu_invert.rs", "daedalus/src/gpu/shaders/invert.wgsl"]
+gpu_ops = ["invert"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
+
+[[family]]
+id = "mask.filters"
+crate = "mask"
+summary = "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill"
+claims = ["mask/src/filters/**"]
+ops = [
+  "distance_transform", "distance_transform_chessboard", "distance_transform_cityblock",
+  "distance_transform_l2", "distance_transform_signed_l2_bias128", "prepare_watershed",
+  "skeletonize", "skeletonize_zhang_suen", "fill_holes", "remove_small_holes",
+  "remove_small_noise", "clear_border", "filter_majority", "gate_by_gradient", "downscale",
+  "flood_fill_seeded", "flood_fill_luma_tolerance", "apply_sparse", "prune_sparse",
+]
+plan_ops.flood_fill_seeded = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu", gpu = "@flood_gpu" }
+plan_ops.flood_fill_luma_tolerance = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu", gpu = "@flood_gpu" }
+
+[[family]]
+id = "mask.components"
+extensions.x86 = ["bmi1/bmi2 tzcnt/lzcnt/pext: run starts and ends from bitmasks"]
+extensions.rvv = ["zbb ctz/clz: run starts and ends"]
+extension_gain = 4
+crate = "mask"
+summary = "connected components and component statistics (run labelling, quad candidates)"
+claims = [
+  "mask/src/components/**", "mask/src/mask_candidates.rs",
+]
+ops = [
+  "connected_components", "component_stats_run_length",
+  "component_stats_run_length_release_workspace", "component_stats_block2x2_run_length",
+  "component_stats_quad_like_candidates",
+]
+
+# ---------------------------------------------------------------- contour
+
+[[family]]
+id = "contour.tracing"
+crate = "contour"
+summary = "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan"
+claims = ["contour/src/find_contours/**"]
+ops = [
+  "raster_boundary_scan", "suzuki_abe_external_border_following",
+  "suzuki_abe_ccomp_border_following", "suzuki_abe_ccomp_border_following_release_scratch",
+  "link_runs_external_boundaries", "link_runs_ccomp_boundaries",
+  "connected_component_boundaries", "connected_component_external_boundaries",
+]
+[family.plan]
+x86 = "@border_following_cpu"
+neon = "@border_following_cpu"
+armv7 = "@border_following_cpu"
+rvv = "@border_following_cpu"
+gpu = "@border_following_gpu"
+[family.plan_skip]
+# The raster scan is a per-row byte scan: a plain port, no plan needed.
+raster_boundary_scan = ["x86", "neon", "armv7", "rvv", "gpu"]
+
+[[family]]
+id = "contour.analysis"
+crate = "contour"
+summary = "contour geometry: Douglas-Peucker farthest point, path length, area, hull"
+claims = ["contour/src/analysis/**"]
+ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and_hull"]
+armv7_ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and_hull"]
+rvv_ops = ["approximate_douglas_peucker", "contour_perimeter"]
+plan.gpu = "hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area"
+
+# ---------------------------------------------------------------- draw
+
+[[family]]
+id = "draw.overlays"
+crate = "draw"
+summary = "overlays, colourised maps and primitives"
+claims = ["draw/src/**"]
+ops = [
+  "overlay_frame", "overlay_frame_additive", "overlay_frame_replace", "overlay_frame_source_over",
+  "overlay_mask", "overlay_mask_additive", "overlay_mask_replace", "overlay_mask_source_over",
+  "draw_heat_map", "draw_label_map", "draw_contours", "draw_primitives", "draw_pose_axes",
+  "draw_component_labels", "draw_detections", "draw_flow_vectors",
+]
+
+# ---------------------------------------------------------------- motion
+
+[[family]]
+id = "motion.pixels"
+crate = "motion"
+summary = "frame difference, background models, scene change, motion highlight and trails"
+claims = [
+  "motion/src/difference/**", "motion/src/background/**", "motion/src/highlight/**",
+  "motion/src/lanes/**", "motion/src/scene/**", "motion/src/luma_pair/**",
+]
+ops = [
+  "absolute_difference", "difference", "threshold_difference", "running_average_background",
+  "running_variance_background", "scene_change", "highlight_motion", "heat_map_fade",
+  "trail_motion", "extract_regions",
+]
+
+[[family]]
+id = "motion.flow"
+extensions.neon = ["dotprod: u8 patch sums in the dense block matching (SAD)", "fp16: LK gradients and residuals, if the mapper gate allows (it is chaotic: 20-seed gate)"]
+extensions.x86 = ["avx512bw: SAD and patch sums"]
+extension_gain = 1
+crate = "motion"
+summary = "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching"
+claims = ["motion/src/flow/**"]
+ops = ["sparse_lucas_kanade", "dense_block_matching"]
+x86_ops = ["sparse_lucas_kanade"]
+neon_ops = ["sparse_lucas_kanade"]
+
+# ---------------------------------------------------------------- sampling
+
+
+[[family.variants]]
+# In-order Cortex-A53/A55 LK window kernels, picked by MIDR (eidos_frame::arm_core).
+backend = "neon"
+ops = ["sparse_lucas_kanade"]
+variant = "a53"
+source = "motion/src/flow/lucas_kanade/inorder.rs"
+test = "motion/src/flow/lucas_kanade/inorder.rs::window_kernels_match_scalar_exactly"
+
+[[family.variants]]
+backend = "neon"
+ops = ["sparse_lucas_kanade"]
+variant = "a55"
+source = "motion/src/flow/lucas_kanade/inorder.rs"
+test = "motion/src/flow/lucas_kanade/inorder.rs::window_kernels_match_scalar_exactly"
+[[family]]
+id = "sampling.grid"
+crate = "sampling"
+summary = "grid, homography-grid, cell-mean and remap sampling"
+claims = ["sampling/src/**"]
+ops = [
+  "sample_grid", "sample_grid_direct", "sample_cell_grid_direct",
+  "sample_homography_grid_direct", "sample_remap", "sample_remap_linear", "extract_patch",
+]
+
+# ---------------------------------------------------------------- features
+
+[[family]]
+id = "features.detect"
+extensions.neon = ["dotprod: ORB moment sums and rBRIEF pair compares", "fp16: Harris/Shi-Tomasi response, if the feature gate allows"]
+extensions.x86 = ["avx512bw: FAST ring compares", "bmi2 pext/tzcnt: FAST and NMS candidate masks"]
+extensions.rvv = ["zbb ctz/cpop: FAST candidate masks"]
+extension_gain = 3
+crate = "features"
+summary = "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid"
+claims = [
+  "features/src/fast/**", "features/src/response/**", "features/src/orb/**",
+  "features/src/pyramid/**", "features/src/route.rs",
+]
+ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix"]
+op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
+
+[[family]]
+id = "features.match"
+extensions.neon = ["dotprod: udot sums the per-byte CNT counts of 256-bit descriptors"]
+extensions.x86 = ["avx512 VPOPCNTDQ: Hamming", "popcnt"]
+extensions.rvv = ["zbb cpop: Hamming on 64-bit words"]
+extension_gain = 1
+crate = "features"
+summary = "descriptor Hamming distance and brute-force matching"
+claims = ["features/src/distance/**", "features/src/matcher.rs"]
+ops = ["match"]
+
+# ---------------------------------------------------------------- depth
+
+
+[[family.variants]]
+# In-order Cortex-A53/A55 Hamming kernels, picked by MIDR (eidos_frame::arm_core).
+backend = "neon"
+ops = ["match"]
+variant = "a53"
+source = "features/src/distance/inorder.rs"
+test = "features/src/distance/inorder.rs::hamming_matches_scalar"
+
+[[family.variants]]
+backend = "neon"
+ops = ["match"]
+variant = "a55"
+extensions = ["Dotprod"]
+source = "features/src/distance/inorder.rs"
+test = "features/src/distance/inorder.rs::hamming_matches_scalar"
+[[family]]
+id = "depth.sweep"
+extensions.neon = ["dotprod: udot accumulates the census CNT popcounts and the 5x5 cost box sums", "fp16: half-precision costs, if the depth gate allows"]
+extensions.x86 = ["avx512 VPOPCNTDQ/BITALG: census Hamming", "popcnt", "avx512bw: cost sums"]
+extensions.rvv = ["zbb cpop: census Hamming on 64-bit words (no Zvbb on the C908)", "zba: plane and pixel address arithmetic"]
+extension_gain = 1
+v3d_today = ["census_transform", "plane_sweep", "sgm_aggregate"]
+crate = "depth"
+summary = "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes"
+claims = [
+  "depth/src/census.rs", "depth/src/sgm.rs", "depth/src/sweep/**", "depth/src/vector.rs",
+  "depth/src/lib.rs",
+]
+tests = ["depth/src/tests/**"]
+ops = ["census_transform", "plane_sweep", "sgm_aggregate", "fill_planes"]
+x86_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
+neon_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
+armv7_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
+gpu_claims = ["daedalus/src/gpu/sweep.rs", "daedalus/src/gpu/shaders/sweep*.wgsl", "daedalus/src/gpu/shaders/grey_buffer.wgsl"]
+gpu_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
+
+[[family]]
+id = "depth.filters"
+crate = "depth"
+summary = "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM"
+claims = [
+  "depth/src/consistency.rs", "depth/src/temporal.rs", "depth/src/semidense/**",
+  "depth/src/stereo/**", "depth/src/image.rs",
+]
+tests = ["depth/src/tests/**"]
+ops = ["depth_consistency", "depth_temporal_filter", "semidense_depth", "stereo_block_matching", "stereo_sgbm", "depth_downsample_remap"]
+
+# ---------------------------------------------------------------- reconstruction
+
+[[family]]
+id = "reconstruction.tsdf"
+extensions.neon = ["crc32: voxel block hashing", "fp16: TSDF voxel storage and the depth projection, if the mesh gate allows"]
+extensions.x86 = ["sse4.2 crc32: block hashing", "avx512: block voxel projection"]
+extensions.rvv = ["zba: voxel address arithmetic"]
+extension_gain = 3
+v3d_today = ["tsdf_integrate"]
+crate = "reconstruction"
+summary = "TSDF integration, marching cubes, raycast"
+claims = [
+  "reconstruction/src/integrate.rs", "reconstruction/src/mesh.rs",
+  "reconstruction/src/raycast.rs", "reconstruction/src/volume.rs",
+]
+tests = ["reconstruction/src/tests/**"]
+ops = ["tsdf_integrate", "marching_cubes", "tsdf_raycast"]
+x86_ops = ["tsdf_integrate"]
+neon_ops = ["tsdf_integrate"]
+armv7_ops = ["tsdf_integrate"]
+gpu_claims = ["daedalus/src/gpu/tsdf.rs", "daedalus/src/gpu/shaders/tsdf*.wgsl"]
+gpu_ops = ["tsdf_integrate"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
+
+# ---------------------------------------------------------------- GPU host
+
+[[family]]
+id = "daedalus.gpu"
+crate = "daedalus"
+summary = "GPU device, readback and the dense node's GPU dispatch (host side of the kernels above)"
+claims = [
+  "daedalus/src/gpu/mod.rs", "daedalus/src/gpu/device.rs", "daedalus/src/gpu/readback.rs",
+  "daedalus/src/lib.rs", "daedalus/src/backend.rs", "daedalus/src/dense.rs",
+]
+infrastructure = true
+ops = []

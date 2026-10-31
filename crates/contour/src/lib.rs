@@ -30,6 +30,8 @@ pub(crate) fn env_flag(name: &str) -> Option<bool> {
     }
 }
 
+#[cfg(test)]
+mod accel;
 mod analysis;
 mod candidate_quads;
 pub mod catalog;
