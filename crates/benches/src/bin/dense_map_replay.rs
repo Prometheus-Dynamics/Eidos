@@ -1019,7 +1019,7 @@ fn main() -> Result<(), BoxError> {
     #[allow(unused_mut)]
     let mut gpu_second_ms: Vec<[f64; 3]> = Vec::new();
     #[allow(unused_mut)]
-    let mut gpu_step_ms: Vec<[f64; 2]> = Vec::new();
+    let mut gpu_step_ms: Vec<[f64; 3]> = Vec::new();
     // One device for the GPU sweep and the GPU TSDF, with the disk pipeline
     // cache installed on it before any pipeline is made.
     #[cfg(feature = "gpu")]
@@ -1092,6 +1092,8 @@ fn main() -> Result<(), BoxError> {
     }
     #[allow(unused_mut)]
     let (mut tsdf_walk_ms, mut tsdf_gpu_ms) = (Vec::<f64>::new(), Vec::<f64>::new());
+    #[allow(unused_mut)]
+    let mut tsdf_submit_ms = Vec::<f64>::new();
     #[allow(unused_variables)]
     let coarse = (args.coarse_band > 0).then_some(CoarseToFine {
         band: args.coarse_band,
@@ -1403,7 +1405,9 @@ fn main() -> Result<(), BoxError> {
                     let plan = which.update_plan();
                     let mut blocks: Vec<u32> = plan.visit.to_vec();
                     blocks.sort_unstable();
+                    let submit_tick = Instant::now();
                     gpu.submit(&volume, &plan, &depth, &half)?;
+                    tsdf_submit_ms.push(submit_tick.elapsed().as_secs_f64() * 1e3);
                     gpu.wait();
                     which.finish_update(0);
                     let words: Vec<u32> = gpu
@@ -1634,8 +1638,10 @@ fn main() -> Result<(), BoxError> {
     }
     if !tsdf_gpu_ms.is_empty() {
         eprintln!(
-            "GPU TSDF: CPU walk median {:.2} ms, GPU update median {:.2} ms (submit to done) over {} keyframes",
+            "GPU TSDF: CPU walk median {:.2} ms, submit median {:.2} max {:.2} ms, GPU update median {:.2} ms (submit to done) over {} keyframes",
             median(&tsdf_walk_ms),
+            median(&tsdf_submit_ms),
+            tsdf_submit_ms.iter().copied().fold(0.0, f64::max),
             median(&tsdf_gpu_ms),
             tsdf_gpu_ms.len()
         );
@@ -1681,7 +1687,7 @@ fn main() -> Result<(), BoxError> {
             .copied()
             .unwrap_or(0.0);
         eprintln!(
-            "GPU sweep longest call per keyframe (after the first {warm}): median {:.2} ms, p99 {:.2} ms, max {:.2} ms (submit median {:.2} max {:.2}, take median {:.2} max {:.2}); polls per keyframe median {:.0}, max {:.0}",
+            "GPU sweep longest call per keyframe (after the first {warm}): median {:.2} ms, p99 {:.2} ms, max {:.2} ms (submit median {:.2} max {:.2}, take median {:.2} max {:.2}); polls per keyframe median {:.0}, max {:.0}; the first {warm}: {:?} ms",
             median(&gpu_call_ms[warm..]),
             p99,
             calls.last().copied().unwrap_or(0.0),
@@ -1691,6 +1697,10 @@ fn main() -> Result<(), BoxError> {
             gpu_take_ms[warm..].iter().copied().fold(0.0, f64::max),
             median(&gpu_polls[warm..]),
             gpu_polls[warm..].iter().copied().fold(0.0, f64::max),
+            gpu_call_ms[..warm]
+                .iter()
+                .map(|v| (v * 10.0).round() / 10.0)
+                .collect::<Vec<_>>(),
         );
     }
     if gpu_second_ms.len() > 4 {
@@ -1707,10 +1717,10 @@ fn main() -> Result<(), BoxError> {
             let v: Vec<f64> = gpu_step_ms[4..].iter().map(|s| s[k]).collect();
             (median(&v), v.iter().copied().fold(0.0, f64::max))
         };
-        let (b, g) = (step(0), step(1));
+        let (b, g, st) = (step(0), step(1), step(2));
         eprintln!(
-            "GPU sweep longest step per keyframe: bands median {:.2} max {:.2} ms, grid slice (with the second submission after the last) median {:.2} max {:.2} ms",
-            b.0, b.1, g.0, g.1
+            "GPU sweep longest step per keyframe: submission step (rays, coarse, census) median {:.2} max {:.2} ms, bands median {:.2} max {:.2} ms, grid slice (with the second submission after the last) median {:.2} max {:.2} ms",
+            st.0, st.1, b.0, b.1, g.0, g.1
         );
     }
     let families = 1 + args.sweep_dirs.len() * if args.opposite { 2 } else { 1 };

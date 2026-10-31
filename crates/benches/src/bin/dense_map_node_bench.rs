@@ -27,7 +27,10 @@
 //! grows); the summary reports `first_tick_ms` and the cache's status.
 //!
 //! The frames are read strictly in order, so an input can be a FIFO (give
-//! `--frames` then).
+//! `--frames` then). `--realtime 1` paces the ticks at the frame period of
+//! wall time (`late_frames` counts the ticks that started over a frame
+//! late), so work the node defers to later ticks is measured as a camera
+//! would feed it.
 //!
 //! Single-core: pin it with `taskset -c N`.
 
@@ -82,6 +85,9 @@ struct Args {
     gpu: bool,
     /// `--pipeline-cache DIR`: the engine's disk pipeline cache.
     pipeline_cache: Option<String>,
+    /// `--realtime 1`: tick `i` starts at `i * frame_ns` of wall time (the
+    /// bench sleeps until then), as frames arrive from a camera.
+    realtime: bool,
 }
 
 fn parse_args() -> Result<Args, BoxError> {
@@ -113,12 +119,14 @@ fn parse_args() -> Result<Args, BoxError> {
         gpu: false,
         flush: false,
         pipeline_cache: None,
+        realtime: false,
     };
     while let Some(flag) = argv.next() {
         let value = argv.next().ok_or("flag without value")?;
         match flag.as_str() {
             "--frames" => args.frames = value.parse()?,
             "--pipeline-cache" => args.pipeline_cache = Some(value),
+            "--realtime" => args.realtime = value == "1",
             "--backend" => args.gpu = value == "gpu",
             "--out" => args.out = Some(value),
             "--ticks" => args.ticks = Some(value),
@@ -372,6 +380,7 @@ fn main() -> Result<(), BoxError> {
         (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let mut depth_outputs = 0u64;
     let started = Instant::now();
+    let mut late_frames = 0u64;
     let mut frame_index = 0usize;
     // Ticks after the stream's end (see the module docs).
     let mut tail = 0usize;
@@ -409,6 +418,18 @@ fn main() -> Result<(), BoxError> {
             tail += 1;
         }
         let t_ns = frame_index as i64 * args.frame_ns;
+        if args.realtime {
+            // Tick `i` at `i * frame_ns` of wall time; a tick that starts
+            // more than a frame late (slow input or a slow tick before) counts.
+            let due = started
+                + std::time::Duration::from_nanos(frame_index as u64 * args.frame_ns as u64);
+            let now = Instant::now();
+            if now < due {
+                std::thread::sleep(due - now);
+            } else if (now - due).as_nanos() > args.frame_ns as u128 {
+                late_frames += 1;
+            }
+        }
         let frame = grey_frame(&pixels, args.width, args.height, t_ns as u64);
         let pose = if tail > 0 {
             None
@@ -570,6 +591,8 @@ fn main() -> Result<(), BoxError> {
         "tick_ms_p50": median(&mut tick_sorted.clone()),
         "tick_ms_max": tick_sorted.iter().cloned().fold(0.0, f64::max),
         "first_tick_ms": tick_ms.first().copied().unwrap_or(0.0),
+        "realtime": args.realtime,
+        "late_frames": late_frames,
         "pipeline_cache": pipeline_cache,
         "wall_s": started.elapsed().as_secs_f64(),
         "peak_rss_mb": peak_mb(),

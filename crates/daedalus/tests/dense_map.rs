@@ -1151,6 +1151,9 @@ fn the_gpu_sweep_builds_the_cpu_volume() {
         let mut mapper =
             DenseMapper::new(config, &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
         if gpu {
+            // As the node does every tick: the sweep's GPU state on the
+            // first call, the volume's on the next.
+            mapper.set_gpu(Some(&device));
             mapper.set_gpu(Some(&device));
         }
         for index in 0..FRAMES {

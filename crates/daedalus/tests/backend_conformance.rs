@@ -454,8 +454,8 @@ fn integrate_cpu(input: &Input) -> Output {
     })
 }
 
-/// The CPU walk, the GPU update, and the volume read back: the even blocks
-/// whole and the odd ones voxel by voxel (both packing kernels). With
+/// The CPU walk, the GPU update, and the volume read back: every block
+/// whole, and seams of some checked against it (both packing kernels). With
 /// `page_blocks`, the GPU volume is kept in pages that small (several).
 #[cfg(feature = "gpu")]
 fn integrate_gpu(
@@ -484,13 +484,9 @@ fn integrate_gpu(
         // The voxels back into the CPU volume (the conformance check's
         // comparison reads them there).
         let blocks = volume.block_count() as u32;
-        let whole: Vec<u32> = (0..blocks).step_by(2).collect();
-        let voxels: Vec<u32> = (1..blocks)
-            .step_by(2)
-            .flat_map(|b| (0..BLOCK_VOXELS as u32).map(move |v| (b << 9) | v))
-            .collect();
+        let whole: Vec<u32> = (0..blocks).collect();
         let words: Vec<u32> = gpu
-            .gather_blocking(&whole, &voxels)
+            .gather_blocking(&whole, &[])
             .expect("read")
             .as_chunks::<4>()
             .0
@@ -501,7 +497,28 @@ fn integrate_gpu(
         for (i, &block) in whole.iter().enumerate() {
             volume.set_block_words(block as usize, &words[i * per..(i + 1) * per]);
         }
-        volume.set_voxel_words(&voxels, &words[whole.len() * per..]);
+        // Seam reads of some blocks (random reaches): each voxel the
+        // seam lists, in its order, is the block read's.
+        let all_slots = ((1u32 << 27) - 1) & !(1 << 13);
+        let seams: Vec<[u32; 2]> = (1..blocks)
+            .step_by(3)
+            .map(|b| [b, ((b.wrapping_mul(2_654_435_761) >> 5) & all_slots) | 1])
+            .collect();
+        let bytes = gpu.gather_blocking(&[], &seams).expect("read");
+        let mut at = 0;
+        let mut voxels = Vec::new();
+        for &[b, reach] in &seams {
+            eidos_reconstruction::MeshReads::seam_voxels(reach, &mut voxels);
+            for &v in &voxels {
+                for k in 0..2 {
+                    let got = u32::from_le_bytes(bytes[at..at + 4].try_into().expect("a word"));
+                    let want = words[b as usize * per + 2 * v as usize + k];
+                    assert_eq!(got, want, "block {b} reach {reach:#x} voxel {v}");
+                    at += 4;
+                }
+            }
+        }
+        assert_eq!(at, bytes.len(), "the seam reads' length");
         pages = gpu.pages();
     });
     if let Some(blocks) = page_blocks {

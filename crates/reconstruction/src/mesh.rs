@@ -87,15 +87,60 @@ impl Default for ExtractionConfig {
 }
 
 /// The voxels an extraction reads ([`MeshExtractor::reads`]), both lists
-/// ascending.
+/// ascending by block.
 #[derive(Clone, Debug, Default)]
 pub struct MeshReads {
     /// Blocks read whole: the ones the extraction rebuilds.
     pub blocks: Vec<u32>,
-    /// Single voxels of the other blocks, `block << 9 | voxel` (voxel
-    /// `x + 8 y + 64 z`).
-    pub voxels: Vec<u32>,
+    /// The other blocks it reads a seam of: the block, and its reach (bit
+    /// `s` set where a rebuilt block reaches it through that block's
+    /// neighbour slot `s`); [`MeshReads::seam_voxels`] lists the voxels.
+    pub seams: Vec<[u32; 2]>,
     reach: Vec<u32>,
+}
+
+impl MeshReads {
+    /// The rows of a seam block's voxels a reach reads: per row `y + 8 z`,
+    /// bit `x` set where voxel `x + 8 y + 64 z` is read.
+    pub fn seam_rows(reach: u32) -> [u8; 64] {
+        // Along an axis, the local coordinates a block at offset -1, 0 or 1
+        // from the reader is read at (one layer below a block, two above).
+        const LAYERS: [u8; 3] = [0x80, 0xFF, 0x03];
+        let mut rows = [0u8; 64];
+        let mut bits = reach;
+        while bits != 0 {
+            let slot = bits.trailing_zeros() as usize;
+            bits &= bits - 1;
+            let (x, y, z) = (LAYERS[slot % 3], LAYERS[slot / 3 % 3], LAYERS[slot / 9]);
+            for (r, row) in rows.iter_mut().enumerate() {
+                if (y >> (r & 7)) & 1 == 1 && (z >> (r >> 3)) & 1 == 1 {
+                    *row |= x;
+                }
+            }
+        }
+        rows
+    }
+
+    /// The voxels (`x + 8 y + 64 z`, ascending) a reach reads, into `out`.
+    pub fn seam_voxels(reach: u32, out: &mut Vec<u16>) {
+        out.clear();
+        for (r, &row) in Self::seam_rows(reach).iter().enumerate() {
+            let mut xs = row;
+            while xs != 0 {
+                let x = xs.trailing_zeros() as usize;
+                xs &= xs - 1;
+                out.push((x + 8 * r) as u16);
+            }
+        }
+    }
+
+    /// How many voxels a reach reads.
+    pub fn seam_len(reach: u32) -> usize {
+        Self::seam_rows(reach)
+            .iter()
+            .map(|r| r.count_ones() as usize)
+            .sum()
+    }
 }
 
 /// Edge slots per block: three axes of the block's 512 lower voxels.
@@ -216,7 +261,7 @@ impl MeshExtractor {
             &mut self.list,
         );
         reads.blocks.clear();
-        reads.voxels.clear();
+        reads.seams.clear();
         reads.blocks.extend_from_slice(&self.list);
         if all {
             return;
@@ -233,34 +278,9 @@ impl MeshExtractor {
                 }
             }
         }
-        // Along an axis, the local coordinates a block at offset -1, 0 or 1
-        // from the reader is read at.
-        const LAYERS: [u8; 3] = [0x80, 0xFF, 0x03];
         for (block, &reach) in reads.reach.iter().enumerate() {
-            if reach == 0 {
-                continue;
-            }
-            let mut rows = [0u8; 64];
-            let mut bits = reach;
-            while bits != 0 {
-                let slot = bits.trailing_zeros() as usize;
-                bits &= bits - 1;
-                let (x, y, z) = (LAYERS[slot % 3], LAYERS[slot / 3 % 3], LAYERS[slot / 9]);
-                for (r, row) in rows.iter_mut().enumerate() {
-                    if (y >> (r & 7)) & 1 == 1 && (z >> (r >> 3)) & 1 == 1 {
-                        *row |= x;
-                    }
-                }
-            }
-            for (r, &row) in rows.iter().enumerate() {
-                let mut xs = row;
-                while xs != 0 {
-                    let x = xs.trailing_zeros() as usize;
-                    xs &= xs - 1;
-                    reads
-                        .voxels
-                        .push(((block as u32) << 9) | (x + 8 * r) as u32);
-                }
+            if reach != 0 {
+                reads.seams.push([block as u32, reach]);
             }
         }
     }

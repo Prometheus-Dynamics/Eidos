@@ -195,13 +195,18 @@ fn an_extraction_reads_only_the_voxels_reads_lists() {
         let mut reads = crate::MeshReads::default();
         mesher.reads(&volume, &extraction, &mut reads);
         assert!(reads.blocks.len() < volume.block_count(), "round {round}");
-        assert!(!reads.voxels.is_empty(), "round {round}");
+        assert!(!reads.seams.is_empty(), "round {round}");
         let mut read = vec![false; volume.block_count() * 512];
         for &b in &reads.blocks {
             read[b as usize * 512..(b as usize + 1) * 512].fill(true);
         }
-        for &v in &reads.voxels {
-            read[(v >> 9) as usize * 512 + (v & 511) as usize] = true;
+        let mut voxels = Vec::new();
+        for &[b, reach] in &reads.seams {
+            crate::MeshReads::seam_voxels(reach, &mut voxels);
+            assert_eq!(voxels.len(), crate::MeshReads::seam_len(reach));
+            for &v in &voxels {
+                read[b as usize * 512 + v as usize] = true;
+            }
         }
         // Every voxel not listed is scrambled: the extraction must not see it.
         for (index, &r) in read.iter().enumerate() {

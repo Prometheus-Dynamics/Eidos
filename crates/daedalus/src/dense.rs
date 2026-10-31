@@ -851,9 +851,9 @@ struct MeshJob {
 /// Volume blocks rebuilt per mesh step (with a budget).
 const MESH_BLOCKS: usize = 8;
 /// Bytes of the GPU volume reads a mesh job's load reads back and writes
-/// into the CPU volume per tick: 256 blocks.
+/// into the CPU volume per tick: 64 blocks.
 #[cfg(feature = "gpu")]
-const LOAD_PIECE: usize = 256 * crate::gpu::BLOCK_BYTES as usize;
+const LOAD_PIECE: usize = 64 * crate::gpu::BLOCK_BYTES as usize;
 
 /// The extraction's settings.
 fn extraction_config() -> ExtractionConfig {
@@ -863,13 +863,40 @@ fn extraction_config() -> ExtractionConfig {
 }
 
 /// A mesh job's read of the GPU volume: the voxels the extraction reads,
-/// their packed bytes, and the piece in flight (`offset`, `len`).
+/// each entry's first byte in the packed reads (and the end), the entries
+/// of the piece in flight (`entry..end`), and scratch kept between loads.
 #[cfg(feature = "gpu")]
+impl GpuLoad {
+    /// Starts reading the next piece: whole entries from `entry`, at least
+    /// one, up to [`LOAD_PIECE`] bytes.
+    fn issue(
+        &mut self,
+        gpu: &mut crate::gpu::GpuTsdf,
+        readback: &mut crate::gpu::Readback,
+    ) -> Result<(), String> {
+        let entries = self.offsets.len() - 1;
+        let start = self.offsets[self.entry];
+        let mut end = self.entry + 1;
+        while end < entries && self.offsets[end + 1] - start <= LOAD_PIECE {
+            end += 1;
+        }
+        self.end = end;
+        gpu.read_gathered(start, self.offsets[end] - start, readback)
+    }
+}
+
+#[cfg(feature = "gpu")]
+#[derive(Default)]
 struct GpuLoad {
     reads: eidos_reconstruction::MeshReads,
-    total: usize,
-    offset: usize,
-    len: usize,
+    offsets: Vec<usize>,
+    lens: Vec<u32>,
+    cache: std::collections::HashMap<u32, u32>,
+    entry: usize,
+    end: usize,
+    words: Vec<u32>,
+    local: Vec<u16>,
+    ids: Vec<u32>,
 }
 
 /// What a load step did.
@@ -1010,8 +1037,14 @@ pub struct DenseMapper {
     gpu_tsdf: Option<Box<crate::gpu::GpuTsdf>>,
     #[cfg(feature = "gpu")]
     gpu_load: Option<Box<GpuLoad>>,
+    /// The GPU sweep could not be made (not tried again); the GPU volume is
+    /// to be made on the next tick.
     #[cfg(feature = "gpu")]
-    gpu_reads: eidos_reconstruction::MeshReads,
+    gpu_failed: bool,
+    #[cfg(feature = "gpu")]
+    gpu_tsdf_due: bool,
+    #[cfg(feature = "gpu")]
+    gpu_reads: GpuLoad,
     #[cfg(feature = "gpu")]
     gpu_readback: crate::gpu::Readback,
     /// The GPU time of the last keyframe swept there, ms.
@@ -1224,6 +1257,10 @@ impl DenseMapper {
             #[cfg(feature = "gpu")]
             gpu_load: None,
             #[cfg(feature = "gpu")]
+            gpu_failed: false,
+            #[cfg(feature = "gpu")]
+            gpu_tsdf_due: false,
+            #[cfg(feature = "gpu")]
             gpu_reads: Default::default(),
             #[cfg(feature = "gpu")]
             gpu_readback: crate::gpu::Readback::new(),
@@ -1258,11 +1295,17 @@ impl DenseMapper {
     /// `device` ([`crate::gpu::GpuSweep`]: the same depth as the CPU's, to
     /// within a plane step), or on the CPU with `None`. A keyframe whose
     /// sweep the GPU cannot run (more views than it keeps) is swept on the
-    /// CPU. A keyframe in progress finishes where it began.
+    /// CPU. A keyframe in progress finishes where it began. Called every
+    /// tick (as the node does): the first call builds the sweep's GPU state,
+    /// the next the volume's (one set of pipelines a tick), while the
+    /// volume is still empty.
     #[cfg(feature = "gpu")]
     pub fn set_gpu(&mut self, device: Option<&crate::gpu::GpuDevice>) {
         match device {
             Some(device) if self.gpu.is_none() => {
+                if self.gpu_failed {
+                    return;
+                }
                 match crate::gpu::GpuSweep::new(
                     device,
                     *self.sweep.config(),
@@ -1270,13 +1313,21 @@ impl DenseMapper {
                 ) {
                     Ok(gpu) => self.gpu = Some(Box::new(gpu)),
                     Err(_) => {
+                        // Not tried again every tick.
+                        self.gpu_failed = true;
                         self.backend = BackendStatus::CpuNoAdapter;
                         return;
                     }
                 }
-                // The volume moves to the GPU at its next start (an empty
-                // volume): one already holding voxels stays on the CPU.
-                if self.volume.block_count() == 0 && self.active.is_none() {
+                self.backend = BackendStatus::Gpu;
+                // The volume's GPU state on the next call: one set of
+                // pipelines built a tick.
+                self.gpu_tsdf_due = self.volume.block_count() == 0;
+            }
+            Some(device) => {
+                // The volume moves to the GPU while it is empty: one already
+                // holding blocks stays on the CPU.
+                if std::mem::take(&mut self.gpu_tsdf_due) && self.volume.block_count() == 0 {
                     self.gpu_tsdf =
                         crate::gpu::GpuTsdf::new(device, crate::gpu::SweepForm::default())
                             .ok()
@@ -1285,9 +1336,7 @@ impl DenseMapper {
                     // it needs back from the GPU, and drops them after.
                     self.volume.set_voxels_elsewhere(self.gpu_tsdf.is_some());
                 }
-                self.backend = BackendStatus::Gpu;
             }
-            Some(_) => {}
             None => {
                 self.gpu = None;
                 self.backend = BackendStatus::Cpu;
@@ -1848,7 +1897,12 @@ impl DenseMapper {
                             self.integrator
                                 .begin(&mut self.volume, &depth, &self.half, &job.key_pose)
                                 .map_err(|e| format!("{e:?}"))?;
+                            // The image goes up first, a step of its own (the
+                            // submit after the walk sends only the visits).
+                            gpu.upload_image(&depth)?;
                             job.integrating = true;
+                            report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
+                            continue;
                         }
                         if !job.submitted {
                             let walked = self
@@ -1991,9 +2045,9 @@ impl DenseMapper {
     }
 
     /// One step of a mesh job's load: the voxels the extraction reads
-    /// (the blocks it rebuilds and their neighbours' seam voxels) packed on
-    /// the GPU, then read back a piece of [`LOAD_PIECE`] bytes a tick and
-    /// written into the CPU volume as each arrives.
+    /// (the blocks it rebuilds whole, their other neighbours' seams) packed
+    /// on the GPU, then read back a piece of about [`LOAD_PIECE`] bytes a
+    /// tick (whole entries) and written into the CPU volume as each arrives.
     #[cfg(feature = "gpu")]
     fn load_step(&mut self, wait: bool) -> Result<LoadStep, String> {
         let Some(gpu) = self.gpu_tsdf.as_mut() else {
@@ -2002,24 +2056,49 @@ impl DenseMapper {
         let load = match self.gpu_load.as_mut() {
             Some(load) => load,
             None => {
-                let mut load = Box::new(GpuLoad {
-                    reads: std::mem::take(&mut self.gpu_reads),
-                    total: 0,
-                    offset: 0,
-                    len: 0,
-                });
+                let mut load = Box::new(std::mem::take(&mut self.gpu_reads));
+                load.offsets.clear();
+                load.entry = 0;
+                load.end = 0;
                 self.extractor
                     .reads(&self.volume, &extraction_config(), &mut load.reads);
-                load.total = gpu.start_gather(&load.reads.blocks, &load.reads.voxels)?;
-                if load.total == 0 {
-                    self.gpu_reads = load.reads;
+                // Each entry's first byte: the blocks, then the seams (a
+                // seam's length by its reach, the reaches repeating).
+                let block_bytes = crate::gpu::BLOCK_BYTES as usize;
+                let mut at = 0usize;
+                for _ in &load.reads.blocks {
+                    load.offsets.push(at);
+                    at += block_bytes;
+                }
+                load.lens.clear();
+                load.cache.clear();
+                for &[_, reach] in &load.reads.seams {
+                    let len = *load
+                        .cache
+                        .entry(reach)
+                        .or_insert_with(|| eidos_reconstruction::MeshReads::seam_len(reach) as u32);
+                    load.lens.push(len);
+                    load.offsets.push(at);
+                    at += 8 * len as usize;
+                }
+                load.offsets.push(at);
+                let total = gpu.start_gather(&load.reads.blocks, &load.reads.seams, &load.lens)?;
+                debug_assert_eq!(total, at);
+                if total == 0 {
+                    self.gpu_reads = *load;
                     return Ok(LoadStep::Done);
                 }
-                load.len = load.total.min(LOAD_PIECE);
-                gpu.read_gathered(0, load.len, &mut self.gpu_readback)?;
                 self.gpu_load.insert(load)
             }
         };
+        let entries = load.offsets.len() - 1;
+        if load.end == load.entry {
+            load.issue(gpu, &mut self.gpu_readback)?;
+            if !wait {
+                // The tick ends while the GPU copies.
+                return Ok(LoadStep::Waiting);
+            }
+        }
         let state = if wait {
             self.gpu_readback.wait()
         } else {
@@ -2028,49 +2107,46 @@ impl DenseMapper {
         match state {
             crate::gpu::ReadState::Ready => {}
             crate::gpu::ReadState::Failed => {
-                self.gpu_load = None;
+                if let Some(load) = self.gpu_load.take() {
+                    self.gpu_reads = *load;
+                }
                 return Err("GPU volume readback failed".into());
             }
             _ => return Ok(LoadStep::Waiting),
         }
-        // The piece's blocks, then its voxels (a piece is whole blocks and
-        // whole voxels: its size and the blocks' bytes are multiples of a
-        // block's).
         let bytes = self.gpu_readback.bytes();
-        let words: &[u32] = &bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| u32::from_le_bytes(*b))
-            .collect::<Vec<u32>>();
-        let block_bytes = crate::gpu::BLOCK_BYTES as usize;
-        let blocks_end = load.reads.blocks.len() * block_bytes;
-        let (start, end) = (load.offset, load.offset + load.len);
-        let per = block_bytes / 4;
-        if start < blocks_end {
-            let (first, last) = (start / block_bytes, end.min(blocks_end) / block_bytes);
-            for (i, &block) in load.reads.blocks[first..last].iter().enumerate() {
+        let start = load.offsets[load.entry];
+        let word = |at: usize| {
+            let i = at - start;
+            u32::from_le_bytes(bytes[i..i + 4].try_into().expect("a word"))
+        };
+        let blocks = load.reads.blocks.len();
+        for e in load.entry..load.end {
+            let from = load.offsets[e];
+            let count = (load.offsets[e + 1] - from) / 4;
+            load.words.clear();
+            load.words.extend((0..count).map(|k| word(from + 4 * k)));
+            if e < blocks {
                 self.volume
-                    .set_block_words(block as usize, &words[i * per..(i + 1) * per]);
+                    .set_block_words(load.reads.blocks[e] as usize, &load.words);
+            } else {
+                let [block, reach] = load.reads.seams[e - blocks];
+                eidos_reconstruction::MeshReads::seam_voxels(reach, &mut load.local);
+                load.ids.clear();
+                load.ids
+                    .extend(load.local.iter().map(|&v| (block << 9) | u32::from(v)));
+                self.volume.set_voxel_words(&load.ids, &load.words);
             }
         }
-        if end > blocks_end {
-            let from = start.max(blocks_end);
-            let (first, last) = ((from - blocks_end) / 8, (end - blocks_end) / 8);
-            let skip = (from - start) / 4;
-            self.volume
-                .set_voxel_words(&load.reads.voxels[first..last], &words[skip..]);
-        }
         self.gpu_readback.take();
-        load.offset = end;
-        if load.offset >= load.total {
+        load.entry = load.end;
+        if load.entry >= entries {
             let load = self.gpu_load.take().expect("a load");
-            self.gpu_reads = load.reads;
+            self.gpu_reads = *load;
             return Ok(LoadStep::Done);
         }
-        load.len = (load.total - load.offset).min(LOAD_PIECE);
-        gpu.read_gathered(load.offset, load.len, &mut self.gpu_readback)?;
-        // The tick ends while the next piece comes.
+        // The next piece comes while the tick ends.
+        load.issue(gpu, &mut self.gpu_readback)?;
         Ok(LoadStep::Waiting)
     }
 
