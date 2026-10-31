@@ -40,10 +40,10 @@ fn section(name: &str) -> &'static str {
 /// Atlas tiles (blocks) per row of the fragment form.
 const ATLAS_COLS: usize = 64;
 
-/// Blocks per volume page: a 4096x512 atlas (64 tiles across, 64 down) or
-/// 16 MiB of storage buffer, within every target device's limits, and small
-/// enough to make in one tick.
-pub const PAGE_BLOCKS: usize = ATLAS_COLS * 64;
+/// Blocks per volume page: a 4096x128 atlas (64 tiles across, 16 down) or
+/// 4 MiB of storage buffer, within every target device's limits, and small
+/// enough to make in a tick (a 16 MiB page took 10 ms on V3D).
+pub const PAGE_BLOCKS: usize = ATLAS_COLS * 16;
 
 /// Visits a keyframe's update is warmed for (`GpuTsdf::warm`): the scratch
 /// atlas and the visit buffer start this large.
@@ -407,6 +407,12 @@ impl GpuTsdf {
         // The pages and the scratch atlas stay (a new volume's first update
         // takes every block fresh): no allocation on its first tick.
         self.ticket = None;
+    }
+
+    /// Whether the pages hold `blocks` blocks (a submit for a volume of
+    /// that many makes no page).
+    pub fn holds(&self, blocks: usize) -> bool {
+        self.pages.len() * self.page_blocks >= blocks.max(1)
     }
 
     /// Makes one more page when the volume's `blocks` come within `spare`

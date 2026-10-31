@@ -257,7 +257,24 @@ packing, the aggregation.
   (both sweep levels, the volume pages, the image buffers, the scratch atlas) is used once by
   the GPU right away (a 4-byte clear, one texel written). A driver that backs its memory at a
   resource's first use then pays on the warm-up's tick, not a keyframe's.
-- **CM5:** pending (A/B: touch on and off, with the trace).
+- **CM5** (700 frames, real time, warm cache):
+
+  | | CPU | touch on (2 runs) | touch off |
+  |---|---|---|---|
+  | keyframes | 3 | 6 / 6 | 6 |
+  | late frames | 40 | 50 / 51 | 52 |
+  | tick p99 | 3.72 ms | 8.1 / 10.4 ms | 10.4 ms |
+  | mean tick | 2.09 ms | 1.03 / 1.06 ms | 1.06 ms |
+
+- **Verdict:** touch barely helps; kept on, behind its flag. The trace pinned the spikes on two
+  things:
+  - Making a 16 MiB volume page costs about 10 ms on V3D, whether in the warm-up, ahead of the
+    blocks, or inline in a submit. The submit cases were 24.0 ms (pages 1 → 2) and 13.9 ms
+    (3 → 4).
+  - Warm-up pieces of 11.8, 5.6 and 7.9 ms after the rays: the level allocations. The round-9
+    trace labels each one.
+  - `integrate finish` (131-153 ms) and `mesh load` (30-53 ms) appear only in the final flush,
+    the whole-keyframe mode that waits; no budgeted tick waits.
 
 ## Mali: written, untested on a board
 
@@ -292,3 +309,26 @@ packing, the aggregation.
   is not fetch bound.
 - **CM5:** pending. Expected from the profile's box scaling (22, 36, 60 ms at radius 0, 1, 2):
   about 60 → 30 ms.
+
+## Round 9: smaller volume pages, a page per step; 16 planes a texel; a shader throttle
+
+- **Pages:** 1024 blocks (4 MiB, a 4096x128 atlas) instead of 4096. The volume keeps two pages
+  ahead on spare time. When a walk's new blocks still need a page, the integrate makes one page
+  per step (one per tick under the budget) before its submit, so a submit never makes one inline.
+  - x86: the whole-keyframe mesh is identical (235,305 vertices, 11 submaps).
+- **16 planes a texel** (`EIDOS_GPU_PACK=16`; off by default until the board decides):
+  - The fragment form's atlases hold a cell of sixteen planes, a byte a plane, in rgba32uint
+    textures. So one census read in the distance pass serves sixteen planes (it served four), and
+    the row sums add as packed words.
+  - The compute kernels read the costs through `cost_word`, for either layout.
+  - Conformance cell `gpu-fragment-packed`.
+  - x86 (300 frames): the same depth and a byte-identical mesh; distance 0.56 → 0.35 ms, box
+    0.19 → 0.15 ms.
+- **Throttle, redesigned:** repeating whole passes inflated the CPU's encode with the GPU's work
+  (a 120-140 ms submit step at 200 repeats). The throttle now runs the distance passes' census
+  window `EIDOS_GPU_THROTTLE` times inside the shader, ORing the same bits each time: GPU time
+  only. At 200 the distance pass takes 107 ms per keyframe on RADV and no call exceeds 1.9 ms.
+  - `gpu/throttle_ab.sh` uses 500 (about a V3D distance pass).
+  - On the throttled run the GPU node completes 9 keyframes in 700 frames; tick p99 6.7 ms. Its
+    late frames come from the warm-up's first ticks (shader compiles).
+- **CM5:** pending.

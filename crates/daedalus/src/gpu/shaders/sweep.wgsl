@@ -199,14 +199,20 @@ fn cell_of(p: u32, count: u32) -> u32 {
     return min(p / level.grid_step, count - 2u);
 }
 
+// The fragment passes' cost atlas: a cell per group of `cost_grouped`
+// planes (four, or sixteen packed), a byte a plane; the word holding plane
+// `d`'s byte and the three planes after it in its group of four.
+fn cost_word(d: u32, x: u32, y: u32) -> u32 {
+    let gp = level.cost_grouped;
+    let g = d / gp;
+    let ax = (g % level.atlas_cols) * level.width + x;
+    let ay = (g / level.atlas_cols) * level.height + y;
+    return cost[ay * level.cost_row + ax * (gp / 4u) + (d % gp) / 4u];
+}
+
 fn cost_at(d: u32, x: u32, y: u32) -> u32 {
-    if (level.cost_grouped == 1u) {
-        // The fragment passes' cost atlas: a cell per group of four planes.
-        let g = d >> 2u;
-        let ax = (g % level.atlas_cols) * level.width + x;
-        let ay = (g / level.atlas_cols) * level.height + y;
-        let word = cost[ay * level.cost_row + ax];
-        return (word >> ((d & 3u) * 8u)) & 255u;
+    if (level.cost_grouped != 0u) {
+        return (cost_word(d, x, y) >> ((d & 3u) * 8u)) & 255u;
     }
     let word = cost[(d * level.height + y) * level.row_words + (x >> 2u)];
     return (word >> ((x & 3u) * 8u)) & 255u;
@@ -594,12 +600,10 @@ fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool) {
             }
             let du = u32(d);
             var c: u32;
-            if (level.cost_grouped == 1u) {
+            if (level.cost_grouped != 0u) {
                 if ((du >> 2u) != word_of) {
                     word_of = du >> 2u;
-                    let ax = (word_of % level.atlas_cols) * level.width + x;
-                    let ay = (word_of / level.atlas_cols) * level.height + y;
-                    word = cost[ay * level.cost_row + ax];
+                    word = cost_word(du, x, y);
                 }
                 c = (word >> ((du & 3u) * 8u)) & 255u;
             } else {

@@ -56,6 +56,9 @@ var<private> origin: vec2<i32>;
 
 const INVALID: f32 = -1.0e30;
 const TILE: i32 = 16;
+// The distance passes run their census window this many times (the same
+// bits): `EIDOS_GPU_THROTTLE`, a test hook for a slow GPU.
+const THROTTLE: u32 = 1u;
 
 @BINDINGS
 
@@ -67,17 +70,19 @@ fn unbyte(v: u32) -> f32 {
     return f32(v) / 255.0;
 }
 
-// The plane atlases hold a cell of `width x height` per group of four
-// planes, `atlas_cols` to a row: places the fragment at `pos` in its cell
-// and returns its pixel there, or false past the last group.
+// The plane atlases hold a cell of `width x height` per group of planes
+// (`cost_grouped`: four, or sixteen in the packed layout), `atlas_cols` to a
+// row: places the fragment at `pos` in its cell and returns its pixel
+// there, or false past the last group.
 fn locate(pos: vec4<f32>, p: ptr<function, vec2<i32>>) -> bool {
     let a = vec2<u32>(pos.xy);
     let cell = vec2<u32>(a.x / level.width, a.y / level.height);
     let g = cell.y * level.atlas_cols + cell.x;
-    if (cell.x >= level.atlas_cols || g * 4u >= level.planes) {
+    let group = level.cost_grouped;
+    if (cell.x >= level.atlas_cols || g * group >= level.planes) {
         return false;
     }
-    first = 4u * g;
+    first = group * g;
     origin = vec2<i32>(cell * vec2<u32>(level.width, level.height));
     *p = vec2<i32>(a) - origin;
     return true;
@@ -156,7 +161,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> CensusOut {
     return out;
 }
 
-//@ warp
+//@ warp_fns
 // The views warped to the reference at the four planes of each group (one
 // atlas cell a group): target k holds plane first + k as (view 0's sample, seen, view 1's
 // sample, seen). Pixels no searched pixel's census reads are left zero.
@@ -263,6 +268,7 @@ fn warp_texel(searched: bool, d: u32, p: vec2<i32>) -> vec4<f32> {
     return out;
 }
 
+//@ warp
 // The group's four planes packed a plane a channel: view 0's samples, view
 // 1's samples, and the seen bits (bit k: plane first + k; red view 0,
 // green view 1).
@@ -341,6 +347,9 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Dists {
         var lo = vec4<u32>(0u);
         var hi = vec4<u32>(0u);
         var bit = 0u;
+        // `THROTTLE` > 1 (a test hook): the window again, the same bits.
+        for (var rep = 0u; rep < THROTTLE; rep++) {
+        bit = 0u;
         for (var dy = -r; dy <= r; dy++) {
             for (var dx = -r; dx <= r; dx++) {
                 if (dx == 0 && dy == 0) {
@@ -355,6 +364,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Dists {
                 }
                 bit++;
             }
+        }
         }
         let count = countOneBits(lo ^ vec4<u32>(lo_ref)) + countOneBits(hi ^ vec4<u32>(hi_ref));
         let dist = select(vec4<f32>(unbyte(level.bits)), vec4<f32>(count) / 255.0, want);
@@ -482,4 +492,303 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     );
     let ok = searched & (count >= vec4<u32>(max(level.min_views, 1u)));
     return select(out, vec4<f32>(min(mean, vec4<u32>(255u))) / 255.0, ok);
+}
+
+//@ warp16
+// The packed layout: the views warped at the sixteen planes of the group,
+// a byte a plane, four planes a word (plane first + 4 j + k in byte k of
+// word j): view 0's samples, view 1's, and the seen bits (bit 4 j + k; x
+// view 0, y view 1). The same samples as `warp`.
+struct Warped16 {
+    @location(0) view0: vec4<u32>,
+    @location(1) view1: vec4<u32>,
+    @location(2) seen: vec4<u32>,
+}
+
+// Four planes from `d`: (view 0's bytes, view 1's bytes, view 0's seen
+// bits, view 1's) in the low bits.
+fn warp_word(p: vec2<i32>, d: u32, r: i32) -> vec4<u32> {
+    let searched = active4(p, d, r);
+    let t0 = warp_texel(searched.x, d, p);
+    let t1 = warp_texel(searched.y, d + 1u, p);
+    let t2 = warp_texel(searched.z, d + 2u, p);
+    let t3 = warp_texel(searched.w, d + 3u, p);
+    let v0 = vec4<u32>(byte(t0.x), byte(t1.x), byte(t2.x), byte(t3.x));
+    let v1 = vec4<u32>(byte(t0.z), byte(t1.z), byte(t2.z), byte(t3.z));
+    let s0 = vec4<f32>(t0.y, t1.y, t2.y, t3.y) > vec4<f32>(0.5);
+    let s1 = vec4<f32>(t0.w, t1.w, t2.w, t3.w) > vec4<f32>(0.5);
+    let shift = vec4<u32>(0u, 8u, 16u, 24u);
+    let bit = vec4<u32>(1u, 2u, 4u, 8u);
+    return vec4<u32>(
+        dot(v0 << shift, vec4<u32>(1u)),
+        dot(v1 << shift, vec4<u32>(1u)),
+        dot(select(vec4<u32>(0u), bit, s0), vec4<u32>(1u)),
+        dot(select(vec4<u32>(0u), bit, s1), vec4<u32>(1u)),
+    );
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> Warped16 {
+    var p: vec2<i32>;
+    var out: Warped16;
+    if (!locate(pos, &p)) {
+        return out;
+    }
+    let r = i32(level.cost_radius + level.census_radius);
+    let w0 = warp_word(p, first, r);
+    let w1 = warp_word(p, first + 4u, r);
+    let w2 = warp_word(p, first + 8u, r);
+    let w3 = warp_word(p, first + 12u, r);
+    out.view0 = vec4<u32>(w0.x, w1.x, w2.x, w3.x);
+    out.view1 = vec4<u32>(w0.y, w1.y, w2.y, w3.y);
+    out.seen = vec4<u32>(
+        w0.z | (w1.z << 4u) | (w2.z << 8u) | (w3.z << 12u),
+        w0.w | (w1.w << 4u) | (w2.w << 8u) | (w3.w << 12u),
+        0u,
+        0u,
+    );
+    return out;
+}
+
+//@ planes16
+// The packed layout's helpers: per plane (bit 4 j + k) whether it is
+// searched near `p`, and a lane mask of byte k's planes.
+fn searched16(p: vec2<i32>, r: i32) -> u32 {
+    let bit = vec4<u32>(1u, 2u, 4u, 8u);
+    let s0 = dot(select(vec4<u32>(0u), bit, active4(p, first, r)), vec4<u32>(1u));
+    let s1 = dot(select(vec4<u32>(0u), bit, active4(p, first + 4u, r)), vec4<u32>(1u));
+    let s2 = dot(select(vec4<u32>(0u), bit, active4(p, first + 8u, r)), vec4<u32>(1u));
+    let s3 = dot(select(vec4<u32>(0u), bit, active4(p, first + 12u, r)), vec4<u32>(1u));
+    return s0 | (s1 << 4u) | (s2 << 8u) | (s3 << 12u);
+}
+
+// The planes of byte k of each word (lane j: plane 4 j + k) set in `bits`.
+fn lanes(bits: u32, k: u32) -> vec4<bool> {
+    return ((vec4<u32>(bits) >> (vec4<u32>(0u, 4u, 8u, 12u) + vec4<u32>(k))) & vec4<u32>(1u))
+        != vec4<u32>(0u);
+}
+
+fn byte_k(w: vec4<u32>, k: u32) -> vec4<u32> {
+    return (w >> vec4<u32>(8u * k)) & vec4<u32>(255u);
+}
+
+//@ dist16
+// The packed layout's census distances: sixteen planes a fragment, a byte a
+// plane (`bits` where not searched near the pixel or not seen), each census
+// read serving the sixteen. The same distances as `dist`.
+fn warped16(v: u32, p: vec2<i32>) -> vec4<u32> {
+    let q = origin + clamp_px(p);
+    if (v == 0u) {
+        return textureLoad(warp0, q, 0);
+    }
+    return textureLoad(warp1, q, 0);
+}
+
+struct Dists16 {
+    @location(0) view0: vec4<u32>,
+    @location(1) view1: vec4<u32>,
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> Dists16 {
+    var p: vec2<i32>;
+    var out: Dists16;
+    let bb = level.bits * 0x01010101u;
+    out.view0 = vec4<u32>(bb);
+    out.view1 = vec4<u32>(bb);
+    if (!locate(pos, &p)) {
+        return out;
+    }
+    let searched = searched16(p, i32(level.cost_radius));
+    if (searched == 0u) {
+        return out;
+    }
+    let seen = textureLoad(warp_seen, origin + p, 0).xy;
+    let lo_ref = vec4<u32>(pack4x8unorm(textureLoad(ref_lo, p, 0)));
+    let hi_ref = vec4<u32>(pack4x8unorm(textureLoad(ref_hi, p, 0)));
+    let r = i32(level.census_radius);
+    let bits = vec4<u32>(level.bits);
+    for (var v = 0u; v < min(level.views, 2u); v++) {
+        let want = searched & select(seen.x, seen.y, v == 1u);
+        if (want == 0u) {
+            continue;
+        }
+        let c = warped16(v, p);
+        let c0 = byte_k(c, 0u);
+        let c1 = byte_k(c, 1u);
+        let c2 = byte_k(c, 2u);
+        let c3 = byte_k(c, 3u);
+        var lo0 = vec4<u32>(0u);
+        var lo1 = vec4<u32>(0u);
+        var lo2 = vec4<u32>(0u);
+        var lo3 = vec4<u32>(0u);
+        var hi0 = vec4<u32>(0u);
+        var hi1 = vec4<u32>(0u);
+        var hi2 = vec4<u32>(0u);
+        var hi3 = vec4<u32>(0u);
+        var bit = 0u;
+        // `THROTTLE` > 1 (a test hook): the window again, the same bits.
+        for (var rep = 0u; rep < THROTTLE; rep++) {
+        bit = 0u;
+        for (var dy = -r; dy <= r; dy++) {
+            for (var dx = -r; dx <= r; dx++) {
+                if (dx == 0 && dy == 0) {
+                    continue;
+                }
+                let n = warped16(v, p + vec2<i32>(dx, dy));
+                let d0 = vec4<u32>(byte_k(n, 0u) < c0);
+                let d1 = vec4<u32>(byte_k(n, 1u) < c1);
+                let d2 = vec4<u32>(byte_k(n, 2u) < c2);
+                let d3 = vec4<u32>(byte_k(n, 3u) < c3);
+                if (bit < 32u) {
+                    let b = vec4<u32>(bit);
+                    lo0 |= d0 << b;
+                    lo1 |= d1 << b;
+                    lo2 |= d2 << b;
+                    lo3 |= d3 << b;
+                } else {
+                    let b = vec4<u32>(bit - 32u);
+                    hi0 |= d0 << b;
+                    hi1 |= d1 << b;
+                    hi2 |= d2 << b;
+                    hi3 |= d3 << b;
+                }
+                bit++;
+            }
+        }
+        }
+        let e0 = select(bits, countOneBits(lo0 ^ lo_ref) + countOneBits(hi0 ^ hi_ref), lanes(want, 0u));
+        let e1 = select(bits, countOneBits(lo1 ^ lo_ref) + countOneBits(hi1 ^ hi_ref), lanes(want, 1u));
+        let e2 = select(bits, countOneBits(lo2 ^ lo_ref) + countOneBits(hi2 ^ hi_ref), lanes(want, 2u));
+        let e3 = select(bits, countOneBits(lo3 ^ lo_ref) + countOneBits(hi3 ^ hi_ref), lanes(want, 3u));
+        let packed = e0 | (e1 << vec4<u32>(8u)) | (e2 << vec4<u32>(16u)) | (e3 << vec4<u32>(24u));
+        if (v == 0u) {
+            out.view0 = packed;
+        } else {
+            out.view1 = packed;
+        }
+    }
+    return out;
+}
+
+//@ dists16
+fn dists16(v: u32, p: vec2<i32>) -> vec4<u32> {
+    let q = origin + clamp_px(p);
+    if (v == 0u) {
+        return textureLoad(dist0, q, 0);
+    }
+    return textureLoad(dist1, q, 0);
+}
+
+//@ rows16
+// The packed layout's row sums: the distances summed along each row over
+// the box's width, a byte a plane; the packed words add as they are (a
+// row sum fits a byte, so no byte carries into the next).
+struct Rows16 {
+    @location(0) view0: vec4<u32>,
+    @location(1) view1: vec4<u32>,
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> Rows16 {
+    var p: vec2<i32>;
+    var out: Rows16;
+    if (!locate(pos, &p)) {
+        return out;
+    }
+    let r = i32(level.cost_radius);
+    for (var bx = -r; bx <= r; bx++) {
+        let q = p + vec2<i32>(bx, 0);
+        out.view0 += dists16(0u, q);
+        if (level.views > 1u) {
+            out.view1 += dists16(1u, q);
+        }
+    }
+    return out;
+}
+
+//@ box16
+// The packed layout's cost: the row sums summed down the box's height (a
+// lane a byte, as they no longer fit one), then the cost of each plane as
+// `box` makes it; a byte a plane, 255 where not searched or seen by too
+// few views.
+fn view_cost(sum: vec4<u32>, sees: vec4<bool>, count: ptr<function, vec4<u32>>, total: ptr<function, vec4<u32>>) {
+    var s = sum;
+    if (level.cost_max > 255u) {
+        s = (s * 255u + vec4<u32>(level.cost_max / 2u)) / vec4<u32>(level.cost_max);
+    }
+    *count += select(vec4<u32>(0u), vec4<u32>(1u), sees);
+    *total += select(vec4<u32>(0u), s, sees);
+}
+
+fn cost_bytes(count: vec4<u32>, total: vec4<u32>, ok: vec4<bool>) -> vec4<u32> {
+    let rounded = total + count / vec4<u32>(2u);
+    let mean = select(
+        select(rounded / max(count, vec4<u32>(1u)), rounded >> vec4<u32>(1u), count == vec4<u32>(2u)),
+        rounded,
+        count < vec4<u32>(2u),
+    );
+    let fine = ok & (count >= vec4<u32>(max(level.min_views, 1u)));
+    return select(vec4<u32>(255u), min(mean, vec4<u32>(255u)), fine);
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<u32> {
+    var p: vec2<i32>;
+    if (!locate(pos, &p)) {
+        return vec4<u32>(0xffffffffu);
+    }
+    let searched = searched16(p, 0);
+    if (searched == 0u) {
+        return vec4<u32>(0xffffffffu);
+    }
+    let seen = textureLoad(warp_seen, origin + p, 0).xy;
+    let cr = i32(level.cost_radius);
+    let views = min(level.views, 2u);
+    var a0 = vec4<u32>(0u);
+    var a1 = vec4<u32>(0u);
+    var a2 = vec4<u32>(0u);
+    var a3 = vec4<u32>(0u);
+    var b0 = vec4<u32>(0u);
+    var b1 = vec4<u32>(0u);
+    var b2 = vec4<u32>(0u);
+    var b3 = vec4<u32>(0u);
+    for (var by = -cr; by <= cr; by++) {
+        let q = p + vec2<i32>(0, by);
+        let w = dists16(0u, q);
+        a0 += byte_k(w, 0u);
+        a1 += byte_k(w, 1u);
+        a2 += byte_k(w, 2u);
+        a3 += byte_k(w, 3u);
+        if (views > 1u) {
+            let u = dists16(1u, q);
+            b0 += byte_k(u, 0u);
+            b1 += byte_k(u, 1u);
+            b2 += byte_k(u, 2u);
+            b3 += byte_k(u, 3u);
+        }
+    }
+    var count0 = vec4<u32>(0u);
+    var count1 = vec4<u32>(0u);
+    var count2 = vec4<u32>(0u);
+    var count3 = vec4<u32>(0u);
+    var total0 = vec4<u32>(0u);
+    var total1 = vec4<u32>(0u);
+    var total2 = vec4<u32>(0u);
+    var total3 = vec4<u32>(0u);
+    view_cost(a0, lanes(seen.x, 0u), &count0, &total0);
+    view_cost(a1, lanes(seen.x, 1u), &count1, &total1);
+    view_cost(a2, lanes(seen.x, 2u), &count2, &total2);
+    view_cost(a3, lanes(seen.x, 3u), &count3, &total3);
+    if (views > 1u) {
+        view_cost(b0, lanes(seen.y, 0u), &count0, &total0);
+        view_cost(b1, lanes(seen.y, 1u), &count1, &total1);
+        view_cost(b2, lanes(seen.y, 2u), &count2, &total2);
+        view_cost(b3, lanes(seen.y, 3u), &count3, &total3);
+    }
+    let e0 = cost_bytes(count0, total0, lanes(searched, 0u));
+    let e1 = cost_bytes(count1, total1, lanes(searched, 1u));
+    let e2 = cost_bytes(count2, total2, lanes(searched, 2u));
+    let e3 = cost_bytes(count3, total3, lanes(searched, 3u));
+    return e0 | (e1 << vec4<u32>(8u)) | (e2 << vec4<u32>(16u)) | (e3 << vec4<u32>(24u));
 }

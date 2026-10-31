@@ -111,9 +111,10 @@ struct FragmentKernels {
     census_ref: FragmentPass,
     warp: FragmentPass,
     dist: FragmentPass,
-    /// The box cost in one pass ((2r+1)^2 reads), and separable: the row
-    /// sums, then the box from them (2(2r+1) reads; `BoxKernel`).
-    cost: FragmentPass,
+    /// The box cost in one pass ((2r+1)^2 reads; not in the packed
+    /// layout), and separable: the row sums, then the box from them
+    /// (2(2r+1) reads; `BoxKernel`).
+    cost: Option<FragmentPass>,
     rows: FragmentPass,
     cost_cols: FragmentPass,
 }
@@ -140,13 +141,26 @@ fn fragment_pass(
 ) -> Result<FragmentPass, String> {
     let mut bindings = String::new();
     for (i, name) in textures.iter().enumerate() {
-        bindings += &format!("@group(0) @binding({i}) var {name}: texture_2d<f32>;\n");
+        // `u:name`: an integer texture (the packed layout's atlases).
+        let (name, kind) = match name.strip_prefix("u:") {
+            Some(name) => (name, "u32"),
+            None => (*name, "f32"),
+        };
+        bindings += &format!("@group(0) @binding({i}) var {name}: texture_2d<{kind}>;\n");
     }
     for (i, (name, ty)) in buffers.iter().enumerate() {
         let at = textures.len() + i;
         bindings += &format!("@group(0) @binding({at}) var<storage, read> {name}: {ty};\n");
     }
-    let mut source = section("common").replace("@BINDINGS", &bindings);
+    let throttle = std::env::var("EIDOS_GPU_THROTTLE")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(1)
+        .max(1);
+    let mut source = section("common").replace("@BINDINGS", &bindings).replace(
+        "const THROTTLE: u32 = 1u;",
+        &format!("const THROTTLE: u32 = {throttle}u;"),
+    );
     for name in sections {
         source += section(name);
     }
@@ -159,9 +173,60 @@ impl FragmentKernels {
     /// distance and the box cost.
     const PASSES: usize = 6;
 
-    fn pass(gpu: &GpuDevice, index: usize) -> Result<FragmentPass, String> {
-        use wgpu::TextureFormat::Rgba8Unorm;
+    /// The passes of the packed layout (`pack` 16), in the same slots: the
+    /// reference census, the warp, the distance, the row sums and the box
+    /// (no one-pass box).
+    const PACKED_PASSES: usize = 5;
+
+    fn pass(gpu: &GpuDevice, index: usize, pack: usize) -> Result<FragmentPass, String> {
+        use wgpu::TextureFormat::{Rgba8Unorm, Rgba32Uint};
         let level = ("level", "Level");
+        if pack == 16 {
+            return match index {
+                0 => fragment_pass(
+                    gpu,
+                    &["census_ref"],
+                    &["grey"],
+                    &[level],
+                    &[Rgba8Unorm, Rgba8Unorm],
+                ),
+                1 => fragment_pass(
+                    gpu,
+                    &["bands", "warp_fns", "warp16"],
+                    &["grids", "view0", "view1", "bands"],
+                    &[level],
+                    &[Rgba32Uint; 3],
+                ),
+                2 => fragment_pass(
+                    gpu,
+                    &["bands", "planes16", "dist16"],
+                    &[
+                        "u:warp0",
+                        "u:warp1",
+                        "u:warp_seen",
+                        "ref_lo",
+                        "ref_hi",
+                        "bands",
+                    ],
+                    &[level],
+                    &[Rgba32Uint; 2],
+                ),
+                3 => fragment_pass(
+                    gpu,
+                    &["dists16", "rows16"],
+                    &["u:dist0", "u:dist1"],
+                    &[level],
+                    &[Rgba32Uint; 2],
+                ),
+                _ => fragment_pass(
+                    gpu,
+                    &["bands", "planes16", "dists16", "box16"],
+                    &["u:dist0", "u:dist1", "u:warp_seen", "bands"],
+                    &[level],
+                    &[Rgba32Uint],
+                ),
+            };
+        }
         match index {
             0 => fragment_pass(
                 gpu,
@@ -172,7 +237,7 @@ impl FragmentKernels {
             ),
             1 => fragment_pass(
                 gpu,
-                &["bands", "warp"],
+                &["bands", "warp_fns", "warp"],
                 &["grids", "view0", "view1", "bands"],
                 &[level],
                 &[Rgba8Unorm; 3],
@@ -208,13 +273,17 @@ impl FragmentKernels {
         }
     }
 
-    fn from_passes(mut passes: Vec<FragmentPass>) -> Self {
-        let cost_cols = passes.pop().expect("six passes");
-        let rows = passes.pop().expect("six passes");
-        let cost = passes.pop().expect("six passes");
-        let dist = passes.pop().expect("six passes");
-        let warp = passes.pop().expect("six passes");
-        let census_ref = passes.pop().expect("six passes");
+    fn from_passes(mut passes: Vec<FragmentPass>, pack: usize) -> Self {
+        let cost_cols = passes.pop().expect("the passes");
+        let rows = passes.pop().expect("the passes");
+        let cost = if pack == 16 {
+            None
+        } else {
+            Some(passes.pop().expect("the passes"))
+        };
+        let dist = passes.pop().expect("the passes");
+        let warp = passes.pop().expect("the passes");
+        let census_ref = passes.pop().expect("the passes");
         Self {
             census_ref,
             warp,
@@ -371,6 +440,8 @@ struct Dims {
     /// The fragment form's plane atlases: a `w x h` cell per group of four
     /// planes, `atlas_cols` to a row, `atlas_rows` rows.
     atlas_cols: usize,
+    /// Planes a cell holds (`GpuSweep::pack`).
+    group: usize,
     atlas_rows: usize,
     band: Option<usize>,
     coarse_size: (usize, usize),
@@ -385,9 +456,10 @@ impl Dims {
         band: Option<usize>,
         coarse_size: (usize, usize),
         max_texture: usize,
+        group: usize,
     ) -> Self {
         let planes = config.planes;
-        let groups = planes.div_ceil(4);
+        let groups = planes.div_ceil(group);
         let atlas_cols = (max_texture / w).clamp(1, groups);
         let atlas_rows = groups.div_ceil(atlas_cols);
         let (tiles_x, tiles_y) = (w.div_ceil(plan::BAND_TILE), h.div_ceil(plan::BAND_TILE));
@@ -405,7 +477,8 @@ impl Dims {
             tiles_y,
             tiles_stride: tiles_x.next_multiple_of(32),
             row_words: w.div_ceil(4),
-            cost_row: (atlas_cols * w * 4).next_multiple_of(256) / 4,
+            cost_row: (atlas_cols * w * group).next_multiple_of(256) / 4,
+            group,
             atlas_cols,
             atlas_rows,
             band,
@@ -821,10 +894,10 @@ pub struct GpuSweep {
     /// The fragment form's box cost (`EIDOS_GPU_BOX=full` for the one-pass
     /// box; the experiment log's round 8).
     box_kernel: BoxKernel,
-    /// Test hook (`EIDOS_GPU_THROTTLE=N`): the fine cost passes run `N`
-    /// times (the same values), a slow GPU on a fast one, so a throttled
-    /// desktop run shows what a small GPU's latency does to the ticks.
-    throttle: usize,
+    /// Planes a fragment cell holds: 4 (rgba8 atlases), or 16 packed a byte
+    /// a plane in rgba32uint atlases (`EIDOS_GPU_PACK=16`; the experiment
+    /// log's round 9; the same output).
+    pack: usize,
     /// The line aggregation's pipelines per plane count (its source is
     /// specialised to it), made on first use.
     line_kernels: Vec<(usize, [wgpu::ComputePipeline; 4])>,
@@ -878,6 +951,27 @@ impl GpuSweep {
         Ok(sweep)
     }
 
+    /// [`new`](Self::new) with the fragment form's atlases holding `pack`
+    /// planes a cell (4, or 16 packed; tests compare them, the same values).
+    #[doc(hidden)]
+    pub fn new_packed(
+        gpu: &GpuDevice,
+        config: PlaneSweepConfig,
+        form: SweepForm,
+        pack: usize,
+    ) -> Result<Self, String> {
+        let mut sweep = Self::deferred(gpu, config, form);
+        let bits = census_bits(config.census_radius);
+        if pack == 16
+            && form == SweepForm::Fragment
+            && bits * (2 * config.cost_radius as u32 + 1) <= 255
+        {
+            sweep.pack = 16;
+        }
+        sweep.finish_warm()?;
+        Ok(sweep)
+    }
+
     /// The sweep, its GPU state (pipelines, the line aggregation's for the
     /// sweep's plane counts, the rays and the level buffers) built by
     /// [`warm`](Self::warm) a piece a call, or at the first submit.
@@ -890,16 +984,23 @@ impl GpuSweep {
             sgm_kernel: SgmKernel::for_device(gpu),
             start: None,
             dry: false,
+            pack: {
+                let bits = census_bits(config.census_radius);
+                let fits = bits * (2 * config.cost_radius as u32 + 1) <= 255;
+                if form == SweepForm::Fragment
+                    && fits
+                    && std::env::var("EIDOS_GPU_PACK").is_ok_and(|v| v == "16")
+                {
+                    16
+                } else {
+                    4
+                }
+            },
             box_kernel: if std::env::var("EIDOS_GPU_BOX").is_ok_and(|v| v == "full") {
                 BoxKernel::Full
             } else {
                 BoxKernel::Separable
             },
-            throttle: std::env::var("EIDOS_GPU_THROTTLE")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(1usize)
-                .max(1),
             line_kernels: Vec::new(),
             form,
             fragment: None,
@@ -952,12 +1053,18 @@ impl GpuSweep {
             return Ok(true);
         }
         if self.form == SweepForm::Fragment && self.fragment.is_none() {
-            let pass = FragmentKernels::pass(&self.gpu, self.warm.passes.len())?;
+            let pass = FragmentKernels::pass(&self.gpu, self.warm.passes.len(), self.pack)?;
             self.warm.passes.push(pass);
-            if self.warm.passes.len() == FragmentKernels::PASSES {
-                self.fragment = Some(FragmentKernels::from_passes(std::mem::take(
-                    &mut self.warm.passes,
-                )));
+            let count = if self.pack == 16 {
+                FragmentKernels::PACKED_PASSES
+            } else {
+                FragmentKernels::PASSES
+            };
+            if self.warm.passes.len() == count {
+                self.fragment = Some(FragmentKernels::from_passes(
+                    std::mem::take(&mut self.warm.passes),
+                    self.pack,
+                ));
             }
             return Ok(true);
         }
@@ -1111,6 +1218,7 @@ impl GpuSweep {
                 None,
                 (1, 1),
                 max_texture,
+                self.pack,
             );
             if self.alloc_step(0, &dims)? {
                 return Ok(true);
@@ -1124,6 +1232,7 @@ impl GpuSweep {
             coarse.map(|c| c.band),
             coarse_size,
             max_texture,
+            self.pack,
         );
         if self.alloc_step(1, &dims)? {
             return Ok(true);
@@ -1377,6 +1486,7 @@ impl GpuSweep {
                 None,
                 (1, 1),
                 max_texture,
+                self.pack,
             ),
             _ => Dims::new(
                 (start.width, start.height),
@@ -1386,6 +1496,7 @@ impl GpuSweep {
                 start.coarse.map(|c| c.band),
                 start.coarse_size,
                 max_texture,
+                self.pack,
             ),
         }
     }
@@ -1415,8 +1526,10 @@ impl GpuSweep {
         ];
         for (buffer, label, size) in buffers {
             if buffer.needs(size as u64) {
+                let tick = Instant::now();
                 let b = buffer.get(&gpu, label, size as u64)?;
                 super::touch_buffer(&gpu, &b);
+                super::trace(&format_args!("alloc level {index} {label} {size} B"), tick);
                 return Ok(true);
             }
         }
@@ -1483,9 +1596,19 @@ impl GpuSweep {
                 textures.push((t, "eidos.sweep.plane", atlas));
             }
             for (t, label, size) in textures {
-                if t.needs(size, Rgba8Unorm) {
-                    let texture = t.get(&gpu, label, size, Rgba8Unorm)?;
+                let format = if size == atlas && dims.group == 16 {
+                    wgpu::TextureFormat::Rgba32Uint
+                } else {
+                    Rgba8Unorm
+                };
+                if t.needs(size, format) {
+                    let tick = Instant::now();
+                    let texture = t.get(&gpu, label, size, format)?;
                     super::touch_texture(&gpu, texture);
+                    super::trace(
+                        &format_args!("alloc level {index} {label} {size:?} {format:?}"),
+                        tick,
+                    );
                     return Ok(true);
                 }
             }
@@ -2126,7 +2249,7 @@ impl GpuSweep {
                 (normal[2] as f32).to_bits(),
                 0,
                 dims.tiles_stride as u32,
-                u32::from(fragment),
+                if fragment { dims.group as u32 } else { 0 },
                 dims.cost_row as u32,
                 dims.atlas_cols as u32,
             ];
@@ -2154,11 +2277,16 @@ impl GpuSweep {
                 .get(&gpu, "eidos.sweep.ref_lo", (dims.w, dims.h), Rgba8Unorm)?;
             fl.ref_hi
                 .get(&gpu, "eidos.sweep.ref_hi", (dims.w, dims.h), Rgba8Unorm)?;
+            let plane_format = if dims.group == 16 {
+                wgpu::TextureFormat::Rgba32Uint
+            } else {
+                Rgba8Unorm
+            };
             for t in fl.warp.iter_mut().chain(fl.dist.iter_mut()) {
-                t.get(&gpu, "eidos.sweep.plane", dims.atlas(), Rgba8Unorm)?;
+                t.get(&gpu, "eidos.sweep.plane", dims.atlas(), plane_format)?;
             }
             fl.cost
-                .get(&gpu, "eidos.sweep.cost", dims.atlas(), Rgba8Unorm)?;
+                .get(&gpu, "eidos.sweep.cost", dims.atlas(), plane_format)?;
             while fl.params.len() < normals.len() {
                 fl.params.push(gpu.persistent("eidos.sweep.level", 144)?);
                 fl.grids.push(Tex::default());
@@ -2571,8 +2699,7 @@ impl GpuSweep {
                     let near = fl.near[f].as_ref().ok_or("no GPU sweep rects")?;
                     let own = fl.own[f].as_ref().ok_or("no GPU sweep rects")?;
                     let err = |what: &'static str| move |e| format!("GPU {what} pass: {e}");
-                    let repeat = if coarse { 1 } else { self.throttle };
-                    for _ in 0..repeat {
+                    {
                         let bound = passes
                             .warp
                             .bind(
@@ -2600,7 +2727,9 @@ impl GpuSweep {
                         // The separable box when its row sums fit a byte.
                         let row_max = census_bits(dims.config.census_radius)
                             * (2 * dims.config.cost_radius as u32 + 1);
-                        if self.box_kernel == BoxKernel::Separable && row_max <= 255 {
+                        if (self.box_kernel == BoxKernel::Separable && row_max <= 255)
+                            || self.pack == 16
+                        {
                             let bound = passes.rows.bind(&dist, &[fparams]).map_err(err("rows"))?;
                             passes
                                 .rows
@@ -2619,11 +2748,9 @@ impl GpuSweep {
                         } else {
                             let mut inputs = dist.clone();
                             inputs.extend([seen, bands]);
-                            let bound =
-                                passes.cost.bind(&inputs, &[fparams]).map_err(err("cost"))?;
-                            passes
-                                .cost
-                                .encode_rects(encoder, &bound, own, &[fl.cost.tex()], false)
+                            let full = passes.cost.as_ref().ok_or("no one-pass box")?;
+                            let bound = full.bind(&inputs, &[fparams]).map_err(err("cost"))?;
+                            full.encode_rects(encoder, &bound, own, &[fl.cost.tex()], false)
                                 .map_err(err("cost"))?;
                         }
                     }
@@ -2830,7 +2957,8 @@ fn f32_bytes(values: &[f32]) -> Vec<u8> {
 fn band_rects(dims: &Dims, bands: &[[f32; 2]]) -> (Vec<[u32; 4]>, Vec<[u32; 4]>) {
     let tile = plan::BAND_TILE;
     let (tx, ty) = (dims.tiles_x, dims.tiles_y);
-    let groups = dims.planes.div_ceil(4);
+    let group = dims.group;
+    let groups = dims.planes.div_ceil(group);
     let at = |x: usize, y: usize| bands[y * tx + x];
     let (mut near, mut own) = (Vec::new(), Vec::new());
     for y in 0..ty {
@@ -2849,7 +2977,7 @@ fn band_rects(dims: &Dims, bands: &[[f32; 2]]) -> (Vec<[u32; 4]>, Vec<[u32; 4]>)
             let (px, py) = (x * tile, y * tile);
             let (w, h) = (tile.min(dims.w - px), tile.min(dims.h - py));
             for g in 0..groups {
-                let (first, last) = ((4 * g) as f32, (4 * g + 3) as f32);
+                let (first, last) = ((group * g) as f32, (group * g + group - 1) as f32);
                 let rect = || {
                     let (cx, cy) = (g % dims.atlas_cols, g / dims.atlas_cols);
                     [

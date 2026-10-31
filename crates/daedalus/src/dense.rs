@@ -1650,7 +1650,8 @@ impl DenseMapper {
                 && let Some(tsdf) = self.gpu_tsdf.as_mut()
             {
                 let tick = std::time::Instant::now();
-                tsdf.reserve_ahead(self.volume.block_count(), crate::gpu::PAGE_BLOCKS)?;
+                // Two pages ahead: a keyframe's new blocks seldom pass that.
+                tsdf.reserve_ahead(self.volume.block_count(), 2 * crate::gpu::PAGE_BLOCKS)?;
                 report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
             }
         }
@@ -2101,6 +2102,14 @@ impl DenseMapper {
                             continue;
                         }
                         if !job.submitted {
+                            // The pages the walk's new blocks need, one a
+                            // step, so no submit makes a page inline.
+                            if !gpu.holds(self.volume.block_count())
+                                && gpu.reserve_ahead(self.volume.block_count(), 0)?
+                            {
+                                report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
+                                continue;
+                            }
                             let plan = self.integrator.update_plan();
                             gpu.submit(&self.volume, &plan, &depth, &self.half)?;
                             job.submitted = true;
