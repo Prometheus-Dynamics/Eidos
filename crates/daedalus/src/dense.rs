@@ -84,7 +84,7 @@ use daedalus::data::daedalus_type::DaedalusTypeExpr;
 use daedalus::data::model::{StructField, StructFieldValue, TypeExpr, Value, ValueType};
 use daedalus::data::to_value::ToValue;
 use daedalus::macros::node;
-use daedalus::runtime::NodeError;
+use daedalus::runtime::{ExecutionContext, NodeError};
 use daedalus::{DaedalusToValue, NodeConfig};
 use eidos_calibration::{CameraCalibration as Calibration, Se3Transform};
 use eidos_core::FrameLease;
@@ -97,6 +97,7 @@ use eidos_reconstruction::{
     TsdfConfig, TsdfIntegrator, TsdfVolume, post_process,
 };
 
+use crate::backend::{BackendStatus, ComputeBackend, resolve_backend};
 use crate::mapping::{MapPose, pose_type, pose_value};
 use crate::support::{OutputPool, node_error, wait_complete};
 use crate::types::CameraCalibration;
@@ -270,6 +271,14 @@ pub struct DenseConfig {
         advanced = true
     )]
     pub end_frame: u32,
+    #[port(
+        default = "cpu",
+        description = "Where the plane sweep runs: cpu, or gpu (the engine's GPU; the CPU when the build or the engine has none, which timing.backend says).",
+        label = "Compute backend",
+        group = "Backend",
+        advanced = false
+    )]
+    pub backend: ComputeBackend,
 }
 
 impl Default for DenseConfig {
@@ -286,6 +295,7 @@ impl Default for DenseConfig {
             depth_hz: 0.5,
             budget_ms: 2.0,
             end_frame: 0,
+            backend: ComputeBackend::Cpu,
         }
     }
 }
@@ -356,6 +366,13 @@ pub struct DenseTiming {
     pub submaps: u64,
     pub blocks: u64,
     pub volume_bytes: u64,
+    /// Where the sweep runs: `cpu`, `gpu`, or `cpu_no_gpu_build` /
+    /// `cpu_no_adapter` when the GPU was asked for without one.
+    pub backend: &'static str,
+    /// The GPU time of the last keyframe swept on the GPU, submit to ready,
+    /// milliseconds (0 on the CPU; seen on the next tick's poll, so an upper
+    /// bound by up to a frame).
+    pub gpu_ms: f64,
 }
 
 /// The inverse depth of a keyframe, 8 bits, half the sweep size
@@ -680,6 +697,8 @@ impl DaedalusTypeExpr for DenseTiming {
             ("submaps", int()),
             ("blocks", int()),
             ("volume_bytes", int()),
+            ("backend", string_type()),
+            ("gpu_ms", float()),
         ])
     }
 }
@@ -714,6 +733,8 @@ impl ToValue for DenseTiming {
             entry("submaps", Value::Int(self.submaps as i64)),
             entry("blocks", Value::Int(self.blocks as i64)),
             entry("volume_bytes", Value::Int(self.volume_bytes as i64)),
+            entry("backend", Value::String(Cow::Borrowed(self.backend))),
+            entry("gpu_ms", Value::Float(self.gpu_ms)),
         ])
     }
 }
@@ -943,6 +964,13 @@ pub struct DenseMapper {
     /// Chunks and transform changes not yet taken by the node.
     out_chunks: Vec<DenseChunk>,
     out_transforms: Vec<DenseSubmapTransform>,
+    /// Where the sweep runs, and the GPU sweep when it is the GPU (the
+    /// node sets both: `set_gpu`).
+    backend: BackendStatus,
+    #[cfg(feature = "gpu")]
+    gpu: Option<Box<crate::gpu::GpuSweep>>,
+    /// The GPU time of the last keyframe swept there, ms.
+    gpu_ms: f64,
 }
 
 /// A submap's frame and pose. `anchor` is the submap's local frame: its
@@ -1143,7 +1171,64 @@ impl DenseMapper {
             current_revision: 0,
             out_chunks: Vec::new(),
             out_transforms: Vec::new(),
+            backend: BackendStatus::Cpu,
+            #[cfg(feature = "gpu")]
+            gpu: None,
+            gpu_ms: 0.0,
         })
+    }
+
+    /// Where the sweep runs (`cpu` unless the node gave a GPU).
+    pub fn backend(&self) -> BackendStatus {
+        self.backend
+    }
+
+    /// The GPU time of the last keyframe swept on the GPU, submit to ready,
+    /// milliseconds (0 on the CPU).
+    pub fn gpu_ms(&self) -> f64 {
+        self.gpu_ms
+    }
+
+    /// Records where the sweep was asked to run and could not (the CPU
+    /// fallbacks of [`BackendStatus`]); the sweep stays on the CPU.
+    pub fn set_backend_status(&mut self, status: BackendStatus) {
+        if !status.is_gpu() {
+            self.backend = status;
+            #[cfg(feature = "gpu")]
+            {
+                self.gpu = None;
+            }
+        }
+    }
+
+    /// Sweeps the keyframes from the next one on with the GPU sweep on
+    /// `device` ([`crate::gpu::GpuSweep`]: the same depth as the CPU's, to
+    /// within a plane step), or on the CPU with `None`. A keyframe whose
+    /// sweep the GPU cannot run (more views than it keeps) is swept on the
+    /// CPU. A keyframe in progress finishes where it began.
+    #[cfg(feature = "gpu")]
+    pub fn set_gpu(&mut self, device: Option<&crate::gpu::GpuDevice>) {
+        match device {
+            Some(device) if self.gpu.is_none() => {
+                match crate::gpu::GpuSweep::new(
+                    device,
+                    *self.sweep.config(),
+                    crate::gpu::SweepForm::default(),
+                ) {
+                    Ok(gpu) => self.gpu = Some(Box::new(gpu)),
+                    Err(_) => {
+                        self.backend = BackendStatus::CpuNoAdapter;
+                        return;
+                    }
+                }
+                self.backend = BackendStatus::Gpu;
+            }
+            Some(_) => {}
+            None => {
+                self.gpu = None;
+                self.backend = BackendStatus::Cpu;
+            }
+        }
     }
 
     pub fn config(&self) -> &DenseConfig {
@@ -1573,6 +1658,38 @@ impl DenseMapper {
                         .iter()
                         .map(|(pose, grey)| view_of(grey, *pose, hw, hh))
                         .collect::<Result<Vec<_>, String>>()?;
+                    // On the GPU: submitted at once on the first step, taken
+                    // on the tick its readback has arrived; the tick ends
+                    // while it is in flight (the core is free meanwhile).
+                    // Without a deadline (whole keyframes) it waits.
+                    #[cfg(feature = "gpu")]
+                    if let Some(gpu) = self.gpu.as_mut()
+                        && (gpu.is_pending()
+                            || (!job.swept
+                                && crate::gpu::GpuSweep::supports(gpu.config(), neighbours.len())
+                                    .is_ok()))
+                    {
+                        if !job.swept {
+                            let reference = view_of(&job.key_grey, job.key_pose, hw, hh)?;
+                            gpu.submit(&self.half, reference, &neighbours, coarse)?;
+                            job.swept = true;
+                        }
+                        let ready = if deadline.is_some() {
+                            gpu.poll()? == crate::gpu::SweepPoll::Ready
+                        } else {
+                            gpu.wait()? == crate::gpu::SweepPoll::Ready
+                        };
+                        if ready {
+                            gpu.take(&mut job.map).ok_or("GPU sweep not ready")??;
+                            self.gpu_ms = gpu.gpu_ms();
+                            job.stage = JobStage::Fill;
+                        }
+                        report.sweep_ms += tick.elapsed().as_secs_f64() * 1e3;
+                        if !ready {
+                            return Ok(false);
+                        }
+                        continue;
+                    }
                     if !job.swept {
                         let reference = view_of(&job.key_grey, job.key_pose, hw, hh)?;
                         self.sweep
@@ -2186,6 +2303,7 @@ fn bump_epoch(state: &mut DenseState) {
 )]
 #[allow(clippy::type_complexity)]
 pub fn dense_map(
+    ctx: &ExecutionContext,
     frame: Arc<FrameLease>,
     pose: Arc<MapPose>,
     calibration: Option<CameraCalibration>,
@@ -2202,6 +2320,32 @@ pub fn dense_map(
     ),
     NodeError,
 > {
+    // The macro reads the output ports from the tuple written out here.
+    dense_map_tick(Some(ctx), frame, pose, calibration, config, state)
+}
+
+/// The outputs of a `dense.map` tick: mesh, timing, depth, mesh chunks,
+/// transforms and status.
+pub type DenseOutputs = (
+    Option<Arc<DenseMesh>>,
+    Arc<DenseTiming>,
+    Option<Arc<DenseDepth>>,
+    Option<Arc<DenseMeshChunks>>,
+    Option<Arc<DenseTransforms>>,
+    Arc<DenseStatus>,
+);
+
+/// One tick of `dense.map` (the node's handler), callable without a graph:
+/// `ctx` is the node's execution context, whose GPU the sweep runs on when
+/// the config asks for it (`None`: no GPU).
+pub fn dense_map_tick(
+    ctx: Option<&ExecutionContext>,
+    frame: Arc<FrameLease>,
+    pose: Arc<MapPose>,
+    calibration: Option<CameraCalibration>,
+    config: DenseConfig,
+    state: &mut DenseState,
+) -> Result<DenseOutputs, NodeError> {
     wait_complete(&frame)?;
     let image = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
     let t_ns = frame.meta().timestamp as i64;
@@ -2240,6 +2384,26 @@ pub fn dense_map(
     }
     let epoch = state.epoch.unwrap_or(0);
     let mapper = state.mapper.as_mut().expect("built above");
+    // The sweep's backend: the config's, on the engine's GPU when it has one.
+    #[cfg(feature = "gpu")]
+    {
+        let device = (config.backend == ComputeBackend::Gpu)
+            .then(|| {
+                ctx.and_then(|ctx| ctx.gpu.as_ref())
+                    .and_then(crate::gpu::GpuDevice::from_context)
+            })
+            .flatten();
+        let status = resolve_backend(config.backend, device.is_some());
+        match device {
+            Some(device) => mapper.set_gpu(Some(&device)),
+            None => mapper.set_backend_status(status),
+        }
+    }
+    #[cfg(not(feature = "gpu"))]
+    {
+        let _ = ctx;
+        mapper.set_backend_status(resolve_backend(config.backend, false));
+    }
     let posed = pose.estimate.as_ref().map(|e| e.reference_from_camera);
     let report = mapper
         .push(&image, t_ns, posed)
@@ -2336,6 +2500,8 @@ pub fn dense_map(
             spacing: mapper.spacing(),
             cost_ms: mapper.cost_ms(),
             arrived: mapper.arrived(),
+            backend: mapper.backend().name(),
+            gpu_ms: mapper.gpu_ms(),
         }),
     )?;
     let status = status_output(state, frame_index, t_ns, Some(status_counts))?;
@@ -2391,6 +2557,8 @@ struct TimingCounts {
     spacing: u64,
     cost_ms: f64,
     arrived: u64,
+    backend: &'static str,
+    gpu_ms: f64,
 }
 
 fn timing_output(
@@ -2407,6 +2575,7 @@ fn timing_output(
                 frame,
                 t_ns,
                 state: name,
+                backend: BackendStatus::Cpu.name(),
                 ..DenseTiming::default()
             };
             if let Some(c) = &counts {
@@ -2427,6 +2596,8 @@ fn timing_output(
                 timing.spacing = c.spacing;
                 timing.cost_ms = c.cost_ms;
                 timing.arrived = c.arrived;
+                timing.backend = c.backend;
+                timing.gpu_ms = c.gpu_ms;
                 timing.keyframe_rate = c.keyframes as f64 / (frame as f64 + 1.0);
             }
             Ok::<(), NodeError>(())

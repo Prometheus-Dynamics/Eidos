@@ -49,6 +49,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "sweep_opposite",
             "mesh_hz",
             "depth_hz",
+            "backend",
         ],
     ),
     ("eidos:estimation.sim3_pose_graph", &["max_iterations"]),
@@ -571,6 +572,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
     (
         "eidos:dense.map",
         &[
+            ("backend", r#"{"type":"String","value":"cpu"}"#),
             ("budget_ms", r#"{"type":"Float","value":2.0}"#),
             ("depth_hz", r#"{"type":"Float","value":0.5}"#),
             ("end_frame", r#"{"type":"Int","value":0}"#),

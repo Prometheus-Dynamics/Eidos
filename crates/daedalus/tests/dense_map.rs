@@ -18,7 +18,7 @@ use eidos_calibration::{RotationMatrix3, Se3Transform, Translation3};
 use eidos_core::FrameLease;
 use eidos_daedalus::dense::{
     DenseChunk, DenseConfig, DenseDepth, DenseMapper, DenseMesh, DenseMeshChunks, DenseState,
-    DenseStatus, DenseSubmapTransform, DenseTiming, DenseTransforms, dense_map_impl,
+    DenseStatus, DenseSubmapTransform, DenseTiming, DenseTransforms, dense_map_tick,
 };
 use eidos_daedalus::mapping::{MAP_POSE_TYPE_KEY, MapPose};
 use eidos_daedalus::templates::ports;
@@ -252,7 +252,7 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
     }
 }
 
-/// Node parity: the node (`dense_map_impl`) and a `DenseMapper` driven by hand
+/// Node parity: the node (`dense_map_tick`) and a `DenseMapper` driven by hand
 /// on the same frames and poses give the same mesh outputs (bytes and
 /// counts) and the same keyframe count.
 #[test]
@@ -278,7 +278,8 @@ fn the_node_matches_the_mapper_it_wraps() {
             hand_meshes.push(mesh);
         }
 
-        let (mesh, _timing, _depth, ..) = dense_map_impl(
+        let (mesh, _timing, _depth, ..) = dense_map_tick(
+            None,
             Arc::clone(&f),
             Arc::new(map_pose(index)),
             Some(calibration()),
@@ -505,7 +506,8 @@ fn full_size_run_refit(
     let mut timing = None;
     let mut meshes = 0;
     for index in 0..frames {
-        let (mesh, t, _depth, ..) = dense_map_impl(
+        let (mesh, t, _depth, ..) = dense_map_tick(
+            None,
             frame_at(index),
             Arc::new(pose(index)),
             Some(CameraCalibration {
@@ -654,7 +656,8 @@ fn a_short_clip_flushed_at_its_end_emits_a_mesh_with_vertices() {
         if let Some(estimate) = posed.estimate.as_mut() {
             estimate.reference_from_camera = pose_stepped(index, SHORT_STEP_M);
         }
-        let (mesh, t, _depth, ..) = dense_map_impl(
+        let (mesh, t, _depth, ..) = dense_map_tick(
+            None,
             frame_stepped(index, SHORT_STEP_M),
             Arc::new(posed),
             Some(calibration()),
@@ -1120,4 +1123,65 @@ fn a_submap_correction_resends_its_pose_and_no_geometry() {
     assert_eq!(corrected[0].revision, 1);
     assert_eq!(corrected[0].pose, shifted);
     assert_eq!(mapper.submap_transform(0).map(|t| t.revision), Some(1));
+}
+
+/// The sweep on the GPU (`gpu` feature, an adapter): the same keyframes as
+/// the CPU, a volume within a few percent of the CPU's blocks, both with
+/// whole keyframes (the GPU waited for) and with a budget (the GPU polled
+/// across ticks, the tick never waiting on it).
+#[cfg(feature = "gpu")]
+#[test]
+fn the_gpu_sweep_builds_the_cpu_volume() {
+    let device = match eidos_daedalus::gpu::GpuDevice::open() {
+        Ok(device) => device,
+        Err(error) => {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("skipping: {error}\n"),
+            );
+            return;
+        }
+    };
+    let cal = calibration().calibration();
+    let run = |budget_ms: f64, gpu: bool| {
+        let config = DenseConfig {
+            budget_ms,
+            ..test_config()
+        };
+        let mut mapper =
+            DenseMapper::new(config, &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+        if gpu {
+            mapper.set_gpu(Some(&device));
+        }
+        for index in 0..FRAMES {
+            let f = frame(index);
+            let image = BorrowedLuma::from_frame(&f).expect("grey");
+            mapper
+                .push(&image, index as i64 * FRAME_NS, Some(pose_of(index)))
+                .expect("push");
+        }
+        mapper.drain(FRAMES as i64 * FRAME_NS).expect("drain");
+        mapper
+    };
+    // Whole keyframes: the same keyframes, nearly the same volume.
+    let cpu = run(0.0, false);
+    let gpu = run(0.0, true);
+    assert_eq!(gpu.backend().name(), "gpu");
+    assert!(gpu.gpu_ms() > 0.0, "no GPU sweep was timed");
+    assert_eq!(gpu.keyframes(), cpu.keyframes());
+    let (_, cpu_blocks, _) = cpu.volume_stats();
+    let (_, gpu_blocks, _) = gpu.volume_stats();
+    let off = (gpu_blocks as f64 - cpu_blocks as f64).abs() / cpu_blocks.max(1) as f64;
+    assert!(
+        off < 0.05,
+        "{gpu_blocks} blocks on the GPU, {cpu_blocks} on the CPU"
+    );
+    // With a budget the sweep is polled across ticks. The frames here come
+    // with no time between them, so a keyframe in flight spans many ticks and
+    // the adaptive spacing accepts fewer keyframes than the CPU's: only that
+    // they finish is checked.
+    let polled = run(1000.0, true);
+    assert_eq!(polled.backend().name(), "gpu");
+    assert!(polled.keyframes() >= 1, "no keyframe finished");
+    assert_eq!(polled.dropped_keyframes(), 0);
 }

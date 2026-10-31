@@ -20,7 +20,13 @@
 //! 40 more once nothing is queued), so the keyframes still queued run their
 //! budget and the last mesh comes out; `tail_frames` counts them.
 //!
+//! `--backend gpu` (feature `gpu`) runs the sweep on the engine's GPU; the summary
+//! then reports `backend`, `gpu_ms_p50` and the sweep's vision-core time per
+//! keyframe (`sweep_ms_per_keyframe`).
+//!
 //! Single-core: pin it with `taskset -c N`.
+
+#![recursion_limit = "256"]
 
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
@@ -66,6 +72,9 @@ struct Args {
     max_pending: Option<u32>,
     /// Set `end_frame` to the clip's frame count (the stream's end flushes).
     flush: bool,
+    /// `--backend gpu`: the node's `backend` config, on an engine with its
+    /// GPU on (the `gpu` feature).
+    gpu: bool,
 }
 
 fn parse_args() -> Result<Args, BoxError> {
@@ -94,12 +103,14 @@ fn parse_args() -> Result<Args, BoxError> {
         budget_fraction: None,
         adaptive: None,
         max_pending: None,
+        gpu: false,
         flush: false,
     };
     while let Some(flag) = argv.next() {
         let value = argv.next().ok_or("flag without value")?;
         match flag.as_str() {
             "--frames" => args.frames = value.parse()?,
+            "--backend" => args.gpu = value == "gpu",
             "--out" => args.out = Some(value),
             "--ticks" => args.ticks = Some(value),
             "--keyframes" => args.keyframes = Some(value),
@@ -299,7 +310,18 @@ fn main() -> Result<(), BoxError> {
     if let Some(pending) = args.max_pending {
         builder = builder.const_input(&node("max_pending"), Some(Value::Int(i64::from(pending))));
     }
-    let mut host = Engine::new(EngineConfig::default())
+    #[allow(unused_mut)]
+    let mut engine = EngineConfig::default();
+    if args.gpu {
+        builder = builder.const_input(&node("backend"), Some(Value::String("gpu".into())));
+        #[cfg(feature = "gpu")]
+        {
+            engine.gpu = daedalus::engine::GpuBackend::Device;
+        }
+        #[cfg(not(feature = "gpu"))]
+        return Err("--backend gpu needs the `gpu` feature".into());
+    }
+    let mut host = Engine::new(engine)
         .map_err(|e| format!("{e:?}"))?
         .compile_registry(&registry, builder.build())
         .map_err(|e| format!("{e:?}"))?;
@@ -320,6 +342,8 @@ fn main() -> Result<(), BoxError> {
     let mut dropped_blocks = 0u64;
     let mut dropped_keyframes = 0u64;
     let mut last_timing: Option<DenseTiming> = None;
+    let mut gpu_ms: Vec<f64> = Vec::new();
+    let mut backend = String::new();
     let (mut sweep_total, mut fill_total, mut integrate_total, mut mesh_total) =
         (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let mut depth_outputs = 0u64;
@@ -392,6 +416,9 @@ fn main() -> Result<(), BoxError> {
             .ok_or("timing type")?
             .clone();
         sweep_total += timing.sweep_ms;
+        if timing.gpu_ms > 0.0 && timing.processed > 0 {
+            gpu_ms.push(timing.gpu_ms);
+        }
         fill_total += timing.fill_ms;
         integrate_total += timing.integrate_ms;
         mesh_total += timing.mesh_ms;
@@ -400,6 +427,7 @@ fn main() -> Result<(), BoxError> {
             arrivals.push_back((frame_index as u64, tick));
             arrived_seen += 1;
         }
+        backend = timing.backend.to_string();
         dropped_blocks += timing.dropped_blocks;
         max_blocks = max_blocks.max(timing.blocks);
         dropped_keyframes = timing.dropped_keyframes;
@@ -465,6 +493,9 @@ fn main() -> Result<(), BoxError> {
     };
     let summary = serde_json::json!({
         "sweep_ms_total": sweep_total,
+        "sweep_ms_per_keyframe": sweep_total / (keyframes.max(1) as f64),
+        "backend": backend,
+        "gpu_ms_p50": median(&mut gpu_ms.clone()),
         "fill_ms_total": fill_total,
         "integrate_ms_total": integrate_total,
         "mesh_ms_total": mesh_total,

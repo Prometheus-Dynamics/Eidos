@@ -54,7 +54,7 @@ pub use stereo::{
 };
 pub use sweep::{
     CensusCost, CoarseToFine, FamilyCombine, FillReport, MAX_SWEEP_DIRECTIONS, MAX_SWEEP_VIEWS,
-    PlaneFill, PlaneFillConfig, PlaneSweep, PlaneSweepConfig, SweepReport, SweepView,
+    PlaneFill, PlaneFillConfig, PlaneSweep, PlaneSweepConfig, SweepReport, SweepView, plan,
 };
 pub use temporal::{DepthFilter, DepthFilterConfig};
 

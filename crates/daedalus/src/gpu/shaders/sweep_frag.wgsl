@@ -1,0 +1,431 @@
+// The plane sweep's per-pixel stages as fragment passes (Daedalus's
+// `FragmentPass`: textures in at bindings 0..n, then storage buffers, render
+// targets out): the reference census, and for every group of four planes at
+// once, in atlases of a cell per group, the warped views, their census
+// distances and the box-summed cost.
+// The fast path of tile-based GPUs (V3D, Mali); the same values as the
+// compute kernels of `sweep.wgsl`, rule for rule.
+//
+// This file is cut into sections at the `//@ name` lines; each pass is the
+// common section plus its own, with `@BINDINGS` replaced by its bindings.
+// Values in rgba8unorm targets are bytes (`v / 255` written, `round(x *
+// 255)` read back), exact.
+
+//@ common
+struct Level {
+    width: u32,
+    height: u32,
+    planes: u32,
+    views: u32,
+    min_views: u32,
+    census_radius: u32,
+    cost_radius: u32,
+    bits: u32,
+    p1: i32,
+    p2: i32,
+    row_words: u32,
+    image_bytes: u32,
+    grid_step: u32,
+    plane_step: u32,
+    gw: u32,
+    gh: u32,
+    controls: u32,
+    tiles_x: u32,
+    tiles_y: u32,
+    band: u32,
+    coarse_w: u32,
+    coarse_h: u32,
+    combine: u32,
+    cost_max: u32,
+    far: f32,
+    near: f32,
+    min_margin: f32,
+    path_count: u32,
+    normal: vec4<f32>,
+    tiles_stride: u32,
+    cost_grouped: u32,
+    cost_row: u32,
+    // Groups of four planes per row of the plane atlases.
+    atlas_cols: u32,
+}
+
+// The planes a fragment of an atlas pass computes: its cell's group's
+// first plane, and the cell's origin in the atlas (set by `locate`).
+var<private> first: u32;
+var<private> origin: vec2<i32>;
+
+const INVALID: f32 = -1.0e30;
+const TILE: i32 = 16;
+
+@BINDINGS
+
+fn byte(v: f32) -> u32 {
+    return u32(round(v * 255.0));
+}
+
+fn unbyte(v: u32) -> f32 {
+    return f32(v) / 255.0;
+}
+
+// The plane atlases hold a cell of `width x height` per group of four
+// planes, `atlas_cols` to a row: places the fragment at `pos` in its cell
+// and returns its pixel there, or false past the last group.
+fn locate(pos: vec4<f32>, p: ptr<function, vec2<i32>>) -> bool {
+    let a = vec2<u32>(pos.xy);
+    let cell = vec2<u32>(a.x / level.width, a.y / level.height);
+    let g = cell.y * level.atlas_cols + cell.x;
+    if (cell.x >= level.atlas_cols || g * 4u >= level.planes) {
+        return false;
+    }
+    first = 4u * g;
+    origin = vec2<i32>(cell * vec2<u32>(level.width, level.height));
+    *p = vec2<i32>(a) - origin;
+    return true;
+}
+
+fn clamp_px(p: vec2<i32>) -> vec2<i32> {
+    return clamp(p, vec2<i32>(0), vec2<i32>(i32(level.width) - 1, i32(level.height) - 1));
+}
+
+fn inverse_depth(index: f32) -> f32 {
+    return level.far + (level.near - level.far) * index / f32(level.planes - 1u);
+}
+
+fn node_at(i: u32, len: u32) -> u32 {
+    return min(i * level.grid_step, len - 1u);
+}
+
+fn cell_of(p: u32, count: u32) -> u32 {
+    return min(p / level.grid_step, count - 2u);
+}
+
+//@ bands
+// Whether plane `d` is searched near pixel `p`: in the band of a tile within
+// `r` pixels of it (the tiles of the corners of the square around it).
+fn active_near(p: vec2<i32>, d: i32, r: i32) -> bool {
+    let lo = clamp_px(p - vec2<i32>(r)) / TILE;
+    let hi = clamp_px(p + vec2<i32>(r)) / TILE;
+    for (var ty = lo.y; ty <= hi.y; ty++) {
+        for (var tx = lo.x; tx <= hi.x; tx++) {
+            let b = textureLoad(bands, vec2<i32>(tx, ty), 0).xy;
+            if (f32(d) >= b.x && f32(d) <= b.y) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+//@ census_ref
+// The reference census: bits 0..31 in target 0, 32..47 in target 1, a byte
+// a channel.
+struct CensusOut {
+    @location(0) lo: vec4<f32>,
+    @location(1) hi: vec4<f32>,
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> CensusOut {
+    let p = vec2<i32>(pos.xy);
+    let c = byte(textureLoad(grey, p, 0).x);
+    let r = i32(level.census_radius);
+    var lo = 0u;
+    var hi = 0u;
+    var bit = 0u;
+    for (var dy = -r; dy <= r; dy++) {
+        for (var dx = -r; dx <= r; dx++) {
+            if (dx == 0 && dy == 0) {
+                continue;
+            }
+            let n = byte(textureLoad(grey, clamp_px(p + vec2<i32>(dx, dy)), 0).x);
+            if (n < c) {
+                if (bit < 32u) {
+                    lo |= 1u << bit;
+                } else {
+                    hi |= 1u << (bit - 32u);
+                }
+            }
+            bit++;
+        }
+    }
+    var out: CensusOut;
+    out.lo = unpack4x8unorm(lo);
+    out.hi = unpack4x8unorm(hi);
+    return out;
+}
+
+//@ warp
+// The views warped to the reference at the four planes of each group (one
+// atlas cell a group): target k holds plane first + k as (view 0's sample, seen, view 1's
+// sample, seen). Pixels no searched pixel's census reads are left zero.
+fn grid_at(i: u32, j: u32, c: u32, v: u32) -> vec2<f32> {
+    let row = j + level.gh * (c + level.controls * v);
+    return textureLoad(grids, vec2<i32>(i32(i), i32(row)), 0).xy;
+}
+
+fn sample(v: u32, px: f32, py: f32) -> u32 {
+    let xi = u32(px * 256.0);
+    let yi = u32(py * 256.0);
+    var x0 = xi >> 8u;
+    var fx = xi & 255u;
+    var y0 = yi >> 8u;
+    var fy = yi & 255u;
+    if (x0 + 1u >= level.width) {
+        x0 = level.width - 2u;
+        fx = 256u;
+    }
+    if (y0 + 1u >= level.height) {
+        y0 = level.height - 2u;
+        fy = 256u;
+    }
+    let a = vec2<i32>(i32(x0), i32(y0));
+    var g00: u32;
+    var g10: u32;
+    var g01: u32;
+    var g11: u32;
+    if (v == 0u) {
+        g00 = byte(textureLoad(view0, a, 0).x);
+        g10 = byte(textureLoad(view0, a + vec2<i32>(1, 0), 0).x);
+        g01 = byte(textureLoad(view0, a + vec2<i32>(0, 1), 0).x);
+        g11 = byte(textureLoad(view0, a + vec2<i32>(1, 1), 0).x);
+    } else {
+        g00 = byte(textureLoad(view1, a, 0).x);
+        g10 = byte(textureLoad(view1, a + vec2<i32>(1, 0), 0).x);
+        g01 = byte(textureLoad(view1, a + vec2<i32>(0, 1), 0).x);
+        g11 = byte(textureLoad(view1, a + vec2<i32>(1, 1), 0).x);
+    }
+    let top = g00 * (256u - fx) + g10 * fx;
+    let bottom = g01 * (256u - fx) + g11 * fx;
+    return (top * (256u - fy) + bottom * fy + 32768u) >> 16u;
+}
+
+// The warp of pixel (x, y) into view v at plane d (as `warp_at` of the
+// compute kernels).
+fn warp_at(v: u32, d: u32, x: u32, y: u32) -> vec2<f32> {
+    let step = level.plane_step;
+    let c = select((d - 1u) / step, 0u, d == 0u);
+    let lower_plane = c * step;
+    let upper_plane = min(lower_plane + step, level.planes - 1u);
+    let t = select(0.0, f32(d - lower_plane) / f32(upper_plane - lower_plane), upper_plane > lower_plane);
+    let i = cell_of(x, level.gw);
+    let j = cell_of(y, level.gh);
+    let cx0 = node_at(i, level.width);
+    let cx1 = node_at(i + 1u, level.width);
+    let cy0 = node_at(j, level.height);
+    let cy1 = node_at(j + 1u, level.height);
+    let ty = select(0.0, f32(y - cy0) / f32(cy1 - cy0), cy1 > cy0);
+    let cu = min(c + 1u, level.controls - 1u);
+    let a00 = grid_at(i, j, c, v);
+    let a10 = grid_at(i + 1u, j, c, v);
+    let a01 = grid_at(i, j + 1u, c, v);
+    let a11 = grid_at(i + 1u, j + 1u, c, v);
+    let b00 = grid_at(i, j, cu, v);
+    let b10 = grid_at(i + 1u, j, cu, v);
+    let b01 = grid_at(i, j + 1u, cu, v);
+    let b11 = grid_at(i + 1u, j + 1u, cu, v);
+    let worst = min(min(min(a00.x, a10.x), min(a01.x, a11.x)), min(min(b00.x, b10.x), min(b01.x, b11.x)));
+    if (worst < -1.0e29) {
+        return vec2<f32>(INVALID);
+    }
+    let m00 = a00 + (b00 - a00) * t;
+    let m10 = a10 + (b10 - a10) * t;
+    let m01 = a01 + (b01 - a01) * t;
+    let m11 = a11 + (b11 - a11) * t;
+    let left = m00 + (m01 - m00) * ty;
+    let right = m10 + (m11 - m10) * ty;
+    let span = f32(max(cx1 - cx0, 1u));
+    let stepv = (right - left) / span;
+    return left + stepv * f32(x - cx0);
+}
+
+fn warp_texel(d: u32, p: vec2<i32>) -> vec4<f32> {
+    var out = vec4<f32>(0.0);
+    if (d >= level.planes || !active_near(p, i32(d), i32(level.cost_radius + level.census_radius))) {
+        return out;
+    }
+    let max_x = f32(level.width - 1u);
+    let max_y = f32(level.height - 1u);
+    for (var v = 0u; v < min(level.views, 2u); v++) {
+        let at = warp_at(v, d, u32(p.x), u32(p.y));
+        if (at.x >= 0.0 && at.y >= 0.0 && at.x <= max_x && at.y <= max_y) {
+            let s = unbyte(sample(v, at.x, at.y));
+            if (v == 0u) {
+                out.x = s;
+                out.y = 1.0;
+            } else {
+                out.z = s;
+                out.w = 1.0;
+            }
+        }
+    }
+    return out;
+}
+
+struct Four {
+    @location(0) a: vec4<f32>,
+    @location(1) b: vec4<f32>,
+    @location(2) c: vec4<f32>,
+    @location(3) d: vec4<f32>,
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> Four {
+    var p: vec2<i32>;
+    var out: Four;
+    if (!locate(pos, &p)) {
+        return out;
+    }
+    out.a = warp_texel(first, p);
+    out.b = warp_texel(first + 1u, p);
+    out.c = warp_texel(first + 2u, p);
+    out.d = warp_texel(first + 3u, p);
+    return out;
+}
+
+//@ dist
+// The census distance of each warped view against the reference at the
+// four planes of the group: target k holds plane first + k as (view 0's
+// distance, seen, view 1's distance, seen); `bits` where unseen.
+fn warped(k: u32, p: vec2<i32>) -> vec4<f32> {
+    let q = clamp_px(p);
+    switch k {
+        case 0u: { return textureLoad(warp0, origin + q, 0); }
+        case 1u: { return textureLoad(warp1, origin + q, 0); }
+        case 2u: { return textureLoad(warp2, origin + q, 0); }
+        default: { return textureLoad(warp3, origin + q, 0); }
+    }
+}
+
+fn dist_texel(k: u32, p: vec2<i32>) -> vec4<f32> {
+    let d = first + k;
+    var out = vec4<f32>(unbyte(level.bits), 0.0, unbyte(level.bits), 0.0);
+    if (d >= level.planes || !active_near(p, i32(d), i32(level.cost_radius))) {
+        return out;
+    }
+    let centre = warped(k, p);
+    let lo_ref = pack4x8unorm(textureLoad(ref_lo, p, 0));
+    let hi_ref = pack4x8unorm(textureLoad(ref_hi, p, 0));
+    let r = i32(level.census_radius);
+    for (var v = 0u; v < min(level.views, 2u); v++) {
+        let seen = select(centre.y, centre.w, v == 1u);
+        if (seen < 0.5) {
+            continue;
+        }
+        let cv = byte(select(centre.x, centre.z, v == 1u));
+        var lo = 0u;
+        var hi = 0u;
+        var bit = 0u;
+        for (var dy = -r; dy <= r; dy++) {
+            for (var dx = -r; dx <= r; dx++) {
+                if (dx == 0 && dy == 0) {
+                    continue;
+                }
+                let n4 = warped(k, p + vec2<i32>(dx, dy));
+                let n = byte(select(n4.x, n4.z, v == 1u));
+                if (n < cv) {
+                    if (bit < 32u) {
+                        lo |= 1u << bit;
+                    } else {
+                        hi |= 1u << (bit - 32u);
+                    }
+                }
+                bit++;
+            }
+        }
+        let dist = countOneBits(lo ^ lo_ref) + countOneBits(hi ^ hi_ref);
+        if (v == 0u) {
+            out.x = unbyte(dist);
+            out.y = 1.0;
+        } else {
+            out.z = unbyte(dist);
+            out.w = 1.0;
+        }
+    }
+    return out;
+}
+
+struct Four {
+    @location(0) a: vec4<f32>,
+    @location(1) b: vec4<f32>,
+    @location(2) c: vec4<f32>,
+    @location(3) d: vec4<f32>,
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> Four {
+    var p: vec2<i32>;
+    var out: Four;
+    if (!locate(pos, &p)) {
+        return out;
+    }
+    out.a = dist_texel(0u, p);
+    out.b = dist_texel(1u, p);
+    out.c = dist_texel(2u, p);
+    out.d = dist_texel(3u, p);
+    return out;
+}
+
+//@ box
+// The cost of the four planes of the group: the census distances summed
+// over the box (clamped at the border), scaled to 0..255 and averaged over
+// the views that see the pixel; 255 where fewer than `min_views` do, or
+// the plane is not in the pixel's band. One plane a channel.
+fn dists(k: u32, p: vec2<i32>) -> vec4<f32> {
+    let q = clamp_px(p);
+    switch k {
+        case 0u: { return textureLoad(dist0, origin + q, 0); }
+        case 1u: { return textureLoad(dist1, origin + q, 0); }
+        case 2u: { return textureLoad(dist2, origin + q, 0); }
+        default: { return textureLoad(dist3, origin + q, 0); }
+    }
+}
+
+fn cost_of(k: u32, p: vec2<i32>) -> f32 {
+    let d = first + k;
+    if (d >= level.planes || !active_near(p, i32(d), 0)) {
+        return 1.0;
+    }
+    let cr = i32(level.cost_radius);
+    var sum = vec2<u32>(0u);
+    for (var by = -cr; by <= cr; by++) {
+        for (var bx = -cr; bx <= cr; bx++) {
+            let t = dists(k, p + vec2<i32>(bx, by));
+            sum += vec2<u32>(byte(t.x), byte(t.z));
+        }
+    }
+    let own = dists(k, p);
+    var count = 0u;
+    var total = 0u;
+    for (var v = 0u; v < min(level.views, 2u); v++) {
+        let seen = select(own.y, own.w, v == 1u);
+        if (seen > 0.5) {
+            count++;
+            let s = select(sum.x, sum.y, v == 1u);
+            if (level.cost_max > 255u) {
+                total += (s * 255u + level.cost_max / 2u) / level.cost_max;
+            } else {
+                total += s;
+            }
+        }
+    }
+    if (count < max(level.min_views, 1u)) {
+        return 1.0;
+    }
+    let rounded = total + count / 2u;
+    var mean = rounded;
+    if (count == 2u) {
+        mean = rounded >> 1u;
+    } else if (count > 2u) {
+        mean = rounded / count;
+    }
+    return unbyte(min(mean, 255u));
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    var p: vec2<i32>;
+    if (!locate(pos, &p)) {
+        return vec4<f32>(1.0);
+    }
+    return vec4<f32>(cost_of(0u, p), cost_of(1u, p), cost_of(2u, p), cost_of(3u, p));
+}

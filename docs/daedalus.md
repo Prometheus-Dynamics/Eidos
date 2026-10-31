@@ -771,7 +771,10 @@ their config, `cpu` by default. The GPU path is compiled with the `gpu`
 feature and runs on the engine's wgpu device (`EngineConfig::gpu`). Without
 either, the node runs on the CPU and says why (`cpu_no_gpu_build`,
 `cpu_no_adapter`). `gpu.invert` (`frame` in; `image`, `eidos:bytes`, and
-`backend` out) is the smallest such node. See [`gpu.md`](gpu.md).
+`backend` out) is the smallest such node. `dense.map` takes `backend` too: on
+the GPU it sweeps each keyframe there (the CPU's depth to within its f32
+neighbour check), and `timing.backend` and `timing.gpu_ms` say where and how
+long. See [`gpu.md`](gpu.md).
 
 ### Dense reconstruction (`dense.map`)
 

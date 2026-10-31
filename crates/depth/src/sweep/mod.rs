@@ -2115,3 +2115,77 @@ mod tests {
         }
     }
 }
+
+/// The set-up a sweep on another backend (the GPU sweep of `eidos-daedalus`)
+/// shares with [`PlaneSweep`], so both search the same planes from the same
+/// rays: the pixel rays, the plane families, the coarse pass's settings and
+/// images, and the warp grid's nodes.
+pub mod plan {
+    use super::*;
+
+    /// The undistorted normalized ray (`x/z`, `y/z`) of every pixel of
+    /// `calibration` at `width x height`, row-major, `NaN` where the lens has
+    /// no inverse (the rays the sweep warps and picks with).
+    pub fn rays(calibration: &CameraCalibration, width: usize, height: usize) -> Vec<[f64; 2]> {
+        let mut rays = Rays::default();
+        rays.update(calibration, width, height);
+        rays.rays
+    }
+
+    /// The plane families' normals in the reference camera's frame, the
+    /// fronto-parallel one first, and their count.
+    pub fn family_normals(
+        config: &PlaneSweepConfig,
+        reference_from_camera: Se3Transform,
+    ) -> ([[f64; 3]; FAMILY_SLOTS], usize) {
+        super::family_normals(config, reference_from_camera)
+    }
+
+    /// The most plane families a sweep has.
+    pub const MAX_FAMILIES: usize = FAMILY_SLOTS;
+
+    /// Side of the tiles a coarse-to-fine sweep bands its planes over.
+    pub const BAND_TILE: usize = TILE;
+
+    /// The coarse pass of a coarse-to-fine sweep: its settings (the planes
+    /// of `coarse`, half the sweep's when 0).
+    pub fn coarse_config(config: &PlaneSweepConfig, coarse: CoarseToFine) -> PlaneSweepConfig {
+        PlaneSweepConfig {
+            planes: if coarse.planes == 0 {
+                (config.planes / 2).max(3)
+            } else {
+                coarse.planes
+            },
+            ..*config
+        }
+    }
+
+    /// `image` halved `halvings` times (1 or 2) into `out` (tight), as the
+    /// coarse pass halves its views; returns the size.
+    pub fn halve_into(
+        image: BorrowedLuma<'_>,
+        halvings: usize,
+        tmp: &mut Vec<u8>,
+        out: &mut Vec<u8>,
+    ) -> EidosResult<(usize, usize)> {
+        halve(image, halvings, tmp, out)
+    }
+
+    /// The warp grid's nodes along an axis of `len` pixels at `step`: every
+    /// `step`-th pixel and the last one (at least two nodes).
+    pub fn grid_nodes(len: usize, step: usize) -> Vec<usize> {
+        let mut axis = Axis::default();
+        axis.build(len, step);
+        axis.nodes
+    }
+
+    /// The scale of the box-summed census distances to the 0..255 cost of a
+    /// sweep of `config` with warped census (`Warp` costs): the box sum `s`
+    /// costs `(s * 255 + max / 2) / max` when `max` (the largest sum) exceeds
+    /// 255, else `s`. Returns `max`.
+    pub fn warp_cost_max(config: &PlaneSweepConfig) -> u32 {
+        let bits = census_bits(config.census_radius);
+        let side = 2 * config.cost_radius as u32 + 1;
+        bits * side * side
+    }
+}

@@ -171,6 +171,35 @@ fn the_plans_have_no_device_round_trips() {
         backend: ComputeBackend::Gpu,
     }));
     assert_no_device_transfers(&graph);
+    // dense.map with its sweep on the GPU: frame, pose and calibration in,
+    // CPU outputs; the sweep's uploads and readback are inside the node.
+    let registry = common::registry();
+    let node = |port: &str| PortHandle::new("node", port);
+    let mut builder = registry
+        .graph_builder()
+        .expect("builder")
+        .input_typed::<FrameLease>(ports::FRAME)
+        .and_then(|b| b.input_typed::<eidos_daedalus::mapping::MapPose>("pose"))
+        .and_then(|b| b.input_typed::<eidos_daedalus::types::CameraCalibration>("calibration"))
+        .and_then(|b| b.try_node_id("eidos:dense.map", "node"))
+        .and_then(|b| b.try_connect(ports::FRAME, &node("frame")))
+        .and_then(|b| b.try_connect("pose", &node("pose")))
+        .and_then(|b| b.try_connect("calibration", &node("calibration")))
+        .and_then(|b| b.try_connect(&node("mesh"), "mesh"))
+        .and_then(|b| b.try_connect(&node("depth"), "depth"))
+        .and_then(|b| b.try_connect(&node("timing"), "timing"))
+        .expect("graph");
+    let config = eidos_daedalus::dense::DenseConfig {
+        backend: ComputeBackend::Gpu,
+        ..Default::default()
+    };
+    if let Value::Struct(members) = config.to_value() {
+        for member in members {
+            builder = builder.const_input(&node(&member.name), Some(member.value));
+        }
+    }
+    let graph = compile_with_gpu(&registry, builder.build());
+    assert_no_device_transfers(&graph);
 }
 
 fn assert_no_device_transfers(graph: &HostGraph<HandlerRegistry>) {
@@ -179,6 +208,11 @@ fn assert_no_device_transfers(graph: &HostGraph<HandlerRegistry>) {
     assert!(
         plan.crossing_edges.is_empty(),
         "edges cross residencies: {plan}"
+    );
+    assert!(
+        plan.device_round_trips().is_empty(),
+        "CPU -> GPU -> CPU round trips: {:?}\n{plan}",
+        plan.device_round_trips()
     );
     for edge in &plan.edges {
         let (up, down) = edge

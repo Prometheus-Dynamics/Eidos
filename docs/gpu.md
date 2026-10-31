@@ -67,6 +67,83 @@ GPU, a tick uploads its frame and submits the kernel, and the image comes out on
 (`None` until then). A frame that arrives while the last one is still on the GPU is skipped. It
 is the pattern for the heavy nodes and the probe of a GPU's costs.
 
+## `dense.map`: the plane sweep on the GPU
+
+With `backend: gpu`, `dense.map` sweeps each keyframe on the engine's GPU
+(`gpu::GpuSweep`, `crates/daedalus/src/gpu/sweep.rs`). This is the CPU sweep's
+coarse-to-fine sweep, rule for rule:
+- the warped census costs;
+- the 1/16 coarse pass and its band of 3 planes;
+- the semi-global aggregation over four paths;
+- the best plane per pixel over the families, refined by a parabola;
+- the check that a neighbour sees it.
+
+Its depth goes on to the CPU's fill and integration unchanged.
+
+**Two submissions, split by data dependency.**
+1. The submit runs the coarse pass and the fine reference census. The coarse
+   pass searches every plane, and its small warp grid is projected at the
+   submit. The coarse depth (16 KB) is read back.
+2. On a later tick the CPU computes the fine tile bands from that depth, in
+   f64 as `plane_tiles` does, and then the fine grid nodes in f64 for the
+   bands' control planes only (about a third of the full grid). The second
+   submission runs the fine costs, the aggregation, the pick and the output.
+   The depth (770 KB) is read back.
+
+So a keyframe's depth comes three polls after its submit at the earliest, one
+tick each. The tick never waits on the GPU, except in the whole-keyframe mode
+(`budget_ms` 0), which waits as it does for its CPU work.
+
+**Exact where the CPU is.**
+- The kernels compute in integers where the CPU does, including the margin
+  test (`(s2 - s1) / s2 < min_margin`, decided on the integers since a GPU
+  division may be a few ulps off).
+- The grid nodes' lens projection is the one input f32 cannot reproduce: a few
+  ulps flip the warp's 1/256-pixel sample quantization, and the TSDF amplifies
+  the flipped costs. So the nodes are projected on the CPU in f64, as the CPU
+  sweep projects them.
+- The neighbour check projects in f32. A pixel within 0.01 px of an image
+  border is handed back and decided in f64.
+
+**Two forms** (`gpu::SweepForm`), which give the same depth:
+- `Fragment` (the default): textures in and render targets out, through
+  Daedalus's `FragmentPass`. Each keyframe's planes go into atlases with a
+  cell per group of four planes, so each family is three passes (warp, census
+  distance, box cost).
+- `Compute`: one fused kernel per plane over storage buffers, with the warp
+  and census in workgroup memory.
+
+The aggregation, the pick and the output are compute kernels in both. V3D runs
+fragment passes several times faster than buffer compute, so fragment is its
+form.
+
+**Gate** against the CPU sweep, x86, RADV, both forms identical:
+- Depth within one plane step: 100.000% of the CPU's valid pixels (8,294,368 of
+  8,294,401 on the recording; 7,901,475 of 7,901,475 on the synthetic room).
+- Mesh (nearest-vertex, both ways): median 0.000 cm, p99 0.001 cm on the
+  recording; p99 0.000 cm on the room.
+- Synthetic room accuracy and completeness: the CPU's per class (floor
+  1.6 cm / 94%, wall 4.3 cm / 42%, box 1.9 cm / 87%, pole 6.7 cm / 84%, tag
+  0.9 cm / 93%).
+
+`tests/backend_conformance.rs` holds the sweep to the CPU on every adapter
+(`gpu-fragment` and `gpu-compute` cells). `dense_map_replay --backend gpu
+[--compare-sweep] [--gpu-form fragment|compute] [--gpu-profile]` runs it on a
+recording.
+
+**Cost per keyframe** (the first 600 frames of the recording, medians after
+the first four keyframes, box under load):
+
+| | RADV RX 6800 XT, fragment | RADV, compute | RTX 4060, fragment | RTX 4060, compute |
+|---|---|---|---|---|
+| vision core (submits, bands, f64 grid nodes, depth copy) | 7.3-10.0 ms | 6.8-10.2 ms | 9.3-12.8 ms | 9.3-9.5 ms |
+| of which the f64 grid nodes | 4.9-6.0 ms | 4.8-6.8 ms | 7.0-9.1 ms | 7.1-7.3 ms |
+| submit to depth | 16.5-18.9 ms | 15.4-18.6 ms | 40-53 ms | 40.5-41 ms |
+| GPU: coarse / costs / aggregation / pick, ms | 1.1 / 2.0 / 5.2 / 0.2 | 1.0 / 1.4 / 5.3 / 0.2 | 3.2 / 21.5 / 15.5 / 0.3 | 3.2 / 11.0 / 14.3 / 0.3 |
+
+The CPU sweep takes 220-280 ms per keyframe on the same core. The first
+keyframes cost 18-50 ms of vision-core time while the GPU state is made.
+
 ## What a GPU costs (M0)
 
 `gpu_probe` (eidos-benches, feature `gpu`) measures, on the device the engine opens, the cost of

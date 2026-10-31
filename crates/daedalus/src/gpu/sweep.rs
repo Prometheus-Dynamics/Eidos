@@ -1,0 +1,1711 @@
+//! The plane sweep on the GPU: [`eidos_depth::PlaneSweep`]'s coarse-to-fine
+//! sweep (warped census costs, the 1/16 coarse pass and the band around it,
+//! semi-global aggregation over four paths, the best plane per pixel over
+//! the families, and the check that a neighbour sees it), with the CPU's
+//! depth output, run without the tick ever waiting on the GPU.
+//!
+//! What it runs is the CPU sweep's rules, kernel for kernel
+//! (`shaders/sweep.wgsl`, `shaders/sweep_frag.wgsl`), in integer
+//! arithmetic where the CPU's is. The one input the GPU cannot reproduce in
+//! f32 is the warp grid: the lens projection of the grid nodes, which the
+//! CPU computes in f64. A few ulps there flip the 1/256-pixel sample
+//! quantization of the warp, and the TSDF downstream amplifies the flipped
+//! costs. So the grid nodes are projected here in f64 on the CPU, exactly as
+//! the CPU sweep does. Only the nodes the search reads are projected: the
+//! nodes near each tile at the control planes of the tile's band.
+//!
+//! That makes the sweep two submissions, split by data dependency:
+//!
+//! 1. the coarse pass (it searches every plane and its grid is small: every
+//!    node is projected at the submit), and the fine level's reference
+//!    census; the coarse depth is read back (16 KB at 80x50);
+//! 2. on a later tick, once it has arrived: the fine tile bands from it, in
+//!    f64 as the CPU sweep's `plane_tiles`, the fine grid nodes in f64 for
+//!    the bands' control planes, then the fine costs, aggregation, pick and
+//!    output; the depth is read back.
+//!
+//! [`GpuSweep::poll`] moves it along (one non-blocking poll per tick);
+//! nothing waits except [`GpuSweep::wait`] (benches, tests, and the dense
+//! node's whole-keyframe mode).
+//!
+//! The sweep supports the settings the dense node runs ([`GpuSweep::supports`]):
+//! `Warp` census costs, four aggregation paths, every view kept
+//! (`best_views` at least the views), at most 512 planes and 2 views.
+//! Anything else is the CPU's.
+//!
+//! The per-pixel stages (the reference census and the costs) come in two
+//! forms ([`SweepForm`]): fragment passes over textures (the default: the
+//! fast path of V3D and Mali) and compute kernels over storage buffers. Both
+//! feed the same aggregation, pick and output kernels, and give the same
+//! depth.
+
+use std::time::Instant;
+
+use daedalus::gpu::{FragmentPass, GpuStorage, GpuTexture, wgpu};
+use eidos_calibration::{
+    CameraCalibration, LensModel, Point3, Se3Transform, project_camera_point_checked, se3_compose,
+    se3_inverse,
+};
+use eidos_depth::{
+    CensusCost, CoarseToFine, DepthMap, FamilyCombine, PlaneSweepConfig, SgmPaths, SweepReport,
+    SweepView, half_calibration, plan,
+};
+use eidos_frame::BorrowedLuma;
+
+use super::{GpuDevice, ReadState, Readback, workgroups};
+
+const SWEEP: &str = include_str!("shaders/sweep.wgsl");
+const GREY_BUFFER: &str = include_str!("shaders/grey_buffer.wgsl");
+const SWEEP_FRAG: &str = include_str!("shaders/sweep_frag.wgsl");
+
+/// Most planes and views the GPU sweep takes.
+pub const MAX_GPU_PLANES: usize = 512;
+pub const MAX_GPU_VIEWS: usize = 2;
+
+/// A grid node no ray reaches (the kernels' `INVALID`).
+const INVALID: f32 = -1.0e30;
+
+/// The form of the sweep's per-pixel stages (the reference census and the
+/// costs). The aggregation, the pick and the output are compute kernels in
+/// both.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SweepForm {
+    /// Fragment passes: the images and intermediate planes in textures,
+    /// written as render targets (Daedalus's `FragmentPass`). The fast path
+    /// of tile-based GPUs (V3D, Mali), and it runs everywhere. The default.
+    #[default]
+    Fragment,
+    /// Compute kernels over packed `u32` storage buffers: one fused kernel
+    /// per plane with the warp and census in workgroup memory. Natural on
+    /// desktop GPUs; slow on V3D, whose buffer path is its weak one.
+    Compute,
+}
+
+/// The compute kernels.
+struct Kernels {
+    census_ref: wgpu::ComputePipeline,
+    costs: wgpu::ComputePipeline,
+    sgm: [wgpu::ComputePipeline; 4],
+    cand_clear: wgpu::ComputePipeline,
+    pick: wgpu::ComputePipeline,
+    output: wgpu::ComputePipeline,
+}
+
+/// The fragment passes of the per-pixel stages.
+struct FragmentKernels {
+    census_ref: FragmentPass,
+    warp: FragmentPass,
+    dist: FragmentPass,
+    cost: FragmentPass,
+}
+
+/// The sections of `sweep_frag.wgsl` (cut at its `//@ name` lines).
+fn section<'a>(name: &str) -> &'a str {
+    let marker = format!("//@ {name}\n");
+    let start = SWEEP_FRAG.find(&marker).expect("section") + marker.len();
+    let end = SWEEP_FRAG[start..]
+        .find("//@ ")
+        .map_or(SWEEP_FRAG.len(), |e| start + e);
+    &SWEEP_FRAG[start..end]
+}
+
+/// A fragment pass of the common section, `sections` and its bindings:
+/// textures `textures` (in order from binding 0), then the storage buffers
+/// `buffers` (name, type).
+fn fragment_pass(
+    gpu: &GpuDevice,
+    sections: &[&str],
+    textures: &[&str],
+    buffers: &[(&str, &str)],
+    targets: &[wgpu::TextureFormat],
+) -> Result<FragmentPass, String> {
+    let mut bindings = String::new();
+    for (i, name) in textures.iter().enumerate() {
+        bindings += &format!("@group(0) @binding({i}) var {name}: texture_2d<f32>;\n");
+    }
+    for (i, (name, ty)) in buffers.iter().enumerate() {
+        let at = textures.len() + i;
+        bindings += &format!("@group(0) @binding({at}) var<storage, read> {name}: {ty};\n");
+    }
+    let mut source = section("common").replace("@BINDINGS", &bindings);
+    for name in sections {
+        source += section(name);
+    }
+    FragmentPass::new(&gpu.context, &source, targets)
+        .map_err(|e| format!("GPU sweep pass {}: {e}", sections.last().unwrap_or(&"")))
+}
+
+impl FragmentKernels {
+    fn new(gpu: &GpuDevice) -> Result<Self, String> {
+        use wgpu::TextureFormat::Rgba8Unorm;
+        let level = ("level", "Level");
+        Ok(Self {
+            census_ref: fragment_pass(
+                gpu,
+                &["census_ref"],
+                &["grey"],
+                &[level],
+                &[Rgba8Unorm, Rgba8Unorm],
+            )?,
+            warp: fragment_pass(
+                gpu,
+                &["bands", "warp"],
+                &["grids", "view0", "view1", "bands"],
+                &[level],
+                &[Rgba8Unorm; 4],
+            )?,
+            dist: fragment_pass(
+                gpu,
+                &["bands", "dist"],
+                &[
+                    "warp0", "warp1", "warp2", "warp3", "ref_lo", "ref_hi", "bands",
+                ],
+                &[level],
+                &[Rgba8Unorm; 4],
+            )?,
+            cost: fragment_pass(
+                gpu,
+                &["bands", "box"],
+                &["dist0", "dist1", "dist2", "dist3", "bands"],
+                &[level],
+                &[Rgba8Unorm],
+            )?,
+        })
+    }
+}
+
+/// A node-owned storage buffer (Daedalus's `GpuStorage`) that grows to the
+/// largest size asked for.
+#[derive(Default)]
+struct Grown {
+    storage: Option<GpuStorage>,
+}
+
+impl Grown {
+    fn get(&mut self, gpu: &GpuDevice, label: &str, size: u64) -> Result<wgpu::Buffer, String> {
+        let size = size.max(16).next_multiple_of(16);
+        match &mut self.storage {
+            Some(storage) => {
+                storage
+                    .ensure_size(size)
+                    .map_err(|e| format!("GPU storage {label}: {e}"))?;
+            }
+            None => self.storage = Some(gpu.persistent(label, size)?),
+        }
+        Ok(self.storage.as_ref().expect("made above").buffer().clone())
+    }
+
+    fn storage(&self) -> Result<&GpuStorage, String> {
+        self.storage
+            .as_ref()
+            .ok_or_else(|| "GPU sweep buffer not sized".to_string())
+    }
+}
+
+/// A texture of the fragment form, made again when its size changes.
+#[derive(Default)]
+struct Tex {
+    texture: Option<GpuTexture>,
+}
+
+impl Tex {
+    fn get(
+        &mut self,
+        gpu: &GpuDevice,
+        label: &str,
+        size: (usize, usize),
+        format: wgpu::TextureFormat,
+    ) -> Result<&GpuTexture, String> {
+        let size = (size.0 as u32, size.1 as u32);
+        if self
+            .texture
+            .as_ref()
+            .is_none_or(|t| t.size() != size || t.format() != format)
+        {
+            self.texture = Some(
+                GpuTexture::new(&gpu.context, size, format, Some(label))
+                    .map_err(|e| format!("GPU texture {label}: {e}"))?,
+            );
+        }
+        Ok(self.texture.as_ref().expect("made above"))
+    }
+
+    fn tex(&self) -> &GpuTexture {
+        self.texture.as_ref().expect("sized before use")
+    }
+}
+
+/// One level's sizes and settings.
+#[derive(Clone, Copy, Debug)]
+struct Dims {
+    w: usize,
+    h: usize,
+    config: PlaneSweepConfig,
+    planes: usize,
+    views: usize,
+    families: usize,
+    gx: usize,
+    gy: usize,
+    controls: usize,
+    tiles_x: usize,
+    tiles_y: usize,
+    tiles_stride: usize,
+    row_words: usize,
+    cost_row: usize,
+    /// The fragment form's plane atlases: a `w x h` cell per group of four
+    /// planes, `atlas_cols` to a row, `atlas_rows` rows.
+    atlas_cols: usize,
+    atlas_rows: usize,
+    band: Option<usize>,
+    coarse_size: (usize, usize),
+}
+
+impl Dims {
+    fn new(
+        (w, h): (usize, usize),
+        config: PlaneSweepConfig,
+        views: usize,
+        families: usize,
+        band: Option<usize>,
+        coarse_size: (usize, usize),
+        max_texture: usize,
+    ) -> Self {
+        let planes = config.planes;
+        let groups = planes.div_ceil(4);
+        let atlas_cols = (max_texture / w).clamp(1, groups);
+        let atlas_rows = groups.div_ceil(atlas_cols);
+        let (tiles_x, tiles_y) = (w.div_ceil(plan::BAND_TILE), h.div_ceil(plan::BAND_TILE));
+        Self {
+            w,
+            h,
+            config,
+            planes,
+            views,
+            families,
+            gx: plan::grid_nodes(w, config.grid_step).len(),
+            gy: plan::grid_nodes(h, config.grid_step).len(),
+            controls: (planes - 1).div_ceil(config.plane_step) + 1,
+            tiles_x,
+            tiles_y,
+            tiles_stride: tiles_x.next_multiple_of(32),
+            row_words: w.div_ceil(4),
+            cost_row: (atlas_cols * w * 4).next_multiple_of(256) / 4,
+            atlas_cols,
+            atlas_rows,
+            band,
+            coarse_size,
+        }
+    }
+
+    fn pixels(&self) -> usize {
+        self.w * self.h
+    }
+
+    fn atlas(&self) -> (usize, usize) {
+        (self.atlas_cols * self.w, self.atlas_rows * self.h)
+    }
+
+    fn grid_len(&self) -> usize {
+        self.views * self.controls * self.gx * self.gy
+    }
+
+    fn tiles_bytes(&self) -> usize {
+        self.tiles_stride * self.tiles_y * 8
+    }
+
+    /// The control plane below plane `d` (its pair is the next one), as the
+    /// CPU sweep steps through them.
+    fn control_of(&self, d: usize) -> usize {
+        if d == 0 {
+            0
+        } else {
+            (d - 1) / self.config.plane_step
+        }
+    }
+}
+
+/// One level's GPU resources (the coarse pass or the fine sweep).
+#[derive(Default)]
+struct Level {
+    rays_key: Option<(CameraCalibration, usize, usize)>,
+    rays: Vec<[f64; 2]>,
+    rays_bytes: Vec<u8>,
+    rays_buffer: Grown,
+    grey: Grown,
+    refcen: Grown,
+    cost: Grown,
+    sums: Grown,
+    cand: Grown,
+    out: Grown,
+    camera: Option<wgpu::Buffer>,
+    /// Per family: its uniform, tile bands and grid.
+    params: Vec<wgpu::Buffer>,
+    params_bytes: Vec<Vec<u8>>,
+    tiles: Vec<Grown>,
+    grids: Vec<Grown>,
+    frag: FragmentLevel,
+    grey_scratch: Vec<u8>,
+}
+
+/// One level's textures and parameter buffers of the fragment form.
+#[derive(Default)]
+struct FragmentLevel {
+    grey: [Tex; 3],
+    ref_lo: Tex,
+    ref_hi: Tex,
+    warp: [Tex; 4],
+    dist: [Tex; 4],
+    cost: Tex,
+    /// Per family: its parameters, grid and tile bands.
+    params: Vec<GpuStorage>,
+    grids: Vec<Tex>,
+    bands: Vec<Tex>,
+}
+
+/// Where a submitted sweep is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SweepPoll {
+    /// No sweep was submitted.
+    Idle,
+    /// The GPU is still at it.
+    Pending,
+    /// The depth can be taken ([`GpuSweep::take`]).
+    Ready,
+}
+
+/// The two stages of a sweep in flight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stage {
+    /// The coarse pass and the fine census: waiting for the coarse depth.
+    Bands,
+    /// The fine sweep: waiting for the depth.
+    Depth,
+}
+
+/// A sweep in flight.
+struct Job {
+    stage: Stage,
+    start: Instant,
+    dims: Dims,
+    calibration: CameraCalibration,
+    poses: Vec<Se3Transform>,
+    normals: Vec<[f64; 3]>,
+    /// The readback of the coarse depth (none without a coarse pass).
+    coarse: Readback,
+}
+
+/// What the last sweep cost.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct SweepCost {
+    /// Submit of the first stage to the depth ready, milliseconds (seen by a
+    /// poll, so an upper bound by the poll interval).
+    pub gpu_ms: f64,
+    /// The vision core's time in the sweep: the submits, the bands' handling
+    /// with the f64 grid nodes, and the depth's copy out, milliseconds.
+    pub cpu_ms: f64,
+    /// Of `cpu_ms`, the f64 grid nodes.
+    pub grid_ms: f64,
+    /// Grid nodes projected in f64 (over the levels, views and families),
+    /// and the nodes a full grid has.
+    pub projected: usize,
+    pub grid_nodes: usize,
+    /// Polls from the submit to the depth (the ticks the sweep spans, with
+    /// one poll per tick).
+    pub polls: usize,
+}
+
+/// GPU time per stage of a sweep (benches): timestamps at the start and the
+/// end of each compute pass, labelled by stage, read back after the sweep.
+/// A stage of fragment passes (the costs of the fragment form) is the gap
+/// between the compute passes around it (the next pass reads its output,
+/// so it starts after it). Needs the device's timestamp queries.
+struct Profiler {
+    set: wgpu::QuerySet,
+    resolve: wgpu::Buffer,
+    storage: GpuStorage,
+    period_ns: f64,
+    /// The stages of this sweep in order: a compute pass (its timestamp
+    /// pair) or a gap.
+    entries: Vec<(&'static str, Option<u32>)>,
+    /// Timestamps written so far.
+    written: u32,
+    resolved: u32,
+}
+
+/// Most timestamps of one sweep.
+const PROFILE_MARKS: u32 = 128;
+
+impl Profiler {
+    fn new(gpu: &GpuDevice) -> Result<Self, String> {
+        if !gpu
+            .device
+            .features()
+            .contains(wgpu::Features::TIMESTAMP_QUERY)
+        {
+            return Err("the device has no timestamp queries".into());
+        }
+        let set = gpu.device.create_query_set(&wgpu::QuerySetDescriptor {
+            label: Some("eidos.sweep.profile"),
+            ty: wgpu::QueryType::Timestamp,
+            count: PROFILE_MARKS,
+        });
+        let resolve = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("eidos.sweep.profile"),
+            size: u64::from(PROFILE_MARKS) * 8,
+            usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        Ok(Self {
+            set,
+            resolve,
+            storage: gpu.persistent("eidos.sweep.profile", u64::from(PROFILE_MARKS) * 8)?,
+            period_ns: f64::from(gpu.queue.get_timestamp_period()),
+            entries: Vec::new(),
+            written: 0,
+            resolved: 0,
+        })
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.written = 0;
+        self.resolved = 0;
+    }
+
+    /// The timestamp writes of the next compute pass, of stage `label`.
+    fn pass(&mut self, label: &'static str) -> Option<wgpu::ComputePassTimestampWrites<'_>> {
+        if self.written + 2 > PROFILE_MARKS {
+            return None;
+        }
+        let at = self.written;
+        self.written += 2;
+        self.entries.push((label, Some(at)));
+        Some(wgpu::ComputePassTimestampWrites {
+            query_set: &self.set,
+            beginning_of_pass_write_index: Some(at),
+            end_of_pass_write_index: Some(at + 1),
+        })
+    }
+
+    /// A stage of passes that cannot be timed, between the compute passes.
+    fn gap(&mut self, label: &'static str) {
+        self.entries.push((label, None));
+    }
+
+    /// Resolves the timestamps of this submission into the readable buffer.
+    fn resolve(&mut self, encoder: &mut wgpu::CommandEncoder) {
+        let (from, to) = (self.resolved, self.written);
+        if to > from {
+            // Resolved at the start of the resolve buffer (its offset must be
+            // 256-aligned), then copied to their place.
+            encoder.resolve_query_set(&self.set, from..to, &self.resolve, 0);
+            encoder.copy_buffer_to_buffer(
+                &self.resolve,
+                0,
+                self.storage.buffer(),
+                u64::from(from) * 8,
+                u64::from(to - from) * 8,
+            );
+        }
+        self.resolved = to;
+        // A gap is timed between passes of one submission only.
+        self.entries.push(("|", None));
+    }
+
+    /// The stages' GPU times, milliseconds, summed by label (blocks: benches).
+    fn read(&mut self) -> Vec<(&'static str, f64)> {
+        let mut bytes = vec![0u8; self.written as usize * 8];
+        if bytes.is_empty() || self.storage.read_into(0, &mut bytes).is_err() {
+            return Vec::new();
+        }
+        let ticks: Vec<u64> = bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .map(|b| u64::from_le_bytes(*b))
+            .collect();
+        let ms = |a: u64, b: u64| b.saturating_sub(a) as f64 * self.period_ns / 1e6;
+        let mut out: Vec<(&'static str, f64)> = Vec::new();
+        let mut add = |label: &'static str, v: f64| match out.iter_mut().find(|(l, _)| *l == label)
+        {
+            Some(entry) => entry.1 += v,
+            None => out.push((label, v)),
+        };
+        for (i, &(label, at)) in self.entries.iter().enumerate() {
+            if label == "|" {
+                continue;
+            }
+            match at {
+                Some(at) => add(label, ms(ticks[at as usize], ticks[at as usize + 1])),
+                None => {
+                    // From the end of the pass before to the start of the one after.
+                    let before = self.entries[..i]
+                        .iter()
+                        .rev()
+                        .take_while(|e| e.0 != "|")
+                        .find_map(|e| e.1);
+                    let after = self.entries[i + 1..]
+                        .iter()
+                        .take_while(|e| e.0 != "|")
+                        .find_map(|e| e.1);
+                    if let (Some(b), Some(a)) = (before, after) {
+                        add(label, ms(ticks[b as usize + 1], ticks[a as usize]));
+                    }
+                }
+            }
+        }
+        self.clear();
+        out
+    }
+}
+
+/// The plane sweep on the GPU, its kernels and buffers kept between sweeps.
+pub struct GpuSweep {
+    gpu: GpuDevice,
+    config: PlaneSweepConfig,
+    kernels: Kernels,
+    form: SweepForm,
+    fragment: Option<FragmentKernels>,
+    levels: [Level; 2],
+    job: Option<Job>,
+    readback: Readback,
+    cost: SweepCost,
+    profiler: Option<Profiler>,
+    profile: Vec<(&'static str, f64)>,
+    coarse_grey: Vec<Vec<u8>>,
+    coarse_tmp: Vec<u8>,
+    tight: Vec<Vec<u8>>,
+}
+
+impl GpuSweep {
+    /// Why `config` with `views` neighbours cannot run on the GPU, if it
+    /// cannot.
+    pub fn supports(config: &PlaneSweepConfig, views: usize) -> Result<(), &'static str> {
+        let warp = |m: CensusCost| m == CensusCost::Warp;
+        if !warp(config.census_cost) || !config.slanted_cost.is_none_or(warp) {
+            return Err("the GPU sweep takes warped census costs only");
+        }
+        if config.paths != Some(SgmPaths::Four) {
+            return Err("the GPU sweep aggregates over four paths only");
+        }
+        if config.best_views < views {
+            return Err("the GPU sweep keeps every view (best_views at least the views)");
+        }
+        if config.planes < 3 || config.planes > MAX_GPU_PLANES {
+            return Err("the GPU sweep takes 3 to 512 planes");
+        }
+        if views == 0 || views > MAX_GPU_VIEWS {
+            return Err("the GPU sweep takes 1 or 2 views");
+        }
+        if !(1..=3).contains(&config.census_radius) || config.cost_radius > 2 {
+            return Err("the GPU sweep takes census radius 1 to 3 and cost radius 0 to 2");
+        }
+        if config.grid_step == 0 || config.plane_step == 0 {
+            return Err("the GPU sweep needs positive grid and plane steps");
+        }
+        Ok(())
+    }
+
+    /// The sweep of `config` on `gpu`, its per-pixel stages in `form`.
+    pub fn new(gpu: &GpuDevice, config: PlaneSweepConfig, form: SweepForm) -> Result<Self, String> {
+        let source = format!("{SWEEP}\n{GREY_BUFFER}");
+        let p = |entry: &str| gpu.pipeline(&format!("eidos.sweep.{entry}"), &source, entry);
+        let kernels = Kernels {
+            census_ref: p("census_ref"),
+            costs: p("costs"),
+            sgm: [p("sgm_left"), p("sgm_right"), p("sgm_down"), p("sgm_up")],
+            cand_clear: p("cand_clear"),
+            pick: p("pick"),
+            output: p("output"),
+        };
+        let fragment = match form {
+            SweepForm::Fragment => Some(FragmentKernels::new(gpu)?),
+            SweepForm::Compute => None,
+        };
+        Ok(Self {
+            gpu: gpu.clone(),
+            config,
+            kernels,
+            form,
+            fragment,
+            levels: Default::default(),
+            job: None,
+            readback: Readback::new(),
+            cost: SweepCost::default(),
+            profiler: None,
+            profile: Vec::new(),
+            coarse_grey: Vec::new(),
+            coarse_tmp: Vec::new(),
+            tight: Vec::new(),
+        })
+    }
+
+    pub fn config(&self) -> &PlaneSweepConfig {
+        &self.config
+    }
+
+    /// The form of the per-pixel stages.
+    pub fn form(&self) -> SweepForm {
+        self.form
+    }
+
+    /// The device it runs on.
+    pub fn device(&self) -> &GpuDevice {
+        &self.gpu
+    }
+
+    /// Submit to depth of the last sweep, milliseconds.
+    pub fn gpu_ms(&self) -> f64 {
+        self.cost.gpu_ms
+    }
+
+    /// What the last sweep cost (the GPU's time and the vision core's).
+    pub fn cost(&self) -> SweepCost {
+        self.cost
+    }
+
+    /// Times each stage of the next sweeps on the GPU (timestamp queries;
+    /// an error without them). Benches only: the times are read back with a
+    /// wait when the depth is taken ([`profile`](Self::profile)).
+    pub fn set_profile(&mut self, on: bool) -> Result<(), String> {
+        self.profiler = if on {
+            Some(Profiler::new(&self.gpu)?)
+        } else {
+            None
+        };
+        Ok(())
+    }
+
+    /// The GPU time of each stage of the last sweep taken, milliseconds
+    /// (with [`set_profile`](Self::set_profile)): `coarse`, `census`, and
+    /// per plane family `costs`, `aggregate` and `pick`, summed, then
+    /// `output`.
+    pub fn profile(&self) -> &[(&'static str, f64)] {
+        &self.profile
+    }
+
+    /// Whether a sweep is in flight (submitted, its depth not taken).
+    pub fn is_pending(&self) -> bool {
+        self.job.is_some()
+    }
+
+    /// Submits the sweep of `reference` from `neighbours` (images of the
+    /// camera `calibration` describes, at its resolution), coarse-to-fine
+    /// when `coarse` is given, as [`PlaneSweep::begin`] would run it. Nothing
+    /// waits; [`poll`](Self::poll) moves it along and [`take`](Self::take)
+    /// gets the depth.
+    ///
+    /// [`PlaneSweep::begin`]: eidos_depth::PlaneSweep::begin
+    pub fn submit(
+        &mut self,
+        calibration: &CameraCalibration,
+        reference: SweepView<'_>,
+        neighbours: &[SweepView<'_>],
+        coarse: Option<CoarseToFine>,
+    ) -> Result<(), String> {
+        let tick = Instant::now();
+        if self.job.is_some() {
+            return Err("a GPU sweep is already in flight".into());
+        }
+        Self::supports(&self.config, neighbours.len()).map_err(str::to_string)?;
+        let (width, height) = (reference.image.width(), reference.image.height());
+        if width < 4 || height < 4 {
+            return Err("GPU sweep image too small".into());
+        }
+        if neighbours
+            .iter()
+            .any(|n| n.image.width() != width || n.image.height() != height)
+        {
+            return Err("plane sweep views differ in size".into());
+        }
+        self.cost = SweepCost::default();
+        // Tight copies of the views (the images may be strided).
+        let mut tight = std::mem::take(&mut self.tight);
+        tight.resize_with(neighbours.len() + 1, Vec::new);
+        for (out, image) in tight
+            .iter_mut()
+            .zip(std::iter::once(reference.image).chain(neighbours.iter().map(|n| n.image)))
+        {
+            out.clear();
+            for y in 0..image.height() {
+                out.extend_from_slice(image.line(y));
+            }
+        }
+        let poses: Vec<Se3Transform> = neighbours
+            .iter()
+            .map(|n| {
+                se3_compose(
+                    se3_inverse(n.reference_from_camera),
+                    reference.reference_from_camera,
+                )
+            })
+            .collect();
+        let (all_normals, families) =
+            plan::family_normals(&self.config, reference.reference_from_camera);
+        let normals = all_normals[..families].to_vec();
+        let views = neighbours.len();
+        let max_texture = self.gpu.limits.max_texture_dimension_2d as usize;
+
+        let mut encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("eidos.sweep.first"),
+            });
+        let mut coarse_size = (0, 0);
+        if let Some(c) = coarse {
+            let coarse_config = plan::coarse_config(&self.config, c);
+            let mut coarse_calibration = *calibration;
+            for _ in 0..c.halvings {
+                coarse_calibration = half_calibration(&coarse_calibration);
+            }
+            let mut coarse_grey = std::mem::take(&mut self.coarse_grey);
+            coarse_grey.resize_with(tight.len(), Vec::new);
+            for (grey, src) in coarse_grey.iter_mut().zip(&tight) {
+                let image =
+                    BorrowedLuma::tight_grey(src, width, height).map_err(|e| format!("{e:?}"))?;
+                coarse_size = plan::halve_into(image, c.halvings, &mut self.coarse_tmp, grey)
+                    .map_err(|e| format!("{e:?}"))?;
+            }
+            if coarse_size.0 < 4 || coarse_size.1 < 4 {
+                return Err("coarse-to-fine GPU sweep image too small".into());
+            }
+            let dims = Dims::new(
+                coarse_size,
+                coarse_config,
+                views,
+                families,
+                None,
+                (1, 1),
+                max_texture,
+            );
+            let images: Vec<&[u8]> = coarse_grey.iter().map(Vec::as_slice).collect();
+            self.prepare(0, &dims, &coarse_calibration, &images, &poses, &normals)?;
+            if let Some(p) = self.profiler.as_mut() {
+                p.clear();
+            }
+            let mut profiler = self.profiler.take();
+            let result = self.encode_first(&mut encoder, 0, &dims, profiler.as_mut(), "coarse");
+            self.profiler = profiler;
+            result?;
+            // The coarse pass searches every plane, and its grid is small:
+            // every node, at the submit.
+            for f in 0..families {
+                self.bands(0, f, &dims, None, &normals[f])?;
+            }
+            self.grids(0, &dims, &coarse_calibration, &poses, &normals, None)?;
+            let mut profiler = self.profiler.take();
+            let result = self.encode_second(&mut encoder, 0, &dims, profiler.as_mut(), true);
+            self.profiler = profiler;
+            result?;
+            self.coarse_grey = coarse_grey;
+        }
+        let dims = Dims::new(
+            (width, height),
+            self.config,
+            views,
+            families,
+            coarse.map(|c| c.band),
+            coarse_size,
+            max_texture,
+        );
+        let images: Vec<&[u8]> = tight.iter().map(Vec::as_slice).collect();
+        self.prepare(1, &dims, calibration, &images, &poses, &normals)?;
+        self.tight = tight;
+        if coarse.is_none()
+            && let Some(p) = self.profiler.as_mut()
+        {
+            p.clear();
+        }
+        let mut profiler = self.profiler.take();
+        let result = self.encode_first(&mut encoder, 1, &dims, profiler.as_mut(), "census");
+        if let Some(p) = profiler.as_mut() {
+            p.resolve(&mut encoder);
+        }
+        self.profiler = profiler;
+        result?;
+        self.gpu.queue.submit([encoder.finish()]);
+        // The coarse depth, read back for the fine bands and the grid nodes
+        // they need; without a coarse pass the second stage runs at once.
+        let mut depth = Readback::new();
+        if coarse.is_some() {
+            let level = &self.levels[0];
+            depth.start(
+                level.out.storage()?,
+                dims.coarse_size.0 * dims.coarse_size.1 * 4,
+            )?;
+        }
+        self.job = Some(Job {
+            stage: Stage::Bands,
+            start: tick,
+            dims,
+            calibration: *calibration,
+            poses,
+            normals,
+            coarse: depth,
+        });
+        if coarse.is_none() {
+            self.second()?;
+        }
+        self.cost.cpu_ms += tick.elapsed().as_secs_f64() * 1e3;
+        Ok(())
+    }
+
+    /// Moves the sweep in flight along after one non-blocking poll: once the
+    /// bands have arrived, the fine grid nodes and the second submission;
+    /// once the depth has, `Ready`.
+    pub fn poll(&mut self) -> Result<SweepPoll, String> {
+        let Some(job) = self.job.as_mut() else {
+            return Ok(SweepPoll::Idle);
+        };
+        self.cost.polls += 1;
+        match job.stage {
+            Stage::Bands => {
+                match job.coarse.poll() {
+                    ReadState::Ready => self.second()?,
+                    ReadState::Failed => return Err("GPU sweep coarse readback failed".into()),
+                    _ => {}
+                }
+                Ok(SweepPoll::Pending)
+            }
+            Stage::Depth => match self.readback.poll() {
+                ReadState::Ready => {
+                    if self.cost.gpu_ms == 0.0 {
+                        self.cost.gpu_ms = job.start.elapsed().as_secs_f64() * 1e3;
+                    }
+                    Ok(SweepPoll::Ready)
+                }
+                ReadState::Failed => Err("GPU sweep readback failed".into()),
+                _ => Ok(SweepPoll::Pending),
+            },
+        }
+    }
+
+    /// Blocks until the sweep in flight is done (the whole-keyframe mode,
+    /// benches and tests).
+    pub fn wait(&mut self) -> Result<SweepPoll, String> {
+        loop {
+            let Some(job) = self.job.as_mut() else {
+                return Ok(SweepPoll::Idle);
+            };
+            match job.stage {
+                Stage::Bands => {
+                    job.coarse.wait();
+                }
+                Stage::Depth => {
+                    self.readback.wait();
+                }
+            }
+            if self.poll()? == SweepPoll::Ready {
+                return Ok(SweepPoll::Ready);
+            }
+        }
+    }
+
+    /// The second submission: the fine grid nodes the bands need, in f64,
+    /// then the fine costs, aggregation, pick and output, and the depth's
+    /// readback.
+    fn second(&mut self) -> Result<(), String> {
+        let tick = Instant::now();
+        let job = self.job.take().ok_or("no GPU sweep in flight")?;
+        let dims = job.dims;
+        let coarse = (dims.band.is_some()).then(|| {
+            job.coarse
+                .bytes()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect::<Vec<f32>>()
+        });
+        let mut needed = Vec::with_capacity(dims.families);
+        for f in 0..dims.families {
+            let bands = self.bands(1, f, &dims, coarse.as_deref(), &job.normals[f])?;
+            needed.push(needed_nodes(&dims, &bands));
+        }
+        for (f, needed) in needed.iter().enumerate() {
+            let one = [job.normals[f]];
+            self.grid_family(
+                1,
+                f,
+                &dims,
+                &job.calibration,
+                &job.poses,
+                &one,
+                Some(needed),
+            )?;
+        }
+        let mut encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("eidos.sweep.second"),
+            });
+        let mut profiler = self.profiler.take();
+        let result = self.encode_second(&mut encoder, 1, &dims, profiler.as_mut(), false);
+        if let Some(p) = profiler.as_mut() {
+            p.resolve(&mut encoder);
+        }
+        self.profiler = profiler;
+        result?;
+        self.gpu.queue.submit([encoder.finish()]);
+        self.readback
+            .start(self.levels[1].out.storage()?, 3 * dims.pixels() * 4)?;
+        self.job = Some(Job {
+            stage: Stage::Depth,
+            ..job
+        });
+        self.cost.cpu_ms += tick.elapsed().as_secs_f64() * 1e3;
+        Ok(())
+    }
+
+    /// The sweep's depth into `out` once it is ready (as [`PlaneSweep`]'s
+    /// output: depth, margin and views per pixel, zero where none). `None`
+    /// while it is not.
+    ///
+    /// [`PlaneSweep`]: eidos_depth::PlaneSweep
+    pub fn take(&mut self, out: &mut DepthMap) -> Option<Result<SweepReport, String>> {
+        let job = self.job.as_ref()?;
+        if job.stage != Stage::Depth || self.readback.state() != ReadState::Ready {
+            return None;
+        }
+        let tick = Instant::now();
+        let dims = job.dims;
+        let n = dims.pixels();
+        out.reset(dims.w, dims.h);
+        let bytes = self.readback.bytes();
+        let word = |i: usize| u32::from_le_bytes(bytes[4 * i..4 * i + 4].try_into().unwrap());
+        let mut valid = 0;
+        let rays = &self.levels[1].rays;
+        let min_views = dims.config.min_views.max(1);
+        let (max_u, max_v) = ((dims.w - 1) as f64, (dims.h - 1) as f64);
+        for i in 0..n {
+            let depth = f32::from_bits(word(i));
+            if depth <= 0.0 {
+                continue;
+            }
+            let mut views = word(2 * n + i);
+            if views & 256 != 0 {
+                // Too near a border for f32: the views counted in f64, as the
+                // CPU sweep counts them.
+                let (r, z) = (rays[i], f64::from(depth));
+                let point = Point3 {
+                    x: r[0] * z,
+                    y: r[1] * z,
+                    z,
+                };
+                views = job
+                    .poses
+                    .iter()
+                    .filter(|pose| {
+                        project_camera_point_checked(transform(pose, point), &job.calibration)
+                            .is_some_and(|px| {
+                                px.u >= 0.0 && px.v >= 0.0 && px.u <= max_u && px.v <= max_v
+                            })
+                    })
+                    .count() as u32;
+                if (views as usize) < min_views {
+                    continue;
+                }
+            }
+            out.depth[i] = depth;
+            out.confidence[i] = f32::from_bits(word(n + i));
+            out.views[i] = views as u8;
+            valid += 1;
+        }
+        self.readback.take();
+        self.job = None;
+        self.cost.cpu_ms += tick.elapsed().as_secs_f64() * 1e3;
+        if let Some(p) = self.profiler.as_mut() {
+            self.profile = p.read();
+        }
+        Some(Ok(SweepReport {
+            pixels: n,
+            valid,
+            planes: self.config.planes,
+            views: dims.views,
+            plane_pairs: 0,
+        }))
+    }
+
+    /// The level's uploads and parameters: the images, the rays (when the
+    /// calibration or size changed), the camera and one parameter set per
+    /// family.
+    fn prepare(
+        &mut self,
+        index: usize,
+        dims: &Dims,
+        calibration: &CameraCalibration,
+        images: &[&[u8]],
+        poses: &[Se3Transform],
+        normals: &[[f64; 3]],
+    ) -> Result<(), String> {
+        let gpu = self.gpu.clone();
+        let fragment = self.form == SweepForm::Fragment;
+        let n = dims.pixels();
+        let level = &mut self.levels[index];
+        // Rays, when the calibration or the size changed.
+        let key = (*calibration, dims.w, dims.h);
+        let rays_buffer = level
+            .rays_buffer
+            .get(&gpu, "eidos.sweep.rays", (n * 8) as u64)?;
+        if level.rays_key != Some(key) {
+            level.rays = plan::rays(calibration, dims.w, dims.h);
+            level.rays_bytes.clear();
+            for r in &level.rays {
+                let (x, y) = if r[0].is_finite() && r[1].is_finite() {
+                    (r[0] as f32, r[1] as f32)
+                } else {
+                    (INVALID, INVALID)
+                };
+                level.rays_bytes.extend_from_slice(&x.to_le_bytes());
+                level.rays_bytes.extend_from_slice(&y.to_le_bytes());
+            }
+            gpu.queue.write_buffer(&rays_buffer, 0, &level.rays_bytes);
+            level.rays_key = Some(key);
+        }
+        // The images: in one packed buffer (compute) or as textures (fragment).
+        if fragment {
+            for (t, image) in level.frag.grey.iter_mut().zip(
+                images
+                    .iter()
+                    .chain(std::iter::repeat(&images[images.len() - 1]))
+                    .take(3),
+            ) {
+                t.get(
+                    &gpu,
+                    "eidos.sweep.grey",
+                    (dims.w, dims.h),
+                    wgpu::TextureFormat::R8Unorm,
+                )?
+                .write(&image[..n])
+                .map_err(|e| format!("GPU grey upload: {e}"))?;
+            }
+        } else {
+            level.grey_scratch.clear();
+            for image in images {
+                level.grey_scratch.extend_from_slice(&image[..n]);
+                level
+                    .grey_scratch
+                    .resize(level.grey_scratch.len().next_multiple_of(4), 0);
+            }
+            let grey = level
+                .grey
+                .get(&gpu, "eidos.sweep.grey", level.grey_scratch.len() as u64)?;
+            gpu.queue.write_buffer(&grey, 0, &level.grey_scratch);
+        }
+        // The camera: intrinsics, lens and the neighbour-from-reference poses.
+        let c = calibration;
+        let mut camera = vec![0f32; 16 + 4 * 48];
+        camera[..16].copy_from_slice(&[
+            c.intrinsics.fx as f32,
+            c.intrinsics.fy as f32,
+            c.intrinsics.cx as f32,
+            c.intrinsics.cy as f32,
+            c.intrinsics.skew as f32,
+            if c.lens_model == LensModel::Fisheye {
+                1.0
+            } else {
+                0.0
+            },
+            0.0,
+            0.0,
+            c.distortion.k1 as f32,
+            c.distortion.k2 as f32,
+            c.distortion.k3 as f32,
+            c.distortion.k4 as f32,
+            c.distortion.k5 as f32,
+            c.distortion.k6 as f32,
+            c.distortion.p1 as f32,
+            c.distortion.p2 as f32,
+        ]);
+        for (v, pose) in poses.iter().enumerate() {
+            let m = &pose.rotation.m;
+            let t = [pose.translation.x, pose.translation.y, pose.translation.z];
+            for r in 0..3 {
+                let at = 16 + (3 * v + r) * 4;
+                camera[at..at + 4].copy_from_slice(&[
+                    m[r][0] as f32,
+                    m[r][1] as f32,
+                    m[r][2] as f32,
+                    t[r] as f32,
+                ]);
+            }
+        }
+        let camera_buffer = level
+            .camera
+            .get_or_insert_with(|| gpu.uniform("eidos.sweep.camera", (camera.len() * 4) as u64))
+            .clone();
+        gpu.queue
+            .write_buffer(&camera_buffer, 0, &f32_bytes(&camera));
+        // One parameter set per family.
+        let cfg = &dims.config;
+        level.params_bytes.clear();
+        for normal in normals {
+            let words: [u32; 36] = [
+                dims.w as u32,
+                dims.h as u32,
+                dims.planes as u32,
+                dims.views as u32,
+                cfg.min_views as u32,
+                cfg.census_radius as u32,
+                cfg.cost_radius as u32,
+                census_bits(cfg.census_radius),
+                u32::from(cfg.p1),
+                u32::from(cfg.p2),
+                dims.row_words as u32,
+                n.next_multiple_of(4) as u32,
+                cfg.grid_step as u32,
+                cfg.plane_step as u32,
+                dims.gx as u32,
+                dims.gy as u32,
+                dims.controls as u32,
+                dims.tiles_x as u32,
+                dims.tiles_y as u32,
+                dims.band.map_or(u32::MAX, |b| b as u32),
+                dims.coarse_size.0 as u32,
+                dims.coarse_size.1 as u32,
+                u32::from(cfg.combine == FamilyCombine::Margin),
+                plan::warp_cost_max(cfg),
+                (1.0 / cfg.max_depth as f32).to_bits(),
+                (1.0 / cfg.min_depth as f32).to_bits(),
+                cfg.min_margin.to_bits(),
+                cfg.paths.map_or(0, |p| p.count() as u32),
+                (normal[0] as f32).to_bits(),
+                (normal[1] as f32).to_bits(),
+                (normal[2] as f32).to_bits(),
+                0,
+                dims.tiles_stride as u32,
+                u32::from(fragment),
+                dims.cost_row as u32,
+                dims.atlas_cols as u32,
+            ];
+            level
+                .params_bytes
+                .push(crate::gpu::invert::words_bytes(&words));
+        }
+        while level.params.len() < normals.len() {
+            level.params.push(gpu.uniform("eidos.sweep.level", 144));
+        }
+        for (buffer, bytes) in level.params.iter().zip(&level.params_bytes) {
+            gpu.queue.write_buffer(buffer, 0, bytes);
+        }
+        while level.tiles.len() < normals.len() {
+            level.tiles.push(Grown::default());
+            level.grids.push(Grown::default());
+        }
+        for f in 0..normals.len() {
+            level.tiles[f].get(&gpu, "eidos.sweep.tiles", dims.tiles_bytes() as u64)?;
+        }
+        if fragment {
+            use wgpu::TextureFormat::{Rg32Float, Rgba8Unorm};
+            let fl = &mut level.frag;
+            fl.ref_lo
+                .get(&gpu, "eidos.sweep.ref_lo", (dims.w, dims.h), Rgba8Unorm)?;
+            fl.ref_hi
+                .get(&gpu, "eidos.sweep.ref_hi", (dims.w, dims.h), Rgba8Unorm)?;
+            for t in fl.warp.iter_mut().chain(fl.dist.iter_mut()) {
+                t.get(&gpu, "eidos.sweep.plane", dims.atlas(), Rgba8Unorm)?;
+            }
+            fl.cost
+                .get(&gpu, "eidos.sweep.cost", dims.atlas(), Rgba8Unorm)?;
+            while fl.params.len() < normals.len() {
+                fl.params.push(gpu.persistent("eidos.sweep.level", 144)?);
+                fl.grids.push(Tex::default());
+                fl.bands.push(Tex::default());
+            }
+            for (f, bytes) in level.params_bytes.iter().enumerate() {
+                fl.params[f]
+                    .write(0, bytes)
+                    .map_err(|e| format!("GPU sweep params: {e}"))?;
+                fl.grids[f].get(
+                    &gpu,
+                    "eidos.sweep.grids",
+                    (dims.gx, dims.gy * dims.controls * dims.views),
+                    Rg32Float,
+                )?;
+                fl.bands[f].get(
+                    &gpu,
+                    "eidos.sweep.bands",
+                    (dims.tiles_x, dims.tiles_y),
+                    Rg32Float,
+                )?;
+            }
+        } else {
+            for f in 0..normals.len() {
+                level.grids[f].get(&gpu, "eidos.sweep.grids", (dims.grid_len() * 8) as u64)?;
+            }
+        }
+        let gpu_sized = |g: &mut Grown, label: &str, size: usize| g.get(&gpu, label, size as u64);
+        gpu_sized(&mut level.refcen, "eidos.sweep.refcen", n * 8)?;
+        gpu_sized(
+            &mut level.cost,
+            "eidos.sweep.cost",
+            if fragment {
+                dims.atlas_rows * dims.h * dims.cost_row * 4
+            } else {
+                dims.planes * dims.h * dims.row_words * 4
+            },
+        )?;
+        gpu_sized(&mut level.sums, "eidos.sweep.sums", n * dims.planes * 4)?;
+        gpu_sized(&mut level.cand, "eidos.sweep.cand", n * 16)?;
+        gpu_sized(&mut level.out, "eidos.sweep.out", 3 * n * 4)?;
+        Ok(())
+    }
+
+    /// Family `f`'s tile bands at a level, as the CPU sweep's `plane_tiles`
+    /// computes them in f64: with `coarse` (the coarse level's depth), the
+    /// planes within `band` of the coarse depth of each tile's pixels, every
+    /// plane for a tile none of whose pixels with a ray has one, none for a
+    /// tile without rays; without it, every plane of every tile. Uploaded
+    /// for the kernels (and as a texture for the passes), and returned.
+    fn bands(
+        &mut self,
+        index: usize,
+        f: usize,
+        dims: &Dims,
+        coarse: Option<&[f32]>,
+        normal: &[f64; 3],
+    ) -> Result<Vec<[f32; 2]>, String> {
+        let tile = plan::BAND_TILE;
+        let planes = dims.planes;
+        let last = planes - 1;
+        let tiles = dims.tiles_x * dims.tiles_y;
+        let level = &mut self.levels[index];
+        let mut lo = vec![0usize; tiles];
+        let mut hi = vec![last; tiles];
+        if let (Some(coarse), Some(band)) = (coarse, dims.band) {
+            let (cw, ch) = dims.coarse_size;
+            let (far, near) = (1.0 / dims.config.max_depth, 1.0 / dims.config.min_depth);
+            let scale = last as f64 / (near - far);
+            let mut rays = vec![false; tiles];
+            lo.fill(planes);
+            hi.fill(0);
+            for y in 0..dims.h {
+                for x in 0..dims.w {
+                    let r = level.rays[y * dims.w + x];
+                    let dot = normal[0] * r[0] + normal[1] * r[1] + normal[2];
+                    if !(dot > 0.0 && r[0].is_finite()) {
+                        continue;
+                    }
+                    let t = (y / tile) * dims.tiles_x + x / tile;
+                    rays[t] = true;
+                    let z = f64::from(coarse[(y * ch / dims.h) * cw + x * cw / dims.w]);
+                    let pos = (1.0 / (z * dot) - far) * scale;
+                    if z > 0.0 && pos.is_finite() {
+                        let below = (pos.floor() - band as f64).max(0.0) as usize;
+                        let above = (pos.ceil() + band as f64).max(0.0) as usize;
+                        lo[t] = lo[t].min(below.min(last));
+                        hi[t] = hi[t].max(above.min(last));
+                    }
+                }
+            }
+            for t in 0..tiles {
+                if rays[t] && lo[t] > hi[t] {
+                    lo[t] = 0;
+                    hi[t] = last;
+                }
+            }
+        }
+        let bands: Vec<[f32; 2]> = lo
+            .iter()
+            .zip(&hi)
+            .map(|(&l, &h)| [l as f32, h as f32])
+            .collect();
+        // The kernels' layout: `tiles_stride` tiles to a row.
+        let mut bytes = vec![0u8; dims.tiles_bytes()];
+        let mut tight = Vec::with_capacity(tiles * 8);
+        for (t, b) in bands.iter().enumerate() {
+            let at = ((t / dims.tiles_x) * dims.tiles_stride + t % dims.tiles_x) * 8;
+            bytes[at..at + 4].copy_from_slice(&b[0].to_le_bytes());
+            bytes[at + 4..at + 8].copy_from_slice(&b[1].to_le_bytes());
+            tight.extend_from_slice(&b[0].to_le_bytes());
+            tight.extend_from_slice(&b[1].to_le_bytes());
+        }
+        let buffer = level.tiles[f].storage()?.buffer().clone();
+        self.gpu.queue.write_buffer(&buffer, 0, &bytes);
+        if self.form == SweepForm::Fragment {
+            level.frag.bands[f]
+                .tex()
+                .write(&tight)
+                .map_err(|e| format!("GPU band upload: {e}"))?;
+        }
+        Ok(bands)
+    }
+
+    /// The grids of every family of a level in f64 (`needed`: only those
+    /// nodes, per family; `None`: all).
+    fn grids(
+        &mut self,
+        index: usize,
+        dims: &Dims,
+        calibration: &CameraCalibration,
+        poses: &[Se3Transform],
+        normals: &[[f64; 3]],
+        needed: Option<&[Vec<bool>]>,
+    ) -> Result<(), String> {
+        for (f, normal) in normals.iter().enumerate() {
+            let need = needed.map(|n| n[f].as_slice());
+            self.grid_family(index, f, dims, calibration, poses, &[*normal], need)?;
+        }
+        Ok(())
+    }
+
+    /// Family `f`'s grid in f64: every view's node `(i, j)` at control
+    /// plane `c`, projected exactly as the CPU sweep's `control_grids`
+    /// (`INVALID` where none, or not `needed`), uploaded to its buffer or
+    /// texture.
+    #[allow(clippy::too_many_arguments)]
+    fn grid_family(
+        &mut self,
+        index: usize,
+        f: usize,
+        dims: &Dims,
+        calibration: &CameraCalibration,
+        poses: &[Se3Transform],
+        normal: &[[f64; 3]; 1],
+        needed: Option<&[bool]>,
+    ) -> Result<(), String> {
+        let tick = Instant::now();
+        let normal = normal[0];
+        let xs = plan::grid_nodes(dims.w, dims.config.grid_step);
+        let ys = plan::grid_nodes(dims.h, dims.config.grid_step);
+        let level = &mut self.levels[index];
+        let per_control = dims.gx * dims.gy;
+        let mut bytes = Vec::with_capacity(dims.grid_len() * 8);
+        let mut projected = 0;
+        for pose in poses {
+            for c in 0..dims.controls {
+                let plane = (c * dims.config.plane_step).min(dims.planes - 1);
+                let inverse = dims.config.inverse_depth(plane as f64);
+                for (j, &ny) in ys.iter().enumerate() {
+                    for (i, &nx) in xs.iter().enumerate() {
+                        let mut at = [INVALID; 2];
+                        if needed.is_none_or(|n| n[c * per_control + j * dims.gx + i]) {
+                            let r = level.rays[ny * dims.w + nx];
+                            let dot = normal[0] * r[0] + normal[1] * r[1] + normal[2];
+                            if r[0].is_finite() && dot > 0.0 {
+                                projected += 1;
+                                let z = 1.0 / (inverse * dot);
+                                let point = Point3 {
+                                    x: r[0] * z,
+                                    y: r[1] * z,
+                                    z,
+                                };
+                                if let Some(px) = project_camera_point_checked(
+                                    transform(pose, point),
+                                    calibration,
+                                ) {
+                                    at = [px.u as f32, px.v as f32];
+                                }
+                            }
+                        }
+                        bytes.extend_from_slice(&at[0].to_le_bytes());
+                        bytes.extend_from_slice(&at[1].to_le_bytes());
+                    }
+                }
+            }
+        }
+        if self.form == SweepForm::Fragment {
+            level.frag.grids[f]
+                .tex()
+                .write(&bytes)
+                .map_err(|e| format!("GPU grid upload: {e}"))?;
+        } else {
+            let buffer = level.grids[f].storage()?.buffer().clone();
+            self.gpu.queue.write_buffer(&buffer, 0, &bytes);
+        }
+        self.cost.projected += projected;
+        self.cost.grid_nodes += dims.grid_len();
+        let ms = tick.elapsed().as_secs_f64() * 1e3;
+        self.cost.grid_ms += ms;
+        Ok(())
+    }
+
+    /// The first stage of a level: the reference census.
+    fn encode_first(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        index: usize,
+        dims: &Dims,
+        mut profiler: Option<&mut Profiler>,
+        label: &'static str,
+    ) -> Result<(), String> {
+        let level = &self.levels[index];
+        let k = &self.kernels;
+        let gpu = &self.gpu;
+        let refcen = level.refcen.storage()?.buffer();
+        let per_pixel = per_pixel(dims);
+        let p0 = &level.params[0];
+        match &self.fragment {
+            Some(f) => {
+                if let Some(p) = profiler.as_deref_mut() {
+                    p.gap(label);
+                }
+                let fl = &level.frag;
+                f.census_ref
+                    .encode(
+                        encoder,
+                        &[fl.grey[0].tex()],
+                        &[&fl.params[0]],
+                        &[fl.ref_lo.tex(), fl.ref_hi.tex()],
+                    )
+                    .map_err(|e| format!("GPU census pass: {e}"))?;
+            }
+            None => {
+                let grey = level.grey.storage()?.buffer();
+                let g = bind(gpu, &k.census_ref, p0, &[(2, grey), (6, refcen)]);
+                dispatch(encoder, &k.census_ref, &g, per_pixel, profiler, label);
+            }
+        }
+        Ok(())
+    }
+
+    /// The second stage of a level, its grids uploaded: the candidates
+    /// cleared, per family the costs, the four paths and the pick, then the
+    /// output.
+    fn encode_second(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        index: usize,
+        dims: &Dims,
+        mut profiler: Option<&mut Profiler>,
+        coarse: bool,
+    ) -> Result<(), String> {
+        // Stage labels (the coarse level is one stage).
+        let name = |fine: &'static str| if coarse { "coarse" } else { fine };
+        let level = &self.levels[index];
+        let k = &self.kernels;
+        let gpu = &self.gpu;
+        let rays = level.rays_buffer.storage()?.buffer();
+        let cost = level.cost.storage()?.buffer();
+        let sums = level.sums.storage()?.buffer();
+        let cand = level.cand.storage()?.buffer();
+        let out = level.out.storage()?.buffer();
+        let refcen = level.refcen.storage()?.buffer();
+        let camera = level.camera.as_ref().ok_or("no GPU sweep camera")?;
+        let per_pixel = per_pixel(dims);
+        // The candidates cleared (first, so a fragment stage after it is
+        // timed from its end).
+        let g = bind(gpu, &k.cand_clear, &level.params[0], &[(9, cand)]);
+        dispatch(
+            encoder,
+            &k.cand_clear,
+            &g,
+            per_pixel,
+            profiler.as_deref_mut(),
+            name("setup"),
+        );
+        for f in 0..dims.families {
+            let params = &level.params[f];
+            let tiles = level.tiles[f].storage()?.buffer();
+            match &self.fragment {
+                Some(passes) => {
+                    if let Some(p) = profiler.as_deref_mut() {
+                        p.gap(name("costs"));
+                    }
+                    let fl = &level.frag;
+                    let fparams = &fl.params[f];
+                    let bands = fl.bands[f].tex();
+                    let warp: Vec<&GpuTexture> = fl.warp.iter().map(Tex::tex).collect();
+                    let dist: Vec<&GpuTexture> = fl.dist.iter().map(Tex::tex).collect();
+                    // Every group of four planes at once, a cell each in the atlases.
+                    passes
+                        .warp
+                        .encode(
+                            encoder,
+                            &[fl.grids[f].tex(), fl.grey[1].tex(), fl.grey[2].tex(), bands],
+                            &[fparams],
+                            &warp,
+                        )
+                        .map_err(|e| format!("GPU warp pass: {e}"))?;
+                    let mut inputs = warp.clone();
+                    inputs.extend([fl.ref_lo.tex(), fl.ref_hi.tex(), bands]);
+                    passes
+                        .dist
+                        .encode(encoder, &inputs, &[fparams], &dist)
+                        .map_err(|e| format!("GPU distance pass: {e}"))?;
+                    let mut inputs = dist.clone();
+                    inputs.push(bands);
+                    passes
+                        .cost
+                        .encode(encoder, &inputs, &[fparams], &[fl.cost.tex()])
+                        .map_err(|e| format!("GPU cost pass: {e}"))?;
+                    let (aw, ah) = dims.atlas();
+                    encoder.copy_texture_to_buffer(
+                        fl.cost.tex().texture().as_image_copy(),
+                        wgpu::TexelCopyBufferInfo {
+                            buffer: cost,
+                            layout: wgpu::TexelCopyBufferLayout {
+                                offset: 0,
+                                bytes_per_row: Some((dims.cost_row * 4) as u32),
+                                rows_per_image: Some(ah as u32),
+                            },
+                        },
+                        wgpu::Extent3d {
+                            width: aw as u32,
+                            height: ah as u32,
+                            depth_or_array_layers: 1,
+                        },
+                    );
+                }
+                None => {
+                    let grey = level.grey.storage()?.buffer();
+                    let grids = level.grids[f].storage()?.buffer();
+                    let g = bind(
+                        gpu,
+                        &k.costs,
+                        params,
+                        &[(2, grey), (4, grids), (5, tiles), (6, refcen), (7, cost)],
+                    );
+                    dispatch(
+                        encoder,
+                        &k.costs,
+                        &g,
+                        (dims.tiles_x as u32, dims.tiles_y as u32, dims.planes as u32),
+                        profiler.as_deref_mut(),
+                        name("costs"),
+                    );
+                }
+            }
+            for (i, sgm) in k.sgm.iter().enumerate() {
+                let g = bind(gpu, sgm, params, &[(5, tiles), (7, cost), (8, sums)]);
+                // Rows for the horizontal paths, columns for the vertical.
+                let lines = if i < 2 { dims.h } else { dims.w };
+                dispatch(
+                    encoder,
+                    sgm,
+                    &g,
+                    (lines as u32, 1, 1),
+                    profiler.as_deref_mut(),
+                    name("aggregate"),
+                );
+            }
+            let g = bind(
+                gpu,
+                &k.pick,
+                params,
+                &[(3, rays), (5, tiles), (7, cost), (8, sums), (9, cand)],
+            );
+            dispatch(
+                encoder,
+                &k.pick,
+                &g,
+                per_pixel,
+                profiler.as_deref_mut(),
+                name("pick"),
+            );
+        }
+        let g = bind(
+            gpu,
+            &k.output,
+            &level.params[0],
+            &[(1, camera), (3, rays), (9, cand), (10, out)],
+        );
+        dispatch(encoder, &k.output, &g, per_pixel, profiler, name("output"));
+        Ok(())
+    }
+}
+
+/// Which grid nodes the search reads, from a family's tile bands (`bands`:
+/// lo and hi per tile, row-major): for each tile
+/// with planes, the nodes of the cells within the census and box radius of
+/// it, at the control planes from its lowest plane's to its highest's pair.
+/// Indexed `c * gx * gy + j * gx + i`.
+fn needed_nodes(dims: &Dims, bands: &[[f32; 2]]) -> Vec<bool> {
+    let per_control = dims.gx * dims.gy;
+    let mut needed = vec![false; dims.controls * per_control];
+    let reach = (dims.config.cost_radius + dims.config.census_radius) as isize;
+    let step = dims.config.grid_step;
+    let cell = |p: usize, count: usize| (p / step).min(count - 2);
+    for ty in 0..dims.tiles_y {
+        for tx in 0..dims.tiles_x {
+            let [lo, hi] = bands[ty * dims.tiles_x + tx];
+            if lo
+                .partial_cmp(&hi)
+                .is_none_or(|o| o == std::cmp::Ordering::Greater)
+            {
+                continue;
+            }
+            let (lo, hi) = (lo as usize, hi as usize);
+            let span = |start: usize, len: usize| {
+                let a = (start as isize - reach).max(0) as usize;
+                let b =
+                    ((start + plan::BAND_TILE - 1) as isize + reach).min(len as isize - 1) as usize;
+                (a, b)
+            };
+            let (x0, x1) = span(tx * plan::BAND_TILE, dims.w);
+            let (y0, y1) = span(ty * plan::BAND_TILE, dims.h);
+            let (i0, i1) = (cell(x0, dims.gx), cell(x1, dims.gx) + 1);
+            let (j0, j1) = (cell(y0, dims.gy), cell(y1, dims.gy) + 1);
+            let c0 = dims.control_of(lo);
+            let c1 = (dims.control_of(hi) + 1).min(dims.controls - 1);
+            for c in c0..=c1 {
+                for j in j0..=j1 {
+                    let row = c * per_control + j * dims.gx;
+                    needed[row + i0..=row + i1].fill(true);
+                }
+            }
+        }
+    }
+    needed
+}
+
+/// `pose * point`.
+fn transform(pose: &Se3Transform, p: Point3) -> Point3 {
+    let m = &pose.rotation.m;
+    let t = &pose.translation;
+    Point3 {
+        x: m[0][0] * p.x + m[0][1] * p.y + m[0][2] * p.z + t.x,
+        y: m[1][0] * p.x + m[1][1] * p.y + m[1][2] * p.z + t.y,
+        z: m[2][0] * p.x + m[2][1] * p.y + m[2][2] * p.z + t.z,
+    }
+}
+
+/// A bind group of `pipeline` with its uniform `params` at binding 0 and
+/// `entries`.
+fn bind(
+    gpu: &GpuDevice,
+    pipeline: &wgpu::ComputePipeline,
+    params: &wgpu::Buffer,
+    entries: &[(u32, &wgpu::Buffer)],
+) -> wgpu::BindGroup {
+    let mut all = vec![(0u32, params)];
+    all.extend_from_slice(entries);
+    gpu.bind_at(pipeline, &all)
+}
+
+/// One dispatch in a compute pass of its own (timed as stage `label` when
+/// profiling).
+fn dispatch(
+    encoder: &mut wgpu::CommandEncoder,
+    pipeline: &wgpu::ComputePipeline,
+    group: &wgpu::BindGroup,
+    (x, y, z): (u32, u32, u32),
+    profiler: Option<&mut Profiler>,
+    label: &'static str,
+) {
+    let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+        label: Some("eidos.sweep"),
+        timestamp_writes: profiler.and_then(|p| p.pass(label)),
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, group, &[]);
+    pass.dispatch_workgroups(x, y, z);
+}
+
+/// Workgroups of 64 for one invocation per pixel.
+fn per_pixel(dims: &Dims) -> (u32, u32, u32) {
+    let (x, y) = workgroups(dims.pixels().div_ceil(64) as u32);
+    (x, y, 1)
+}
+
+/// The bits of a census window of `radius`.
+fn census_bits(radius: usize) -> u32 {
+    let side = 2 * radius as u32 + 1;
+    side * side - 1
+}
+
+fn f32_bytes(values: &[f32]) -> Vec<u8> {
+    values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
