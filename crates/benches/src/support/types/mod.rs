@@ -53,6 +53,7 @@ pub struct CompiledSupportCapabilities {
     pub x86: bool,
     pub neon: bool,
     pub rvv: bool,
+    pub neon_armv7: bool,
     pub serial: bool,
     pub rayon: bool,
 }

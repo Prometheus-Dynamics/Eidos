@@ -28,6 +28,11 @@ pub const fn compiled_support_capabilities() -> CompiledSupportCapabilities {
         )),
         neon: cfg!(all(feature = "neon", target_arch = "aarch64")),
         rvv: cfg!(all(feature = "rvv", target_arch = "riscv64")),
+        neon_armv7: cfg!(all(
+            feature = "neon",
+            target_arch = "arm",
+            target_os = "linux"
+        )),
         serial: true,
         rayon: cfg!(feature = "rayon"),
     }
@@ -50,6 +55,7 @@ pub const fn support_backend_is_compiled(backend: CvBackendKind) -> bool {
         | CvBackendKind::X86Avx2 => compiled.x86,
         CvBackendKind::Neon => compiled.neon,
         CvBackendKind::Rvv => cfg!(all(feature = "rvv", target_arch = "riscv64")),
+        CvBackendKind::NeonArmv7 => compiled.neon_armv7,
     }
 }
 
@@ -75,6 +81,7 @@ pub fn support_backend_is_available(backend: CvBackendKind) -> bool {
         | CvBackendKind::X86Avx2 => x86_backend_is_available(backend),
         CvBackendKind::Neon => neon_backend_is_available(),
         CvBackendKind::Rvv => rvv_backend_is_available(),
+        CvBackendKind::NeonArmv7 => neon_armv7_backend_is_available(),
         CvBackendKind::Unknown => false,
         CvBackendKind::Scalar | CvBackendKind::ScalarSpecialized => true,
     }
@@ -191,6 +198,7 @@ pub fn support_capabilities_markdown(reports: &[SupportBenchmarkReport]) -> Stri
     push_gate(&mut out, "kernel", "x86", compiled.x86);
     push_gate(&mut out, "kernel", "neon", compiled.neon);
     push_gate(&mut out, "kernel", "rvv", compiled.rvv);
+    push_gate(&mut out, "kernel", "neon-armv7", compiled.neon_armv7);
     push_gate(&mut out, "executor", "serial", compiled.serial);
     push_gate(&mut out, "executor", "rayon", compiled.rayon);
 
@@ -457,6 +465,7 @@ const fn backend_kind_label(backend: CvBackendKind) -> &'static str {
         CvBackendKind::X86Avx2 => "x86-avx2",
         CvBackendKind::Neon => "neon",
         CvBackendKind::Rvv => "rvv",
+        CvBackendKind::NeonArmv7 => "neon-armv7",
     }
 }
 
@@ -589,6 +598,17 @@ fn rvv_backend_is_available() -> bool {
         eidos_frame::rvv::available()
     }
     #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+    {
+        false
+    }
+}
+
+fn neon_armv7_backend_is_available() -> bool {
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    {
+        eidos_frame::armv7::available()
+    }
+    #[cfg(not(all(feature = "neon", target_arch = "arm", target_os = "linux")))]
     {
         false
     }

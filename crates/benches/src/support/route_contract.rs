@@ -22,15 +22,17 @@ pub enum SupportBackendAxis {
     X86 = 2,
     Neon = 3,
     Rvv = 4,
+    NeonArmv7 = 5,
 }
 
 impl SupportBackendAxis {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::Scalar,
         Self::PortableSimd,
         Self::X86,
         Self::Neon,
         Self::Rvv,
+        Self::NeonArmv7,
     ];
 
     pub const fn label(self) -> &'static str {
@@ -40,6 +42,7 @@ impl SupportBackendAxis {
             Self::X86 => "x86",
             Self::Neon => "neon",
             Self::Rvv => "rvv",
+            Self::NeonArmv7 => "neon-armv7",
         }
     }
 
@@ -54,6 +57,7 @@ impl SupportBackendAxis {
             | CvBackendKind::X86Avx2 => Some(Self::X86),
             CvBackendKind::Neon => Some(Self::Neon),
             CvBackendKind::Rvv => Some(Self::Rvv),
+            CvBackendKind::NeonArmv7 => Some(Self::NeonArmv7),
         }
     }
 }
@@ -187,6 +191,7 @@ pub struct SupportRouteAvailability {
     pub x86: bool,
     pub neon: bool,
     pub rvv: bool,
+    pub neon_armv7: bool,
     pub serial: bool,
     pub rayon: bool,
 }
@@ -199,6 +204,7 @@ impl SupportRouteAvailability {
             x86: true,
             neon: true,
             rvv: true,
+            neon_armv7: true,
             serial: true,
             rayon: true,
         }
@@ -211,6 +217,7 @@ impl SupportRouteAvailability {
             x86: false,
             neon: false,
             rvv: false,
+            neon_armv7: false,
             serial: false,
             rayon: false,
         }
@@ -223,6 +230,7 @@ impl SupportRouteAvailability {
             SupportBackendAxis::X86 => self.x86,
             SupportBackendAxis::Neon => self.neon,
             SupportBackendAxis::Rvv => self.rvv,
+            SupportBackendAxis::NeonArmv7 => self.neon_armv7,
         }
     }
 
@@ -242,6 +250,7 @@ impl From<super::CompiledSupportCapabilities> for SupportRouteAvailability {
             x86: compiled.x86,
             neon: compiled.neon,
             rvv: compiled.rvv,
+            neon_armv7: compiled.neon_armv7,
             serial: compiled.serial,
             rayon: compiled.rayon,
         }
@@ -1151,6 +1160,7 @@ pub const fn backend_kind_label(backend: CvBackendKind) -> &'static str {
         CvBackendKind::Neon => "neon",
         CvBackendKind::PortableSimd => "portable-simd",
         CvBackendKind::Rvv => "rvv",
+        CvBackendKind::NeonArmv7 => "neon-armv7",
     }
 }
 

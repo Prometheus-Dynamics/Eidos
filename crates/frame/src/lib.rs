@@ -37,6 +37,9 @@ pub use eidos_core::{
 pub type EidosResult<T> = Result<T, EidosError>;
 
 mod allocation;
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+#[doc(hidden)]
+pub mod armv7;
 pub mod backend_tally;
 mod borrowed;
 pub mod catalog;

@@ -470,6 +470,7 @@ fn metrics_backend_label(report: &SupportBenchmarkReport) -> Option<&'static str
         CvBackendKind::Neon => Some("neon"),
         CvBackendKind::PortableSimd => Some("portable-simd"),
         CvBackendKind::Rvv => Some("rvv"),
+        CvBackendKind::NeonArmv7 => Some("neon-armv7"),
     }
 }
 

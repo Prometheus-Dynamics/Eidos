@@ -146,6 +146,8 @@ impl CompiledRouteProfile {
             backends.push("x86");
         } else if self.target_arch == "aarch64" && self.neon {
             backends.push("neon");
+        } else if self.target_arch == "arm" && self.neon {
+            backends.push("neon-armv7");
         }
         if self.portable_simd {
             backends.push("portable-simd");
@@ -161,6 +163,9 @@ impl CompiledRouteProfile {
             SupportBackendAxis::X86 => self.x86 && matches!(self.target_arch, "x86" | "x86_64"),
             SupportBackendAxis::Neon => self.neon && matches!(self.target_arch, "aarch64"),
             SupportBackendAxis::Rvv => self.rvv && matches!(self.target_arch, "riscv64"),
+            // `neon` is one feature for both ARM architectures; on 32-bit ARM
+            // it selects the armv7 kernels.
+            SupportBackendAxis::NeonArmv7 => self.neon && matches!(self.target_arch, "arm"),
         }
     }
 }

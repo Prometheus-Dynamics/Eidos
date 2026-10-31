@@ -15,5 +15,8 @@ targets = [
     # RISC-V Linux with the V extension: the rvv backends, cross checks and
     # the qemu test runs (scripts/qemu-riscv64.sh).
     "riscv64gc-unknown-linux-musl",
+    # 32-bit ARM Linux (Cortex-A7 class): the armv7 NEON backends, cross
+    # checks and the qemu test runs (scripts/qemu-arm.sh).
+    "armv7-unknown-linux-musleabihf",
 ]
 profile = "minimal"

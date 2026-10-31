@@ -1,4 +1,15 @@
 #![allow(unsafe_code)]
+// The plan stays compiled for every backend feature so dependents can name it;
+// on an architecture with no leaf for the enabled features (`neon` on 32-bit
+// ARM, `x86` on ARM) the shared schedule has no caller.
+#![cfg_attr(
+    not(any(
+        feature = "simd",
+        all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+        all(feature = "neon", target_arch = "aarch64")
+    )),
+    allow(dead_code, unused_imports)
+)]
 
 //! Shared contract and generic schedule for feature-gated Median 5x5 leaves.
 //!
