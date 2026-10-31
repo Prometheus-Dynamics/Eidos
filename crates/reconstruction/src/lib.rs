@@ -62,17 +62,19 @@ pub use export::{
     PlyFormat, WEB_FLAG_GREY, WEB_FLAG_NORMALS, WEB_HEADER_BYTES, WEB_MESH_MAGIC, WEB_POINTS_MAGIC,
     WEB_VERSION, write_cloud_ply, write_cloud_web, write_mesh_ply, write_mesh_web,
 };
-pub use integrate::{IntegrationConfig, IntegrationReport, TsdfIntegrator};
+pub use integrate::{IntegrationConfig, IntegrationReport, TsdfIntegrator, UpdatePlan};
 pub use mesh::{
-    CloudConfig, CloudExtractor, ExtractionConfig, MeshExtractor, PointCloud, TriangleMesh,
-    extract_surface_points,
+    CloudConfig, CloudExtractor, ExtractionConfig, MeshExtractor, MeshReads, PointCloud,
+    TriangleMesh, extract_surface_points,
 };
 pub use post::{
     FillReport, PlanarConfig, PlanarReport, PostConfig, PostReport, SmoothConfig, fill_small_holes,
     flatten_planar_regions, post_process, remove_duplicate_surfaces, taubin_smooth,
 };
 pub use raycast::{RaycastConfig, Raycaster, RenderedView};
-pub use volume::{BLOCK_COORD_LIMIT, BLOCK_SIDE, BLOCK_VOXELS, TsdfConfig, TsdfVolume, Voxel};
+pub use volume::{
+    BLOCK_COORD_LIMIT, BLOCK_SIDE, BLOCK_VOXELS, TsdfConfig, TsdfVolume, Voxel, VoxelCodec,
+};
 
 #[cfg(test)]
 mod tests;

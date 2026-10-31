@@ -812,6 +812,9 @@ struct Job {
     swept: bool,
     filled: bool,
     integrating: bool,
+    /// The voxel update is on the GPU (submitted).
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    submitted: bool,
 }
 
 /// The kinds of mesh job: an emit (the mesh of the submaps and the volume),
@@ -825,6 +828,9 @@ enum MeshKind {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MeshStage {
+    /// The voxels the GPU updated since the last mesh read back into the
+    /// CPU volume (with the volume on the GPU), then the extraction begins.
+    Load,
     Extract,
     Assemble,
     Clean,
@@ -844,6 +850,35 @@ struct MeshJob {
 
 /// Volume blocks rebuilt per mesh step (with a budget).
 const MESH_BLOCKS: usize = 8;
+/// Bytes of the GPU volume reads a mesh job's load reads back and writes
+/// into the CPU volume per tick: 256 blocks.
+#[cfg(feature = "gpu")]
+const LOAD_PIECE: usize = 256 * crate::gpu::BLOCK_BYTES as usize;
+
+/// The extraction's settings.
+fn extraction_config() -> ExtractionConfig {
+    ExtractionConfig {
+        min_weight: MIN_WEIGHT as f32,
+    }
+}
+
+/// A mesh job's read of the GPU volume: the voxels the extraction reads,
+/// their packed bytes, and the piece in flight (`offset`, `len`).
+#[cfg(feature = "gpu")]
+struct GpuLoad {
+    reads: eidos_reconstruction::MeshReads,
+    total: usize,
+    offset: usize,
+    len: usize,
+}
+
+/// What a load step did.
+#[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+enum LoadStep {
+    /// A piece is on its way.
+    Waiting,
+    Done,
+}
 
 /// The distance between two keyframes' camera centres, metres.
 fn baseline(a: &Se3Transform, b: &Se3Transform) -> f64 {
@@ -969,6 +1004,16 @@ pub struct DenseMapper {
     backend: BackendStatus,
     #[cfg(feature = "gpu")]
     gpu: Option<Box<crate::gpu::GpuSweep>>,
+    /// The volume's voxels on the GPU (their update too), and the mesher's
+    /// read of them in progress.
+    #[cfg(feature = "gpu")]
+    gpu_tsdf: Option<Box<crate::gpu::GpuTsdf>>,
+    #[cfg(feature = "gpu")]
+    gpu_load: Option<Box<GpuLoad>>,
+    #[cfg(feature = "gpu")]
+    gpu_reads: eidos_reconstruction::MeshReads,
+    #[cfg(feature = "gpu")]
+    gpu_readback: crate::gpu::Readback,
     /// The GPU time of the last keyframe swept there, ms.
     gpu_ms: f64,
 }
@@ -1174,6 +1219,14 @@ impl DenseMapper {
             backend: BackendStatus::Cpu,
             #[cfg(feature = "gpu")]
             gpu: None,
+            #[cfg(feature = "gpu")]
+            gpu_tsdf: None,
+            #[cfg(feature = "gpu")]
+            gpu_load: None,
+            #[cfg(feature = "gpu")]
+            gpu_reads: Default::default(),
+            #[cfg(feature = "gpu")]
+            gpu_readback: crate::gpu::Readback::new(),
             gpu_ms: 0.0,
         })
     }
@@ -1221,6 +1274,17 @@ impl DenseMapper {
                         return;
                     }
                 }
+                // The volume moves to the GPU at its next start (an empty
+                // volume): one already holding voxels stays on the CPU.
+                if self.volume.block_count() == 0 && self.active.is_none() {
+                    self.gpu_tsdf =
+                        crate::gpu::GpuTsdf::new(device, crate::gpu::SweepForm::default())
+                            .ok()
+                            .map(Box::new);
+                    // No CPU copy of the voxels: the mesher reads the blocks
+                    // it needs back from the GPU, and drops them after.
+                    self.volume.set_voxels_elsewhere(self.gpu_tsdf.is_some());
+                }
                 self.backend = BackendStatus::Gpu;
             }
             Some(_) => {}
@@ -1228,6 +1292,18 @@ impl DenseMapper {
                 self.gpu = None;
                 self.backend = BackendStatus::Cpu;
             }
+        }
+    }
+
+    /// Whether the volume's voxels are on the GPU.
+    pub fn volume_on_gpu(&self) -> bool {
+        #[cfg(feature = "gpu")]
+        {
+            self.gpu_tsdf.is_some()
+        }
+        #[cfg(not(feature = "gpu"))]
+        {
+            false
         }
     }
 
@@ -1621,6 +1697,7 @@ impl DenseMapper {
             swept: false,
             filled: false,
             integrating: false,
+            submitted: false,
         })
     }
 
@@ -1752,6 +1829,55 @@ impl DenseMapper {
                 JobStage::Integrate => {
                     let depth =
                         DepthImage::tight(&job.map.depth, hw, hh).map_err(|e| format!("{e:?}"))?;
+                    // On the GPU: the CPU walks the image and allocates the
+                    // blocks (in units, as the CPU integration), then the
+                    // voxel update is submitted and taken on a later tick.
+                    #[cfg(feature = "gpu")]
+                    if let Some(gpu) = self.gpu_tsdf.as_mut() {
+                        let depth = if weight_m > 0.0 {
+                            depth
+                                .with_weight(&job.fused)
+                                .map_err(|e| format!("{e:?}"))?
+                        } else {
+                            depth
+                        };
+                        let depth = depth
+                            .with_grey(&job.key_grey, hw)
+                            .map_err(|e| format!("{e:?}"))?;
+                        if !job.integrating {
+                            self.integrator
+                                .begin(&mut self.volume, &depth, &self.half, &job.key_pose)
+                                .map_err(|e| format!("{e:?}"))?;
+                            job.integrating = true;
+                        }
+                        if !job.submitted {
+                            let walked = self
+                                .integrator
+                                .advance_to_update(&mut self.volume, &depth, units)
+                                .map_err(|e| format!("{e:?}"))?;
+                            if walked {
+                                let plan = self.integrator.update_plan();
+                                gpu.submit(&self.volume, &plan, &depth, &self.half)?;
+                                job.submitted = true;
+                            }
+                        }
+                        let done = job.submitted
+                            && if deadline.is_some() {
+                                gpu.poll()
+                            } else {
+                                gpu.wait();
+                                true
+                            };
+                        report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
+                        if done {
+                            let integrated = self.integrator.finish_update(0);
+                            report.dropped_blocks += integrated.dropped_blocks as u64;
+                            job.stage = JobStage::Done;
+                        } else if job.submitted {
+                            return Ok(false);
+                        }
+                        continue;
+                    }
                     let depth = if weight_m > 0.0 {
                         depth
                             .with_weight(&job.fused)
@@ -1851,17 +1977,101 @@ impl DenseMapper {
     /// Starts a mesh job: the volume's extraction, then the piece, then its
     /// output (an emit) or its submap (a freeze).
     fn start_job(&mut self, kind: MeshKind, t_ns: i64) {
-        self.extractor.begin(
-            &self.volume,
-            &ExtractionConfig {
-                min_weight: MIN_WEIGHT as f32,
-            },
-        );
-        self.mesh_job = Some(MeshJob {
-            kind,
-            t_ns,
-            stage: MeshStage::Extract,
-        });
+        let stage = if self.volume_on_gpu() {
+            MeshStage::Load
+        } else {
+            self.begin_extraction();
+            MeshStage::Extract
+        };
+        self.mesh_job = Some(MeshJob { kind, t_ns, stage });
+    }
+
+    fn begin_extraction(&mut self) {
+        self.extractor.begin(&self.volume, &extraction_config());
+    }
+
+    /// One step of a mesh job's load: the voxels the extraction reads
+    /// (the blocks it rebuilds and their neighbours' seam voxels) packed on
+    /// the GPU, then read back a piece of [`LOAD_PIECE`] bytes a tick and
+    /// written into the CPU volume as each arrives.
+    #[cfg(feature = "gpu")]
+    fn load_step(&mut self, wait: bool) -> Result<LoadStep, String> {
+        let Some(gpu) = self.gpu_tsdf.as_mut() else {
+            return Ok(LoadStep::Done);
+        };
+        let load = match self.gpu_load.as_mut() {
+            Some(load) => load,
+            None => {
+                let mut load = Box::new(GpuLoad {
+                    reads: std::mem::take(&mut self.gpu_reads),
+                    total: 0,
+                    offset: 0,
+                    len: 0,
+                });
+                self.extractor
+                    .reads(&self.volume, &extraction_config(), &mut load.reads);
+                load.total = gpu.start_gather(&load.reads.blocks, &load.reads.voxels)?;
+                if load.total == 0 {
+                    self.gpu_reads = load.reads;
+                    return Ok(LoadStep::Done);
+                }
+                load.len = load.total.min(LOAD_PIECE);
+                gpu.read_gathered(0, load.len, &mut self.gpu_readback)?;
+                self.gpu_load.insert(load)
+            }
+        };
+        let state = if wait {
+            self.gpu_readback.wait()
+        } else {
+            self.gpu_readback.poll()
+        };
+        match state {
+            crate::gpu::ReadState::Ready => {}
+            crate::gpu::ReadState::Failed => {
+                self.gpu_load = None;
+                return Err("GPU volume readback failed".into());
+            }
+            _ => return Ok(LoadStep::Waiting),
+        }
+        // The piece's blocks, then its voxels (a piece is whole blocks and
+        // whole voxels: its size and the blocks' bytes are multiples of a
+        // block's).
+        let bytes = self.gpu_readback.bytes();
+        let words: &[u32] = &bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
+            .collect::<Vec<u32>>();
+        let block_bytes = crate::gpu::BLOCK_BYTES as usize;
+        let blocks_end = load.reads.blocks.len() * block_bytes;
+        let (start, end) = (load.offset, load.offset + load.len);
+        let per = block_bytes / 4;
+        if start < blocks_end {
+            let (first, last) = (start / block_bytes, end.min(blocks_end) / block_bytes);
+            for (i, &block) in load.reads.blocks[first..last].iter().enumerate() {
+                self.volume
+                    .set_block_words(block as usize, &words[i * per..(i + 1) * per]);
+            }
+        }
+        if end > blocks_end {
+            let from = start.max(blocks_end);
+            let (first, last) = ((from - blocks_end) / 8, (end - blocks_end) / 8);
+            let skip = (from - start) / 4;
+            self.volume
+                .set_voxel_words(&load.reads.voxels[first..last], &words[skip..]);
+        }
+        self.gpu_readback.take();
+        load.offset = end;
+        if load.offset >= load.total {
+            let load = self.gpu_load.take().expect("a load");
+            self.gpu_reads = load.reads;
+            return Ok(LoadStep::Done);
+        }
+        load.len = (load.total - load.offset).min(LOAD_PIECE);
+        gpu.read_gathered(load.offset, load.len, &mut self.gpu_readback)?;
+        // The tick ends while the next piece comes.
+        Ok(LoadStep::Waiting)
     }
 
     /// Runs the mesh job's steps: to its end without a deadline, else one
@@ -1893,6 +2103,25 @@ impl DenseMapper {
             first = false;
             let tick = std::time::Instant::now();
             match job.stage {
+                MeshStage::Load => {
+                    #[cfg(feature = "gpu")]
+                    let step = self.load_step(deadline.is_none())?;
+                    #[cfg(not(feature = "gpu"))]
+                    let step = LoadStep::Done;
+                    report.mesh_ms += tick.elapsed().as_secs_f64() * 1e3;
+                    match step {
+                        LoadStep::Waiting if deadline.is_some() => {
+                            // The tick ends while the GPU packs and copies.
+                            self.mesh_job = Some(job);
+                            return Ok(false);
+                        }
+                        LoadStep::Waiting => continue,
+                        LoadStep::Done => {}
+                    }
+                    self.begin_extraction();
+                    job.stage = MeshStage::Extract;
+                    continue;
+                }
                 MeshStage::Extract => {
                     if self.extractor.advance(&self.volume, blocks) {
                         job.stage = MeshStage::Assemble;
@@ -1951,6 +2180,11 @@ impl DenseMapper {
                     }
                     append_mesh(&mut self.frozen, &self.piece);
                     self.volume.release();
+                    // The GPU volume starts over with the CPU's.
+                    #[cfg(feature = "gpu")]
+                    if let Some(gpu) = self.gpu_tsdf.as_mut() {
+                        gpu.clear();
+                    }
                     self.extractor = MeshExtractor::new();
                     self.keyframes_in_submap = 0;
                     self.submaps += 1;
@@ -1961,6 +2195,10 @@ impl DenseMapper {
             }
             report.mesh_ms += tick.elapsed().as_secs_f64() * 1e3;
             if job.stage == MeshStage::Done {
+                // With the voxels on the GPU the ones read back go again.
+                if self.volume_on_gpu() {
+                    self.volume.drop_voxels();
+                }
                 if job.kind == MeshKind::Emit {
                     self.dirty = false;
                     self.last_mesh_ns = Some(job.t_ns);
@@ -2114,6 +2352,12 @@ impl DenseMapper {
 
     /// Bytes of mesh geometry held: the frozen submaps, the volume's piece and
     /// the pending emit's piece (see [`DenseStatus::bytes`]).
+    /// The CPU volume's memory, bytes (its voxels only while the mesher
+    /// reads them when they are on the GPU).
+    pub fn volume_memory_bytes(&self) -> usize {
+        self.volume.memory_bytes()
+    }
+
     pub fn geometry_bytes(&self) -> u64 {
         mesh_bytes(&self.frozen) + mesh_bytes(&self.piece) + mesh_bytes(&self.emit_piece)
     }
@@ -2299,7 +2543,8 @@ fn bump_epoch(state: &mut DenseState) {
     summary = "Dense reconstruction: keyframe plane sweeps from the posed frames, fused into a bounded TSDF with a rate-limited mesh",
     inputs("frame", "pose", "calibration", config = DenseConfig),
     outputs("mesh", "timing", "depth", "mesh_chunk", "transforms", "status"),
-    state(DenseState)
+    state(DenseState),
+    device_from = "backend"
 )]
 #[allow(clippy::type_complexity)]
 pub fn dense_map(

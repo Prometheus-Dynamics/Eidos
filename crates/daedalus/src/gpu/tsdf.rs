@@ -1,0 +1,868 @@
+//! TSDF integration on the GPU: the voxel update of
+//! [`eidos_reconstruction::TsdfIntegrator`] (`shaders/tsdf.wgsl`), the volume
+//! kept on the GPU between keyframes.
+//!
+//! The CPU walks each depth image and allocates the blocks (the hash map:
+//! sparse, serial work); [`GpuTsdf::submit`] then folds the image into the
+//! listed blocks' voxels on the GPU, with the CPU's rules and codes (two
+//! words a voxel: signed distance and weight codes, grey and grey weight
+//! codes). The volume is kept in pages of [`PAGE_BLOCKS`] blocks, indexed by
+//! the CPU volume's block index: the last page grows (keeping its contents)
+//! as blocks are allocated, then the next one starts, so every device holds
+//! any volume the CPU does. [`GpuTsdf::start_gather`] reads the blocks and
+//! single voxels the mesher needs back.
+//!
+//! Two forms ([`SweepForm`]), the same codes: fragment passes over atlas
+//! texture pages (rgba16uint, a block a 64x8 tile, 64 tiles to a row; per
+//! page one draw over its visited blocks into a scratch atlas the size of
+//! the visit, one copying them back; V3D's fast path), and a compute kernel
+//! over storage buffer pages.
+
+use std::time::Instant;
+
+use daedalus::gpu::{FragmentPass, FragmentRects, GpuStorage, GpuTexture, GpuTicket, wgpu};
+use eidos_calibration::{CameraCalibration, LensModel};
+use eidos_reconstruction::{BLOCK_VOXELS, DepthImage, TsdfVolume, UpdatePlan};
+
+use super::{GpuDevice, Readback, SweepForm, workgroups};
+
+const TSDF: &str = include_str!("shaders/tsdf.wgsl");
+const GATHER: &str = include_str!("shaders/tsdf_gather.wgsl");
+const GATHER_ATLAS: &str = include_str!("shaders/tsdf_gather_atlas.wgsl");
+
+/// The sections of `tsdf.wgsl` (cut at its `//@ name` lines).
+fn section(name: &str) -> &'static str {
+    let marker = format!("//@ {name}\n");
+    let start = TSDF.find(&marker).expect("section") + marker.len();
+    let end = TSDF[start..].find("//@ ").map_or(TSDF.len(), |e| start + e);
+    &TSDF[start..end]
+}
+
+/// Atlas tiles (blocks) per row of the fragment form.
+const ATLAS_COLS: usize = 64;
+
+/// Blocks per volume page: a 4096x4096 atlas (64 tiles across, 512 down)
+/// or 128 MiB of storage buffer, within every target device's limits.
+pub const PAGE_BLOCKS: usize = ATLAS_COLS * 512;
+
+/// Bytes of one block on the GPU (two words a voxel).
+pub const BLOCK_BYTES: u64 = (BLOCK_VOXELS * 8) as u64;
+
+/// One volume page: blocks `index * page_blocks ..` of the volume.
+struct Page {
+    /// The compute form's voxels.
+    buffer: Option<GpuStorage>,
+    /// The fragment form's atlas, the rectangles of its two draws (the
+    /// visits' scratch tiles, their page tiles) and per page slot the
+    /// visit it was drawn from.
+    texture: Option<GpuTexture>,
+    update_rects: Option<FragmentRects>,
+    copy_rects: Option<FragmentRects>,
+    slot_visit: Option<GpuStorage>,
+    slot_mirror: Vec<u32>,
+    /// The compute form's page uniform: its first visit and visit count.
+    uniform: wgpu::Buffer,
+    /// Blocks it holds now (up to the page size).
+    capacity: usize,
+}
+
+/// The fragment form's passes and its scratch atlas.
+struct Fragment {
+    update: FragmentPass,
+    copy: FragmentPass,
+    params: GpuStorage,
+    scratch: Option<GpuTexture>,
+}
+
+/// The volume update on the GPU and the volume it keeps.
+pub struct GpuTsdf {
+    gpu: GpuDevice,
+    form: SweepForm,
+    page_blocks: usize,
+    pages: Vec<Page>,
+    fragment: Option<Fragment>,
+    pipeline: wgpu::ComputePipeline,
+    gather_blocks: wgpu::ComputePipeline,
+    gather_voxels: wgpu::ComputePipeline,
+    params: wgpu::Buffer,
+    gathered: Option<GpuStorage>,
+    piece: Option<GpuStorage>,
+    list: Option<GpuStorage>,
+    visits: Option<GpuStorage>,
+    image: Option<GpuStorage>,
+    greys: Option<GpuStorage>,
+    bounds: Option<GpuStorage>,
+    ticket: Option<(GpuTicket, Instant)>,
+    gpu_ms: f64,
+    scratch: Vec<u8>,
+    order: Vec<u32>,
+}
+
+impl GpuTsdf {
+    /// The update in `form`: fragment passes over atlas textures (V3D's
+    /// fast path) or a compute kernel over storage buffers.
+    pub fn new(gpu: &GpuDevice, form: SweepForm) -> Result<Self, String> {
+        let compute = format!("{}{}", section("common"), section("compute"));
+        let gather = match form {
+            SweepForm::Compute => GATHER,
+            SweepForm::Fragment => GATHER_ATLAS,
+        };
+        let fragment = match form {
+            SweepForm::Compute => None,
+            SweepForm::Fragment => {
+                let ctx = &gpu.context;
+                let format = wgpu::TextureFormat::Rgba16Uint;
+                let source = format!("{}{}", section("common"), section("fragment"));
+                fn err(what: &'static str) -> impl Fn(daedalus::gpu::GpuError) -> String {
+                    move |e| format!("GPU TSDF {what}: {e}")
+                }
+                Some(Fragment {
+                    update: FragmentPass::new(ctx, &source, &[format])
+                        .map_err(err("update pass"))?,
+                    copy: FragmentPass::new(ctx, section("copy"), &[format])
+                        .map_err(err("copy pass"))?,
+                    params: gpu.persistent("eidos.tsdf.params", 1152)?,
+                    scratch: None,
+                })
+            }
+        };
+        Ok(Self {
+            gpu: gpu.clone(),
+            form,
+            page_blocks: PAGE_BLOCKS,
+            pages: Vec::new(),
+            fragment,
+            pipeline: gpu.pipeline_checked("eidos.tsdf", &compute, "integrate")?,
+            gather_blocks: gpu.pipeline_checked("eidos.tsdf.gather", gather, "blocks")?,
+            gather_voxels: gpu.pipeline_checked("eidos.tsdf.gather", gather, "voxels")?,
+            params: gpu.uniform("eidos.tsdf.params", 1152),
+            gathered: None,
+            piece: None,
+            list: None,
+            visits: None,
+            image: None,
+            greys: None,
+            bounds: None,
+            ticket: None,
+            gpu_ms: 0.0,
+            scratch: Vec::new(),
+            order: Vec::new(),
+        })
+    }
+
+    /// Pages of `blocks` blocks instead of [`PAGE_BLOCKS`] (a multiple of
+    /// 64): tests reach several pages with a small volume. Set before the
+    /// first submit.
+    #[doc(hidden)]
+    pub fn set_page_blocks(&mut self, blocks: usize) {
+        assert!(
+            self.pages.is_empty(),
+            "set the page size on an empty volume"
+        );
+        assert!(blocks >= ATLAS_COLS && blocks.is_multiple_of(ATLAS_COLS) && blocks <= PAGE_BLOCKS);
+        self.page_blocks = blocks;
+    }
+
+    /// Submit to completion of the last update, milliseconds.
+    pub fn gpu_ms(&self) -> f64 {
+        self.gpu_ms
+    }
+
+    /// Whether an update is in flight.
+    pub fn is_pending(&self) -> bool {
+        self.ticket.is_some()
+    }
+
+    /// Pages the volume spans.
+    pub fn pages(&self) -> usize {
+        self.pages.len()
+    }
+
+    /// Bytes the volume and the scratch atlas take on the GPU.
+    pub fn memory_bytes(&self) -> u64 {
+        let pages: u64 = self
+            .pages
+            .iter()
+            .map(|p| p.capacity as u64 * BLOCK_BYTES)
+            .sum();
+        let scratch = self
+            .fragment
+            .as_ref()
+            .and_then(|f| f.scratch.as_ref())
+            .map_or(0, |t| u64::from(t.size().0) * u64::from(t.size().1) * 8);
+        pages + scratch
+    }
+
+    /// Makes room for `blocks` blocks, keeping the volume's contents: the
+    /// last page grows (a larger buffer or atlas and a copy, recorded into
+    /// `encoder`) up to the page size, then a new page starts.
+    fn reserve(&mut self, encoder: &mut wgpu::CommandEncoder, blocks: usize) -> Result<(), String> {
+        loop {
+            let held = self.pages.len().saturating_sub(1) * self.page_blocks
+                + self.pages.last().map_or(0, |p| p.capacity);
+            if blocks <= held && !self.pages.is_empty() {
+                return Ok(());
+            }
+            let last_full = self
+                .pages
+                .last()
+                .is_none_or(|p| p.capacity == self.page_blocks);
+            let first = self.pages.len().saturating_sub(usize::from(!last_full)) * self.page_blocks;
+            let need = blocks.saturating_sub(first).max(1);
+            let old = self
+                .pages
+                .last()
+                .filter(|_| !last_full)
+                .map_or(0, |p| p.capacity);
+            let capacity = need
+                .max(1024)
+                .next_power_of_two()
+                .max(old * 2)
+                .min(self.page_blocks);
+            let next = self.new_page(capacity)?;
+            if !last_full {
+                let old = self.pages.pop().expect("a page to grow");
+                copy_page(encoder, &old, &next);
+            }
+            self.pages.push(next);
+        }
+    }
+
+    /// A page of `capacity` blocks in this form.
+    fn new_page(&self, capacity: usize) -> Result<Page, String> {
+        let gpu = &self.gpu;
+        let ctx = &gpu.context;
+        let err = |e: daedalus::gpu::GpuError| format!("GPU TSDF page: {e}");
+        let mut page = Page {
+            buffer: None,
+            texture: None,
+            update_rects: None,
+            copy_rects: None,
+            slot_visit: None,
+            slot_mirror: Vec::new(),
+            uniform: gpu.uniform("eidos.tsdf.page", 16),
+            capacity,
+        };
+        match self.form {
+            SweepForm::Compute => {
+                page.buffer =
+                    Some(gpu.persistent("eidos.tsdf.volume", capacity as u64 * BLOCK_BYTES)?);
+            }
+            SweepForm::Fragment => {
+                let size = (
+                    (ATLAS_COLS * 64) as u32,
+                    (capacity.div_ceil(ATLAS_COLS) * 8) as u32,
+                );
+                let max = gpu.limits.max_texture_dimension_2d;
+                if size.0 > max || size.1 > max {
+                    return Err(format!(
+                        "the GPU volume atlas page needs {}x{} texels, the device allows {max}",
+                        size.0, size.1
+                    ));
+                }
+                page.texture = Some(
+                    GpuTexture::new(
+                        ctx,
+                        size,
+                        wgpu::TextureFormat::Rgba16Uint,
+                        Some("eidos.tsdf.atlas"),
+                    )
+                    .map_err(err)?,
+                );
+                page.update_rects = Some(FragmentRects::new(ctx, capacity).map_err(err)?);
+                page.copy_rects = Some(FragmentRects::new(ctx, capacity).map_err(err)?);
+                page.slot_visit =
+                    Some(gpu.persistent("eidos.tsdf.slot_visit", capacity as u64 * 4)?);
+                page.slot_mirror = vec![0; capacity];
+            }
+        }
+        Ok(page)
+    }
+
+    /// Starts afresh (a new volume): the old blocks are dropped.
+    pub fn clear(&mut self) {
+        self.pages.clear();
+        if let Some(fragment) = self.fragment.as_mut() {
+            fragment.scratch = None;
+        }
+        self.ticket = None;
+    }
+
+    /// Submits the voxel update `plan` of `volume` (its blocks allocated by
+    /// the CPU walk) from `image`, taken by `calibration`. Nothing waits;
+    /// [`poll`](Self::poll) says when it is done.
+    pub fn submit(
+        &mut self,
+        volume: &TsdfVolume,
+        plan: &UpdatePlan<'_>,
+        image: &DepthImage<'_>,
+        calibration: &CameraCalibration,
+    ) -> Result<(), String> {
+        if self.ticket.is_some() {
+            return Err("a GPU integration is already in flight".into());
+        }
+        let gpu = self.gpu.clone();
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("eidos.tsdf"),
+            });
+        self.reserve(&mut encoder, volume.block_count())?;
+        let (width, height) = (image.width(), image.height());
+        let n = width * height;
+        let config = plan.config;
+        let codec = volume.codec();
+        let (r, t) = plan.camera_from_reference;
+        let voxel = f64::from(volume.voxel_size());
+        // Per visited block: its index and its first voxel's centre in the
+        // camera frame, in f64 split as (hi, lo).
+        let split = |v: f64| {
+            let hi = v as f32;
+            (hi, (v - f64::from(hi)) as f32)
+        };
+        // The visits ordered by page (one draw or dispatch a page).
+        let page_blocks = self.page_blocks;
+        let mut counts = vec![0usize; self.pages.len()];
+        for &block in plan.visit {
+            counts[block as usize / page_blocks] += 1;
+        }
+        let mut starts: Vec<usize> = counts
+            .iter()
+            .scan(0, |at, &c| {
+                let start = *at;
+                *at += c;
+                Some(start)
+            })
+            .collect();
+        let ranges: Vec<(usize, usize)> =
+            starts.iter().copied().zip(counts.iter().copied()).collect();
+        self.order.clear();
+        self.order.resize(plan.visit.len(), 0);
+        for &block in plan.visit {
+            let page = block as usize / page_blocks;
+            self.order[starts[page]] = block;
+            starts[page] += 1;
+        }
+        let coords = volume.block_coords();
+        self.scratch.clear();
+        for &block in &self.order {
+            let c = coords[block as usize];
+            let origin = c.map(|c| (f64::from(c) * 8.0 + 0.5) * voxel);
+            let o = [0, 1, 2]
+                .map(|i| r[i][0] * origin[0] + r[i][1] * origin[1] + r[i][2] * origin[2] + t[i]);
+            let (hx, lx) = split(o[0]);
+            let (hy, ly) = split(o[1]);
+            let (hz, lz) = split(o[2]);
+            for w in [
+                block,
+                hx.to_bits(),
+                hy.to_bits(),
+                hz.to_bits(),
+                0,
+                lx.to_bits(),
+                ly.to_bits(),
+                lz.to_bits(),
+            ] {
+                self.scratch.extend_from_slice(&w.to_le_bytes());
+            }
+        }
+        let visits = grow(
+            &gpu,
+            &mut self.visits,
+            "eidos.tsdf.visits",
+            self.scratch.len(),
+        )?;
+        visits
+            .write(0, &self.scratch)
+            .map_err(|e| format!("GPU visit upload: {e}"))?;
+        // The image: depth, then weight, as f32; grey packed four a word.
+        self.scratch.clear();
+        for y in 0..height {
+            for x in 0..width {
+                self.scratch
+                    .extend_from_slice(&image.depth(x, y).to_le_bytes());
+            }
+        }
+        if image.has_weight() {
+            for y in 0..height {
+                for x in 0..width {
+                    self.scratch
+                        .extend_from_slice(&image.weight(x, y).to_le_bytes());
+                }
+            }
+        }
+        let image_buffer = grow(&gpu, &mut self.image, "eidos.tsdf.image", 2 * n * 4)?;
+        image_buffer
+            .write(0, &self.scratch)
+            .map_err(|e| format!("GPU image upload: {e}"))?;
+        self.scratch.clear();
+        if image.has_grey() {
+            for y in 0..height {
+                for x in 0..width {
+                    self.scratch.push(image.grey(x, y).unwrap_or(0));
+                }
+            }
+        }
+        self.scratch.resize(n.next_multiple_of(4), 0);
+        let greys = grow(
+            &gpu,
+            &mut self.greys,
+            "eidos.tsdf.greys",
+            self.scratch.len(),
+        )?;
+        greys
+            .write(0, &self.scratch)
+            .map_err(|e| format!("GPU grey upload: {e}"))?;
+        // The depth bounds pyramid, the levels one after the other.
+        self.scratch.clear();
+        let mut levels = [[0u32; 4]; 16];
+        let mut first = 0u32;
+        for (l, (across, tiles)) in plan.bounds.iter().take(16).enumerate() {
+            levels[l] = [*across as u32, first, 0, 0];
+            for &(near, far) in tiles {
+                self.scratch.extend_from_slice(&near.to_le_bytes());
+                self.scratch.extend_from_slice(&far.to_le_bytes());
+            }
+            first += tiles.len() as u32;
+        }
+        let bounds = grow(
+            &gpu,
+            &mut self.bounds,
+            "eidos.tsdf.bounds",
+            self.scratch.len(),
+        )?;
+        bounds
+            .write(0, &self.scratch)
+            .map_err(|e| format!("GPU bounds upload: {e}"))?;
+
+        // The parameters.
+        let (i, d) = (calibration.intrinsics, calibration.distortion);
+        let fisheye = calibration.lens_model == LensModel::Fisheye;
+        let focal = i.fx.abs().max(i.fy.abs()) as f32;
+        let flags = u32::from(fisheye)
+            | u32::from(codec.store_grey) << 1
+            | u32::from(image.has_grey()) << 2
+            | u32::from(image.has_weight()) << 3
+            | u32::from(config.free_space_carving) << 4
+            | u32::from(config.weight_dropoff) << 5;
+        let mut words: Vec<u32> = vec![
+            width as u32,
+            height as u32,
+            plan.visit.len() as u32,
+            plan.new_from as u32,
+            flags,
+            plan.bounds.len().min(16) as u32,
+            plan.bounds_tile_shift as u32,
+            page_blocks as u32,
+        ];
+        let truncation = volume.config().truncation;
+        for f in [
+            config.min_depth,
+            config.max_depth,
+            truncation,
+            volume.voxel_size(),
+            codec.max_weight,
+            codec.weight_scale,
+            config.silhouette_weight,
+            focal,
+        ] {
+            words.push(f.to_bits());
+        }
+        let lens = if fisheye {
+            [
+                i.fx, i.fy, i.cx, i.cy, i.skew, d.k1, d.k2, d.k3, d.k4, 0.0, 0.0, 0.0, 0.0, 0.0,
+                0.0, 0.0,
+            ]
+        } else {
+            [
+                i.fx, i.fy, i.cx, i.cy, i.skew, d.k1, d.k2, d.k3, d.k4, d.k5, d.k6, d.p1, d.p2,
+                0.0, 0.0, 0.0,
+            ]
+        };
+        words.extend(lens.iter().map(|&v| (v as f32).to_bits()));
+        for l in levels {
+            words.extend_from_slice(&l);
+        }
+        // k * step for each axis, as (hi, lo): step_a = column a of the
+        // rotation times the voxel size.
+        for axis in 0..3 {
+            let step = [r[0][axis] * voxel, r[1][axis] * voxel, r[2][axis] * voxel];
+            let mut his = Vec::new();
+            let mut los = Vec::new();
+            for k in 0..8 {
+                let v = step.map(|s| s * k as f64);
+                let parts = v.map(split);
+                his.push([parts[0].0, parts[1].0, parts[2].0, 0.0]);
+                los.push([parts[0].1, parts[1].1, parts[2].1, 0.0]);
+            }
+            for v in his.iter().chain(&los) {
+                words.extend(v.iter().map(|f| f.to_bits()));
+            }
+        }
+        gpu.queue
+            .write_buffer(&self.params, 0, &super::invert::words_bytes(&words));
+
+        match self.fragment.as_mut() {
+            Some(fragment) => {
+                let params = super::invert::words_bytes(&words);
+                fragment
+                    .params
+                    .write(0, &params)
+                    .map_err(|e| format!("GPU TSDF params: {e}"))?;
+                // The scratch atlas: a tile per visit.
+                let rows = plan.visit.len().div_ceil(ATLAS_COLS).max(1) * 8;
+                let max = gpu.limits.max_texture_dimension_2d as usize;
+                if rows > max {
+                    return Err(format!(
+                        "{} blocks visited at once, the GPU scratch atlas holds {}",
+                        plan.visit.len(),
+                        max / 8 * ATLAS_COLS
+                    ));
+                }
+                if fragment
+                    .scratch
+                    .as_ref()
+                    .is_none_or(|t| (t.size().1 as usize) < rows)
+                {
+                    let rows = rows.next_power_of_two().min(max / 8 * 8);
+                    fragment.scratch = Some(
+                        GpuTexture::new(
+                            &gpu.context,
+                            ((ATLAS_COLS * 64) as u32, rows as u32),
+                            wgpu::TextureFormat::Rgba16Uint,
+                            Some("eidos.tsdf.scratch"),
+                        )
+                        .map_err(|e| format!("GPU TSDF scratch: {e}"))?,
+                    );
+                }
+                let scratch = fragment.scratch.as_ref().expect("made above");
+                let err = |e: daedalus::gpu::GpuError| format!("GPU TSDF pass: {e}");
+                let tile = |i: usize| {
+                    [
+                        ((i % ATLAS_COLS) * 64) as u32,
+                        ((i / ATLAS_COLS) * 8) as u32,
+                        64,
+                        8,
+                    ]
+                };
+                for (index, page) in self.pages.iter_mut().enumerate() {
+                    let (first, count) = ranges[index];
+                    if count == 0 {
+                        continue;
+                    }
+                    let texture = page.texture.as_ref().expect("an atlas page");
+                    let visits_here = &self.order[first..first + count];
+                    let update: Vec<[u32; 4]> = (first..first + count).map(tile).collect();
+                    let copy: Vec<[u32; 4]> = visits_here
+                        .iter()
+                        .map(|&b| tile(b as usize % page_blocks))
+                        .collect();
+                    let (mut lo, mut hi) = (usize::MAX, 0);
+                    for (i, &b) in visits_here.iter().enumerate() {
+                        let slot = b as usize % page_blocks;
+                        page.slot_mirror[slot] = (first + i) as u32;
+                        lo = lo.min(slot);
+                        hi = hi.max(slot);
+                    }
+                    let slot_visit = page.slot_visit.as_ref().expect("an atlas page");
+                    slot_visit
+                        .write(
+                            lo as u64 * 4,
+                            &super::invert::words_bytes(&page.slot_mirror[lo..=hi]),
+                        )
+                        .map_err(|e| format!("GPU TSDF slots: {e}"))?;
+                    let update_rects = page.update_rects.as_mut().expect("an atlas page");
+                    update_rects.write(scratch.size(), &update).map_err(err)?;
+                    let copy_rects = page.copy_rects.as_mut().expect("an atlas page");
+                    copy_rects.write(texture.size(), &copy).map_err(err)?;
+                    let bound = fragment
+                        .update
+                        .bind(
+                            &[texture],
+                            &[&fragment.params, visits, image_buffer, greys, bounds],
+                        )
+                        .map_err(err)?;
+                    fragment
+                        .update
+                        .encode_rects(&mut encoder, &bound, update_rects, &[scratch], true)
+                        .map_err(err)?;
+                    let bound = fragment.copy.bind(&[scratch], &[slot_visit]).map_err(err)?;
+                    fragment
+                        .copy
+                        .encode_rects(&mut encoder, &bound, copy_rects, &[texture], true)
+                        .map_err(err)?;
+                }
+            }
+            None => {
+                let mut groups = Vec::new();
+                for (index, page) in self.pages.iter().enumerate() {
+                    let (first, count) = ranges[index];
+                    if count == 0 {
+                        continue;
+                    }
+                    gpu.queue.write_buffer(
+                        &page.uniform,
+                        0,
+                        &super::invert::words_bytes(&[first as u32, count as u32, 0, 0]),
+                    );
+                    let group = gpu.bind_at(
+                        &self.pipeline,
+                        &[
+                            (0, &self.params),
+                            (1, visits.buffer()),
+                            (2, image_buffer.buffer()),
+                            (3, greys.buffer()),
+                            (4, bounds.buffer()),
+                            (5, page.buffer.as_ref().expect("a buffer page").buffer()),
+                            (6, &page.uniform),
+                        ],
+                    );
+                    groups.push((group, count));
+                }
+                let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                    label: Some("eidos.tsdf.integrate"),
+                    timestamp_writes: None,
+                });
+                pass.set_pipeline(&self.pipeline);
+                for (group, count) in &groups {
+                    pass.set_bind_group(0, group, &[]);
+                    let (x, y) = workgroups(*count as u32);
+                    pass.dispatch_workgroups(x, y, 1);
+                }
+            }
+        }
+        let ticket = GpuTicket::submit_on(&gpu.device, &gpu.queue, [encoder.finish()]);
+        self.ticket = Some((ticket, Instant::now()));
+        Ok(())
+    }
+
+    /// True once the update in flight is done (one non-blocking poll); also
+    /// with none in flight.
+    pub fn poll(&mut self) -> bool {
+        match &self.ticket {
+            None => true,
+            Some((ticket, start)) => {
+                if ticket.try_complete().is_some() {
+                    self.gpu_ms = start.elapsed().as_secs_f64() * 1e3;
+                    self.ticket = None;
+                    true
+                } else {
+                    false
+                }
+            }
+        }
+    }
+
+    /// Blocks until the update in flight is done (benches, tests, the
+    /// whole-keyframe mode).
+    pub fn wait(&mut self) {
+        if let Some((ticket, _)) = &self.ticket {
+            ticket.wait();
+        }
+        self.poll();
+    }
+
+    /// Packs, after the work submitted so far, the whole blocks `blocks`
+    /// and then the single voxels `voxels` (`block << 9 | voxel`), both
+    /// ascending, side by side in that order (a block in the layout of
+    /// [`TsdfVolume::block_words`], a voxel its two words): one packing pass
+    /// a page and kind on the GPU. Returns the packed bytes; read them with
+    /// [`read_gathered`](Self::read_gathered), in pieces if need be.
+    pub fn start_gather(&mut self, blocks: &[u32], voxels: &[u32]) -> Result<usize, String> {
+        debug_assert!(blocks.is_sorted() && voxels.is_sorted());
+        let gpu = self.gpu.clone();
+        if blocks.is_empty() && voxels.is_empty() {
+            return Ok(0);
+        }
+        if self.pages.is_empty() {
+            return Err("no GPU volume".into());
+        }
+        let page_blocks = self.page_blocks as u32;
+        let align = gpu.limits.min_storage_buffer_offset_alignment.max(16) as usize;
+        // The list segments, each at an aligned offset: (page, kind, byte
+        // offset, entries).
+        let mut segments: Vec<(usize, bool, usize, usize)> = Vec::new();
+        self.scratch.clear();
+        let mut out_word = 0usize;
+        for (entries, is_voxels) in [(blocks, false), (voxels, true)] {
+            let page_of = |e: u32| {
+                let block = if is_voxels { e >> 9 } else { e };
+                (block / page_blocks) as usize
+            };
+            let mut at = 0;
+            while at < entries.len() {
+                let page = page_of(entries[at]);
+                let end = at + entries[at..].partition_point(|&e| page_of(e) == page);
+                let count = end - at;
+                self.scratch
+                    .resize(self.scratch.len().next_multiple_of(align), 0);
+                let offset = self.scratch.len();
+                for w in [count as u32, out_word as u32, 0, 0] {
+                    self.scratch.extend_from_slice(&w.to_le_bytes());
+                }
+                for &e in &entries[at..end] {
+                    let local = if is_voxels {
+                        (((e >> 9) % page_blocks) << 9) | (e & 511)
+                    } else {
+                        e % page_blocks
+                    };
+                    self.scratch.extend_from_slice(&local.to_le_bytes());
+                }
+                segments.push((page, is_voxels, offset, count));
+                out_word += count * if is_voxels { 2 } else { 2 * BLOCK_VOXELS };
+                at = end;
+            }
+        }
+        let len = out_word * 4;
+        if segments.is_empty() {
+            return Ok(0);
+        }
+        let list = grow(&gpu, &mut self.list, "eidos.tsdf.list", self.scratch.len())?;
+        list.write(0, &self.scratch)
+            .map_err(|e| format!("GPU list upload: {e}"))?;
+        let list = self.list.as_ref().expect("made above");
+        // Room to spare, so a slowly growing read does not reallocate.
+        let out = grow(
+            &gpu,
+            &mut self.gathered,
+            "eidos.tsdf.gathered",
+            len.next_power_of_two(),
+        )?;
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("eidos.tsdf.gather"),
+                timestamp_writes: None,
+            });
+            for &(page, is_voxels, offset, count) in &segments {
+                let pipeline = if is_voxels {
+                    &self.gather_voxels
+                } else {
+                    &self.gather_blocks
+                };
+                let page = &self.pages[page];
+                let source = match (&page.texture, &page.buffer) {
+                    (Some(texture), _) => wgpu::BindingResource::TextureView(texture.view()),
+                    (None, Some(buffer)) => buffer.buffer().as_entire_binding(),
+                    (None, None) => return Err("an empty GPU volume page".into()),
+                };
+                let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("eidos.tsdf.gather"),
+                    layout: &pipeline.get_bind_group_layout(0),
+                    entries: &[
+                        wgpu::BindGroupEntry {
+                            binding: 0,
+                            resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+                                buffer: list.buffer(),
+                                offset: offset as u64,
+                                size: wgpu::BufferSize::new((16 + 4 * count) as u64),
+                            }),
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 1,
+                            resource: source,
+                        },
+                        wgpu::BindGroupEntry {
+                            binding: 2,
+                            resource: out.buffer().as_entire_binding(),
+                        },
+                    ],
+                });
+                pass.set_pipeline(pipeline);
+                pass.set_bind_group(0, &group, &[]);
+                let groups = if is_voxels {
+                    count.div_ceil(256)
+                } else {
+                    count
+                };
+                let (x, y) = workgroups(groups as u32);
+                pass.dispatch_workgroups(x, y, 1);
+            }
+        }
+        gpu.queue.submit([encoder.finish()]);
+        Ok(len)
+    }
+
+    /// Starts reading `len` bytes of the packed reads from byte `offset` (a
+    /// multiple of 4): copied on the GPU into a small buffer of their own,
+    /// so the readback's staging is no larger than the piece.
+    pub fn read_gathered(
+        &mut self,
+        offset: usize,
+        len: usize,
+        readback: &mut Readback,
+    ) -> Result<(), String> {
+        let gpu = self.gpu.clone();
+        let out = self.gathered.as_ref().ok_or("nothing gathered")?;
+        let piece = grow(&gpu, &mut self.piece, "eidos.tsdf.piece", len)?;
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.copy_buffer_to_buffer(
+            out.buffer(),
+            offset as u64,
+            piece.buffer(),
+            0,
+            len.next_multiple_of(4) as u64,
+        );
+        gpu.queue.submit([encoder.finish()]);
+        readback.start(piece, len)
+    }
+
+    /// The packed reads of [`start_gather`](Self::start_gather), waited for
+    /// (tests and benches).
+    pub fn gather_blocking(&mut self, blocks: &[u32], voxels: &[u32]) -> Result<Vec<u8>, String> {
+        let len = self.start_gather(blocks, voxels)?;
+        if len == 0 {
+            return Ok(Vec::new());
+        }
+        let mut readback = Readback::new();
+        readback.start(self.gathered.as_ref().expect("gathered"), len)?;
+        match readback.wait() {
+            super::ReadState::Ready => Ok(readback.bytes().to_vec()),
+            _ => Err("GPU volume readback failed".into()),
+        }
+    }
+}
+
+/// Copies page `old`'s blocks into the larger `next` (the same form).
+fn copy_page(encoder: &mut wgpu::CommandEncoder, old: &Page, next: &Page) {
+    if let (Some(a), Some(b)) = (&old.buffer, &next.buffer) {
+        encoder.copy_buffer_to_buffer(
+            a.buffer(),
+            0,
+            b.buffer(),
+            0,
+            old.capacity as u64 * BLOCK_BYTES,
+        );
+    }
+    if let (Some(a), Some(b)) = (&old.texture, &next.texture) {
+        let (w, h) = a.size();
+        encoder.copy_texture_to_texture(
+            a.texture().as_image_copy(),
+            b.texture().as_image_copy(),
+            wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+}
+
+/// A storage buffer of at least `bytes`, grown (not kept) as needed.
+fn grow<'a>(
+    gpu: &GpuDevice,
+    slot: &'a mut Option<GpuStorage>,
+    label: &str,
+    bytes: usize,
+) -> Result<&'a GpuStorage, String> {
+    let bytes = (bytes as u64).max(16).next_multiple_of(16);
+    match slot {
+        Some(storage) => {
+            storage
+                .ensure_size(bytes)
+                .map_err(|e| format!("GPU storage {label}: {e}"))?;
+        }
+        None => *slot = Some(gpu.persistent(label, bytes)?),
+    }
+    Ok(slot.as_ref().expect("made above"))
+}

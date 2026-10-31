@@ -18,6 +18,12 @@ that has a GPU path is opted in by its consumer.
   (`cpu_no_gpu_build`) or the engine has no wgpu device (`cpu_no_adapter`: GPU off, or no
   adapter). It logs one line per process and reports where it ran in its status; it never fails
   for want of a GPU.
+- **Plan.** The nodes declare `device_from = "backend"` (Daedalus's per-instance device), so
+  `explain_plan` reports each instance's device from its config: `gpu` ("config backend = gpu")
+  with a GPU engine, `cpu` ("config backend = gpu, no GPU backend: CPU fallback") without one,
+  `cpu` for the default. Their `compute` stays `cpu_only`: the GPU work is inside the node, so
+  the planner adds no GPU segment, transfer or round trip (`tests/gpu_backend.rs`). The plan
+  cannot see a missing adapter; the node's status reports that one at run time.
 
 Sparse and serial work stays on the CPU: LK, bundle adjustment, pose solves, tag decode. The
 candidate ops and where each is worth it are tracked in the session notes (`gpu/OPS.md`). In
@@ -84,15 +90,23 @@ Its depth goes on to the CPU's fill and integration unchanged.
 1. The submit runs the coarse pass and the fine reference census. The coarse
    pass searches every plane, and its small warp grid is projected at the
    submit. The coarse depth (16 KB) is read back.
-2. On a later tick the CPU computes the fine tile bands from that depth, in
-   f64 as `plane_tiles` does, and then the fine grid nodes in f64 for the
-   bands' control planes only (about a third of the full grid). The second
-   submission runs the fine costs, the aggregation, the pick and the output.
-   The depth (770 KB) is read back.
+2. On the ticks after the coarse depth arrives, the CPU computes, family by
+   family, the fine tile bands from that depth (in f64, as `plane_tiles`
+   does; one poll a family), then the fine grid nodes in f64 for the bands'
+   control planes only (about a third of the full grid), in slices of
+   `GRID_SLICE` projected nodes, one a poll. The work is cut by data, not by
+   a time budget: over the recording's 330 keyframes a sweep's longest call
+   is 1.1 ms median, 2.4 ms p99 and 2.8 ms max on one x86 core (the submit's
+   image copies and halving are the longest), under the CPU-only node's
+   3.3 ms tick p99. After the last slice the second submission runs the fine costs, the
+   aggregation, the pick and the output. The depth (770 KB) is read back.
 
-So a keyframe's depth comes three polls after its submit at the earliest, one
-tick each. The tick never waits on the GPU, except in the whole-keyframe mode
-(`budget_ms` 0), which waits as it does for its CPU work.
+So a keyframe's depth comes 17 polls after its submit (median, 26 max; one
+tick each: the coarse depth, a poll per family's bands, a poll per grid
+slice, the depth),
+and `SweepCost` reports the polls and the longest call. The tick never waits
+on the GPU, except in the whole-keyframe mode (`budget_ms` 0), which waits as
+it does for its CPU work.
 
 **Exact where the CPU is.**
 - The kernels compute in integers where the CPU does, including the margin
@@ -143,6 +157,71 @@ the first four keyframes, box under load):
 
 The CPU sweep takes 220-280 ms per keyframe on the same core. The first
 keyframes cost 18-50 ms of vision-core time while the GPU state is made.
+
+## `dense.map`: TSDF integration on the GPU
+
+With `backend: gpu` the volume moves to the GPU too (`gpu::GpuTsdf`,
+`crates/daedalus/src/gpu/tsdf.rs`).
+
+- **The CPU walks.** It walks each depth image and allocates the blocks
+  (`TsdfIntegrator::advance_to_update`). The hash map is sparse, serial work,
+  about 3 ms of the CPU integration's 50 ms on x86.
+- **The GPU updates.** It folds the image into the listed blocks' voxels with
+  the CPU's rules and codes (`update_plan`, `finish_update`).
+  - Voxel centres are the CPU's f64 centres rounded once: per-block origins
+    and per-axis steps as (hi, lo) pairs, summed exactly.
+  - The fisheye projection is the CPU's own f32 one, op for op.
+  - Rounding is half away from zero.
+  - A voxel differs from the CPU's by at most one code, through the GPU's f32
+    range per depth and division.
+- **No CPU copy of the voxels.** The CPU volume keeps its blocks and their
+  neighbours, but no voxels (`TsdfVolume::set_voxels_elsewhere`). For each
+  mesh, `MeshExtractor::reads` lists what the extraction will read: the
+  blocks it rebuilds (the changed ones and their neighbours), whole, and of
+  their other neighbours only the seam voxels their padded neighbourhoods
+  reach (one layer below a block, two above). A small GPU pass packs those
+  into one buffer and it is read back (`MeshStage::Load`). The CPU writes
+  them into its volume a slice a tick (`LOAD_BLOCKS` blocks' worth), and the
+  voxels are dropped once the mesh is done (`drop_voxels`).
+- **Pages, not a cap.** The GPU volume is kept in pages of 32768 blocks
+  (`gpu::PAGE_BLOCKS`): a 4096² atlas or 128 MiB of buffer, within every
+  target device's limits (V3D's 4096 included). The last page grows as blocks
+  are allocated, then the next one starts, so the GPU holds any volume the CPU
+  does and the output never depends on the device.
+- **Two forms, the same codes** (`SweepForm`):
+  - `Fragment` (the default): rgba16uint atlas pages holding the CPU's four
+    codes, a block a 64x8 tile, 64 to a row. Per page, one
+    `FragmentPass::encode_rects` draw updates its visited blocks into a
+    scratch atlas the size of the visit (tile i for visit i), and a second
+    copies them back into the page.
+  - `Compute`: a workgroup per block over storage buffer pages, a dispatch a
+    page.
+
+`tests/backend_conformance.rs` holds both forms to the CPU's voxels
+(`reconstruction.integrate`, one code; the `-pages` cells use 64-block pages
+to cover several pages and both packing kernels), and `dense_map_replay
+--gpu-tsdf` runs it on a recording.
+
+**Gate** against the CPU (sweep and integration both on the GPU), x86, RADV, both forms
+identical:
+- Mesh (nearest-vertex, both ways): p99 0.001 cm on the recording and on the synthetic room.
+- Synthetic room accuracy and completeness: the CPU's per class.
+- The dense node, whole keyframes (`budget_ms` 0), on the recording: the same 239 keyframes and
+  11 submaps, 235,305 vertices against the CPU's 235,293.
+
+**Cost.** The CPU walk is 3-5 ms per keyframe on x86, against the CPU integration's 50-60 ms;
+the GPU update is 0.2-0.4 ms submit to done. Per mesh the load packs the reads on the GPU (the
+recording's emits: 3-12 k rebuilt blocks plus 25-370 k seam voxels, 1-3 ms to list on x86) and
+reads them back 1 MiB a tick, written into the CPU volume as each piece arrives. Under the
+default budget the node's tick p99 is 4.2 ms on x86 against the CPU-only node's 3.3 ms; the
+GPU node runs 43 keyframes of the recording in that time against the CPU's 16, and its slowest
+ticks are the plane fill's and the mesher's, as on the CPU.
+
+**Memory**, the dense node on the whole recording (whole keyframes, peak RSS): 230 MB on the GPU
+path against 228 MB on the CPU, of which the GPU driver and wgpu take 37 MB more at start
+(72 MB against 35 MB with no keyframe). The CPU volume ends at 4.9 MB of voxels on the GPU path
+(the transient reads) against 95 MB on the CPU. The lazy store makes a page per block, so a
+scattered read never makes the whole volume's pages.
 
 ## What a GPU costs (M0)
 

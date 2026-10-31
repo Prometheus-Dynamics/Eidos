@@ -108,6 +108,28 @@ pub struct IntegrationReport {
     pub dropped_blocks: usize,
 }
 
+/// The voxel update of one integration, for a backend that runs it itself
+/// ([`TsdfIntegrator::update_plan`]): the CPU has walked the image and
+/// allocated the blocks, and each listed block's voxels are updated as
+/// [`TsdfIntegrator::integrate`] would.
+#[derive(Clone, Copy, Debug)]
+pub struct UpdatePlan<'a> {
+    /// The blocks to update (indices into [`TsdfVolume::block_coords`]).
+    pub visit: &'a [u32],
+    /// Blocks at this index and above were allocated by this integration
+    /// (their voxels start unobserved).
+    pub new_from: usize,
+    /// The camera-from-reference rotation (row-major) and translation.
+    pub camera_from_reference: ([[f64; 3]; 3], [f64; 3]),
+    /// The depth bounds pyramid of the silhouette tests: per level, tiles
+    /// across and each tile's (nearest, farthest) depth over it and its
+    /// eight neighbours; level `l` tiles are `1 << (bounds_tile_shift + l)`
+    /// pixels.
+    pub bounds_tile_shift: usize,
+    pub bounds: &'a [(usize, Vec<(f32, f32)>)],
+    pub config: IntegrationConfig,
+}
+
 /// Integrates depth images into a [`TsdfVolume`], keeping its scratch
 /// (the pixel rays and the list of blocks to visit) between calls.
 ///
@@ -158,6 +180,9 @@ struct Run {
     /// The next volume block the carving looks at.
     carve: usize,
     max_depth_seen: f32,
+    /// The volume's block count at the begin: blocks from here on were
+    /// allocated by this integration.
+    new_from: usize,
     report: IntegrationReport,
 }
 
@@ -235,6 +260,7 @@ impl TsdfIntegrator {
             origin,
             width: image.width(),
             height: image.height(),
+            new_from: volume.block_count(),
             ..Run::default()
         };
         self.rays
@@ -322,6 +348,59 @@ impl TsdfIntegrator {
                 }
             }
         }
+    }
+
+    /// Advances the integration begun by [`begin`](Self::begin) through the
+    /// block walk and the carving only, up to `units` units, for a backend
+    /// that runs the voxel update itself (the GPU's): true once they are
+    /// done and [`update_plan`](Self::update_plan) holds the blocks to
+    /// update. Finish with [`finish_update`](Self::finish_update).
+    pub fn advance_to_update(
+        &mut self,
+        volume: &mut TsdfVolume,
+        image: &DepthImage<'_>,
+        units: usize,
+    ) -> ReconstructionResult<bool> {
+        let mut units = units;
+        while units > 0 {
+            match self.run.stage {
+                Stage::Update | Stage::Done => return Ok(true),
+                Stage::Walk | Stage::Carve => {
+                    // One unit at a time; `advance` stops before an update unit.
+                    self.advance(volume, image, 1)?;
+                    units -= 1;
+                }
+                Stage::Idle => {
+                    return Err(ReconstructionError::InvalidConfig(
+                        "integration advanced before it began",
+                    ));
+                }
+            }
+        }
+        Ok(matches!(self.run.stage, Stage::Update | Stage::Done))
+    }
+
+    /// What the voxel update of the integration in progress needs, once
+    /// [`advance_to_update`](Self::advance_to_update) is done.
+    pub fn update_plan(&self) -> UpdatePlan<'_> {
+        let r = &self.run.camera_from_reference;
+        UpdatePlan {
+            visit: &self.visit,
+            new_from: self.run.new_from,
+            camera_from_reference: (r.r, r.t),
+            bounds_tile_shift: TILE_SHIFT,
+            bounds: &self.bounds.levels,
+            config: self.config,
+        }
+    }
+
+    /// Ends an integration whose voxel update ran elsewhere, with the voxel
+    /// updates it made; returns its report.
+    pub fn finish_update(&mut self, updated_voxels: usize) -> IntegrationReport {
+        self.run.report.updated_voxels = updated_voxels;
+        self.run.report.visited_blocks = self.visit.len();
+        self.run.stage = Stage::Done;
+        self.run.report
     }
 
     /// One image row of the block walk: the blocks along each ray within

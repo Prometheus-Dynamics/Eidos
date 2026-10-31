@@ -166,6 +166,8 @@ pub struct TsdfVolume {
     /// stamp is above an extraction's pass has changed since it.
     pub(crate) stamp: Vec<u32>,
     pub(crate) pass: u32,
+    /// The voxels are kept elsewhere ([`TsdfVolume::set_voxels_elsewhere`]).
+    voxels_elsewhere: bool,
     /// The smallest and largest block coordinates allocated.
     bounds: Option<([i32; 3], [i32; 3])>,
 }
@@ -186,6 +188,7 @@ impl Clone for TsdfVolume {
             stamp: self.stamp.clone(),
             pass: self.pass,
             bounds: self.bounds,
+            voxels_elsewhere: self.voxels_elsewhere,
         }
     }
 }
@@ -200,13 +203,14 @@ impl TsdfVolume {
             map: KeyMap::default(),
             coords: Vec::new(),
             neighbours: Vec::new(),
-            tsdf: Paged::new(),
-            weight: Paged::new(),
-            grey: Paged::new(),
-            grey_weight: Paged::new(),
+            tsdf: Paged::new(TSDF_UNOBSERVED),
+            weight: Paged::new(0),
+            grey: Paged::new(0),
+            grey_weight: Paged::new(0),
             stamp: Vec::new(),
             pass: 0,
             bounds: None,
+            voxels_elsewhere: false,
         })
     }
 
@@ -265,11 +269,65 @@ impl TsdfVolume {
         self.map = KeyMap::default();
         self.coords = Vec::new();
         self.neighbours = Vec::new();
-        self.tsdf = Paged::new();
-        self.weight = Paged::new();
-        self.grey = Paged::new();
-        self.grey_weight = Paged::new();
+        let lazy = self.voxels_elsewhere;
+        self.tsdf = Paged::new(TSDF_UNOBSERVED);
+        self.weight = Paged::new(0);
+        self.grey = Paged::new(0);
+        self.grey_weight = Paged::new(0);
         self.stamp = Vec::new();
+        self.set_voxels_elsewhere(lazy);
+    }
+
+    /// Keeps the voxels elsewhere (a backend that updates them itself, the
+    /// GPU's): blocks are allocated without voxel memory here, a block's
+    /// voxels exist here only once written ([`set_block_words`]) and until
+    /// [`drop_voxels`], and a block without reads as unobserved. Set on an
+    /// empty volume.
+    ///
+    /// [`set_block_words`]: Self::set_block_words
+    /// [`drop_voxels`]: Self::drop_voxels
+    pub fn set_voxels_elsewhere(&mut self, on: bool) {
+        self.voxels_elsewhere = on;
+        self.tsdf.set_lazy(on);
+        self.weight.set_lazy(on);
+        self.grey.set_lazy(on);
+        self.grey_weight.set_lazy(on);
+    }
+
+    /// Drops the voxels written here (with the voxels kept elsewhere: once
+    /// the mesher has read them).
+    pub fn drop_voxels(&mut self) {
+        self.tsdf.drop_pages();
+        self.weight.drop_pages();
+        self.grey.drop_pages();
+        self.grey_weight.drop_pages();
+    }
+
+    /// The blocks within `rings` blocks of `blocks` (each block's 26
+    /// neighbours, `rings` times), `blocks` included, each once.
+    pub fn grow_blocks(&self, blocks: &[u32], rings: usize) -> Vec<u32> {
+        let mut seen = vec![false; self.coords.len()];
+        let mut out: Vec<u32> = Vec::new();
+        for &b in blocks {
+            if (b as usize) < seen.len() && !seen[b as usize] {
+                seen[b as usize] = true;
+                out.push(b);
+            }
+        }
+        let mut from = 0;
+        for _ in 0..rings {
+            let to = out.len();
+            for i in from..to {
+                for &n in &self.neighbours[out[i] as usize] {
+                    if n != NO_BLOCK && !seen[n as usize] {
+                        seen[n as usize] = true;
+                        out.push(n);
+                    }
+                }
+            }
+            from = to;
+        }
+        out
     }
 
     /// The reference-frame box the allocated blocks span, `(min, max)`
@@ -348,6 +406,74 @@ impl TsdfVolume {
         Some(index as usize)
     }
 
+    /// The stored encoding of the voxels, for a backend that keeps them
+    /// itself (the GPU's): see [`VoxelCodec`].
+    pub fn codec(&self) -> VoxelCodec {
+        VoxelCodec {
+            tsdf_scale: TSDF_SCALE,
+            unobserved: TSDF_UNOBSERVED,
+            weight_scale: self.weight_scale,
+            weight_code_max: WEIGHT_CODE_MAX,
+            grey_scale: GREY_SCALE,
+            grey_weight_scale: GREY_WEIGHT_SCALE,
+            max_weight: self.config.max_weight,
+            store_grey: self.config.store_grey,
+        }
+    }
+
+    /// Block `block`'s voxels as words, two a voxel in `x + 8 y + 64 z`
+    /// order: the signed distance code in the low 16 bits and the weight
+    /// code in the high, then the grey code and the grey weight code (zero
+    /// without grey).
+    pub fn block_words(&self, block: usize, out: &mut [u32]) {
+        let base = block * BLOCK_VOXELS;
+        for (i, w) in out.chunks_exact_mut(2).take(BLOCK_VOXELS).enumerate() {
+            let at = base + i;
+            w[0] = u32::from(self.tsdf[at] as u16) | u32::from(self.weight[at]) << 16;
+            w[1] = if self.config.store_grey {
+                u32::from(self.grey[at]) | u32::from(self.grey_weight[at]) << 16
+            } else {
+                0
+            };
+        }
+    }
+
+    /// Sets block `block`'s voxels from words (the layout of
+    /// [`block_words`](Self::block_words)).
+    pub fn set_block_words(&mut self, block: usize, words: &[u32]) {
+        let range = block * BLOCK_VOXELS..(block + 1) * BLOCK_VOXELS;
+        let words = words.chunks_exact(2).take(BLOCK_VOXELS);
+        for (out, w) in self.tsdf[range.clone()].iter_mut().zip(words.clone()) {
+            *out = (w[0] & 0xffff) as u16 as i16;
+        }
+        for (out, w) in self.weight[range.clone()].iter_mut().zip(words.clone()) {
+            *out = (w[0] >> 16) as u16;
+        }
+        if self.config.store_grey {
+            for (out, w) in self.grey[range.clone()].iter_mut().zip(words.clone()) {
+                *out = (w[1] & 0xffff) as u16;
+            }
+            for (out, w) in self.grey_weight[range].iter_mut().zip(words) {
+                *out = (w[1] >> 16) as u16;
+            }
+        }
+    }
+
+    /// Sets single voxels from words: voxel `voxels[i]` (`block << 9 |
+    /// voxel`) from `words[2 i ..]` (the layout of
+    /// [`block_words`](Self::block_words)).
+    pub fn set_voxel_words(&mut self, voxels: &[u32], words: &[u32]) {
+        for (&v, w) in voxels.iter().zip(words.chunks_exact(2)) {
+            let at = (v >> 9) as usize * BLOCK_VOXELS + (v & 511) as usize;
+            self.tsdf[at] = (w[0] & 0xffff) as u16 as i16;
+            self.weight[at] = (w[0] >> 16) as u16;
+            if self.config.store_grey {
+                self.grey[at] = (w[1] & 0xffff) as u16;
+                self.grey_weight[at] = (w[1] >> 16) as u16;
+            }
+        }
+    }
+
     /// The voxel at global voxel coordinates, when its block exists.
     pub fn voxel(&self, coords: [i32; 3]) -> Option<Voxel> {
         let block = self.block_index(block_of(coords))?;
@@ -420,6 +546,28 @@ pub(crate) fn floor_i32(v: f64) -> i32 {
     } else {
         t
     }
+}
+
+/// How a [`TsdfVolume`] stores its voxels (two bytes each of signed
+/// distance, weight, grey and grey weight), for a backend that updates them
+/// itself with the same rules ([`TsdfVolume::codec`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VoxelCodec {
+    /// A signed distance in `[-1, 1]` is stored as `round(d * tsdf_scale)`.
+    pub tsdf_scale: f32,
+    /// The stored signed distance of an unobserved voxel.
+    pub unobserved: i16,
+    /// A weight `w` is stored as `round(w * weight_scale)`, clamped to
+    /// `1..=weight_code_max` above 0.
+    pub weight_scale: f32,
+    pub weight_code_max: f32,
+    /// Grey levels are stored as `round(g * grey_scale)`; the grey weight as
+    /// `round(w * grey_weight_scale)`.
+    pub grey_scale: f32,
+    pub grey_weight_scale: f32,
+    /// The accumulated weight cap.
+    pub max_weight: f32,
+    pub store_grey: bool,
 }
 
 /// The stored signed distance of an unobserved voxel (1: in front, far).

@@ -1163,14 +1163,33 @@ fn the_gpu_sweep_builds_the_cpu_volume() {
         mapper.drain(FRAMES as i64 * FRAME_NS).expect("drain");
         mapper
     };
-    // Whole keyframes: the same keyframes, nearly the same volume.
-    let cpu = run(0.0, false);
-    let gpu = run(0.0, true);
+    // Whole keyframes: the same keyframes, nearly the same volume, and the
+    // same mesh (the GPU's voxels read back for the mesher).
+    let mesh = |mapper: &mut DenseMapper| {
+        let mut out = DenseMesh::default();
+        assert!(mapper.consume_emit(), "no mesh emitted");
+        mapper.pack_pending_emit(&mut out);
+        out
+    };
+    let mut cpu = run(0.0, false);
+    let mut gpu = run(0.0, true);
+    assert!(gpu.volume_on_gpu());
+    let (a, b) = (mesh(&mut cpu), mesh(&mut gpu));
+    assert!(a.vertices > 0);
+    let off = (a.vertices as f64 - b.vertices as f64).abs() / a.vertices as f64;
+    assert!(
+        off < 0.02,
+        "{} vertices from the GPU, {} from the CPU",
+        b.vertices,
+        a.vertices
+    );
     assert_eq!(gpu.backend().name(), "gpu");
     assert!(gpu.gpu_ms() > 0.0, "no GPU sweep was timed");
     assert_eq!(gpu.keyframes(), cpu.keyframes());
     let (_, cpu_blocks, _) = cpu.volume_stats();
     let (_, gpu_blocks, _) = gpu.volume_stats();
+    // No CPU copy of the GPU's voxels is kept between meshes.
+    assert!(gpu.volume_memory_bytes() < cpu.volume_memory_bytes() / 2);
     let off = (gpu_blocks as f64 - cpu_blocks as f64).abs() / cpu_blocks.max(1) as f64;
     assert!(
         off < 0.05,

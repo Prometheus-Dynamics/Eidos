@@ -83,6 +83,22 @@ impl GpuDevice {
             .map_err(|e| format!("GPU storage {label}: {e}"))
     }
 
+    /// [`pipeline`](Self::pipeline), with the shader's and the pipeline's
+    /// validation errors returned rather than logged.
+    pub fn pipeline_checked(
+        &self,
+        label: &str,
+        source: &str,
+        entry: &str,
+    ) -> Result<wgpu::ComputePipeline, String> {
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let pipeline = self.pipeline(label, source, entry);
+        match block_on(scope.pop()) {
+            Some(error) => Err(format!("{label}: {error}")),
+            None => Ok(pipeline),
+        }
+    }
+
     /// A storage buffer of `size` bytes (at least 4), also a copy source and
     /// destination.
     pub fn storage(&self, label: &str, size: u64) -> wgpu::Buffer {
@@ -161,5 +177,18 @@ impl GpuDevice {
             submission_index: None,
             timeout: None,
         });
+    }
+}
+
+/// Runs a wgpu future to its end on this thread (wgpu's native futures are
+/// ready when first polled).
+fn block_on<F: std::future::Future>(future: F) -> F::Output {
+    let mut future = std::pin::pin!(future);
+    let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+    loop {
+        if let std::task::Poll::Ready(value) = future.as_mut().poll(&mut cx) {
+            return value;
+        }
+        std::thread::yield_now();
     }
 }

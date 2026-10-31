@@ -34,8 +34,18 @@ impl Readback {
     /// Starts reading `len` bytes of `storage` from offset 0, after the work
     /// submitted so far. Nothing waits.
     pub fn start(&mut self, storage: &GpuStorage, len: usize) -> Result<(), String> {
+        self.start_at(storage, 0, len)
+    }
+
+    /// As [`start`](Self::start), from byte `offset` (a multiple of 4).
+    pub fn start_at(
+        &mut self,
+        storage: &GpuStorage,
+        offset: u64,
+        len: usize,
+    ) -> Result<(), String> {
         let readback = storage
-            .start_read(0, len as u64)
+            .start_read(offset, len as u64)
             .map_err(|e| format!("GPU readback: {e}"))?;
         self.bytes.resize(len, 0);
         self.pending = Some(readback);

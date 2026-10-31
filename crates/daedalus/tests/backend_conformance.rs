@@ -27,6 +27,9 @@ use eidos_depth::{
     CoarseToFine, DepthMap, FamilyCombine, PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView,
 };
 use eidos_frame::BorrowedLuma;
+use eidos_reconstruction::{
+    BLOCK_VOXELS, DepthImage, IntegrationConfig, TsdfConfig, TsdfIntegrator, TsdfVolume,
+};
 
 /// How close a backend's output must be to the reference.
 #[derive(Clone, Copy, Debug)]
@@ -96,7 +99,21 @@ fn check(tolerance: Tolerance, reference: &Output, got: &Output) -> Result<Strin
         Tolerance::DepthWithin { .. } => unreachable!("handled above"),
     };
     if worst > limit {
-        Err(format!("max abs difference {worst} > {limit}"))
+        let over: Vec<usize> = a
+            .iter()
+            .zip(&b)
+            .enumerate()
+            .filter(|(_, (x, y))| (*x - *y).abs() > limit)
+            .map(|(i, _)| i)
+            .collect();
+        let first = over.first().copied().unwrap_or(0);
+        Err(format!(
+            "max abs difference {worst} > {limit} at {} of {} values (first at {first}: {} vs {})",
+            over.len(),
+            a.len(),
+            a[first],
+            b[first]
+        ))
     } else {
         Ok(format!("max abs difference {worst}"))
     }
@@ -343,6 +360,154 @@ fn gpu_sweep(
     Output::Floats(map.depth)
 }
 
+/// The integration of the dense node: 4 cm voxels, weights capped at 16, no
+/// carving, silhouettes at full weight; and the depths a sweep gives.
+fn integration() -> (TsdfConfig, IntegrationConfig) {
+    let volume = TsdfConfig {
+        max_weight: 16.0,
+        ..TsdfConfig::with_voxel_size(0.04)
+    };
+    let integration = IntegrationConfig {
+        min_depth: 0.3,
+        max_depth: 8.0,
+        silhouette_weight: 1.0,
+        free_space_carving: false,
+        ..IntegrationConfig::default()
+    };
+    (volume, integration)
+}
+
+/// The scene's depth seen from each pose of a sweep input: the near patch
+/// and the background as the renderer draws them, with a weight and the
+/// grey.
+fn scene_depth(input: &Input, camera_x: f64) -> Vec<f32> {
+    let calibration = input.calibration.as_ref().expect("calibration");
+    let (w, h) = (input.width, input.height);
+    let mut depth = vec![0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            if let Some(p) = eidos_calibration::unproject_pixel(
+                eidos_calibration::PixelCoordinate {
+                    u: x as f64,
+                    v: y as f64,
+                },
+                calibration,
+            ) {
+                let (nx, ny) = (p.x * 1.5 + camera_x, p.y * 1.5);
+                depth[y * w + x] = if nx.abs() < 0.45 && ny.abs() < 0.3 {
+                    1.5
+                } else {
+                    3.0
+                };
+            }
+        }
+    }
+    depth
+}
+
+/// The voxel codes after integrating the scene's three views on `update`
+/// (the CPU's integrator, or the CPU walk and the GPU update), in block
+/// order: signed distance, weight, grey, grey weight per voxel.
+fn integrate_with(
+    input: &Input,
+    mut update: impl FnMut(
+        &mut TsdfVolume,
+        &mut TsdfIntegrator,
+        &DepthImage<'_>,
+        &CameraCalibration,
+        &Se3Transform,
+    ),
+) -> Output {
+    let (volume_config, config) = integration();
+    let mut volume = TsdfVolume::new(volume_config).expect("volume");
+    let mut integrator = TsdfIntegrator::new(config).expect("integrator");
+    let calibration = input.calibration.expect("calibration");
+    let images = std::iter::once(&input.grey).chain(&input.others);
+    for (pose, grey) in input.poses.iter().zip(images) {
+        let depth = scene_depth(input, pose.translation.x);
+        let weight = vec![1.0f32; depth.len()];
+        let image = DepthImage::tight(&depth, input.width, input.height)
+            .and_then(|d| d.with_weight(&weight))
+            .and_then(|d| d.with_grey(grey, input.width))
+            .expect("depth image");
+        update(&mut volume, &mut integrator, &image, &calibration, pose);
+    }
+    let mut words = vec![0u32; 2 * BLOCK_VOXELS];
+    let mut out = Vec::new();
+    for block in 0..volume.block_count() {
+        volume.block_words(block, &mut words);
+        for w in &words {
+            out.push((w & 0xffff) as f32);
+            out.push((w >> 16) as f32);
+        }
+    }
+    Output::Floats(out)
+}
+
+fn integrate_cpu(input: &Input) -> Output {
+    integrate_with(input, |volume, integrator, image, calibration, pose| {
+        integrator
+            .integrate(volume, image, calibration, pose)
+            .expect("integrate");
+    })
+}
+
+/// The CPU walk, the GPU update, and the volume read back: the even blocks
+/// whole and the odd ones voxel by voxel (both packing kernels). With
+/// `page_blocks`, the GPU volume is kept in pages that small (several).
+#[cfg(feature = "gpu")]
+fn integrate_gpu(
+    device: &eidos_daedalus::gpu::GpuDevice,
+    input: &Input,
+    form: eidos_daedalus::gpu::SweepForm,
+    page_blocks: Option<usize>,
+) -> Output {
+    let mut gpu = eidos_daedalus::gpu::GpuTsdf::new(device, form).expect("GPU TSDF");
+    if let Some(blocks) = page_blocks {
+        gpu.set_page_blocks(blocks);
+    }
+    let mut pages = 0;
+    let out = integrate_with(input, |volume, integrator, image, calibration, pose| {
+        integrator
+            .begin(volume, image, calibration, pose)
+            .expect("begin");
+        while !integrator
+            .advance_to_update(volume, image, usize::MAX)
+            .expect("walk")
+        {}
+        gpu.submit(volume, &integrator.update_plan(), image, calibration)
+            .expect("submit");
+        gpu.wait();
+        integrator.finish_update(0);
+        // The voxels back into the CPU volume (the conformance check's
+        // comparison reads them there).
+        let blocks = volume.block_count() as u32;
+        let whole: Vec<u32> = (0..blocks).step_by(2).collect();
+        let voxels: Vec<u32> = (1..blocks)
+            .step_by(2)
+            .flat_map(|b| (0..BLOCK_VOXELS as u32).map(move |v| (b << 9) | v))
+            .collect();
+        let words: Vec<u32> = gpu
+            .gather_blocking(&whole, &voxels)
+            .expect("read")
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b))
+            .collect();
+        let per = 2 * BLOCK_VOXELS;
+        for (i, &block) in whole.iter().enumerate() {
+            volume.set_block_words(block as usize, &words[i * per..(i + 1) * per]);
+        }
+        volume.set_voxel_words(&voxels, &words[whole.len() * per..]);
+        pages = gpu.pages();
+    });
+    if let Some(blocks) = page_blocks {
+        assert!(pages > 1, "pages of {blocks} blocks: {pages} page");
+    }
+    out
+}
+
 /// One plane step of the dense sweep in inverse depth.
 const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 
@@ -386,6 +551,46 @@ const CASES: &[Case] = &[
             }),
             ("gpu-compute", |device, input| {
                 gpu_sweep(device, input, eidos_daedalus::gpu::SweepForm::Compute)
+            }),
+        ],
+    },
+    Case {
+        op: "reconstruction.integrate",
+        // One code step of the signed distance, the weight and the grey (the
+        // GPU's f32 range per depth and division round a few voxels the
+        // other way).
+        tolerance: Tolerance::MaxAbs(1.0),
+        inputs: sweep_inputs,
+        reference: integrate_cpu,
+        cpu: integrate_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[
+            ("gpu-fragment", |device, input| {
+                integrate_gpu(
+                    device,
+                    input,
+                    eidos_daedalus::gpu::SweepForm::Fragment,
+                    None,
+                )
+            }),
+            ("gpu-compute", |device, input| {
+                integrate_gpu(device, input, eidos_daedalus::gpu::SweepForm::Compute, None)
+            }),
+            ("gpu-fragment-pages", |device, input| {
+                integrate_gpu(
+                    device,
+                    input,
+                    eidos_daedalus::gpu::SweepForm::Fragment,
+                    Some(64),
+                )
+            }),
+            ("gpu-compute-pages", |device, input| {
+                integrate_gpu(
+                    device,
+                    input,
+                    eidos_daedalus::gpu::SweepForm::Compute,
+                    Some(64),
+                )
             }),
         ],
     },

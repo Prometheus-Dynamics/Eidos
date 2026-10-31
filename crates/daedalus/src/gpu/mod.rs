@@ -16,11 +16,13 @@ mod device;
 pub(crate) mod invert;
 mod readback;
 mod sweep;
+mod tsdf;
 
 pub use device::GpuDevice;
 pub use invert::GpuInvert;
 pub use readback::{ReadState, Readback};
 pub use sweep::{GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SweepForm, SweepPoll};
+pub use tsdf::{BLOCK_BYTES, GpuTsdf, PAGE_BLOCKS};
 
 /// Workgroup counts for `groups` workgroups in one dimension, split into two
 /// when they exceed the 65535 a dimension allows.

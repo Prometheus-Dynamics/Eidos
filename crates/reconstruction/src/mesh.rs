@@ -86,6 +86,18 @@ impl Default for ExtractionConfig {
     }
 }
 
+/// The voxels an extraction reads ([`MeshExtractor::reads`]), both lists
+/// ascending.
+#[derive(Clone, Debug, Default)]
+pub struct MeshReads {
+    /// Blocks read whole: the ones the extraction rebuilds.
+    pub blocks: Vec<u32>,
+    /// Single voxels of the other blocks, `block << 9 | voxel` (voxel
+    /// `x + 8 y + 64 z`).
+    pub voxels: Vec<u32>,
+    reach: Vec<u32>,
+}
+
 /// Edge slots per block: three axes of the block's 512 lower voxels.
 const EDGE_SLOTS: usize = 3 * BLOCK_VOXELS;
 const SLOT_WORDS: usize = EDGE_SLOTS / 64;
@@ -188,6 +200,80 @@ impl MeshExtractor {
         self.finish(volume, mesh);
     }
 
+    /// The voxels the next extraction of `volume` reads (with the volume
+    /// unchanged until it [`begin`](Self::begin)s), for a volume whose
+    /// voxels are kept elsewhere: the blocks it rebuilds whole, and the
+    /// voxels of their other neighbours their padded neighbourhoods reach
+    /// (one layer below a block, two above).
+    pub fn reads(&mut self, volume: &TsdfVolume, config: &ExtractionConfig, reads: &mut MeshReads) {
+        let now = self.synced_for(volume, config);
+        let all = plan(
+            volume,
+            self.synced,
+            now,
+            self.blocks.len(),
+            &mut self.marks,
+            &mut self.list,
+        );
+        reads.blocks.clear();
+        reads.voxels.clear();
+        reads.blocks.extend_from_slice(&self.list);
+        if all {
+            return;
+        }
+        // Per neighbour outside the rebuilt blocks, bit `s` set where a
+        // rebuilt block reaches it through its neighbour slot `s`.
+        let n = volume.block_count();
+        reads.reach.clear();
+        reads.reach.resize(n, 0);
+        for &block in &self.list {
+            for (slot, &neighbour) in volume.neighbours[block as usize].iter().enumerate() {
+                if neighbour != NO_BLOCK && !self.marks[neighbour as usize] {
+                    reads.reach[neighbour as usize] |= 1 << slot;
+                }
+            }
+        }
+        // Along an axis, the local coordinates a block at offset -1, 0 or 1
+        // from the reader is read at.
+        const LAYERS: [u8; 3] = [0x80, 0xFF, 0x03];
+        for (block, &reach) in reads.reach.iter().enumerate() {
+            if reach == 0 {
+                continue;
+            }
+            let mut rows = [0u8; 64];
+            let mut bits = reach;
+            while bits != 0 {
+                let slot = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let (x, y, z) = (LAYERS[slot % 3], LAYERS[slot / 3 % 3], LAYERS[slot / 9]);
+                for (r, row) in rows.iter_mut().enumerate() {
+                    if (y >> (r & 7)) & 1 == 1 && (z >> (r >> 3)) & 1 == 1 {
+                        *row |= x;
+                    }
+                }
+            }
+            for (r, &row) in rows.iter().enumerate() {
+                let mut xs = row;
+                while xs != 0 {
+                    let x = xs.trailing_zeros() as usize;
+                    xs &= xs - 1;
+                    reads
+                        .voxels
+                        .push(((block as u32) << 9) | (x + 8 * r) as u32);
+                }
+            }
+        }
+    }
+
+    fn synced_for(&self, volume: &TsdfVolume, config: &ExtractionConfig) -> Synced {
+        Synced {
+            uid: volume.uid(),
+            pass: volume.pass,
+            min_weight: config.min_weight.max(f32::MIN_POSITIVE),
+            has_grey: volume.config().store_grey,
+        }
+    }
+
     /// Starts an extraction of `volume` to be run in steps: [`advance`] the
     /// blocks to rebuild, then [`finish`] to assemble the mesh. The volume
     /// must not change until `finish`.
@@ -195,12 +281,7 @@ impl MeshExtractor {
     /// [`advance`]: Self::advance
     /// [`finish`]: Self::finish
     pub fn begin(&mut self, volume: &TsdfVolume, config: &ExtractionConfig) {
-        let now = Synced {
-            uid: volume.uid(),
-            pass: volume.pass,
-            min_weight: config.min_weight.max(f32::MIN_POSITIVE),
-            has_grey: volume.config().store_grey,
-        };
+        let now = self.synced_for(volume, config);
         plan(
             volume,
             self.synced,

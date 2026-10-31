@@ -373,14 +373,25 @@ pub enum SweepPoll {
     Ready,
 }
 
-/// The two stages of a sweep in flight.
+/// The stages of a sweep in flight. Between the two submissions the CPU
+/// work the second one needs is cut by data: a family's bands (and the grid
+/// nodes they need) a poll, then its f64 grid nodes in slices of
+/// [`GRID_SLICE`] projected nodes a poll.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
     /// The coarse pass and the fine census: waiting for the coarse depth.
     Bands,
+    /// Family `f`'s bands from the coarse depth.
+    Prep { f: usize },
+    /// Family `f`'s grid nodes from flat node index `next` on.
+    Grid { f: usize, next: usize },
     /// The fine sweep: waiting for the depth.
     Depth,
 }
+
+/// Grid nodes projected in f64 per poll between the submissions: about
+/// 1 ms of the vision core on x86 (3 on an A76).
+const GRID_SLICE: usize = 12_000;
 
 /// A sweep in flight.
 struct Job {
@@ -390,8 +401,14 @@ struct Job {
     calibration: CameraCalibration,
     poses: Vec<Se3Transform>,
     normals: Vec<[f64; 3]>,
-    /// The readback of the coarse depth (none without a coarse pass).
+    /// The readback of the coarse depth (none without a coarse pass), and
+    /// its values once arrived.
     coarse: Readback,
+    coarse_depth: Option<Vec<f32>>,
+    /// Per family, the fine grid nodes its bands need.
+    needed: Vec<Vec<bool>>,
+    /// The family's grid so far (its upload).
+    grid: Vec<u8>,
 }
 
 /// What the last sweep cost.
@@ -412,6 +429,11 @@ pub struct SweepCost {
     /// Polls from the submit to the depth (the ticks the sweep spans, with
     /// one poll per tick).
     pub polls: usize,
+    /// The longest of the sweep's calls (submit, a poll, take): the most the
+    /// sweep adds to one tick, milliseconds; and the submit's and the take's.
+    pub max_call_ms: f64,
+    pub submit_ms: f64,
+    pub take_ms: f64,
 }
 
 /// GPU time per stage of a sweep (benches): timestamps at the start and the
@@ -609,14 +631,19 @@ impl GpuSweep {
     /// The sweep of `config` on `gpu`, its per-pixel stages in `form`.
     pub fn new(gpu: &GpuDevice, config: PlaneSweepConfig, form: SweepForm) -> Result<Self, String> {
         let source = format!("{SWEEP}\n{GREY_BUFFER}");
-        let p = |entry: &str| gpu.pipeline(&format!("eidos.sweep.{entry}"), &source, entry);
+        let p = |entry: &str| gpu.pipeline_checked(&format!("eidos.sweep.{entry}"), &source, entry);
         let kernels = Kernels {
-            census_ref: p("census_ref"),
-            costs: p("costs"),
-            sgm: [p("sgm_left"), p("sgm_right"), p("sgm_down"), p("sgm_up")],
-            cand_clear: p("cand_clear"),
-            pick: p("pick"),
-            output: p("output"),
+            census_ref: p("census_ref")?,
+            costs: p("costs")?,
+            sgm: [
+                p("sgm_left")?,
+                p("sgm_right")?,
+                p("sgm_down")?,
+                p("sgm_up")?,
+            ],
+            cand_clear: p("cand_clear")?,
+            pick: p("pick")?,
+            output: p("output")?,
         };
         let fragment = match form {
             SweepForm::Fragment => Some(FragmentKernels::new(gpu)?),
@@ -843,11 +870,74 @@ impl GpuSweep {
             poses,
             normals,
             coarse: depth,
+            coarse_depth: None,
+            needed: Vec::new(),
+            grid: Vec::new(),
         });
+        self.cost.submit_ms = tick.elapsed().as_secs_f64() * 1e3;
         if coarse.is_none() {
-            self.second()?;
+            // No coarse depth to wait for: the second stage at once.
+            let job = self.job.as_mut().expect("made above");
+            job.stage = Stage::Prep { f: 0 };
+            while !matches!(self.job.as_ref().map(|j| j.stage), Some(Stage::Depth)) {
+                self.step()?;
+            }
         }
-        self.cost.cpu_ms += tick.elapsed().as_secs_f64() * 1e3;
+        self.charge(tick);
+        Ok(())
+    }
+
+    /// Adds a call's time to the costs.
+    fn charge(&mut self, tick: Instant) {
+        let ms = tick.elapsed().as_secs_f64() * 1e3;
+        self.cost.cpu_ms += ms;
+        self.cost.max_call_ms = self.cost.max_call_ms.max(ms);
+    }
+
+    /// One step of the CPU work between the submissions (see [`Stage`]);
+    /// the last one encodes and submits the second stage.
+    fn step(&mut self) -> Result<(), String> {
+        let mut job = self.job.take().ok_or("no GPU sweep in flight")?;
+        let result = self.step_job(&mut job);
+        self.job = Some(job);
+        result
+    }
+
+    fn step_job(&mut self, job: &mut Job) -> Result<(), String> {
+        let dims = job.dims;
+        match job.stage {
+            Stage::Bands | Stage::Depth => {}
+            Stage::Prep { f } => {
+                if f == 0 && dims.band.is_some() && job.coarse_depth.is_none() {
+                    job.coarse_depth = Some(
+                        job.coarse
+                            .bytes()
+                            .as_chunks::<4>()
+                            .0
+                            .iter()
+                            .map(|b| f32::from_le_bytes(*b))
+                            .collect(),
+                    );
+                }
+                let bands =
+                    self.bands(1, f, &dims, job.coarse_depth.as_deref(), &job.normals[f])?;
+                job.needed.truncate(f);
+                job.needed.push(needed_nodes(&dims, &bands));
+                job.grid.clear();
+                job.stage = Stage::Grid { f, next: 0 };
+            }
+            Stage::Grid { f, next } => {
+                let next = self.grid_slice(1, f, &dims, job, next)?;
+                job.stage = match next {
+                    Some(next) => Stage::Grid { f, next },
+                    None if f + 1 < dims.families => Stage::Prep { f: f + 1 },
+                    None => {
+                        self.second(&dims)?;
+                        Stage::Depth
+                    }
+                };
+            }
+        }
         Ok(())
     }
 
@@ -859,13 +949,19 @@ impl GpuSweep {
             return Ok(SweepPoll::Idle);
         };
         self.cost.polls += 1;
+        let tick = Instant::now();
         match job.stage {
             Stage::Bands => {
                 match job.coarse.poll() {
-                    ReadState::Ready => self.second()?,
+                    ReadState::Ready => job.stage = Stage::Prep { f: 0 },
                     ReadState::Failed => return Err("GPU sweep coarse readback failed".into()),
                     _ => {}
                 }
+                Ok(SweepPoll::Pending)
+            }
+            Stage::Prep { .. } | Stage::Grid { .. } => {
+                self.step()?;
+                self.charge(tick);
                 Ok(SweepPoll::Pending)
             }
             Stage::Depth => match self.readback.poll() {
@@ -892,6 +988,7 @@ impl GpuSweep {
                 Stage::Bands => {
                     job.coarse.wait();
                 }
+                Stage::Prep { .. } | Stage::Grid { .. } => {}
                 Stage::Depth => {
                     self.readback.wait();
                 }
@@ -902,39 +999,9 @@ impl GpuSweep {
         }
     }
 
-    /// The second submission: the fine grid nodes the bands need, in f64,
-    /// then the fine costs, aggregation, pick and output, and the depth's
-    /// readback.
-    fn second(&mut self) -> Result<(), String> {
-        let tick = Instant::now();
-        let job = self.job.take().ok_or("no GPU sweep in flight")?;
-        let dims = job.dims;
-        let coarse = (dims.band.is_some()).then(|| {
-            job.coarse
-                .bytes()
-                .as_chunks::<4>()
-                .0
-                .iter()
-                .map(|b| f32::from_le_bytes(*b))
-                .collect::<Vec<f32>>()
-        });
-        let mut needed = Vec::with_capacity(dims.families);
-        for f in 0..dims.families {
-            let bands = self.bands(1, f, &dims, coarse.as_deref(), &job.normals[f])?;
-            needed.push(needed_nodes(&dims, &bands));
-        }
-        for (f, needed) in needed.iter().enumerate() {
-            let one = [job.normals[f]];
-            self.grid_family(
-                1,
-                f,
-                &dims,
-                &job.calibration,
-                &job.poses,
-                &one,
-                Some(needed),
-            )?;
-        }
+    /// The second submission: the fine costs, aggregation, pick and
+    /// output, and the depth's readback.
+    fn second(&mut self, dims: &Dims) -> Result<(), String> {
         let mut encoder = self
             .gpu
             .device
@@ -942,7 +1009,7 @@ impl GpuSweep {
                 label: Some("eidos.sweep.second"),
             });
         let mut profiler = self.profiler.take();
-        let result = self.encode_second(&mut encoder, 1, &dims, profiler.as_mut(), false);
+        let result = self.encode_second(&mut encoder, 1, dims, profiler.as_mut(), false);
         if let Some(p) = profiler.as_mut() {
             p.resolve(&mut encoder);
         }
@@ -950,13 +1017,7 @@ impl GpuSweep {
         result?;
         self.gpu.queue.submit([encoder.finish()]);
         self.readback
-            .start(self.levels[1].out.storage()?, 3 * dims.pixels() * 4)?;
-        self.job = Some(Job {
-            stage: Stage::Depth,
-            ..job
-        });
-        self.cost.cpu_ms += tick.elapsed().as_secs_f64() * 1e3;
-        Ok(())
+            .start(self.levels[1].out.storage()?, 3 * dims.pixels() * 4)
     }
 
     /// The sweep's depth into `out` once it is ready (as [`PlaneSweep`]'s
@@ -1015,7 +1076,8 @@ impl GpuSweep {
         }
         self.readback.take();
         self.job = None;
-        self.cost.cpu_ms += tick.elapsed().as_secs_f64() * 1e3;
+        self.charge(tick);
+        self.cost.take_ms = tick.elapsed().as_secs_f64() * 1e3;
         if let Some(p) = self.profiler.as_mut() {
             self.profile = p.read();
         }
@@ -1420,6 +1482,81 @@ impl GpuSweep {
         let ms = tick.elapsed().as_secs_f64() * 1e3;
         self.cost.grid_ms += ms;
         Ok(())
+    }
+
+    /// A slice of family `f`'s fine grid in f64 (the nodes `job.needed`
+    /// names, as [`grid_family`](Self::grid_family) projects them), from
+    /// flat node index `next` (view, control plane, row, column) until
+    /// [`GRID_SLICE`] nodes are projected: the next index, or `None` once
+    /// the family's grid is whole and uploaded.
+    fn grid_slice(
+        &mut self,
+        index: usize,
+        f: usize,
+        dims: &Dims,
+        job: &mut Job,
+        next: usize,
+    ) -> Result<Option<usize>, String> {
+        let tick = Instant::now();
+        let normal = job.normals[f];
+        let needed = &job.needed[f];
+        let xs = plan::grid_nodes(dims.w, dims.config.grid_step);
+        let ys = plan::grid_nodes(dims.h, dims.config.grid_step);
+        let level = &mut self.levels[index];
+        let per_control = dims.gx * dims.gy;
+        let per_view = dims.controls * per_control;
+        let total = job.poses.len() * per_view;
+        let bytes = &mut job.grid;
+        bytes.reserve(total * 8);
+        let mut projected = 0;
+        let mut n = next;
+        while n < total && projected < GRID_SLICE {
+            let (v, rest) = (n / per_view, n % per_view);
+            let (c, cell) = (rest / per_control, rest % per_control);
+            let (j, i) = (cell / dims.gx, cell % dims.gx);
+            let mut at = [INVALID; 2];
+            if needed[c * per_control + cell] {
+                let (nx, ny) = (xs[i], ys[j]);
+                let r = level.rays[ny * dims.w + nx];
+                let dot = normal[0] * r[0] + normal[1] * r[1] + normal[2];
+                if r[0].is_finite() && dot > 0.0 {
+                    projected += 1;
+                    let plane = (c * dims.config.plane_step).min(dims.planes - 1);
+                    let inverse = dims.config.inverse_depth(plane as f64);
+                    let z = 1.0 / (inverse * dot);
+                    let point = Point3 {
+                        x: r[0] * z,
+                        y: r[1] * z,
+                        z,
+                    };
+                    if let Some(px) = project_camera_point_checked(
+                        transform(&job.poses[v], point),
+                        &job.calibration,
+                    ) {
+                        at = [px.u as f32, px.v as f32];
+                    }
+                }
+            }
+            bytes.extend_from_slice(&at[0].to_le_bytes());
+            bytes.extend_from_slice(&at[1].to_le_bytes());
+            n += 1;
+        }
+        self.cost.projected += projected;
+        let done = n >= total;
+        if done {
+            if self.form == SweepForm::Fragment {
+                level.frag.grids[f]
+                    .tex()
+                    .write(bytes)
+                    .map_err(|e| format!("GPU grid upload: {e}"))?;
+            } else {
+                let buffer = level.grids[f].storage()?.buffer().clone();
+                self.gpu.queue.write_buffer(&buffer, 0, bytes);
+            }
+            self.cost.grid_nodes += dims.grid_len();
+        }
+        self.cost.grid_ms += tick.elapsed().as_secs_f64() * 1e3;
+        Ok((!done).then_some(n))
     }
 
     /// The first stage of a level: the reference census.

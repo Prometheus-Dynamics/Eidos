@@ -156,3 +156,70 @@ fn block_kernels_match_the_previous_revision_on_random_volumes() {
         assert_eq!(cloud.grey, reference_cloud.grey, "round {round}");
     }
 }
+
+#[test]
+fn an_extraction_reads_only_the_voxels_reads_lists() {
+    let mut rng = Rng(23);
+    for round in 0..6 {
+        let config = TsdfConfig {
+            store_grey: round % 2 == 0,
+            ..TsdfConfig::with_voxel_size(0.05)
+        };
+        let mut volume = random_volume(&mut rng, config);
+        for bz in -3..4 {
+            for by in -3..4 {
+                for bx in -3..4 {
+                    volume.allocate([bx, by, bz]).expect("block");
+                }
+            }
+        }
+        let min_weight = [0.0, 0.5, 2.0][round % 3];
+        let extraction = ExtractionConfig { min_weight };
+        let mut mesher = MeshExtractor::new();
+        let mut mesh = TriangleMesh::default();
+        mesher.extract(&volume, &extraction, &mut mesh);
+        // A few blocks change, as an integration would change them.
+        volume.pass += 1;
+        for _ in 0..3 {
+            let block = (rng.next() * volume.block_count() as f64) as usize;
+            volume.stamp[block] = volume.pass;
+            for local in 0..512 {
+                let index = block * 512 + local;
+                volume.tsdf[index] = crate::volume::encode_tsdf((2.0 * rng.next() - 1.0) as f32);
+                volume.weight[index] = volume.encode_weight(1.0);
+            }
+        }
+        let mut reference = TriangleMesh::default();
+        mesher.clone().extract(&volume, &extraction, &mut reference);
+
+        let mut reads = crate::MeshReads::default();
+        mesher.reads(&volume, &extraction, &mut reads);
+        assert!(reads.blocks.len() < volume.block_count(), "round {round}");
+        assert!(!reads.voxels.is_empty(), "round {round}");
+        let mut read = vec![false; volume.block_count() * 512];
+        for &b in &reads.blocks {
+            read[b as usize * 512..(b as usize + 1) * 512].fill(true);
+        }
+        for &v in &reads.voxels {
+            read[(v >> 9) as usize * 512 + (v & 511) as usize] = true;
+        }
+        // Every voxel not listed is scrambled: the extraction must not see it.
+        for (index, &r) in read.iter().enumerate() {
+            if !r {
+                volume.tsdf[index] = crate::volume::encode_tsdf((2.0 * rng.next() - 1.0) as f32);
+                volume.weight[index] = volume.encode_weight(1.0 + rng.next() as f32);
+            }
+        }
+        mesher.extract(&volume, &extraction, &mut mesh);
+        assert_eq!(
+            canonical(&mesh.positions, &mesh.normals, &mesh.grey, &mesh.triangles),
+            canonical(
+                &reference.positions,
+                &reference.normals,
+                &reference.grey,
+                &reference.triangles
+            ),
+            "round {round}"
+        );
+    }
+}

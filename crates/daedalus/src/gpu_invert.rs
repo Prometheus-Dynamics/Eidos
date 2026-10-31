@@ -64,7 +64,8 @@ pub struct InvertState {
     summary = "The grey frame inverted (255 - p), on the CPU or the GPU (config backend); the GPU result comes a tick or more later",
     inputs("frame", config = InvertConfig),
     outputs("image", "backend"),
-    state(InvertState)
+    state(InvertState),
+    device_from = "backend"
 )]
 pub fn gpu_invert(
     ctx: &ExecutionContext,

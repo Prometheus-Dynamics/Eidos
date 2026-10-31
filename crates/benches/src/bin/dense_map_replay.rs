@@ -31,7 +31,9 @@
 //! wall time (submit, wait and copy out) and `gpu_ms` its submit-to-ready.
 //! `--gpu-form fragment|compute` picks the GPU sweep's form (fragment
 //! passes by default); `--gpu-profile` prints its GPU time per stage
-//! (timestamp queries).
+//! (timestamp queries). `--gpu-tsdf` runs the TSDF voxel update on the GPU
+//! (`GpuTsdf`; the CPU walks the image and allocates), the updated blocks
+//! read back after each keyframe for the bench's meshes.
 //!
 //! `MAP_JSON` is the output of `live_map_replay` (its `live` poses) or of
 //! `tag_map_replay` (its `smoothed` poses), with the camera it calibrated.
@@ -143,6 +145,8 @@ struct Args {
     compare_sweep: bool,
     /// `--gpu-profile`: the GPU time of each stage of the GPU sweep.
     gpu_profile: bool,
+    /// `--gpu-tsdf`: the TSDF voxel update on the GPU (the CPU walks).
+    gpu_tsdf: bool,
     /// `--gpu-form fragment|compute`: the GPU sweep's per-pixel stages.
     #[cfg(feature = "gpu")]
     sweep_form: eidos_daedalus::gpu::SweepForm,
@@ -248,6 +252,7 @@ fn parse_args() -> Result<Args, BoxError> {
         gpu_sweep: false,
         compare_sweep: false,
         gpu_profile: false,
+        gpu_tsdf: false,
         #[cfg(feature = "gpu")]
         sweep_form: eidos_daedalus::gpu::SweepForm::Fragment,
         views: 2,
@@ -286,6 +291,10 @@ fn parse_args() -> Result<Args, BoxError> {
         }
         if flag == "--sgm-eight" {
             args.sgm_eight = true;
+            continue;
+        }
+        if flag == "--gpu-tsdf" {
+            args.gpu_tsdf = true;
             continue;
         }
         if flag == "--gpu-profile" {
@@ -983,6 +992,10 @@ fn main() -> Result<(), BoxError> {
     #[allow(unused_mut)]
     let (mut gpu_cpu_ms, mut gpu_grid_ms, mut gpu_projected) =
         (Vec::<f64>::new(), Vec::<f64>::new(), Vec::<f64>::new());
+    #[allow(unused_mut)]
+    let (mut gpu_call_ms, mut gpu_polls) = (Vec::<f64>::new(), Vec::<f64>::new());
+    #[allow(unused_mut)]
+    let (mut gpu_submit_ms, mut gpu_take_ms) = (Vec::<f64>::new(), Vec::<f64>::new());
     #[cfg(feature = "gpu")]
     let mut gpu_sweep = if args.gpu_sweep || args.compare_sweep {
         let device = eidos_daedalus::gpu::GpuDevice::open()?;
@@ -1003,6 +1016,20 @@ fn main() -> Result<(), BoxError> {
     if args.gpu_sweep || args.compare_sweep {
         return Err("--backend gpu and --compare-sweep need the `gpu` feature".into());
     }
+    // `--gpu-tsdf`: the voxel update on the GPU.
+    #[cfg(feature = "gpu")]
+    let mut gpu_tsdf = if args.gpu_tsdf {
+        let device = eidos_daedalus::gpu::GpuDevice::open()?;
+        Some(eidos_daedalus::gpu::GpuTsdf::new(&device, args.sweep_form)?)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "gpu"))]
+    if args.gpu_tsdf {
+        return Err("--gpu-tsdf needs the `gpu` feature".into());
+    }
+    #[allow(unused_mut)]
+    let (mut tsdf_walk_ms, mut tsdf_gpu_ms) = (Vec::<f64>::new(), Vec::<f64>::new());
     #[allow(unused_variables)]
     let coarse = (args.coarse_band > 0).then_some(CoarseToFine {
         band: args.coarse_band,
@@ -1184,6 +1211,10 @@ fn main() -> Result<(), BoxError> {
                         }
                         gpu_cpu_ms.push(cost.cpu_ms);
                         gpu_grid_ms.push(cost.grid_ms);
+                        gpu_call_ms.push(cost.max_call_ms);
+                        gpu_submit_ms.push(cost.submit_ms);
+                        gpu_take_ms.push(cost.take_ms);
+                        gpu_polls.push(cost.polls as f64);
                         gpu_projected.push(cost.projected as f64 / cost.grid_nodes.max(1) as f64);
                         Some(report)
                     }
@@ -1288,10 +1319,49 @@ fn main() -> Result<(), BoxError> {
                 && args.carve_every > 0
                 && keyframe_count.is_multiple_of(args.carve_every);
             let which = if carve { &mut carver } else { &mut integrator };
-            measured(heap, &mut tally, "integrate", warm, || {
-                which.integrate(&mut volume, &depth, &half, &key_pose)
-            })
-            .map_err(|e| format!("{e:?}"))?;
+            #[cfg(feature = "gpu")]
+            let on_gpu = gpu_tsdf.is_some() && !carve;
+            #[cfg(not(feature = "gpu"))]
+            let on_gpu = false;
+            if on_gpu {
+                // The CPU walk, the GPU voxel update, and the updated blocks
+                // read back (the bench's meshes read the CPU volume).
+                #[cfg(feature = "gpu")]
+                if let Some(gpu) = gpu_tsdf.as_mut() {
+                    which
+                        .begin(&mut volume, &depth, &half, &key_pose)
+                        .map_err(|e| format!("{e:?}"))?;
+                    while !which
+                        .advance_to_update(&mut volume, &depth, usize::MAX)
+                        .map_err(|e| format!("{e:?}"))?
+                    {}
+                    let walk_ms = tick.elapsed().as_secs_f64() * 1e3;
+                    let plan = which.update_plan();
+                    let mut blocks: Vec<u32> = plan.visit.to_vec();
+                    blocks.sort_unstable();
+                    gpu.submit(&volume, &plan, &depth, &half)?;
+                    gpu.wait();
+                    which.finish_update(0);
+                    let words: Vec<u32> = gpu
+                        .gather_blocking(&blocks, &[])?
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .map(|b| u32::from_le_bytes(*b))
+                        .collect();
+                    let per = 2 * eidos_reconstruction::BLOCK_VOXELS;
+                    for (i, &b) in blocks.iter().enumerate() {
+                        volume.set_block_words(b as usize, &words[i * per..(i + 1) * per]);
+                    }
+                    tsdf_walk_ms.push(walk_ms);
+                    tsdf_gpu_ms.push(gpu.gpu_ms());
+                }
+            } else {
+                measured(heap, &mut tally, "integrate", warm, || {
+                    which.integrate(&mut volume, &depth, &half, &key_pose)
+                })
+                .map_err(|e| format!("{e:?}"))?;
+            }
             integrate_ms.push(tick.elapsed().as_secs_f64() * 1e3);
             let (preview, pw, ph) = depth_preview(&map, args.max_depth);
             let png = eidos_io::encode_png(&grey_lease(&preview, pw, ph, &pool)?)?;
@@ -1405,6 +1475,10 @@ fn main() -> Result<(), BoxError> {
                 // extractor's cached meshes of it (the next volume rebuilds
                 // its own, as `DenseMapper` does).
                 volume.release();
+                #[cfg(feature = "gpu")]
+                if let Some(gpu) = gpu_tsdf.as_mut() {
+                    gpu.clear();
+                }
                 extractor = MeshExtractor::new();
                 seen.clear();
                 submaps += 1;
@@ -1487,6 +1561,14 @@ fn main() -> Result<(), BoxError> {
             c.both - c.within,
         );
     }
+    if !tsdf_gpu_ms.is_empty() {
+        eprintln!(
+            "GPU TSDF: CPU walk median {:.2} ms, GPU update median {:.2} ms (submit to done) over {} keyframes",
+            median(&tsdf_walk_ms),
+            median(&tsdf_gpu_ms),
+            tsdf_gpu_ms.len()
+        );
+    }
     if !gpu_stages.is_empty() {
         let line: Vec<String> = gpu_stages
             .iter()
@@ -1517,6 +1599,27 @@ fn main() -> Result<(), BoxError> {
                 .iter()
                 .map(|v| (v * 10.0).round() / 10.0)
                 .collect::<Vec<_>>(),
+        );
+    }
+    if !gpu_call_ms.is_empty() {
+        let warm = 4.min(gpu_call_ms.len());
+        let mut calls = gpu_call_ms[warm..].to_vec();
+        calls.sort_by(f64::total_cmp);
+        let p99 = calls[(calls.len() as f64 * 0.99) as usize..]
+            .first()
+            .copied()
+            .unwrap_or(0.0);
+        eprintln!(
+            "GPU sweep longest call per keyframe (after the first {warm}): median {:.2} ms, p99 {:.2} ms, max {:.2} ms (submit median {:.2} max {:.2}, take median {:.2} max {:.2}); polls per keyframe median {:.0}, max {:.0}",
+            median(&gpu_call_ms[warm..]),
+            p99,
+            calls.last().copied().unwrap_or(0.0),
+            median(&gpu_submit_ms[warm..]),
+            gpu_submit_ms[warm..].iter().copied().fold(0.0, f64::max),
+            median(&gpu_take_ms[warm..]),
+            gpu_take_ms[warm..].iter().copied().fold(0.0, f64::max),
+            median(&gpu_polls[warm..]),
+            gpu_polls[warm..].iter().copied().fold(0.0, f64::max),
         );
     }
     let families = 1 + args.sweep_dirs.len() * if args.opposite { 2 } else { 1 };

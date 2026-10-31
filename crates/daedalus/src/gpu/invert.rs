@@ -25,8 +25,8 @@ impl GpuInvert {
     /// For images of `len` bytes.
     pub fn new(gpu: &GpuDevice, len: usize) -> Result<Self, String> {
         let words = len.div_ceil(4) as u64;
-        let invert = gpu.pipeline("eidos.invert", SOURCE, "invert");
-        let noop = gpu.pipeline("eidos.noop", SOURCE, "noop");
+        let invert = gpu.pipeline_checked("eidos.invert", SOURCE, "invert")?;
+        let noop = gpu.pipeline_checked("eidos.noop", SOURCE, "noop")?;
         let params = gpu.uniform("eidos.invert.params", 16);
         let src = gpu.persistent("eidos.invert.src", words * 4)?;
         let dst = gpu.persistent("eidos.invert.dst", words * 4)?;

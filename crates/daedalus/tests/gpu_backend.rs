@@ -171,6 +171,9 @@ fn the_plans_have_no_device_round_trips() {
         backend: ComputeBackend::Gpu,
     }));
     assert_no_device_transfers(&graph);
+    assert_configured_device(&graph, "eidos:gpu.invert", ComputeBackend::Gpu);
+    let graph = invert_graph(None);
+    assert_configured_device(&graph, "eidos:gpu.invert", ComputeBackend::Cpu);
     // dense.map with its sweep on the GPU: frame, pose and calibration in,
     // CPU outputs; the sweep's uploads and readback are inside the node.
     let registry = common::registry();
@@ -200,6 +203,35 @@ fn the_plans_have_no_device_round_trips() {
     }
     let graph = compile_with_gpu(&registry, builder.build());
     assert_no_device_transfers(&graph);
+    assert_configured_device(&graph, "eidos:dense.map", ComputeBackend::Gpu);
+}
+
+/// The plan reports the device the node's `backend` config chose: the GPU
+/// with a GPU engine (the `gpu` build), the CPU with the fallback's reason
+/// without one, the CPU for the default config; its `compute` stays the
+/// CPU's either way (the GPU work is inside the node).
+fn assert_configured_device(graph: &HostGraph<HandlerRegistry>, id: &str, backend: ComputeBackend) {
+    use daedalus::runtime::NodeDevice;
+    let plan = graph.explain_plan();
+    let node = plan
+        .nodes
+        .iter()
+        .find(|n| n.id == id)
+        .unwrap_or_else(|| panic!("{id} in the plan: {plan}"));
+    let reason = node.device_reason.as_deref().unwrap_or_default();
+    eprintln!("{id}: {:?} ({reason})", node.device);
+    assert_eq!(node.compute, daedalus::ComputeAffinity::CpuOnly);
+    match (backend, cfg!(feature = "gpu")) {
+        (ComputeBackend::Gpu, true) => {
+            assert_eq!(node.device, NodeDevice::Gpu);
+            assert_eq!(reason, "config backend = gpu");
+        }
+        (ComputeBackend::Gpu, false) => {
+            assert_eq!(node.device, NodeDevice::Cpu);
+            assert_eq!(reason, "config backend = gpu, no GPU backend: CPU fallback");
+        }
+        (ComputeBackend::Cpu, _) => assert_eq!(node.device, NodeDevice::Cpu),
+    }
 }
 
 fn assert_no_device_transfers(graph: &HostGraph<HandlerRegistry>) {

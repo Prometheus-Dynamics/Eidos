@@ -8,6 +8,7 @@
 
 use core::ops::{Index, IndexMut, Range};
 
+use alloc::vec;
 use alloc::vec::Vec;
 
 use crate::volume::BLOCK_VOXELS;
@@ -17,46 +18,90 @@ pub(crate) const PAGE_BLOCKS: usize = 64;
 /// Voxels per page.
 const PAGE_LEN: usize = PAGE_BLOCKS * BLOCK_VOXELS;
 
-/// A growable array of voxel values in pages.
+/// Values of the blocks in pages of [`PAGE_BLOCKS`] blocks. A lazy store
+/// (voxels kept elsewhere, e.g. on the GPU) has pages of one block, none
+/// until written: reading a missing page gives `fill`, and its pages can be
+/// dropped again ([`Paged::drop_pages`]). One-block pages keep a scattered
+/// read of a few blocks from making the whole volume's pages.
 #[derive(Clone, Debug)]
 pub(crate) struct Paged<T> {
-    pages: Vec<Vec<T>>,
+    pages: Vec<Option<Vec<T>>>,
     len: usize,
+    fill: T,
+    lazy: bool,
+    /// Values per page: `1 << shift`.
+    shift: u32,
+    /// A page of `fill`, for range reads of a missing page (lazy only).
+    fill_page: Vec<T>,
 }
 
 impl<T: Copy> Paged<T> {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(fill: T) -> Self {
         Self {
             pages: Vec::new(),
             len: 0,
+            fill,
+            lazy: false,
+            shift: PAGE_LEN.trailing_zeros(),
+            fill_page: Vec::new(),
         }
     }
 
-    /// Appends one block's worth of `value`.
+    #[inline]
+    fn page_len(&self) -> usize {
+        1 << self.shift
+    }
+
+    /// Whether pages are made only when written (an empty store).
+    pub(crate) fn set_lazy(&mut self, lazy: bool) {
+        assert!(
+            self.len == 0 || lazy == self.lazy,
+            "set_lazy on a filled store"
+        );
+        self.lazy = lazy;
+        self.shift = if lazy { BLOCK_VOXELS } else { PAGE_LEN }.trailing_zeros();
+        self.fill_page = if lazy {
+            vec![self.fill; BLOCK_VOXELS]
+        } else {
+            Vec::new()
+        };
+    }
+
     pub(crate) fn push_block(&mut self, value: T) {
-        if self.len.is_multiple_of(PAGE_LEN) {
-            self.pages.push(Vec::with_capacity(PAGE_LEN));
+        if self.len.is_multiple_of(self.page_len()) {
+            self.pages
+                .push((!self.lazy).then(|| Vec::with_capacity(PAGE_LEN)));
         }
-        if let Some(page) = self.pages.last_mut() {
+        if let Some(Some(page)) = self.pages.last_mut() {
             page.extend(core::iter::repeat_n(value, BLOCK_VOXELS));
         }
         self.len += BLOCK_VOXELS;
     }
 
-    /// Drops every page.
+    /// Drops every page (a lazy store's voxels, once read).
+    pub(crate) fn drop_pages(&mut self) {
+        self.pages.fill(None);
+    }
+
     pub(crate) fn clear(&mut self) {
         self.pages.clear();
         self.len = 0;
     }
 
-    /// Bytes the pages hold.
     pub(crate) fn capacity_bytes(&self) -> usize {
-        self.pages.len() * PAGE_LEN * core::mem::size_of::<T>()
+        self.pages.iter().flatten().count() * self.page_len() * core::mem::size_of::<T>()
+            + self.fill_page.capacity() * core::mem::size_of::<T>()
     }
 
-    /// The value at `index`, when it is held.
     pub(crate) fn get(&self, index: usize) -> Option<&T> {
         (index < self.len).then(|| &self[index])
+    }
+
+    /// Page `page`, made when missing (filled to the store's length).
+    fn page_mut(&mut self, page: usize) -> &mut Vec<T> {
+        let len = (self.len - (page << self.shift)).min(self.page_len());
+        let fill = self.fill;
+        self.pages[page].get_or_insert_with(|| vec![fill; len])
     }
 }
 
@@ -65,33 +110,45 @@ impl<T: Copy> Index<usize> for Paged<T> {
 
     #[inline]
     fn index(&self, index: usize) -> &T {
-        &self.pages[index / PAGE_LEN][index % PAGE_LEN]
+        match &self.pages[index >> self.shift] {
+            Some(page) => &page[index & (self.page_len() - 1)],
+            None => &self.fill,
+        }
     }
 }
 
 impl<T: Copy> IndexMut<usize> for Paged<T> {
     #[inline]
     fn index_mut(&mut self, index: usize) -> &mut T {
-        &mut self.pages[index / PAGE_LEN][index % PAGE_LEN]
+        let (page, at) = (index >> self.shift, index & (self.page_len() - 1));
+        &mut self.page_mut(page)[at]
     }
 }
 
 impl<T: Copy> Index<Range<usize>> for Paged<T> {
     type Output = [T];
 
-    /// A run within one block, as a slice.
     #[inline]
     fn index(&self, range: Range<usize>) -> &[T] {
-        let (page, start) = (range.start / PAGE_LEN, range.start % PAGE_LEN);
-        &self.pages[page][start..start + range.len()]
+        let (page, start) = (
+            range.start >> self.shift,
+            range.start & (self.page_len() - 1),
+        );
+        match &self.pages[page] {
+            Some(p) => &p[start..start + range.len()],
+            None => &self.fill_page[start..start + range.len()],
+        }
     }
 }
 
 impl<T: Copy> IndexMut<Range<usize>> for Paged<T> {
     #[inline]
     fn index_mut(&mut self, range: Range<usize>) -> &mut [T] {
-        let (page, start) = (range.start / PAGE_LEN, range.start % PAGE_LEN);
-        &mut self.pages[page][start..start + range.len()]
+        let (page, start) = (
+            range.start >> self.shift,
+            range.start & (self.page_len() - 1),
+        );
+        &mut self.page_mut(page)[start..start + range.len()]
     }
 }
 
@@ -100,8 +157,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_lazy_store_reads_its_fill_until_written_and_after_a_drop() {
+        let mut values = Paged::new(7u16);
+        values.set_lazy(true);
+        for _ in 0..(PAGE_BLOCKS + 3) {
+            values.push_block(0);
+        }
+        let fill = BLOCK_VOXELS * 2;
+        assert_eq!(values.capacity_bytes(), fill);
+        assert_eq!(values[5], 7);
+        assert_eq!(&values[PAGE_LEN..PAGE_LEN + 3], &[7, 7, 7]);
+        values[PAGE_LEN + 1] = 3;
+        assert_eq!(values[PAGE_LEN + 1], 3);
+        assert_eq!(values[PAGE_LEN], 7);
+        // One block's page made, no more.
+        assert_eq!(values.capacity_bytes(), fill + BLOCK_VOXELS * 2);
+        values.drop_pages();
+        assert_eq!(values[PAGE_LEN + 1], 7);
+        assert_eq!(values.capacity_bytes(), fill);
+    }
+
+    #[test]
     fn blocks_append_across_pages_and_index_back() {
-        let mut values = Paged::new();
+        let mut values = Paged::new(0u16);
         for block in 0..(PAGE_BLOCKS + 3) {
             values.push_block(block as u16);
         }
