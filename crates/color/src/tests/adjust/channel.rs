@@ -706,9 +706,12 @@ fn color_pointwise_rayon_matches_serial_on_large_strided_frames_and_preserves_pa
 }
 
 fn expected_bpp4_shuffle_backend() -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        return CvBackendKind::Neon;
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
+        return eidos_frame::NEON_BACKEND;
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Ssse3) {
