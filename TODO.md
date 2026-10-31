@@ -87,7 +87,7 @@ Board-gated items are marked **[board: name]**. Raze #1 (CM5) is available throu
 - **Dense chunks: delete the full-mesh port**
   - Why: the chunk ports landed in db931374, but the `mesh` port still keeps the frozen geometry.
   - Done when: `mesh` and the frozen storage are removed, and dense RSS is bounded by the current submap on the long input.
-  - Blocked by: HeliOS confirming that `mesh` is unused.
+  - Blocked by: HeliOS switching to the chunk ports, a HeliOS TODO. HeliOS still reads `dense_mesh` in the UI's live 3D view, helios-api camera_status and the engine's dense tests.
 - **Rockchip tiers (RK3576, RK3588S, RK3562, RK3566)**
   - Done when: per-frame timing and RAM figures exist for each module on the CI dev board. Use `aruco_video_staged --summary-json` and the model in docs/performance-model.md.
   - Blocked by: **[board: Rockchip]**.
