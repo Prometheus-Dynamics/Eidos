@@ -35,6 +35,10 @@ lens, and how well it does against synthetic ground truth and OpenCV.
    error in pixels, and the ambiguity `best_rms / alternative_rms` (both
    raised by 1e-6 px, capped at 1). Near 0 the pose is certain; near 1
    (small or distant tags nearly head-on) the corners fit both poses.
+   After a relocalization the live mapper does not choose between them frame
+   by frame for a lone tag with few points: it fuses the tag's pose with the
+   last live pose along the poorly measured directions (see
+   `docs/mapping.md`, Pose).
 
 Nothing allocates: the square solver works on arrays and the refinement
 streams its 6x6 normal equations over the caller's slices.

@@ -88,6 +88,18 @@ Plain data the caller owns:
 3. **Pose**: start from the constant-velocity prediction (or the tags' pose),
    refine on every mapped tag corner and tracked point with a robust loss and
    staged gates, weighting each observation by its measured noise.
+   After a relocalization, until a frame keeps 15 points or sees a second
+   tag, a frame with one mapped tag in view and fewer than 15 kept points is
+   fused with the last live pose (`fuse_prediction`: the linearised update
+   with the pose's covariance and a motion allowance of 1 degree and 5 cm per
+   frame; a pose more than 99% Mahalanobis away from the last one is kept as
+   measured). A small tag's corners pin its bearing and distance but hardly
+   its tilt: the two square-PnP branches lie at the ends of a valley that
+   moves the corners by a fraction of a pixel. Along the valley the last pose
+   decides, so the pose does not take the other branch or jitter with the
+   corners' rounding; across it the corners lead. The last pose, not the
+   constant-velocity prediction, is the prior: the corners hardly correct the
+   valley, so a velocity carried along it would never die out.
    Every fifth posed frame is a keyframe, and a window bundle adjustment
    refines the last 8 keyframes (16 in a feature-only stretch) with the oldest
    fixed. A window keyframe that shares fewer than 6 points with the earlier

@@ -1702,6 +1702,124 @@ fn with_drift(cov: &[[f64; 6]; 6], drift: &[f64; 6]) -> [[f64; 6]; 6] {
     out
 }
 
+/// The motion allowed since the last live pose, 1 sigma per frame (radians,
+/// metres), when a lone tag's pose is fused with it (see [`fuse_prediction`]).
+/// Measured on the turnaway scene over 6 noise seeds: a 2 cm translation sigma
+/// lagged the camera's approach and lost about 35 frames after the
+/// relocalization to the scale check; 5 cm keeps them.
+const FUSE_ROT_RAD: f64 = 1.0 * std::f64::consts::PI / 180.0;
+const FUSE_TRN_M: f64 = 0.05;
+/// A frame with one mapped tag in view and fewer kept map points than this
+/// has its pose fused with the last live pose.
+const FUSE_POINTS: usize = 15;
+/// The squared Mahalanobis distance (6 degrees of freedom, 99%) beyond which
+/// the measured pose and the last one disagree and are not fused.
+const FUSE_GATE: f64 = 16.81;
+
+/// `a x = b` for a 6x6 `a` by Gaussian elimination with partial pivoting;
+/// `None` when `a` is singular.
+fn solve6(mut a: [[f64; 6]; 6], mut b: [f64; 6]) -> Option<[f64; 6]> {
+    for c in 0..6 {
+        let p = (c..6).max_by(|&i, &j| a[i][c].abs().total_cmp(&a[j][c].abs()))?;
+        if a[p][c].abs() <= 1e-300 || a[p][c].is_nan() {
+            return None;
+        }
+        a.swap(c, p);
+        b.swap(c, p);
+        for r in c + 1..6 {
+            let f = a[r][c] / a[c][c];
+            for k in c..6 {
+                a[r][k] -= f * a[c][k];
+            }
+            b[r] -= f * b[c];
+        }
+    }
+    let mut x = [0.0; 6];
+    for r in (0..6).rev() {
+        let s: f64 = (r + 1..6).map(|k| a[r][k] * x[k]).sum();
+        x[r] = (b[r] - s) / a[r][r];
+    }
+    x.iter().all(|v| v.is_finite()).then_some(x)
+}
+
+/// A pose fused with the last live pose `predicted`, `gap` frames before: the
+/// linearised update `pose + C (C + P)^-1 (predicted - pose)`, with `C` the
+/// pose's covariance (reference frame, rotation first, left rotation and
+/// additive translation increments) and `P` the motion since, diagonal at
+/// `FUSE_ROT_RAD` and `FUSE_TRN_M` per frame of `gap`; `None` when the two
+/// disagree beyond `FUSE_GATE`. A lone small tag's corners pin its bearing and
+/// distance, not its tilt: a lateral shift with a yaw toward the tag (the
+/// planar ambiguity's valley, between the two square-PnP branches) moves its
+/// corners by a fraction of a pixel. Along that valley the last pose decides,
+/// so the pose does not flip between the branches or jitter with the corners'
+/// rounding; across it the corners do. The prior is the last pose, not the
+/// constant-velocity prediction: along the valley the corners hardly correct
+/// the fused pose, so a velocity carried there never dies out (measured: the
+/// track left the tag within 40 frames, and still with the velocity damped to
+/// 0.7).
+fn fuse_prediction(
+    pose: &Se3Transform,
+    covariance: &[[f64; 6]; 6],
+    predicted: &Se3Transform,
+    gap: usize,
+) -> Option<Se3Transform> {
+    // `a b^T` and `a b` of row-major rotations.
+    let mul_t = |a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]| {
+        let mut m = [[0.0; 3]; 3];
+        for (i, row) in m.iter_mut().enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                *v = (0..3).map(|k| a[i][k] * b[j][k]).sum();
+            }
+        }
+        m
+    };
+    let mul = |a: &[[f64; 3]; 3], b: &[[f64; 3]; 3]| {
+        let mut m = [[0.0; 3]; 3];
+        for (i, row) in m.iter_mut().enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                *v = (0..3).map(|k| a[i][k] * b[k][j]).sum();
+            }
+        }
+        m
+    };
+    let w = eidos_calibration::so3_log(RotationMatrix3 {
+        m: mul_t(&predicted.rotation.m, &pose.rotation.m),
+    });
+    let (p, q) = (predicted.translation, pose.translation);
+    let e = [w[0], w[1], w[2], p.x - q.x, p.y - q.y, p.z - q.z];
+    let g = gap.max(1) as f64;
+    let mut sum = *covariance;
+    for (i, row) in sum.iter_mut().enumerate() {
+        let sd = g * if i < 3 { FUSE_ROT_RAD } else { FUSE_TRN_M };
+        row[i] += sd * sd;
+    }
+    let k = solve6(sum, e)?;
+    // The last pose and the measured one disagree beyond both covariances
+    // (the camera moved faster than the allowance): the measurement stands.
+    let d2: f64 = e.iter().zip(&k).map(|(a, b)| a * b).sum();
+    if d2 > FUSE_GATE {
+        return None;
+    }
+    let mut d = [0.0; 6];
+    for (i, out) in d.iter_mut().enumerate() {
+        *out = (0..6).map(|j| covariance[i][j] * k[j]).sum();
+    }
+    let rotation = so3_orthonormalize(RotationMatrix3 {
+        m: mul(
+            &eidos_calibration::so3_exp([d[0], d[1], d[2]]).m,
+            &pose.rotation.m,
+        ),
+    });
+    Some(Se3Transform {
+        rotation,
+        translation: Translation3 {
+            x: q.x + d[3],
+            y: q.y + d[4],
+            z: q.z + d[5],
+        },
+    })
+}
+
 fn refine_tag_pose(
     corners: &[PixelCoordinate; 4],
     reference_from_tag: &Se3Transform,
@@ -2100,6 +2218,9 @@ struct FrontEnd {
     reloc_due_ns: i64,
     reloc_gap_ns: i64,
     doubted: usize,
+    /// Since the last relocalization, every pose rested on one tag and few
+    /// points: such a pose is fused with the last one (see `fuse_prediction`).
+    reloc_tag_only: bool,
     alternates_carried: Vec<Alternate>,
     loop_edges: Vec<(usize, usize, bool, f64)>,
     evidence: Vec<serde_json::Value>,
@@ -2399,6 +2520,7 @@ impl LiveMapper {
                 reloc_due_ns: 0,
                 reloc_gap_ns: 0,
                 doubted: 0,
+                reloc_tag_only: false,
                 alternates_carried: Vec::new(),
                 loop_edges: Vec::new(),
                 evidence: Vec::new(),
@@ -2665,6 +2787,7 @@ impl LiveMapper {
             ref mut relocalized,
             ref mut reloc_candidate,
             ref mut doubted,
+            ref mut reloc_tag_only,
             ref mut alternates_carried,
             ref mut loop_edges,
             ref mut evidence,
@@ -3678,7 +3801,7 @@ impl LiveMapper {
                     object.len(),
                 );
                 if let Some(bi) = best_index {
-                    let (pose, rms, keep) = (cands[bi].pose, cands[bi].rms_px, &cands[bi].keep);
+                    let (mut pose, rms, keep) = (cands[bi].pose, cands[bi].rms_px, &cands[bi].keep);
                     for (n, owner) in owners.iter().enumerate() {
                         if !keep[n]
                             && let Some(track) = owner
@@ -3692,6 +3815,26 @@ impl LiveMapper {
                         .filter(|(o, k)| o.is_some() && **k)
                         .count();
                     let solution = solution_of(&problem, pose, rms, keep);
+                    // One mapped tag and few points since a relocalization: the
+                    // pose is fused with the last live pose (see `fuse_prediction`).
+                    let kept_points = (tag_points..keep.len()).filter(|&n| keep[n]).count();
+                    if tag_points != 4 || kept_points >= FUSE_POINTS {
+                        *reloc_tag_only = false;
+                    }
+                    if *reloc_tag_only
+                        && tag_points == 4
+                        && kept_points < FUSE_POINTS
+                        && predicted.is_some()
+                        && reloc_candidate.is_none()
+                        && reloc_pose.is_none()
+                        && bootstrap_pose.is_none()
+                        && let (Some(cov), Some(&(last, last_live))) =
+                            (solution.covariance, previous.first())
+                        && frame - last <= 3
+                        && let Some(fused) = fuse_prediction(&pose, &cov, &last_live, frame - last)
+                    {
+                        pose = fused;
+                    }
                     // The map's drift is part of the pose's covariance. With
                     // tags in view, a pose whose drift-inclusive camera sigma
                     // exceeds MAIN_SIGMA_M is not the track: it goes to weak.
@@ -4105,6 +4248,7 @@ impl LiveMapper {
                 for t in tracks.iter_mut() {
                     t.candidate = false;
                 }
+                *reloc_tag_only = true;
                 solved = Some((pose, rms, used_points));
                 source = c.source;
                 why = (reason, 0.0, used_points);
@@ -6458,6 +6602,60 @@ mod tests {
             }
         }
         worst
+    }
+
+    #[test]
+    fn fused_pose_moves_only_along_its_weak_directions() {
+        let pose = Se3Transform {
+            rotation: so3_exp([0.1, -0.2, 0.05]),
+            translation: Translation3 {
+                x: 0.3,
+                y: -0.1,
+                z: -2.0,
+            },
+        };
+        let predicted = Se3Transform {
+            rotation: so3_exp([0.12, -0.17, 0.06]),
+            translation: Translation3 {
+                x: 0.35,
+                y: -0.08,
+                z: -1.96,
+            },
+        };
+        // Certain in every direction: the pose stays.
+        let mut tight = [[0.0; 6]; 6];
+        for (i, row) in tight.iter_mut().enumerate() {
+            row[i] = 1e-12;
+        }
+        let kept = fuse_prediction(&pose, &tight, &predicted, 1).expect("fused");
+        assert!(pose_distance(&kept, &pose) < 1e-6);
+        // Unknown in every direction: the prediction wins.
+        let mut loose = [[0.0; 6]; 6];
+        for (i, row) in loose.iter_mut().enumerate() {
+            row[i] = 1e6;
+        }
+        let moved = fuse_prediction(&pose, &loose, &predicted, 1).expect("fused");
+        assert!(pose_distance(&moved, &predicted) < 1e-5);
+        // Weak only in the rotation about x: the translation and the other two
+        // rotation axes keep the measurement.
+        let mut weak = tight;
+        weak[0][0] = 1.0;
+        let tilted = fuse_prediction(&pose, &weak, &predicted, 1).expect("fused");
+        let t = tilted.translation;
+        assert!((t.x - 0.3).abs() < 1e-9 && (t.y + 0.1).abs() < 1e-9 && (t.z + 2.0).abs() < 1e-9);
+        let step = eidos_calibration::so3_log(RotationMatrix3 {
+            m: {
+                let (a, b) = (tilted.rotation.m, pose.rotation.m);
+                let mut m = [[0.0; 3]; 3];
+                for (i, row) in m.iter_mut().enumerate() {
+                    for (j, v) in row.iter_mut().enumerate() {
+                        *v = (0..3).map(|k| a[i][k] * b[j][k]).sum();
+                    }
+                }
+                m
+            },
+        });
+        assert!(step[0].abs() > 1e-3 && step[1].abs() < 1e-9 && step[2].abs() < 1e-9);
     }
 
     #[test]
