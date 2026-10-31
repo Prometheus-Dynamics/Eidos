@@ -367,12 +367,10 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Dists {
     return out;
 }
 
-//@ box
-// The cost of the four planes of the group: the census distances summed
-// over the box (clamped at the border), scaled to 0..255 and averaged over
-// the views that see the pixel; 255 where fewer than `min_views` do, or
-// the plane is not in the pixel's band. One plane a channel, as are the
-// distances it reads.
+//@ dists
+// The census distances of the group's four planes (a plane a channel) of
+// view `v` at pixel `p` of the cell, clamped at the border; the textures
+// bound as `dist0` / `dist1` (the distances, or their row sums).
 fn dists(v: u32, p: vec2<i32>) -> vec4<u32> {
     let q = origin + clamp_px(p);
     if (v == 0u) {
@@ -380,6 +378,68 @@ fn dists(v: u32, p: vec2<i32>) -> vec4<u32> {
     }
     return vec4<u32>(round(textureLoad(dist1, q, 0) * 255.0));
 }
+
+//@ boxsum_full
+// The box sum in one pass: (2r+1)^2 reads.
+fn box_sum(v: u32, p: vec2<i32>, r: i32) -> vec4<u32> {
+    var sum = vec4<u32>(0u);
+    for (var by = -r; by <= r; by++) {
+        for (var bx = -r; bx <= r; bx++) {
+            sum += dists(v, p + vec2<i32>(bx, by));
+        }
+    }
+    return sum;
+}
+
+//@ boxsum_cols
+// The box sum from the row sums (`dist0` / `dist1` bound to the `rows`
+// pass's output): 2r+1 reads. The clamp at the border is separable, so the
+// sum is the full box's, exactly.
+fn box_sum(v: u32, p: vec2<i32>, r: i32) -> vec4<u32> {
+    var sum = vec4<u32>(0u);
+    for (var by = -r; by <= r; by++) {
+        sum += dists(v, p + vec2<i32>(0, by));
+    }
+    return sum;
+}
+
+//@ rows
+// The census distances summed along each row over the box's width (clamped
+// at the border), the first half of a separable box; a byte a plane (the
+// sweep takes this pass only when the largest row sum fits a byte).
+struct Rows {
+    @location(0) view0: vec4<f32>,
+    @location(1) view1: vec4<f32>,
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> Rows {
+    var p: vec2<i32>;
+    var out: Rows;
+    if (!locate(pos, &p)) {
+        return out;
+    }
+    let r = i32(level.cost_radius);
+    var sum0 = vec4<u32>(0u);
+    var sum1 = vec4<u32>(0u);
+    for (var bx = -r; bx <= r; bx++) {
+        let q = p + vec2<i32>(bx, 0);
+        sum0 += dists(0u, q);
+        if (level.views > 1u) {
+            sum1 += dists(1u, q);
+        }
+    }
+    out.view0 = vec4<f32>(sum0) / 255.0;
+    out.view1 = vec4<f32>(sum1) / 255.0;
+    return out;
+}
+
+//@ box
+// The cost of the four planes of the group: the census distances summed
+// over the box (clamped at the border), scaled to 0..255 and averaged over
+// the views that see the pixel; 255 where fewer than `min_views` do, or
+// the plane is not in the pixel's band. One plane a channel, as are the
+// distances it reads.
 
 @fragment
 fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
@@ -395,16 +455,10 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let seen = vec2<u32>(round(textureLoad(warp_seen, origin + p, 0).xy * 255.0));
     let cr = i32(level.cost_radius);
     let views = min(level.views, 2u);
-    var sum0 = vec4<u32>(0u);
+    let sum0 = box_sum(0u, p, cr);
     var sum1 = vec4<u32>(0u);
-    for (var by = -cr; by <= cr; by++) {
-        for (var bx = -cr; bx <= cr; bx++) {
-            let q = p + vec2<i32>(bx, by);
-            sum0 += dists(0u, q);
-            if (views > 1u) {
-                sum1 += dists(1u, q);
-            }
-        }
+    if (views > 1u) {
+        sum1 = box_sum(1u, p, cr);
     }
     // Per plane (a lane each): the views that see it, their scaled sums.
     let bits4 = vec4<u32>(1u, 2u, 4u, 8u);

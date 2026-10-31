@@ -21,7 +21,9 @@ mod tsdf;
 pub use device::{GpuClass, GpuDevice};
 pub use invert::GpuInvert;
 pub use readback::{ReadState, Readback};
-pub use sweep::{GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, SweepForm, SweepPoll};
+pub use sweep::{
+    BoxKernel, GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, SweepForm, SweepPoll,
+};
 pub use tsdf::{BLOCK_BYTES, GpuTsdf, PAGE_BLOCKS};
 
 /// Experiment flag (`docs/gpu-dense-log.md`, round 6b): whether the

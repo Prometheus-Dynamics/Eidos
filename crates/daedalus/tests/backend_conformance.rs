@@ -345,10 +345,29 @@ fn gpu_sweep(
     form: eidos_daedalus::gpu::SweepForm,
     sgm: eidos_daedalus::gpu::SgmKernel,
 ) -> Output {
+    gpu_sweep_with(
+        device,
+        input,
+        form,
+        sgm,
+        eidos_daedalus::gpu::BoxKernel::default(),
+    )
+}
+
+/// [`gpu_sweep`] with the fragment form's box kernel `boxk`.
+#[cfg(feature = "gpu")]
+fn gpu_sweep_with(
+    device: &eidos_daedalus::gpu::GpuDevice,
+    input: &Input,
+    form: eidos_daedalus::gpu::SweepForm,
+    sgm: eidos_daedalus::gpu::SgmKernel,
+    boxk: eidos_daedalus::gpu::BoxKernel,
+) -> Output {
     let (config, coarse) = dense_sweep();
     let (reference, neighbours) = views(input);
     let mut gpu = eidos_daedalus::gpu::GpuSweep::new(device, config, form).expect("GPU sweep");
     gpu.set_sgm_kernel(sgm);
+    gpu.set_box_kernel(boxk);
     gpu.submit(
         input.calibration.as_ref().expect("calibration"),
         reference,
@@ -576,6 +595,16 @@ const CASES: &[Case] = &[
             ("gpu-fragment-lines", |device, input| {
                 use eidos_daedalus::gpu::{SgmKernel, SweepForm};
                 gpu_sweep(device, input, SweepForm::Fragment, SgmKernel::Lines)
+            }),
+            ("gpu-fragment-fullbox", |device, input| {
+                use eidos_daedalus::gpu::{BoxKernel, SgmKernel, SweepForm};
+                gpu_sweep_with(
+                    device,
+                    input,
+                    SweepForm::Fragment,
+                    SgmKernel::Lanes,
+                    BoxKernel::Full,
+                )
             }),
             // Mali's pick (`SweepForm::for_device`, `SgmKernel::for_device`).
             ("gpu-compute-lines", |device, input| {

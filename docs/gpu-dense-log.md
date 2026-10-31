@@ -277,3 +277,18 @@ packing, the aggregation.
   V3D) has a real compute path. On the desktop the forms are within 10% of each other.
 - **Conformance:** `gpu-compute-lines` and `gpu-compute` pass on RADV, NVIDIA and lavapipe.
 - **Verdict:** pending the ROCK 4D (RK3576, Mali-G52) and ROCK 5C (RK3588, Mali-G610) boards.
+
+## Round 8: a separable box
+
+- **Change:** the fragment form's box cost is two passes. A row pass sums each plane's census
+  distances along the box's width into the warp atlases, which are free by then; a byte holds
+  them, since the largest row sum is bits × (2r+1) = 240. The box pass then sums 2r+1 row sums
+  down the column. The border clamp is separable, so the sum is the one-pass box's, exactly.
+  Reads per pixel: 2(2r+1) = 10 instead of (2r+1)² = 25 at radius 2.
+- **Kernel:** `BoxKernel::Separable` (the default when the row sums fit a byte), `BoxKernel::Full`
+  (the one-pass box). `EIDOS_GPU_BOX=full` forces the one-pass box; the conformance cell
+  `gpu-fragment-fullbox` keeps it tested.
+- **x86:** the same depth and a byte-identical mesh (300 frames); box 0.22 → 0.19 ms. The desktop
+  is not fetch bound.
+- **CM5:** pending. Expected from the profile's box scaling (22, 36, 60 ms at radius 0, 1, 2):
+  about 60 → 30 ms.

@@ -111,7 +111,11 @@ struct FragmentKernels {
     census_ref: FragmentPass,
     warp: FragmentPass,
     dist: FragmentPass,
+    /// The box cost in one pass ((2r+1)^2 reads), and separable: the row
+    /// sums, then the box from them (2(2r+1) reads; `BoxKernel`).
     cost: FragmentPass,
+    rows: FragmentPass,
+    cost_cols: FragmentPass,
 }
 
 /// The sections of `sweep_frag.wgsl` (cut at its `//@ name` lines).
@@ -153,7 +157,7 @@ fn fragment_pass(
 impl FragmentKernels {
     /// The passes, in order: the reference census, the warp, the census
     /// distance and the box cost.
-    const PASSES: usize = 4;
+    const PASSES: usize = 6;
 
     fn pass(gpu: &GpuDevice, index: usize) -> Result<FragmentPass, String> {
         use wgpu::TextureFormat::Rgba8Unorm;
@@ -180,9 +184,23 @@ impl FragmentKernels {
                 &[level],
                 &[Rgba8Unorm; 2],
             ),
+            3 => fragment_pass(
+                gpu,
+                &["bands", "dists", "boxsum_full", "box"],
+                &["dist0", "dist1", "warp_seen", "bands"],
+                &[level],
+                &[Rgba8Unorm],
+            ),
+            4 => fragment_pass(
+                gpu,
+                &["dists", "rows"],
+                &["dist0", "dist1"],
+                &[level],
+                &[Rgba8Unorm; 2],
+            ),
             _ => fragment_pass(
                 gpu,
-                &["bands", "box"],
+                &["bands", "dists", "boxsum_cols", "box"],
                 &["dist0", "dist1", "warp_seen", "bands"],
                 &[level],
                 &[Rgba8Unorm],
@@ -191,15 +209,19 @@ impl FragmentKernels {
     }
 
     fn from_passes(mut passes: Vec<FragmentPass>) -> Self {
-        let cost = passes.pop().expect("four passes");
-        let dist = passes.pop().expect("four passes");
-        let warp = passes.pop().expect("four passes");
-        let census_ref = passes.pop().expect("four passes");
+        let cost_cols = passes.pop().expect("six passes");
+        let rows = passes.pop().expect("six passes");
+        let cost = passes.pop().expect("six passes");
+        let dist = passes.pop().expect("six passes");
+        let warp = passes.pop().expect("six passes");
+        let census_ref = passes.pop().expect("six passes");
         Self {
             census_ref,
             warp,
             dist,
             cost,
+            rows,
+            cost_cols,
         }
     }
 }
@@ -464,6 +486,17 @@ struct FragmentLevel {
     bands: Vec<Tex>,
     near: Vec<Option<FragmentRects>>,
     own: Vec<Option<FragmentRects>>,
+}
+
+/// The fragment form's box cost; both give the same values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum BoxKernel {
+    /// A row-sum pass, then the box from the row sums: 2(2r+1) reads a
+    /// pixel (the default, when the largest row sum fits a byte).
+    #[default]
+    Separable,
+    /// One pass over the whole box: (2r+1)^2 reads.
+    Full,
 }
 
 /// The aggregation's kernel; both give the same values.
@@ -785,6 +818,9 @@ pub struct GpuSweep {
     start: Option<Start>,
     /// The sweep in flight is the warm-up's blank one.
     dry: bool,
+    /// The fragment form's box cost (`EIDOS_GPU_BOX=full` for the one-pass
+    /// box; the experiment log's round 8).
+    box_kernel: BoxKernel,
     /// Test hook (`EIDOS_GPU_THROTTLE=N`): the fine cost passes run `N`
     /// times (the same values), a slow GPU on a fast one, so a throttled
     /// desktop run shows what a small GPU's latency does to the ticks.
@@ -854,6 +890,11 @@ impl GpuSweep {
             sgm_kernel: SgmKernel::for_device(gpu),
             start: None,
             dry: false,
+            box_kernel: if std::env::var("EIDOS_GPU_BOX").is_ok_and(|v| v == "full") {
+                BoxKernel::Full
+            } else {
+                BoxKernel::Separable
+            },
             throttle: std::env::var("EIDOS_GPU_THROTTLE")
                 .ok()
                 .and_then(|v| v.parse().ok())
@@ -1166,6 +1207,11 @@ impl GpuSweep {
 
     pub fn config(&self) -> &PlaneSweepConfig {
         &self.config
+    }
+
+    /// The fragment form's box cost (tests compare them; the same values).
+    pub fn set_box_kernel(&mut self, kernel: BoxKernel) {
+        self.box_kernel = kernel;
     }
 
     /// The aggregation's kernel (benches compare them; the same values).
@@ -2551,13 +2597,35 @@ impl GpuSweep {
                             .encode_rects(encoder, &bound, near, &dist, false)
                             .map_err(err("distance"))?;
                         mark(&mut profiler, encoder, "box cost");
-                        let mut inputs = dist.clone();
-                        inputs.extend([seen, bands]);
-                        let bound = passes.cost.bind(&inputs, &[fparams]).map_err(err("cost"))?;
-                        passes
-                            .cost
-                            .encode_rects(encoder, &bound, own, &[fl.cost.tex()], false)
-                            .map_err(err("cost"))?;
+                        // The separable box when its row sums fit a byte.
+                        let row_max = census_bits(dims.config.census_radius)
+                            * (2 * dims.config.cost_radius as u32 + 1);
+                        if self.box_kernel == BoxKernel::Separable && row_max <= 255 {
+                            let bound = passes.rows.bind(&dist, &[fparams]).map_err(err("rows"))?;
+                            passes
+                                .rows
+                                .encode_rects(encoder, &bound, near, &warp[..2], false)
+                                .map_err(err("rows"))?;
+                            let mut inputs = warp[..2].to_vec();
+                            inputs.extend([seen, bands]);
+                            let bound = passes
+                                .cost_cols
+                                .bind(&inputs, &[fparams])
+                                .map_err(err("cost"))?;
+                            passes
+                                .cost_cols
+                                .encode_rects(encoder, &bound, own, &[fl.cost.tex()], false)
+                                .map_err(err("cost"))?;
+                        } else {
+                            let mut inputs = dist.clone();
+                            inputs.extend([seen, bands]);
+                            let bound =
+                                passes.cost.bind(&inputs, &[fparams]).map_err(err("cost"))?;
+                            passes
+                                .cost
+                                .encode_rects(encoder, &bound, own, &[fl.cost.tex()], false)
+                                .map_err(err("cost"))?;
+                        }
                     }
                     let (aw, ah) = dims.atlas();
                     encoder.copy_texture_to_buffer(
