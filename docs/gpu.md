@@ -86,27 +86,28 @@ coarse-to-fine sweep, rule for rule:
 
 Its depth goes on to the CPU's fill and integration unchanged.
 
-**Two submissions, split by data dependency.**
-1. The submit runs the coarse pass and the fine reference census. The coarse
-   pass searches every plane, and its small warp grid is projected at the
-   submit. The coarse depth (16 KB) is read back.
-2. On the ticks after the coarse depth arrives, the CPU computes, family by
-   family, the fine tile bands from that depth (in f64, as `plane_tiles`
-   does; one poll a family), then the fine grid nodes in f64 for the bands'
-   control planes only (about a third of the full grid), in slices of
-   `GRID_SLICE` projected nodes, one a poll. The work is cut by data, not by
-   a time budget: over the recording's 330 keyframes a sweep's longest call
-   is 1.1 ms median, 2.4 ms p99 and 2.8 ms max on one x86 core (the submit's
-   image copies and halving are the longest), under the CPU-only node's
-   3.3 ms tick p99. After the last slice the second submission runs the fine costs, the
+**Two submissions, the CPU's share cut by data.** `submit` only copies the
+views. Each later poll (one a tick) does one step:
+1. On a new calibration, the fine level's rays: the CPU sweep's f64
+   unprojection, 40 rows a poll.
+2. Each view halved for the coarse pass; then the level buffers and textures,
+   one allocation a poll (on the first sweep, or a new size).
+3. The coarse pass, submitted. It searches every plane, and its small warp
+   grid is projected here.
+4. The fine reference census, submitted, and the coarse depth (16 KB) read
+   back.
+5. Once the coarse depth arrives, family by family: the fine tile bands from
+   that depth (in f64, as `plane_tiles` does), then the fine grid nodes in
+   f64 for the bands' control planes only (about a third of the full grid),
+   in slices of `GRID_SLICE` projected nodes.
+6. After the last slice, the second submission: the fine costs, the
    aggregation, the pick and the output. The depth (770 KB) is read back.
 
-So a keyframe's depth comes 17 polls after its submit (median, 26 max; one
-tick each: the coarse depth, a poll per family's bands, a poll per grid
-slice, the depth),
-and `SweepCost` reports the polls and the longest call. The tick never waits
-on the GPU, except in the whole-keyframe mode (`budget_ms` 0), which waits as
-it does for its CPU work.
+On one x86 core a sweep's longest step is about 1 ms (`SweepCost`:
+`max_call_ms`, `step_max_ms`, `polls`), and a keyframe's depth comes 21
+polls after its submit. The tick never waits on the GPU, except in the
+whole-keyframe mode (`budget_ms` 0), which waits as it does for its CPU
+work.
 
 **Exact where the CPU is.**
 - The kernels compute in integers where the CPU does, including the margin
@@ -122,14 +123,23 @@ it does for its CPU work.
 **Two forms** (`gpu::SweepForm`), which give the same depth:
 - `Fragment` (the default): textures in and render targets out, through
   Daedalus's `FragmentPass`. Each keyframe's planes go into atlases with a
-  cell per group of four planes, so each family is three passes (warp, census
-  distance, box cost).
+  cell per group of four planes, a plane a channel (the views' warped
+  samples, their seen bits, the census distances), so one texel read serves
+  four planes. Each family is three passes (warp, census distance, box cost),
+  and each draws only the 16-pixel tiles whose bands meet the cell's planes
+  (`FragmentRects`); nothing reads the rest.
 - `Compute`: one fused kernel per plane over storage buffers, with the warp
-  and census in workgroup memory.
+  and census in workgroup memory. On V3D its second submission blocks 87 ms
+  in the driver's `vkQueueSubmit`, so fragment is V3D's only form; compute
+  stays for desktop and Mali.
 
-The aggregation, the pick and the output are compute kernels in both. V3D runs
-fragment passes several times faster than buffer compute, so fragment is its
-form.
+The aggregation, the pick and the output are compute kernels in both. The
+aggregation has two kernels with the same values (`gpu::SgmKernel`), picked
+per device by measured cost (`SgmKernel::for_device`): `Lanes`, a workgroup a
+line and an invocation a plane with a barrier a pixel (desktop: 5 ms a
+keyframe against 36), and `Lines`, an invocation a line with its path values
+in private memory and no barrier (V3D, whose workgroup memory is general
+memory: 0.77 s against 2.86 s).
 
 **Gate** against the CPU sweep, x86, RADV, both forms identical:
 - Depth within one plane step: 100.000% of the CPU's valid pixels (8,294,368 of
@@ -141,12 +151,20 @@ form.
   0.9 cm / 93%).
 
 `tests/backend_conformance.rs` holds the sweep to the CPU on every adapter
-(`gpu-fragment` and `gpu-compute` cells). `dense_map_replay --backend gpu
-[--compare-sweep] [--gpu-form fragment|compute] [--gpu-profile]` runs it on a
-recording.
+(`gpu-fragment`, `gpu-compute` and `gpu-fragment-lines` cells).
+`dense_map_replay --backend gpu [--compare-sweep] [--gpu-form fragment|compute]
+[--gpu-sgm lanes|lines] [--gpu-profile] [--pipeline-cache DIR]` runs it on a
+recording; the profile times each pass.
 
-**Cost per keyframe** (the first 600 frames of the recording, medians after
-the first four keyframes, box under load):
+**Pipelines.** Each shader source is parsed once for all its entry points,
+and every compute pipeline uses the disk pipeline cache the engine installed
+(`EngineConfig::with_gpu_pipeline_cache`; `--pipeline-cache DIR` on the
+benches). The node builds the sweep's pipelines on its first tick and the
+volume's on the next.
+
+**Cost per keyframe** (M1: the first 600 frames of the recording, medians
+after the first four keyframes, box under load; the cost passes have halved
+since):
 
 | | RADV RX 6800 XT, fragment | RADV, compute | RTX 4060, fragment | RTX 4060, compute |
 |---|---|---|---|---|
@@ -179,15 +197,17 @@ With `backend: gpu` the volume moves to the GPU too (`gpu::GpuTsdf`,
   mesh, `MeshExtractor::reads` lists what the extraction will read: the
   blocks it rebuilds (the changed ones and their neighbours), whole, and of
   their other neighbours only the seam voxels their padded neighbourhoods
-  reach (one layer below a block, two above). A small GPU pass packs those
-  into one buffer and it is read back (`MeshStage::Load`). The CPU writes
-  them into its volume a slice a tick (`LOAD_BLOCKS` blocks' worth), and the
+  reach (one layer below a block, two above), listed as each seam block's
+  reach mask (`MeshReads::seams`). A small GPU pass packs the blocks and the
+  seams' voxels (`MeshReads::seam_voxels`, enumerated on the GPU from the
+  mask) into one buffer, read back a piece of about 64 blocks a tick
+  (`MeshStage::Load`) and written into the CPU volume as each arrives. The
   voxels are dropped once the mesh is done (`drop_voxels`).
-- **Pages, not a cap.** The GPU volume is kept in pages of 32768 blocks
-  (`gpu::PAGE_BLOCKS`): a 4096² atlas or 128 MiB of buffer, within every
-  target device's limits (V3D's 4096 included). The last page grows as blocks
-  are allocated, then the next one starts, so the GPU holds any volume the CPU
-  does and the output never depends on the device.
+- **Pages, not a cap.** The GPU volume is kept in pages of 4096 blocks
+  (`gpu::PAGE_BLOCKS`): a 4096x512 atlas or 16 MiB of buffer, within every
+  target device's limits (V3D's 4096 included), each made whole on the tick
+  a keyframe first reaches it (never grown or copied). The GPU holds any
+  volume the CPU does, and the output never depends on the device.
 - **Two forms, the same codes** (`SweepForm`):
   - `Fragment` (the default): rgba16uint atlas pages holding the CPU's four
     codes, a block a 64x8 tile, 64 to a row. Per page, one
