@@ -171,6 +171,34 @@ fn matching_matches_opencv() {
     assert_eq!(lines, 11 * Route::all().len());
 }
 
+/// The two nearest of 256-bit rows (the vector routes' one-pass kernels)
+/// match the scalar route on every query, ties included: rows masked to a
+/// few bits repeat distances, and the train count is not a multiple of the
+/// kernels' step.
+#[test]
+fn two_nearest_of_four_word_rows_match_scalar() {
+    let mask = |rows: Vec<Vec<u8>>, m: u8| -> Vec<Vec<u8>> {
+        rows.into_iter()
+            .map(|r| r.into_iter().map(|b| b & m).collect())
+            .collect()
+    };
+    for (m, seed) in [(0xff, 41), (0x11, 43), (0x01, 45)] {
+        let query = pack(&mask(binary(37, 32, seed, None, 0), m));
+        let train = pack(&mask(binary(203, 32, seed + 1, None, 0), m));
+        let run = |route| {
+            let mut knn = KnnMatches::default();
+            BruteForceMatcher::new(false)
+                .knn_match_hamming_routed(&query, &train, 2, &mut knn, route)
+                .unwrap();
+            knn_pairs(&knn)
+        };
+        let want = run(Route::Scalar);
+        for route in Route::all() {
+            assert_eq!(run(route), want, "mask {m:#x} ({route:?})");
+        }
+    }
+}
+
 #[test]
 fn ratio_test_keeps_distinct_nearest_matches() {
     let rows: Vec<Vec<u8>> = [0x00u8, 0x0F, 0xFF]

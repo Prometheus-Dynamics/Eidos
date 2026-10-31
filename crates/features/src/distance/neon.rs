@@ -3,9 +3,9 @@
 //! 4-lane partials for L2 (separate multiplies and adds).
 
 use core::arch::aarch64::{
-    uint8x16_t, vaddlvq_u8, vaddq_f32, vaddq_u8, vaddvq_u16, vcntq_u8, vdupq_n_f32, vdupq_n_u8,
-    veorq_u8, vld1q_f32, vld1q_u8, vmulq_f32, vpaddlq_u8, vpaddlq_u16, vpaddq_u8, vst1q_f32,
-    vst1q_u32, vsubq_f32,
+    uint8x16_t, vaddlvq_u8, vaddq_f32, vaddq_u8, vaddvq_u16, vcltq_u32, vcntq_u8, vdupq_n_f32,
+    vdupq_n_u8, vdupq_n_u32, veorq_u8, vld1q_f32, vld1q_u8, vmaxvq_u32, vmulq_f32, vpaddlq_u8,
+    vpaddlq_u16, vpaddq_u8, vst1q_f32, vst1q_u32, vsubq_f32,
 };
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
@@ -148,22 +148,49 @@ unsafe fn top2_words4_neon(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
         unsafe { vld1q_u8(words.as_ptr() as *const u8) }
     };
     let (q0, q1) = (load(&query[..2]), load(&query[2..4]));
-    let (mut first, mut second) = (NONE, NONE);
-    for (row, t) in train.chunks_exact(4).enumerate() {
-        // Each byte of the sum is at most 16; the widening add gives the row's count.
-        let bytes = vaddq_u8(
+    // Each byte of the sum is at most 16.
+    let counts = |t: &[u64]| {
+        vaddq_u8(
             vcntq_u8(veorq_u8(q0, load(&t[..2]))),
-            vcntq_u8(veorq_u8(q1, load(&t[2..]))),
-        );
-        let d = u32::from(vaddlvq_u8(bytes));
-        if d < second.0 {
-            if d < first.0 {
-                second = first;
-                first = (d, row as u32);
+            vcntq_u8(veorq_u8(q1, load(&t[2..4]))),
+        )
+    };
+    let mut top = [NONE, NONE];
+    let keep = |top: &mut [(u32, u32); 2], d: u32, row: usize| {
+        if d < top[1].0 {
+            if d < top[0].0 {
+                top[1] = top[0];
+                top[0] = (d, row as u32);
             } else {
-                second = (d, row as u32);
+                top[1] = (d, row as u32);
             }
         }
+    };
+    // Four rows a step: their counts summed pairwise into one lane each (at
+    // most 64 per byte after two byte-pair sums, then widened), compared
+    // with the second nearest at once; only a step with a row below it
+    // updates the two, row by row in order as the one-row loop would.
+    let mut blocks = train.chunks_exact(16);
+    let mut row = 0;
+    for block in &mut blocks {
+        let pairs = vpaddq_u8(
+            vpaddq_u8(counts(&block[..4]), counts(&block[4..8])),
+            vpaddq_u8(counts(&block[8..12]), counts(&block[12..])),
+        );
+        let sums = vpaddlq_u16(vpaddlq_u8(pairs));
+        if vmaxvq_u32(vcltq_u32(sums, vdupq_n_u32(top[1].0))) != 0 {
+            let mut lanes = [0u32; 4];
+            // SAFETY: `lanes` holds four `u32`.
+            unsafe { vst1q_u32(lanes.as_mut_ptr(), sums) };
+            for (k, &d) in lanes.iter().enumerate() {
+                keep(&mut top, d, row + k);
+            }
+        }
+        row += 4;
     }
-    [first, second]
+    for t in blocks.remainder().chunks_exact(4) {
+        keep(&mut top, u32::from(vaddlvq_u8(counts(t))), row);
+        row += 1;
+    }
+    top
 }
