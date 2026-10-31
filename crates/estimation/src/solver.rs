@@ -23,11 +23,11 @@
 //! every buffer is reused, so repeated solves of a problem of the same
 //! shape allocate nothing.
 
-use crate::factors::{Linearization, linearize};
+use crate::factors::{Linearization, Reprojected, linearize, linearize_reprojection};
 use crate::graph::{FactorGraph, FactorKind, Variable};
 use crate::linalg::Ordering;
 use crate::linalg::block::{BlockCholesky, Slot};
-use crate::linalg::kernels::{add_jtj, add_jtr};
+use crate::linalg::kernels::{add_jtj, add_jtj_lower, add_jtr};
 use crate::linalg::small::cholesky_lower;
 use eidos_calibration::se3_retract;
 #[allow(unused_imports)]
@@ -237,8 +237,8 @@ pub struct Solver {
     dims: Vec<usize>,
     edges: Vec<(usize, usize)>,
     slots: Vec<FactorSlots>,
-    // Eliminated landmarks: H_ll, its saved copy, g_l, H_ll^-1 and the
-    // pose-landmark blocks (6x3, row-major) with their H_pl H_ll^-1.
+    // Eliminated landmarks: H_ll, g_l, H_ll^-1 and the pose-landmark
+    // blocks (6x3, row-major).
     landmarks: usize,
     lm_h: Vec<[f64; 9]>,
     lm_g: Vec<[f64; 3]>,
@@ -247,11 +247,13 @@ pub struct Solver {
     lm_edge_ptr: Vec<usize>,
     edge_pose: Vec<usize>,
     edge_h: Vec<[f64; 18]>,
-    edge_y: Vec<[f64; 18]>,
-    /// The same blocks transposed (3x6, row-major), so the Schur products
-    /// run along contiguous rows.
-    edge_ht: Vec<[f64; 18]>,
-    edge_yt: Vec<[f64; 18]>,
+    /// One landmark's `H_pl H_ll^-1` blocks, and those and its `H_pl`
+    /// transposed (3x6, row-major) so the Schur products run along
+    /// contiguous rows: scratch for the landmark being eliminated, sized
+    /// for the landmark with the most poses.
+    landmark_y: Vec<[f64; 18]>,
+    landmark_yt: Vec<[f64; 18]>,
+    landmark_ht: Vec<[f64; 18]>,
     pairs: Vec<(usize, usize)>,
     /// With eliminated landmarks and at most [`SLOT_TABLE_BLOCKS`] system
     /// blocks: `slot(a, b)` of every block pair (`a * n + b`), packed as the
@@ -264,10 +266,11 @@ pub struct Solver {
     step: Vec<f64>,
     trial_poses: Vec<eidos_calibration::Se3Transform>,
     trial_landmarks: Vec<[f64; 3]>,
-    /// Each enabled factor's linearization (with Jacobians) at the accepted
-    /// values, and at the trial values of the step being tried.
-    lin: Vec<Option<Linearization>>,
-    trial_lin: Vec<Option<Linearization>>,
+    /// Each factor's linearization (with Jacobians) at the accepted values,
+    /// and at the trial values of the step being tried, with whether it is
+    /// valid (enabled and evaluated).
+    lin: Linearizations,
+    trial_lin: Linearizations,
     history: Vec<IterationRecord>,
     /// The solve begun and not yet finished or dropped (see `resume`).
     run: Option<Run>,
@@ -320,6 +323,7 @@ impl Solver {
             &graph.poses,
             &graph.landmarks,
             &graph.cameras,
+            true,
             &mut self.lin,
         );
         let lm = config.method == Method::LevenbergMarquardt;
@@ -429,11 +433,14 @@ impl Solver {
             let predicted = self.predicted_decrease(lambda);
             let (step_norm, state_norm) = self.retract(graph);
             record.step_norm = step_norm;
+            // The solve's last step needs only the cost at the trial: no
+            // linearization follows it.
             let (trial_cost, trial_invalid) = linearize_into(
                 &graph.factors,
                 &self.trial_poses,
                 &self.trial_landmarks,
                 &graph.cameras,
+                report.iterations < config.max_iterations,
                 &mut self.trial_lin,
             );
             record.trial_cost = trial_cost;
@@ -664,12 +671,18 @@ impl Solver {
         self.lm_step.resize(l, [0.0; 3]);
         self.edge_h.clear();
         self.edge_h.resize(e, [0.0; 18]);
-        self.edge_y.clear();
-        self.edge_y.resize(e, [0.0; 18]);
-        self.edge_ht.clear();
-        self.edge_ht.resize(e, [0.0; 18]);
-        self.edge_yt.clear();
-        self.edge_yt.resize(e, [0.0; 18]);
+        let most = (0..l)
+            .map(|l| self.lm_edge_ptr[l + 1] - self.lm_edge_ptr[l])
+            .max()
+            .unwrap_or(0);
+        for scratch in [
+            &mut self.landmark_y,
+            &mut self.landmark_yt,
+            &mut self.landmark_ht,
+        ] {
+            scratch.clear();
+            scratch.resize(most, [0.0; 18]);
+        }
         false
     }
 
@@ -725,56 +738,39 @@ impl Solver {
         self.lm_g.fill([0.0; 3]);
         self.edge_h.fill([0.0; 18]);
         let lins = core::mem::take(&mut self.lin);
+        let (mut reprojection, mut general) = (0, 0);
         for (f, factor) in graph.factors.iter().enumerate() {
-            if !factor.enabled {
-                continue;
-            }
-            let Some(lin) = &lins[f] else {
-                continue;
+            // The pools are walked in factor order, as `linearize_into`
+            // fills them.
+            let compact = matches!(factor.kind, FactorKind::Reprojection { .. });
+            let at = if compact {
+                &mut reprojection
+            } else {
+                &mut general
             };
-            let w = factor.loss.evaluate(lin.squared_norm())[1];
-            if w <= 0.0 {
+            let k = *at;
+            *at += 1;
+            if !lins.valid[f] {
                 continue;
             }
-            let slots = self.slots[f];
-            let vars = factor.variables();
-            let rows = lin.dim;
-            for v in 0..2 {
-                let Some(var) = vars[v] else { continue };
-                let d = var.dim();
-                let jac = &lin.jacobians[v];
-                match slots.diag[v] {
-                    Dest::None | Dest::Edge(_) => {}
-                    Dest::System(slot, offset) => {
-                        add_jtr(rows, d, w, jac, &lin.residual, &mut self.gradient[offset..]);
-                        let values = &mut self.system.values_mut()[slot.offset..];
-                        add_jtj(rows, d, d, w, jac, jac, values, false);
-                    }
-                    Dest::Landmark(l) => {
-                        add_jtr(rows, 3, w, jac, &lin.residual, &mut self.lm_g[l]);
-                        add_jtj(rows, 3, 3, w, jac, jac, &mut self.lm_h[l], false);
-                    }
+            if compact {
+                let lin = &lins.reprojections[k];
+                let w = factor.loss.evaluate(lin.squared_norm())[1];
+                if w > 0.0 {
+                    let vars = factor.variables();
+                    self.accumulate(f, vars, 2, w, &lin.residual, &lin.pose, &lin.point);
                 }
-            }
-            if let [Some(a), Some(b)] = vars {
-                let (da, db) = (a.dim(), b.dim());
-                let (ja, jb) = (&lin.jacobians[0], &lin.jacobians[1]);
-                match slots.off {
-                    Dest::None | Dest::Landmark(_) => {}
-                    Dest::System(slot, _) => {
-                        let values = &mut self.system.values_mut()[slot.offset..];
-                        add_jtj(rows, da, db, w, ja, jb, values, slot.transposed);
-                    }
-                    Dest::Edge(e) => {
-                        add_jtj(rows, 6, 3, w, ja, jb, &mut self.edge_h[e], false);
-                    }
+            } else {
+                let lin = &lins.general[k];
+                let w = factor.loss.evaluate(lin.squared_norm())[1];
+                if w > 0.0 {
+                    let vars = factor.variables();
+                    let [ja, jb] = &lin.jacobians;
+                    self.accumulate(f, vars, lin.dim, w, &lin.residual, ja, jb);
                 }
             }
         }
         self.lin = lins;
-        for (ht, h) in self.edge_ht.iter_mut().zip(&self.edge_h) {
-            *ht = transpose_6x3(h);
-        }
         // Marquardt's scaling from the undamped diagonal.
         for b in 0..self.dims.len() {
             let offset = self.system.offset(b);
@@ -783,6 +779,64 @@ impl Solver {
             }
         }
         self.system.save();
+    }
+
+    /// Adds factor `f`'s `w J^T J` and `w J^T r` to the system, from its
+    /// residual of `rows` rows and its Jacobian blocks for each variable.
+    fn accumulate<const CA: usize, const CB: usize>(
+        &mut self,
+        f: usize,
+        vars: [Option<Variable>; 2],
+        rows: usize,
+        w: f64,
+        residual: &[f64],
+        ja: &[[f64; CA]],
+        jb: &[[f64; CB]],
+    ) {
+        let slots = self.slots[f];
+        for v in 0..2 {
+            let Some(var) = vars[v] else { continue };
+            let d = var.dim();
+            match slots.diag[v] {
+                Dest::None | Dest::Edge(_) => {}
+                Dest::System(slot, offset) => {
+                    let gradient = &mut self.gradient[offset..];
+                    // The factorization reads a diagonal block's lower
+                    // triangle only.
+                    let values = &mut self.system.values_mut()[slot.offset..];
+                    if v == 0 {
+                        add_jtr(rows, d, w, ja, residual, gradient);
+                        add_jtj_lower(rows, d, w, ja, values);
+                    } else {
+                        add_jtr(rows, d, w, jb, residual, gradient);
+                        add_jtj_lower(rows, d, w, jb, values);
+                    }
+                }
+                Dest::Landmark(l) => {
+                    let (g, h) = (&mut self.lm_g[l], &mut self.lm_h[l]);
+                    if v == 0 {
+                        add_jtr(rows, 3, w, ja, residual, g);
+                        add_jtj(rows, 3, 3, w, ja, ja, h, false);
+                    } else {
+                        add_jtr(rows, 3, w, jb, residual, g);
+                        add_jtj(rows, 3, 3, w, jb, jb, h, false);
+                    }
+                }
+            }
+        }
+        if let [Some(a), Some(b)] = vars {
+            let (da, db) = (a.dim(), b.dim());
+            match slots.off {
+                Dest::None | Dest::Landmark(_) => {}
+                Dest::System(slot, _) => {
+                    let values = &mut self.system.values_mut()[slot.offset..];
+                    add_jtj(rows, da, db, w, ja, jb, values, slot.transposed);
+                }
+                Dest::Edge(e) => {
+                    add_jtj(rows, 6, 3, w, ja, jb, &mut self.edge_h[e], false);
+                }
+            }
+        }
     }
 
     fn max_gradient(&self) -> f64 {
@@ -841,8 +895,9 @@ impl Solver {
                                 + hp[x * 3 + 2] * inv[2][c];
                         }
                     }
-                    self.edge_y[e] = y;
-                    self.edge_yt[e] = transpose_6x3(&y);
+                    self.landmark_y[e - start] = y;
+                    self.landmark_yt[e - start] = transpose_6x3(&y);
+                    self.landmark_ht[e - start] = transpose_6x3(hp);
                     let offset = self.system.offset(self.edge_pose[e]);
                     let g = self.lm_g[l];
                     for x in 0..6 {
@@ -870,9 +925,21 @@ impl Solver {
                         // + ya2 hb2` as written out, along contiguous rows
                         // of the transposed blocks.
                         let t = &mut self.system.values_mut()[slot.offset..slot.offset + 36];
-                        if slot.transposed {
+                        if ea == eb {
+                            // A diagonal block: its lower triangle, which is
+                            // all the factorization reads.
+                            let (ya, hbt) =
+                                (&self.landmark_y[ea - start], &self.landmark_ht[eb - start]);
+                            for x in 0..6 {
+                                let (y0, y1, y2) = (ya[x * 3], ya[x * 3 + 1], ya[x * 3 + 2]);
+                                let row = &mut t[x * 6..x * 6 + 6];
+                                for c in 0..=x {
+                                    row[c] -= y0 * hbt[c] + y1 * hbt[6 + c] + y2 * hbt[12 + c];
+                                }
+                            }
+                        } else if slot.transposed {
                             // t[c][x] -= (Y_a H_b^T)[x][c]: rows of Y_a^T.
-                            let (yat, hb) = (&self.edge_yt[ea], &self.edge_h[eb]);
+                            let (yat, hb) = (&self.landmark_yt[ea - start], &self.edge_h[eb]);
                             for c in 0..6 {
                                 let (h0, h1, h2) = (hb[c * 3], hb[c * 3 + 1], hb[c * 3 + 2]);
                                 let row = &mut t[c * 6..c * 6 + 6];
@@ -882,7 +949,8 @@ impl Solver {
                             }
                         } else {
                             // t[x][c] -= (Y_a H_b^T)[x][c]: rows of H_b^T.
-                            let (ya, hbt) = (&self.edge_y[ea], &self.edge_ht[eb]);
+                            let (ya, hbt) =
+                                (&self.landmark_y[ea - start], &self.landmark_ht[eb - start]);
                             for x in 0..6 {
                                 let (y0, y1, y2) = (ya[x * 3], ya[x * 3 + 1], ya[x * 3 + 2]);
                                 let row = &mut t[x * 6..x * 6 + 6];
@@ -995,31 +1063,70 @@ fn transpose_6x3(m: &[f64; 18]) -> [f64; 18] {
     core::array::from_fn(|i| m[(i % 6) * 3 + i / 6])
 }
 
+/// Every factor's linearization, written in place step after step: the
+/// reprojections' compactly, the other factors' in full, each pool in
+/// factor order; and whether a factor holds one (it is enabled and could
+/// be evaluated).
+#[derive(Clone, Debug, Default)]
+struct Linearizations {
+    reprojections: Vec<Reprojected>,
+    general: Vec<Linearization>,
+    valid: Vec<bool>,
+}
+
 /// The cost and invalid count at the given values, as [`evaluate_cost`]
-/// gives them, and each enabled factor's linearization into `out` (`None`
-/// for a factor that cannot be evaluated or is disabled). The summation
-/// order is the factors' order, so the cost is the same bits.
+/// gives them, and each enabled factor's linearization into `out` (not
+/// valid for a factor that cannot be evaluated or is disabled), with its
+/// Jacobians when `jacobians` is set. The summation order is the factors'
+/// order, so the cost is the same bits.
 fn linearize_into(
     factors: &[crate::graph::Factor],
     poses: &[eidos_calibration::Se3Transform],
     landmarks: &[[f64; 3]],
     cameras: &[crate::graph::RigCamera],
-    out: &mut Vec<Option<Linearization>>,
+    jacobians: bool,
+    out: &mut Linearizations,
 ) -> (f64, usize) {
-    out.clear();
+    out.valid.clear();
+    out.valid.resize(factors.len(), false);
+    let (mut reprojection, mut general) = (0, 0);
     let mut cost = 0.0;
     let mut invalid = 0;
-    for factor in factors {
-        if !factor.enabled {
-            out.push(None);
-            continue;
-        }
-        let lin = linearize(factor, poses, landmarks, cameras, true);
-        match &lin {
-            Some(l) => cost += 0.5 * factor.loss.evaluate(l.squared_norm())[0],
+    for (factor, valid) in factors.iter().zip(&mut out.valid) {
+        // Each pool grows once per problem size; its entries are
+        // overwritten, not cleared.
+        let squared = if matches!(factor.kind, FactorKind::Reprojection { .. }) {
+            if reprojection == out.reprojections.len() {
+                out.reprojections.push(Reprojected::default());
+            }
+            let lin = &mut out.reprojections[reprojection];
+            reprojection += 1;
+            if !factor.enabled {
+                continue;
+            }
+            linearize_reprojection(factor, poses, landmarks, cameras, jacobians, lin)
+                .then(|| lin.squared_norm())
+        } else {
+            if general == out.general.len() {
+                out.general.push(Linearization::new(0));
+            }
+            let lin = &mut out.general[general];
+            general += 1;
+            if !factor.enabled {
+                continue;
+            }
+            linearize(factor, poses, landmarks, cameras, jacobians).map(|l| {
+                *lin = l;
+                lin.squared_norm()
+            })
+        };
+        match squared {
+            Some(squared) => {
+                cost += 0.5 * factor.loss.evaluate(squared)[0];
+                *valid = true;
+            }
             None => invalid += 1,
         }
-        out.push(lin);
     }
     (cost, invalid)
 }
