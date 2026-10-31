@@ -93,6 +93,15 @@ and its `with` closure must not reach the same key again.
   `eidos_core::x86_feature_detected!` answers either way.
 - NEON is the AArch64 baseline, so `neon` selects the NEON kernels on every
   AArch64 target, with or without `std`.
+- On 32-bit ARM Linux (`armv7-unknown-linux-musleabihf`, Cortex-A7 class)
+  the same `neon` feature selects the armv7 NEON kernels, chosen at run time:
+  `eidos_frame::armv7::available()` reads `HWCAP_NEON` once and caches it,
+  and `EIDOS_ARMV7_NEON=0` (with `std`) keeps them off. They are inline asm
+  (the toolchain has no stable 32-bit NEON intrinsics); single precision
+  runs on VFP, since ARMv7 NEON flushes subnormals. Bare-metal ARM targets
+  (`thumbv7em-none-eabihf`) stay scalar with `neon` on. Link with `rust-lld`
+  (`-C linker=rust-lld -C linker-flavor=ld.lld`); `scripts/qemu-arm.sh` runs
+  the tests under qemu-user.
 - The vector layer inlines into the kernels the same way in both builds
   (`scripts/check-inlined-intrinsics.sh`).
 
