@@ -87,6 +87,8 @@ struct GoodFeaturesScratch {
     candidates: Vec<u64>,
     /// Three rows' horizontal 3-maxima, ring-indexed, for the 3x3 peak test.
     row_max: Vec<f32>,
+    /// One row's peak flags (a byte per pixel, padded to whole words).
+    flags: Vec<u8>,
     /// The minimum-distance grid: first taken corner per cell, then a link
     /// per taken corner.
     cell_heads: Vec<u32>,
@@ -311,6 +313,20 @@ impl GoodFeatures {
     }
 }
 
+/// The largest value of `values` (`f32::MIN` when empty), from eight
+/// running maxima (the maximum does not depend on the order).
+fn max_of(values: &[f32]) -> f32 {
+    let mut lanes = [f32::MIN; 8];
+    let mut chunks = values.chunks_exact(8);
+    for chunk in &mut chunks {
+        for (lane, &v) in lanes.iter_mut().zip(chunk) {
+            *lane = lane.max(v);
+        }
+    }
+    let tail = chunks.remainder().iter().copied().fold(f32::MIN, f32::max);
+    lanes.into_iter().fold(tail, f32::max)
+}
+
 fn validate(config: GoodFeaturesConfig) -> EidosResult<()> {
     validate_block_size(config.block_size)?;
     if config.quality_level.is_nan() || config.quality_level <= 0.0 {
@@ -352,13 +368,14 @@ fn good_features(
         reach: _,
         candidates,
         row_max,
+        flags,
         cell_heads,
         links,
     } = scratch;
     let backend = response_map(image, config.block_size, measure, response, route, map)?;
     let (width, height) = (image.width(), image.height());
 
-    let max_value = map.iter().copied().fold(f32::MIN, f32::max);
+    let max_value = max_of(map);
     let threshold = (f64::from(max_value) * config.quality_level) as f32;
     // No pass zeroes the values under the threshold: a value above it is a
     // local maximum of the thresholded map exactly when it is one of the raw
@@ -367,14 +384,21 @@ fn good_features(
 
     // Local maxima: non-zero pixels equal to the maximum of their 3x3
     // neighbourhood (exact whatever the order of the `max`es), from each
-    // row's horizontal 3-maxima, three rows kept in a ring.
+    // row's horizontal 3-maxima, three rows kept in a ring. The test runs
+    // over a row into one flag byte per pixel (a loop the compiler
+    // vectorizes), and the flags are read eight at a time.
     candidates.clear();
     if width >= 3 && height >= 3 {
+        let n = width - 2;
         row_max.clear();
         row_max.resize(3 * width, 0.0);
+        flags.clear();
+        flags.resize(n.next_multiple_of(8), 0);
         let horizontal = |row: &[f32], out: &mut [f32]| {
-            for x in 1..width - 1 {
-                out[x] = row[x - 1].max(row[x]).max(row[x + 1]);
+            let (l, c, r) = (&row[..n], &row[1..][..n], &row[2..][..n]);
+            let out = &mut out[1..][..n];
+            for x in 0..n {
+                out[x] = l[x].max(c[x]).max(r[x]);
             }
         };
         for y in 0..2 {
@@ -389,13 +413,21 @@ fn good_features(
                 &map[(y + 1) * width..(y + 2) * width],
                 &mut row_max[next * width..(next + 1) * width],
             );
-            let ring = |k: usize| &row_max[(k % 3) * width..(k % 3 + 1) * width];
+            let ring = |k: usize| &row_max[(k % 3) * width + 1..][..n];
             let (above, centre, below) = (ring(y - 1), ring(y), ring(y + 1));
-            let row = &map[y * width..(y + 1) * width];
-            for x in 1..width - 1 {
+            let row = &map[y * width + 1..][..n];
+            let marks = &mut flags[..n];
+            for x in 0..n {
                 let value = row[x];
-                if value > threshold && value == above[x].max(centre[x]).max(below[x]) {
-                    candidates.push(sort_key(value, (y * width + x) as u32));
+                let peak = (value > threshold) & (value == above[x].max(centre[x]).max(below[x]));
+                marks[x] = u8::from(peak);
+            }
+            for (k, word) in flags.chunks_exact(8).enumerate() {
+                let mut bits = u64::from_le_bytes(word.try_into().expect("8 flags"));
+                while bits != 0 {
+                    let x = 1 + 8 * k + bits.trailing_zeros() as usize / 8;
+                    candidates.push(sort_key(map[y * width + x], (y * width + x) as u32));
+                    bits &= bits - 1;
                 }
             }
         }
