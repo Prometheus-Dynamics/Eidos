@@ -9,6 +9,7 @@
 //! | --- | --- | --- |
 //! | AVX2 with FMA, then SSE2 (runtime detected) | `x86` feature | `__m256i` / `__m128i` |
 //! | NEON | `neon` feature on aarch64 | `uint8x16_t` |
+//! | NEON (runtime detected) | `neon` feature on 32-bit ARM Linux | two `d` registers (`f64` pairs), asm per primitive |
 //! | `wide` | `simd` feature | `wide::u8x16` |
 //! | portable arrays | always | `[u8; 16]`, auto-vectorized by the compiler |
 //!
@@ -67,6 +68,8 @@
 
 use eidos_core::CvBackendKind;
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 mod array;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
@@ -1062,6 +1065,10 @@ pub fn dispatch<K: U8Kernel>(kernel: K) -> (K::Output, CvBackendKind) {
     };
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     return (neon::run(kernel), CvBackendKind::Neon);
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    if crate::armv7::available() {
+        return (armv7::run(kernel), CvBackendKind::NeonArmv7);
+    }
     #[cfg(all(feature = "simd", not(all(feature = "neon", target_arch = "aarch64"))))]
     return (
         kernel.run::<portable::WideU8>(),
@@ -1184,6 +1191,10 @@ pub(crate) fn for_each_backend<K: U8Kernel>(
     ));
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     results.push((CvBackendKind::Neon, neon::run(make())));
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    if crate::armv7::available() {
+        results.push((CvBackendKind::NeonArmv7, armv7::run(make())));
+    }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     results.extend(x86::run_each(make));
     results

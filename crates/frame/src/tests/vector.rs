@@ -123,12 +123,26 @@ fn dispatch_reports_the_backend_that_ran() {
         ));
     } else if cfg!(all(feature = "neon", target_arch = "aarch64")) {
         assert_eq!(backend, CvBackendKind::Neon);
+    } else if armv7_neon() {
+        assert_eq!(backend, CvBackendKind::NeonArmv7);
     } else if cfg!(feature = "simd") {
         assert_eq!(backend, CvBackendKind::PortableSimd);
     } else {
         assert_eq!(backend, CvBackendKind::ScalarSpecialized);
     }
     assert_eq!(AllOps(9).apply(Lane1(3), Lane1(10)), Lane1(7));
+}
+
+/// Whether this build and core run the armv7 NEON lanes.
+fn armv7_neon() -> bool {
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    {
+        crate::armv7::available()
+    }
+    #[cfg(not(all(feature = "neon", target_arch = "arm", target_os = "linux")))]
+    {
+        false
+    }
 }
 
 use crate::vector::{I16x, I32x};
