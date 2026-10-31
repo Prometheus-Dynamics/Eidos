@@ -22,7 +22,8 @@ use eidos_core::sync::{Arc, AtomicU64, Ordering};
 
 use eidos_core::CvBackendKind;
 
-const KINDS: [CvBackendKind; 9] = [
+/// Every kind, in id order (`kind as usize` indexes the counts).
+const KINDS: [CvBackendKind; 11] = [
     CvBackendKind::Unknown,
     CvBackendKind::Scalar,
     CvBackendKind::ScalarSpecialized,
@@ -32,6 +33,8 @@ const KINDS: [CvBackendKind; 9] = [
     CvBackendKind::X86Avx2,
     CvBackendKind::Neon,
     CvBackendKind::PortableSimd,
+    CvBackendKind::Rvv,
+    CvBackendKind::NeonArmv7,
 ];
 
 /// Output pixels written per backend during one operation call.
@@ -220,5 +223,33 @@ impl TallyContext {
         let value = work();
         CURRENT.with(|current| *current.borrow_mut() = outer);
         value
+    }
+}
+
+/// Fails to compile when a kind is added without a slot in [`KINDS`].
+#[cfg(test)]
+const fn kind_slot(kind: CvBackendKind) -> usize {
+    match kind {
+        CvBackendKind::Unknown
+        | CvBackendKind::Scalar
+        | CvBackendKind::ScalarSpecialized
+        | CvBackendKind::X86Sse2
+        | CvBackendKind::X86Ssse3
+        | CvBackendKind::X86Sse41
+        | CvBackendKind::X86Avx2
+        | CvBackendKind::Neon
+        | CvBackendKind::PortableSimd
+        | CvBackendKind::Rvv
+        | CvBackendKind::NeonArmv7 => kind as usize,
+    }
+}
+
+#[cfg(test)]
+mod kind_table_tests {
+    #[test]
+    fn every_kind_has_its_slot() {
+        for (slot, kind) in super::KINDS.into_iter().enumerate() {
+            assert_eq!(super::kind_slot(kind), slot);
+        }
     }
 }
