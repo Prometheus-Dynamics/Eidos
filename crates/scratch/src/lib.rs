@@ -12,7 +12,12 @@
 
 extern crate alloc;
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 mod neon;
 mod owners;
 /// `alloc`'s names for the `no_std` build (this crate does not depend on

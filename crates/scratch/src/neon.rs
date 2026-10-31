@@ -1,18 +1,44 @@
 #![allow(unsafe_code)]
 
+#[cfg(target_arch = "arm")]
+use crate::armv7::{uint8x16_t, vld1q_u8, vmaxvq_u8, vminvq_u8};
 #[allow(unused_imports)]
 use crate::prelude::*;
+#[cfg(target_arch = "aarch64")]
 use core::arch::aarch64::{uint8x16_t, vld1q_u8, vmaxvq_u8, vminvq_u8};
 
+/// Whether the kernels may run: always on aarch64, on 32-bit ARM when the
+/// core has NEON. Each entry returns `None` (not handled) otherwise.
+#[inline(always)]
+fn ready() -> bool {
+    #[cfg(target_arch = "arm")]
+    {
+        crate::armv7::available()
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        true
+    }
+}
+
 pub(crate) fn bitset_row_has_any_set(width: usize, row: &[u8]) -> Option<bool> {
+    if !ready() {
+        return None;
+    }
     Some(unsafe { bitset_row_has_any_set_neon(width, row) })
 }
 
 pub(crate) fn bitset_row_all_set(width: usize, row: &[u8]) -> Option<bool> {
+    if !ready() {
+        return None;
+    }
     Some(unsafe { bitset_row_all_set_neon(width, row) })
 }
 
 pub(crate) fn bitset_row_first_set(width: usize, row: &[u8]) -> Option<Option<usize>> {
+    if !ready() {
+        return None;
+    }
     Some(unsafe { bitset_row_first_set_neon(width, row) })
 }
 
@@ -175,6 +201,9 @@ mod tests {
 
     #[test]
     fn neon_bitset_row_queries_match_scalar_oracles_for_tail_widths() {
+        if !ready() {
+            return;
+        }
         for width in [
             0usize, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1920,
         ] {
