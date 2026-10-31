@@ -205,6 +205,62 @@ fn region_corners_are_the_full_frames_inside_the_rectangle() {
     }
 }
 
+/// The bound that limits a region's map changes nothing: the same corners
+/// with the same responses as the whole rectangle's map, for rectangles
+/// and thresholds where it cuts the map short, skips it, or keeps it all.
+#[test]
+fn bounded_region_corners_match_the_whole_rectangles() {
+    let (w, h) = (161, 121);
+    let mut img = scene(w, h, 9);
+    // A flat band with faint noise, where most rectangles have no corner.
+    for y in 60..h {
+        for x in 0..w {
+            img[y * w + x] = 120 + ((x * 7 + y * 13) % 3) as u8;
+        }
+    }
+    let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+    let mut gftt = GoodFeatures::new(GoodFeaturesConfig {
+        max_corners: 0,
+        quality_level: 1e-6,
+        min_distance: 0.0,
+        ..GoodFeaturesConfig::default()
+    });
+    let mut all = Vec::new();
+    gftt.detect(image, &mut all).unwrap();
+    let (mut found_any, mut empty) = (false, false);
+    for threshold in [
+        0.0,
+        all[all.len() / 2].response,
+        all[all.len() / 8].response,
+        all[0].response,
+    ] {
+        for rect in [
+            (0, 0, 32, 32),
+            (32, 0, 128, 32),
+            (0, 32, 161, 64),
+            (40, 50, 72, 90),
+            (96, 64, 200, 200),
+            (130, 90, 161, 121),
+            (5, 100, 9, 104),
+        ] {
+            let (mut bounded, mut whole) = (Vec::new(), Vec::new());
+            gftt.detect_region_with(image, rect, threshold, true, &mut bounded)
+                .unwrap();
+            gftt.detect_region_with(image, rect, threshold, false, &mut whole)
+                .unwrap();
+            let key = |k: &KeyPoint| (k.x.to_bits(), k.y.to_bits(), k.response.to_bits());
+            assert_eq!(
+                bounded.iter().map(key).collect::<Vec<_>>(),
+                whole.iter().map(key).collect::<Vec<_>>(),
+                "{rect:?} at {threshold}"
+            );
+            found_any |= !whole.is_empty();
+            empty |= whole.is_empty();
+        }
+    }
+    assert!(found_any && empty);
+}
+
 /// `cornerSubPix` against OpenCV for both windows (`data/subpix.txt`), and
 /// `getRectSubPix` patches.
 #[test]

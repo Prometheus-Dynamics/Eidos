@@ -21,7 +21,10 @@ use crate::grey_dimensions;
 use alloc::vec::Vec;
 use eidos_frame::BorrowedLuma;
 
-use crate::response::{CornerMeasure, ResponseScratch, response_map, validate_block_size};
+use crate::response::{
+    CornerMeasure, ReachScratch, ResponseScratch, min_eigen_map, min_eigen_reach, response_map,
+    validate_block_size,
+};
 use crate::route::Route;
 use crate::{EidosResult, KeyPoint};
 #[allow(unused_imports)]
@@ -77,6 +80,8 @@ struct GoodFeaturesScratch {
     map: Vec<f32>,
     /// The response of the last [`GoodFeatures::detect_region`] rectangle.
     region_map: Vec<f32>,
+    /// The bound [`GoodFeatures::detect_region`] limits its map with.
+    reach: ReachScratch,
     /// Candidates as sort keys: the response's order-preserving bits, then
     /// the pixel index.
     candidates: Vec<u64>,
@@ -173,12 +178,29 @@ impl GoodFeatures {
     /// caller takes it from a full-frame detection, so every rectangle is
     /// judged alike), and neither `max_corners` nor `min_distance` applies.
     /// Only a margin of four pixels around the rectangle is read, so each
-    /// response is the full frame's.
+    /// response is the full frame's. With the minimum eigenvalue at block
+    /// size 3, a cheap `f32` bound first finds the last column and row
+    /// whose response can exceed `threshold`, and the response map stops
+    /// there (the rectangle's top-left and so every value before it are
+    /// unchanged; a rectangle no pixel of which can pass costs only the
+    /// bound).
     pub fn detect_region(
         &mut self,
         image: BorrowedLuma<'_>,
         rect: (usize, usize, usize, usize),
         threshold: f32,
+        out: &mut Vec<KeyPoint>,
+    ) -> EidosResult<()> {
+        self.detect_region_with(image, rect, threshold, true, out)
+    }
+
+    /// [`detect_region`](Self::detect_region), with or without the bound.
+    pub(crate) fn detect_region_with(
+        &mut self,
+        image: BorrowedLuma<'_>,
+        rect: (usize, usize, usize, usize),
+        threshold: f32,
+        bounded: bool,
         out: &mut Vec<KeyPoint>,
     ) -> EidosResult<()> {
         const MARGIN: usize = 4;
@@ -192,8 +214,18 @@ impl GoodFeatures {
         let (sx0, sy0) = (x0.saturating_sub(MARGIN), y0.saturating_sub(MARGIN));
         let (sx1, sy1) = ((x1 + MARGIN).min(width), (y1 + MARGIN).min(height));
         let (sw, sh) = (sx1 - sx0, sy1 - sy0);
+        // The pixels a corner can sit on (one in from the border).
+        let (cx0, cy0) = (x0.max(1), y0.max(1));
+        let (cx1, cy1) = (
+            x1.min(width.saturating_sub(1)),
+            y1.min(height.saturating_sub(1)),
+        );
+        if cx0 >= cx1 || cy0 >= cy1 {
+            return Ok(());
+        }
         let stride = image.stride();
-        let sub = BorrowedLuma::grey(&image.data()[sy0 * stride + sx0..], sw, sh, stride)?;
+        let data = &image.data()[sy0 * stride + sx0..];
+        let sub = BorrowedLuma::grey(data, sw, sh, stride)?;
         let measure = if self.config.use_harris {
             CornerMeasure::Harris {
                 k: self.config.harris_k,
@@ -203,25 +235,49 @@ impl GoodFeatures {
         };
         let scratch = &mut self.scratch;
         let block = self.config.block_size;
-        response_map(
-            sub,
-            block,
-            measure,
-            &mut scratch.response,
-            Route::best(),
-            &mut scratch.region_map,
-        )?;
+        // The last column and row a corner can sit on, and the map's extent:
+        // a response is the full rectangle's up to three pixels in from a
+        // cut edge, and the 3x3 peak test reads one past the corner.
+        let bounded_path = bounded && block == 3 && measure == CornerMeasure::MinEigenValue;
+        let (last_x, last_y, mw, mh) = if bounded_path {
+            let window = (cx0 - sx0, cy0 - sy0, cx1 - sx0, cy1 - sy0);
+            match min_eigen_reach(sub, window, threshold, &mut scratch.reach, Route::best()) {
+                None => return Ok(()),
+                Some((rx, ry)) => (sx0 + rx, sy0 + ry, (rx + 4).min(sw), (ry + 4).min(sh)),
+            }
+        } else {
+            (cx1 - 1, cy1 - 1, sw, sh)
+        };
+        if bounded_path {
+            min_eigen_map(
+                sub,
+                (mw, mh),
+                &mut scratch.reach,
+                &mut scratch.response,
+                Route::best(),
+                &mut scratch.region_map,
+            );
+        } else {
+            response_map(
+                sub,
+                block,
+                measure,
+                &mut scratch.response,
+                Route::best(),
+                &mut scratch.region_map,
+            )?;
+        }
         let map = &scratch.region_map;
-        for y in y0.max(1)..y1.min(height - 1) {
+        for y in cy0..=last_y {
             let sy = y - sy0;
-            for x in x0.max(1)..x1.min(width - 1) {
+            for x in cx0..=last_x {
                 let sx = x - sx0;
-                let value = map[sy * sw + sx];
+                let value = map[sy * mw + sx];
                 if value <= threshold {
                     continue;
                 }
                 let is_max = (sy - 1..=sy + 1).all(|yy| {
-                    map[yy * sw + sx - 1..=yy * sw + sx + 1]
+                    map[yy * mw + sx - 1..=yy * mw + sx + 1]
                         .iter()
                         .all(|&v| v <= value)
                 });
@@ -293,6 +349,7 @@ fn good_features(
         response,
         map,
         region_map: _,
+        reach: _,
         candidates,
         row_max,
         cell_heads,

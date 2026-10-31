@@ -59,6 +59,174 @@ pub(crate) struct ResponseScratch {
     column_sums: [Vec<f64>; 3],
 }
 
+/// Buffers of [`min_eigen_reach`]: the derivative products of the image's
+/// rows it computed, which [`min_eigen_map`] then reuses.
+#[derive(Debug, Default)]
+pub(crate) struct ReachScratch {
+    /// The products of every row, row-major per product; a row is valid
+    /// once `done` says so.
+    cov: [Vec<f32>; 3],
+    done: Vec<bool>,
+    /// One row's vertical 3-sums per product.
+    column: [Vec<f32>; 3],
+    /// One row's bounds.
+    bound: Vec<f32>,
+}
+
+impl ReachScratch {
+    /// Products of row `y` of `image` (the image the buffers were last
+    /// sized for), computed once.
+    fn products(&mut self, image: BorrowedLuma<'_>, y: usize, route: Route) {
+        if self.done[y] {
+            return;
+        }
+        let (width, height) = (image.width(), image.height());
+        let rows = [
+            image.line(reflect101(y as isize - 1, height)),
+            image.line(y),
+            image.line(reflect101(y as isize + 1, height)),
+        ];
+        let [cxx, cxy, cyy] = &mut self.cov;
+        let span = y * width..(y + 1) * width;
+        cov_row(
+            rows,
+            derivative_scale(3),
+            [
+                &mut cxx[span.clone()],
+                &mut cxy[span.clone()],
+                &mut cyy[span],
+            ],
+            route,
+        );
+        self.done[y] = true;
+    }
+}
+
+/// The margin [`min_eigen_reach`] adds to its `f32` responses, as a
+/// fraction of the trace and as an absolute term. The `f32` box sums and
+/// eigenvalue differ from the exact path's (`f64` running sums rounded to
+/// `f32`, then the same eigenvalue) by under `16 * 2^-24` of the trace
+/// (each of `a`, `|b|`, `c` within a few ulps of the trace, and the
+/// eigenvalue moves by at most their sum), and the running sums' own
+/// rounding is below `1e-12` absolute (products are at most 1/9, rows and
+/// columns a few thousand long): `2^-16` and `2^-30` cover both many times.
+const REACH_TRACE: f32 = 1.0 / 65536.0;
+const REACH_ABSOLUTE: f32 = 1.0 / 1_073_741_824.0;
+
+/// The bottom-right extent of the pixels of `window` (`(x0, y0, x1, y1)`,
+/// ends exclusive, at least one pixel in from every border of `image`)
+/// whose 3x3 minimum-eigenvalue response can exceed `threshold`: the last
+/// such column and the last such row, or `None` when no pixel can. The
+/// responses are bounded in `f32` from the same derivative products as
+/// [`response_map`] (whose values at these pixels are its own `f64` sums,
+/// which a conservative margin covers), so every pixel right of the column
+/// or below the row has a response of at most `threshold` there.
+pub(crate) fn min_eigen_reach(
+    image: BorrowedLuma<'_>,
+    window: (usize, usize, usize, usize),
+    threshold: f32,
+    scratch: &mut ReachScratch,
+    route: Route,
+) -> Option<(usize, usize)> {
+    let (width, height) = (image.width(), image.height());
+    let (x0, y0, x1, y1) = window;
+    debug_assert!(x0 >= 1 && y0 >= 1 && x1 < width && y1 < height);
+    // Stale values past `done` are never read.
+    for row in scratch.cov.iter_mut() {
+        row.resize(width * height, 0.0);
+    }
+    scratch.done.clear();
+    scratch.done.resize(height, false);
+    if x0 >= x1 || y0 >= y1 {
+        return None;
+    }
+    for row in scratch.column.iter_mut() {
+        row.resize(width, 0.0);
+    }
+    scratch.bound.resize(width, 0.0);
+    scratch.products(image, y0 - 1, route);
+    scratch.products(image, y0, route);
+    let level = threshold - REACH_ABSOLUTE;
+    let n = x1 - x0;
+    let mut reach: Option<(usize, usize)> = None;
+    for y in y0..y1 {
+        scratch.products(image, y + 1, route);
+        let ReachScratch {
+            cov, column, bound, ..
+        } = &mut *scratch;
+        // Vertical sums of the columns `x0 - 1 ..= x1`, at 0 ..= n + 1.
+        for c in 0..3 {
+            let out = &mut column[c][..n + 2];
+            let at = |r: usize| &cov[c][r * width + x0 - 1..][..n + 2];
+            let (a, m, b) = (at(y - 1), at(y), at(y + 1));
+            for i in 0..n + 2 {
+                out[i] = (a[i] + m[i]) + b[i];
+            }
+        }
+        let [xx, xy, yy] = [0, 1, 2].map(|c| {
+            let v = &column[c][..];
+            (&v[..n], &v[1..][..n], &v[2..][..n])
+        });
+        // The response `(a + c) / 2 - sqrt(((a - c) / 2)^2 + b^2)` exceeds
+        // `t` exactly when `a > t`, `c > t` and `(a - t)(c - t) > b^2` (the
+        // square root moved to the other side and squared); `t` is lowered
+        // by the margin and the product raised by it.
+        let out = &mut bound[..n];
+        for i in 0..n {
+            let a = (xx.0[i] + xx.1[i]) + xx.2[i];
+            let b = (xy.0[i] + xy.1[i]) + xy.2[i];
+            let c = (yy.0[i] + yy.1[i]) + yy.2[i];
+            let t = level - (a + c) * REACH_TRACE;
+            let (p, q) = (a - t, c - t);
+            let pass = (p > 0.0) & (q > 0.0) & (p * q * (1.0 + REACH_TRACE) >= b * b);
+            out[i] = f32::from(u8::from(pass));
+        }
+        if let Some(last) = bound[..n].iter().rposition(|&v| v != 0.0) {
+            let column = x0 + last;
+            reach = Some((reach.map_or(column, |r| r.0.max(column)), y));
+        }
+    }
+    reach
+}
+
+/// The minimum-eigenvalue map (block size 3) of the first `width` columns
+/// and `height` rows of `image`, the image [`min_eigen_reach`] last
+/// bounded, from the products it kept (computing the rows it did not
+/// need). Every value up to three pixels in from the cut right and bottom
+/// edges is the cut image's [`response_map`] value (those depend only on
+/// products of columns and rows inside the cut, which are the same
+/// whether the cut or the whole image is the one reflected at its edge).
+pub(crate) fn min_eigen_map(
+    image: BorrowedLuma<'_>,
+    (width, height): (usize, usize),
+    reach: &mut ReachScratch,
+    scratch: &mut ResponseScratch,
+    route: Route,
+    out: &mut Vec<f32>,
+) -> CvBackendKind {
+    let stride = image.width();
+    let products = |y: usize, out: [&mut [f32]; 3]| {
+        reach.products(image, y, route);
+        for (c, out) in out.into_iter().enumerate() {
+            out.copy_from_slice(&reach.cov[c][y * stride..][..width]);
+        }
+    };
+    response_rows(
+        (width, height),
+        3,
+        CornerMeasure::MinEigenValue,
+        scratch,
+        route,
+        out,
+        products,
+    )
+}
+
+/// The derivative scale of [`response_map`] for `block_size`.
+fn derivative_scale(block_size: u32) -> f32 {
+    (1.0 / (4.0 * f64::from(block_size) * 255.0)) as f32
+}
+
 /// `cornerMinEigenVal(image, block_size, 3)` into `out` (row-major,
 /// `width * height`).
 pub fn corner_min_eigen_val(
@@ -117,10 +285,41 @@ pub(crate) fn response_map(
     out: &mut Vec<f32>,
 ) -> EidosResult<CvBackendKind> {
     validate_block_size(block_size)?;
-    let (width, height) = (image.width(), image.height());
+    let scale = derivative_scale(block_size);
+    let height = image.height();
+    let products = |y: usize, out: [&mut [f32]; 3]| {
+        let rows = [
+            image.line(reflect101(y as isize - 1, height)),
+            image.line(y),
+            image.line(reflect101(y as isize + 1, height)),
+        ];
+        cov_row(rows, scale, out, route);
+    };
+    Ok(response_rows(
+        (image.width(), height),
+        block_size,
+        measure,
+        scratch,
+        route,
+        out,
+        products,
+    ))
+}
+
+/// The response map of the image whose derivative products are
+/// `products(y, out)` (row `y` into `out`'s three slices of the image's
+/// width), into `out`.
+fn response_rows(
+    (width, height): (usize, usize),
+    block_size: u32,
+    measure: CornerMeasure,
+    scratch: &mut ResponseScratch,
+    route: Route,
+    out: &mut Vec<f32>,
+    mut products: impl FnMut(usize, [&mut [f32]; 3]),
+) -> CvBackendKind {
     let bs = block_size as usize;
     let radius = bs / 2;
-    let scale = (1.0 / (4.0 * f64::from(block_size) * 255.0)) as f32;
     out.clear();
     out.resize(width * height, 0.0);
     let ext = width + 2 * radius;
@@ -135,15 +334,8 @@ pub(crate) fn response_map(
     // Rows -radius .. bs - 1 - radius prime the column sums (OpenCV's
     // `ColumnSum` adds the first `ksize - 1` rows before any output).
     for i in 0..bs - 1 {
-        sum_cov_row(
-            image,
-            i as isize - radius as isize,
-            i,
-            scale,
-            radius,
-            scratch,
-            route,
-        );
+        let y = reflect101(i as isize - radius as isize, height);
+        sum_cov_row(y, i, width, radius, scratch, &mut products);
         for channel in 0..3 {
             let (sums, rows) = (
                 &mut scratch.column_sums[channel],
@@ -160,15 +352,8 @@ pub(crate) fn response_map(
         // The ring holds rows y - radius ..= y + radius; y + radius is new
         // (sequence index y + bs - 1), y - radius (index y) leaves after.
         let slot = (y + bs - 1) % bs;
-        sum_cov_row(
-            image,
-            (y + radius) as isize,
-            slot,
-            scale,
-            radius,
-            scratch,
-            route,
-        );
+        let cov_y = reflect101((y + radius) as isize, height);
+        sum_cov_row(cov_y, slot, width, radius, scratch, &mut products);
         let oldest = y % bs;
         let ResponseScratch {
             row_sums,
@@ -195,43 +380,33 @@ pub(crate) fn response_map(
     let pixels = width * height;
     route::note(output_backend, output_vector);
     route::note(CvBackendKind::Scalar, pixels - output_vector);
-    Ok(if output_vector * 2 > pixels {
+    if output_vector * 2 > pixels {
         output_backend
     } else {
         CvBackendKind::Scalar
-    })
+    }
 }
 
-/// The products of cov row `cov_y` (reflected into the image) summed along
-/// the row into ring slot `slot`.
+/// The products of image row `y` summed along the row into ring slot
+/// `slot`.
 fn sum_cov_row(
-    image: BorrowedLuma<'_>,
-    cov_y: isize,
+    y: usize,
     slot: usize,
-    scale: f32,
+    width: usize,
     radius: usize,
     scratch: &mut ResponseScratch,
-    route: Route,
+    products: &mut impl FnMut(usize, [&mut [f32]; 3]),
 ) {
-    let (width, height) = (image.width(), image.height());
-    let y = reflect101(cov_y, height);
-    let rows = [
-        image.line(reflect101(y as isize - 1, height)),
-        image.line(y),
-        image.line(reflect101(y as isize + 1, height)),
-    ];
     let ResponseScratch { cov, row_sums, .. } = scratch;
     {
         let [cxx, cxy, cyy] = cov;
-        cov_row(
-            rows,
-            scale,
+        products(
+            y,
             [
                 &mut cxx[radius..radius + width],
                 &mut cxy[radius..radius + width],
                 &mut cyy[radius..radius + width],
             ],
-            route,
         );
     }
     let bs = 2 * radius + 1;
@@ -262,28 +437,33 @@ fn reflect_borders(row: &mut [f32], width: usize, radius: usize) {
 
 /// OpenCV's `RowSum<float, double>` of the three product rows: a running
 /// sum along each row. Each sum is one dependent chain of `f64` adds, kept
-/// in OpenCV's order; the three run in one loop so their chains overlap.
+/// in OpenCV's order; the differences it adds (the entering product less
+/// the leaving one, both widened) do not depend on the chain, so they are
+/// written first in one pass the compiler vectorizes, and the chain then
+/// only adds. The three chains run in one loop so they overlap.
 fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) {
     let [d0, d1, d2] = dst;
     let n = d0.len().min(d1.len()).min(d2.len());
-    let [e0, e1, e2] = ext;
-    let mut s = [0.0f64; 3];
-    for i in 0..bs {
-        s[0] += f64::from(e0[i]);
-        s[1] += f64::from(e1[i]);
-        s[2] += f64::from(e2[i]);
+    let (d0, d1, d2) = (&mut d0[..n], &mut d1[..n], &mut d2[..n]);
+    for (e, d) in ext.iter().zip([&mut *d0, &mut *d1, &mut *d2]) {
+        let mut s = 0.0f64;
+        for &v in &e[..bs] {
+            s += f64::from(v);
+        }
+        d[0] = s;
+        let (leaving, entering) = (&e[..n - 1], &e[bs..n - 1 + bs]);
+        for ((d, &l), &r) in d[1..].iter_mut().zip(leaving).zip(entering) {
+            *d = f64::from(r) - f64::from(l);
+        }
     }
-    d0[0] = s[0];
-    d1[0] = s[1];
-    d2[0] = s[2];
-    let (e0, e1, e2) = (&e0[..n - 1 + bs], &e1[..n - 1 + bs], &e2[..n - 1 + bs]);
-    for x in 0..n - 1 {
-        s[0] += f64::from(e0[x + bs]) - f64::from(e0[x]);
-        s[1] += f64::from(e1[x + bs]) - f64::from(e1[x]);
-        s[2] += f64::from(e2[x + bs]) - f64::from(e2[x]);
-        d0[x + 1] = s[0];
-        d1[x + 1] = s[1];
-        d2[x + 1] = s[2];
+    let mut s = [d0[0], d1[0], d2[0]];
+    for x in 1..n {
+        s[0] += d0[x];
+        s[1] += d1[x];
+        s[2] += d2[x];
+        d0[x] = s[0];
+        d1[x] = s[1];
+        d2[x] = s[2];
     }
 }
 
