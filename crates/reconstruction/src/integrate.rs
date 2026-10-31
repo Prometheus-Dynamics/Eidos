@@ -268,6 +268,19 @@ impl TsdfIntegrator {
         Ok(())
     }
 
+    /// Makes up to `rows` rows of the ray table a `width` x `height` image of
+    /// `calibration` needs, ahead of the first [`begin`](Self::begin) for
+    /// it (which otherwise makes the whole table at once); true once whole.
+    pub fn warm(
+        &mut self,
+        calibration: &CameraCalibration,
+        width: usize,
+        height: usize,
+        rows: usize,
+    ) -> bool {
+        self.rays.prepare_rows(calibration, width, height, rows)
+    }
+
     /// Advances the integration begun by [`begin`](Self::begin) by up to
     /// `units` units: an image row of the block walk, the carving (one
     /// unit), or a few visited blocks of the voxel update. Returns the report

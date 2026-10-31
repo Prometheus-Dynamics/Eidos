@@ -27,6 +27,8 @@ impl Ray {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RayTable {
     key: Option<(CameraCalibration, usize, usize)>,
+    /// The camera whose rows are being made (`prepare_rows`).
+    pending: Option<(CameraCalibration, usize, usize)>,
     rays: Vec<Ray>,
 }
 
@@ -37,10 +39,32 @@ impl RayTable {
         width: usize,
         height: usize,
     ) -> &[Ray] {
-        if self.key != Some((*calibration, width, height)) {
+        while !self.prepare_rows(calibration, width, height, usize::MAX) {}
+        &self.rays
+    }
+
+    /// Makes up to `rows` more rows of the table for this camera (a
+    /// previous call's rows for it kept); true once it is whole.
+    pub fn prepare_rows(
+        &mut self,
+        calibration: &CameraCalibration,
+        width: usize,
+        height: usize,
+        rows: usize,
+    ) -> bool {
+        let key = (*calibration, width, height);
+        if self.key == Some(key) {
+            return true;
+        }
+        if self.pending != Some(key) {
             self.rays.clear();
             self.rays.reserve(width * height);
-            for y in 0..height {
+            self.pending = Some(key);
+        }
+        let first = self.rays.len() / width.max(1);
+        let end = first.saturating_add(rows).min(height);
+        {
+            for y in first..end {
                 for x in 0..width {
                     let pixel = PixelCoordinate {
                         u: x as f64,
@@ -61,8 +85,12 @@ impl RayTable {
                     self.rays.push(ray);
                 }
             }
-            self.key = Some((*calibration, width, height));
         }
-        &self.rays
+        if end < height {
+            return false;
+        }
+        self.key = Some(key);
+        self.pending = None;
+        true
     }
 }

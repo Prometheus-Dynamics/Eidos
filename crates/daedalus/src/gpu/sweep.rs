@@ -235,6 +235,8 @@ struct Warm {
     /// the one in flight, and how many are done.
     readback: Option<Readback>,
     readbacks: usize,
+    /// The first submission went (an empty one).
+    submitted: bool,
 }
 
 /// A node-owned storage buffer (Daedalus's `GpuStorage`) that grows to the
@@ -945,6 +947,13 @@ impl GpuSweep {
     ) -> Result<bool, String> {
         if self.start.is_some() || self.job.is_some() {
             return Ok(false);
+        }
+        if !self.warm.submitted {
+            // A first submission, on its own (a driver's first one is slow).
+            let encoder = self.gpu.device.create_command_encoder(&Default::default());
+            self.gpu.queue.submit([encoder.finish()]);
+            self.warm.submitted = true;
+            return Ok(true);
         }
         if self.warm_pipelines()? || self.warm_lines(self.config.planes)? {
             return Ok(true);

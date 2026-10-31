@@ -156,11 +156,22 @@ memory: 0.77 s against 2.86 s).
 [--gpu-sgm lanes|lines] [--gpu-profile] [--pipeline-cache DIR]` runs it on a
 recording; the profile times each pass.
 
-**Pipelines.** Each shader source is parsed once for all its entry points,
-and every compute pipeline uses the disk pipeline cache the engine installed
-(`EngineConfig::with_gpu_pipeline_cache`; `--pipeline-cache DIR` on the
-benches). The node builds the sweep's pipelines on its first tick and the
-volume's on the next.
+**Warm-up and the pipeline cache.** The node builds its GPU state a piece
+per tick, in the tick's spare budget, from its first tick on
+(`GpuSweep::warm`, `GpuTsdf::warm`): a shader module, one pipeline or one
+fragment pass, the line aggregation's pipelines, a slice of the rays (the
+sweep's and the integrator's), one buffer or texture of either level, a
+first readback per level and of the mesher's reads, the first volume page,
+the image buffers. By the first keyframe nothing is left to build, and a
+submit builds whatever still is. Every compute pipeline uses the disk
+pipeline cache the engine installed (`EngineConfig::with_gpu_pipeline_cache`;
+`--pipeline-cache DIR` on the benches).
+
+**A persistent pipeline-cache directory is required in deployment.** Without
+one each start compiles every pipeline cold: one compile is tens of ms on
+V3D and cannot be split, so a cold start is one long tick per pipeline (419
+late frames over the first 700 at 120 fps on the CM5, against 56 warm). The
+compiles are spread over idle ticks, so a cold start degrades but works.
 
 **Cost per keyframe** (M1: the first 600 frames of the recording, medians
 after the first four keyframes, box under load; the cost passes have halved
@@ -200,9 +211,12 @@ With `backend: gpu` the volume moves to the GPU too (`gpu::GpuTsdf`,
   reach (one layer below a block, two above), listed as each seam block's
   reach mask (`MeshReads::seams`). A small GPU pass packs the blocks and the
   seams' voxels (`MeshReads::seam_voxels`, enumerated on the GPU from the
-  mask) into one buffer, read back a piece of about 64 blocks a tick
-  (`MeshStage::Load`) and written into the CPU volume as each arrives. The
+  mask), read back a piece of about 64 blocks a tick (`MeshStage::Load`)
+  and written into the CPU volume as each arrives. The
   voxels are dropped once the mesh is done (`drop_voxels`).
+- **Pieces, not one buffer.** Each piece of a mesh's reads (about 64 blocks)
+  is packed on the GPU and read back on its own, so no buffer or staging is
+  larger than a piece.
 - **Pages, not a cap.** The GPU volume is kept in pages of 4096 blocks
   (`gpu::PAGE_BLOCKS`): a 4096x512 atlas or 16 MiB of buffer, within every
   target device's limits (V3D's 4096 included), each made whole on the tick

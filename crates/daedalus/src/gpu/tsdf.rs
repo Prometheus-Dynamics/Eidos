@@ -49,6 +49,10 @@ pub const PAGE_BLOCKS: usize = ATLAS_COLS * 64;
 /// atlas and the visit buffer start this large.
 const WARM_VISITS: usize = 4096;
 
+/// Bytes the mesher's read buffer is warmed for: a dense node's load piece
+/// (64 blocks) and a seam entry over.
+const WARM_GATHER: usize = 65 * BLOCK_VOXELS * 8;
+
 /// Bytes of one block on the GPU (two words a voxel).
 pub const BLOCK_BYTES: u64 = (BLOCK_VOXELS * 8) as u64;
 
@@ -93,13 +97,15 @@ pub struct GpuTsdf {
     gather_seams: Option<wgpu::ComputePipeline>,
     params: wgpu::Buffer,
     gathered: Option<GpuStorage>,
-    piece: Option<GpuStorage>,
     list: Option<GpuStorage>,
     visits: Option<GpuStorage>,
     image: Option<GpuStorage>,
     greys: Option<GpuStorage>,
     /// The image `upload_image` sent: size, grey, weight.
     uploaded: Option<(usize, usize, bool, bool)>,
+    /// The warm-up's readback of the mesher's reads, and whether it ran.
+    warm_readback: Option<Readback>,
+    gather_warmed: bool,
     bounds: Option<GpuStorage>,
     ticket: Option<(GpuTicket, Instant)>,
     gpu_ms: f64,
@@ -131,12 +137,13 @@ impl GpuTsdf {
             gather_seams: None,
             params: gpu.uniform("eidos.tsdf.params", 1152),
             gathered: None,
-            piece: None,
             list: None,
             visits: None,
             image: None,
             greys: None,
             uploaded: None,
+            warm_readback: None,
+            gather_warmed: false,
             bounds: None,
             ticket: None,
             gpu_ms: 0.0,
@@ -199,6 +206,31 @@ impl GpuTsdf {
                 )
                 .map_err(|e| format!("GPU TSDF scratch: {e}"))?,
             );
+            return Ok(true);
+        }
+        // The mesher's reads: their buffer (a piece's size) and a first
+        // readback (its staging), so the first mesh makes neither.
+        if self.gathered.is_none() {
+            grow(&gpu, &mut self.gathered, "eidos.tsdf.gathered", WARM_GATHER)?;
+            return Ok(true);
+        }
+        if !self.gather_warmed {
+            match self.warm_readback.as_mut() {
+                None => {
+                    let mut readback = Readback::new();
+                    self.read_entries(&[0], &[], &[], &mut readback)?;
+                    self.warm_readback = Some(readback);
+                }
+                Some(readback) => {
+                    if matches!(
+                        readback.poll(),
+                        super::ReadState::Ready | super::ReadState::Failed
+                    ) {
+                        self.warm_readback = None;
+                        self.gather_warmed = true;
+                    }
+                }
+            }
             return Ok(true);
         }
         Ok(false)
@@ -767,7 +799,7 @@ impl GpuTsdf {
     /// [`TsdfVolume::block_words`], then each seam's voxels
     /// (`MeshReads::seam_voxels`), two words each. One packing pass a page
     /// and kind on the GPU. Returns the packed bytes; read them with
-    /// [`read_gathered`](Self::read_gathered), in pieces if need be.
+    /// [`read_entries`](Self::read_entries), a piece at a time.
     /// `seam_lens` holds each seam's voxel count (`MeshReads::seam_len`).
     pub fn start_gather(
         &mut self,
@@ -834,13 +866,7 @@ impl GpuTsdf {
         list.write(0, &self.scratch)
             .map_err(|e| format!("GPU list upload: {e}"))?;
         let list = self.list.as_ref().expect("made above");
-        // Room to spare, so a slowly growing read does not reallocate.
-        let out = grow(
-            &gpu,
-            &mut self.gathered,
-            "eidos.tsdf.gathered",
-            len.next_power_of_two(),
-        )?;
+        let out = grow(&gpu, &mut self.gathered, "eidos.tsdf.gathered", len)?;
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -891,28 +917,21 @@ impl GpuTsdf {
         Ok(len)
     }
 
-    /// Starts reading `len` bytes of the packed reads from byte `offset` (a
-    /// multiple of 4): copied on the GPU into a small buffer of their own,
-    /// so the readback's staging is no larger than the piece.
-    pub fn read_gathered(
+    /// Packs `blocks` and `seams` (as [`start_gather`](Self::start_gather))
+    /// and starts reading them back: a piece of a mesh's reads, its buffer
+    /// and staging no larger than the piece. Returns the bytes.
+    pub fn read_entries(
         &mut self,
-        offset: usize,
-        len: usize,
+        blocks: &[u32],
+        seams: &[[u32; 2]],
+        seam_lens: &[u32],
         readback: &mut Readback,
-    ) -> Result<(), String> {
-        let gpu = self.gpu.clone();
-        let out = self.gathered.as_ref().ok_or("nothing gathered")?;
-        let piece = grow(&gpu, &mut self.piece, "eidos.tsdf.piece", len)?;
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        encoder.copy_buffer_to_buffer(
-            out.buffer(),
-            offset as u64,
-            piece.buffer(),
-            0,
-            len.next_multiple_of(4) as u64,
-        );
-        gpu.queue.submit([encoder.finish()]);
-        readback.start(piece, len)
+    ) -> Result<usize, String> {
+        let len = self.start_gather(blocks, seams, seam_lens)?;
+        if len > 0 {
+            readback.start(self.gathered.as_ref().expect("gathered"), len)?;
+        }
+        Ok(len)
     }
 
     /// The packed reads of [`start_gather`](Self::start_gather), waited for

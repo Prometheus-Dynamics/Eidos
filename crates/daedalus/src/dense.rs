@@ -860,6 +860,10 @@ const MESH_BLOCKS: usize = 8;
 #[cfg(feature = "gpu")]
 const LOAD_PIECE: usize = 64 * crate::gpu::BLOCK_BYTES as usize;
 
+/// Rows of the integrator's ray table made per warm-up step.
+#[cfg(feature = "gpu")]
+const WARM_RAY_ROWS: usize = 40;
+
 /// The extraction's settings.
 fn extraction_config() -> ExtractionConfig {
     ExtractionConfig {
@@ -886,7 +890,18 @@ impl GpuLoad {
             end += 1;
         }
         self.end = end;
-        gpu.read_gathered(start, self.offsets[end] - start, readback)
+        // The piece's entries, packed and read on their own.
+        let blocks = self.reads.blocks.len();
+        let (b0, b1) = (self.entry.min(blocks), end.min(blocks));
+        let (s0, s1) = (self.entry.max(blocks) - blocks, end.max(blocks) - blocks);
+        let len = gpu.read_entries(
+            &self.reads.blocks[b0..b1],
+            &self.reads.seams[s0..s1],
+            &self.lens[s0..s1],
+            readback,
+        )?;
+        debug_assert_eq!(len, self.offsets[end] - start);
+        Ok(())
     }
 }
 
@@ -1618,6 +1633,11 @@ impl DenseMapper {
         if !did && let Some(tsdf) = self.gpu_tsdf.as_mut() {
             did = tsdf.warm(Some((hw, hh)))?;
         }
+        // The integrator's ray table too (its walk's first `begin` would
+        // make it whole in one step).
+        if !did && self.gpu_tsdf.is_some() {
+            did = !self.integrator.warm(&self.half, hw, hh, WARM_RAY_ROWS);
+        }
         // Done once the sweep and the volume (made on the second tick) have
         // nothing left to build.
         self.gpu_warm = !did && self.gpu.is_some() && !self.gpu_tsdf_due;
@@ -2130,9 +2150,7 @@ impl DenseMapper {
                     at += 8 * len as usize;
                 }
                 load.offsets.push(at);
-                let total = gpu.start_gather(&load.reads.blocks, &load.reads.seams, &load.lens)?;
-                debug_assert_eq!(total, at);
-                if total == 0 {
+                if at == 0 {
                     self.gpu_reads = *load;
                     return Ok(LoadStep::Done);
                 }

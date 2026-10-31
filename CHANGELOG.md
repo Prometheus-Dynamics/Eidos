@@ -5,6 +5,20 @@ All notable changes to this workspace should be documented in this file.
 The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
+- **Daedalus: the GPU dense node warms its GPU state on idle ticks, and no step of its CPU work is over a few milliseconds.**
+  - **Building the GPU state.** `GpuSweep::deferred` and `GpuTsdf::deferred` build the state one piece at a time (`warm`), and the node runs one piece in a tick's spare budget from its first tick. The pieces are:
+    - a shader module, one pipeline or one fragment pass;
+    - the line aggregation's pipelines;
+    - a slice of the sweep's and the integrator's rays (`TsdfIntegrator::warm`);
+    - one buffer or texture of either level;
+    - a first readback per level and of the mesher's reads;
+    - the first volume page, the image buffers and the scratch atlas.
+  - **Finer steps.** The sweep's coarse pass is cut into its uploads, a family's bands and grid, its census, and a family's second stage. The fine second stage goes to the GPU one family at a time, as soon as that family's grid is up. The GPU integrate's upload, walk, submit and finish are separate steps. Each piece of a mesh's reads is packed and read back on its own (`GpuTsdf::read_entries`), so no buffer or staging buffer is larger than a piece.
+  - **Kernel costs.** The line aggregation reads each previous path value once and each cost word once per four planes. The fragment cost passes work per lane, with no dynamic component index.
+    - CM5, sweep profile per keyframe: aggregate 771 → 497 ms, distance 520 → 302, warp 229 → 107, coarse 185 → 98, box 83 → 60.
+    - CM5, 700 frames in real time, warm pipeline cache: the GPU node completes 6 keyframes against the CPU's 3, at a mean tick of 0.96 ms against 2.12.
+    - x86 + RADV, whole recording: 30 keyframes, tick p99 3.4 ms against the CPU's 3.6, first tick 0.9 ms.
+  - **Pipeline cache.** A persistent pipeline-cache directory is required in deployment; a cold start spreads its compiles over idle ticks (`docs/gpu.md`).
 - **Mapping: after a relocalization, a lone small tag's pose is fused with the last live pose, so it no longer takes the other branch of the planar ambiguity.** A small tag's corners pin its bearing and distance but hardly its tilt: the two square-PnP branches lie at the ends of a valley (a lateral shift with a yaw toward the tag) that moves the corners by a fraction of a pixel, and with only the tag in view the pose jumped between the branches and along the valley with the corners' rounding. From a relocalization until a frame keeps 15 points or sees a second tag, a frame with one mapped tag and fewer than 15 kept points is fused with the last live pose: the linearised update with the pose's covariance and a motion allowance of 1 degree and 5 cm per frame, skipped when the two are more than 99% Mahalanobis apart (`fuse_prediction`). Along the valley the last pose decides; across it the corners lead.
   - **Turnaway scene** (`reloc/synth/turn_weak`, known intrinsics, 6 noise seeds s0..s5, frames after the relocalization at 3266; error vs ground truth in the map's frame, which is the tag's):
     - branch flips (lone-tag frames whose pose is on the square-PnP branch the truth is not on): 2, 3, 0, 0, 0, 0 → 0 on every seed;
