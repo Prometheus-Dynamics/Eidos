@@ -65,6 +65,27 @@ The Vulkan loader's `VK_DRIVER_FILES` picks the driver, e.g.
 `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json` for llvmpipe, which runs the GPU
 tests on any machine.
 
+## Per-device forms and kernels
+
+The dense path picks its sweep form, TSDF form and aggregation kernel from
+the device's family (`GpuDevice::class`: by vendor id or name). The choice is
+by measured cost; every choice gives the same output. There is no knob.
+
+| Family | Sweep and TSDF form (`SweepForm::for_device`) | Aggregation (`SgmKernel::for_device`) | Status |
+|---|---|---|---|
+| V3D (Broadcom; CM5) | fragment | lines | measured on the CM5 |
+| Mali (Arm; RK3576, RK3588) | compute | lines | written, untested on a board |
+| other (desktop, lavapipe) | fragment | lanes | measured |
+
+Mali's picks come from the closest measurements available:
+- lavapipe (a small, CPU-like GPU): the lines aggregation takes 0.61 s
+  against 1.43 s for lanes, and the compute TSDF update 32-68 ms against
+  100-108 ms;
+- Mali has a real compute path, unlike V3D.
+
+Its conformance cells (`gpu-compute-lines`, `gpu-compute`) pass on RADV,
+NVIDIA and lavapipe.
+
 ## `gpu.invert`
 
 The smallest node with a GPU path (`crates/daedalus/src/gpu_invert.rs`): the grey frame inverted

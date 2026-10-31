@@ -52,7 +52,7 @@ use eidos_depth::{
 };
 use eidos_frame::BorrowedLuma;
 
-use super::{GpuDevice, ReadState, Readback, workgroups};
+use super::{GpuClass, GpuDevice, ReadState, Readback, workgroups};
 
 const SWEEP: &str = include_str!("shaders/sweep.wgsl");
 const GREY_BUFFER: &str = include_str!("shaders/grey_buffer.wgsl");
@@ -79,6 +79,20 @@ pub enum SweepForm {
     /// per plane with the warp and census in workgroup memory. Natural on
     /// desktop GPUs; slow on V3D, whose buffer path is its weak one.
     Compute,
+}
+
+impl SweepForm {
+    /// The form the dense path uses on `gpu` (the same output either way):
+    /// fragment passes on V3D (its buffer path is slow, and its compute
+    /// submission blocks in the driver), compute on Mali (written, untested
+    /// on a board: a real compute path, and on lavapipe the compute TSDF
+    /// update takes 32-68 ms against 100-108), fragment elsewhere.
+    pub fn for_device(gpu: &GpuDevice) -> Self {
+        match gpu.class() {
+            GpuClass::Mali => Self::Compute,
+            GpuClass::V3d | GpuClass::Other => Self::Fragment,
+        }
+    }
 }
 
 /// The compute kernels.
@@ -235,8 +249,9 @@ struct Warm {
     /// the one in flight, and how many are done.
     readback: Option<Readback>,
     readbacks: usize,
-    /// The first submission went (an empty one).
+    /// The first submission went (an empty one); the blank sweep ran.
     submitted: bool,
+    dry_done: bool,
 }
 
 /// A node-owned storage buffer (Daedalus's `GpuStorage`) that grows to the
@@ -467,14 +482,14 @@ pub enum SgmKernel {
 
 impl SgmKernel {
     /// The faster kernel on `gpu`, by its measured cost (the same values
-    /// either way): `Lines` on Broadcom V3D (CM5: 0.77 s against 2.86 s a
-    /// keyframe), `Lanes` elsewhere (desktop: 5 ms against 36 ms).
+    /// either way): `Lines` on V3D (CM5: 0.77 s against 2.86 s a keyframe)
+    /// and on Mali (written, untested on a board: lavapipe, the closest
+    /// small-GPU proxy, 0.61 s against 1.43 s), `Lanes` elsewhere (desktop:
+    /// 5 ms against 36 ms).
     pub fn for_device(gpu: &GpuDevice) -> Self {
-        const BROADCOM: u32 = 0x14e4;
-        if gpu.info.vendor == BROADCOM || gpu.info.name.contains("V3D") {
-            Self::Lines
-        } else {
-            Self::Lanes
+        match gpu.class() {
+            GpuClass::V3d | GpuClass::Mali => Self::Lines,
+            GpuClass::Other => Self::Lanes,
         }
     }
 }
@@ -768,6 +783,12 @@ pub struct GpuSweep {
     sgm_kernel: SgmKernel,
     /// A sweep being submitted (before its job).
     start: Option<Start>,
+    /// The sweep in flight is the warm-up's blank one.
+    dry: bool,
+    /// Test hook (`EIDOS_GPU_THROTTLE=N`): the fine cost passes run `N`
+    /// times (the same values), a slow GPU on a fast one, so a throttled
+    /// desktop run shows what a small GPU's latency does to the ticks.
+    throttle: usize,
     /// The line aggregation's pipelines per plane count (its source is
     /// specialised to it), made on first use.
     line_kernels: Vec<(usize, [wgpu::ComputePipeline; 4])>,
@@ -832,6 +853,12 @@ impl GpuSweep {
             warm: Warm::default(),
             sgm_kernel: SgmKernel::for_device(gpu),
             start: None,
+            dry: false,
+            throttle: std::env::var("EIDOS_GPU_THROTTLE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1usize)
+                .max(1),
             line_kernels: Vec::new(),
             form,
             fragment: None,
@@ -945,6 +972,41 @@ impl GpuSweep {
         height: usize,
         coarse: Option<CoarseToFine>,
     ) -> Result<bool, String> {
+        let tick = Instant::now();
+        let built = self.kernels.is_some() as u8 + self.fragment.is_some() as u8;
+        let result = self.warm_inner(calibration, width, height, coarse);
+        super::trace(
+            &format_args!(
+                "sweep warm (built {built}, lines {}, rays {}, readbacks {}, dry {})",
+                self.line_kernels.len(),
+                self.levels[1].rays_key.is_some(),
+                self.warm.readbacks,
+                self.dry
+            ),
+            tick,
+        );
+        result
+    }
+
+    fn warm_inner(
+        &mut self,
+        calibration: &CameraCalibration,
+        width: usize,
+        height: usize,
+        coarse: Option<CoarseToFine>,
+    ) -> Result<bool, String> {
+        if self.dry {
+            // The blank sweep in flight: moved along, taken once done.
+            if self.poll_inner()? == SweepPoll::Ready {
+                let mut map = DepthMap::new();
+                if let Some(result) = self.take(&mut map) {
+                    result?;
+                }
+                self.dry = false;
+                self.warm.dry_done = true;
+            }
+            return Ok(true);
+        }
         if self.start.is_some() || self.job.is_some() {
             return Ok(false);
         }
@@ -1049,6 +1111,29 @@ impl GpuSweep {
             }
             return Ok(true);
         }
+        // A whole sweep of blank views, once, its steps on idle ticks: every
+        // first use (bindings, render passes, the shader variants a driver
+        // makes at a first draw, staging) before a keyframe's. A keyframe's
+        // submit abandons it.
+        if !self.warm.dry_done && super::warm_dry() {
+            let blank = vec![128u8; width * height];
+            let view = |x: f64| -> Result<SweepView<'_>, String> {
+                let mut pose = eidos_calibration::se3_identity();
+                pose.translation.x = x;
+                Ok(SweepView {
+                    image: BorrowedLuma::tight_grey(&blank, width, height)
+                        .map_err(|e| format!("{e:?}"))?,
+                    reference_from_camera: pose,
+                })
+            };
+            let neighbours: Vec<SweepView<'_>> = (1..=MAX_GPU_VIEWS)
+                .map(|i| view(0.05 * i as f64))
+                .collect::<Result<_, _>>()?;
+            let calibration = *calibration;
+            self.submit(&calibration, view(0.0)?, &neighbours, coarse)?;
+            self.dry = true;
+            return Ok(true);
+        }
         Ok(false)
     }
 
@@ -1141,7 +1226,7 @@ impl GpuSweep {
 
     /// Whether a sweep is in flight (submitted, its depth not taken).
     pub fn is_pending(&self) -> bool {
-        self.job.is_some() || self.start.is_some()
+        (self.job.is_some() || self.start.is_some()) && !self.dry
     }
 
     /// Submits the sweep of `reference` from `neighbours` (images of the
@@ -1159,6 +1244,16 @@ impl GpuSweep {
         coarse: Option<CoarseToFine>,
     ) -> Result<(), String> {
         let tick = Instant::now();
+        if self.dry {
+            // The warm-up's blank sweep gives way (its GPU work, queued
+            // before this one's, runs out harmlessly).
+            self.job = None;
+            self.start = None;
+            self.readback = Readback::new();
+            self.dry = false;
+            // Once only: a warm-up never starts it again.
+            self.warm.dry_done = true;
+        }
         if self.job.is_some() || self.start.is_some() {
             return Err("a GPU sweep is already in flight".into());
         }
@@ -1274,7 +1369,8 @@ impl GpuSweep {
         ];
         for (buffer, label, size) in buffers {
             if buffer.needs(size as u64) {
-                buffer.get(&gpu, label, size as u64)?;
+                let b = buffer.get(&gpu, label, size as u64)?;
+                super::touch_buffer(&gpu, &b);
                 return Ok(true);
             }
         }
@@ -1342,7 +1438,8 @@ impl GpuSweep {
             }
             for (t, label, size) in textures {
                 if t.needs(size, Rgba8Unorm) {
-                    t.get(&gpu, label, size, Rgba8Unorm)?;
+                    let texture = t.get(&gpu, label, size, Rgba8Unorm)?;
+                    super::touch_texture(&gpu, texture);
                     return Ok(true);
                 }
             }
@@ -1354,7 +1451,9 @@ impl GpuSweep {
     fn start_step(&mut self) -> Result<(), String> {
         let mut start = self.start.take().ok_or("no GPU sweep starting")?;
         let tick = Instant::now();
+        let step = start.step;
         let result = self.start_stage(&mut start);
+        super::trace(&format_args!("sweep start {step:?}"), tick);
         let ms = tick.elapsed().as_secs_f64() * 1e3;
 
         self.cost.step_max_ms[2] = self.cost.step_max_ms[2].max(ms);
@@ -1597,7 +1696,9 @@ impl GpuSweep {
         let dims = job.dims;
         let tick = Instant::now();
         let kind = matches!(job.stage, Stage::Grid { .. }) as usize;
+        let stage = job.stage;
         let result = self.step_stage(job, &dims);
+        super::trace(&format_args!("sweep {stage:?}"), tick);
         let ms = tick.elapsed().as_secs_f64() * 1e3;
         self.cost.step_max_ms[kind] = self.cost.step_max_ms[kind].max(ms);
         result
@@ -1651,6 +1752,13 @@ impl GpuSweep {
     /// bands have arrived, the fine grid nodes and the second submission;
     /// once the depth has, `Ready`.
     pub fn poll(&mut self) -> Result<SweepPoll, String> {
+        if self.dry {
+            return Ok(SweepPoll::Idle);
+        }
+        self.poll_inner()
+    }
+
+    fn poll_inner(&mut self) -> Result<SweepPoll, String> {
         if self.start.is_some() {
             self.cost.polls += 1;
             let tick = Instant::now();
@@ -2105,6 +2213,12 @@ impl GpuSweep {
                 }
             }
         }
+        if self.dry && index == 1 {
+            // The warm-up's blank sweep: one plane group, so its GPU work is
+            // small (it only has to touch the paths a first sweep uses).
+            lo.fill(0);
+            hi.fill(3.min(last));
+        }
         let bands: Vec<[f32; 2]> = lo
             .iter()
             .zip(&hi)
@@ -2411,37 +2525,40 @@ impl GpuSweep {
                     let near = fl.near[f].as_ref().ok_or("no GPU sweep rects")?;
                     let own = fl.own[f].as_ref().ok_or("no GPU sweep rects")?;
                     let err = |what: &'static str| move |e| format!("GPU {what} pass: {e}");
-                    let bound = passes
-                        .warp
-                        .bind(
-                            &[fl.grids[f].tex(), fl.grey[1].tex(), fl.grey[2].tex(), bands],
-                            &[fparams],
-                        )
-                        .map_err(err("warp"))?;
-                    passes
-                        .warp
-                        .encode_rects(encoder, &bound, near, &warp, false)
-                        .map_err(err("warp"))?;
-                    mark(&mut profiler, encoder, "distance");
-                    let mut inputs = warp.clone();
-                    inputs.extend([fl.ref_lo.tex(), fl.ref_hi.tex(), bands]);
-                    let seen = warp[2];
-                    let bound = passes
-                        .dist
-                        .bind(&inputs, &[fparams])
-                        .map_err(err("distance"))?;
-                    passes
-                        .dist
-                        .encode_rects(encoder, &bound, near, &dist, false)
-                        .map_err(err("distance"))?;
-                    mark(&mut profiler, encoder, "box cost");
-                    let mut inputs = dist.clone();
-                    inputs.extend([seen, bands]);
-                    let bound = passes.cost.bind(&inputs, &[fparams]).map_err(err("cost"))?;
-                    passes
-                        .cost
-                        .encode_rects(encoder, &bound, own, &[fl.cost.tex()], false)
-                        .map_err(err("cost"))?;
+                    let repeat = if coarse { 1 } else { self.throttle };
+                    for _ in 0..repeat {
+                        let bound = passes
+                            .warp
+                            .bind(
+                                &[fl.grids[f].tex(), fl.grey[1].tex(), fl.grey[2].tex(), bands],
+                                &[fparams],
+                            )
+                            .map_err(err("warp"))?;
+                        passes
+                            .warp
+                            .encode_rects(encoder, &bound, near, &warp, false)
+                            .map_err(err("warp"))?;
+                        mark(&mut profiler, encoder, "distance");
+                        let mut inputs = warp.clone();
+                        inputs.extend([fl.ref_lo.tex(), fl.ref_hi.tex(), bands]);
+                        let seen = warp[2];
+                        let bound = passes
+                            .dist
+                            .bind(&inputs, &[fparams])
+                            .map_err(err("distance"))?;
+                        passes
+                            .dist
+                            .encode_rects(encoder, &bound, near, &dist, false)
+                            .map_err(err("distance"))?;
+                        mark(&mut profiler, encoder, "box cost");
+                        let mut inputs = dist.clone();
+                        inputs.extend([seen, bands]);
+                        let bound = passes.cost.bind(&inputs, &[fparams]).map_err(err("cost"))?;
+                        passes
+                            .cost
+                            .encode_rects(encoder, &bound, own, &[fl.cost.tex()], false)
+                            .map_err(err("cost"))?;
+                    }
                     let (aw, ah) = dims.atlas();
                     encoder.copy_texture_to_buffer(
                         fl.cost.tex().texture().as_image_copy(),

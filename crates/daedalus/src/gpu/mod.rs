@@ -18,11 +18,74 @@ mod readback;
 mod sweep;
 mod tsdf;
 
-pub use device::GpuDevice;
+pub use device::{GpuClass, GpuDevice};
 pub use invert::GpuInvert;
 pub use readback::{ReadState, Readback};
 pub use sweep::{GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, SweepForm, SweepPoll};
 pub use tsdf::{BLOCK_BYTES, GpuTsdf, PAGE_BLOCKS};
+
+/// Experiment flag (`docs/gpu-dense-log.md`, round 6b): whether the
+/// warm-up runs its blank sweep and blank update (`EIDOS_GPU_WARM_DRY=1`;
+/// off by default: on the CM5 it cost a keyframe or two and fixed nothing).
+pub(crate) fn warm_dry() -> bool {
+    std::env::var("EIDOS_GPU_WARM_DRY").is_ok_and(|v| v == "1")
+}
+
+/// Experiment flag (`docs/gpu-dense-log.md`, round 7): whether a buffer or
+/// texture the warm-up makes is also used once by the GPU right away
+/// (`EIDOS_GPU_WARM_TOUCH=0` skips it), so a driver that backs its memory
+/// at the first use does that on the warm-up's tick.
+pub(crate) fn warm_touch() -> bool {
+    std::env::var("EIDOS_GPU_WARM_TOUCH").map_or(true, |v| v != "0")
+}
+
+/// Diagnostics (`EIDOS_GPU_TRACE=1`): a GPU-path step or call over
+/// 1.5 ms, with its label, on stderr; for locating a board's long ticks.
+pub(crate) fn trace(label: &dyn std::fmt::Display, since: std::time::Instant) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var_os("EIDOS_GPU_TRACE").is_some()) {
+        let ms = since.elapsed().as_secs_f64() * 1e3;
+        if ms > 1.5 {
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!("eidos gpu trace: {label} {ms:.2} ms");
+            }
+        }
+    }
+}
+
+/// Uses `buffer` once on the GPU (a 4-byte clear), when the touch flag is
+/// on.
+pub(crate) fn touch_buffer(gpu: &GpuDevice, buffer: &daedalus::gpu::wgpu::Buffer) {
+    if warm_touch() {
+        let mut encoder = gpu.device.create_command_encoder(&Default::default());
+        encoder.clear_buffer(buffer, 0, Some(4));
+        gpu.queue.submit([encoder.finish()]);
+    }
+}
+
+/// Uses `texture` once on the GPU (one texel written), when the touch flag
+/// is on.
+pub(crate) fn touch_texture(gpu: &GpuDevice, texture: &daedalus::gpu::GpuTexture) {
+    if warm_touch() {
+        let texel = vec![0u8; texture.texel_bytes()];
+        gpu.queue.write_texture(
+            texture.texture().as_image_copy(),
+            &texel,
+            daedalus::gpu::wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: None,
+                rows_per_image: None,
+            },
+            daedalus::gpu::wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        gpu.queue.submit([]);
+    }
+}
 
 /// Workgroup counts for `groups` workgroups in one dimension, split into two
 /// when they exceed the 65535 a dimension allows.

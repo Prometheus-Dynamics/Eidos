@@ -158,6 +158,16 @@ impl GpuTsdf {
     /// the image buffers and the scratch atlas. False once there is nothing
     /// left.
     pub fn warm(&mut self, size: Option<(usize, usize)>) -> Result<bool, String> {
+        let tick = Instant::now();
+        let result = self.warm_inner(size);
+        super::trace(
+            &format_args!("tsdf warm (pages {})", self.pages.len()),
+            tick,
+        );
+        result
+    }
+
+    fn warm_inner(&mut self, size: Option<(usize, usize)>) -> Result<bool, String> {
         if self.warm_pipelines()? {
             return Ok(true);
         }
@@ -206,6 +216,7 @@ impl GpuTsdf {
                 )
                 .map_err(|e| format!("GPU TSDF scratch: {e}"))?,
             );
+            super::touch_texture(&gpu, fragment.scratch.as_ref().expect("made above"));
             return Ok(true);
         }
         // The mesher's reads: their buffer (a piece's size) and a first
@@ -355,8 +366,9 @@ impl GpuTsdf {
         };
         match self.form {
             SweepForm::Compute => {
-                page.buffer =
-                    Some(gpu.persistent("eidos.tsdf.volume", capacity as u64 * BLOCK_BYTES)?);
+                let buffer = gpu.persistent("eidos.tsdf.volume", capacity as u64 * BLOCK_BYTES)?;
+                super::touch_buffer(gpu, buffer.buffer());
+                page.buffer = Some(buffer);
             }
             SweepForm::Fragment => {
                 let size = (
@@ -379,6 +391,7 @@ impl GpuTsdf {
                     )
                     .map_err(err)?,
                 );
+                super::touch_texture(gpu, page.texture.as_ref().expect("made above"));
                 page.update_rects = Some(FragmentRects::new(ctx, capacity).map_err(err)?);
                 page.copy_rects = Some(FragmentRects::new(ctx, capacity).map_err(err)?);
                 page.slot_visit =
@@ -391,16 +404,38 @@ impl GpuTsdf {
 
     /// Starts afresh (a new volume): the old blocks are dropped.
     pub fn clear(&mut self) {
-        self.pages.clear();
-        if let Some(fragment) = self.fragment.as_mut() {
-            fragment.scratch = None;
-        }
+        // The pages and the scratch atlas stay (a new volume's first update
+        // takes every block fresh): no allocation on its first tick.
         self.ticket = None;
+    }
+
+    /// Makes one more page when the volume's `blocks` come within `spare`
+    /// blocks of the pages' end (on an idle tick, ahead of the keyframe
+    /// that would make it); true when it made one.
+    pub fn reserve_ahead(&mut self, blocks: usize, spare: usize) -> Result<bool, String> {
+        if self.pipeline.is_none() || (self.pages.len() * self.page_blocks) >= blocks + spare {
+            return Ok(false);
+        }
+        let tick = Instant::now();
+        let page = self.new_page(self.page_blocks)?;
+        self.pages.push(page);
+        super::trace(
+            &format_args!("tsdf page ahead ({})", self.pages.len()),
+            tick,
+        );
+        Ok(true)
     }
 
     /// Uploads the depth image the next [`submit`](Self::submit) folds in
     /// (an earlier tick's work: the submit then sends only the visits).
     pub fn upload_image(&mut self, image: &DepthImage<'_>) -> Result<(), String> {
+        let tick = Instant::now();
+        let result = self.upload_image_inner(image);
+        super::trace(&"tsdf upload", tick);
+        result
+    }
+
+    fn upload_image_inner(&mut self, image: &DepthImage<'_>) -> Result<(), String> {
         let gpu = self.gpu.clone();
         let (width, height) = (image.width(), image.height());
         let n = width * height;
@@ -456,8 +491,31 @@ impl GpuTsdf {
         image: &DepthImage<'_>,
         calibration: &CameraCalibration,
     ) -> Result<(), String> {
-        if self.ticket.is_some() {
-            return Err("a GPU integration is already in flight".into());
+        let tick = Instant::now();
+        let pages = self.pages.len();
+        let result = self.submit_inner(volume, plan, image, calibration);
+        super::trace(
+            &format_args!(
+                "tsdf submit ({} visits, pages {pages} -> {})",
+                plan.visit.len(),
+                self.pages.len()
+            ),
+            tick,
+        );
+        result
+    }
+
+    fn submit_inner(
+        &mut self,
+        volume: &TsdfVolume,
+        plan: &UpdatePlan<'_>,
+        image: &DepthImage<'_>,
+        calibration: &CameraCalibration,
+    ) -> Result<(), String> {
+        if let Some((ticket, _)) = &self.ticket {
+            // The warm-up's update, if still on its way (short).
+            ticket.wait();
+            self.ticket = None;
         }
         // Pipelines `warm` has not built yet, all at once.
         while self.warm_pipelines()? {}

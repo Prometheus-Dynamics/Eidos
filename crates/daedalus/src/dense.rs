@@ -860,6 +860,18 @@ const MESH_BLOCKS: usize = 8;
 #[cfg(feature = "gpu")]
 const LOAD_PIECE: usize = 64 * crate::gpu::BLOCK_BYTES as usize;
 
+/// The warm-up's blank update: a scratch volume and integrator, a blank
+/// depth image, and its step.
+#[cfg(feature = "gpu")]
+struct DryIntegrate {
+    volume: TsdfVolume,
+    integrator: TsdfIntegrator,
+    depth: Vec<f32>,
+    weight: Vec<f32>,
+    grey: Vec<u8>,
+    stage: u8,
+}
+
 /// Rows of the integrator's ray table made per warm-up step.
 #[cfg(feature = "gpu")]
 const WARM_RAY_ROWS: usize = 40;
@@ -1066,6 +1078,11 @@ pub struct DenseMapper {
     /// The GPU state is all built (no more warm-up pieces).
     #[cfg(feature = "gpu")]
     gpu_warm: bool,
+    /// The warm-up's blank update in progress, and whether it ran.
+    #[cfg(feature = "gpu")]
+    gpu_dry: Option<Box<DryIntegrate>>,
+    #[cfg(feature = "gpu")]
+    gpu_dry_done: bool,
     #[cfg(feature = "gpu")]
     gpu_reads: GpuLoad,
     #[cfg(feature = "gpu")]
@@ -1286,6 +1303,10 @@ impl DenseMapper {
             #[cfg(feature = "gpu")]
             gpu_warm: false,
             #[cfg(feature = "gpu")]
+            gpu_dry: None,
+            #[cfg(feature = "gpu")]
+            gpu_dry_done: false,
+            #[cfg(feature = "gpu")]
             gpu_reads: Default::default(),
             #[cfg(feature = "gpu")]
             gpu_readback: crate::gpu::Readback::new(),
@@ -1336,7 +1357,7 @@ impl DenseMapper {
                 self.gpu = Some(Box::new(crate::gpu::GpuSweep::deferred(
                     device,
                     *self.sweep.config(),
-                    crate::gpu::SweepForm::default(),
+                    crate::gpu::SweepForm::for_device(device),
                 )));
                 self.backend = BackendStatus::Gpu;
                 // The volume's GPU state on the next call: one set of
@@ -1347,10 +1368,12 @@ impl DenseMapper {
                 // The volume moves to the GPU while it is empty: one already
                 // holding blocks stays on the CPU.
                 if std::mem::take(&mut self.gpu_tsdf_due) && self.volume.block_count() == 0 {
-                    self.gpu_tsdf =
-                        crate::gpu::GpuTsdf::deferred(device, crate::gpu::SweepForm::default())
-                            .ok()
-                            .map(Box::new);
+                    self.gpu_tsdf = crate::gpu::GpuTsdf::deferred(
+                        device,
+                        crate::gpu::SweepForm::for_device(device),
+                    )
+                    .ok()
+                    .map(Box::new);
                     // No CPU copy of the voxels: the mesher reads the blocks
                     // it needs back from the GPU, and drops them after.
                     self.volume.set_voxels_elsewhere(self.gpu_tsdf.is_some());
@@ -1610,7 +1633,26 @@ impl DenseMapper {
         if let Some(deadline) = deadline
             && std::time::Instant::now() < deadline
         {
-            self.warm_gpu(&mut report)?;
+            // As many pieces as the tick's budget leaves room for: another
+            // only while the time left exceeds the last piece's.
+            let mut last = std::time::Duration::ZERO;
+            while self.gpu.is_some() && !self.gpu_warm {
+                let now = std::time::Instant::now();
+                if now + last >= deadline {
+                    break;
+                }
+                self.warm_gpu(&mut report)?;
+                last = now.elapsed();
+            }
+            // A volume page ahead of the blocks, made on spare time rather
+            // than in the update that first needs it.
+            if self.gpu_warm
+                && let Some(tsdf) = self.gpu_tsdf.as_mut()
+            {
+                let tick = std::time::Instant::now();
+                tsdf.reserve_ahead(self.volume.block_count(), crate::gpu::PAGE_BLOCKS)?;
+                report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
+            }
         }
         self.count_work(&report, &mut counted);
         Ok(report)
@@ -1638,11 +1680,91 @@ impl DenseMapper {
         if !did && self.gpu_tsdf.is_some() {
             did = !self.integrator.warm(&self.half, hw, hh, WARM_RAY_ROWS);
         }
+        // Then a whole update of a blank image into a scratch volume, its
+        // steps on idle ticks: the update's first draws, bindings and
+        // uploads before a keyframe's (the real volume's first update takes
+        // every block fresh, so the pages it wrote do not matter).
+        if !did && self.gpu_tsdf.is_some() && !self.gpu_dry_done && crate::gpu::warm_dry() {
+            did = self.dry_integrate_step(hw, hh)?;
+            self.gpu_dry_done = !did;
+        }
         // Done once the sweep and the volume (made on the second tick) have
         // nothing left to build.
         self.gpu_warm = !did && self.gpu.is_some() && !self.gpu_tsdf_due;
         report.sweep_ms += tick.elapsed().as_secs_f64() * 1e3;
         Ok(())
+    }
+
+    /// One step of the warm-up's blank update (see `warm_gpu`); false once
+    /// done (or when the real volume has blocks already).
+    #[cfg(feature = "gpu")]
+    fn dry_integrate_step(&mut self, hw: usize, hh: usize) -> Result<bool, String> {
+        if self.volume.block_count() > 0 {
+            return Ok(false);
+        }
+        let Some(gpu) = self.gpu_tsdf.as_mut() else {
+            return Ok(false);
+        };
+        if self.gpu_dry.is_none() {
+            let mut volume =
+                TsdfVolume::new(*self.volume.config()).map_err(|e| format!("{e:?}"))?;
+            volume.set_voxels_elsewhere(true);
+            // Depth only in a small patch at the centre: a few blocks, so
+            // the update's GPU work (which a real one would wait behind) is
+            // small.
+            let mut depth = vec![0.0f32; hw * hh];
+            for y in hh / 2..(hh / 2 + 16).min(hh) {
+                for x in hw / 2..(hw / 2 + 16).min(hw) {
+                    depth[y * hw + x] = 1.5;
+                }
+            }
+            self.gpu_dry = Some(Box::new(DryIntegrate {
+                volume,
+                integrator: self.integrator.clone(),
+                depth,
+                weight: vec![1.0; hw * hh],
+                grey: vec![128; hw * hh],
+                stage: 0,
+            }));
+            return Ok(true);
+        }
+        let dry = self.gpu_dry.as_mut().expect("made above");
+        let depth = DepthImage::tight(&dry.depth, hw, hh)
+            .and_then(|d| d.with_weight(&dry.weight))
+            .and_then(|d| d.with_grey(&dry.grey, hw))
+            .map_err(|e| format!("{e:?}"))?;
+        let pose = eidos_calibration::se3_identity();
+        match dry.stage {
+            0 => {
+                dry.integrator
+                    .begin(&mut dry.volume, &depth, &self.half, &pose)
+                    .map_err(|e| format!("{e:?}"))?;
+                gpu.upload_image(&depth)?;
+                dry.stage = 1;
+            }
+            1 => {
+                if dry
+                    .integrator
+                    .advance_to_update(&mut dry.volume, &depth, 1)
+                    .map_err(|e| format!("{e:?}"))?
+                {
+                    dry.stage = 2;
+                }
+            }
+            2 => {
+                let plan = dry.integrator.update_plan();
+                gpu.submit(&dry.volume, &plan, &depth, &self.half)?;
+                dry.stage = 3;
+            }
+            _ => {
+                if !gpu.poll() {
+                    return Ok(true);
+                }
+                self.gpu_dry = None;
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Runs every keyframe that is ready, and the mesh work they lead to, to
@@ -1955,6 +2077,7 @@ impl DenseMapper {
                             self.integrator
                                 .begin(&mut self.volume, &depth, &self.half, &job.key_pose)
                                 .map_err(|e| format!("{e:?}"))?;
+                            crate::gpu::trace(&"integrate begin", tick);
                             job.integrating = true;
                             report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
                             continue;
@@ -1973,6 +2096,7 @@ impl DenseMapper {
                                 .integrator
                                 .advance_to_update(&mut self.volume, &depth, units)
                                 .map_err(|e| format!("{e:?}"))?;
+                            crate::gpu::trace(&"integrate walk", tick);
                             report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
                             continue;
                         }
@@ -1995,6 +2119,7 @@ impl DenseMapper {
                             return Ok(false);
                         }
                         let integrated = self.integrator.finish_update(0);
+                        crate::gpu::trace(&"integrate finish", tick);
                         report.dropped_blocks += integrated.dropped_blocks as u64;
                         report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
                         job.stage = JobStage::Done;
@@ -2248,6 +2373,8 @@ impl DenseMapper {
                 MeshStage::Load => {
                     #[cfg(feature = "gpu")]
                     let step = self.load_step(deadline.is_none())?;
+                    #[cfg(feature = "gpu")]
+                    crate::gpu::trace(&"mesh load", tick);
                     #[cfg(not(feature = "gpu"))]
                     let step = LoadStep::Done;
                     report.mesh_ms += tick.elapsed().as_secs_f64() * 1e3;

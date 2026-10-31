@@ -577,6 +577,11 @@ const CASES: &[Case] = &[
                 use eidos_daedalus::gpu::{SgmKernel, SweepForm};
                 gpu_sweep(device, input, SweepForm::Fragment, SgmKernel::Lines)
             }),
+            // Mali's pick (`SweepForm::for_device`, `SgmKernel::for_device`).
+            ("gpu-compute-lines", |device, input| {
+                use eidos_daedalus::gpu::{SgmKernel, SweepForm};
+                gpu_sweep(device, input, SweepForm::Compute, SgmKernel::Lines)
+            }),
         ],
     },
     Case {

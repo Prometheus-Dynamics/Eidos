@@ -6,6 +6,20 @@ use daedalus::gpu::{
     GpuBackendKind, GpuContextHandle, GpuOptions, GpuStorage, select_backend, wgpu,
 };
 
+/// The GPU families the dense path picks its forms and kernels for (by
+/// measured cost; the output is the same on every one).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GpuClass {
+    /// Broadcom VideoCore (V3D, the CM5's): workgroup memory is general
+    /// memory, and fragment passes are its fast path.
+    V3d,
+    /// Arm Mali (Bifrost, Valhall: the RK3576 and RK3588 boards): a small
+    /// tile-based GPU with a real compute path.
+    Mali,
+    /// Anything else (desktop GPUs, software rasterizers).
+    Other,
+}
+
 /// The engine's wgpu device and queue, with its adapter.
 #[derive(Clone)]
 pub struct GpuDevice {
@@ -248,6 +262,20 @@ impl GpuDevice {
     }
 
     /// Whether the adapter is a software rasterizer (llvmpipe, lavapipe).
+    /// The device's family, by vendor id (or name).
+    pub fn class(&self) -> GpuClass {
+        const BROADCOM: u32 = 0x14e4;
+        const ARM: u32 = 0x13b5;
+        let name = &self.info.name;
+        if self.info.vendor == BROADCOM || name.contains("V3D") {
+            GpuClass::V3d
+        } else if self.info.vendor == ARM || name.contains("Mali") {
+            GpuClass::Mali
+        } else {
+            GpuClass::Other
+        }
+    }
+
     pub fn is_software(&self) -> bool {
         self.info.device_type == wgpu::DeviceType::Cpu
     }
