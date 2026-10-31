@@ -69,3 +69,28 @@ The `k` values below are **estimates** for this branchy integer workload. Measur
 By this model, tag detection alone at 1280x800 fits a 120 fps frame (8.33 ms) on every core listed. The A7 is the tightest at about 60-70% of the frame.
 
 The live map and dense depth are not included here. A sweep of tags together with the live map follows the front-end change.
+
+## Reproducing on another board
+
+`k` for a board is the A76 cycle count `C` divided by the board's measured cycles per frame (`ms × f_GHz`). One command gives the per-frame milliseconds and the clock to compute it from; a CI controller can run it unattended and read the JSON (fields in `docs/benchmark-bundle-schema.md`).
+
+Build on the host, with the revision recorded and the backend for the board (`neon,simd` on aarch64, `rvv` on RISC-V; none for the scalar row):
+
+```
+EIDOS_GIT_REV=$(git rev-parse --short=12 HEAD) cargo build --release -p eidos-benches \
+    --bin aruco_video_staged --features neon,simd --target aarch64-unknown-linux-musl
+```
+
+Run it on the board, on one core with the clock pinned, on the first 600 frames of the recording:
+
+```
+taskset -c 3 ./aruco_video_staged --video recording_7d7ca24f_1280x800_gray.raw \
+    --width 1280 --height 800 --frames 600 --track --summary-json result.json
+```
+
+Then, from `result.json`:
+
+- `timing_ms.pipeline.p50` and `.p99` are the full-search row of the tables above, and `timing_ms.mask`, `quads` and `decode` their stage columns.
+- `track[0].timing_ms.all.p50` and `.p99` are the tracked-mode row.
+- `k = C / (f_GHz × ms)`, with `C` from the table for the build (for example 1.83 for neon, full p50) and `f_GHz` from `cpufreq` (`start_khz / 1e6`; use a pinned clock, and check `end_khz` matches).
+- `backends`, `target`, `cpu_model` and `eidos_rev` identify the build and board.
