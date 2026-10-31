@@ -22,7 +22,12 @@
 //!
 //! `--backend gpu` (feature `gpu`) runs the sweep on the engine's GPU; the summary
 //! then reports `backend`, `gpu_ms_p50` and the sweep's vision-core time per
-//! keyframe (`sweep_ms_per_keyframe`).
+//! keyframe (`sweep_ms_per_keyframe`). `--pipeline-cache DIR` gives the
+//! engine Daedalus's disk pipeline cache in DIR (loaded at start, saved as it
+//! grows); the summary reports `first_tick_ms` and the cache's status.
+//!
+//! The frames are read strictly in order, so an input can be a FIFO (give
+//! `--frames` then).
 //!
 //! Single-core: pin it with `taskset -c N`.
 
@@ -75,6 +80,8 @@ struct Args {
     /// `--backend gpu`: the node's `backend` config, on an engine with its
     /// GPU on (the `gpu` feature).
     gpu: bool,
+    /// `--pipeline-cache DIR`: the engine's disk pipeline cache.
+    pipeline_cache: Option<String>,
 }
 
 fn parse_args() -> Result<Args, BoxError> {
@@ -105,11 +112,13 @@ fn parse_args() -> Result<Args, BoxError> {
         max_pending: None,
         gpu: false,
         flush: false,
+        pipeline_cache: None,
     };
     while let Some(flag) = argv.next() {
         let value = argv.next().ok_or("flag without value")?;
         match flag.as_str() {
             "--frames" => args.frames = value.parse()?,
+            "--pipeline-cache" => args.pipeline_cache = Some(value),
             "--backend" => args.gpu = value == "gpu",
             "--out" => args.out = Some(value),
             "--ticks" => args.ticks = Some(value),
@@ -269,15 +278,27 @@ fn main() -> Result<(), BoxError> {
     let (calibration, poses) = load_map(&args.map)?;
     let (width, height) = (args.width as usize, args.height as usize);
     let frame_bytes = width * height;
-    let total_frames: usize = args
+    // The frames are read strictly in order, so an input may be a FIFO (a
+    // stream too large for the disk); its length is then `--frames`.
+    let piped = args
         .raws
         .iter()
-        .map(|p| {
-            std::fs::metadata(p)
-                .map(|m| m.len() as usize / frame_bytes)
-                .unwrap_or(0)
-        })
-        .sum();
+        .any(|p| std::fs::metadata(p).is_ok_and(|m| !m.is_file()));
+    if piped && args.frames == usize::MAX {
+        return Err("an input is not a regular file (a FIFO?): give --frames".into());
+    }
+    let total_frames: usize = if piped {
+        args.frames
+    } else {
+        args.raws
+            .iter()
+            .map(|p| {
+                std::fs::metadata(p)
+                    .map(|m| m.len() as usize / frame_bytes)
+                    .unwrap_or(0)
+            })
+            .sum()
+    };
 
     let mut registry = PluginRegistry::new();
     eidos_daedalus::install(&mut registry).map_err(|e| format!("{e:?}"))?;
@@ -317,6 +338,9 @@ fn main() -> Result<(), BoxError> {
         #[cfg(feature = "gpu")]
         {
             engine.gpu = daedalus::engine::GpuBackend::Device;
+            if let Some(dir) = &args.pipeline_cache {
+                engine = engine.with_gpu_pipeline_cache(dir.clone());
+            }
         }
         #[cfg(not(feature = "gpu"))]
         return Err("--backend gpu needs the `gpu` feature".into());
@@ -483,6 +507,23 @@ fn main() -> Result<(), BoxError> {
     let keyframes = last_timing.as_ref().map_or(0, |t| t.keyframes);
     let (vertices, triangles, submaps) = last_mesh.unwrap_or_default();
     let tick_sorted = tick_ms.clone();
+    #[cfg(feature = "gpu")]
+    let pipeline_cache = {
+        if let Err(e) = host.save_pipeline_cache() {
+            eprintln!("pipeline cache save: {e:?}");
+        }
+        host.pipeline_cache_status().map(|c| {
+            serde_json::json!({
+                "path": c.path,
+                "loaded_bytes": c.loaded_bytes,
+                "file_bytes": c.file_bytes,
+                "saves": c.saves,
+                "error": c.error,
+            })
+        })
+    };
+    #[cfg(not(feature = "gpu"))]
+    let pipeline_cache: Option<serde_json::Value> = None;
     let pct = |v: &[f64], q: f64| -> f64 {
         let mut v = v.to_vec();
         v.sort_by(f64::total_cmp);
@@ -528,6 +569,8 @@ fn main() -> Result<(), BoxError> {
         "triangles": triangles,
         "tick_ms_p50": median(&mut tick_sorted.clone()),
         "tick_ms_max": tick_sorted.iter().cloned().fold(0.0, f64::max),
+        "first_tick_ms": tick_ms.first().copied().unwrap_or(0.0),
+        "pipeline_cache": pipeline_cache,
         "wall_s": started.elapsed().as_secs_f64(),
         "peak_rss_mb": peak_mb(),
         "last_timing": last_timing.map(|t| serde_json::json!({

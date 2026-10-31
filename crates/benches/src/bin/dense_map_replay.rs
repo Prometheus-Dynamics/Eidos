@@ -31,7 +31,7 @@
 //! wall time (submit, wait and copy out) and `gpu_ms` its submit-to-ready.
 //! `--gpu-form fragment|compute` picks the GPU sweep's form (fragment
 //! passes by default) and `--gpu-sgm lanes|lines` its aggregation kernel
-//! (lanes by default); `--gpu-profile` prints its GPU time per stage
+//! (the device's own by default); `--gpu-profile` prints its GPU time per stage
 //! (timestamp queries). `--gpu-tsdf` runs the TSDF voxel update on the GPU
 //! (`GpuTsdf`; the CPU walks the image and allocates), the updated blocks
 //! read back after each keyframe for the bench's meshes.
@@ -151,9 +151,10 @@ struct Args {
     /// `--gpu-form fragment|compute`: the GPU sweep's per-pixel stages.
     #[cfg(feature = "gpu")]
     sweep_form: eidos_daedalus::gpu::SweepForm,
-    /// `--gpu-sgm lines|lanes`: the GPU sweep's aggregation kernel.
+    /// `--gpu-sgm lines|lanes`: the GPU sweep's aggregation kernel (the
+    /// device's own, `SgmKernel::for_device`, without).
     #[cfg(feature = "gpu")]
-    sgm_kernel: eidos_daedalus::gpu::SgmKernel,
+    sgm_kernel: Option<eidos_daedalus::gpu::SgmKernel>,
     /// `--pipeline-cache DIR`: Daedalus's disk pipeline cache for the GPU's
     /// pipelines, loaded before they are made and saved after.
     pipeline_cache: Option<String>,
@@ -263,7 +264,7 @@ fn parse_args() -> Result<Args, BoxError> {
         #[cfg(feature = "gpu")]
         sweep_form: eidos_daedalus::gpu::SweepForm::Fragment,
         #[cfg(feature = "gpu")]
-        sgm_kernel: eidos_daedalus::gpu::SgmKernel::Lanes,
+        sgm_kernel: None,
         pipeline_cache: None,
         views: 2,
         coarse_band: 3,
@@ -384,11 +385,11 @@ fn parse_args() -> Result<Args, BoxError> {
             "--pipeline-cache" => args.pipeline_cache = Some(value),
             #[cfg(feature = "gpu")]
             "--gpu-sgm" => {
-                args.sgm_kernel = match value.as_str() {
+                args.sgm_kernel = Some(match value.as_str() {
                     "lines" => eidos_daedalus::gpu::SgmKernel::Lines,
                     "lanes" => eidos_daedalus::gpu::SgmKernel::Lanes,
                     other => return Err(format!("--gpu-sgm {other}: lines or lanes").into()),
-                }
+                })
             }
             "--backend" => {
                 args.gpu_sweep = match value.as_str() {
@@ -1047,13 +1048,18 @@ fn main() -> Result<(), BoxError> {
     #[cfg(feature = "gpu")]
     let mut gpu_sweep = match &gpu_device {
         Some(device) if args.gpu_sweep || args.compare_sweep => {
-            eprintln!(
-                "GPU sweep on {} ({:?}), {:?} form, {:?} aggregation",
-                device.info.name, device.info.backend, args.sweep_form, args.sgm_kernel
-            );
             let mut gpu =
                 eidos_daedalus::gpu::GpuSweep::new(device, *sweep.config(), args.sweep_form)?;
-            gpu.set_sgm_kernel(args.sgm_kernel);
+            if let Some(kernel) = args.sgm_kernel {
+                gpu.set_sgm_kernel(kernel);
+            }
+            eprintln!(
+                "GPU sweep on {} ({:?}), {:?} form, {:?} aggregation",
+                device.info.name,
+                device.info.backend,
+                args.sweep_form,
+                gpu.sgm_kernel()
+            );
             if args.gpu_profile {
                 gpu.set_profile(true)?;
             }

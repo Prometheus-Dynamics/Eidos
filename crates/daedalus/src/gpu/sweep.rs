@@ -375,10 +375,24 @@ pub enum SgmKernel {
     /// whose workgroup memory is general memory (V3D).
     Lines,
     /// A workgroup per line, an invocation per plane, the path values in
-    /// workgroup memory and a barrier per pixel (the default; 7x faster
-    /// than `Lines` on a desktop GPU).
+    /// workgroup memory and a barrier per pixel (7x faster than `Lines` on a
+    /// desktop GPU). [`SgmKernel::for_device`] picks one per device.
     #[default]
     Lanes,
+}
+
+impl SgmKernel {
+    /// The faster kernel on `gpu`, by its measured cost (the same values
+    /// either way): `Lines` on Broadcom V3D (CM5: 0.77 s against 2.86 s a
+    /// keyframe), `Lanes` elsewhere (desktop: 5 ms against 36 ms).
+    pub fn for_device(gpu: &GpuDevice) -> Self {
+        const BROADCOM: u32 = 0x14e4;
+        if gpu.info.vendor == BROADCOM || gpu.info.name.contains("V3D") {
+            Self::Lines
+        } else {
+            Self::Lanes
+        }
+    }
 }
 
 /// Where a submitted sweep is.
@@ -693,7 +707,7 @@ impl GpuSweep {
             gpu: gpu.clone(),
             config,
             kernels,
-            sgm_kernel: SgmKernel::default(),
+            sgm_kernel: SgmKernel::for_device(gpu),
             line_kernels: Vec::new(),
             form,
             fragment,
