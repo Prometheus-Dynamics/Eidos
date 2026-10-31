@@ -5,6 +5,8 @@ use eidos_core::EidosError;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 mod moments;
 
 pub use moments::*;
@@ -627,6 +629,44 @@ fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
     // Each pass is a set of plain min/max reductions over the points, which
     // the compiler vectorises across points (NEON has 32-bit lane min/max),
     // instead of a loop-carried compare-and-select chain per extreme.
+    // On 32-bit ARM with NEON both passes are one asm kernel each
+    // (`armv7::extreme_indices`), with the same indices.
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    let first = armv7::extreme_indices(points).unwrap_or_else(|| extreme_indices_scalar(points));
+    #[cfg(not(all(feature = "neon", target_arch = "arm", target_os = "linux")))]
+    let first = extreme_indices_scalar(points);
+    let extrema = first.map(|index| index as usize);
+
+    // The farthest of the 28 pairs, the first in pair order on ties, with
+    // selects: which pair wins follows the contour, so branches on it
+    // mispredict, and on short contours this is most of the call. A pair of
+    // one point twice is skipped (its distance counts as -1, below any).
+    let mut best_start = 0usize;
+    let mut best_end = 1usize;
+    let mut best_distance = squared_distance(points[0], points[1]);
+    for i in 0..extrema.len() {
+        for j in i + 1..extrema.len() {
+            let a = extrema[i];
+            let b = extrema[j];
+            let distance = if a == b {
+                -1
+            } else {
+                squared_distance(points[a], points[b])
+            };
+            let farther = distance > best_distance;
+            best_start = if farther { a.min(b) } else { best_start };
+            best_end = if farther { a.max(b) } else { best_end };
+            best_distance = if farther { distance } else { best_distance };
+        }
+    }
+    (best_start, best_end)
+}
+
+/// The two scalar passes of `farthest_point_pair`: the first index of each
+/// extreme of x, y, x + y and x - y (`[min x, max x, min y, max y, min x+y,
+/// max x+y, min x-y, max x-y]`).
+#[inline(always)]
+fn extreme_indices_scalar(points: &[PointI]) -> [u32; 8] {
     let sum = |point: &PointI| point.x.saturating_add(point.y);
     let difference = |point: &PointI| point.x.saturating_sub(point.y);
     let (mut low_x, mut high_x) = (i32::MAX, i32::MIN);
@@ -656,31 +696,7 @@ fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
         first[6] = first[6].min(at(difference(point) == low_difference));
         first[7] = first[7].min(at(difference(point) == high_difference));
     }
-    let extrema = first.map(|index| index as usize);
-
-    // The farthest of the 28 pairs, the first in pair order on ties, with
-    // selects: which pair wins follows the contour, so branches on it
-    // mispredict, and on short contours this is most of the call. A pair of
-    // one point twice is skipped (its distance counts as -1, below any).
-    let mut best_start = 0usize;
-    let mut best_end = 1usize;
-    let mut best_distance = squared_distance(points[0], points[1]);
-    for i in 0..extrema.len() {
-        for j in i + 1..extrema.len() {
-            let a = extrema[i];
-            let b = extrema[j];
-            let distance = if a == b {
-                -1
-            } else {
-                squared_distance(points[a], points[b])
-            };
-            let farther = distance > best_distance;
-            best_start = if farther { a.min(b) } else { best_start };
-            best_end = if farther { a.max(b) } else { best_end };
-            best_distance = if farther { distance } else { best_distance };
-        }
-    }
-    (best_start, best_end)
+    first
 }
 
 fn squared_distance(a: PointI, b: PointI) -> i64 {

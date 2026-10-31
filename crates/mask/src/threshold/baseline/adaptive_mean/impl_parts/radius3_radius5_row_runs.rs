@@ -475,9 +475,18 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
     if from >= to {
         return;
     }
-    // The bit route is scalar code: report its pixels so the operation's
-    // backend is recorded rather than left unreported.
-    eidos_frame::backend_tally::note(eidos_core::CvBackendKind::ScalarSpecialized, to - from);
+    // The bit route is scalar code (its interior and packing on armv7 NEON
+    // when present): report its pixels so the operation's backend is
+    // recorded rather than left unreported.
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    let backend = if eidos_frame::armv7::available() {
+        eidos_core::CvBackendKind::NeonArmv7
+    } else {
+        eidos_core::CvBackendKind::ScalarSpecialized
+    };
+    #[cfg(not(all(feature = "neon", target_arch = "arm", target_os = "linux")))]
+    let backend = eidos_core::CvBackendKind::ScalarSpecialized;
+    eidos_frame::backend_tally::note(backend, to - from);
     let invert = u8::from(polarity == ThresholdPolarity::BinaryInv);
     let (interior_start, interior_end) = if width > RADIUS * 2 {
         (RADIUS, width - RADIUS)
@@ -553,7 +562,8 @@ pub(crate) fn radius3_row_bits_into_runs<const STRIDE: usize>(
 /// The interior bytes of [`radius3_row_bits_into_runs`]: `out[k]` is 1 when
 /// pixel `k` of `src` passes its 7-column window (`sums` holds the
 /// `out.len() + 6` column sums), XOR `invert`. The RVV kernel computes the
-/// same bytes for stride 1 when V is present.
+/// same bytes for stride 1 when V is present, and the armv7 NEON kernel the
+/// leading multiple of 8 bytes for stride 1 and 2.
 #[allow(clippy::too_many_arguments)]
 #[inline(always)]
 fn radius3_interior_bytes<const STRIDE: usize>(
@@ -574,6 +584,11 @@ fn radius3_interior_bytes<const STRIDE: usize>(
             return;
         }
     }
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    let done =
+        super::armv7::radius3_interior_bytes(src, STRIDE, sums, count, half, raise, lower, invert, out);
+    #[cfg(not(all(feature = "neon", target_arch = "arm", target_os = "linux")))]
+    let done = 0usize;
     let n = out.len();
     let (c0, c1, c2, c3) = (
         &sums[..n],
@@ -582,7 +597,7 @@ fn radius3_interior_bytes<const STRIDE: usize>(
         &sums[3..n + 3],
     );
     let (c4, c5, c6) = (&sums[4..n + 4], &sums[5..n + 5], &sums[6..n + 6]);
-    for k in 0..n {
+    for k in done..n {
         let window = c0[k] + c1[k] + c2[k] + c3[k] + c4[k] + c5[k] + c6[k] + half;
         let threshold = (u16::from(src[k * STRIDE]) * count)
             .saturating_add(raise)
@@ -593,12 +608,19 @@ fn radius3_interior_bytes<const STRIDE: usize>(
 
 /// Packs the first `groups` 64-byte groups of `bytes` into `words`, one word
 /// per group. The RVV kernel does all of them with mask stores when V is
-/// present; otherwise each group goes through [`pack_bytes_to_bits`].
+/// present, the armv7 NEON kernel with shifts and pairwise adds; otherwise
+/// each group goes through [`pack_bytes_to_bits`].
 #[inline(always)]
 fn pack_groups(bytes: &[u8], groups: usize, words: &mut [u64]) {
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     {
         if super::rvv::pack_bytes_to_words(&bytes[..groups * 64], &mut words[..groups]) {
+            return;
+        }
+    }
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    {
+        if super::armv7::pack_bytes_to_words(&bytes[..groups * 64], &mut words[..groups]) {
             return;
         }
     }

@@ -14,7 +14,10 @@
 //!
 //! The compiler does not track NEON registers across asm blocks, so every
 //! armv7 kernel keeps a whole row loop inside one block and declares the
-//! `q`/`d` registers it uses as clobbers.
+//! registers it uses as clobbers. Declare them as `d` registers, never as
+//! `q`: without the `neon` target feature a `qN` clobber does not mark the
+//! aliased `d`/`s` registers as clobbered, and a float the compiler keeps in
+//! `s16`-`s31` (callee-saved `d8`-`d15`) across the block is then corrupted.
 #![allow(unsafe_code)]
 
 use core::sync::atomic::{AtomicU8, Ordering};

@@ -16,6 +16,8 @@ pub(crate) use window_vector::*;
 mod global_histogram;
 mod global_levels;
 pub(crate) use global_histogram::*;
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(

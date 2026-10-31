@@ -496,10 +496,13 @@ pub(crate) fn add_strided_row_u16<const STRIDE: usize>(
     let start = super::x86::add_u8_to_u16_row(data, STRIDE, &mut column_sums[..len]);
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     let start = super::rvv::add_u8_to_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    let start = super::armv7::add_u8_to_u16_row(data, STRIDE, &mut column_sums[..len]);
     #[cfg(not(any(
         all(feature = "neon", target_arch = "aarch64"),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "rvv", target_arch = "riscv64")
+        all(feature = "rvv", target_arch = "riscv64"),
+        all(feature = "neon", target_arch = "arm", target_os = "linux")
     )))]
     let start = 0;
     for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
@@ -533,10 +536,18 @@ pub(crate) fn add_sub_strided_rows_u16<const STRIDE: usize>(
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     let start =
         super::rvv::add_sub_u8_rows_to_u16_row(add_data, sub_data, STRIDE, &mut column_sums[..len]);
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    let start = super::armv7::add_sub_u8_rows_to_u16_row(
+        add_data,
+        sub_data,
+        STRIDE,
+        &mut column_sums[..len],
+    );
     #[cfg(not(any(
         all(feature = "neon", target_arch = "aarch64"),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "rvv", target_arch = "riscv64")
+        all(feature = "rvv", target_arch = "riscv64"),
+        all(feature = "neon", target_arch = "arm", target_os = "linux")
     )))]
     let start = 0;
     for (x, sum) in column_sums[start..len].iter_mut().enumerate() {
@@ -563,10 +574,13 @@ pub(crate) fn subtract_strided_row_u16<const STRIDE: usize>(
     let start = super::x86::subtract_u8_from_u16_row(data, STRIDE, &mut column_sums[..len]);
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     let start = super::rvv::subtract_u8_from_u16_row(data, STRIDE, &mut column_sums[..len]);
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    let start = super::armv7::subtract_u8_from_u16_row(data, STRIDE, &mut column_sums[..len]);
     #[cfg(not(any(
         all(feature = "neon", target_arch = "aarch64"),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "rvv", target_arch = "riscv64")
+        all(feature = "rvv", target_arch = "riscv64"),
+        all(feature = "neon", target_arch = "arm", target_os = "linux")
     )))]
     let start = 0;
     for (x, sum) in column_sums[start..len].iter_mut().enumerate() {

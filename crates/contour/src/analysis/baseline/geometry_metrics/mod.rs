@@ -1,3 +1,5 @@
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 use crate::analysis::geometry::analyze_contour;
@@ -164,6 +166,12 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
             return found;
         }
     }
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    {
+        if let Some(found) = armv7::farthest_from_line(points, dx, dy, line_term) {
+            return found;
+        }
+    }
     let numerator_sq = |point: PointI| {
         let numerator = ((dy * point.x as f32) - (dx * point.y as f32) + line_term).abs();
         numerator * numerator
@@ -247,11 +255,18 @@ pub(crate) fn signed_log_hu(hu: HuMoments) -> [f64; 7] {
 }
 
 /// The sum of the edge lengths of an open polyline, added in order from
-/// `0.0`. The RVV kernel gives the same sum with the same order.
+/// `0.0`. The RVV and armv7 NEON kernels give the same sum with the same
+/// order.
 pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     {
         if let Some(sum) = rvv::open_path_length(points) {
+            return sum;
+        }
+    }
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    {
+        if let Some(sum) = armv7::open_path_length(points) {
             return sum;
         }
     }
