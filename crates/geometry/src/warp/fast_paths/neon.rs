@@ -1,7 +1,11 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use core::arch::aarch64::{float32x4_t, vaddq_f32, vdupq_n_f32, vld1q_f32, vmulq_f32, vst1q_f32};
+#[cfg(target_arch = "aarch64")]
+use core::arch::aarch64 as neon_arch;
+#[cfg(target_arch = "arm")]
+use eidos_frame::armv7::neon as neon_arch;
+use neon_arch::{float32x4_t, vaddq_f32, vdupq_n_f32, vld1q_f32, vmulq_f32, vst1q_f32};
 
 pub(super) fn fill_linear_fixed_luma_row(
     row0: &[u8],
@@ -12,6 +16,9 @@ pub(super) fn fill_linear_fixed_luma_row(
     wx: f32,
     wy: f32,
 ) -> usize {
+    if !eidos_frame::neon_ready() {
+        return 0;
+    }
     unsafe { fill_linear_fixed_luma_row_neon(row0, row1, dst, dst_start_x, base_x, wx, wy) }
 }
 

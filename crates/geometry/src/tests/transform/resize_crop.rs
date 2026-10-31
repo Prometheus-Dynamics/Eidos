@@ -955,7 +955,7 @@ fn half_area_resize_reports_specialized_backend() {
                 | CvBackendKind::PortableSimd
                 | CvBackendKind::X86Sse2
                 | CvBackendKind::X86Avx2
-                | CvBackendKind::Neon
+                | eidos_frame::NEON_BACKEND
         ),
         "unexpected backend: {backend:?}"
     );
@@ -971,12 +971,22 @@ fn expected_half_resize_backend(interpolation: Interpolation, dst_width: usize) 
     if dst_width < eidos_frame::row_kernels::simd::U8_LANES {
         return CvBackendKind::ScalarSpecialized;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
-        CvBackendKind::Neon
+        if eidos_frame::neon_ready() {
+            eidos_frame::NEON_BACKEND
+        } else {
+            CvBackendKind::ScalarSpecialized
+        }
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -984,7 +994,10 @@ fn expected_half_resize_backend(interpolation: Interpolation, dst_width: usize) 
         CvBackendKind::X86Sse2
     }
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     {

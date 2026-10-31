@@ -1,6 +1,9 @@
 use super::*;
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 mod neon;
 mod vector;
 pub(crate) use vector::{HalfRow, half_lanes, linear_double_lanes};
@@ -1122,9 +1125,12 @@ fn resize_nearest_half_row_packed4(src: &[u8], dst: &mut [u8]) -> CvBackendKind 
     if written_pixels == 0 {
         CvBackendKind::ScalarSpecialized
     } else {
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
         {
-            return CvBackendKind::Neon;
+            return eidos_frame::NEON_BACKEND;
         }
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         {
@@ -1149,9 +1155,12 @@ fn resize_nearest_half_row_rgb3(src: &[u8], dst: &mut [u8]) -> CvBackendKind {
     if written_pixels == 0 {
         CvBackendKind::ScalarSpecialized
     } else {
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
         {
-            return CvBackendKind::Neon;
+            return eidos_frame::NEON_BACKEND;
         }
         #[allow(unreachable_code)]
         CvBackendKind::ScalarSpecialized
@@ -1163,11 +1172,14 @@ fn vector_resize_area_half_row_u8(
     _row1: &[u8],
     _dst: &mut [u8],
 ) -> (usize, CvBackendKind) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
         let written = neon::resize_area_half_row_u8(_row0, _row1, _dst);
         if written != 0 {
-            return (written, CvBackendKind::Neon);
+            return (written, eidos_frame::NEON_BACKEND);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -1190,11 +1202,14 @@ fn vector_resize_area_half_row_u8(
 }
 
 fn vector_resize_nearest_half_row_u8(_src: &[u8], _dst: &mut [u8]) -> (usize, CvBackendKind) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
         let written = neon::resize_nearest_half_row_u8(_src, _dst);
         if written != 0 {
-            return (written, CvBackendKind::Neon);
+            return (written, eidos_frame::NEON_BACKEND);
         }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -1216,12 +1231,15 @@ fn vector_resize_nearest_half_row_u8(_src: &[u8], _dst: &mut [u8]) -> (usize, Cv
 }
 
 fn vector_resize_nearest_half_row_packed4(_src: &[u8], _dst: &mut [u8]) -> (usize, CvBackendKind) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
-        return (
-            neon::resize_nearest_half_row_packed4(_src, _dst),
-            CvBackendKind::Neon,
-        );
+        let written = neon::resize_nearest_half_row_packed4(_src, _dst);
+        if written != 0 || eidos_frame::neon_ready() {
+            return (written, eidos_frame::NEON_BACKEND);
+        }
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -1235,12 +1253,15 @@ fn vector_resize_nearest_half_row_packed4(_src: &[u8], _dst: &mut [u8]) -> (usiz
 }
 
 fn vector_resize_nearest_half_row_rgb3(_src: &[u8], _dst: &mut [u8]) -> (usize, CvBackendKind) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
-        return (
-            neon::resize_nearest_half_row_rgb3(_src, _dst),
-            CvBackendKind::Neon,
-        );
+        let written = neon::resize_nearest_half_row_rgb3(_src, _dst);
+        if written != 0 || eidos_frame::neon_ready() {
+            return (written, eidos_frame::NEON_BACKEND);
+        }
     }
     #[allow(unreachable_code)]
     (0, CvBackendKind::ScalarSpecialized)

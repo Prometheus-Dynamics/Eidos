@@ -280,7 +280,10 @@ pub(crate) fn fill_linear_translation_row(
     }
     #[cfg(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", target_arch = "aarch64")
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )
     ))]
     if bpp == 1
         && let Some((start, end)) = half_pixel_interior_span(tx, dst.len(), src_width)
@@ -288,7 +291,10 @@ pub(crate) fn fill_linear_translation_row(
         let base_x = tx.floor() as i32;
         let wx = tx - tx.floor();
         fill_linear_translation_luma_row_scalar(row0, row1, &mut dst[..start], src_width, tx, wy);
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
         let vector_written = neon::fill_linear_fixed_luma_row(
             row0,
             row1,
@@ -478,15 +484,21 @@ fn average4<V: U8x>(row0: &[u8], row1: &[u8], bpp: usize, at: usize, dst: &mut [
 #[inline]
 #[cfg(any(
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )
 ))]
 fn linear_vector_backend(vector_written: usize) -> CvBackendKind {
     if vector_written == 0 {
         return CvBackendKind::ScalarSpecialized;
     }
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
-        return CvBackendKind::Neon;
+        return eidos_frame::NEON_BACKEND;
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
