@@ -27,6 +27,10 @@
 //! - [`feature_tracks`]: grid-spread corner detection (`features.detect_points`)
 //!   and feature tracks with stable ids that replenish empty cells (`features.track`).
 //! - [`sim3`]: the Sim(3) keyframe pose graph (`estimation.sim3_pose_graph`).
+//! - [`backend`]: the compute backend a node with GPU kernels runs on (its
+//!   config's `backend`, CPU by default), and [`gpu_invert`] (`gpu.invert`),
+//!   the smallest such node. The GPU kernels are in `gpu`, behind the `gpu`
+//!   feature (wgpu).
 //! - [`types`]: the hand-off types and their type keys (`eidos:mask`,
 //!   `eidos:runs`, `eidos:quads`, `eidos:detections`, ...).
 //! - [`templates`]: ready-made graphs and graph documents.
@@ -38,10 +42,14 @@
 //! `docs/daedalus.md` for the node catalog and parameters.
 
 pub mod aruco;
+pub mod backend;
 pub mod calibration;
 pub mod catalog;
 pub mod dense;
 pub mod feature_tracks;
+#[cfg(feature = "gpu")]
+pub mod gpu;
+pub mod gpu_invert;
 pub mod mapping;
 pub mod palette;
 pub mod pnp;
@@ -50,6 +58,7 @@ mod support;
 pub mod templates;
 pub mod types;
 
+use backend::ComputeBackend;
 use calibration::{
     CalibrationCameraNode, CalibrationCameraNodeHandle, CalibrationCoverage, CalibrationFrameView,
     CalibrationReport, CalibrationTarget, CalibrationViewIds,
@@ -63,6 +72,7 @@ use feature_tracks::{
     FeatureDetector, FeaturesDetectPointsNode, FeaturesDetectPointsNodeHandle, FeaturesTrackNode,
     FeaturesTrackNodeHandle,
 };
+use gpu_invert::{GpuInvertNode, GpuInvertNodeHandle};
 use mapping::{
     LensSetting, MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTiming,
     MappingLiveMapNode, MappingLiveMapNodeHandle,
@@ -170,7 +180,8 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         TrackWindows,
         PnpAlgorithm,
         RansacSample,
-        FeatureDetector
+        FeatureDetector,
+        ComputeBackend
     ),
     values(
         Quads,
@@ -235,6 +246,7 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         features_track_node,
         mapping_live_map,
         dense_map,
+        gpu_invert,
         calibration_camera
     )
 )]

@@ -52,6 +52,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     ("eidos:estimation.sim3_pose_graph", &["max_iterations"]),
+    ("eidos:gpu.invert", &["backend"]),
     ("eidos:features.detect_points", &[]),
     (
         "eidos:features.track",

@@ -1,0 +1,165 @@
+//! The wgpu device the GPU nodes run on: the engine's own (Daedalus's
+//! `GpuContextHandle::wgpu`), so every GPU node and every transfer of a graph
+//! share one device and its buffers.
+
+use daedalus::gpu::{
+    GpuBackendKind, GpuContextHandle, GpuOptions, GpuStorage, select_backend, wgpu,
+};
+
+/// The engine's wgpu device and queue, with its adapter.
+#[derive(Clone)]
+pub struct GpuDevice {
+    /// The Daedalus context the device is of (for `GpuStorage`).
+    pub context: GpuContextHandle,
+    pub device: wgpu::Device,
+    pub queue: wgpu::Queue,
+    pub info: wgpu::AdapterInfo,
+    pub limits: wgpu::Limits,
+}
+
+impl std::fmt::Debug for GpuDevice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("GpuDevice")
+            .field("adapter", &self.info.name)
+            .field("backend", &self.info.backend)
+            .finish()
+    }
+}
+
+impl GpuDevice {
+    /// The device of a Daedalus GPU context (a node's `ExecutionContext::gpu`),
+    /// or `None` when the context has no wgpu device (the noop and mock
+    /// backends).
+    pub fn from_context(gpu: &GpuContextHandle) -> Option<Self> {
+        let (device, queue) = gpu.wgpu()?;
+        Some(Self {
+            context: gpu.clone(),
+            device: device.clone(),
+            queue: queue.clone(),
+            info: device.adapter_info(),
+            limits: device.limits(),
+        })
+    }
+
+    /// Opens a device outside a graph (benches, tests) the way the engine
+    /// does: Daedalus's wgpu backend on its best adapter, a software one
+    /// (llvmpipe) only when nothing else is there. The Vulkan loader's
+    /// `VK_DRIVER_FILES` picks the driver (`radeon_icd`, `nvidia_icd`,
+    /// `lvp_icd`, ...); `WGPU_BACKEND` the API.
+    pub fn open() -> Result<Self, String> {
+        let handle = select_backend(&GpuOptions {
+            preferred_backend: Some(GpuBackendKind::Wgpu),
+            allow_software: true,
+            ..Default::default()
+        })
+        .map_err(|e| format!("no GPU backend: {e}"))?;
+        Self::from_context(&handle).ok_or_else(|| "no wgpu adapter".to_string())
+    }
+
+    /// A compute pipeline from WGSL source, entry point `entry`, with the
+    /// layout derived from the shader.
+    pub fn pipeline(&self, label: &str, source: &str, entry: &str) -> wgpu::ComputePipeline {
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+        self.device
+            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: None,
+                module: &module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+    }
+
+    /// A node-owned persistent storage buffer of `size` bytes (Daedalus's
+    /// `GpuStorage`: zeroed, also a copy source and destination).
+    pub fn persistent(&self, label: &str, size: u64) -> Result<GpuStorage, String> {
+        GpuStorage::new(&self.context, size.max(4).next_multiple_of(4), Some(label))
+            .map_err(|e| format!("GPU storage {label}: {e}"))
+    }
+
+    /// A storage buffer of `size` bytes (at least 4), also a copy source and
+    /// destination.
+    pub fn storage(&self, label: &str, size: u64) -> wgpu::Buffer {
+        self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: size.max(4).next_multiple_of(4),
+            usage: wgpu::BufferUsages::STORAGE
+                | wgpu::BufferUsages::COPY_DST
+                | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// A uniform buffer of `size` bytes, written with `queue.write_buffer`.
+    pub fn uniform(&self, label: &str, size: u64) -> wgpu::Buffer {
+        self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: size.max(16).next_multiple_of(16),
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// A bind group of `pipeline`'s group 0 with `buffers` at bindings 0, 1, ...
+    pub fn bind(
+        &self,
+        pipeline: &wgpu::ComputePipeline,
+        buffers: &[&wgpu::Buffer],
+    ) -> wgpu::BindGroup {
+        let layout = pipeline.get_bind_group_layout(0);
+        let entries: Vec<wgpu::BindGroupEntry<'_>> = buffers
+            .iter()
+            .enumerate()
+            .map(|(i, b)| wgpu::BindGroupEntry {
+                binding: i as u32,
+                resource: b.as_entire_binding(),
+            })
+            .collect();
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &layout,
+            entries: &entries,
+        })
+    }
+
+    /// A bind group of `pipeline`'s group 0 with `(binding, buffer)` entries.
+    pub fn bind_at(
+        &self,
+        pipeline: &wgpu::ComputePipeline,
+        buffers: &[(u32, &wgpu::Buffer)],
+    ) -> wgpu::BindGroup {
+        let layout = pipeline.get_bind_group_layout(0);
+        let entries: Vec<wgpu::BindGroupEntry<'_>> = buffers
+            .iter()
+            .map(|(binding, b)| wgpu::BindGroupEntry {
+                binding: *binding,
+                resource: b.as_entire_binding(),
+            })
+            .collect();
+        self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &layout,
+            entries: &entries,
+        })
+    }
+
+    /// Whether the adapter is a software rasterizer (llvmpipe, lavapipe).
+    pub fn is_software(&self) -> bool {
+        self.info.device_type == wgpu::DeviceType::Cpu
+    }
+
+    /// Blocks until the queue's work so far is done (benches, tests, and the
+    /// whole-keyframe mode without a budget).
+    pub fn wait_idle(&self) {
+        let _ = self.device.poll(wgpu::PollType::Wait {
+            submission_index: None,
+            timeout: None,
+        });
+    }
+}

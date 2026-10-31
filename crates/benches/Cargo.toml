@@ -152,6 +152,9 @@ eidos-daedalus = { workspace = true, optional = true }
 default = []
 # `aruco_graph_overhead`: the ArUco stages in a Daedalus host graph.
 graph = ["dep:daedalus", "dep:eidos-daedalus"]
+# The GPU paths of the graph nodes (`eidos-daedalus/gpu`, wgpu): `gpu_probe`,
+# and `dense_map_replay --backend gpu`.
+gpu = ["graph", "eidos-daedalus/gpu"]
 # `aruco_graph_overhead` with Daedalus's counting allocator installed: per
 # tick runtime, node and host allocations.
 alloc-probe = ["graph", "daedalus?/alloc-probe"]
@@ -278,6 +281,11 @@ required-features = ["graph"]
 [[bin]]
 name = "lk_known_shift"
 path = "src/bin/lk_known_shift.rs"
+
+[[bin]]
+name = "gpu_probe"
+path = "src/bin/gpu_probe.rs"
+required-features = ["gpu"]
 
 [[bin]]
 name = "mesh_post"

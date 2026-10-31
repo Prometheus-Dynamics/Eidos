@@ -1,0 +1,89 @@
+//! A readback that never blocks the tick, on Daedalus's `GpuStorage`
+//! readback: `start_read` queues the copy of a node's storage buffer after
+//! the work submitted before it, and one non-blocking poll per tick
+//! (`try_read_into`) takes the bytes into a buffer kept across readbacks.
+
+use daedalus::gpu::{GpuReadback, GpuStorage};
+
+/// Where a readback is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadState {
+    /// Nothing requested, or the bytes were taken.
+    Idle,
+    /// The GPU has not finished it.
+    Pending,
+    /// The bytes are in [`Readback::bytes`].
+    Ready,
+    /// The copy failed (a lost device).
+    Failed,
+}
+
+/// One readback at a time, into a buffer reused across readbacks.
+#[derive(Default)]
+pub struct Readback {
+    pending: Option<GpuReadback>,
+    bytes: Vec<u8>,
+    state: Option<ReadState>,
+}
+
+impl Readback {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Starts reading `len` bytes of `storage` from offset 0, after the work
+    /// submitted so far. Nothing waits.
+    pub fn start(&mut self, storage: &GpuStorage, len: usize) -> Result<(), String> {
+        let readback = storage
+            .start_read(0, len as u64)
+            .map_err(|e| format!("GPU readback: {e}"))?;
+        self.bytes.resize(len, 0);
+        self.pending = Some(readback);
+        self.state = Some(ReadState::Pending);
+        Ok(())
+    }
+
+    /// The state after one non-blocking poll; once the copy has arrived its
+    /// bytes are in [`bytes`](Self::bytes).
+    pub fn poll(&mut self) -> ReadState {
+        if let Some(readback) = self.pending.as_mut()
+            && let Some(result) = readback.try_read_into(&mut self.bytes)
+        {
+            self.pending = None;
+            self.state = Some(if result.is_ok() {
+                ReadState::Ready
+            } else {
+                ReadState::Failed
+            });
+        }
+        self.state()
+    }
+
+    /// The state, without polling.
+    pub fn state(&self) -> ReadState {
+        self.state.unwrap_or(ReadState::Idle)
+    }
+
+    /// Blocks until the readback has arrived (benches, tests and the
+    /// whole-keyframe mode only).
+    pub fn wait(&mut self) -> ReadState {
+        if let Some(readback) = self.pending.as_ref() {
+            readback.wait();
+        }
+        self.poll()
+    }
+
+    /// The bytes of the last readback that arrived.
+    pub fn bytes(&self) -> &[u8] {
+        &self.bytes
+    }
+
+    /// Marks the ready bytes taken; returns whether there were any.
+    pub fn take(&mut self) -> bool {
+        let ready = self.state() == ReadState::Ready;
+        if ready {
+            self.state = Some(ReadState::Idle);
+        }
+        ready
+    }
+}

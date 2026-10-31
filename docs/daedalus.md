@@ -764,6 +764,15 @@ or `tracked` (followed from the previous frame); `count` is the number of
 tracks listed, `tracked` and `new` split it, and `lost` counts the previous
 tick's tracks that did not follow.
 
+### Compute backend and `gpu.invert`
+
+Nodes with a GPU path take `backend: cpu | gpu` (`eidos:compute_backend`) in
+their config, `cpu` by default. The GPU path is compiled with the `gpu`
+feature and runs on the engine's wgpu device (`EngineConfig::gpu`). Without
+either, the node runs on the CPU and says why (`cpu_no_gpu_build`,
+`cpu_no_adapter`). `gpu.invert` (`frame` in; `image`, `eidos:bytes`, and
+`backend` out) is the smallest such node. See [`gpu.md`](gpu.md).
+
 ### Dense reconstruction (`dense.map`)
 
 `dense.map` wraps `DenseMapper` (`crates/daedalus/src/dense.rs`), the keyframe

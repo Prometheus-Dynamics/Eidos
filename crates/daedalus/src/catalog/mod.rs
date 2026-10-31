@@ -133,6 +133,7 @@ pub const HAND_WRITTEN_ONLY: &[&str] = &[
     "detectors.track_update",
     "mapping.live_map",
     "dense.map",
+    "gpu.invert",
 ];
 
 fn install_error(message: impl Into<String>) -> PluginError {
