@@ -13,6 +13,14 @@ use eidos_core::prelude::*;
 use super::combine8;
 
 pub(crate) fn hamming_to_all(query: &[u64], train: &[u64], out: &mut [u32]) -> usize {
+    if eidos_frame::arm_core::in_order() {
+        return super::inorder::hamming_to_all(
+            query,
+            train,
+            out,
+            eidos_frame::arm_core::in_order_dotprod(),
+        );
+    }
     if !query.len().is_multiple_of(2) {
         return 0;
     }
@@ -134,6 +142,14 @@ unsafe fn l2_neon(query: &[f32], train: &[f32], out: &mut [f32]) {
 /// `(distance, row)` pairs, nearest first, ties in row order: the same pairs
 /// as counting every distance and scanning them (see `x86::top2_words4`).
 pub(crate) fn top2_words4(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
+    if eidos_frame::arm_core::in_order() {
+        return super::inorder::top2_words4(query, train);
+    }
+    top2_words4_default(query, train)
+}
+
+/// The default (out-of-order core) kernel of [`top2_words4`].
+pub(crate) fn top2_words4_default(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
     // SAFETY: NEON is part of the AArch64 baseline.
     unsafe { top2_words4_neon(query, train) }
 }

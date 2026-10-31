@@ -13,6 +13,8 @@ use eidos_core::CvBackendKind;
 use eidos_core::prelude::*;
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod inorder;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(feature = "simd")]
 mod simd;

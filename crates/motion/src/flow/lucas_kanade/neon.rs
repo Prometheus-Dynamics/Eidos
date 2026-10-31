@@ -19,11 +19,11 @@ use core::arch::aarch64::{
 use super::{Bilinear, VALUE_SHIFT, WEIGHT_BITS, scalar};
 
 /// Lanes of one vector of 16-bit values.
-const LANES: usize = 8;
+pub(super) const LANES: usize = 8;
 
 /// Chunks whose products a 32-bit lane may sum before it is flushed to 64
 /// bits: 32 products of at most `8160 * 8160` stay below `2^31`.
-const DOT_FLUSH_CHUNKS: usize = 32;
+pub(super) const DOT_FLUSH_CHUNKS: usize = 32;
 
 // The rounding shifts below are spelled as constants: the intrinsics take
 // them as const generics.
@@ -31,17 +31,17 @@ const _: () = assert!(VALUE_SHIFT == 9 && WEIGHT_BITS == 14);
 
 /// The four tap weights, one per 16-bit lane (each fits: at most 2^14).
 #[derive(Clone, Copy)]
-struct Taps {
-    w00: int16x4_t,
-    w01: int16x4_t,
-    w10: int16x4_t,
-    w11: int16x4_t,
+pub(super) struct Taps {
+    pub(super) w00: int16x4_t,
+    pub(super) w01: int16x4_t,
+    pub(super) w10: int16x4_t,
+    pub(super) w11: int16x4_t,
 }
 
 impl Taps {
     #[target_feature(enable = "neon")]
     #[inline]
-    fn new(w: Bilinear) -> Self {
+    pub(super) fn new(w: Bilinear) -> Self {
         Self {
             w00: vdup_n_s16(w.w00 as i16),
             w01: vdup_n_s16(w.w01 as i16),
@@ -130,7 +130,7 @@ unsafe fn plane_lanes(p0: *const i16, p1: *const i16, t: &Taps) -> int16x8_t {
 /// The starts of the eight-lane chunks covering a row of `size >= LANES`:
 /// the last chunk ends at `size`, overlapping its predecessor when `size` is
 /// not a multiple of [`LANES`].
-fn chunk_starts(size: usize) -> impl Iterator<Item = usize> {
+pub(super) fn chunk_starts(size: usize) -> impl Iterator<Item = usize> {
     let last = size - LANES;
     let tail = (!last.is_multiple_of(LANES)).then_some(last);
     (0..=last).step_by(LANES).chain(tail)
@@ -139,7 +139,7 @@ fn chunk_starts(size: usize) -> impl Iterator<Item = usize> {
 /// Checks that a window's taps lie inside `src`: rows `stride` apart from
 /// `origin`, `size + 1` taps each.
 #[inline]
-fn check_window(src_len: usize, stride: usize, origin: usize, size: usize) {
+pub(super) fn check_window(src_len: usize, stride: usize, origin: usize, size: usize) {
     assert!(
         origin + size * stride + size < src_len,
         "window taps lie inside the source"
@@ -155,6 +155,9 @@ pub(super) fn interp_window_pixels(
     w: Bilinear,
     out: &mut [i16],
 ) {
+    if eidos_frame::arm_core::in_order() {
+        return super::inorder::interp_window_pixels(src, stride, origin, size, w, out);
+    }
     if size < LANES {
         return scalar::interp_window_pixels(src, stride, origin, size, w, out);
     }
@@ -202,6 +205,9 @@ pub(super) fn interp_window_planes(
     w: Bilinear,
     out: &mut [i16],
 ) {
+    if eidos_frame::arm_core::in_order() {
+        return super::inorder::interp_window_planes(src, stride, origin, size, w, out);
+    }
     if size < LANES {
         return scalar::interp_window_planes(src, stride, origin, size, w, out);
     }
@@ -249,6 +255,9 @@ pub(super) fn difference_window(
     values: &[i16],
     out: &mut [i16],
 ) {
+    if eidos_frame::arm_core::in_order() {
+        return super::inorder::difference_window(src, stride, origin, size, w, values, out);
+    }
     if size < LANES {
         return scalar::difference_window(src, stride, origin, size, w, values, out);
     }
@@ -291,6 +300,9 @@ unsafe fn difference_window_neon(
 
 /// The Gram sums of two windows (see [`scalar::gram`]), one pass.
 pub(super) fn gram(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
+    if eidos_frame::arm_core::in_order() {
+        return super::inorder::gram(a, b);
+    }
     let n = a.len().min(b.len());
     let full = n - n % LANES;
     // SAFETY: NEON is part of the AArch64 baseline; `full` elements of both
@@ -341,6 +353,9 @@ unsafe fn gram_neon(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
 /// The sums `(a . x, a . y)` of one window against two others (see
 /// [`scalar::dot2`]), one pass over `a`.
 pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
+    if eidos_frame::arm_core::in_order() {
+        return super::inorder::dot2(a, x, y);
+    }
     let n = a.len().min(x.len()).min(y.len());
     let full = n - n % LANES;
     // SAFETY: NEON is part of the AArch64 baseline; `full` elements of each
@@ -389,6 +404,9 @@ unsafe fn dot2_neon(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
 
 /// The exact sum of absolute values.
 pub(super) fn abs_sum(a: &[i16]) -> i64 {
+    if eidos_frame::arm_core::in_order() {
+        return super::inorder::abs_sum(a);
+    }
     let full = a.len() - a.len() % LANES;
     // SAFETY: NEON is part of the AArch64 baseline.
     let head = unsafe { abs_sum_neon(&a[..full]) };

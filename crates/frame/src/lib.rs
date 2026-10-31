@@ -37,6 +37,7 @@ pub use eidos_core::{
 pub type EidosResult<T> = Result<T, EidosError>;
 
 mod allocation;
+pub mod arm_core;
 #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
 #[doc(hidden)]
 pub mod armv7;

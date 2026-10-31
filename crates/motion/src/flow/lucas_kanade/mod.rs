@@ -71,6 +71,8 @@ use crate::luma_pair::{luma_pair_path, luma_pair_rows};
 const GRADIENT_SCALE: f32 = 1.0 / 1_048_576.0;
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod inorder;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 mod scalar;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]

@@ -63,6 +63,7 @@ The `k` values below are **estimates** for this branchy integer workload. Measur
 | C908 with RVV (K230D) | 1.6 | ~0.4 | ~2.9 / ~3.6 | ~1.6 |
 | A7 (RV1106G2), armv7 | ~1.2 | ~0.3 | ~5.1 (NEON) / ~6.0 (scalar) | ~2.8-3.2 |
 
+- The A55 and A53 rows assume the A76 NEON kernels. Variants of the LK window kernels and the Hamming distances written for the in-order cores (`eidos_frame::arm_core`: picked from the MIDR, no knob) are written but not yet run on a board; time them there against the A76 kernels (`QEMU_CPU=cortex-a55` selects them under qemu for tests).
 - The C908 row assumes the RVV kernels cover the mask as NEON does on the A76.
 - The A7 row assumes the armv7 NEON kernels cover the mask; that backend is in progress.
 
