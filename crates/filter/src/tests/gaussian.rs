@@ -799,9 +799,17 @@ fn gaussian_auto_fallback_keeps_serial_three_row_ring_below_gate() {
     assert_luma_padding(dst.as_frame(), WIDTH, HEIGHT, 0xA5);
 }
 
-#[cfg(all(feature = "rayon", feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "rayon",
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 fn expected_gaussian_3x3_backend() -> CvBackendKind {
-    eidos_frame::NEON_BACKEND
+    if eidos_frame::neon_ready() {
+        eidos_frame::NEON_BACKEND
+    } else {
+        CvBackendKind::ScalarSpecialized
+    }
 }
 
 #[cfg(all(
