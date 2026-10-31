@@ -100,20 +100,22 @@ fn cell_of(p: u32, count: u32) -> u32 {
 }
 
 //@ bands
-// Whether plane `d` is searched near pixel `p`: in the band of a tile within
-// `r` pixels of it (the tiles of the corners of the square around it).
-fn active_near(p: vec2<i32>, d: i32, r: i32) -> bool {
+// For the four planes `first ..= first + 3`, whether each is searched near
+// pixel `p`: in the band of a tile within `r` pixels of it (the tiles of the
+// corners of the square around it), the tile bands read once.
+fn active4(p: vec2<i32>, first: u32, r: i32) -> vec4<bool> {
     let lo = clamp_px(p - vec2<i32>(r)) / TILE;
     let hi = clamp_px(p + vec2<i32>(r)) / TILE;
+    let planes = vec4<u32>(first) + vec4<u32>(0u, 1u, 2u, 3u);
+    let d = vec4<f32>(planes);
+    var out = vec4<bool>(false);
     for (var ty = lo.y; ty <= hi.y; ty++) {
         for (var tx = lo.x; tx <= hi.x; tx++) {
             let b = textureLoad(bands, vec2<i32>(tx, ty), 0).xy;
-            if (f32(d) >= b.x && f32(d) <= b.y) {
-                return true;
-            }
+            out = out | ((d >= vec4<f32>(b.x)) & (d <= vec4<f32>(b.y)));
         }
     }
-    return false;
+    return out & (planes < vec4<u32>(level.planes));
 }
 
 //@ census_ref
@@ -238,9 +240,9 @@ fn warp_at(v: u32, d: u32, x: u32, y: u32) -> vec2<f32> {
     return left + stepv * f32(x - cx0);
 }
 
-fn warp_texel(d: u32, p: vec2<i32>) -> vec4<f32> {
+fn warp_texel(searched: bool, d: u32, p: vec2<i32>) -> vec4<f32> {
     var out = vec4<f32>(0.0);
-    if (d >= level.planes || !active_near(p, i32(d), i32(level.cost_radius + level.census_radius))) {
+    if (!searched) {
         return out;
     }
     let max_x = f32(level.width - 1u);
@@ -277,15 +279,17 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Warped {
     if (!locate(pos, &p)) {
         return out;
     }
-    var seen0 = 0u;
-    var seen1 = 0u;
-    for (var k = 0u; k < 4u; k++) {
-        let t = warp_texel(first + k, p);
-        out.view0[k] = t.x;
-        out.view1[k] = t.z;
-        seen0 |= u32(t.y > 0.5) << k;
-        seen1 |= u32(t.w > 0.5) << k;
-    }
+    // Unrolled (no dynamic component index: V3D spills those).
+    let searched = active4(p, first, i32(level.cost_radius + level.census_radius));
+    let t0 = warp_texel(searched.x, first, p);
+    let t1 = warp_texel(searched.y, first + 1u, p);
+    let t2 = warp_texel(searched.z, first + 2u, p);
+    let t3 = warp_texel(searched.w, first + 3u, p);
+    out.view0 = vec4<f32>(t0.x, t1.x, t2.x, t3.x);
+    out.view1 = vec4<f32>(t0.z, t1.z, t2.z, t3.z);
+    let bit = vec4<u32>(1u, 2u, 4u, 8u);
+    let seen0 = dot(select(vec4<u32>(0u), bit, vec4<f32>(t0.y, t1.y, t2.y, t3.y) > vec4<f32>(0.5)), vec4<u32>(1u));
+    let seen1 = dot(select(vec4<u32>(0u), bit, vec4<f32>(t0.w, t1.w, t2.w, t3.w) > vec4<f32>(0.5)), vec4<u32>(1u));
     out.seen = vec4<f32>(unbyte(seen0), unbyte(seen1), 0.0, 0.0);
     return out;
 }
@@ -318,11 +322,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Dists {
     if (!locate(pos, &p)) {
         return out;
     }
-    var searched = vec4<bool>(false);
-    for (var k = 0u; k < 4u; k++) {
-        let d = first + k;
-        searched[k] = d < level.planes && active_near(p, i32(d), i32(level.cost_radius));
-    }
+    let searched = active4(p, first, i32(level.cost_radius));
     if (!any(searched)) {
         return out;
     }
@@ -330,12 +330,10 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Dists {
     let lo_ref = pack4x8unorm(textureLoad(ref_lo, p, 0));
     let hi_ref = pack4x8unorm(textureLoad(ref_hi, p, 0));
     let r = i32(level.census_radius);
+    let bits4 = vec4<u32>(1u, 2u, 4u, 8u);
     for (var v = 0u; v < min(level.views, 2u); v++) {
         let seen_v = select(seen.x, seen.y, v == 1u);
-        var want = vec4<bool>(false);
-        for (var k = 0u; k < 4u; k++) {
-            want[k] = searched[k] && ((seen_v >> k) & 1u) == 1u;
-        }
+        let want = searched & ((vec4<u32>(seen_v) & bits4) != vec4<u32>(0u));
         if (!any(want)) {
             continue;
         }
@@ -358,12 +356,8 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Dists {
                 bit++;
             }
         }
-        var dist = vec4<f32>(unbyte(level.bits));
-        for (var k = 0u; k < 4u; k++) {
-            if (want[k]) {
-                dist[k] = unbyte(countOneBits(lo[k] ^ lo_ref) + countOneBits(hi[k] ^ hi_ref));
-            }
-        }
+        let count = countOneBits(lo ^ vec4<u32>(lo_ref)) + countOneBits(hi ^ vec4<u32>(hi_ref));
+        let dist = select(vec4<f32>(unbyte(level.bits)), vec4<f32>(count) / 255.0, want);
         if (v == 0u) {
             out.view0 = dist;
         } else {
@@ -393,11 +387,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if (!locate(pos, &p)) {
         return vec4<f32>(1.0);
     }
-    var searched = vec4<bool>(false);
-    for (var k = 0u; k < 4u; k++) {
-        let d = first + k;
-        searched[k] = d < level.planes && active_near(p, i32(d), 0);
-    }
+    let searched = active4(p, first, 0);
     var out = vec4<f32>(1.0);
     if (!any(searched)) {
         return out;
@@ -416,35 +406,26 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
             }
         }
     }
-    for (var k = 0u; k < 4u; k++) {
-        if (!searched[k]) {
-            continue;
+    // Per plane (a lane each): the views that see it, their scaled sums.
+    let bits4 = vec4<u32>(1u, 2u, 4u, 8u);
+    var count = vec4<u32>(0u);
+    var total = vec4<u32>(0u);
+    for (var v = 0u; v < views; v++) {
+        let seen_v = select(seen.x, seen.y, v == 1u);
+        let sees = (vec4<u32>(seen_v) & bits4) != vec4<u32>(0u);
+        var sum = select(sum0, sum1, v == 1u);
+        if (level.cost_max > 255u) {
+            sum = (sum * 255u + vec4<u32>(level.cost_max / 2u)) / vec4<u32>(level.cost_max);
         }
-        var count = 0u;
-        var total = 0u;
-        for (var v = 0u; v < views; v++) {
-            let seen_v = select(seen.x, seen.y, v == 1u);
-            if (((seen_v >> k) & 1u) == 1u) {
-                count++;
-                let s = select(sum0[k], sum1[k], v == 1u);
-                if (level.cost_max > 255u) {
-                    total += (s * 255u + level.cost_max / 2u) / level.cost_max;
-                } else {
-                    total += s;
-                }
-            }
-        }
-        if (count < max(level.min_views, 1u)) {
-            continue;
-        }
-        let rounded = total + count / 2u;
-        var mean = rounded;
-        if (count == 2u) {
-            mean = rounded >> 1u;
-        } else if (count > 2u) {
-            mean = rounded / count;
-        }
-        out[k] = unbyte(min(mean, 255u));
+        count += select(vec4<u32>(0u), vec4<u32>(1u), sees);
+        total += select(vec4<u32>(0u), sum, sees);
     }
-    return out;
+    let rounded = total + count / vec4<u32>(2u);
+    let mean = select(
+        select(rounded / max(count, vec4<u32>(1u)), rounded >> vec4<u32>(1u), count == vec4<u32>(2u)),
+        rounded,
+        count < vec4<u32>(2u),
+    );
+    let ok = searched & (count >= vec4<u32>(max(level.min_views, 1u)));
+    return select(out, vec4<f32>(min(mean, vec4<u32>(255u))) / 255.0, ok);
 }

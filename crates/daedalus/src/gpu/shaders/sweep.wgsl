@@ -543,7 +543,6 @@ var<private> line_path: array<i32, 2u * LINE_LABELS>;
 // is general memory, and a barrier per pixel serialises the line).
 fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool) {
     let len = select(level.height, level.width, horizontal);
-    let planes = i32(level.planes);
     var prev_min = 0;
     var prev_has = false;
     var prev_lo = 0;
@@ -564,33 +563,50 @@ fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool) {
         let start = s == 0u;
         let delta = select(prev_min, 0, start) + level.p2;
         let p = y * level.width + x;
+        // The previous pixel's path values at d - 1, d and d + 1, slid along
+        // the labels (one private read a label), and the costs a word of
+        // four planes at a time.
+        let reads = !start && prev_has;
+        var lower = MAX_COST;
+        var same = MAX_COST;
+        if (reads && band.x - 1 >= prev_lo && band.x - 1 <= prev_hi) {
+            lower = line_path[prv + u32(band.x - 1 - prev_lo)];
+        }
+        if (reads && band.x >= prev_lo && band.x <= prev_hi) {
+            same = line_path[prv + u32(band.x - prev_lo)];
+        }
+        var word_of = 0xffffffffu;
+        var word = 0u;
         var m = MAX_COST;
         for (var d = band.x; d <= band.y; d++) {
-            var same = MAX_COST;
-            var lower = MAX_COST;
             var upper = MAX_COST;
-            if (start) {
-                same = 0;
-                if (d - 1 >= band.x) {
-                    lower = 0;
-                }
-                if (d + 1 <= band.y) {
-                    upper = 0;
-                }
-            } else if (prev_has) {
-                if (d >= prev_lo && d <= prev_hi) {
-                    same = line_path[prv + u32(d - prev_lo)];
-                }
-                if (d > 0 && d - 1 >= prev_lo && d - 1 <= prev_hi) {
-                    lower = line_path[prv + u32(d - 1 - prev_lo)];
-                }
-                if (d + 1 < planes && d + 1 >= prev_lo && d + 1 <= prev_hi) {
-                    upper = line_path[prv + u32(d + 1 - prev_lo)];
-                }
+            if (reads && d + 1 >= prev_lo && d + 1 <= prev_hi) {
+                upper = line_path[prv + u32(d + 1 - prev_lo)];
             }
-            let best = min(min(same, lower + level.p1), min(upper + level.p1, delta));
-            let value = i32(cost_at(u32(d), x, y)) + best - delta;
-            let at = p * level.planes + u32(d);
+            var b = 0;
+            if (start) {
+                // The border: zero paths on this pixel's own window.
+                let lo = select(MAX_COST, 0, d - 1 >= band.x);
+                let up = select(MAX_COST, 0, d + 1 <= band.y);
+                b = min(min(0, lo + level.p1), min(up + level.p1, delta));
+            } else {
+                b = min(min(same, lower + level.p1), min(upper + level.p1, delta));
+            }
+            let du = u32(d);
+            var c: u32;
+            if (level.cost_grouped == 1u) {
+                if ((du >> 2u) != word_of) {
+                    word_of = du >> 2u;
+                    let ax = (word_of % level.atlas_cols) * level.width + x;
+                    let ay = (word_of / level.atlas_cols) * level.height + y;
+                    word = cost[ay * level.cost_row + ax];
+                }
+                c = (word >> ((du & 3u) * 8u)) & 255u;
+            } else {
+                c = cost_at(du, x, y);
+            }
+            let value = i32(c) + b - delta;
+            let at = p * level.planes + du;
             if (first) {
                 sums[at] = value;
             } else {
@@ -598,6 +614,8 @@ fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool) {
             }
             line_path[cur + u32(d - band.x)] = value;
             m = min(m, value);
+            lower = same;
+            same = upper;
         }
         prev_min = m;
         prev_has = true;
