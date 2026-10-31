@@ -634,6 +634,11 @@ fn sgm_line_up(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
 }
 
+// A pass that does nothing: the profiler's marker between fragment passes,
+// whose GPU time is the gap between the compute passes around them.
+@compute @workgroup_size(1)
+fn marker() {}
+
 // ------------------------------------------------------------ the pick
 
 @compute @workgroup_size(64)

@@ -89,6 +89,7 @@ struct Kernels {
     cand_clear: wgpu::ComputePipeline,
     pick: wgpu::ComputePipeline,
     output: wgpu::ComputePipeline,
+    marker: wgpu::ComputePipeline,
 }
 
 /// The fragment passes of the per-pixel stages.
@@ -152,21 +153,19 @@ impl FragmentKernels {
                 &["bands", "warp"],
                 &["grids", "view0", "view1", "bands"],
                 &[level],
-                &[Rgba8Unorm; 4],
+                &[Rgba8Unorm; 3],
             )?,
             dist: fragment_pass(
                 gpu,
                 &["bands", "dist"],
-                &[
-                    "warp0", "warp1", "warp2", "warp3", "ref_lo", "ref_hi", "bands",
-                ],
+                &["warp0", "warp1", "warp_seen", "ref_lo", "ref_hi", "bands"],
                 &[level],
-                &[Rgba8Unorm; 4],
+                &[Rgba8Unorm; 2],
             )?,
             cost: fragment_pass(
                 gpu,
                 &["bands", "box"],
-                &["dist0", "dist1", "dist2", "dist3", "bands"],
+                &["dist0", "dist1", "warp_seen", "bands"],
                 &[level],
                 &[Rgba8Unorm],
             )?,
@@ -353,8 +352,10 @@ struct FragmentLevel {
     grey: [Tex; 3],
     ref_lo: Tex,
     ref_hi: Tex,
-    warp: [Tex; 4],
-    dist: [Tex; 4],
+    /// The plane atlases, four planes a texel: the views' warped samples and
+    /// their seen bits; the views' census distances.
+    warp: [Tex; 3],
+    dist: [Tex; 2],
     cost: Tex,
     /// Per family: its parameters, grid and tile bands, and the atlas
     /// rectangles its passes draw: per plane group, the tiles whose band
@@ -687,6 +688,7 @@ impl GpuSweep {
                     "cand_clear",
                     "pick",
                     "output",
+                    "marker",
                 ],
             )?
             .into_iter();
@@ -698,6 +700,7 @@ impl GpuSweep {
             cand_clear: next(),
             pick: next(),
             output: next(),
+            marker: next(),
         };
         let fragment = match form {
             SweepForm::Fragment => Some(FragmentKernels::new(gpu)?),
@@ -1776,8 +1779,26 @@ impl GpuSweep {
             let tiles = level.tiles[f].storage()?.buffer();
             match &self.fragment {
                 Some(passes) => {
+                    // Profiled, each pass is timed apart: a marker pass after
+                    // it closes its gap (the coarse level is one stage).
+                    let mark = |profiler: &mut Option<&mut Profiler>,
+                                    encoder: &mut wgpu::CommandEncoder,
+                                    next: &'static str| {
+                        if let Some(p) = profiler.as_deref_mut() {
+                            if !coarse {
+                                let mut pass =
+                                    encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                                        label: Some("eidos.sweep.marker"),
+                                        timestamp_writes: p.pass("marker"),
+                                    });
+                                pass.set_pipeline(&k.marker);
+                                pass.dispatch_workgroups(1, 1, 1);
+                            }
+                            p.gap(name(next));
+                        }
+                    };
                     if let Some(p) = profiler.as_deref_mut() {
-                        p.gap(name("costs"));
+                        p.gap(name("warp"));
                     }
                     let fl = &level.frag;
                     let fparams = &fl.params[f];
@@ -1801,8 +1822,10 @@ impl GpuSweep {
                         .warp
                         .encode_rects(encoder, &bound, near, &warp, false)
                         .map_err(err("warp"))?;
+                    mark(&mut profiler, encoder, "distance");
                     let mut inputs = warp.clone();
                     inputs.extend([fl.ref_lo.tex(), fl.ref_hi.tex(), bands]);
+                    let seen = warp[2];
                     let bound = passes
                         .dist
                         .bind(&inputs, &[fparams])
@@ -1811,8 +1834,9 @@ impl GpuSweep {
                         .dist
                         .encode_rects(encoder, &bound, near, &dist, false)
                         .map_err(err("distance"))?;
+                    mark(&mut profiler, encoder, "box cost");
                     let mut inputs = dist.clone();
-                    inputs.push(bands);
+                    inputs.extend([seen, bands]);
                     let bound = passes.cost.bind(&inputs, &[fparams]).map_err(err("cost"))?;
                     passes
                         .cost

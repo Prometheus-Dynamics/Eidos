@@ -261,107 +261,115 @@ fn warp_texel(d: u32, p: vec2<i32>) -> vec4<f32> {
     return out;
 }
 
-struct Four {
-    @location(0) a: vec4<f32>,
-    @location(1) b: vec4<f32>,
-    @location(2) c: vec4<f32>,
-    @location(3) d: vec4<f32>,
+// The group's four planes packed a plane a channel: view 0's samples, view
+// 1's samples, and the seen bits (bit k: plane first + k; red view 0,
+// green view 1).
+struct Warped {
+    @location(0) view0: vec4<f32>,
+    @location(1) view1: vec4<f32>,
+    @location(2) seen: vec4<f32>,
 }
 
 @fragment
-fn fs(@builtin(position) pos: vec4<f32>) -> Four {
+fn fs(@builtin(position) pos: vec4<f32>) -> Warped {
     var p: vec2<i32>;
-    var out: Four;
+    var out: Warped;
     if (!locate(pos, &p)) {
         return out;
     }
-    out.a = warp_texel(first, p);
-    out.b = warp_texel(first + 1u, p);
-    out.c = warp_texel(first + 2u, p);
-    out.d = warp_texel(first + 3u, p);
+    var seen0 = 0u;
+    var seen1 = 0u;
+    for (var k = 0u; k < 4u; k++) {
+        let t = warp_texel(first + k, p);
+        out.view0[k] = t.x;
+        out.view1[k] = t.z;
+        seen0 |= u32(t.y > 0.5) << k;
+        seen1 |= u32(t.w > 0.5) << k;
+    }
+    out.seen = vec4<f32>(unbyte(seen0), unbyte(seen1), 0.0, 0.0);
     return out;
 }
 
 //@ dist
 // The census distance of each warped view against the reference at the
-// four planes of the group: target k holds plane first + k as (view 0's
-// distance, seen, view 1's distance, seen); `bits` where unseen.
-fn warped(k: u32, p: vec2<i32>) -> vec4<f32> {
-    let q = clamp_px(p);
-    switch k {
-        case 0u: { return textureLoad(warp0, origin + q, 0); }
-        case 1u: { return textureLoad(warp1, origin + q, 0); }
-        case 2u: { return textureLoad(warp2, origin + q, 0); }
-        default: { return textureLoad(warp3, origin + q, 0); }
+// four planes of the group, a plane a channel: view 0's distances in target
+// 0, view 1's in target 1; `bits` where the plane is not searched near the
+// pixel or the view does not see it. One census window serves all four
+// planes (they share a texel).
+fn warped(v: u32, p: vec2<i32>) -> vec4<u32> {
+    let q = origin + clamp_px(p);
+    if (v == 0u) {
+        return vec4<u32>(round(textureLoad(warp0, q, 0) * 255.0));
     }
+    return vec4<u32>(round(textureLoad(warp1, q, 0) * 255.0));
 }
 
-fn dist_texel(k: u32, p: vec2<i32>) -> vec4<f32> {
-    let d = first + k;
-    var out = vec4<f32>(unbyte(level.bits), 0.0, unbyte(level.bits), 0.0);
-    if (d >= level.planes || !active_near(p, i32(d), i32(level.cost_radius))) {
+struct Dists {
+    @location(0) view0: vec4<f32>,
+    @location(1) view1: vec4<f32>,
+}
+
+@fragment
+fn fs(@builtin(position) pos: vec4<f32>) -> Dists {
+    var p: vec2<i32>;
+    var out: Dists;
+    out.view0 = vec4<f32>(unbyte(level.bits));
+    out.view1 = out.view0;
+    if (!locate(pos, &p)) {
         return out;
     }
-    let centre = warped(k, p);
+    var searched = vec4<bool>(false);
+    for (var k = 0u; k < 4u; k++) {
+        let d = first + k;
+        searched[k] = d < level.planes && active_near(p, i32(d), i32(level.cost_radius));
+    }
+    if (!any(searched)) {
+        return out;
+    }
+    let seen = vec2<u32>(round(textureLoad(warp_seen, origin + p, 0).xy * 255.0));
     let lo_ref = pack4x8unorm(textureLoad(ref_lo, p, 0));
     let hi_ref = pack4x8unorm(textureLoad(ref_hi, p, 0));
     let r = i32(level.census_radius);
     for (var v = 0u; v < min(level.views, 2u); v++) {
-        let seen = select(centre.y, centre.w, v == 1u);
-        if (seen < 0.5) {
+        let seen_v = select(seen.x, seen.y, v == 1u);
+        var want = vec4<bool>(false);
+        for (var k = 0u; k < 4u; k++) {
+            want[k] = searched[k] && ((seen_v >> k) & 1u) == 1u;
+        }
+        if (!any(want)) {
             continue;
         }
-        let cv = byte(select(centre.x, centre.z, v == 1u));
-        var lo = 0u;
-        var hi = 0u;
+        let cv = warped(v, p);
+        var lo = vec4<u32>(0u);
+        var hi = vec4<u32>(0u);
         var bit = 0u;
         for (var dy = -r; dy <= r; dy++) {
             for (var dx = -r; dx <= r; dx++) {
                 if (dx == 0 && dy == 0) {
                     continue;
                 }
-                let n4 = warped(k, p + vec2<i32>(dx, dy));
-                let n = byte(select(n4.x, n4.z, v == 1u));
-                if (n < cv) {
-                    if (bit < 32u) {
-                        lo |= 1u << bit;
-                    } else {
-                        hi |= 1u << (bit - 32u);
-                    }
+                let n = warped(v, p + vec2<i32>(dx, dy));
+                let darker = vec4<u32>(n < cv);
+                if (bit < 32u) {
+                    lo |= darker << vec4<u32>(bit);
+                } else {
+                    hi |= darker << vec4<u32>(bit - 32u);
                 }
                 bit++;
             }
         }
-        let dist = countOneBits(lo ^ lo_ref) + countOneBits(hi ^ hi_ref);
+        var dist = vec4<f32>(unbyte(level.bits));
+        for (var k = 0u; k < 4u; k++) {
+            if (want[k]) {
+                dist[k] = unbyte(countOneBits(lo[k] ^ lo_ref) + countOneBits(hi[k] ^ hi_ref));
+            }
+        }
         if (v == 0u) {
-            out.x = unbyte(dist);
-            out.y = 1.0;
+            out.view0 = dist;
         } else {
-            out.z = unbyte(dist);
-            out.w = 1.0;
+            out.view1 = dist;
         }
     }
-    return out;
-}
-
-struct Four {
-    @location(0) a: vec4<f32>,
-    @location(1) b: vec4<f32>,
-    @location(2) c: vec4<f32>,
-    @location(3) d: vec4<f32>,
-}
-
-@fragment
-fn fs(@builtin(position) pos: vec4<f32>) -> Four {
-    var p: vec2<i32>;
-    var out: Four;
-    if (!locate(pos, &p)) {
-        return out;
-    }
-    out.a = dist_texel(0u, p);
-    out.b = dist_texel(1u, p);
-    out.c = dist_texel(2u, p);
-    out.d = dist_texel(3u, p);
     return out;
 }
 
@@ -369,56 +377,14 @@ fn fs(@builtin(position) pos: vec4<f32>) -> Four {
 // The cost of the four planes of the group: the census distances summed
 // over the box (clamped at the border), scaled to 0..255 and averaged over
 // the views that see the pixel; 255 where fewer than `min_views` do, or
-// the plane is not in the pixel's band. One plane a channel.
-fn dists(k: u32, p: vec2<i32>) -> vec4<f32> {
-    let q = clamp_px(p);
-    switch k {
-        case 0u: { return textureLoad(dist0, origin + q, 0); }
-        case 1u: { return textureLoad(dist1, origin + q, 0); }
-        case 2u: { return textureLoad(dist2, origin + q, 0); }
-        default: { return textureLoad(dist3, origin + q, 0); }
+// the plane is not in the pixel's band. One plane a channel, as are the
+// distances it reads.
+fn dists(v: u32, p: vec2<i32>) -> vec4<u32> {
+    let q = origin + clamp_px(p);
+    if (v == 0u) {
+        return vec4<u32>(round(textureLoad(dist0, q, 0) * 255.0));
     }
-}
-
-fn cost_of(k: u32, p: vec2<i32>) -> f32 {
-    let d = first + k;
-    if (d >= level.planes || !active_near(p, i32(d), 0)) {
-        return 1.0;
-    }
-    let cr = i32(level.cost_radius);
-    var sum = vec2<u32>(0u);
-    for (var by = -cr; by <= cr; by++) {
-        for (var bx = -cr; bx <= cr; bx++) {
-            let t = dists(k, p + vec2<i32>(bx, by));
-            sum += vec2<u32>(byte(t.x), byte(t.z));
-        }
-    }
-    let own = dists(k, p);
-    var count = 0u;
-    var total = 0u;
-    for (var v = 0u; v < min(level.views, 2u); v++) {
-        let seen = select(own.y, own.w, v == 1u);
-        if (seen > 0.5) {
-            count++;
-            let s = select(sum.x, sum.y, v == 1u);
-            if (level.cost_max > 255u) {
-                total += (s * 255u + level.cost_max / 2u) / level.cost_max;
-            } else {
-                total += s;
-            }
-        }
-    }
-    if (count < max(level.min_views, 1u)) {
-        return 1.0;
-    }
-    let rounded = total + count / 2u;
-    var mean = rounded;
-    if (count == 2u) {
-        mean = rounded >> 1u;
-    } else if (count > 2u) {
-        mean = rounded / count;
-    }
-    return unbyte(min(mean, 255u));
+    return vec4<u32>(round(textureLoad(dist1, q, 0) * 255.0));
 }
 
 @fragment
@@ -427,5 +393,58 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     if (!locate(pos, &p)) {
         return vec4<f32>(1.0);
     }
-    return vec4<f32>(cost_of(0u, p), cost_of(1u, p), cost_of(2u, p), cost_of(3u, p));
+    var searched = vec4<bool>(false);
+    for (var k = 0u; k < 4u; k++) {
+        let d = first + k;
+        searched[k] = d < level.planes && active_near(p, i32(d), 0);
+    }
+    var out = vec4<f32>(1.0);
+    if (!any(searched)) {
+        return out;
+    }
+    let seen = vec2<u32>(round(textureLoad(warp_seen, origin + p, 0).xy * 255.0));
+    let cr = i32(level.cost_radius);
+    let views = min(level.views, 2u);
+    var sum0 = vec4<u32>(0u);
+    var sum1 = vec4<u32>(0u);
+    for (var by = -cr; by <= cr; by++) {
+        for (var bx = -cr; bx <= cr; bx++) {
+            let q = p + vec2<i32>(bx, by);
+            sum0 += dists(0u, q);
+            if (views > 1u) {
+                sum1 += dists(1u, q);
+            }
+        }
+    }
+    for (var k = 0u; k < 4u; k++) {
+        if (!searched[k]) {
+            continue;
+        }
+        var count = 0u;
+        var total = 0u;
+        for (var v = 0u; v < views; v++) {
+            let seen_v = select(seen.x, seen.y, v == 1u);
+            if (((seen_v >> k) & 1u) == 1u) {
+                count++;
+                let s = select(sum0[k], sum1[k], v == 1u);
+                if (level.cost_max > 255u) {
+                    total += (s * 255u + level.cost_max / 2u) / level.cost_max;
+                } else {
+                    total += s;
+                }
+            }
+        }
+        if (count < max(level.min_views, 1u)) {
+            continue;
+        }
+        let rounded = total + count / 2u;
+        var mean = rounded;
+        if (count == 2u) {
+            mean = rounded >> 1u;
+        } else if (count > 2u) {
+            mean = rounded / count;
+        }
+        out[k] = unbyte(min(mean, 255u));
+    }
+    return out;
 }
