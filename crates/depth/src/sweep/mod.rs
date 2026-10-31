@@ -1539,11 +1539,15 @@ impl PlaneSweep {
                         px >= 0.0 && py >= 0.0 && px < max_x && py < max_y
                     };
                     if xa < xb && interior(xa) && interior(xb - 1) {
+                        // In 1/256 pixel: scaling by 256 is exact, so these
+                        // are the positions above times 256, bit for bit.
+                        let (ax, ay) = (a[0] * 256.0, a[1] * 256.0);
+                        let (sx, sy) = (step[0] * 256.0, step[1] * 256.0);
+                        let mut t = (xa - cell_x0) as f32;
                         let dst = &mut self.padded[warped_row + xa..warped_row + xb];
-                        for (x, d) in (xa..xb).zip(dst) {
-                            let t = (x - cell_x0) as f32;
-                            let (px, py) = (a[0] + step[0] * t, a[1] + step[1] * t);
-                            *d = sample_interior(data, image_stride, px, py);
+                        for d in dst {
+                            *d = sample_interior(data, image_stride, ax + sx * t, ay + sy * t);
+                            t += 1.0;
                         }
                         self.seen[y * width + xa..y * width + xb].fill(true);
                         continue;
@@ -1943,19 +1947,22 @@ fn sample_raw(data: &[u8], stride: usize, (width, height): (usize, usize), x: f3
     bilinear(data, stride, x0, y0, fx, fy)
 }
 
-/// [`sample_raw`] at a position at least a pixel inside the last column and
-/// row (`x < width - 1`, `y < height - 1`), with no clamp.
+/// [`sample_raw`] at a position in 1/256 pixel (`x256`, `y256`) at least a
+/// pixel inside the last column and row, with no clamp.
 #[inline(always)]
-fn sample_interior(data: &[u8], stride: usize, x: f32, y: f32) -> u8 {
-    let (xi, yi) = ((x * 256.0) as u32, (y * 256.0) as u32);
-    bilinear(
-        data,
-        stride,
-        (xi >> 8) as usize,
-        (yi >> 8) as usize,
-        xi & 255,
-        yi & 255,
-    )
+fn sample_interior(data: &[u8], stride: usize, x256: f32, y256: f32) -> u8 {
+    // Below 2^31, so the signed conversion truncates as the unsigned one.
+    let (xi, yi) = (x256 as i32 as u32, y256 as i32 as u32);
+    let at = (yi >> 8) as usize * stride + (xi >> 8) as usize;
+    let (fx, fy) = ((xi & 255) as i32, (yi & 255) as i32);
+    // One bounds check for the four pixels.
+    let quad = &data[at..at + stride + 2];
+    let (p00, p01) = (i32::from(quad[0]), i32::from(quad[1]));
+    let (p10, p11) = (i32::from(quad[stride]), i32::from(quad[stride + 1]));
+    // `bilinear`'s sums, rearranged: p0 (256 - f) + p1 f = 256 p0 + f (p1 - p0).
+    let top = (p00 << 8) + fx * (p01 - p00);
+    let bottom = (p10 << 8) + fx * (p11 - p10);
+    (((top << 8) + fy * (bottom - top) + (1 << 15)) >> 16) as u8
 }
 
 /// The bilinear sample at `(x0, y0)` plus the 8-bit fractions `fx`, `fy`
@@ -2077,4 +2084,34 @@ fn refine_raw(raw: &[u8], best: usize) -> Option<f64> {
     );
     let denom = a + c - 2.0 * b;
     (a >= b && c >= b && denom > 0.0).then(|| best as f64 + (a - c) / (2.0 * denom))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{sample_interior, sample_raw};
+
+    #[test]
+    fn interior_sampling_matches_the_clamped_one() {
+        let (width, height, stride) = (23, 17, 29);
+        let mut seed = 0x2545_f491_u32;
+        let mut next = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed
+        };
+        let data: Vec<u8> = (0..stride * height).map(|_| next() as u8).collect();
+        for _ in 0..20_000 {
+            let x = (next() % 1_000_000) as f32 / 1_000_000.0 * (width - 1) as f32;
+            let y = (next() % 1_000_000) as f32 / 1_000_000.0 * (height - 1) as f32;
+            if x >= (width - 1) as f32 || y >= (height - 1) as f32 {
+                continue;
+            }
+            assert_eq!(
+                sample_interior(&data, stride, x * 256.0, y * 256.0),
+                sample_raw(&data, stride, (width, height), x, y),
+                "at ({x}, {y})"
+            );
+        }
+    }
 }

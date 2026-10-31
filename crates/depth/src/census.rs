@@ -188,15 +188,12 @@ pub(crate) fn census_distances_scalar(
                 } else {
                     sx1.max(CHUNK) - CHUNK
                 };
-                let sum = census_sums::<CHUNK>(
-                    reference,
-                    padded,
-                    shifts,
-                    plane_len,
-                    centre_row,
-                    y * width,
-                    start,
-                );
+                let args = (reference, padded, stride, plane_len, centre_row);
+                let sum = match radius {
+                    1 => census_chunk::<1>(args, y * width, start),
+                    2 => census_chunk::<2>(args, y * width, start),
+                    _ => census_chunk::<3>(args, y * width, start),
+                };
                 let to = sx1.min(x + CHUNK);
                 let at = y * width;
                 write_distances(
@@ -236,6 +233,36 @@ fn census_sums<const N: usize>(
             .unwrap();
         for i in 0..N {
             sum[i] += refs[i] ^ u8::from(neighbour[i] < centre[i]);
+        }
+    }
+    sum
+}
+
+/// [`census_sums`] of a chunk, for the census radius `R`: each window row
+/// is read once, and the window's columns are offsets into it.
+#[inline(always)]
+fn census_chunk<const R: usize>(
+    (reference, padded, stride, plane_len, centre_row): (&[u8], &[u8], usize, usize, usize),
+    row: usize,
+    x: usize,
+) -> [u8; CHUNK] {
+    let centre_at = centre_row + x;
+    let centre: &[u8; CHUNK] = padded[centre_at..][..CHUNK].try_into().unwrap();
+    let refs = &reference[row + x..];
+    let mut sum = [0u8; CHUNK];
+    let mut plane = 0;
+    for dy in 0..=2 * R {
+        let line = &padded[centre_at + dy * stride - R * stride - R..][..CHUNK + 2 * R];
+        for dx in 0..=2 * R {
+            if dy == R && dx == R {
+                continue;
+            }
+            let neighbour: &[u8; CHUNK] = line[dx..dx + CHUNK].try_into().unwrap();
+            let bits: &[u8; CHUNK] = refs[plane * plane_len..][..CHUNK].try_into().unwrap();
+            for i in 0..CHUNK {
+                sum[i] += bits[i] ^ u8::from(neighbour[i] < centre[i]);
+            }
+            plane += 1;
         }
     }
     sum
