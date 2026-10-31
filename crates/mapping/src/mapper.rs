@@ -1301,9 +1301,40 @@ fn pose_distance(a: &Se3Transform, b: &Se3Transform) -> f64 {
     t + 0.5 * ((trace - 1.0) / 2.0).clamp(-1.0, 1.0).acos()
 }
 
-/// The window's pose variable of keyframe `frame`, if it is in the window.
-fn ba_pose(window: &[(usize, PoseId)], frame: usize) -> Option<PoseId> {
-    window.iter().find(|(f, _)| *f == frame).map(|(_, id)| *id)
+/// A window's keyframes in slot order, to find a sighting's slot. They
+/// are pushed in frame order, so a track's sightings in the window (its
+/// observations are in frame order too) are the tail of its list from the
+/// oldest window keyframe on, and a slot is a binary search away.
+struct WindowSlots {
+    frames: Vec<usize>,
+    sorted: bool,
+}
+
+impl WindowSlots {
+    fn new(frames: impl IntoIterator<Item = usize>) -> Self {
+        let frames: Vec<usize> = frames.into_iter().collect();
+        let sorted = frames.windows(2).all(|w| w[0] < w[1]);
+        Self { frames, sorted }
+    }
+
+    /// The slot of the window keyframe `frame`, if it is one.
+    fn slot(&self, frame: usize) -> Option<usize> {
+        if self.sorted {
+            self.frames.binary_search(&frame).ok()
+        } else {
+            self.frames.iter().position(|&f| f == frame)
+        }
+    }
+
+    /// The observations of `obs` that can be window sightings.
+    fn candidates<'a>(&self, obs: &'a [Obs]) -> &'a [Obs] {
+        match self.frames.first() {
+            Some(&first) if self.sorted => {
+                &obs[obs.partition_point(|o| (o.frame as usize) < first)..]
+            }
+            _ => obs,
+        }
+    }
 }
 
 /// Working storage of [`refine_start`]: one refinement's correspondences and
@@ -5642,14 +5673,14 @@ fn window_build(
     *ba_left = if *ba_built { BA_ITERATIONS } else { 0 };
     if *ba_built {
         // Which window keyframes see each adjusted point (a bit per keyframe).
-        let slot = |f: usize| window.iter().position(|&w| w == f);
+        let slots = WindowSlots::new(window.iter().copied());
         let mut seen_by: HashMap<usize, u32> = HashMap::new();
         for t in tracks.iter() {
             let Some(p) = t.point else { continue };
-            let mask = t
-                .obs
+            let mask = slots
+                .candidates(&t.obs)
                 .iter()
-                .filter_map(|o| slot(o.frame as usize))
+                .filter_map(|o| slots.slot(o.frame as usize))
                 .fold(0u32, |m, k| m | (1 << k));
             if mask.count_ones() >= 2 {
                 *seen_by.entry(p).or_insert(0) |= mask;
@@ -5692,12 +5723,13 @@ fn window_build(
         }
         ba_points.clear();
         ba_points.resize(points.len(), None);
+        let ba_pose = |f: usize| slots.slot(f).map(|k| ba_poses[k].1);
         for t in tracks.iter() {
             let Some(p) = t.point else { continue };
-            let seen = t
-                .obs
+            let sightings = slots.candidates(&t.obs);
+            let seen = sightings
                 .iter()
-                .filter(|o| ba_pose(&*ba_poses, o.frame as usize).is_some())
+                .filter(|o| slots.slot(o.frame as usize).is_some())
                 .count();
             if seen < 2 {
                 continue;
@@ -5723,9 +5755,9 @@ fn window_build(
                     id
                 }
             };
-            for o in &t.obs {
+            for o in sightings {
                 let f = o.frame as usize;
-                let Some(pose) = ba_pose(&*ba_poses, f) else {
+                let Some(pose) = ba_pose(f) else {
                     continue;
                 };
                 graph.add_reprojection(
@@ -5762,7 +5794,7 @@ fn window_build(
                 if let Some(ids) = tag_corner_ids.get(&s.id) {
                     for (px, &l) in s.corners.iter().zip(ids) {
                         graph.add_reprojection(
-                            ba_pose(&*ba_poses, f).expect("window pose"),
+                            ba_pose(f).expect("window pose"),
                             cam,
                             l,
                             PixelObservation::isotropic(
@@ -5929,19 +5961,22 @@ fn window_apply(
         // Cull what the adjustment left behind a camera of the
         // window or more than 8 px off one of its sightings there;
         // anything more than 2 px off is no longer shown.
+        let slots = WindowSlots::new(ba_poses.iter().map(|&(f, _)| f));
+        let inverses: Vec<Se3Transform> =
+            slots.frames.iter().map(|f| se3_inverse(poses[f])).collect();
         for t in tracks.iter_mut() {
             let Some(p) = t.point else { continue };
             if ba_points[p].is_none() {
                 continue;
             }
             let point = points[p].p;
-            let worst = t
-                .obs
+            let worst = slots
+                .candidates(&t.obs)
                 .iter()
-                .filter(|o| ba_pose(&*ba_poses, o.frame as usize).is_some())
-                .map(|o| {
-                    let (f, px) = (o.frame as usize, o.px());
-                    let in_camera = apply(&se3_inverse(poses[&f]), point);
+                .filter_map(|o| slots.slot(o.frame as usize).map(|k| (k, o)))
+                .map(|(k, o)| {
+                    let px = o.px();
+                    let in_camera = apply(&inverses[k], point);
                     if in_camera.z <= 0.15 {
                         return f64::INFINITY;
                     }
