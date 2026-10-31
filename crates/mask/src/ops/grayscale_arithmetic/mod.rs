@@ -166,9 +166,12 @@ fn grayscale_arithmetic_backend(
 }
 
 fn grayscale_arithmetic_native_backend() -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        return CvBackendKind::Neon;
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
+        return eidos_frame::NEON_BACKEND;
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
@@ -178,9 +181,12 @@ fn grayscale_arithmetic_native_backend() -> CvBackendKind {
 }
 
 fn grayscale_arithmetic_packed_backend(lhs: PackedChannels, rhs: PackedChannels) -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        return CvBackendKind::Neon;
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
+        return eidos_frame::NEON_BACKEND;
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {

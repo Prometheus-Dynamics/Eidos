@@ -56,7 +56,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_runs_u16<const STRIDE: us
         };
         let half_count = count / 2;
         let interior_end = width - RADIUS;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         let mut x =
             if (STRIDE == 1 || STRIDE == 2) && vertical_count == 7 && matches!(offset, 2..=10) {
                 super::neon::adaptive_mean_radius3_offset_threshold_row_runs_shrn_u16(
@@ -73,7 +73,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_runs_u16<const STRIDE: us
             } else {
                 RADIUS
             };
-        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        #[cfg(not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))))]
         let mut x = RADIUS;
         if x > RADIUS && x < interior_end {
             window_sum = column_sums[x - RADIUS..=x + RADIUS]
@@ -236,7 +236,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_dark_bright_runs_u16<cons
         };
         let half_count = count / 2;
         let interior_end = width - RADIUS;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         let mut x = if (STRIDE == 1 || STRIDE == 2) && vertical_count == 7 {
             super::neon::adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_u16(
                 src_data,
@@ -254,7 +254,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_dark_bright_runs_u16<cons
         } else {
             RADIUS
         };
-        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        #[cfg(not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))))]
         let mut x = RADIUS;
         if x > RADIUS && x < interior_end {
             window_sum = column_sums[x - RADIUS..=x + RADIUS]
@@ -365,7 +365,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_compact_runs_u16<const ST
     #[allow(unused_mut)]
     let mut x = 0usize;
     #[cfg(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))]
     if width > 6 && vertical_count == 7 && matches!(offset, 2..=10) {
@@ -383,9 +383,14 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_compact_runs_u16<const ST
             &mut run_start,
             runs,
         );
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         {
-            x = if STRIDE == 1 || STRIDE == 2 {
+            // On 32-bit ARM the bit route below (its armv7 interior and pack
+            // kernels) retires fewer instructions than this kernel through
+            // the intrinsics shim (qemu count, two tracked frames: 12.0 M
+            // against 15.7 M for the radius-3 rows), so armv7 leaves the
+            // whole row to it.
+            x = if !cfg!(target_arch = "arm") && (STRIDE == 1 || STRIDE == 2) {
                 super::neon::adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16(
                     src_data,
                     STRIDE,
@@ -401,7 +406,7 @@ pub(crate) fn adaptive_mean_radius3_threshold_luma_row_compact_runs_u16<const ST
             };
         }
         #[cfg(all(
-            not(all(feature = "neon", target_arch = "aarch64")),
+            not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ))]
@@ -690,7 +695,7 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
         let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
         let half_count = count / 2;
         let interior_end = width - RADIUS;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         let mut x = if STRIDE == 1 || STRIDE == 2 {
             super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16::<5>(
                 src_data,
@@ -706,7 +711,7 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
             RADIUS
         };
         #[cfg(all(
-            not(all(feature = "neon", target_arch = "aarch64")),
+            not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ))]
@@ -725,7 +730,7 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
             RADIUS
         };
         #[cfg(not(any(
-            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         )))]
         let mut x = RADIUS;

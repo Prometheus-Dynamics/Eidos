@@ -836,7 +836,7 @@ pub(crate) fn adaptive_mean_radius3_strided_runs_u16<const STRIDE: usize>(
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let threshold_start = eidos_core::time::Instant::now();
         let vertical_count = y_max.saturating_sub(y_min).saturating_add(1) as u32;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         {
             adaptive_mean_radius3_threshold_luma_row_runs_u16::<STRIDE>(
                 src_row.data(),
@@ -850,7 +850,7 @@ pub(crate) fn adaptive_mean_radius3_strided_runs_u16<const STRIDE: usize>(
                 &mut dst.runs,
             );
         }
-        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        #[cfg(not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))))]
         {
             adaptive_mean_radius3_threshold_luma_row_runs_u16::<STRIDE>(
                 src_row.data(),

@@ -940,11 +940,14 @@ fn grayscale_arithmetic_x86_metrics_match_dispatched_kernel_tiers() {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[test]
 fn grayscale_arithmetic_neon_metrics_cover_accelerated_routes() {
-    let expected = if eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon) {
-        eidos_core::CvBackendKind::Neon
+    let expected = if eidos_frame::neon_ready() {
+        eidos_frame::NEON_BACKEND
     } else {
         eidos_core::CvBackendKind::ScalarSpecialized
     };
@@ -1065,7 +1068,7 @@ fn grayscale_arithmetic_parallel_native_rows_match_oracle_and_preserve_padding()
         CvBackendKind::ScalarSpecialized
             | CvBackendKind::X86Sse2
             | CvBackendKind::X86Avx2
-            | CvBackendKind::Neon
+            | eidos_frame::NEON_BACKEND
             | CvBackendKind::PortableSimd
     ));
 }

@@ -274,13 +274,19 @@ impl ConnectedComponents {
         #[cfg(all(
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64"),
-            not(all(feature = "neon", target_arch = "aarch64"))
+            not(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))
         ))]
         let (next_run, scan_backend) = x86::best_next_foreground_run();
         #[cfg(not(all(
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64"),
-            not(all(feature = "neon", target_arch = "aarch64"))
+            not(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))
         )))]
         let scan_backend = next_foreground_run_backend();
         self.scan_backend = scan_backend;

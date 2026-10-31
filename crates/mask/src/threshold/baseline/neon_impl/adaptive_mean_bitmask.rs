@@ -127,10 +127,8 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_runs_shrn_core<const INVERT
             )
         };
         let mask = vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi));
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_runs(nibbles, x, y, run_start, runs);
         x += 16;
     }
@@ -177,10 +175,8 @@ unsafe fn adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_core(
         let dark_mask_lo = vcgeq_u16(threshold_lo, dark_src_lo);
         let dark_mask_hi = vcgeq_u16(threshold_hi, dark_src_hi);
         let dark_mask = vcombine_u8(vqmovn_u16(dark_mask_lo), vqmovn_u16(dark_mask_hi));
-        let dark_nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(dark_mask), 4)),
-            0,
-        );
+        let dark_nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(dark_mask))));
         append_nibble_mask_runs(dark_nibbles, x, y, dark_run_start, dark_runs);
 
         let (bright_src_lo, bright_src_hi, bright_threshold_lo, bright_threshold_hi) =
@@ -202,10 +198,8 @@ unsafe fn adaptive_mean_radius3_dark_bright_threshold_row_runs_shrn_core(
         let bright_mask_lo = vcgtq_u16(bright_src_lo, bright_threshold_lo);
         let bright_mask_hi = vcgtq_u16(bright_src_hi, bright_threshold_hi);
         let bright_mask = vcombine_u8(vqmovn_u16(bright_mask_lo), vqmovn_u16(bright_mask_hi));
-        let bright_nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(bright_mask), 4)),
-            0,
-        );
+        let bright_nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(bright_mask))));
         append_nibble_mask_runs(bright_nibbles, x, y, bright_run_start, bright_runs);
         x += 16;
     }
@@ -348,10 +342,8 @@ unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_shrn_core<
             count_vec,
             offset_term,
         );
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
 
         let next_x = x + LANES;
@@ -365,10 +357,8 @@ unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_shrn_core<
             count_vec,
             offset_term,
         );
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, next_x, run_start, runs);
 
         x += LANES * 2;
@@ -389,10 +379,8 @@ unsafe fn adaptive_mean_box_offset_threshold_row_compact_runs_shrn_core<
             count_vec,
             offset_term,
         );
-        let nibbles = vget_lane_u64(
-            vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-            0,
-        );
+        let nibbles = vget_lane_u64::<0>(
+            vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
         append_nibble_mask_compact_runs(nibbles, x, run_start, runs);
         x += LANES;
     }

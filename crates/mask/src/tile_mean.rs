@@ -3,7 +3,10 @@ use crate::EidosResult;
 use eidos_core::prelude::*;
 use eidos_core::{EidosError, MaskFrame};
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 mod tile_mean_neon;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,9 +104,12 @@ pub fn threshold_tile_mean_to_mask_with_scratch(
     let tile_means = &mut scratch.tile_means[..tile_count];
     let tile_backgrounds = &mut scratch.tile_backgrounds[..tile_count];
     let tile_ranges = &mut scratch.tile_ranges[..tile_count];
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
-        tile_mean_neon::threshold_tile_mean_to_mask(
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
+        return tile_mean_neon::threshold_tile_mean_to_mask(
             raw,
             width,
             height,
@@ -115,24 +121,21 @@ pub fn threshold_tile_mean_to_mask_with_scratch(
             tile_means,
             tile_backgrounds,
             tile_ranges,
-        )
+        );
     }
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    {
-        threshold_tile_mean_to_mask_scalar(
-            raw,
-            width,
-            height,
-            tile,
-            config.radius,
-            config.threshold,
-            config.min_range,
-            dst,
-            tile_means,
-            tile_backgrounds,
-            tile_ranges,
-        )
-    }
+    threshold_tile_mean_to_mask_scalar(
+        raw,
+        width,
+        height,
+        tile,
+        config.radius,
+        config.threshold,
+        config.min_range,
+        dst,
+        tile_means,
+        tile_backgrounds,
+        tile_ranges,
+    )
 }
 
 pub(crate) fn compute_tile_mean_backgrounds(
@@ -165,7 +168,6 @@ pub(crate) fn compute_tile_mean_backgrounds(
     }
 }
 
-#[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
 #[allow(clippy::too_many_arguments)]
 fn threshold_tile_mean_to_mask_scalar(
     raw: &[u8],

@@ -581,9 +581,10 @@ pub(crate) fn adaptive_mean_radius5_strided_compact_runs_range_u16<const STRIDE:
         let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let column_update_start = eidos_core::time::Instant::now();
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         {
-            if STRIDE == 1
+            if eidos_frame::neon_ready()
+                && STRIDE == 1
                 && summed_y_min.saturating_add(1) == y_min
                 && summed_y_max.saturating_add(1) == y_max
             {
@@ -726,9 +727,12 @@ fn adaptive_mean_radius5_contiguous_compact_runs_range_u16(
         let y_max = y.saturating_add(RADIUS).min(height.saturating_sub(1));
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let column_update_start = eidos_core::time::Instant::now();
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         {
-            if summed_y_min.saturating_add(1) == y_min && summed_y_max.saturating_add(1) == y_max {
+            if eidos_frame::neon_ready()
+                && summed_y_min.saturating_add(1) == y_min
+                && summed_y_max.saturating_add(1) == y_max
+            {
                 let old_row = row(summed_y_min);
                 let new_row = row(summed_y_max + 1);
                 let src_row = row(y);

@@ -215,7 +215,10 @@ pub(crate) fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usi
                 let row4 = radius3_horizontal_ring_row(column_sums, width, row_indices[4]);
                 let row5 = radius3_horizontal_ring_row(column_sums, width, row_indices[5]);
                 let row6 = radius3_horizontal_ring_row(column_sums, width, row_indices[6]);
-                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                #[cfg(all(
+                    feature = "neon",
+                    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+                ))]
                 let x = if STRIDE == 1 && config.offset == 5 {
                     super::neon::adaptive_gaussian_radius3_offset5_threshold_row_u16(
                         src_data, STRIDE, row0, row1, row2, row3, row4, row5, row6, dst_data, width,
@@ -224,7 +227,13 @@ pub(crate) fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usi
                     3
                 };
                 #[cfg(all(
-                    not(all(feature = "neon", target_arch = "aarch64")),
+                    not(all(
+                        feature = "neon",
+                        any(
+                            target_arch = "aarch64",
+                            all(target_arch = "arm", target_os = "linux")
+                        )
+                    )),
                     feature = "x86",
                     any(target_arch = "x86", target_arch = "x86_64")
                 ))]
@@ -236,7 +245,13 @@ pub(crate) fn adaptive_gaussian_radius3_strided_threshold_rows<const STRIDE: usi
                     3
                 };
                 #[cfg(not(any(
-                    all(feature = "neon", target_arch = "aarch64"),
+                    all(
+                        feature = "neon",
+                        any(
+                            target_arch = "aarch64",
+                            all(target_arch = "arm", target_os = "linux")
+                        )
+                    ),
                     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
                 )))]
                 let x = 3;
@@ -552,14 +567,20 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
             let row4 = &luma_row_ring[slots[4] * width..(slots[4] + 1) * width];
             let row5 = &luma_row_ring[slots[5] * width..(slots[5] + 1) * width];
             let row6 = &luma_row_ring[slots[6] * width..(slots[6] + 1) * width];
-            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            #[cfg(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))]
             let start = super::neon::gaussian_radius3_vertical_u16(
                 [row0, row1, row2, row3, row4, row5, row6],
                 column_sums,
                 width,
             );
             #[cfg(all(
-                not(all(feature = "neon", target_arch = "aarch64")),
+                not(all(
+                    feature = "neon",
+                    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+                )),
                 feature = "x86",
                 any(target_arch = "x86", target_arch = "x86_64")
             ))]
@@ -569,7 +590,10 @@ pub(crate) fn adaptive_gaussian_radius3_luma_ring_threshold_rows(
                 width,
             );
             #[cfg(not(any(
-                all(feature = "neon", target_arch = "aarch64"),
+                all(
+                    feature = "neon",
+                    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+                ),
                 all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
             )))]
             let start = 0;

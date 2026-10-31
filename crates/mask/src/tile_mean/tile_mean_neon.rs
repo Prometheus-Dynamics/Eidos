@@ -3,12 +3,16 @@
 
 use super::compute_tile_mean_backgrounds;
 use crate::EidosResult;
-use core::arch::aarch64::{
+#[cfg(target_arch = "aarch64")]
+use core::arch::aarch64 as neon_arch;
+use eidos_core::{EidosError, MaskFrame};
+#[cfg(target_arch = "arm")]
+use eidos_frame::armv7::neon as neon_arch;
+use neon_arch::{
     vaddlv_u16, vaddlvq_u16, vcleq_u8, vdup_n_u8, vdup_n_u16, vdupq_n_u8, vdupq_n_u16, vld1_u8,
     vld1q_u8, vmax_u8, vmaxq_u8, vmaxv_u8, vmaxvq_u8, vmin_u8, vminq_u8, vminv_u8, vminvq_u8,
     vpadal_u8, vpadalq_u8, vst1q_u8,
 };
-use eidos_core::{EidosError, MaskFrame};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn threshold_tile_mean_to_mask(

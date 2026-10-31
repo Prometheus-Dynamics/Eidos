@@ -197,32 +197,50 @@ pub(crate) fn classify_hysteresis_row(
 ) -> EidosResult<()> {
     match row.kind() {
         LumaSourceKind::Native | LumaSourceKind::Nv12 => {
-            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            #[cfg(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))]
             let start = super::neon::classify_hysteresis_native_row(row.data(), low, high, state);
             #[cfg(all(
-                not(all(feature = "neon", target_arch = "aarch64")),
+                not(all(
+                    feature = "neon",
+                    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+                )),
                 feature = "x86",
                 any(target_arch = "x86", target_arch = "x86_64")
             ))]
             let start = super::x86::classify_hysteresis_native_row(row.data(), low, high, state);
             #[cfg(not(any(
-                all(feature = "neon", target_arch = "aarch64"),
+                all(
+                    feature = "neon",
+                    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+                ),
                 all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
             )))]
             let start = 0usize;
             classify_hysteresis_native_row(&row.data()[start..], low, high, &mut state[start..]);
         }
         LumaSourceKind::Yuyv => {
-            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            #[cfg(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))]
             let start = super::neon::classify_hysteresis_strided2_row(row.data(), low, high, state);
             #[cfg(all(
-                not(all(feature = "neon", target_arch = "aarch64")),
+                not(all(
+                    feature = "neon",
+                    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+                )),
                 feature = "x86",
                 any(target_arch = "x86", target_arch = "x86_64")
             ))]
             let start = super::x86::classify_hysteresis_strided2_row(row.data(), low, high, state);
             #[cfg(not(any(
-                all(feature = "neon", target_arch = "aarch64"),
+                all(
+                    feature = "neon",
+                    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+                ),
                 all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
             )))]
             let start = 0usize;

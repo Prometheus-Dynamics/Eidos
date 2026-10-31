@@ -1,18 +1,27 @@
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 use super::neon;
 
 #[cfg(not(all(
     feature = "x86",
     any(target_arch = "x86", target_arch = "x86_64"),
-    not(all(feature = "neon", target_arch = "aarch64"))
+    not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))
 )))]
 pub(in crate::components) fn next_foreground_run(
     row: &[u8],
     x: usize,
     width: usize,
 ) -> Option<(usize, usize)> {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
         return neon::next_foreground_run(row, x, width);
     }
     #[allow(unreachable_code)]
@@ -23,11 +32,24 @@ pub(in crate::components) fn next_foreground_run(
 #[cfg(not(all(
     feature = "x86",
     any(target_arch = "x86", target_arch = "x86_64"),
-    not(all(feature = "neon", target_arch = "aarch64"))
+    not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))
 )))]
-pub(in crate::components) const fn next_foreground_run_backend() -> eidos_core::CvBackendKind {
-    if cfg!(all(feature = "neon", target_arch = "aarch64")) {
-        eidos_core::CvBackendKind::Neon
+pub(in crate::components) fn next_foreground_run_backend() -> eidos_core::CvBackendKind {
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    let neon = eidos_frame::neon_ready();
+    #[cfg(not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )))]
+    let neon = false;
+    if neon {
+        eidos_frame::NEON_BACKEND
     } else {
         eidos_core::CvBackendKind::Scalar
     }
@@ -36,7 +58,10 @@ pub(in crate::components) const fn next_foreground_run_backend() -> eidos_core::
 #[cfg(not(all(
     feature = "x86",
     any(target_arch = "x86", target_arch = "x86_64"),
-    not(all(feature = "neon", target_arch = "aarch64"))
+    not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))
 )))]
 pub(in crate::components) fn next_foreground_run_scalar(
     row: &[u8],

@@ -11,9 +11,13 @@ use crate::{
     ComponentRunEntryWindowRowLabelScratch, ComponentRunEntryWindowRowLabeler, ComponentRunSpan,
     ComponentRunSpanEntry, ComponentRunSpanFromEntry, ComponentRunSpanMutEntry, EidosResult,
 };
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+use core::arch::aarch64 as neon_arch;
 use eidos_core::EidosError;
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+use eidos_frame::armv7::neon as neon_arch;
 
 #[derive(Debug)]
 pub struct RowThresholdRunMarkArgs<'a> {
@@ -3634,12 +3638,21 @@ fn read_grouped_active_cell_bits_with_spec(
     cells: &[ThresholdActiveCell],
     spec: GroupedActiveCellBitsSpec,
 ) -> (u64, usize) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if spec.all_eight_wide && spec.x0.saturating_add(spec.count.div_ceil(2) * 16) <= row.len() {
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready()
+        && spec.all_eight_wide
+        && spec.x0.saturating_add(spec.count.div_ceil(2) * 16) <= row.len()
+    {
         return unsafe { read_grouped_active_cell_bits_neon(row, spec.x0, &cells[..spec.count]) };
     }
 
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    #[cfg(not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )))]
     let _ = spec.all_eight_wide;
 
     read_grouped_active_cell_bits_scalar(row, spec.x0, &cells[..spec.count], spec.bit_count)
@@ -3674,16 +3687,16 @@ fn read_bitmask16_bits_prechecked(
     scratch: &mut RowThresholdBitmask16Scratch,
 ) -> u16 {
     debug_assert!(x0.saturating_add(16) <= row.len());
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
         let _ = scratch;
-        unsafe { reader.read_bits_neon_aarch64(row, x0, cutoff) }
+        return unsafe { reader.read_bits_neon_aarch64(row, x0, cutoff) };
     }
 
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    {
-        reader.read_bits(RowThresholdBitmask16Args { row, x0, cutoff }, scratch)
-    }
+    reader.read_bits(RowThresholdBitmask16Args { row, x0, cutoff }, scratch)
 }
 
 #[inline(always)]
@@ -3720,8 +3733,11 @@ fn read_same_cutoff_bits_u64_prechecked(
     scratch: &mut RowThresholdBitmaskWideScratch,
 ) -> u64 {
     debug_assert!((2..=4).contains(&count));
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
         let _ = reader;
         let _ = scratch;
         let start = row_base + x0;
@@ -3731,22 +3747,19 @@ fn read_same_cutoff_bits_u64_prechecked(
                 read_same_cutoff_bits_u64_neon_aarch64_unrolled(gray, start, cutoff, count)
             };
         }
-        unsafe { read_same_cutoff_bits_u64_neon_aarch64(gray, start, cutoff, count) }
+        return unsafe { read_same_cutoff_bits_u64_neon_aarch64(gray, start, cutoff, count) };
     }
 
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
-    {
-        reader.read_same_cutoff_bits_u64(
-            RowThresholdBitmask64SameCutoffArgs {
-                gray,
-                row_base,
-                x0,
-                cutoff,
-                count,
-            },
-            scratch,
-        )
-    }
+    reader.read_same_cutoff_bits_u64(
+        RowThresholdBitmask64SameCutoffArgs {
+            gray,
+            row_base,
+            x0,
+            cutoff,
+            count,
+        },
+        scratch,
+    )
 }
 
 fn active_cell_auto_group_max() -> usize {
@@ -3778,13 +3791,25 @@ fn grouped_lut_emit_enabled() -> bool {
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_GROUPED_LUT_EMIT"))
 }
 
-#[cfg_attr(not(all(feature = "neon", target_arch = "aarch64")), allow(dead_code))]
+#[cfg_attr(
+    not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )),
+    allow(dead_code)
+)]
 fn row_threshold_unroll_same_cutoff_bits_enabled() -> bool {
     static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_UNROLL_SAME_CUTOFF_BITS"))
 }
 
-#[cfg_attr(not(all(feature = "neon", target_arch = "aarch64")), allow(dead_code))]
+#[cfg_attr(
+    not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )),
+    allow(dead_code)
+)]
 fn row_threshold_movemask_addv_enabled() -> bool {
     static VALUE: eidos_core::sync::OnceLock<bool> = eidos_core::sync::OnceLock::new();
     *VALUE.get_or_init(|| env_bool_local_row_threshold("FASTEDGE_DIRECT_MOVEMASK_ADDV"))
@@ -3996,14 +4021,20 @@ fn auto_group_active_cell_count(cells: &[ThresholdActiveCell], max_count: usize)
     if count >= 2 { count } else { 0 }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
 unsafe fn read_grouped_active_cell_bits_neon(
     row: &[u8],
     x0: usize,
     cells: &[ThresholdActiveCell],
 ) -> (u64, usize) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     use core::arch::aarch64::*;
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    use eidos_frame::armv7::neon::*;
 
     let count = cells.len().min(8);
     let bit_count = count * 8;
@@ -9164,7 +9195,13 @@ fn ensure_rolling_cell_row(
     row.tag = cell_row;
 }
 
-#[cfg_attr(all(feature = "neon", target_arch = "aarch64"), allow(unsafe_code))]
+#[cfg_attr(
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
+    allow(unsafe_code)
+)]
 fn fill_cell16_stats_rolling_row(
     src: &[u8],
     width: usize,
@@ -9178,8 +9215,11 @@ fn fill_cell16_stats_rolling_row(
     let y0 = cell_row * CELL;
     let y1 = (y0 + CELL).min(height);
 
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    {
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if eidos_frame::neon_ready() {
         let mut cx = 0usize;
         while cx + 3 < sums.len() && cx * CELL + CELL * 4 <= width {
             let stats = unsafe { neon_four_cell16_stats_u8(src, width, cx * CELL, y0, y1) };
@@ -9211,9 +9251,9 @@ fn fill_cell16_stats_rolling_row(
             maxs[cx] = max_value;
             cx += 1;
         }
+        return;
     }
 
-    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     for cx in 0..sums.len() {
         let x0 = cx * CELL;
         let x1 = (x0 + CELL).min(width);
@@ -14227,8 +14267,11 @@ impl RowThresholdBitmask16Reader {
         args: RowThresholdBitmask16Args<'_>,
         _scratch: &mut RowThresholdBitmask16Scratch,
     ) -> RowThresholdBitmask16Report {
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if args.x0.saturating_add(16) <= args.row.len() {
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if eidos_frame::neon_ready() && args.x0.saturating_add(16) <= args.row.len() {
             return unsafe { self.read_neon_aarch64(args.row, args.x0, args.cutoff) };
         }
 
@@ -14271,8 +14314,11 @@ impl RowThresholdBitmask16Reader {
         args: RowThresholdBitmask16Args<'_>,
         _scratch: &mut RowThresholdBitmask16Scratch,
     ) -> u16 {
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if args.x0.saturating_add(16) <= args.row.len() {
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if eidos_frame::neon_ready() && args.x0.saturating_add(16) <= args.row.len() {
             return unsafe { self.read_bits_neon_aarch64(args.row, args.x0, args.cutoff) };
         }
 
@@ -14286,7 +14332,10 @@ impl RowThresholdBitmask16Reader {
         bits
     }
 
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     #[allow(unsafe_code)]
     unsafe fn read_neon_aarch64(
         &self,
@@ -14294,7 +14343,10 @@ impl RowThresholdBitmask16Reader {
         x0: usize,
         cutoff: u8,
     ) -> RowThresholdBitmask16Report {
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         use core::arch::aarch64::*;
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        use eidos_frame::armv7::neon::*;
 
         let values = unsafe { vld1q_u8(row.as_ptr().add(x0)) };
         let maskv = unsafe { vcleq_u8(values, vdupq_n_u8(cutoff)) };
@@ -14305,10 +14357,16 @@ impl RowThresholdBitmask16Reader {
         }
     }
 
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     #[allow(unsafe_code)]
     unsafe fn read_bits_neon_aarch64(&self, row: &[u8], x0: usize, cutoff: u8) -> u16 {
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         use core::arch::aarch64::*;
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        use eidos_frame::armv7::neon::*;
 
         let values = unsafe { vld1q_u8(row.as_ptr().add(x0)) };
         let maskv = unsafe { vcleq_u8(values, vdupq_n_u8(cutoff)) };
@@ -14441,8 +14499,12 @@ impl RowThresholdBitmaskWideReader {
         args: RowThresholdBitmask64SameCutoffArgs<'_>,
         scratch: &mut RowThresholdBitmaskWideScratch,
     ) -> RowThresholdBitmask64Report {
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if args.count > 1
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if eidos_frame::neon_ready()
+            && args.count > 1
             && args.count <= 4
             && args
                 .row_base
@@ -14482,8 +14544,12 @@ impl RowThresholdBitmaskWideReader {
         args: RowThresholdBitmask64SameCutoffArgs<'_>,
         scratch: &mut RowThresholdBitmaskWideScratch,
     ) -> u64 {
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if args.count > 1
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if eidos_frame::neon_ready()
+            && args.count > 1
             && args.count <= 4
             && args
                 .row_base
@@ -14575,7 +14641,10 @@ impl RowThresholdBitmaskWideReader {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
 unsafe fn read_same_cutoff_u64_neon_aarch64(
     gray: &[u8],
@@ -14583,7 +14652,10 @@ unsafe fn read_same_cutoff_u64_neon_aarch64(
     cutoff: u8,
     count: usize,
 ) -> RowThresholdBitmask64Report {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     use core::arch::aarch64::*;
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    use eidos_frame::armv7::neon::*;
 
     let cutv = unsafe { vdupq_n_u8(cutoff) };
     let mut bits = 0u64;
@@ -14598,7 +14670,10 @@ unsafe fn read_same_cutoff_u64_neon_aarch64(
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
 unsafe fn read_same_cutoff_bits_u64_neon_aarch64(
     gray: &[u8],
@@ -14606,7 +14681,10 @@ unsafe fn read_same_cutoff_bits_u64_neon_aarch64(
     cutoff: u8,
     count: usize,
 ) -> u64 {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     use core::arch::aarch64::*;
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    use eidos_frame::armv7::neon::*;
 
     let cutv = unsafe { vdupq_n_u8(cutoff) };
     let mut bits = 0u64;
@@ -14618,7 +14696,10 @@ unsafe fn read_same_cutoff_bits_u64_neon_aarch64(
     bits
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
 unsafe fn read_same_cutoff_bits_u64_neon_aarch64_unrolled(
     gray: &[u8],
@@ -14626,7 +14707,10 @@ unsafe fn read_same_cutoff_bits_u64_neon_aarch64_unrolled(
     cutoff: u8,
     count: usize,
 ) -> u64 {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     use core::arch::aarch64::*;
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    use eidos_frame::armv7::neon::*;
 
     let cutv = unsafe { vdupq_n_u8(cutoff) };
     let values0 = unsafe { vld1q_u8(gray.as_ptr().add(start)) };
@@ -14685,8 +14769,11 @@ impl RowThresholdBitmask16Filler {
         args: RowThresholdBitmask16FillArgs<'_>,
         scratch: &mut RowThresholdBitmask16FillScratch,
     ) -> RowThresholdBitmask16FillReport {
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if args.x0.saturating_add(16) <= args.stride {
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if eidos_frame::neon_ready() && args.x0.saturating_add(16) <= args.stride {
             return unsafe { self.fill_neon_aarch64(args) };
         }
 
@@ -14724,13 +14811,19 @@ impl RowThresholdBitmask16Filler {
         report
     }
 
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     #[allow(unsafe_code)]
     unsafe fn fill_neon_aarch64(
         &self,
         args: RowThresholdBitmask16FillArgs<'_>,
     ) -> RowThresholdBitmask16FillReport {
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         use core::arch::aarch64::*;
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        use eidos_frame::armv7::neon::*;
 
         let mut report = RowThresholdBitmask16FillReport::default();
         let cutv = unsafe { vdupq_n_u8(args.cutoff) };
@@ -14763,10 +14856,16 @@ impl RowThresholdBitmask16Filler {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
-unsafe fn neon_movemask16_u8(maskv: core::arch::aarch64::uint8x16_t) -> u16 {
+unsafe fn neon_movemask16_u8(maskv: neon_arch::uint8x16_t) -> u16 {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     use core::arch::aarch64::*;
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    use eidos_frame::armv7::neon::*;
 
     if row_threshold_movemask_addv_enabled() {
         return unsafe { neon_movemask16_u8_addv(maskv) };
@@ -14783,10 +14882,16 @@ unsafe fn neon_movemask16_u8(maskv: core::arch::aarch64::uint8x16_t) -> u16 {
     lo | (hi << 8)
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
-unsafe fn neon_movemask16_u8_addv(maskv: core::arch::aarch64::uint8x16_t) -> u16 {
+unsafe fn neon_movemask16_u8_addv(maskv: neon_arch::uint8x16_t) -> u16 {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     use core::arch::aarch64::*;
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    use eidos_frame::armv7::neon::*;
 
     let weights8 = unsafe { vcreate_u8(0x8040_2010_0804_0201) };
     let weights = unsafe { vcombine_u8(weights8, weights8) };
@@ -15291,8 +15396,11 @@ impl ImageCellGridStatsBuilder {
         args.mins.resize(cells, 0);
         args.maxs.resize(cells, 0);
 
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if cell_size == 16 {
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if eidos_frame::neon_ready() && cell_size == 16 {
             fill_cell16_stats_neon(
                 args.src,
                 args.width,
@@ -15375,8 +15483,11 @@ impl ImageCellGridStatsBuilder {
         let row_start = y_start / cell_size;
         let row_end = y_end.div_ceil(cell_size).min(rows);
 
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-        if cell_size == 16 {
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        if eidos_frame::neon_ready() && cell_size == 16 {
             fill_cell16_stats_neon_range(
                 args.src,
                 args.width,
@@ -15419,7 +15530,10 @@ impl ImageCellGridStatsBuilder {
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
 fn fill_cell16_stats_neon(
     src: &[u8],
@@ -15438,7 +15552,10 @@ fn fill_cell16_stats_neon(
     );
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
 fn fill_cell16_stats_neon_range(
     src: &[u8],
@@ -15494,7 +15611,10 @@ fn fill_cell16_stats_neon_range(
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code, unsafe_op_in_unsafe_fn)]
 #[inline(always)]
 unsafe fn neon_tile_stats_u8(
@@ -15505,7 +15625,10 @@ unsafe fn neon_tile_stats_u8(
     y0: usize,
     y1: usize,
 ) -> (u32, u8, u8) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     use core::arch::aarch64::*;
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    use eidos_frame::armv7::neon::*;
 
     if x1 - x0 == 16 {
         let mut sum_acc = vdupq_n_u16(0);
@@ -15589,7 +15712,10 @@ unsafe fn neon_tile_stats_u8(
     (sum, min_value, max_value)
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code, unsafe_op_in_unsafe_fn)]
 #[inline(always)]
 unsafe fn neon_four_cell16_stats_u8(
@@ -15599,7 +15725,10 @@ unsafe fn neon_four_cell16_stats_u8(
     y0: usize,
     y1: usize,
 ) -> [(u32, u8, u8); 4] {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     use core::arch::aarch64::*;
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    use eidos_frame::armv7::neon::*;
 
     let mut sum_acc0 = vdupq_n_u16(0);
     let mut sum_acc1 = vdupq_n_u16(0);
@@ -15687,7 +15816,10 @@ unsafe fn neon_four_cell16_stats_u8(
     ]
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code, unsafe_op_in_unsafe_fn)]
 #[inline(always)]
 unsafe fn neon_two_cell16_stats_u8(
@@ -15697,7 +15829,10 @@ unsafe fn neon_two_cell16_stats_u8(
     y0: usize,
     y1: usize,
 ) -> ((u32, u8, u8), (u32, u8, u8)) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     use core::arch::aarch64::*;
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    use eidos_frame::armv7::neon::*;
 
     let mut sum_acc0 = vdupq_n_u16(0);
     let mut sum_acc1 = vdupq_n_u16(0);

@@ -140,10 +140,8 @@ unsafe fn adaptive_mean_radius3_offset_threshold_16_bits<const INVERT: bool>(
         )
     };
     let mask = vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi));
-    let nibbles = vget_lane_u64(
-        vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-        0,
-    );
+    let nibbles = vget_lane_u64::<0>(
+        vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
     nibble_mask_to_bits(nibbles)
 }
 
@@ -186,10 +184,8 @@ unsafe fn adaptive_mean_box_offset_threshold_16_bits<const RADIUS: usize, const 
         )
     };
     let mask = vcombine_u8(vqmovn_u16(mask_lo), vqmovn_u16(mask_hi));
-    let nibbles = vget_lane_u64(
-        vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-        0,
-    );
+    let nibbles = vget_lane_u64::<0>(
+        vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
     nibble_mask_to_bits(nibbles)
 }
 
@@ -211,10 +207,8 @@ unsafe fn adaptive_mean_radius3_offset_threshold_16_bits_stride1_inv(
         vqmovn_u16(vcgeq_u16(lo_threshold, src_lo)),
         vqmovn_u16(vcgeq_u16(hi_threshold, src_hi)),
     );
-    let nibbles = vget_lane_u64(
-        vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(mask), 4)),
-        0,
-    );
+    let nibbles = vget_lane_u64::<0>(
+        vreinterpret_u64_u8(vshrn_n_u16::<4>(vreinterpretq_u16_u8(mask))));
     nibble_mask_to_bits(nibbles)
 }
 

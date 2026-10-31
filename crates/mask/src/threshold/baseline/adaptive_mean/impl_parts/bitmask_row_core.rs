@@ -47,7 +47,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_mask_u16<const STRID
         let count = (full_width as u32).saturating_mul(vertical_count).max(1);
         let half_count = count / 2;
         let interior_end = width - radius;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         let mut x = if STRIDE == 1 || STRIDE == 2 {
             match radius {
                 5 => {
@@ -100,7 +100,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_mask_u16<const STRID
         } else {
             radius
         };
-        #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+        #[cfg(not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))))]
         let mut x = radius;
         if x < interior_end {
             let mut window_sum = column_sums[x - radius..=x + radius]
@@ -227,7 +227,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_bitmask_u16<const STRIDE: usize>(
 ) {
     row_words.fill(0);
     let invert = polarity == ThresholdPolarity::BinaryInv;
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let neon_offset_fits = {
         let adjusted = i32::from(offset).saturating_add(1);
         adjusted >= 0
@@ -268,7 +268,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_bitmask_u16<const STRIDE: usize>(
         };
         let half_count = count / 2;
         let interior_end = width - radius;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         let mut x = if STRIDE == 1 || STRIDE == 2 {
             match radius {
                 3 if vertical_count == 7 && neon_offset_fits => {
@@ -321,7 +321,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_bitmask_u16<const STRIDE: usize>(
             radius
         };
         #[cfg(all(
-            not(all(feature = "neon", target_arch = "aarch64")),
+            not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ))]
@@ -340,9 +340,9 @@ pub(crate) fn adaptive_mean_threshold_luma_row_bitmask_u16<const STRIDE: usize>(
             radius
         };
         #[cfg(not(any(
-            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
             all(
-                not(all(feature = "neon", target_arch = "aarch64")),
+                not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
                 feature = "x86",
                 any(target_arch = "x86", target_arch = "x86_64")
             )

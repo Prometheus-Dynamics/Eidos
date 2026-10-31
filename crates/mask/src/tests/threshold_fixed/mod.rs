@@ -340,7 +340,10 @@ fn threshold_validation_rejection_does_not_claim_a_path_or_backend() {
 #[cfg(all(
     feature = "simd",
     not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))),
-    not(all(feature = "neon", target_arch = "aarch64"))
+    not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))
 ))]
 #[test]
 fn threshold_metrics_report_portable_simd_when_it_is_the_preferred_backend() {

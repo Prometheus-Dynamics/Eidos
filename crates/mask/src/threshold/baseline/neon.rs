@@ -3,7 +3,13 @@
 
 use crate::ThresholdPolarity;
 use crate::types::{BinaryRun, CompactRunImage, RowRun};
-use core::arch::aarch64::{
+#[cfg(target_arch = "aarch64")]
+use core::arch::aarch64 as neon_arch;
+#[allow(unused_imports)]
+use eidos_core::prelude::*;
+#[cfg(target_arch = "arm")]
+use eidos_frame::armv7::neon as neon_arch;
+use neon_arch::{
     int16x8_t, uint8x16_t, uint16x4_t, uint16x8_t, uint32x4_t, vaddq_s16, vaddq_u16, vaddq_u32,
     vaddvq_u16, vandq_u8, vandq_u16, vbicq_u8, vcgeq_u16, vcgeq_u32, vcgtq_u8, vcgtq_u16,
     vcgtq_u32, vcombine_u8, vcombine_u16, vdupq_n_s16, vdupq_n_u8, vdupq_n_u16, vdupq_n_u32,
@@ -15,10 +21,6 @@ use core::arch::aarch64::{
     vshlq_n_u16, vshrn_n_u16, vst1_u8, vst1q_u8, vst1q_u16, vst1q_u32, vsubl_high_u8, vsubl_u8,
     vsubq_s16, vsubq_u16, vsubq_u32, vuzp1q_u8,
 };
-#[allow(unused_imports)]
-use eidos_core::prelude::*;
-
-use eidos_core::CvBackendKind as Backend;
 
 include!("neon_impl/local_stats_rows.rs");
 include!("neon_impl/gaussian_hysteresis.rs");

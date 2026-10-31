@@ -19,7 +19,10 @@ macro_rules! selected_next_foreground_run {
         #[cfg(all(
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64"),
-            not(all(feature = "neon", target_arch = "aarch64"))
+            not(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))
         ))]
         {
             $next_run($row, $x, $width)
@@ -27,7 +30,10 @@ macro_rules! selected_next_foreground_run {
         #[cfg(not(all(
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64"),
-            not(all(feature = "neon", target_arch = "aarch64"))
+            not(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))
         )))]
         {
             next_foreground_run($row, $x, $width)
@@ -70,7 +76,10 @@ mod features;
 mod flood_fill;
 mod foreground;
 mod label_union;
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 mod neon;
 mod row_source;
 mod run_label;

@@ -41,7 +41,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: us
         let count = (full_width as u32).saturating_mul(vertical_count).max(1);
         let half_count = count / 2;
         let interior_end = width - radius;
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         let mut x = if STRIDE == 1 || STRIDE == 2 {
             match radius {
                 5 => {
@@ -449,7 +449,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: us
             radius
         };
         #[cfg(all(
-            not(all(feature = "neon", target_arch = "aarch64")),
+            not(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))),
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ))]
@@ -491,7 +491,7 @@ pub(crate) fn adaptive_mean_threshold_luma_row_compact_runs_u16<const STRIDE: us
             radius
         };
         #[cfg(not(any(
-            all(feature = "neon", target_arch = "aarch64"),
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         )))]
         let mut x = radius;

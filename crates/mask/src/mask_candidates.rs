@@ -9,7 +9,10 @@ pub enum RawMaskCandidateBackend {
     Scalar,
     #[cfg(feature = "simd")]
     Simd,
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     Neon,
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     X86,
@@ -23,7 +26,10 @@ impl RawMaskCandidateBackend {
             Self::Scalar => "scalar",
             #[cfg(feature = "simd")]
             Self::Simd => "simd",
-            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            #[cfg(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))]
             Self::Neon => "neon",
             #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
             Self::X86 => "x86",
@@ -195,7 +201,10 @@ pub fn raw_mask_candidate_implementation(
     #[cfg(not(any(
         feature = "simd",
         feature = "rayon",
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let _ = kind;
@@ -220,7 +229,10 @@ pub fn raw_mask_candidate_implementation(
                 RawMaskCandidateImplementation::Native
             }
         },
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
         RawMaskCandidateBackend::Neon => match kind {
             RawMaskCandidateKind::BradleyRollingMask { .. }
             | RawMaskCandidateKind::BradleyRollingRuns { .. }
@@ -317,7 +329,10 @@ pub struct RawMaskCandidateScratch {
         not(any(
             feature = "simd",
             feature = "rayon",
-            all(feature = "neon", target_arch = "aarch64"),
+            all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         )),
         allow(dead_code)
@@ -327,7 +342,10 @@ pub struct RawMaskCandidateScratch {
         not(any(
             feature = "simd",
             feature = "rayon",
-            all(feature = "neon", target_arch = "aarch64"),
+            all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         )),
         allow(dead_code)
@@ -369,7 +387,18 @@ pub fn run_raw_mask_candidate(
         RawMaskCandidateBackend::Simd => {
             run_raw_mask_candidate_simd(luma, width, height, kind, scratch, mask)
         }
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
+        // On 32-bit ARM without NEON the scalar candidate (same output).
+        RawMaskCandidateBackend::Neon if !eidos_frame::neon_ready() => {
+            run_raw_mask_candidate_scalar(luma, width, height, kind, scratch, mask)
+        }
+        #[cfg(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ))]
         RawMaskCandidateBackend::Neon => {
             run_raw_mask_candidate_neon(luma, width, height, kind, scratch, mask)
         }
@@ -631,7 +660,10 @@ fn run_raw_mask_candidate_simd(
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 fn run_raw_mask_candidate_neon(
     luma: &[u8],
     width: usize,
@@ -1626,7 +1658,10 @@ fn sparse_threshold_mask_chunked(
     finish_stats(out)
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
 fn sparse_threshold_mask_neon(
     luma: &[u8],
@@ -1638,9 +1673,13 @@ fn sparse_threshold_mask_neon(
     unsafe { sparse_threshold_mask_neon_inner(luma, width, height, threshold, mask) }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+#[cfg_attr(target_arch = "arm", allow(unsafe_op_in_unsafe_fn))]
 unsafe fn sparse_threshold_mask_neon_inner(
     luma: &[u8],
     width: usize,
@@ -1648,7 +1687,10 @@ unsafe fn sparse_threshold_mask_neon_inner(
     threshold: u8,
     mask: &mut [u8],
 ) -> RawMaskCandidateStats {
+    #[cfg(target_arch = "aarch64")]
     use core::arch::aarch64::*;
+    #[cfg(target_arch = "arm")]
+    use eidos_frame::armv7::neon::*;
 
     let threshold_v = vdupq_n_u8(threshold);
     let mut out = RawMaskCandidateStats::default();
@@ -1665,12 +1707,12 @@ unsafe fn sparse_threshold_mask_neon_inner(
             unsafe { vst1q_u8(dst.as_mut_ptr().add(x), active) };
             out.active_pixels += (vaddlvq_u8(active) as u64) / 255;
 
-            let lane_prev = vextq_u8(prev_active, active, 15);
+            let lane_prev = vextq_u8::<15>(prev_active, active);
             let run_starts = vandq_u8(active, vmvnq_u8(lane_prev));
             out.row_runs += (vaddlvq_u8(run_starts) as u64) / 255;
 
             prev_active = active;
-            prev_last_active = vgetq_lane_u8(active, 15) != 0;
+            prev_last_active = vgetq_lane_u8::<15>(active) != 0;
             x += 16;
         }
         let mut in_run = prev_last_active;
@@ -1684,7 +1726,10 @@ unsafe fn sparse_threshold_mask_neon_inner(
     finish_stats(out)
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
 fn sparse_threshold_runs_neon(
     luma: &[u8],
@@ -1696,9 +1741,13 @@ fn sparse_threshold_runs_neon(
     unsafe { sparse_threshold_runs_neon_inner(luma, width, height, threshold, scratch) }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+#[cfg_attr(target_arch = "arm", allow(unsafe_op_in_unsafe_fn))]
 unsafe fn sparse_threshold_runs_neon_inner(
     luma: &[u8],
     width: usize,
@@ -1706,7 +1755,10 @@ unsafe fn sparse_threshold_runs_neon_inner(
     threshold: u8,
     scratch: &mut RawMaskCandidateScratch,
 ) -> RawMaskCandidateStats {
+    #[cfg(target_arch = "aarch64")]
     use core::arch::aarch64::*;
+    #[cfg(target_arch = "arm")]
+    use eidos_frame::armv7::neon::*;
 
     scratch.runs.clear();
     let threshold_v = vdupq_n_u8(threshold);
@@ -1863,7 +1915,10 @@ unsafe fn sparse_threshold_runs_sse2(
 }
 
 #[cfg(any(
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 ))]
 fn count_run_starts(bits: u32, has_open_run: bool) -> u64 {
@@ -2297,7 +2352,10 @@ fn sparse_local_contrast_chunk_runs_rayon(
     finish_stats(out)
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
 fn sparse_local_contrast_mask_neon(
     luma: &[u8],
@@ -2322,7 +2380,10 @@ fn sparse_local_contrast_mask_neon(
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
 fn sparse_local_contrast_runs_neon(
     luma: &[u8],
@@ -2347,9 +2408,13 @@ fn sparse_local_contrast_runs_neon(
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+#[cfg_attr(target_arch = "arm", allow(unsafe_op_in_unsafe_fn))]
 unsafe fn sparse_local_contrast_mask_neon_inner(
     row_min: &[u8],
     row_max: &[u8],
@@ -2359,7 +2424,10 @@ unsafe fn sparse_local_contrast_mask_neon_inner(
     radius: usize,
     mask: &mut [u8],
 ) -> RawMaskCandidateStats {
+    #[cfg(target_arch = "aarch64")]
     use core::arch::aarch64::*;
+    #[cfg(target_arch = "arm")]
+    use eidos_frame::armv7::neon::*;
 
     let contrast_v = vdupq_n_u8(contrast);
     let mut out = RawMaskCandidateStats::default();
@@ -2404,9 +2472,13 @@ unsafe fn sparse_local_contrast_mask_neon_inner(
     finish_stats(out)
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code)]
-#[target_feature(enable = "neon")]
+#[cfg_attr(target_arch = "aarch64", target_feature(enable = "neon"))]
+#[cfg_attr(target_arch = "arm", allow(unsafe_op_in_unsafe_fn))]
 unsafe fn sparse_local_contrast_runs_neon_inner(
     row_min: &[u8],
     row_max: &[u8],
@@ -2416,7 +2488,10 @@ unsafe fn sparse_local_contrast_runs_neon_inner(
     radius: usize,
     runs: &mut Vec<RawMaskCandidateRun>,
 ) -> RawMaskCandidateStats {
+    #[cfg(target_arch = "aarch64")]
     use core::arch::aarch64::*;
+    #[cfg(target_arch = "arm")]
+    use eidos_frame::armv7::neon::*;
 
     let contrast_v = vdupq_n_u8(contrast);
     let mut out = RawMaskCandidateStats::default();
@@ -2615,7 +2690,10 @@ unsafe fn sparse_local_contrast_runs_sse2(
     finish_stats(out)
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 fn bits_from_lanes(lanes: &[u8; 16]) -> u32 {
     let mut bits = 0u32;
     for (idx, value) in lanes.iter().enumerate() {
@@ -3340,7 +3418,10 @@ fn morph_contrast_mask_materialized(
     finish_stats(out)
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(clippy::too_many_arguments)]
 fn morph_contrast_mask_neon(
     luma: &[u8],
@@ -3631,7 +3712,10 @@ fn emit_morph_contrast_rows_rayon(
 #[allow(clippy::too_many_arguments)]
 #[cfg(any(
     feature = "simd",
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 ))]
 fn separable_local_minmax(
@@ -3668,7 +3752,10 @@ fn separable_local_minmax(
 #[allow(clippy::too_many_arguments)]
 #[cfg(any(
     feature = "simd",
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 ))]
 fn sliding_col_minmax(
@@ -3765,7 +3852,10 @@ fn emit_morph_contrast_rows(
 #[cfg(any(
     feature = "simd",
     feature = "rayon",
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 ))]
 fn morph_contrast_active(
@@ -3788,7 +3878,10 @@ fn morph_contrast_active(
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 #[allow(unsafe_code, clippy::too_many_arguments)]
 fn emit_morph_contrast_rows_neon(
     luma: &[u8],
@@ -3801,7 +3894,10 @@ fn emit_morph_contrast_rows_neon(
     local_max: &[u8],
     mask: &mut [u8],
 ) -> RawMaskCandidateStats {
+    #[cfg(target_arch = "aarch64")]
     use core::arch::aarch64::*;
+    #[cfg(target_arch = "arm")]
+    use eidos_frame::armv7::neon::*;
 
     let mut out = RawMaskCandidateStats::default();
     let range_threshold_v = unsafe { vdupq_n_u8(range_threshold) };
@@ -4346,7 +4442,10 @@ mod tests {
 
     #[cfg(any(
         feature = "simd",
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))]
     fn sparse_local_contrast_fixture() -> (Vec<u8>, usize, usize, u8, usize) {
@@ -4475,7 +4574,10 @@ mod tests {
 
     #[cfg(any(
         feature = "simd",
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))]
     fn assert_sparse_local_contrast_backend_matches_scalar(backend: RawMaskCandidateBackend) {
@@ -4633,9 +4735,15 @@ mod tests {
         assert_sparse_local_contrast_backend_matches_scalar(RawMaskCandidateBackend::X86);
     }
 
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     #[test]
     fn sparse_local_contrast_neon_matches_scalar() {
+        if !eidos_frame::neon_ready() {
+            return;
+        }
         assert_sparse_local_contrast_backend_matches_scalar(RawMaskCandidateBackend::Neon);
     }
 

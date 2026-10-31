@@ -344,7 +344,7 @@ unsafe fn sum11_ext_u16(a: uint16x8_t, b: uint16x8_t, c: uint16x8_t) -> uint16x8
 
 #[inline(always)]
 unsafe fn vld1_u16(ptr: *const u16) -> uint16x4_t {
-    core::arch::aarch64::vld1_u16(ptr)
+    neon_arch::vld1_u16(ptr)
 }
 
 #[cfg(test)]

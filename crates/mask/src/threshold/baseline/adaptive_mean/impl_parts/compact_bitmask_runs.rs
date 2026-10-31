@@ -49,9 +49,10 @@ pub(crate) fn adaptive_mean_strided_compact_runs_range_u16<const STRIDE: usize>(
         let y_max = y.saturating_add(radius).min(height.saturating_sub(1));
         #[cfg(all(feature = "metrics", feature = "threshold-substage-timing"))]
         let column_update_start = eidos_core::time::Instant::now();
-        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
         {
-            if STRIDE == 1
+            if eidos_frame::neon_ready()
+                && STRIDE == 1
                 && (radius == 6 || radius == 7)
                 && summed_y_min.saturating_add(1) == y_min
                 && summed_y_max.saturating_add(1) == y_max
