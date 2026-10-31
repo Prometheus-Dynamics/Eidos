@@ -153,6 +153,15 @@ impl SparseLucasKanade {
         self.config
     }
 
+    /// The levels a point started from a guess is refined on, from the
+    /// full-size one up: a guess good to a few pixels needs fewer than the
+    /// pyramid holds. 0 (the default) uses every level. Points without a
+    /// guess always use every level, and the pyramids are built in full
+    /// either way, so chained calls keep reusing them.
+    pub fn set_guess_levels(&mut self, levels: u8) {
+        self.workspace.guess_levels = usize::from(levels);
+    }
+
     /// The work and time of the calls so far (see [`SparseLucasKanadeStages`]).
     pub fn stage_stats(&self) -> SparseLucasKanadeStages {
         self.workspace.stages
@@ -341,12 +350,19 @@ impl SparseLucasKanade {
                     Chain::Reversed { prev } => (Some(prev), true),
                     Chain::Untracked => (None, false),
                 };
+                let shape = |key: ChainKey| {
+                    key.width == width && key.height == height && key.levels == levels
+                };
                 let reuse = match (chain_prev, workspace.chain) {
-                    (Some(prev), Some(key)) => {
-                        key.generation == prev
-                            && key.width == width
-                            && key.height == height
-                            && key.levels == levels
+                    (Some(prev), Some(key)) => key.generation == prev && shape(key),
+                    _ => false,
+                };
+                // A chained call on the pair the workspace already holds
+                // (the same previous and current generations as the last
+                // chained call) builds nothing.
+                let same_pair = match (chain, workspace.chain) {
+                    (Chain::Chained { prev, current }, Some(key)) => {
+                        key.generation == current && key.prev == Some(prev) && shape(key)
                     }
                     _ => false,
                 };
@@ -356,16 +372,19 @@ impl SparseLucasKanade {
                 // A reversed call tracks the held frame: its levels are
                 // swapped in and out again, so the chain is left as it was.
                 let swapped = reuse && reversed;
-                if swapped {
-                    workspace.swap_frames();
+                if swapped || same_pair {
+                    if swapped {
+                        workspace.swap_frames();
+                    }
                     workspace.chain = held;
                 } else {
                     let prev_for_build = if reuse { None } else { Some(args.prev) };
                     let chained = matches!(chain, Chain::Chained { .. });
                     workspace.build(prev_for_build, args.current, levels, companions, chained)?;
                     workspace.chain = match chain {
-                        Chain::Chained { current, .. } => Some(ChainKey {
+                        Chain::Chained { prev, current } => Some(ChainKey {
                             generation: current,
+                            prev: Some(prev),
                             width,
                             height,
                             levels,
@@ -471,6 +490,9 @@ enum Chain {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ChainKey {
     generation: FrameGeneration,
+    /// The generation the held previous levels were packed from, when a
+    /// chained call named it.
+    prev: Option<FrameGeneration>,
     width: usize,
     height: usize,
     levels: usize,
@@ -487,6 +509,8 @@ pub(crate) struct LucasKanadeWorkspace {
     stages: SparseLucasKanadeStages,
     /// The frame whose pyramid the current levels hold, when the caller named it.
     chain: Option<ChainKey>,
+    /// See [`SparseLucasKanade::set_guess_levels`].
+    guess_levels: usize,
 }
 
 /// One pyramid level, packed without row padding.
@@ -1242,7 +1266,10 @@ fn track_point(
     let half = window.half;
     let area = window.area() as f32;
     let epsilon_squared = config.epsilon * config.epsilon;
-    let top = levels.len() - 1;
+    let top = match (guess, workspace.guess_levels) {
+        (Some(_), n) if n > 0 => (levels.len() - 1).min(n - 1),
+        _ => levels.len() - 1,
+    };
     let top_scale = 1.0 / (1u32 << top) as f32;
     let start = guess.unwrap_or(point);
     // The window centre in the current image, in the level's pixels.

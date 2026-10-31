@@ -17,6 +17,7 @@
 
 mod api;
 mod calibrate;
+mod guided;
 mod mapfile;
 mod mapper;
 

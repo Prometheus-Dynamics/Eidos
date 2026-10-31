@@ -13,6 +13,7 @@ use crate::api::{
     TrackingState, WeakPose,
 };
 use crate::calibrate::{MIN_VIEW_SIDE_PX, VIEW_GAP_S, tag_geometry};
+use crate::guided;
 use crate::mapfile::{FileKeyframe, FilePoint, FileTag, MapFile};
 use eidos_frame::BorrowedLuma;
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -73,6 +74,9 @@ const WINDOW_KEYFRAMES: usize = 8;
 /// while nothing else anchors them.
 const FEATURE_WINDOW_KEYFRAMES: usize = 16;
 const FEATURE_ONLY_FRAMES: usize = 30;
+/// The fewest points a window keyframe must share with the keyframes before
+/// it to be adjusted against them (see `window_build`).
+const WINDOW_LINK_POINTS: usize = 6;
 /// Feature relocalization while lost backs off: the wait doubles after each
 /// failed attempt, from one frame at 120 fps up to a tenth of a second.
 const RELOC_GAP_MIN_NS: i64 = 8_333_333;
@@ -783,6 +787,241 @@ fn rotated_guess(
     }
 }
 
+/// Fewest mature tracks for map-guided tracking: below it every track is
+/// tracked by Lucas-Kanade.
+const GUIDED_MIN_TRACKS: usize = 20;
+/// Fewest scouts that must fit the scouts' pose.
+const GUIDED_MIN_SCOUTS: usize = 8;
+/// Scouts' median motion (pixels) above which a frame is tracked by
+/// Lucas-Kanade alone, as without a map.
+const FAST_MOTION_PX: f64 = 20.0;
+/// The Lucas-Kanade levels of a candidate started from the scouts' pose.
+const CANDIDATE_LEVELS: u8 = 3;
+/// Scouts per cell of a 4x3 grid.
+const SCOUTS_PER_CELL: usize = 3;
+/// A map-guided match: the least correlation with its reference, and the
+/// farthest it may end from the projection (pixels).
+const GUIDED_MIN_ZNCC: f32 = 0.7;
+const GUIDED_MOVE_PX: f32 = 6.0;
+
+/// The Lucas-Kanade passes' buffers.
+#[derive(Default)]
+struct LkScratch {
+    starts: Vec<MotionPoint>,
+    guesses: Vec<MotionPoint>,
+    flow_out: Vec<SparseFlowObservation>,
+    back_pts: Vec<MotionPoint>,
+    back_out: Vec<SparseFlowObservation>,
+}
+
+/// The scouts among `mature` (which this sorts), into `scouts`: in each cell
+/// of a 4x3 grid, the `SCOUTS_PER_CELL` tracks with the most sightings.
+fn pick_scouts(
+    tracks: &[Track],
+    mature: &mut [usize],
+    width: usize,
+    height: usize,
+    scouts: &mut Vec<usize>,
+) {
+    const COLS: usize = 4;
+    const ROWS: usize = 3;
+    let cell = |i: usize| {
+        let p = tracks[i].obs.last().expect("observed");
+        let cx = ((p.u.max(0.0) as usize * COLS) / width.max(1)).min(COLS - 1);
+        let cy = ((p.v.max(0.0) as usize * ROWS) / height.max(1)).min(ROWS - 1);
+        cy * COLS + cx
+    };
+    mature.sort_by_key(|&i| (cell(i), std::cmp::Reverse(tracks[i].obs.len()), i));
+    let mut taken = [0usize; COLS * ROWS];
+    for &i in mature.iter() {
+        let c = cell(i);
+        if taken[c] < SCOUTS_PER_CELL {
+            taken[c] += 1;
+            scouts.push(i);
+        }
+    }
+}
+
+/// Tracks `tracks[idx]` from `prev` into `current` by pyramidal
+/// Lucas-Kanade, from the rotation-warped start when `rotation` is known,
+/// on its finest `levels` levels (0: all), and from zero motion on every
+/// level when that tracks less than half. A track whose
+/// `checked` entry is set must also return to its start when tracked back
+/// (within `FB_PX`); the others only need a good forward result. Each kept
+/// track gets this frame's sighting and the rest end; with `probe`, the
+/// tracks are left as they are and `probe` gets each one's pixel instead.
+#[allow(clippy::too_many_arguments)]
+fn lk_pass(
+    flow: &mut SparseLucasKanade,
+    prev: &FrameLease,
+    current: &FrameLease,
+    frame: usize,
+    rotation: Option<RotationMatrix3>,
+    levels: u8,
+    calibration: &CameraCalibration,
+    (width, height): (usize, usize),
+    tracks: &mut [Track],
+    idx: &[usize],
+    checked: &[bool],
+    lk: &mut LkScratch,
+    stages: &mut StageLog,
+    t_track: Instant,
+    labels: [&'static str; 2],
+    mut probe: Option<&mut Vec<Option<PixelCoordinate>>>,
+) -> Result<(), BoxError> {
+    let LkScratch {
+        starts,
+        guesses,
+        flow_out,
+        back_pts,
+        back_out,
+    } = lk;
+    starts.clear();
+    starts.extend(idx.iter().map(|&i| {
+        let p = tracks[i].obs.last().expect("observed").px();
+        MotionPoint {
+            x: p.u as f32,
+            y: p.v as f32,
+        }
+    }));
+    if starts.is_empty() {
+        return Ok(());
+    }
+    flow.set_guess_levels(levels);
+    // The previous frame's pyramid is reused when it was this tracker's last
+    // current frame.
+    let mut guessed = rotation.is_some();
+    let args = SparseLucasKanadeArgs {
+        prev,
+        current,
+        points: &*starts,
+    };
+    let (g0, g1) = (
+        FrameGeneration(frame as u64 - 1),
+        FrameGeneration(frame as u64),
+    );
+    match rotation {
+        Some(rotation) => {
+            guesses.clear();
+            guesses.extend(
+                starts
+                    .iter()
+                    .map(|&s| rotated_guess(calibration, &rotation, s)),
+            );
+            flow.track_chained_pyramid_from_guesses_into(args, g0, g1, guesses, &mut *flow_out)?;
+        }
+        None => flow.track_chained_pyramid_into(args, g0, g1, &mut *flow_out)?,
+    }
+    // Most tracks failing from the predicted start (a turn the prediction
+    // missed) retries from zero motion; the start that tracks more is kept.
+    if guessed && 2 * tracked_count(flow_out) < starts.len() {
+        std::mem::swap(flow_out, back_out);
+        flow.track_chained_pyramid_into(
+            SparseLucasKanadeArgs {
+                prev,
+                current,
+                points: &*starts,
+            },
+            g0,
+            g1,
+            &mut *flow_out,
+        )?;
+        if tracked_count(flow_out) <= tracked_count(back_out) {
+            std::mem::swap(flow_out, back_out);
+        } else {
+            guessed = false;
+        }
+    }
+    let t_back = Instant::now();
+    stages.add_ms(frame, labels[0], (t_back - t_track).as_secs_f64() * 1e3);
+    let inside =
+        |x: f32, y: f32| x >= 4.0 && y >= 4.0 && x < width as f32 - 4.0 && y < height as f32 - 4.0;
+    let eligible = |o: &SparseFlowObservation| {
+        o.status == SparseFlowStatus::Tracked
+            && o.error < 25.0
+            && inside(o.flow.end.x, o.flow.end.y)
+    };
+    // Forward-backward check: the checked forward ends that could survive it
+    // are tracked back to the previous frame, on the forward tracker's
+    // pyramids (swapped in rather than built), from the forward end warped
+    // back by the same rotation when the forward pass used it.
+    back_pts.clear();
+    back_pts.extend(
+        flow_out
+            .iter()
+            .zip(checked)
+            .filter(|(o, c)| **c && eligible(o))
+            .map(|(o, _)| MotionPoint {
+                x: o.flow.end.x,
+                y: o.flow.end.y,
+            }),
+    );
+    if !back_pts.is_empty() {
+        let args = SparseLucasKanadeArgs {
+            prev: current,
+            current: prev,
+            points: &*back_pts,
+        };
+        match rotation.filter(|_| guessed) {
+            Some(rotation) => {
+                let back_rotation = transposed(&rotation);
+                guesses.clear();
+                guesses.extend(
+                    back_pts
+                        .iter()
+                        .map(|&e| rotated_guess(calibration, &back_rotation, e)),
+                );
+                flow.track_reversed_chained_from_guesses_into(args, g1, guesses, &mut *back_out)?;
+            }
+            None => flow.track_reversed_chained_into(args, g1, &mut *back_out)?,
+        }
+    } else {
+        back_out.clear();
+    }
+    // The backward results are in the order of the checked eligible tracks.
+    let mut back = back_out.iter();
+    if let Some(found) = probe.as_mut() {
+        found.clear();
+    }
+    for (k, (&i, o)) in idx.iter().zip(&*flow_out).enumerate() {
+        let kept = eligible(o)
+            && (!checked[k]
+                || back.next().is_some_and(|b| {
+                    b.status == SparseFlowStatus::Tracked
+                        && (b.flow.end.x - starts[k].x).hypot(b.flow.end.y - starts[k].y) <= FB_PX
+                }));
+        let end = kept.then_some(PixelCoordinate {
+            u: f64::from(o.flow.end.x),
+            v: f64::from(o.flow.end.y),
+        });
+        match (probe.as_mut(), end) {
+            (Some(found), _) => found.push(end),
+            (None, Some(p)) => tracks[i].obs.push(Obs::new(frame, p)),
+            (None, None) => {
+                tracks[i].alive = false;
+                tracks[i].patch = None;
+            }
+        }
+    }
+    if checked.iter().any(|&c| c) {
+        stages.add(frame, labels[1], t_back);
+    }
+    flow.set_guess_levels(0);
+    Ok(())
+}
+
+/// The replenish grid's cell side (pixels), and the frames a searched cell
+/// that gave no corner is skipped.
+const REPLENISH_CELL: usize = 32;
+const QUIET_FRAMES: usize = 8;
+/// Tracks that fill a replenish cell (a 32 px cell holds about four at the
+/// 14 px spacing): a cell with fewer is searched.
+const CELL_FULL: u8 = 3;
+/// The cell search tops up from at least this share of the target tracks
+/// (percent); below it, or after a cell search that left fewer, the whole
+/// frame is detected (a loss, or a floor the frame no longer reaches).
+const CELL_PERCENT: usize = 80;
+
 /// How many of `out`'s observations tracked.
 fn tracked_count(out: &[SparseFlowObservation]) -> usize {
     out.iter()
@@ -1129,6 +1368,9 @@ struct Track {
     /// The track of a relocalization candidate: it keeps its point so the
     /// next frames can check the candidate, and is dropped if it is rejected.
     candidate: bool,
+    /// A mature track's reference (see `guided`): with it the track is
+    /// tracked against the map.
+    patch: Option<Box<guided::RefPatch>>,
 }
 
 /// A relocalized pose that the frames after it must confirm before the
@@ -1178,6 +1420,20 @@ struct MapPoint {
     /// A point of a loaded map: the window adjustment holds it to its saved
     /// covariance as a prior, while it refines from new sightings.
     prior: bool,
+    /// Shown although it was triangulated on a narrow baseline: its track's
+    /// sightings have since spanned a wide one (see `wide_view`). The pose
+    /// still weighs it as a weak point.
+    promoted: bool,
+    /// A window adjustment found it 2 px or more off a sighting: it is not
+    /// shown again.
+    doubted: bool,
+}
+
+impl MapPoint {
+    /// Whether the map output shows the point.
+    fn shown(&self) -> bool {
+        self.valid && (self.confident || self.promoted)
+    }
 }
 
 /// A pose's solution at one frame: fit, tracked points kept, and its
@@ -1333,6 +1589,13 @@ fn pose_intrinsics_sigma(
 /// A lone tag's pose is precise enough to start, to be the tag-only pose, or
 /// to be a bootstrap when its implied camera sigma is at most this (metres).
 const PRECISE_SIGMA_M: f64 = 0.30;
+/// A mapped tag in view measures its own distance from the camera (from its
+/// size, whichever way an ambiguous tag tilts). A committed pose whose
+/// distance to the tag differs from that by more than `SCALE_CONTRADICTS`
+/// (relative) rests on a map whose scale has drifted; within `SCALE_AGREES`
+/// the map agrees with the tag.
+const SCALE_CONTRADICTS: f64 = 0.06;
+const SCALE_AGREES: f64 = 0.02;
 
 /// The map's drift along the path, 1 sigma per committed frame (metres,
 /// radians): a random walk, as the placement walk is for a tag. Measured on
@@ -1761,9 +2024,13 @@ struct FrontEnd {
     estimate: RigPoseEstimate,
     good: GoodFeatures,
     flow: SparseLucasKanade,
-    back_pts: Vec<MotionPoint>,
-    back_out: Vec<SparseFlowObservation>,
-    guesses: Vec<MotionPoint>,
+    lk: LkScratch,
+    /// This frame's mature tracks, and the Lucas-Kanade tracks' check flags.
+    guided_idx: Vec<usize>,
+    /// This frame's scouts and the pixels Lucas-Kanade found for them.
+    scouts: Vec<usize>,
+    scout_px: Vec<Option<PixelCoordinate>>,
+    lk_checked: Vec<bool>,
     tracks: Vec<Track>,
     /// The trajectory records a window step may still edit: the last two, and
     /// those of frames with a pending window apply (see `process`).
@@ -1776,8 +2043,6 @@ struct FrontEnd {
     taken: Vec<PixelCoordinate>,
     observations: Vec<RigTagObservation>,
     alternates: Vec<(&'static str, Se3Transform)>,
-    starts: Vec<MotionPoint>,
-    flow_out: Vec<SparseFlowObservation>,
     /// This frame's total time in `process`, milliseconds.
     frame_ms: f64,
     stages: StageLog,
@@ -1803,12 +2068,27 @@ struct FrontEnd {
     loop_edges: Vec<(usize, usize, bool, f64)>,
     evidence: Vec<serde_json::Value>,
     last_mapped_view: Option<usize>,
+    /// The last frame whose committed pose agreed with a tag's own distance
+    /// (see `SCALE_AGREES`).
+    scale_ok_frame: usize,
+    /// A tag contradicted the map's scale and none has agreed since: a pose
+    /// resting on features is committed only while a tag in view agrees.
+    scale_doubt: bool,
     last_tag_frame: Option<usize>,
     loop_closures: Vec<(usize, usize, f64)>,
     failures: BTreeMap<&'static str, usize>,
     frame: usize,
     detected: Vec<KeyPoint>,
     detected_frame: Option<usize>,
+    /// The response a cell search keeps a corner above: from the last
+    /// full-frame detection (0 before the first).
+    corner_floor: f32,
+    /// The last cell search fell well short (see `CELL_PERCENT`).
+    floor_stale: bool,
+    /// Per replenish cell: the frame its search is skipped until (it gave no
+    /// corner); and this frame's tracks in it.
+    quiet: Vec<u32>,
+    occupied: Vec<u8>,
     last_reason: &'static str,
     /// The coast limit of the last frame (`COAST`, or `COAST_FEATURES`
     /// while no mapped tag is in view): how long its state reads coasting.
@@ -2061,11 +2341,11 @@ impl LiveMapper {
                 taken: Vec::new(),
                 observations: Vec::new(),
                 alternates: Vec::new(),
-                starts: Vec::new(),
-                flow_out: Vec::new(),
-                back_pts: Vec::new(),
-                back_out: Vec::new(),
-                guesses: Vec::new(),
+                lk: LkScratch::default(),
+                guided_idx: Vec::new(),
+                scouts: Vec::new(),
+                scout_px: Vec::new(),
+                lk_checked: Vec::new(),
                 frame_ms: 0.0,
                 stages: StageLog::new(),
                 revised: Vec::new(),
@@ -2087,12 +2367,18 @@ impl LiveMapper {
                 loop_edges: Vec::new(),
                 evidence: Vec::new(),
                 last_mapped_view: None,
+                scale_ok_frame: 0,
+                scale_doubt: false,
                 last_tag_frame: None,
                 loop_closures: Vec::new(),
                 failures: BTreeMap::new(),
                 frame: 0,
                 detected: Vec::new(),
                 detected_frame: None,
+                corner_floor: 0.0,
+                floor_stale: false,
+                quiet: Vec::new(),
+                occupied: Vec::new(),
                 last_reason: "no starting pose",
                 coast_limit: COAST,
                 prior_used_until: i64::MIN,
@@ -2316,9 +2602,11 @@ impl LiveMapper {
             ref mut estimate,
             ref mut good,
             ref mut flow,
-            ref mut back_pts,
-            ref mut back_out,
-            ref mut guesses,
+            ref mut lk,
+            ref mut guided_idx,
+            ref mut scouts,
+            ref mut scout_px,
+            ref mut lk_checked,
             ref mut tracks,
             ref mut live,
             ref mut weak,
@@ -2329,8 +2617,6 @@ impl LiveMapper {
             ref mut gate,
             ref mut observations,
             ref mut alternates,
-            ref mut starts,
-            ref mut flow_out,
             ref mut stages,
             ref mut brief,
             ref mut reloc_corners,
@@ -2347,6 +2633,8 @@ impl LiveMapper {
             ref mut loop_edges,
             ref mut evidence,
             ref mut last_mapped_view,
+            ref mut scale_ok_frame,
+            ref mut scale_doubt,
             ref mut last_tag_frame,
             ref mut loop_closures,
             ref mut failures,
@@ -2407,160 +2695,176 @@ impl LiveMapper {
         let predicted_cv = constant_velocity(previous, frame, coast_limit);
         let t_track = Instant::now();
 
-        // Track corners from the previous frame.
+        // Track corners from the previous frame. Mature tracks (a map point
+        // and a reference patch) are aligned against the map at the pose the
+        // scouts give: a few of them, tracked by Lucas-Kanade only to refine
+        // the predicted pose. The candidates (the other tracks) are then
+        // tracked by Lucas-Kanade from where that pose's rotation moves them.
         if let Some(prev) = prev.as_ref() {
+            // The rotation from the previous frame to a pose of this one,
+            // when the previous frame's pose is the last output.
+            let rotation_to = |pose: Option<Se3Transform>| match (pose, previous.first()) {
+                (Some(pose), Some((f1, p1))) if *f1 + 1 == frame => {
+                    Some(relative_rotation(&pose.rotation, &p1.rotation))
+                }
+                _ => None,
+            };
+            let rotation = rotation_to(predicted_cv);
             alive_idx.clear();
-            alive_idx.extend((0..tracks.len()).filter(|&i| tracks[i].alive));
-            starts.clear();
-            starts.extend(alive_idx.iter().map(|&i| {
-                let p = tracks[i].obs.last().expect("observed").px();
-                MotionPoint {
-                    x: p.u as f32,
-                    y: p.v as f32,
+            guided_idx.clear();
+            for (i, t) in tracks.iter_mut().enumerate() {
+                if !t.alive {
+                    continue;
                 }
-            }));
-            if !starts.is_empty() {
-                // The rotation the constant-velocity prediction gives from the
-                // previous frame, when the previous frame's pose is the last
-                // output: each start is warped by it, and the tracker starts there.
-                let rotation = match (predicted_cv, previous.first()) {
-                    (Some(pose), Some((f1, p1))) if *f1 + 1 == frame => {
-                        Some(relative_rotation(&pose.rotation, &p1.rotation))
+                if t.point.is_none_or(|p| !points[p].valid) {
+                    t.patch = None;
+                }
+                if t.patch.is_some() && predicted_cv.is_some() {
+                    guided_idx.push(i);
+                } else {
+                    alive_idx.push(i);
+                }
+            }
+            if guided_idx.len() < GUIDED_MIN_TRACKS {
+                alive_idx.append(&mut *guided_idx);
+            }
+            let mut scouted = None;
+            if !guided_idx.is_empty() {
+                scouts.clear();
+                pick_scouts(&*tracks, &mut *guided_idx, width, height, &mut *scouts);
+                lk_checked.clear();
+                lk_checked.resize(scouts.len(), false);
+                lk_pass(
+                    flow,
+                    prev,
+                    &current,
+                    frame,
+                    rotation,
+                    0,
+                    &calibration,
+                    (width, height),
+                    &mut *tracks,
+                    &*scouts,
+                    &*lk_checked,
+                    lk,
+                    stages,
+                    t_track,
+                    ["LK scouts", "LK backward"],
+                    Some(&mut *scout_px),
+                )?;
+                let t_scout = Instant::now();
+                // The scouts' pose: the prediction refined on the scouts that
+                // tracked, gated as the frame's pose solve gates.
+                let (mut object, mut image, mut weight) = (Vec::new(), Vec::new(), Vec::new());
+                for (&i, px) in scouts.iter().zip(&*scout_px) {
+                    if let Some(px) = px {
+                        object.push(points[tracks[i].point.expect("mature")].p);
+                        image.push(*px);
+                        weight.push(1.0);
                     }
-                    _ => None,
+                }
+                let problem = PoseProblem {
+                    object: &object,
+                    image: &image,
+                    weight: &weight,
+                    tag_points: 0,
+                    camera,
+                    calibration: &calibration,
+                    refine,
+                    area_px: (width * height) as f64,
+                    intrinsics,
                 };
-                // The previous frame's pyramid is reused when it was this
-                // tracker's last current frame.
-                let mut guessed = rotation.is_some();
-                match rotation {
-                    Some(rotation) => {
-                        guesses.clear();
-                        guesses.extend(
-                            starts
-                                .iter()
-                                .map(|&s| rotated_guess(&calibration, &rotation, s)),
-                        );
-                        flow.track_chained_pyramid_from_guesses_into(
-                            SparseLucasKanadeArgs {
-                                prev,
-                                current: &current,
-                                points: &*starts,
-                            },
-                            FrameGeneration(frame as u64 - 1),
-                            FrameGeneration(frame as u64),
-                            guesses,
-                            &mut *flow_out,
-                        )?;
-                    }
-                    None => flow.track_chained_pyramid_into(
-                        SparseLucasKanadeArgs {
-                            prev,
-                            current: &current,
-                            points: &*starts,
-                        },
-                        FrameGeneration(frame as u64 - 1),
-                        FrameGeneration(frame as u64),
-                        &mut *flow_out,
-                    )?,
+                scouted = predicted_cv
+                    .filter(|_| object.len() >= GUIDED_MIN_SCOUTS)
+                    .and_then(|start| refine_start(&problem, start, &mut *gate))
+                    .filter(|(_, rms, keep)| {
+                        *rms < 3.0 && keep.iter().filter(|&&k| k).count() >= GUIDED_MIN_SCOUTS
+                    })
+                    .map(|(pose, _, _)| pose);
+                stages.add(frame, "scout pose", t_scout);
+                // Fast motion: the scouts moved farther (median) than the
+                // map-guided search and the candidates' shorter pyramid are
+                // made for; the frame is tracked as when there is no map.
+                let mut moved: Vec<f64> = scouts
+                    .iter()
+                    .zip(&*scout_px)
+                    .filter_map(|(&i, px)| {
+                        let start = tracks[i].obs.last().expect("observed").px();
+                        px.map(|p| (p.u - start.u).hypot(p.v - start.v))
+                    })
+                    .collect();
+                moved.sort_by(f64::total_cmp);
+                if moved
+                    .get(moved.len() / 2)
+                    .is_some_and(|&m| m > FAST_MOTION_PX)
+                {
+                    scouted = None;
+                    stages.add_ms(frame, "fast frame", 0.0);
                 }
-                // Most tracks failing from the predicted start (a turn the
-                // prediction missed) retries from zero motion; the start that
-                // tracks more is kept.
-                if guessed && 2 * tracked_count(flow_out) < starts.len() {
-                    std::mem::swap(flow_out, back_out);
-                    flow.track_chained_pyramid_into(
-                        SparseLucasKanadeArgs {
-                            prev,
-                            current: &current,
-                            points: &*starts,
-                        },
-                        FrameGeneration(frame as u64 - 1),
-                        FrameGeneration(frame as u64),
-                        &mut *flow_out,
-                    )?;
-                    if tracked_count(flow_out) <= tracked_count(back_out) {
-                        std::mem::swap(flow_out, back_out);
-                    } else {
-                        guessed = false;
-                    }
+                if scouted.is_none() {
+                    // No pose to project at: the mature tracks are tracked
+                    // like the candidates.
+                    alive_idx.append(&mut *guided_idx);
                 }
-                // Forward-backward check: the forward ends are tracked back to
-                // the previous frame; a track that does not return to its start
-                // within FB_PX is dropped.
-                // Only the forward tracks that could survive the check are
-                // tracked back; the others are dropped either way.
-                let t_back = Instant::now();
-                stages.add_ms(frame, "LK forward", (t_back - t_track).as_secs_f64() * 1e3);
-                back_pts.clear();
-                back_pts.extend(flow_out.iter().filter_map(|o| {
-                    let (x, y) = (o.flow.end.x, o.flow.end.y);
-                    let inside =
-                        x >= 4.0 && y >= 4.0 && x < width as f32 - 4.0 && y < height as f32 - 4.0;
-                    (o.status == SparseFlowStatus::Tracked && o.error < 25.0 && inside)
-                        .then_some(MotionPoint { x, y })
-                }));
-                // Tracked back on the forward tracker: the frame's pyramid and
-                // gradients are the forward pass's, swapped in rather than built.
-                // The backward start is the forward end warped back by the
-                // same rotation, when the forward pass used it.
-                match rotation.filter(|_| guessed) {
-                    Some(rotation) => {
-                        let back_rotation = transposed(&rotation);
-                        guesses.clear();
-                        guesses.extend(
-                            back_pts
-                                .iter()
-                                .map(|&e| rotated_guess(&calibration, &back_rotation, e)),
-                        );
-                        flow.track_reversed_chained_from_guesses_into(
-                            SparseLucasKanadeArgs {
-                                prev: &current,
-                                current: prev,
-                                points: &*back_pts,
-                            },
-                            FrameGeneration(frame as u64),
-                            guesses,
-                            &mut *back_out,
-                        )?;
-                    }
-                    None => flow.track_reversed_chained_into(
-                        SparseLucasKanadeArgs {
-                            prev: &current,
-                            current: prev,
-                            points: &*back_pts,
-                        },
-                        FrameGeneration(frame as u64),
-                        &mut *back_out,
-                    )?,
-                }
-                // The backward results are in the order of the eligible tracks.
-                let mut back = back_out.iter();
-                for (k, (&i, o)) in alive_idx.iter().zip(&*flow_out).enumerate() {
-                    let (x, y) = (o.flow.end.x, o.flow.end.y);
-                    let inside =
-                        x >= 4.0 && y >= 4.0 && x < width as f32 - 4.0 && y < height as f32 - 4.0;
-                    let eligible =
-                        o.status == SparseFlowStatus::Tracked && o.error < 25.0 && inside;
-                    let returned = eligible
-                        && back.next().is_some_and(|b| {
-                            b.status == SparseFlowStatus::Tracked
-                                && (b.flow.end.x - starts[k].x).hypot(b.flow.end.y - starts[k].y)
-                                    <= FB_PX
+            }
+            if let Some(pose) = scouted {
+                let t_align = Instant::now();
+                let camera_from_map = se3_compose(camera.camera_from_rig, se3_inverse(pose));
+                let l0 = BorrowedLuma::from_frame(&current)?;
+                let l1 = BorrowedLuma::from_frame(current.pyramid_level(1).ok_or("level 1")?)?;
+                for &i in &*guided_idx {
+                    let t = &mut tracks[i];
+                    let point = points[t.point.expect("mature")].p;
+                    let patch = t.patch.as_mut().expect("mature");
+                    let found = guided::project(patch, point, &camera_from_map, &calibration)
+                        .and_then(|seed| {
+                            guided::align(patch, seed, l0, l1).filter(|a| {
+                                a.zncc >= GUIDED_MIN_ZNCC
+                                    && (a.x - seed.x).hypot(a.y - seed.y) <= GUIDED_MOVE_PX
+                            })
                         });
-                    if returned {
-                        tracks[i].obs.push(Obs::new(
+                    match found {
+                        Some(a) => t.obs.push(Obs::new(
                             frame,
                             PixelCoordinate {
-                                u: f64::from(x),
-                                v: f64::from(y),
+                                u: f64::from(a.x),
+                                v: f64::from(a.y),
                             },
-                        ));
-                    } else {
-                        tracks[i].alive = false;
+                        )),
+                        None => {
+                            t.alive = false;
+                            t.patch = None;
+                        }
                     }
                 }
-                stages.add(frame, "LK backward", t_back);
+                stages.add(frame, "map track", t_align);
             }
+            // The candidates: from the scouts' rotation over the finer levels
+            // when the scouts found the pose, else from the prediction's.
+            let (candidate_rotation, levels) = match rotation_to(scouted) {
+                Some(r) => (Some(r), CANDIDATE_LEVELS),
+                None => (rotation, 0),
+            };
+            lk_checked.clear();
+            lk_checked.resize(alive_idx.len(), true);
+            lk_pass(
+                flow,
+                prev,
+                &current,
+                frame,
+                candidate_rotation,
+                levels,
+                &calibration,
+                (width, height),
+                &mut *tracks,
+                &*alive_idx,
+                &*lk_checked,
+                lk,
+                stages,
+                Instant::now(),
+                ["LK forward", "LK backward"],
+                None,
+            )?;
         }
 
         let t_pose = Instant::now();
@@ -2969,6 +3273,7 @@ impl LiveMapper {
                                 point: Some(owner[i]),
                                 alive: true,
                                 candidate: true,
+                                patch: None,
                             });
                         }
                     }
@@ -3798,6 +4103,65 @@ impl LiveMapper {
             solved = None;
             why = ("relocalization candidate, not verified yet", 0.0, 0);
         }
+        // The map's scale against the tags in view: images alone cannot see a
+        // monocular map's scale drift (its points and poses drift together and
+        // still fit every sighting), but a tag's size gives its distance. A
+        // pose resting on features that disagrees with a tag's distance is not
+        // committed, the points made since the map last agreed with a tag are
+        // dropped, and until a tag agrees again a pose on features commits only
+        // while a tag in view agrees with it, so the track does not carry on in
+        // the drifted map.
+        if let Some((pose, _, used_points)) = solved
+            && used_points > 0
+        {
+            let mut worst: Option<f64> = None;
+            for s in sightings.iter() {
+                let Some(&(reference_from_tag, _)) = tags.get(&s.id) else {
+                    continue;
+                };
+                let Some(sol) = solve_square_pnp(&s.corners, side, &calibration, refine) else {
+                    continue;
+                };
+                let own = translation_norm(sol.best.camera_from_object.translation);
+                let mapped = distance(pose.translation, reference_from_tag.translation);
+                if own > 1e-6 {
+                    let off = (mapped / own - 1.0).abs();
+                    worst = Some(worst.map_or(off, |w: f64| w.max(off)));
+                }
+            }
+            match worst {
+                Some(off) if off > SCALE_CONTRADICTS => {
+                    let since = *scale_ok_frame;
+                    for (id, point) in points.iter_mut().enumerate() {
+                        if point.valid && !point.prior && point.created > since {
+                            point.valid = false;
+                            dirty_points.push(id);
+                        }
+                    }
+                    for t in tracks.iter_mut() {
+                        if t.point.is_some_and(|p| !points[p].valid) {
+                            t.point = None;
+                            t.patch = None;
+                        }
+                    }
+                    solved = None;
+                    *scale_doubt = true;
+                    why = ("map scale contradicts a tag", off, used_points);
+                }
+                Some(off) if off <= SCALE_AGREES => {
+                    *scale_ok_frame = frame;
+                    *scale_doubt = false;
+                }
+                None if *scale_doubt => {
+                    solved = None;
+                    why = ("map scale in doubt", 0.0, used_points);
+                }
+                _ => {}
+            }
+        } else if solved.is_some() {
+            // A pose from the tags alone sets the scale again.
+            *scale_doubt = false;
+        }
         if !tags_in_view.is_empty() {
             *last_mapped_view = Some(frame);
         }
@@ -3898,11 +4262,16 @@ impl LiveMapper {
             ref mut front,
             ref mut map,
             target_tracks,
+            calibration,
+            camera,
+            width,
+            height,
             ..
         } = *self;
         let FrontEnd {
             ref mut good,
             ref mut tracks,
+            ref live,
             ref mut prev,
             ref mut corners_buf,
             ref mut taken,
@@ -3910,6 +4279,10 @@ impl LiveMapper {
             ref mut frame_ms,
             ref mut detected,
             ref mut detected_frame,
+            ref mut corner_floor,
+            ref mut floor_stale,
+            ref mut quiet,
+            ref mut occupied,
             ..
         } = *front;
         let MapState {
@@ -3933,6 +4306,38 @@ impl LiveMapper {
         if frame.is_multiple_of(10) {
             prune_tracks(&mut *tracks, frame);
         }
+        // Mature tracks seen this frame take their reference here, at the
+        // frame's pose: new ones, and those whose warp has left the old one.
+        if let Some(record) = live.back().filter(|l| l.frame == frame) {
+            let t_ref = Instant::now();
+            let camera_from_map = se3_compose(camera.camera_from_rig, se3_inverse(record.pose));
+            let l0 = BorrowedLuma::from_frame(&current)?;
+            let l1 = BorrowedLuma::from_frame(current.pyramid_level(1).ok_or("level 1")?)?;
+            for t in tracks.iter_mut() {
+                let Some(p) = t.point.filter(|&p| points[p].valid) else {
+                    continue;
+                };
+                let Some(o) = t
+                    .obs
+                    .last()
+                    .filter(|o| t.alive && o.frame as usize == frame)
+                else {
+                    continue;
+                };
+                if t.patch.as_ref().is_none_or(|r| r.stale) {
+                    t.patch = guided::RefPatch::sample(
+                        l0,
+                        l1,
+                        o.px(),
+                        points[p].p,
+                        &camera_from_map,
+                        &calibration,
+                    )
+                    .map(Box::new);
+                }
+            }
+            stages.add(frame, "reference", t_ref);
+        }
         // Top up the tracks where the image has few.
         taken.clear();
         taken.extend(
@@ -3942,12 +4347,89 @@ impl LiveMapper {
                 .map(|t| t.obs.last().expect("observed").px()),
         );
         let t_new = Instant::now();
-        if taken.len() < target_tracks {
+        // The tracks' cells: a cell with `CELL_FULL` tracks needs no new
+        // corner.
+        let (cols, rows) = (
+            width.div_ceil(REPLENISH_CELL),
+            height.div_ceil(REPLENISH_CELL),
+        );
+        let cell_of = |p: PixelCoordinate| {
+            let cx = (p.u.max(0.0) as usize / REPLENISH_CELL).min(cols - 1);
+            let cy = (p.v.max(0.0) as usize / REPLENISH_CELL).min(rows - 1);
+            cy * cols + cx
+        };
+        let cell_replenish = taken.len() < target_tracks
+            && *corner_floor > 0.0
+            && !*floor_stale
+            && taken.len() >= target_tracks * CELL_PERCENT / 100
+            && *detected_frame != Some(frame);
+        if cell_replenish {
+            // Only the cells with room are searched, against the threshold of the
+            // last full-frame detection; a cell that gave nothing is skipped
+            // for `QUIET_FRAMES`. Cells next to each other in a row are one
+            // rectangle.
+            quiet.resize(cols * rows, 0);
+            occupied.clear();
+            occupied.resize(cols * rows, 0);
+            for &q in &*taken {
+                let c = &mut occupied[cell_of(q)];
+                *c = c.saturating_add(1);
+            }
+            corners_buf.clear();
+            let image = BorrowedLuma::from_frame(&current)?;
+            for cy in 0..rows {
+                let mut cx = 0;
+                while cx < cols {
+                    let open = |c: usize| {
+                        occupied[cy * cols + c] < CELL_FULL
+                            && quiet[cy * cols + c] as usize <= frame
+                    };
+                    if !open(cx) {
+                        cx += 1;
+                        continue;
+                    }
+                    let run = cx;
+                    while cx < cols && open(cx) {
+                        cx += 1;
+                    }
+                    good.detect_region(
+                        image,
+                        (
+                            run * REPLENISH_CELL,
+                            cy * REPLENISH_CELL,
+                            cx * REPLENISH_CELL,
+                            (cy + 1) * REPLENISH_CELL,
+                        ),
+                        *corner_floor,
+                        &mut *corners_buf,
+                    )?;
+                    for c in run..cx {
+                        // Quiet until a corner of it is taken below; the
+                        // cells' waits are staggered so they do not all
+                        // come back on one frame.
+                        let cell = cy * cols + c;
+                        quiet[cell] = (frame + QUIET_FRAMES + cell % QUIET_FRAMES) as u32;
+                    }
+                }
+            }
+            corners_buf.sort_by(|a, b| b.response.total_cmp(&a.response));
+        } else if taken.len() < target_tracks {
             if *detected_frame == Some(frame) {
                 corners_buf.clone_from(&*detected);
             } else {
                 good.detect_frame(&current, &mut *corners_buf)?;
             }
+            // The scale cell searches are judged by: the weakest corner the
+            // detection kept when it hit its cap, else its quality threshold.
+            let cap = good.config().max_corners as usize;
+            *corner_floor = match (corners_buf.first(), corners_buf.last()) {
+                (Some(_), Some(last)) if cap > 0 && corners_buf.len() >= cap => last.response,
+                (Some(first), _) => first.response * good.config().quality_level as f32,
+                _ => 0.0,
+            };
+            quiet.clear();
+        }
+        if taken.len() < target_tracks {
             let spacing = f64::from(MIN_TRACK_SPACING);
             for kp in &*corners_buf {
                 if taken.len() >= target_tracks + 100 {
@@ -3962,6 +4444,9 @@ impl LiveMapper {
                     .all(|q| (q.u - p.u).abs() > spacing || (q.v - p.v).abs() > spacing)
                 {
                     taken.push(p);
+                    if let Some(q) = quiet.get_mut(cell_of(p)) {
+                        *q = 0;
+                    }
                     // Eight sightings fit the first frames of a track without
                     // regrowing its list.
                     let mut obs = Vec::with_capacity(8);
@@ -3971,10 +4456,15 @@ impl LiveMapper {
                         point: None,
                         alive: true,
                         candidate: false,
+                        patch: None,
                     });
                 }
             }
         }
+        // A cell search that leaves the tracks well short of the target has a
+        // floor the frame no longer reaches (blur, a darker scene): the next
+        // top-up detects the whole frame and takes a new floor.
+        *floor_stale = cell_replenish && taken.len() < target_tracks * CELL_PERCENT / 100;
         stages.add(frame, "new corners", t_new);
         *prev = Some(current);
         *frame_ms = tick.elapsed().as_secs_f64() * 1e3;
@@ -4019,7 +4509,7 @@ impl LiveMapper {
         dirty_points.dedup();
         for &id in dirty_points.iter() {
             let point = &points[id];
-            if point.valid && point.confident {
+            if point.shown() {
                 let xyz = point_to_reference(&to_ref, point.p);
                 let xyz = [xyz.x as f32, xyz.y as f32, xyz.z as f32];
                 delta
@@ -4281,6 +4771,8 @@ impl LiveMapper {
                 confident: p.confident,
                 covariance: p.covariance,
                 prior: true,
+                promoted: false,
+                doubted: false,
             });
             map.map_desc
                 .push_bytes(&p.descriptor)
@@ -4385,7 +4877,7 @@ impl LiveMapper {
             .collect();
         let mut points = PointBuffer::default();
         for (id, p) in self.map.points.iter().enumerate() {
-            if p.valid && p.confident {
+            if p.shown() {
                 let xyz = point_to_reference(&to_ref, p.p);
                 points.ids.push(id as u32);
                 points
@@ -4454,7 +4946,7 @@ impl LiveMapper {
             .points
             .iter()
             .enumerate()
-            .filter(|(_, p)| p.valid && p.confident)
+            .filter(|(_, p)| p.shown())
             .map(|(id, p)| PointRecord {
                 id,
                 p: p.p,
@@ -4639,6 +5131,8 @@ fn reanchor_points(
             t.point = None;
         } else if worst >= 2.0 {
             points[p].confident = false;
+            points[p].promoted = false;
+            points[p].doubted = true;
         }
     }
 }
@@ -4814,6 +5308,32 @@ fn run_map_jobs(
     Ok(())
 }
 
+/// The cosine of the angle at `point` between the centres of cameras `a`
+/// and `b` (map-from-camera poses).
+fn cos_parallax(point: Point3, a: &Se3Transform, b: &Se3Transform) -> f64 {
+    let dir = |c: &Se3Transform| {
+        let (x, y, z) = (
+            point.x - c.translation.x,
+            point.y - c.translation.y,
+            point.z - c.translation.z,
+        );
+        let n = (x * x + y * y + z * z).sqrt();
+        [x / n, y / n, z / n]
+    };
+    let (da, db) = (dir(a), dir(b));
+    da[0] * db[0] + da[1] * db[1] + da[2] * db[2]
+}
+
+/// Whether `point` is seen from `a` and `b` well enough to show: at least
+/// 5 degrees of parallax, and within 6 m of both.
+fn wide_view(point: Point3, a: &Se3Transform, b: &Se3Transform) -> bool {
+    let near = |c: &Se3Transform| {
+        let z = apply(&se3_inverse(*c), point).z;
+        z > 0.0 && z <= 6.0
+    };
+    cos_parallax(point, a, b) <= (5.0f64).to_radians().cos() && near(a) && near(b)
+}
+
 fn commit_job(
     map: &mut MapState,
     front: &mut FrontEnd,
@@ -4948,6 +5468,31 @@ fn commit_job(
         }
     }
 
+    // A point triangulated on a narrow baseline is shown once its track's
+    // sightings span the wide one (as a new triangulation would be), unless
+    // a window adjustment found it off its sightings.
+    for t in tracks.iter() {
+        let Some(p) = t.point else { continue };
+        let point = &points[p];
+        if point.confident || point.promoted || point.doubted || !point.valid || !t.alive {
+            continue;
+        }
+        if t.obs.last().map(|o| o.frame as usize) != Some(frame) {
+            continue;
+        }
+        let Some(f0) = t
+            .obs
+            .iter()
+            .map(|o| o.frame as usize)
+            .find(|f| poses.contains_key(f))
+        else {
+            continue;
+        };
+        if wide_view(point.p, &poses[&f0], &pose) {
+            points[p].promoted = true;
+            dirty_points.push(p);
+        }
+    }
     // New points: tracks seen from two posed frames far enough apart.
     for t in tracks.iter_mut() {
         if !t.alive || t.point.is_some() || t.obs.len() < 6 {
@@ -4987,22 +5532,10 @@ fn commit_job(
         if in_a.z < 0.15 || in_b.z < 0.15 || in_a.z > 10.0 || in_b.z > 10.0 {
             continue;
         }
-        let dir = |c: &Se3Transform| {
-            let (x, y, z) = (
-                point.x - c.translation.x,
-                point.y - c.translation.y,
-                point.z - c.translation.z,
-            );
-            let n = (x * x + y * y + z * z).sqrt();
-            [x / n, y / n, z / n]
-        };
-        let (da, db) = (dir(&a), dir(&b));
-        let cos_parallax = da[0] * db[0] + da[1] * db[1] + da[2] * db[2];
-        if cos_parallax > (3.0f64).to_radians().cos() {
+        if cos_parallax(point, &a, &b) > (3.0f64).to_radians().cos() {
             continue;
         }
-        let confident =
-            cos_parallax <= (5.0f64).to_radians().cos() && in_a.z <= 6.0 && in_b.z <= 6.0;
+        let confident = wide_view(point, &a, &b);
         let (x, y) = (p1.u as usize, p1.v as usize);
         let focal = 0.5 * (calibration.intrinsics.fx + calibration.intrinsics.fy);
         points.push(MapPoint {
@@ -5020,6 +5553,8 @@ fn commit_job(
                 focal,
             ),
             prior: false,
+            promoted: false,
+            doubted: false,
         });
         t.point = Some(points.len() - 1);
         dirty_points.push(points.len() - 1);
@@ -5106,15 +5641,51 @@ fn window_build(
     *ba_built = window.len() >= 3;
     *ba_left = if *ba_built { BA_ITERATIONS } else { 0 };
     if *ba_built {
+        // Which window keyframes see each adjusted point (a bit per keyframe).
+        let slot = |f: usize| window.iter().position(|&w| w == f);
+        let mut seen_by: HashMap<usize, u32> = HashMap::new();
+        for t in tracks.iter() {
+            let Some(p) = t.point else { continue };
+            let mask = t
+                .obs
+                .iter()
+                .filter_map(|o| slot(o.frame as usize))
+                .fold(0u32, |m, k| m | (1 << k));
+            if mask.count_ones() >= 2 {
+                *seen_by.entry(p).or_insert(0) |= mask;
+            }
+        }
+        // A keyframe tied to the anchored ones by fewer than
+        // `WINDOW_LINK_POINTS` points (the first after a loss, posed by
+        // relocalization) would float with its points: it anchors what
+        // follows it instead.
+        let tag_seen = |f: usize| {
+            keyframe_sightings
+                .get(&f)
+                .is_some_and(|seen| seen.iter().any(|s| tags.contains_key(&s.id)))
+        };
+        let mut anchored = 0u32;
+        let mut fixed = 0u32;
+        for (n, &f) in window.iter().enumerate() {
+            let bit = 1u32 << n;
+            let linked = seen_by
+                .values()
+                .filter(|&&m| m & bit != 0 && m & anchored != 0)
+                .count();
+            // The oldest keyframe anchors the window, and a loaded map's
+            // keyframes are its fixed frame: their poses are known.
+            if n == 0 || f < loaded_frames || (linked < WINDOW_LINK_POINTS && !tag_seen(f)) {
+                fixed |= bit;
+            }
+            anchored |= bit;
+        }
         ba_graph.clear();
         let graph = &mut *ba_graph;
         let cam = graph.add_camera(GraphCamera::at_body_origin(calibration));
         ba_poses.clear();
         for (n, &f) in window.iter().enumerate() {
             let id = graph.add_pose(poses[&f]);
-            // The oldest keyframe anchors the window, and a loaded map's
-            // keyframes are its fixed frame: their poses are known.
-            if n == 0 || f < loaded_frames {
+            if fixed & (1 << n) != 0 {
                 graph.set_pose_fixed(id, true)?;
             }
             ba_poses.push((f, id));
@@ -5381,6 +5952,8 @@ fn window_apply(
                 .fold(0.0, f64::max);
             if worst >= 2.0 {
                 points[p].confident = false;
+                points[p].promoted = false;
+                points[p].doubted = true;
                 dirty_points.push(p);
             }
             if worst >= 8.0 {

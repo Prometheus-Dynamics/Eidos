@@ -168,6 +168,43 @@ fn good_features_finds_a_quadrant_corner() {
     assert!((out[0].x - 19.5).abs() <= 0.5 && (out[0].y - 19.5).abs() <= 0.5);
 }
 
+/// A region search finds exactly the full detection's local maxima inside
+/// the rectangle above the threshold, wherever the rectangle sits (inside,
+/// against a border, past the image).
+#[test]
+fn region_corners_are_the_full_frames_inside_the_rectangle() {
+    let (w, h) = (129, 97);
+    let img = scene(w, h, 5);
+    let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+    let mut gftt = GoodFeatures::new(GoodFeaturesConfig {
+        max_corners: 0,
+        quality_level: 1e-6,
+        min_distance: 0.0,
+        ..GoodFeaturesConfig::default()
+    });
+    let mut all = Vec::new();
+    gftt.detect(image, &mut all).unwrap();
+    let threshold = all[all.len() / 3].response;
+    for rect in [(20, 10, 70, 42), (0, 0, 33, 30), (96, 64, 200, 200)] {
+        let mut expected: Vec<(u32, u32)> = all
+            .iter()
+            .filter(|k| {
+                let (x, y) = (k.x as usize, k.y as usize);
+                k.response > threshold && x >= rect.0 && x < rect.2 && y >= rect.1 && y < rect.3
+            })
+            .map(|k| (k.x as u32, k.y as u32))
+            .collect();
+        let mut found = Vec::new();
+        gftt.detect_region(image, rect, threshold, &mut found)
+            .unwrap();
+        let mut got: Vec<(u32, u32)> = found.iter().map(|k| (k.x as u32, k.y as u32)).collect();
+        expected.sort_unstable();
+        got.sort_unstable();
+        assert!(!expected.is_empty());
+        assert_eq!(got, expected, "{rect:?}");
+    }
+}
+
 /// `cornerSubPix` against OpenCV for both windows (`data/subpix.txt`), and
 /// `getRectSubPix` patches.
 #[test]

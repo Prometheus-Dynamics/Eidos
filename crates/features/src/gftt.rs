@@ -75,6 +75,8 @@ pub struct GoodFeatures {
 struct GoodFeaturesScratch {
     response: ResponseScratch,
     map: Vec<f32>,
+    /// The response of the last [`GoodFeatures::detect_region`] rectangle.
+    region_map: Vec<f32>,
     /// Candidates as sort keys: the response's order-preserving bits, then
     /// the pixel index.
     candidates: Vec<u64>,
@@ -163,6 +165,76 @@ impl GoodFeatures {
         &self.scratch.map
     }
 
+    /// Appends to `out` the corners of `image` inside the rectangle
+    /// `(x0, y0, x1, y1)` (ends exclusive) whose response exceeds
+    /// `threshold`, in row-major order: the local maxima of their 3x3
+    /// neighbourhood, one pixel in from the image border, as
+    /// [`detect`](Self::detect) finds them. The threshold is absolute (a
+    /// caller takes it from a full-frame detection, so every rectangle is
+    /// judged alike), and neither `max_corners` nor `min_distance` applies.
+    /// Only a margin of four pixels around the rectangle is read, so each
+    /// response is the full frame's.
+    pub fn detect_region(
+        &mut self,
+        image: BorrowedLuma<'_>,
+        rect: (usize, usize, usize, usize),
+        threshold: f32,
+        out: &mut Vec<KeyPoint>,
+    ) -> EidosResult<()> {
+        const MARGIN: usize = 4;
+        validate(self.config)?;
+        let (width, height) = (image.width(), image.height());
+        let (x0, y0) = (rect.0, rect.1);
+        let (x1, y1) = (rect.2.min(width), rect.3.min(height));
+        if x0 >= x1 || y0 >= y1 {
+            return Ok(());
+        }
+        let (sx0, sy0) = (x0.saturating_sub(MARGIN), y0.saturating_sub(MARGIN));
+        let (sx1, sy1) = ((x1 + MARGIN).min(width), (y1 + MARGIN).min(height));
+        let (sw, sh) = (sx1 - sx0, sy1 - sy0);
+        let stride = image.stride();
+        let sub = BorrowedLuma::grey(&image.data()[sy0 * stride + sx0..], sw, sh, stride)?;
+        let measure = if self.config.use_harris {
+            CornerMeasure::Harris {
+                k: self.config.harris_k,
+            }
+        } else {
+            CornerMeasure::MinEigenValue
+        };
+        let scratch = &mut self.scratch;
+        let block = self.config.block_size;
+        response_map(
+            sub,
+            block,
+            measure,
+            &mut scratch.response,
+            Route::best(),
+            &mut scratch.region_map,
+        )?;
+        let map = &scratch.region_map;
+        for y in y0.max(1)..y1.min(height - 1) {
+            let sy = y - sy0;
+            for x in x0.max(1)..x1.min(width - 1) {
+                let sx = x - sx0;
+                let value = map[sy * sw + sx];
+                if value <= threshold {
+                    continue;
+                }
+                let is_max = (sy - 1..=sy + 1).all(|yy| {
+                    map[yy * sw + sx - 1..=yy * sw + sx + 1]
+                        .iter()
+                        .all(|&v| v <= value)
+                });
+                if is_max {
+                    let mut keypoint = KeyPoint::new(x as f32, y as f32, block as f32);
+                    keypoint.response = value;
+                    out.push(keypoint);
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) fn detect_routed(
         &mut self,
         image: BorrowedLuma<'_>,
@@ -220,6 +292,7 @@ fn good_features(
     let GoodFeaturesScratch {
         response,
         map,
+        region_map: _,
         candidates,
         row_max,
         cell_heads,

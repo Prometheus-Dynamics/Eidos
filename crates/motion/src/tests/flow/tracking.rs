@@ -478,3 +478,45 @@ fn chained_tracking_reuses_the_pyramid_and_matches_track_into() {
         .expect("unknown");
     assert_eq!(out, track(&a, &b, &points, config));
 }
+
+#[test]
+fn a_second_call_on_the_held_pair_builds_nothing() {
+    let a = rendered(96, 96, |x, y| (x, y));
+    let b = rendered(96, 96, |x, y| (x - 1.5, y + 0.5));
+    let c = rendered(96, 96, |x, y| (x - 3.0, y + 1.0));
+    let points = grid(20.0, 76.0, 8.0);
+    let more = grid(24.0, 72.0, 12.0);
+    let config = SparseLucasKanadeConfig::default();
+    let mut chained = SparseLucasKanade::new(config);
+    let mut out = Vec::new();
+    let generation = |n| crate::FrameGeneration(n);
+    let pair = |prev, current, points| SparseLucasKanadeArgs {
+        prev,
+        current,
+        points,
+    };
+    chained
+        .track_chained_into(
+            pair(&a, &b, &points),
+            generation(1),
+            generation(2),
+            &mut out,
+        )
+        .expect("first");
+    // The same generations again: the held pyramids answer, so frames the
+    // caller passes are not read (here deliberately wrong ones).
+    chained
+        .track_chained_into(pair(&c, &c, &more), generation(1), generation(2), &mut out)
+        .expect("same pair");
+    assert_eq!(out, track(&a, &b, &more, config));
+    // The chain goes on from the held current frame.
+    chained
+        .track_chained_into(
+            pair(&c, &c, &points),
+            generation(2),
+            generation(3),
+            &mut out,
+        )
+        .expect("next");
+    assert_eq!(out, track(&b, &c, &points, config));
+}
