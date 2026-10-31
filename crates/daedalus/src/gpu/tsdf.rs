@@ -45,6 +45,10 @@ const ATLAS_COLS: usize = 64;
 /// enough to make in one tick.
 pub const PAGE_BLOCKS: usize = ATLAS_COLS * 64;
 
+/// Visits a keyframe's update is warmed for (`GpuTsdf::warm`): the scratch
+/// atlas and the visit buffer start this large.
+const WARM_VISITS: usize = 4096;
+
 /// Bytes of one block on the GPU (two words a voxel).
 pub const BLOCK_BYTES: u64 = (BLOCK_VOXELS * 8) as u64;
 
@@ -80,10 +84,13 @@ pub struct GpuTsdf {
     form: SweepForm,
     page_blocks: usize,
     pages: Vec<Page>,
+    /// The pipelines, built by `warm` (the fragment form's update pass
+    /// while its copy pass is not).
     fragment: Option<Fragment>,
-    pipeline: wgpu::ComputePipeline,
-    gather_blocks: wgpu::ComputePipeline,
-    gather_seams: wgpu::ComputePipeline,
+    update_pass: Option<FragmentPass>,
+    pipeline: Option<wgpu::ComputePipeline>,
+    gather_blocks: Option<wgpu::ComputePipeline>,
+    gather_seams: Option<wgpu::ComputePipeline>,
     params: wgpu::Buffer,
     gathered: Option<GpuStorage>,
     piece: Option<GpuStorage>,
@@ -104,42 +111,24 @@ impl GpuTsdf {
     /// The update in `form`: fragment passes over atlas textures (V3D's
     /// fast path) or a compute kernel over storage buffers.
     pub fn new(gpu: &GpuDevice, form: SweepForm) -> Result<Self, String> {
-        let compute = format!("{}{}", section("common"), section("compute"));
-        let gather = match form {
-            SweepForm::Compute => GATHER,
-            SweepForm::Fragment => GATHER_ATLAS,
-        };
-        let fragment = match form {
-            SweepForm::Compute => None,
-            SweepForm::Fragment => {
-                let ctx = &gpu.context;
-                let format = wgpu::TextureFormat::Rgba16Uint;
-                let source = format!("{}{}", section("common"), section("fragment"));
-                fn err(what: &'static str) -> impl Fn(daedalus::gpu::GpuError) -> String {
-                    move |e| format!("GPU TSDF {what}: {e}")
-                }
-                Some(Fragment {
-                    update: FragmentPass::new(ctx, &source, &[format])
-                        .map_err(err("update pass"))?,
-                    copy: FragmentPass::new(ctx, section("copy"), &[format])
-                        .map_err(err("copy pass"))?,
-                    params: gpu.persistent("eidos.tsdf.params", 1152)?,
-                    scratch: None,
-                })
-            }
-        };
-        let mut gathers = gpu
-            .pipelines_checked("eidos.tsdf.gather", gather, &["blocks", "seams"])?
-            .into_iter();
+        let mut tsdf = Self::deferred(gpu, form)?;
+        while tsdf.warm_pipelines()? {}
+        Ok(tsdf)
+    }
+
+    /// The update in `form`, its pipelines built by [`warm`](Self::warm) a
+    /// piece a call (on idle ticks), or at the first submit.
+    pub fn deferred(gpu: &GpuDevice, form: SweepForm) -> Result<Self, String> {
         Ok(Self {
             gpu: gpu.clone(),
             form,
             page_blocks: PAGE_BLOCKS,
             pages: Vec::new(),
-            fragment,
-            pipeline: gpu.pipeline_checked("eidos.tsdf", &compute, "integrate")?,
-            gather_blocks: gathers.next().expect("blocks"),
-            gather_seams: gathers.next().expect("seams"),
+            fragment: None,
+            update_pass: None,
+            pipeline: None,
+            gather_blocks: None,
+            gather_seams: None,
             params: gpu.uniform("eidos.tsdf.params", 1152),
             gathered: None,
             piece: None,
@@ -154,6 +143,113 @@ impl GpuTsdf {
             scratch: Vec::new(),
             order: Vec::new(),
         })
+    }
+
+    /// One piece of the GPU state, built ahead of the first keyframe (call
+    /// it on idle ticks): a pipeline (the update kernel, the gathers, a
+    /// fragment pass), then with the depth images' `size`, the first page,
+    /// the image buffers and the scratch atlas. False once there is nothing
+    /// left.
+    pub fn warm(&mut self, size: Option<(usize, usize)>) -> Result<bool, String> {
+        if self.warm_pipelines()? {
+            return Ok(true);
+        }
+        let Some((width, height)) = size else {
+            return Ok(false);
+        };
+        let gpu = self.gpu.clone();
+        if self.pages.is_empty() {
+            self.reserve(1)?;
+            return Ok(true);
+        }
+        let n = width * height;
+        if self.image.is_none() {
+            grow(&gpu, &mut self.image, "eidos.tsdf.image", 2 * n * 4)?;
+            return Ok(true);
+        }
+        if self.greys.is_none() {
+            grow(
+                &gpu,
+                &mut self.greys,
+                "eidos.tsdf.greys",
+                n.next_multiple_of(4),
+            )?;
+            return Ok(true);
+        }
+        if self.visits.is_none() {
+            grow(
+                &gpu,
+                &mut self.visits,
+                "eidos.tsdf.visits",
+                WARM_VISITS * 32,
+            )?;
+            return Ok(true);
+        }
+        if let Some(fragment) = self.fragment.as_mut()
+            && fragment.scratch.is_none()
+        {
+            let rows =
+                (WARM_VISITS / ATLAS_COLS * 8).min(gpu.limits.max_texture_dimension_2d as usize);
+            fragment.scratch = Some(
+                GpuTexture::new(
+                    &gpu.context,
+                    ((ATLAS_COLS * 64) as u32, rows as u32),
+                    wgpu::TextureFormat::Rgba16Uint,
+                    Some("eidos.tsdf.scratch"),
+                )
+                .map_err(|e| format!("GPU TSDF scratch: {e}"))?,
+            );
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// One piece of the pipelines; false once they are all built.
+    fn warm_pipelines(&mut self) -> Result<bool, String> {
+        let gpu = self.gpu.clone();
+        if self.pipeline.is_none() {
+            let compute = format!("{}{}", section("common"), section("compute"));
+            self.pipeline = Some(gpu.pipeline_checked("eidos.tsdf", &compute, "integrate")?);
+            return Ok(true);
+        }
+        if self.gather_blocks.is_none() {
+            let gather = match self.form {
+                SweepForm::Compute => GATHER,
+                SweepForm::Fragment => GATHER_ATLAS,
+            };
+            let mut gathers = gpu
+                .pipelines_checked("eidos.tsdf.gather", gather, &["blocks", "seams"])?
+                .into_iter();
+            self.gather_blocks = gathers.next();
+            self.gather_seams = gathers.next();
+            return Ok(true);
+        }
+        if self.form == SweepForm::Fragment && self.fragment.is_none() {
+            let ctx = &gpu.context;
+            let format = wgpu::TextureFormat::Rgba16Uint;
+            let err = |what: &'static str| {
+                move |e: daedalus::gpu::GpuError| format!("GPU TSDF {what}: {e}")
+            };
+            match self.update_pass.take() {
+                None => {
+                    let source = format!("{}{}", section("common"), section("fragment"));
+                    self.update_pass = Some(
+                        FragmentPass::new(ctx, &source, &[format]).map_err(err("update pass"))?,
+                    );
+                }
+                Some(update) => {
+                    self.fragment = Some(Fragment {
+                        update,
+                        copy: FragmentPass::new(ctx, section("copy"), &[format])
+                            .map_err(err("copy pass"))?,
+                        params: gpu.persistent("eidos.tsdf.params", 1152)?,
+                        scratch: None,
+                    });
+                }
+            }
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     /// Pages of `blocks` blocks instead of [`PAGE_BLOCKS`] (a multiple of
@@ -202,11 +298,7 @@ impl GpuTsdf {
     /// Makes room for `blocks` blocks: whole pages, made one at a time as
     /// the volume reaches them (never grown or copied: a page is one bounded
     /// allocation, made on the tick a keyframe first needs it).
-    fn reserve(
-        &mut self,
-        _encoder: &mut wgpu::CommandEncoder,
-        blocks: usize,
-    ) -> Result<(), String> {
+    fn reserve(&mut self, blocks: usize) -> Result<(), String> {
         while self.pages.len() * self.page_blocks < blocks.max(1) {
             let page = self.new_page(self.page_blocks)?;
             self.pages.push(page);
@@ -335,13 +427,15 @@ impl GpuTsdf {
         if self.ticket.is_some() {
             return Err("a GPU integration is already in flight".into());
         }
+        // Pipelines `warm` has not built yet, all at once.
+        while self.warm_pipelines()? {}
         let gpu = self.gpu.clone();
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("eidos.tsdf"),
             });
-        self.reserve(&mut encoder, volume.block_count())?;
+        self.reserve(volume.block_count())?;
         let (width, height) = (image.width(), image.height());
         // The image, unless `upload_image` sent it already.
         let key = (width, height, image.has_grey(), image.has_weight());
@@ -597,6 +691,7 @@ impl GpuTsdf {
                 }
             }
             None => {
+                let pipeline = self.pipeline.as_ref().ok_or("GPU TSDF kernel not built")?;
                 let mut groups = Vec::new();
                 for (index, page) in self.pages.iter().enumerate() {
                     let (first, count) = ranges[index];
@@ -609,7 +704,7 @@ impl GpuTsdf {
                         &super::invert::words_bytes(&[first as u32, count as u32, 0, 0]),
                     );
                     let group = gpu.bind_at(
-                        &self.pipeline,
+                        pipeline,
                         &[
                             (0, &self.params),
                             (1, visits.buffer()),
@@ -626,7 +721,7 @@ impl GpuTsdf {
                     label: Some("eidos.tsdf.integrate"),
                     timestamp_writes: None,
                 });
-                pass.set_pipeline(&self.pipeline);
+                pass.set_pipeline(pipeline);
                 for (group, count) in &groups {
                     pass.set_bind_group(0, group, &[]);
                     let (x, y) = workgroups(*count as u32);
@@ -685,6 +780,7 @@ impl GpuTsdf {
         if blocks.is_empty() && seams.is_empty() {
             return Ok(0);
         }
+        while self.warm_pipelines()? {}
         if self.pages.is_empty() {
             return Err("no GPU volume".into());
         }
@@ -753,9 +849,9 @@ impl GpuTsdf {
             });
             for &(page, is_seams, offset, count) in &segments {
                 let (pipeline, entry_words) = if is_seams {
-                    (&self.gather_seams, 3)
+                    (self.gather_seams.as_ref().expect("built"), 3)
                 } else {
-                    (&self.gather_blocks, 1)
+                    (self.gather_blocks.as_ref().expect("built"), 1)
                 };
                 let page = &self.pages[page];
                 let source = match (&page.texture, &page.buffer) {

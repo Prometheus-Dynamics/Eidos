@@ -812,7 +812,12 @@ struct Job {
     swept: bool,
     filled: bool,
     integrating: bool,
-    /// The voxel update is on the GPU (submitted).
+    /// On the GPU: the depth image is up, the walk is done, the voxel
+    /// update is submitted.
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    uploaded: bool,
+    #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
+    walked: bool,
     #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
     submitted: bool,
 }
@@ -1043,6 +1048,9 @@ pub struct DenseMapper {
     gpu_failed: bool,
     #[cfg(feature = "gpu")]
     gpu_tsdf_due: bool,
+    /// The GPU state is all built (no more warm-up pieces).
+    #[cfg(feature = "gpu")]
+    gpu_warm: bool,
     #[cfg(feature = "gpu")]
     gpu_reads: GpuLoad,
     #[cfg(feature = "gpu")]
@@ -1261,6 +1269,8 @@ impl DenseMapper {
             #[cfg(feature = "gpu")]
             gpu_tsdf_due: false,
             #[cfg(feature = "gpu")]
+            gpu_warm: false,
+            #[cfg(feature = "gpu")]
             gpu_reads: Default::default(),
             #[cfg(feature = "gpu")]
             gpu_readback: crate::gpu::Readback::new(),
@@ -1306,19 +1316,13 @@ impl DenseMapper {
                 if self.gpu_failed {
                     return;
                 }
-                match crate::gpu::GpuSweep::new(
+                // Its pipelines and buffers are built a piece an idle tick
+                // (`warm_gpu`), or at the first keyframe's submit.
+                self.gpu = Some(Box::new(crate::gpu::GpuSweep::deferred(
                     device,
                     *self.sweep.config(),
                     crate::gpu::SweepForm::default(),
-                ) {
-                    Ok(gpu) => self.gpu = Some(Box::new(gpu)),
-                    Err(_) => {
-                        // Not tried again every tick.
-                        self.gpu_failed = true;
-                        self.backend = BackendStatus::CpuNoAdapter;
-                        return;
-                    }
-                }
+                )));
                 self.backend = BackendStatus::Gpu;
                 // The volume's GPU state on the next call: one set of
                 // pipelines built a tick.
@@ -1329,7 +1333,7 @@ impl DenseMapper {
                 // holding blocks stays on the CPU.
                 if std::mem::take(&mut self.gpu_tsdf_due) && self.volume.block_count() == 0 {
                     self.gpu_tsdf =
-                        crate::gpu::GpuTsdf::new(device, crate::gpu::SweepForm::default())
+                        crate::gpu::GpuTsdf::deferred(device, crate::gpu::SweepForm::default())
                             .ok()
                             .map(Box::new);
                     // No CPU copy of the voxels: the mesher reads the blocks
@@ -1585,8 +1589,40 @@ impl DenseMapper {
             }
             break;
         }
+        // The GPU state built a piece at a time while the tick has time
+        // left (before the first keyframe, mostly).
+        #[cfg(feature = "gpu")]
+        if let Some(deadline) = deadline
+            && std::time::Instant::now() < deadline
+        {
+            self.warm_gpu(&mut report)?;
+        }
         self.count_work(&report, &mut counted);
         Ok(report)
+    }
+
+    /// One piece of the GPU state (`GpuSweep::warm`, `GpuTsdf::warm`):
+    /// pipelines, the rays, the sweep's buffers; nothing once built.
+    #[cfg(feature = "gpu")]
+    fn warm_gpu(&mut self, report: &mut PushReport) -> Result<(), String> {
+        if self.gpu_warm {
+            return Ok(());
+        }
+        let tick = std::time::Instant::now();
+        let (hw, hh) = (self.width >> HALVINGS, self.height >> HALVINGS);
+        let coarse = self.coarse_to_fine();
+        let mut did = false;
+        if let Some(gpu) = self.gpu.as_mut() {
+            did = gpu.warm(&self.half, hw, hh, coarse)?;
+        }
+        if !did && let Some(tsdf) = self.gpu_tsdf.as_mut() {
+            did = tsdf.warm(Some((hw, hh)))?;
+        }
+        // Done once the sweep and the volume (made on the second tick) have
+        // nothing left to build.
+        self.gpu_warm = !did && self.gpu.is_some() && !self.gpu_tsdf_due;
+        report.sweep_ms += tick.elapsed().as_secs_f64() * 1e3;
+        Ok(())
     }
 
     /// Runs every keyframe that is ready, and the mesh work they lead to, to
@@ -1746,6 +1782,8 @@ impl DenseMapper {
             swept: false,
             filled: false,
             integrating: false,
+            uploaded: false,
+            walked: false,
             submitted: false,
         })
     }
@@ -1897,23 +1935,33 @@ impl DenseMapper {
                             self.integrator
                                 .begin(&mut self.volume, &depth, &self.half, &job.key_pose)
                                 .map_err(|e| format!("{e:?}"))?;
-                            // The image goes up first, a step of its own (the
-                            // submit after the walk sends only the visits).
-                            gpu.upload_image(&depth)?;
                             job.integrating = true;
                             report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
                             continue;
                         }
-                        if !job.submitted {
-                            let walked = self
+                        // A step each, cut by data: the image up (the submit
+                        // after the walk sends only the visits), the walk in
+                        // units, the submit, the finish.
+                        if !job.uploaded {
+                            gpu.upload_image(&depth)?;
+                            job.uploaded = true;
+                            report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
+                            continue;
+                        }
+                        if !job.walked {
+                            job.walked = self
                                 .integrator
                                 .advance_to_update(&mut self.volume, &depth, units)
                                 .map_err(|e| format!("{e:?}"))?;
-                            if walked {
-                                let plan = self.integrator.update_plan();
-                                gpu.submit(&self.volume, &plan, &depth, &self.half)?;
-                                job.submitted = true;
-                            }
+                            report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
+                            continue;
+                        }
+                        if !job.submitted {
+                            let plan = self.integrator.update_plan();
+                            gpu.submit(&self.volume, &plan, &depth, &self.half)?;
+                            job.submitted = true;
+                            report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
+                            continue;
                         }
                         let done = job.submitted
                             && if deadline.is_some() {
@@ -1922,14 +1970,14 @@ impl DenseMapper {
                                 gpu.wait();
                                 true
                             };
-                        report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
-                        if done {
-                            let integrated = self.integrator.finish_update(0);
-                            report.dropped_blocks += integrated.dropped_blocks as u64;
-                            job.stage = JobStage::Done;
-                        } else if job.submitted {
+                        if !done {
+                            report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
                             return Ok(false);
                         }
+                        let integrated = self.integrator.finish_update(0);
+                        report.dropped_blocks += integrated.dropped_blocks as u64;
+                        report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
+                        job.stage = JobStage::Done;
                         continue;
                     }
                     let depth = if weight_m > 0.0 {

@@ -101,6 +101,49 @@ impl GpuDevice {
         }
     }
 
+    /// A WGSL module, its validation errors returned rather than logged
+    /// (pipelines are then made from it one at a time:
+    /// [`pipeline_from`](Self::pipeline_from)).
+    pub fn module_checked(&self, label: &str, source: &str) -> Result<wgpu::ShaderModule, String> {
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+        match block_on(scope.pop()) {
+            Some(error) => Err(format!("{label}: {error}")),
+            None => Ok(module),
+        }
+    }
+
+    /// The compute pipeline of entry point `entry` of `module`, with the
+    /// installed disk pipeline cache.
+    pub fn pipeline_from(
+        &self,
+        label: &str,
+        module: &wgpu::ShaderModule,
+        entry: &str,
+    ) -> Result<wgpu::ComputePipeline, String> {
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let cache = daedalus::gpu::pipeline_cache_for(&self.device);
+        let pipeline = self
+            .device
+            .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(&format!("{label}.{entry}")),
+                layout: None,
+                module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                cache: cache.as_ref(),
+            });
+        match block_on(scope.pop()) {
+            Some(error) => Err(format!("{label}.{entry}: {error}")),
+            None => Ok(pipeline),
+        }
+    }
+
     /// The compute pipelines of several entry points of one WGSL source:
     /// the source parsed and validated once, the shader's and the
     /// pipelines' validation errors returned rather than logged.
