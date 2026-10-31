@@ -58,7 +58,7 @@ use eidos_core::{
     FrameLease,
 };
 use eidos_frame::catalog::frame_size;
-use eidos_frame::{LumaPolicy, luma_source};
+use eidos_frame::{BorrowedLuma, LumaPolicy, luma_source};
 
 use super::planning::{
     SPARSE_LUCAS_KANADE_PATHS, validate_flow_points, validate_sparse_lucas_kanade_config,
@@ -239,7 +239,11 @@ impl SparseLucasKanade {
     /// pyramid level from the frames' pyramid companions
     /// (`FrameLease::pyramid_level`) when one is attached at the level's size,
     /// and packs it from the level above only when none is. A frame's levels
-    /// are then never built here when the producer attached them.
+    /// are then never built here when the producer attached them. Levels held
+    /// as one byte of luma per pixel (the frame's own luma and such companions)
+    /// are read in place, not copied, so every later call of the chain that
+    /// names a generation (reversed calls included) must pass that frame,
+    /// with its companions, while the chain holds it.
     pub fn track_chained_pyramid_into(
         &mut self,
         args: SparseLucasKanadeArgs<'_>,
@@ -396,18 +400,69 @@ impl SparseLucasKanade {
                 workspace.stages.calls += 1;
                 workspace.stages.points += args.points.len() as u64;
                 let window = Window::new(config.window_radius as usize);
-                workspace.patch.resize(window.area());
+                let LucasKanadeWorkspace {
+                    levels: built,
+                    patch,
+                    gather,
+                    stages,
+                    guess_levels,
+                    ..
+                } = &mut *workspace;
+                patch.resize(window.area());
+                // Each level of both frames as the points read it: in place
+                // where `build` left it so, else the packed copy.
+                let mut views = [LevelView::default(); MAX_LEVELS];
+                let views = &mut views[..levels];
+                for (index, (view, level)) in views.iter_mut().zip(built.iter()).enumerate() {
+                    let (prev, prev_stride) = side_source(
+                        args.prev,
+                        index,
+                        level.prev_in_place,
+                        &level.prev,
+                        level.width,
+                        level.height,
+                    )?;
+                    let (current, current_stride) = side_source(
+                        args.current,
+                        index,
+                        level.current_in_place,
+                        &level.current,
+                        level.width,
+                        level.height,
+                    )?;
+                    *view = LevelView {
+                        width: level.width,
+                        height: level.height,
+                        prev,
+                        prev_stride,
+                        current,
+                        current_stride,
+                        lazy_derivatives: level.lazy_derivatives,
+                        grad_x: &level.grad_x,
+                        grad_y: &level.grad_y,
+                    };
+                }
                 out.clear();
                 out.reserve(args.points.len());
                 if let Some(&first) = args.points.first() {
-                    prefetch_point(&workspace.levels, &window, first);
+                    prefetch_point(views, &window, first);
                 }
                 for (index, &point) in args.points.iter().enumerate() {
                     if let Some(&next) = args.points.get(index + 1) {
-                        prefetch_point(&workspace.levels, &window, next);
+                        prefetch_point(views, &window, next);
                     }
                     let guess = guesses.map(|guesses| guesses[index]);
-                    out.push(track_point(workspace, &window, config, point, guess));
+                    out.push(track_point(
+                        views,
+                        patch,
+                        gather,
+                        stages,
+                        *guess_levels,
+                        &window,
+                        config,
+                        point,
+                        guess,
+                    ));
                 }
                 if swapped {
                     workspace.swap_frames();
@@ -462,7 +517,7 @@ fn pyramid_level_count(config: SparseLucasKanadeConfig, width: usize, height: us
     let window = 2 * config.window_radius as usize + 1;
     let mut levels = 1;
     let (mut w, mut h) = (width / 2, height / 2);
-    while levels < config.pyramid_levels as usize && w >= window && h >= window {
+    while levels < (config.pyramid_levels as usize).min(MAX_LEVELS) && w >= window && h >= window {
         levels += 1;
         w /= 2;
         h /= 2;
@@ -513,13 +568,19 @@ pub(crate) struct LucasKanadeWorkspace {
     guess_levels: usize,
 }
 
-/// One pyramid level, packed without row padding.
+/// One pyramid level, packed without row padding where the frame's own
+/// level cannot be read in place.
 #[derive(Default)]
 struct Level {
     width: usize,
     height: usize,
     prev: Vec<u8>,
     current: Vec<u8>,
+    /// The previous and current frame's level is read in place from the
+    /// frame (level 0) or its pyramid companion, so `prev` / `current` hold
+    /// nothing; see [`level_source`].
+    prev_in_place: bool,
+    current_in_place: bool,
     /// The Scharr derivatives are not stored for the level: each window's
     /// taps are computed from `prev` when it is sampled (the full-size level,
     /// where a frame's derivatives cost more than the windows that read them).
@@ -561,16 +622,20 @@ impl LucasKanadeWorkspace {
     fn swap_frames(&mut self) {
         for level in &mut self.levels {
             core::mem::swap(&mut level.prev, &mut level.current);
+            core::mem::swap(&mut level.prev_in_place, &mut level.current_in_place);
             core::mem::swap(&mut level.grad_x, &mut level.cur_grad_x);
             core::mem::swap(&mut level.grad_y, &mut level.cur_grad_y);
         }
     }
 
-    /// Packs `levels` levels of both frames. Level zero is the frames' luma;
-    /// each further level is the 2x2 area reduction of the one above (the
-    /// `(a + b + c + d + 2) / 4` of [`eidos_filter::ImagePyramid`], odd
-    /// remainders dropped), and every level's previous-frame Scharr
-    /// derivatives follow it.
+    /// Readies `levels` levels of both frames. Level zero is the frames'
+    /// luma; each further level is the frame's pyramid companion when it has
+    /// one of the right size (`companions` on), else the 2x2 area reduction
+    /// of the one above (the `(a + b + c + d + 2) / 4` of
+    /// [`eidos_filter::ImagePyramid`], odd remainders dropped), and every
+    /// level's previous-frame Scharr derivatives follow it. A level the frame
+    /// holds as one byte of luma per pixel is read in place (see
+    /// [`level_source`]); only the others are packed.
     fn build(
         &mut self,
         prev: Option<&FrameLease>,
@@ -589,28 +654,6 @@ impl LucasKanadeWorkspace {
             scharr,
             ..
         } = self;
-        // The first two current levels come from one pass over the frame's
-        // rows: each pair of rows is packed and reduced while it is cached.
-        // A level-1 companion replaces that reduction, so the rows are then
-        // packed alone.
-        let (frame_width, frame_height) = frame_size(current);
-        let half_companion = companion_level(
-            current,
-            1,
-            companions,
-            frame_width as usize / 2,
-            frame_height as usize / 2,
-        )
-        .is_some();
-        let fused = levels >= 2 && !half_companion;
-        if fused {
-            let (first, rest) = packed.split_at_mut(1);
-            let (level0, level1) = (&mut first[0], &mut rest[0]);
-            (level0.width, level0.height) =
-                pack_luma_halved(current, &mut level0.current, &mut level1.current)?;
-            level1.width = level0.width / 2;
-            level1.height = level0.height / 2;
-        }
         for index in 0..levels {
             let (done, rest) = packed.split_at_mut(index);
             let level = &mut rest[0];
@@ -619,75 +662,179 @@ impl LucasKanadeWorkspace {
                 Some(parent) => {
                     level.width = parent.width / 2;
                     level.height = parent.height / 2;
-                    match companion_level(current, index, companions, level.width, level.height) {
-                        Some(companion) => {
-                            pack_luma(companion, &mut level.current)?;
-                        }
-                        None if !(fused && index == 1) => reduce_2x2(
-                            &parent.current,
-                            parent.width,
-                            &mut level.current,
-                            level.width,
-                            level.height,
-                        ),
-                        None => {}
-                    }
                 }
-                None => {
-                    if !fused {
-                        (level.width, level.height) = pack_luma(current, &mut level.current)?;
-                    }
-                }
+                None => (level.width, level.height) = luma_size(current)?,
             }
+            let size = (level.width, level.height);
+            let parent_of = |side: fn(&Level) -> (&[u8], bool)| {
+                parent.map(|p| {
+                    let (buffer, in_place) = side(p);
+                    (buffer, in_place, p.width, p.height)
+                })
+            };
+            level.current_in_place = fill_level(
+                current,
+                index,
+                companions,
+                size,
+                parent_of(|p| (&p.current, p.current_in_place)),
+                &mut level.current,
+            )?;
             if let Some(prev) = prev {
-                match parent {
-                    Some(parent) => {
-                        match companion_level(prev, index, companions, level.width, level.height) {
-                            Some(companion) => {
-                                pack_luma(companion, &mut level.prev)?;
-                            }
-                            None => reduce_2x2(
-                                &parent.prev,
-                                parent.width,
-                                &mut level.prev,
-                                level.width,
-                                level.height,
-                            ),
-                        }
-                    }
-                    None => {
-                        pack_luma(prev, &mut level.prev)?;
-                    }
-                }
+                level.prev_in_place = fill_level(
+                    prev,
+                    index,
+                    companions,
+                    size,
+                    parent_of(|p| (&p.prev, p.prev_in_place)),
+                    &mut level.prev,
+                )?;
             }
             level.lazy_derivatives = index <= 1;
             if !level.lazy_derivatives {
+                let Level {
+                    width,
+                    height,
+                    prev: prev_packed,
+                    current: current_packed,
+                    prev_in_place,
+                    current_in_place,
+                    grad_x,
+                    grad_y,
+                    cur_grad_x,
+                    cur_grad_y,
+                    ..
+                } = level;
                 // A reused previous frame kept its gradients from the call
                 // that packed it as current.
-                if prev.is_some() {
-                    scharr_gradient(
-                        &level.prev,
-                        level.width,
-                        level.height,
-                        scharr,
-                        &mut level.grad_x,
-                        &mut level.grad_y,
-                    );
+                if let Some(prev) = prev {
+                    let (src, stride) =
+                        side_source(prev, index, *prev_in_place, prev_packed, *width, *height)?;
+                    scharr_gradient(src, stride, *width, *height, scharr, grad_x, grad_y);
                 }
                 if chained {
-                    scharr_gradient(
-                        &level.current,
-                        level.width,
-                        level.height,
-                        scharr,
-                        &mut level.cur_grad_x,
-                        &mut level.cur_grad_y,
-                    );
+                    let (src, stride) = side_source(
+                        current,
+                        index,
+                        *current_in_place,
+                        current_packed,
+                        *width,
+                        *height,
+                    )?;
+                    scharr_gradient(src, stride, *width, *height, scharr, cur_grad_x, cur_grad_y);
                 }
             }
         }
         Ok(())
     }
+}
+
+/// The most pyramid levels a call tracks on (16 levels need a frame over
+/// 300,000 pixels wide at the smallest window).
+const MAX_LEVELS: usize = 16;
+
+/// One level of both frames as the tracker reads it: the pixels in place or
+/// packed, and the previous frame's derivatives.
+#[derive(Clone, Copy, Default)]
+struct LevelView<'a> {
+    width: usize,
+    height: usize,
+    prev: &'a [u8],
+    prev_stride: usize,
+    current: &'a [u8],
+    current_stride: usize,
+    lazy_derivatives: bool,
+    grad_x: &'a [i16],
+    grad_y: &'a [i16],
+}
+
+/// The frame's luma size: the rows [`pack_luma`] copies.
+fn luma_size(frame: &FrameLease) -> EidosResult<(usize, usize)> {
+    let source = luma_source(frame, LumaPolicy::PreferNative)?;
+    let rows = source.rows()?;
+    Ok((rows.width(), rows.len()))
+}
+
+/// Level `index` of `frame` read in place, with its stride: the frame's own
+/// luma (level 0) or its pyramid companion of `width` x `height`
+/// (`companions` on), when it holds one byte of luma per pixel. These are
+/// the bytes [`pack_luma`] would copy.
+fn level_source(
+    frame: &FrameLease,
+    index: usize,
+    companions: bool,
+    width: usize,
+    height: usize,
+) -> Option<(&[u8], usize)> {
+    let level = if index == 0 {
+        frame
+    } else {
+        companion_level(frame, index, companions, width, height)?
+    };
+    let luma = BorrowedLuma::from_frame(level).ok()?;
+    (luma.width() == width && luma.height() == height).then(|| (luma.data(), luma.stride()))
+}
+
+/// Fills `dst` with level `index` of `frame` unless it is read in place
+/// (with `companions` on, when it can be; returns whether it is): packed from
+/// the frame or its companion, else reduced from `parent` (its buffer,
+/// whether it is read in place, its size).
+fn fill_level(
+    frame: &FrameLease,
+    index: usize,
+    companions: bool,
+    (width, height): (usize, usize),
+    parent: Option<(&[u8], bool, usize, usize)>,
+    dst: &mut Vec<u8>,
+) -> EidosResult<bool> {
+    // Only a caller that hands over the frame's own levels (`companions`)
+    // promises to pass the frame again while the chain holds it.
+    if companions && level_source(frame, index, companions, width, height).is_some() {
+        return Ok(true);
+    }
+    match (
+        companion_level(frame, index, companions, width, height),
+        parent,
+    ) {
+        (_, None) => {
+            pack_luma(frame, dst)?;
+        }
+        (Some(companion), Some(_)) => {
+            pack_luma(companion, dst)?;
+        }
+        (None, Some((packed, in_place, parent_width, parent_height))) => {
+            let (src, stride) = side_source(
+                frame,
+                index - 1,
+                in_place,
+                packed,
+                parent_width,
+                parent_height,
+            )?;
+            reduce_2x2(src, stride, dst, width, height);
+        }
+    }
+    Ok(false)
+}
+
+/// Level `index` of one frame as [`build`](LucasKanadeWorkspace::build)
+/// left it: in place in `frame`, else `packed` (stride `width`).
+fn side_source<'a>(
+    frame: &'a FrameLease,
+    index: usize,
+    in_place: bool,
+    packed: &'a [u8],
+    width: usize,
+    height: usize,
+) -> EidosResult<(&'a [u8], usize)> {
+    if !in_place {
+        return Ok((packed, width));
+    }
+    // A level read in place came from a companion, so it is looked up
+    // with companions on, whatever this call's setting.
+    level_source(frame, index, true, width, height).ok_or(EidosError::InvalidFrameDescriptor {
+        reason: "a pyramid level read in place is no longer attached to its frame",
+    })
 }
 
 /// Pyramid level `index` of `frame` when the producer attached it at
@@ -707,36 +854,6 @@ fn companion_level(
     (frame_size(companion) == (width as u32, height as u32)).then_some(companion)
 }
 
-/// [`pack_luma`] and the 2x2 reduction of the packed frame into `half`, in
-/// one pass: each output row's two source rows are packed into `dst` and
-/// reduced at once. Returns the frame's size.
-fn pack_luma_halved(
-    frame: &FrameLease,
-    dst: &mut Vec<u8>,
-    half: &mut Vec<u8>,
-) -> EidosResult<(usize, usize)> {
-    let source = luma_source(frame, LumaPolicy::PreferNative)?;
-    let rows = source.rows()?;
-    let (width, height) = (rows.width(), rows.len());
-    let (half_width, half_height) = (width / 2, height / 2);
-    dst.resize(width * height, 0);
-    half.resize(half_width * half_height, 0);
-    for y in 0..half_height {
-        for row in [2 * y, 2 * y + 1] {
-            rows.row(row)?
-                .copy_luma_to(&mut dst[row * width..][..width])?;
-        }
-        let top = &dst[2 * y * width..][..2 * half_width];
-        let bottom = &dst[(2 * y + 1) * width..][..2 * half_width];
-        kernel::reduce_row(top, bottom, &mut half[y * half_width..][..half_width]);
-    }
-    for row in 2 * half_height..height {
-        rows.row(row)?
-            .copy_luma_to(&mut dst[row * width..][..width])?;
-    }
-    Ok((width, height))
-}
-
 /// Copies a luma frame's visible pixels into `dst`, row after row.
 fn pack_luma(frame: &FrameLease, dst: &mut Vec<u8>) -> EidosResult<(usize, usize)> {
     let source = luma_source(frame, LumaPolicy::PreferNative)?;
@@ -749,11 +866,11 @@ fn pack_luma(frame: &FrameLease, dst: &mut Vec<u8>) -> EidosResult<(usize, usize
     Ok((width, height))
 }
 
-/// The 2x2 area reduction of a packed `src_width`-wide level into a packed
-/// `dst_width` x `dst_height` one: `(a + b + c + d + 2) / 4` per output.
+/// The 2x2 area reduction of a level with rows `src_stride` apart into a
+/// packed `dst_width` x `dst_height` one: `(a + b + c + d + 2) / 4` per output.
 fn reduce_2x2(
     src: &[u8],
-    src_width: usize,
+    src_stride: usize,
     dst: &mut Vec<u8>,
     dst_width: usize,
     dst_height: usize,
@@ -764,8 +881,8 @@ fn reduce_2x2(
         .enumerate()
         .take(dst_height)
     {
-        let top = &src[2 * y * src_width..][..2 * dst_width];
-        let bottom = &src[(2 * y + 1) * src_width..][..2 * dst_width];
+        let top = &src[2 * y * src_stride..][..2 * dst_width];
+        let bottom = &src[(2 * y + 1) * src_stride..][..2 * dst_width];
         kernel::reduce_row(top, bottom, out);
     }
 }
@@ -792,6 +909,7 @@ fn reflect101(index: isize, len: usize) -> usize {
 /// written as two planes.
 fn scharr_gradient(
     src: &[u8],
+    stride: usize,
     width: usize,
     height: usize,
     rows: &mut ScharrRows,
@@ -807,9 +925,9 @@ fn scharr_gradient(
     smooth.resize(width, 0);
     diff.resize(width, 0);
     for y in 0..height {
-        let above = &src[reflect101(y as isize - 1, height) * width..][..width];
-        let row = &src[y * width..][..width];
-        let below = &src[reflect101(y as isize + 1, height) * width..][..width];
+        let above = &src[reflect101(y as isize - 1, height) * stride..][..width];
+        let row = &src[y * stride..][..width];
+        let below = &src[reflect101(y as isize + 1, height) * stride..][..width];
         kernel::scharr_vertical(above, row, below, smooth, diff);
         let out_x = &mut dx_plane[y * width..][..width];
         let out_y = &mut dy_plane[y * width..][..width];
@@ -970,12 +1088,13 @@ fn derivative_axis(start: isize, count: usize, len: usize, out: &mut Vec<usize>)
     }));
 }
 
-/// Gathers the pixel taps `rows` x `cols` of a `width`-wide image.
-fn gather_pixels(src: &[u8], width: usize, cols: &[usize], rows: &[usize], dst: &mut Vec<u8>) {
+/// Gathers the pixel taps `rows` x `cols` of an image with rows `stride`
+/// apart.
+fn gather_pixels(src: &[u8], stride: usize, cols: &[usize], rows: &[usize], dst: &mut Vec<u8>) {
     let n = cols.len();
     dst.resize(n * rows.len(), 0);
     for (r, &y) in rows.iter().enumerate() {
-        let line = &src[y * width..][..width];
+        let line = &src[y * stride..];
         for (o, &x) in dst[r * n..][..n].iter_mut().zip(cols) {
             *o = line[x];
         }
@@ -1009,7 +1128,7 @@ fn gather_derivatives(
 /// (sub-pixel), returning the spatial gradient matrix `(a11, a12, a22)` at
 /// OpenCV's scale.
 fn sample_prev_patch(
-    level: &Level,
+    level: &LevelView<'_>,
     window: &Window,
     x0: isize,
     y0: isize,
@@ -1021,13 +1140,14 @@ fn sample_prev_patch(
     let taps = size + 1;
     let inside = window_inside(x0, y0, size, width, height);
     let (values, stride, origin) = if inside {
-        (&level.prev[..], width, y0 as usize * width + x0 as usize)
+        let stride = level.prev_stride;
+        (level.prev, stride, y0 as usize * stride + x0 as usize)
     } else {
         pixel_axis(x0, taps, width, &mut gather.pixel_cols);
         pixel_axis(y0, taps, height, &mut gather.pixel_rows);
         gather_pixels(
-            &level.prev,
-            width,
+            level.prev,
+            level.prev_stride,
             &gather.pixel_cols,
             &gather.pixel_rows,
             &mut gather.prev_values,
@@ -1042,34 +1162,20 @@ fn sample_prev_patch(
     } else {
         if inside {
             let origin = y0 as usize * width + x0 as usize;
-            kernel::interp_window_planes(
-                &level.grad_x,
-                width,
-                origin,
-                size,
-                weights,
-                &mut patch.dx,
-            );
-            kernel::interp_window_planes(
-                &level.grad_y,
-                width,
-                origin,
-                size,
-                weights,
-                &mut patch.dy,
-            );
+            kernel::interp_window_planes(level.grad_x, width, origin, size, weights, &mut patch.dx);
+            kernel::interp_window_planes(level.grad_y, width, origin, size, weights, &mut patch.dy);
         } else {
             derivative_axis(x0, taps, width, &mut gather.deriv_cols);
             derivative_axis(y0, taps, height, &mut gather.deriv_rows);
             gather_derivatives(
-                &level.grad_x,
+                level.grad_x,
                 width,
                 &gather.deriv_cols,
                 &gather.deriv_rows,
                 &mut gather.prev_dx,
             );
             gather_derivatives(
-                &level.grad_y,
+                level.grad_y,
                 width,
                 &gather.deriv_cols,
                 &gather.deriv_rows,
@@ -1094,7 +1200,13 @@ fn sample_prev_patch(
 /// one more row and column each side (reflected at the border, as the
 /// level's pixels are), then the same two passes. A tap outside the level
 /// reads zero, as [`derivative_axis`] has it.
-fn window_derivatives(level: &Level, x0: isize, y0: isize, taps: usize, gather: &mut Gather) {
+fn window_derivatives(
+    level: &LevelView<'_>,
+    x0: isize,
+    y0: isize,
+    taps: usize,
+    gather: &mut Gather,
+) {
     let (width, height) = (level.width, level.height);
     let n = taps + 2;
     let inside =
@@ -1112,15 +1224,22 @@ fn window_derivatives(level: &Level, x0: isize, y0: isize, taps: usize, gather: 
         ..
     } = gather;
     let (src, stride, origin) = if inside {
+        let stride = level.prev_stride;
         (
-            &level.prev[..],
-            width,
-            (y0 as usize - 1) * width + x0 as usize - 1,
+            level.prev,
+            stride,
+            (y0 as usize - 1) * stride + x0 as usize - 1,
         )
     } else {
         pixel_axis(x0 - 1, n, width, pixel_cols);
         pixel_axis(y0 - 1, n, height, pixel_rows);
-        gather_pixels(&level.prev, width, pixel_cols, pixel_rows, patch_pixels);
+        gather_pixels(
+            level.prev,
+            level.prev_stride,
+            pixel_cols,
+            pixel_rows,
+            patch_pixels,
+        );
         (&patch_pixels[..], n, 0)
     };
     tile_smooth.resize(n, 0);
@@ -1156,7 +1275,7 @@ fn window_derivatives(level: &Level, x0: isize, y0: isize, taps: usize, gather: 
 /// Fills `patch.diff` with the residual of the current window with top-left
 /// at `(x0, y0)` against the previous patch, in [`VALUE_ONE`] units.
 fn fill_difference(
-    level: &Level,
+    level: &LevelView<'_>,
     window: &Window,
     x0: isize,
     y0: isize,
@@ -1167,13 +1286,14 @@ fn fill_difference(
     let (width, height, size) = (level.width, level.height, window.size);
     let taps = size + 1;
     let (image, stride, origin) = if window_inside(x0, y0, size, width, height) {
-        (&level.current[..], width, y0 as usize * width + x0 as usize)
+        let stride = level.current_stride;
+        (level.current, stride, y0 as usize * stride + x0 as usize)
     } else {
         pixel_axis(x0, taps, width, &mut gather.pixel_cols);
         pixel_axis(y0, taps, height, &mut gather.pixel_rows);
         gather_pixels(
-            &level.current,
-            width,
+            level.current,
+            level.current_stride,
             &gather.pixel_cols,
             &gather.pixel_rows,
             &mut gather.current_values,
@@ -1219,7 +1339,7 @@ fn prefetch(_p: *const u8) {}
 /// row, so two cache lines per row and array), so that the point finds them
 /// cached. The windows start where the point starts without a guess; a
 /// prefetch that misses its window only costs a load.
-fn prefetch_point(levels: &[Level], window: &Window, point: MotionPoint) {
+fn prefetch_point(levels: &[LevelView<'_>], window: &Window, point: MotionPoint) {
     let (size, half) = (window.size, window.half);
     for (level_index, level) in levels.iter().enumerate() {
         if level.width == 0 || level.height == 0 {
@@ -1232,11 +1352,11 @@ fn prefetch_point(levels: &[Level], window: &Window, point: MotionPoint) {
         let x_last = (x0 + size as isize).clamp(0, level.width as isize - 1) as usize;
         for row in 0..=size {
             let y = (y0 + row as isize).clamp(0, level.height as isize - 1) as usize;
-            let i = y * level.width;
-            for index in [i + x_first, i + x_last] {
-                prefetch(level.prev[index..].as_ptr());
-                prefetch(level.current[index..].as_ptr());
+            for x in [x_first, x_last] {
+                prefetch(level.prev[y * level.prev_stride + x..].as_ptr());
+                prefetch(level.current[y * level.current_stride + x..].as_ptr());
                 if !level.lazy_derivatives {
+                    let index = y * level.width + x;
                     prefetch(level.grad_x[index..].as_ptr().cast());
                     prefetch(level.grad_y[index..].as_ptr().cast());
                 }
@@ -1252,21 +1372,22 @@ fn split_point(x: f32, y: f32) -> (isize, isize, Bilinear) {
     (fx as isize, fy as isize, Bilinear::new(x - fx, y - fy))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn track_point(
-    workspace: &mut LucasKanadeWorkspace,
+    levels: &[LevelView<'_>],
+    patch: &mut Patch,
+    gather: &mut Gather,
+    stages: &mut SparseLucasKanadeStages,
+    guess_levels: usize,
     window: &Window,
     config: SparseLucasKanadeConfig,
     point: MotionPoint,
     guess: Option<MotionPoint>,
 ) -> SparseFlowObservation {
-    let levels = &workspace.levels;
-    let patch = &mut workspace.patch;
-    let gather = &mut workspace.gather;
-    let stages = &mut workspace.stages;
     let half = window.half;
     let area = window.area() as f32;
     let epsilon_squared = config.epsilon * config.epsilon;
-    let top = match (guess, workspace.guess_levels) {
+    let top = match (guess, guess_levels) {
         (Some(_), n) if n > 0 => (levels.len() - 1).min(n - 1),
         _ => levels.len() - 1,
     };

@@ -423,6 +423,62 @@ fn companion_pyramids_track_identically_to_the_internal_pyramid() {
     }
 }
 
+/// A forward-backward check on frames whose levels are read in place: the
+/// backward call reads the forward call's levels (in place, not packed), and
+/// the chain goes on from them, all as `track_into` gives.
+#[test]
+fn reversed_calls_on_levels_read_in_place_match_track_into() {
+    let plain = [
+        rendered(96, 96, |x, y| (x, y)),
+        rendered(96, 96, |x, y| (x - 1.5, y + 0.5)),
+        rendered(96, 96, |x, y| (x - 3.0, y + 1.0)),
+    ];
+    let with = [
+        rendered(96, 96, |x, y| (x, y)),
+        rendered(96, 96, |x, y| (x - 1.5, y + 0.5)),
+        rendered(96, 96, |x, y| (x - 3.0, y + 1.0)),
+    ]
+    .map(|f| f.with_box_pyramid(3, 1).expect("companions"));
+    let points = grid(20.0, 76.0, 8.0);
+    let config = SparseLucasKanadeConfig::default();
+    let generation = |n| crate::FrameGeneration(n);
+    let mut chained = SparseLucasKanade::new(config);
+    let mut out = Vec::new();
+    for step in 0..2 {
+        let (prev, current) = (&with[step], &with[step + 1]);
+        chained
+            .track_chained_pyramid_into(
+                SparseLucasKanadeArgs {
+                    prev,
+                    current,
+                    points: &points,
+                },
+                generation(step as u64 + 1),
+                generation(step as u64 + 2),
+                &mut out,
+            )
+            .expect("forward");
+        assert_eq!(out, track(&plain[step], &plain[step + 1], &points, config));
+        let ends: Vec<MotionPoint> = out.iter().map(|o| o.flow.end).collect();
+        chained
+            .track_reversed_chained_into(
+                SparseLucasKanadeArgs {
+                    prev: current,
+                    current: prev,
+                    points: &ends,
+                },
+                generation(step as u64 + 2),
+                &mut out,
+            )
+            .expect("backward");
+        assert_eq!(
+            out,
+            track(&plain[step + 1], &plain[step], &ends, config),
+            "step {step}"
+        );
+    }
+}
+
 #[test]
 fn chained_tracking_reuses_the_pyramid_and_matches_track_into() {
     let a = rendered(96, 96, |x, y| (x, y));
