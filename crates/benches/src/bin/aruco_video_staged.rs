@@ -90,7 +90,7 @@
 use std::{
     collections::BTreeMap,
     fs,
-    io::{BufReader, BufWriter, Read, Write},
+    io::{BufWriter, Read, Write},
     path::PathBuf,
     time::Instant,
 };
@@ -1005,12 +1005,11 @@ fn main() -> BoxResult<()> {
         if let Some(track) = track_bench.as_mut() {
             track.start_run();
         }
-        let mut file = BufReader::with_capacity(frame_bytes * 2, fs::File::open(&args.video)?);
+        // Unbuffered: `read_frame` reads each frame straight into its buffer.
+        // A `BufReader` here copied every frame once more in user space.
+        let mut file = fs::File::open(&args.video)?;
         let mut level_file = match &args.level_video {
-            Some(path) => Some(BufReader::with_capacity(
-                level_bytes * 2,
-                fs::File::open(path)?,
-            )),
+            Some(path) => Some(fs::File::open(path)?),
             None => None,
         };
         // Frames are read ahead into a ring: with `--cache cold` (the
