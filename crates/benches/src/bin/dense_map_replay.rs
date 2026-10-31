@@ -30,7 +30,8 @@
 //! run continues with is `--backend`'s. `sweep_ms` is then the GPU path's
 //! wall time (submit, wait and copy out) and `gpu_ms` its submit-to-ready.
 //! `--gpu-form fragment|compute` picks the GPU sweep's form (fragment
-//! passes by default); `--gpu-profile` prints its GPU time per stage
+//! passes by default) and `--gpu-sgm lanes|lines` its aggregation kernel
+//! (lanes by default); `--gpu-profile` prints its GPU time per stage
 //! (timestamp queries). `--gpu-tsdf` runs the TSDF voxel update on the GPU
 //! (`GpuTsdf`; the CPU walks the image and allocates), the updated blocks
 //! read back after each keyframe for the bench's meshes.
@@ -150,6 +151,12 @@ struct Args {
     /// `--gpu-form fragment|compute`: the GPU sweep's per-pixel stages.
     #[cfg(feature = "gpu")]
     sweep_form: eidos_daedalus::gpu::SweepForm,
+    /// `--gpu-sgm lines|lanes`: the GPU sweep's aggregation kernel.
+    #[cfg(feature = "gpu")]
+    sgm_kernel: eidos_daedalus::gpu::SgmKernel,
+    /// `--pipeline-cache DIR`: Daedalus's disk pipeline cache for the GPU's
+    /// pipelines, loaded before they are made and saved after.
+    pipeline_cache: Option<String>,
     /// Coarse-to-fine band in planes (`--coarse-band N`, 0: a full search; 3 by default).
     coarse_band: usize,
     /// Halvings of the coarse level (1: half the sweep size, 2: quarter, the default).
@@ -255,6 +262,9 @@ fn parse_args() -> Result<Args, BoxError> {
         gpu_tsdf: false,
         #[cfg(feature = "gpu")]
         sweep_form: eidos_daedalus::gpu::SweepForm::Fragment,
+        #[cfg(feature = "gpu")]
+        sgm_kernel: eidos_daedalus::gpu::SgmKernel::Lanes,
+        pipeline_cache: None,
         views: 2,
         coarse_band: 3,
         coarse_halvings: 2,
@@ -369,6 +379,15 @@ fn parse_args() -> Result<Args, BoxError> {
                     "fragment" => eidos_daedalus::gpu::SweepForm::Fragment,
                     "compute" => eidos_daedalus::gpu::SweepForm::Compute,
                     other => return Err(format!("--gpu-form {other}: fragment or compute").into()),
+                }
+            }
+            "--pipeline-cache" => args.pipeline_cache = Some(value),
+            #[cfg(feature = "gpu")]
+            "--gpu-sgm" => {
+                args.sgm_kernel = match value.as_str() {
+                    "lines" => eidos_daedalus::gpu::SgmKernel::Lines,
+                    "lanes" => eidos_daedalus::gpu::SgmKernel::Lanes,
+                    other => return Err(format!("--gpu-sgm {other}: lines or lanes").into()),
                 }
             }
             "--backend" => {
@@ -996,21 +1015,51 @@ fn main() -> Result<(), BoxError> {
     let (mut gpu_call_ms, mut gpu_polls) = (Vec::<f64>::new(), Vec::<f64>::new());
     #[allow(unused_mut)]
     let (mut gpu_submit_ms, mut gpu_take_ms) = (Vec::<f64>::new(), Vec::<f64>::new());
+    #[allow(unused_mut)]
+    let mut gpu_second_ms: Vec<[f64; 3]> = Vec::new();
+    #[allow(unused_mut)]
+    let mut gpu_step_ms: Vec<[f64; 2]> = Vec::new();
+    // One device for the GPU sweep and the GPU TSDF, with the disk pipeline
+    // cache installed on it before any pipeline is made.
     #[cfg(feature = "gpu")]
-    let mut gpu_sweep = if args.gpu_sweep || args.compare_sweep {
-        let device = eidos_daedalus::gpu::GpuDevice::open()?;
-        eprintln!(
-            "GPU sweep on {} ({:?}), {:?} form",
-            device.info.name, device.info.backend, args.sweep_form
-        );
-        let mut gpu =
-            eidos_daedalus::gpu::GpuSweep::new(&device, *sweep.config(), args.sweep_form)?;
-        if args.gpu_profile {
-            gpu.set_profile(true)?;
-        }
-        Some(gpu)
+    let gpu_device = if args.gpu_sweep || args.compare_sweep || args.gpu_tsdf {
+        Some(eidos_daedalus::gpu::GpuDevice::open()?)
     } else {
         None
+    };
+    #[cfg(feature = "gpu")]
+    let pipeline_cache = match (&args.pipeline_cache, &gpu_device) {
+        (Some(dir), Some(device)) => {
+            let cache = daedalus::gpu::GpuPipelineCache::open(&device.context, dir)
+                .map_err(|e| format!("pipeline cache {dir}: {e}"))?;
+            eprintln!(
+                "pipeline cache {}: {} bytes loaded",
+                cache.path().display(),
+                cache.loaded_bytes()
+            );
+            cache.install();
+            Some(cache)
+        }
+        _ => None,
+    };
+    #[cfg(feature = "gpu")]
+    let pipelines_start = Instant::now();
+    #[cfg(feature = "gpu")]
+    let mut gpu_sweep = match &gpu_device {
+        Some(device) if args.gpu_sweep || args.compare_sweep => {
+            eprintln!(
+                "GPU sweep on {} ({:?}), {:?} form, {:?} aggregation",
+                device.info.name, device.info.backend, args.sweep_form, args.sgm_kernel
+            );
+            let mut gpu =
+                eidos_daedalus::gpu::GpuSweep::new(device, *sweep.config(), args.sweep_form)?;
+            gpu.set_sgm_kernel(args.sgm_kernel);
+            if args.gpu_profile {
+                gpu.set_profile(true)?;
+            }
+            Some(gpu)
+        }
+        _ => None,
     };
     #[cfg(not(feature = "gpu"))]
     if args.gpu_sweep || args.compare_sweep {
@@ -1018,12 +1067,19 @@ fn main() -> Result<(), BoxError> {
     }
     // `--gpu-tsdf`: the voxel update on the GPU.
     #[cfg(feature = "gpu")]
-    let mut gpu_tsdf = if args.gpu_tsdf {
-        let device = eidos_daedalus::gpu::GpuDevice::open()?;
-        Some(eidos_daedalus::gpu::GpuTsdf::new(&device, args.sweep_form)?)
-    } else {
-        None
+    let mut gpu_tsdf = match &gpu_device {
+        Some(device) if args.gpu_tsdf => {
+            Some(eidos_daedalus::gpu::GpuTsdf::new(device, args.sweep_form)?)
+        }
+        _ => None,
     };
+    #[cfg(feature = "gpu")]
+    if gpu_device.is_some() {
+        eprintln!(
+            "GPU pipelines made in {:.1} ms (the line aggregation's on the first keyframe)",
+            pipelines_start.elapsed().as_secs_f64() * 1e3
+        );
+    }
     #[cfg(not(feature = "gpu"))]
     if args.gpu_tsdf {
         return Err("--gpu-tsdf needs the `gpu` feature".into());
@@ -1214,6 +1270,8 @@ fn main() -> Result<(), BoxError> {
                         gpu_call_ms.push(cost.max_call_ms);
                         gpu_submit_ms.push(cost.submit_ms);
                         gpu_take_ms.push(cost.take_ms);
+                        gpu_second_ms.push(cost.second_ms);
+                        gpu_step_ms.push(cost.step_max_ms);
                         gpu_polls.push(cost.polls as f64);
                         gpu_projected.push(cost.projected as f64 / cost.grid_nodes.max(1) as f64);
                         Some(report)
@@ -1561,6 +1619,13 @@ fn main() -> Result<(), BoxError> {
             c.both - c.within,
         );
     }
+    #[cfg(feature = "gpu")]
+    if let Some(cache) = &pipeline_cache {
+        let bytes = cache
+            .save()
+            .map_err(|e| format!("pipeline cache save: {e}"))?;
+        eprintln!("pipeline cache saved: {bytes} bytes");
+    }
     if !tsdf_gpu_ms.is_empty() {
         eprintln!(
             "GPU TSDF: CPU walk median {:.2} ms, GPU update median {:.2} ms (submit to done) over {} keyframes",
@@ -1620,6 +1685,26 @@ fn main() -> Result<(), BoxError> {
             gpu_take_ms[warm..].iter().copied().fold(0.0, f64::max),
             median(&gpu_polls[warm..]),
             gpu_polls[warm..].iter().copied().fold(0.0, f64::max),
+        );
+    }
+    if gpu_second_ms.len() > 4 {
+        let part = |k: usize| {
+            let v: Vec<f64> = gpu_second_ms[4..].iter().map(|s| s[k]).collect();
+            (median(&v), v.iter().copied().fold(0.0, f64::max))
+        };
+        let (e, s, r) = (part(0), part(1), part(2));
+        eprintln!(
+            "GPU sweep second submission (after the first 4): encode median {:.2} max {:.2} ms, submit median {:.2} max {:.2} ms, readback start median {:.2} max {:.2} ms",
+            e.0, e.1, s.0, s.1, r.0, r.1
+        );
+        let step = |k: usize| {
+            let v: Vec<f64> = gpu_step_ms[4..].iter().map(|s| s[k]).collect();
+            (median(&v), v.iter().copied().fold(0.0, f64::max))
+        };
+        let (b, g) = (step(0), step(1));
+        eprintln!(
+            "GPU sweep longest step per keyframe: bands median {:.2} max {:.2} ms, grid slice (with the second submission after the last) median {:.2} max {:.2} ms",
+            b.0, b.1, g.0, g.1
         );
     }
     let families = 1 + args.sweep_dirs.len() * if args.opposite { 2 } else { 1 };

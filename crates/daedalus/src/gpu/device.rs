@@ -72,7 +72,9 @@ impl GpuDevice {
                 module: &module,
                 entry_point: Some(entry),
                 compilation_options: Default::default(),
-                cache: None,
+                // The disk cache the consumer installed for this device, if
+                // any (Daedalus's `GpuPipelineCache`).
+                cache: daedalus::gpu::pipeline_cache_for(&self.device).as_ref(),
             })
     }
 
@@ -96,6 +98,43 @@ impl GpuDevice {
         match block_on(scope.pop()) {
             Some(error) => Err(format!("{label}: {error}")),
             None => Ok(pipeline),
+        }
+    }
+
+    /// The compute pipelines of several entry points of one WGSL source:
+    /// the source parsed and validated once, the shader's and the
+    /// pipelines' validation errors returned rather than logged.
+    pub fn pipelines_checked(
+        &self,
+        label: &str,
+        source: &str,
+        entries: &[&str],
+    ) -> Result<Vec<wgpu::ComputePipeline>, String> {
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let module = self
+            .device
+            .create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+        let cache = daedalus::gpu::pipeline_cache_for(&self.device);
+        let pipelines = entries
+            .iter()
+            .map(|entry| {
+                self.device
+                    .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                        label: Some(&format!("{label}.{entry}")),
+                        layout: None,
+                        module: &module,
+                        entry_point: Some(entry),
+                        compilation_options: Default::default(),
+                        cache: cache.as_ref(),
+                    })
+            })
+            .collect();
+        match block_on(scope.pop()) {
+            Some(error) => Err(format!("{label}: {error}")),
+            None => Ok(pipelines),
         }
     }
 

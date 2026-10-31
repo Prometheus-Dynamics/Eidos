@@ -527,6 +527,113 @@ fn sgm_up(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
     aggregate(wg.x, lid, false, false, false);
 }
 
+// ------------------------------------------- the aggregation, by lines
+
+// The labels a line invocation keeps per pixel: the level's planes (the
+// source is specialised to the sweep's plane count).
+const LINE_LABELS: u32 = 512u;
+
+// The path values of the previous and the current pixel, relative to each
+// one's window (`lo` its first label), in private memory: ping-pong halves.
+var<private> line_path: array<i32, 2u * LINE_LABELS>;
+
+// One path direction of the aggregation over one whole line in one
+// invocation, the path values in private memory: the same values as
+// `aggregate`, with no workgroup memory and no barrier (V3D's shared memory
+// is general memory, and a barrier per pixel serialises the line).
+fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool) {
+    let len = select(level.height, level.width, horizontal);
+    let planes = i32(level.planes);
+    var prev_min = 0;
+    var prev_has = false;
+    var prev_lo = 0;
+    var prev_hi = -1;
+    for (var s = 0u; s < len; s++) {
+        let along = select(len - 1u - s, s, forward);
+        let x = select(line, along, horizontal);
+        let y = select(along, line, horizontal);
+        let band = band_of(tile_of(x, y));
+        let cur = (s & 1u) * LINE_LABELS;
+        let prv = LINE_LABELS - cur;
+        let has = band.x <= band.y;
+        if (!has) {
+            prev_min = 0;
+            prev_has = false;
+            continue;
+        }
+        let start = s == 0u;
+        let delta = select(prev_min, 0, start) + level.p2;
+        let p = y * level.width + x;
+        var m = MAX_COST;
+        for (var d = band.x; d <= band.y; d++) {
+            var same = MAX_COST;
+            var lower = MAX_COST;
+            var upper = MAX_COST;
+            if (start) {
+                same = 0;
+                if (d - 1 >= band.x) {
+                    lower = 0;
+                }
+                if (d + 1 <= band.y) {
+                    upper = 0;
+                }
+            } else if (prev_has) {
+                if (d >= prev_lo && d <= prev_hi) {
+                    same = line_path[prv + u32(d - prev_lo)];
+                }
+                if (d > 0 && d - 1 >= prev_lo && d - 1 <= prev_hi) {
+                    lower = line_path[prv + u32(d - 1 - prev_lo)];
+                }
+                if (d + 1 < planes && d + 1 >= prev_lo && d + 1 <= prev_hi) {
+                    upper = line_path[prv + u32(d + 1 - prev_lo)];
+                }
+            }
+            let best = min(min(same, lower + level.p1), min(upper + level.p1, delta));
+            let value = i32(cost_at(u32(d), x, y)) + best - delta;
+            let at = p * level.planes + u32(d);
+            if (first) {
+                sums[at] = value;
+            } else {
+                sums[at] = sums[at] + value;
+            }
+            line_path[cur + u32(d - band.x)] = value;
+            m = min(m, value);
+        }
+        prev_min = m;
+        prev_has = true;
+        prev_lo = band.x;
+        prev_hi = band.y;
+    }
+}
+
+@compute @workgroup_size(16)
+fn sgm_line_left(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x < level.height) {
+        aggregate_line(gid.x, true, true, true);
+    }
+}
+
+@compute @workgroup_size(16)
+fn sgm_line_right(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x < level.height) {
+        aggregate_line(gid.x, true, false, false);
+    }
+}
+
+@compute @workgroup_size(16)
+fn sgm_line_down(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x < level.width) {
+        aggregate_line(gid.x, false, true, false);
+    }
+}
+
+@compute @workgroup_size(16)
+fn sgm_line_up(@builtin(global_invocation_id) gid: vec3<u32>) {
+    if (gid.x < level.width) {
+        aggregate_line(gid.x, false, false, false);
+    }
+}
+
 // ------------------------------------------------------------ the pick
 
 @compute @workgroup_size(64)

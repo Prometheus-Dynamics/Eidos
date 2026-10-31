@@ -41,7 +41,7 @@
 
 use std::time::Instant;
 
-use daedalus::gpu::{FragmentPass, GpuStorage, GpuTexture, wgpu};
+use daedalus::gpu::{FragmentPass, FragmentRects, GpuStorage, GpuTexture, wgpu};
 use eidos_calibration::{
     CameraCalibration, LensModel, Point3, Se3Transform, project_camera_point_checked, se3_compose,
     se3_inverse,
@@ -356,10 +356,29 @@ struct FragmentLevel {
     warp: [Tex; 4],
     dist: [Tex; 4],
     cost: Tex,
-    /// Per family: its parameters, grid and tile bands.
+    /// Per family: its parameters, grid and tile bands, and the atlas
+    /// rectangles its passes draw: per plane group, the tiles whose band
+    /// (`own`) or whose 3x3 neighbourhood's (`near`, the warp and the
+    /// distances, which read a few pixels around) meets the group.
     params: Vec<GpuStorage>,
     grids: Vec<Tex>,
     bands: Vec<Tex>,
+    near: Vec<Option<FragmentRects>>,
+    own: Vec<Option<FragmentRects>>,
+}
+
+/// The aggregation's kernel; both give the same values.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SgmKernel {
+    /// An invocation per line, the path values in private memory, no
+    /// barrier: few invocations (a line each), each long; for small GPUs
+    /// whose workgroup memory is general memory (V3D).
+    Lines,
+    /// A workgroup per line, an invocation per plane, the path values in
+    /// workgroup memory and a barrier per pixel (the default; 7x faster
+    /// than `Lines` on a desktop GPU).
+    #[default]
+    Lanes,
 }
 
 /// Where a submitted sweep is.
@@ -434,6 +453,11 @@ pub struct SweepCost {
     pub max_call_ms: f64,
     pub submit_ms: f64,
     pub take_ms: f64,
+    /// The second submission's encode, submit and readback start, ms.
+    pub second_ms: [f64; 3],
+    /// The longest poll step of each kind between the submissions: a
+    /// family's bands, a grid slice, ms.
+    pub step_max_ms: [f64; 2],
 }
 
 /// GPU time per stage of a sweep (benches): timestamps at the start and the
@@ -586,6 +610,10 @@ pub struct GpuSweep {
     gpu: GpuDevice,
     config: PlaneSweepConfig,
     kernels: Kernels,
+    sgm_kernel: SgmKernel,
+    /// The line aggregation's pipelines per plane count (its source is
+    /// specialised to it), made on first use.
+    line_kernels: Vec<(usize, [wgpu::ComputePipeline; 4])>,
     form: SweepForm,
     fragment: Option<FragmentKernels>,
     levels: [Level; 2],
@@ -631,19 +659,31 @@ impl GpuSweep {
     /// The sweep of `config` on `gpu`, its per-pixel stages in `form`.
     pub fn new(gpu: &GpuDevice, config: PlaneSweepConfig, form: SweepForm) -> Result<Self, String> {
         let source = format!("{SWEEP}\n{GREY_BUFFER}");
-        let p = |entry: &str| gpu.pipeline_checked(&format!("eidos.sweep.{entry}"), &source, entry);
+        let mut p = gpu
+            .pipelines_checked(
+                "eidos.sweep",
+                &source,
+                &[
+                    "census_ref",
+                    "costs",
+                    "sgm_left",
+                    "sgm_right",
+                    "sgm_down",
+                    "sgm_up",
+                    "cand_clear",
+                    "pick",
+                    "output",
+                ],
+            )?
+            .into_iter();
+        let mut next = || p.next().expect("a pipeline per entry");
         let kernels = Kernels {
-            census_ref: p("census_ref")?,
-            costs: p("costs")?,
-            sgm: [
-                p("sgm_left")?,
-                p("sgm_right")?,
-                p("sgm_down")?,
-                p("sgm_up")?,
-            ],
-            cand_clear: p("cand_clear")?,
-            pick: p("pick")?,
-            output: p("output")?,
+            census_ref: next(),
+            costs: next(),
+            sgm: [next(), next(), next(), next()],
+            cand_clear: next(),
+            pick: next(),
+            output: next(),
         };
         let fragment = match form {
             SweepForm::Fragment => Some(FragmentKernels::new(gpu)?),
@@ -653,6 +693,8 @@ impl GpuSweep {
             gpu: gpu.clone(),
             config,
             kernels,
+            sgm_kernel: SgmKernel::default(),
+            line_kernels: Vec::new(),
             form,
             fragment,
             levels: Default::default(),
@@ -669,6 +711,45 @@ impl GpuSweep {
 
     pub fn config(&self) -> &PlaneSweepConfig {
         &self.config
+    }
+
+    /// The aggregation's kernel (benches compare them; the same values).
+    pub fn set_sgm_kernel(&mut self, kernel: SgmKernel) {
+        self.sgm_kernel = kernel;
+    }
+
+    pub fn sgm_kernel(&self) -> SgmKernel {
+        self.sgm_kernel
+    }
+
+    /// The line aggregation's pipelines for `planes` planes, made on first
+    /// use.
+    fn ensure_line_kernels(&mut self, planes: usize) -> Result<(), String> {
+        if self.sgm_kernel != SgmKernel::Lines
+            || self.line_kernels.iter().any(|(p, _)| *p == planes)
+        {
+            return Ok(());
+        }
+        let source = format!("{SWEEP}\n{GREY_BUFFER}").replace(
+            "const LINE_LABELS: u32 = 512u;",
+            &format!("const LINE_LABELS: u32 = {planes}u;"),
+        );
+        let kernels: [wgpu::ComputePipeline; 4] = self
+            .gpu
+            .pipelines_checked(
+                "eidos.sweep",
+                &source,
+                &[
+                    "sgm_line_left",
+                    "sgm_line_right",
+                    "sgm_line_down",
+                    "sgm_line_up",
+                ],
+            )?
+            .try_into()
+            .map_err(|_| "four line pipelines")?;
+        self.line_kernels.push((planes, kernels));
+        Ok(())
     }
 
     /// The form of the per-pixel stages.
@@ -822,6 +903,7 @@ impl GpuSweep {
             }
             self.grids(0, &dims, &coarse_calibration, &poses, &normals, None)?;
             let mut profiler = self.profiler.take();
+            self.ensure_line_kernels(dims.planes)?;
             let result = self.encode_second(&mut encoder, 0, &dims, profiler.as_mut(), true);
             self.profiler = profiler;
             result?;
@@ -905,6 +987,16 @@ impl GpuSweep {
 
     fn step_job(&mut self, job: &mut Job) -> Result<(), String> {
         let dims = job.dims;
+        let tick = Instant::now();
+        let kind = matches!(job.stage, Stage::Grid { .. }) as usize;
+        let result = self.step_stage(job, &dims);
+        let ms = tick.elapsed().as_secs_f64() * 1e3;
+        self.cost.step_max_ms[kind] = self.cost.step_max_ms[kind].max(ms);
+        result
+    }
+
+    fn step_stage(&mut self, job: &mut Job, dims: &Dims) -> Result<(), String> {
+        let dims = *dims;
         match job.stage {
             Stage::Bands | Stage::Depth => {}
             Stage::Prep { f } => {
@@ -1002,6 +1094,7 @@ impl GpuSweep {
     /// The second submission: the fine costs, aggregation, pick and
     /// output, and the depth's readback.
     fn second(&mut self, dims: &Dims) -> Result<(), String> {
+        let tick = Instant::now();
         let mut encoder = self
             .gpu
             .device
@@ -1009,15 +1102,25 @@ impl GpuSweep {
                 label: Some("eidos.sweep.second"),
             });
         let mut profiler = self.profiler.take();
+        self.ensure_line_kernels(dims.planes)?;
         let result = self.encode_second(&mut encoder, 1, dims, profiler.as_mut(), false);
         if let Some(p) = profiler.as_mut() {
             p.resolve(&mut encoder);
         }
         self.profiler = profiler;
         result?;
+        let encoded = Instant::now();
         self.gpu.queue.submit([encoder.finish()]);
-        self.readback
-            .start(self.levels[1].out.storage()?, 3 * dims.pixels() * 4)
+        let submitted = Instant::now();
+        let started = self
+            .readback
+            .start(self.levels[1].out.storage()?, 3 * dims.pixels() * 4);
+        self.cost.second_ms = [
+            (encoded - tick).as_secs_f64() * 1e3,
+            (submitted - encoded).as_secs_f64() * 1e3,
+            submitted.elapsed().as_secs_f64() * 1e3,
+        ];
+        started
     }
 
     /// The sweep's depth into `out` once it is ready (as [`PlaneSweep`]'s
@@ -1275,6 +1378,8 @@ impl GpuSweep {
                 fl.params.push(gpu.persistent("eidos.sweep.level", 144)?);
                 fl.grids.push(Tex::default());
                 fl.bands.push(Tex::default());
+                fl.near.push(None);
+                fl.own.push(None);
             }
             for (f, bytes) in level.params_bytes.iter().enumerate() {
                 fl.params[f]
@@ -1391,6 +1496,25 @@ impl GpuSweep {
                 .tex()
                 .write(&tight)
                 .map_err(|e| format!("GPU band upload: {e}"))?;
+            let (near, own) = band_rects(dims, &bands);
+            let ctx = &self.gpu.context;
+            let atlas = dims.atlas();
+            let atlas = (atlas.0 as u32, atlas.1 as u32);
+            for (slot, rects) in [
+                (&mut level.frag.near[f], near),
+                (&mut level.frag.own[f], own),
+            ] {
+                if slot.as_ref().is_none_or(|r| r.capacity() < rects.len()) {
+                    *slot = Some(
+                        FragmentRects::new(ctx, rects.len().next_power_of_two())
+                            .map_err(|e| format!("GPU sweep rects: {e}"))?,
+                    );
+                }
+                slot.as_mut()
+                    .expect("made above")
+                    .write(atlas, &rects)
+                    .map_err(|e| format!("GPU sweep rects: {e}"))?;
+            }
         }
         Ok(bands)
     }
@@ -1646,28 +1770,40 @@ impl GpuSweep {
                     let bands = fl.bands[f].tex();
                     let warp: Vec<&GpuTexture> = fl.warp.iter().map(Tex::tex).collect();
                     let dist: Vec<&GpuTexture> = fl.dist.iter().map(Tex::tex).collect();
-                    // Every group of four planes at once, a cell each in the atlases.
-                    passes
+                    // Every group of four planes at once, a cell each in the
+                    // atlases; only the tiles whose bands meet the group are
+                    // drawn (nothing reads the others).
+                    let near = fl.near[f].as_ref().ok_or("no GPU sweep rects")?;
+                    let own = fl.own[f].as_ref().ok_or("no GPU sweep rects")?;
+                    let err = |what: &'static str| move |e| format!("GPU {what} pass: {e}");
+                    let bound = passes
                         .warp
-                        .encode(
-                            encoder,
+                        .bind(
                             &[fl.grids[f].tex(), fl.grey[1].tex(), fl.grey[2].tex(), bands],
                             &[fparams],
-                            &warp,
                         )
-                        .map_err(|e| format!("GPU warp pass: {e}"))?;
+                        .map_err(err("warp"))?;
+                    passes
+                        .warp
+                        .encode_rects(encoder, &bound, near, &warp, false)
+                        .map_err(err("warp"))?;
                     let mut inputs = warp.clone();
                     inputs.extend([fl.ref_lo.tex(), fl.ref_hi.tex(), bands]);
+                    let bound = passes
+                        .dist
+                        .bind(&inputs, &[fparams])
+                        .map_err(err("distance"))?;
                     passes
                         .dist
-                        .encode(encoder, &inputs, &[fparams], &dist)
-                        .map_err(|e| format!("GPU distance pass: {e}"))?;
+                        .encode_rects(encoder, &bound, near, &dist, false)
+                        .map_err(err("distance"))?;
                     let mut inputs = dist.clone();
                     inputs.push(bands);
+                    let bound = passes.cost.bind(&inputs, &[fparams]).map_err(err("cost"))?;
                     passes
                         .cost
-                        .encode(encoder, &inputs, &[fparams], &[fl.cost.tex()])
-                        .map_err(|e| format!("GPU cost pass: {e}"))?;
+                        .encode_rects(encoder, &bound, own, &[fl.cost.tex()], false)
+                        .map_err(err("cost"))?;
                     let (aw, ah) = dims.atlas();
                     encoder.copy_texture_to_buffer(
                         fl.cost.tex().texture().as_image_copy(),
@@ -1705,15 +1841,28 @@ impl GpuSweep {
                     );
                 }
             }
-            for (i, sgm) in k.sgm.iter().enumerate() {
+            let line_kernels = self
+                .line_kernels
+                .iter()
+                .find(|(p, _)| *p == dims.planes)
+                .map(|(_, k)| k)
+                .filter(|_| self.sgm_kernel == SgmKernel::Lines);
+            for i in 0..4 {
+                let sgm = line_kernels.map_or(&k.sgm[i], |l| &l[i]);
                 let g = bind(gpu, sgm, params, &[(5, tiles), (7, cost), (8, sums)]);
-                // Rows for the horizontal paths, columns for the vertical.
+                // Rows for the horizontal paths, columns for the vertical:
+                // a workgroup a line, or an invocation a line (16 a group).
                 let lines = if i < 2 { dims.h } else { dims.w };
+                let groups = if line_kernels.is_some() {
+                    lines.div_ceil(16)
+                } else {
+                    lines
+                };
                 dispatch(
                     encoder,
                     sgm,
                     &g,
-                    (lines as u32, 1, 1),
+                    (groups as u32, 1, 1),
                     profiler.as_deref_mut(),
                     name("aggregate"),
                 );
@@ -1845,4 +1994,53 @@ fn census_bits(radius: usize) -> u32 {
 
 fn f32_bytes(values: &[f32]) -> Vec<u8> {
     values.iter().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// The atlas rectangles of a family's fragment passes, from its tile bands
+/// (`bands`: lo and hi per tile, row-major): per group of four planes, a
+/// tile's square in the group's cell where the band of the tile (`own`) or
+/// of its 3x3 neighbourhood (`near`) meets the group. A pixel outside them
+/// reads as inactive in every pass, so nothing reads what is not drawn.
+fn band_rects(dims: &Dims, bands: &[[f32; 2]]) -> (Vec<[u32; 4]>, Vec<[u32; 4]>) {
+    let tile = plan::BAND_TILE;
+    let (tx, ty) = (dims.tiles_x, dims.tiles_y);
+    let groups = dims.planes.div_ceil(4);
+    let at = |x: usize, y: usize| bands[y * tx + x];
+    let (mut near, mut own) = (Vec::new(), Vec::new());
+    for y in 0..ty {
+        for x in 0..tx {
+            let [lo, hi] = at(x, y);
+            let (mut nlo, mut nhi) = (f32::INFINITY, f32::NEG_INFINITY);
+            for ny in y.saturating_sub(1)..(y + 2).min(ty) {
+                for nx in x.saturating_sub(1)..(x + 2).min(tx) {
+                    let [l, h] = at(nx, ny);
+                    if l <= h {
+                        nlo = nlo.min(l);
+                        nhi = nhi.max(h);
+                    }
+                }
+            }
+            let (px, py) = (x * tile, y * tile);
+            let (w, h) = (tile.min(dims.w - px), tile.min(dims.h - py));
+            for g in 0..groups {
+                let (first, last) = ((4 * g) as f32, (4 * g + 3) as f32);
+                let rect = || {
+                    let (cx, cy) = (g % dims.atlas_cols, g / dims.atlas_cols);
+                    [
+                        (cx * dims.w + px) as u32,
+                        (cy * dims.h + py) as u32,
+                        w as u32,
+                        h as u32,
+                    ]
+                };
+                if nlo <= nhi && nlo <= last && nhi >= first {
+                    near.push(rect());
+                }
+                if lo <= hi && lo <= last && hi >= first {
+                    own.push(rect());
+                }
+            }
+        }
+    }
+    (near, own)
 }

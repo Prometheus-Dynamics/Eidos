@@ -337,16 +337,18 @@ fn sweep_cpu(input: &Input) -> Output {
     Output::Floats(map.depth)
 }
 
-/// The sweep of an input on the GPU, in `form`.
+/// The sweep of an input on the GPU, in `form`, aggregated by `sgm`.
 #[cfg(feature = "gpu")]
 fn gpu_sweep(
     device: &eidos_daedalus::gpu::GpuDevice,
     input: &Input,
     form: eidos_daedalus::gpu::SweepForm,
+    sgm: eidos_daedalus::gpu::SgmKernel,
 ) -> Output {
     let (config, coarse) = dense_sweep();
     let (reference, neighbours) = views(input);
     let mut gpu = eidos_daedalus::gpu::GpuSweep::new(device, config, form).expect("GPU sweep");
+    gpu.set_sgm_kernel(sgm);
     gpu.submit(
         input.calibration.as_ref().expect("calibration"),
         reference,
@@ -547,10 +549,16 @@ const CASES: &[Case] = &[
         #[cfg(feature = "gpu")]
         gpu: &[
             ("gpu-fragment", |device, input| {
-                gpu_sweep(device, input, eidos_daedalus::gpu::SweepForm::Fragment)
+                use eidos_daedalus::gpu::{SgmKernel, SweepForm};
+                gpu_sweep(device, input, SweepForm::Fragment, SgmKernel::Lanes)
             }),
             ("gpu-compute", |device, input| {
-                gpu_sweep(device, input, eidos_daedalus::gpu::SweepForm::Compute)
+                use eidos_daedalus::gpu::{SgmKernel, SweepForm};
+                gpu_sweep(device, input, SweepForm::Compute, SgmKernel::Lanes)
+            }),
+            ("gpu-fragment-lines", |device, input| {
+                use eidos_daedalus::gpu::{SgmKernel, SweepForm};
+                gpu_sweep(device, input, SweepForm::Fragment, SgmKernel::Lines)
             }),
         ],
     },

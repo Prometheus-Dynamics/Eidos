@@ -126,6 +126,9 @@ impl GpuTsdf {
                 })
             }
         };
+        let mut gathers = gpu
+            .pipelines_checked("eidos.tsdf.gather", gather, &["blocks", "voxels"])?
+            .into_iter();
         Ok(Self {
             gpu: gpu.clone(),
             form,
@@ -133,8 +136,8 @@ impl GpuTsdf {
             pages: Vec::new(),
             fragment,
             pipeline: gpu.pipeline_checked("eidos.tsdf", &compute, "integrate")?,
-            gather_blocks: gpu.pipeline_checked("eidos.tsdf.gather", gather, "blocks")?,
-            gather_voxels: gpu.pipeline_checked("eidos.tsdf.gather", gather, "voxels")?,
+            gather_blocks: gathers.next().expect("blocks"),
+            gather_voxels: gathers.next().expect("voxels"),
             params: gpu.uniform("eidos.tsdf.params", 1152),
             gathered: None,
             piece: None,
