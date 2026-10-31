@@ -30,7 +30,13 @@ pub(crate) fn blur_rows(
                 feature = "x86",
                 any(target_arch = "x86", target_arch = "x86_64")
             ),
-            all(feature = "neon", target_arch = "aarch64")
+            all(
+                feature = "neon",
+                any(
+                    target_arch = "aarch64",
+                    all(target_arch = "arm", target_os = "linux")
+                )
+            )
         ))) {
             if let Some(dst) = dst_frame.try_as_contiguous_visible_plane_mut(0)? {
                 return blur_rows_3x3_clamp_scalar_contiguous(src, dst, luma_ring, luma_tags)
@@ -1025,12 +1031,18 @@ fn horizontal_box_sums_3_native_u16(
         .ok_or(EidosError::InvalidFrameDescriptor {
             reason: "parallel box blur native row is shorter than its visible width",
         })?;
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if super::neon::box_3tap_horizontal_row_u16(data, width, sums) {
         return Ok(());
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -1275,12 +1287,18 @@ fn box_3tap_vertical_row(
             CvBackendKind::ScalarSpecialized
         }
     };
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if super::neon::box_3tap_vertical_row_u16(row0, row1, row2, dst, width) {
-        return vector(CvBackendKind::Neon);
+        return vector(eidos_frame::NEON_BACKEND);
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]

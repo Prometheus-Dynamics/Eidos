@@ -814,10 +814,12 @@ fn exact_yuyv_f32_emboss_uses_ring_only_without_rayon() {
 }
 
 fn expected_cross_sharpen_backend(_width: usize) -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    if _width >= 10 && eidos_core::detected_neon_features().supports(eidos_core::NeonFeature::Neon)
-    {
-        return CvBackendKind::Neon;
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    if _width >= 10 && eidos_frame::neon_ready() {
+        return eidos_frame::NEON_BACKEND;
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     if _width >= 10 && eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
@@ -826,7 +828,10 @@ fn expected_cross_sharpen_backend(_width: usize) -> CvBackendKind {
     #[cfg(all(
         feature = "simd",
         not(any(
-            all(feature = "neon", target_arch = "aarch64"),
+            all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         ))
     ))]

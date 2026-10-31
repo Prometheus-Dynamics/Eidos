@@ -1,7 +1,11 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use core::arch::aarch64::{
+#[cfg(target_arch = "aarch64")]
+use core::arch::aarch64 as neon_arch;
+#[cfg(target_arch = "arm")]
+use eidos_frame::armv7::neon as neon_arch;
+use neon_arch::{
     int16x8_t, uint16x8_t, vaddq_s16, vaddq_u16, vandq_u16, vbicq_u16, vcgtq_u16, vdupq_n_s16,
     vdupq_n_u16, vget_high_u8, vget_low_u8, vld1_u8, vld1q_u8, vld1q_u16, vmovl_u8, vqmovn_u16,
     vqmovun_s16, vreinterpretq_s16_u16, vshlq_n_u16, vshrq_n_u16, vst1_u8, vst1q_u16, vsubq_s16,
@@ -16,7 +20,7 @@ pub(crate) fn cross_sharpen_clamp_row(
     offset: i32,
 ) -> usize {
     let len = row0.len().min(row1.len()).min(row2.len()).min(dst.len());
-    if len < 10 || !(-31_747..=31_492).contains(&offset) {
+    if len < 10 || !(-31_747..=31_492).contains(&offset) || !eidos_frame::neon_ready() {
         return len.min(1);
     }
     unsafe { cross_sharpen_clamp_row_neon(row0, row1, row2, &mut dst[..len], offset as i16) }
@@ -56,12 +60,18 @@ pub(crate) fn horizontal_rows_u8_radius1_radius2(
     radius1: &mut [u16],
     radius2: &mut [u16],
 ) -> bool {
+    if !eidos_frame::neon_ready() {
+        return false;
+    }
     let len = row.len().min(radius1.len()).min(radius2.len());
     unsafe { horizontal_rows_u8_radius1_radius2_neon(&row[..len], radius1, radius2) };
     true
 }
 
 pub(crate) fn horizontal_row_u8_radius2(row: &[u8], out: &mut [u16]) -> bool {
+    if !eidos_frame::neon_ready() {
+        return false;
+    }
     let len = row.len().min(out.len());
     unsafe { horizontal_row_u8_radius2_neon(&row[..len], out) };
     true
@@ -79,6 +89,9 @@ pub(crate) fn dog_combine_1_2_clamp_row(
     l4: &[u16],
     dst: &mut [u8],
 ) -> usize {
+    if !eidos_frame::neon_ready() {
+        return 0;
+    }
     let len = dst
         .len()
         .min(s0.len())
@@ -324,7 +337,7 @@ fn radius2_scalar(row: &[u8], x: usize) -> u16 {
 
 #[inline(always)]
 fn vreinterpretq_u16_s16(value: int16x8_t) -> uint16x8_t {
-    unsafe { core::arch::aarch64::vreinterpretq_u16_s16(value) }
+    unsafe { neon_arch::vreinterpretq_u16_s16(value) }
 }
 
 #[cfg(test)]
@@ -369,6 +382,9 @@ mod tests {
 
     #[test]
     fn neon_horizontal_radius1_radius2_rows_match_scalar_tail_widths() {
+        if !eidos_frame::neon_ready() {
+            return;
+        }
         for width in [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 1920] {
             let row = row(width);
             let mut actual_r1 = vec![0; width];
@@ -387,6 +403,9 @@ mod tests {
 
     #[test]
     fn neon_horizontal_radius2_row_matches_scalar_tail_widths() {
+        if !eidos_frame::neon_ready() {
+            return;
+        }
         for width in [0, 1, 2, 3, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 1920] {
             let row = row(width);
             let mut actual = vec![0; width];
@@ -398,6 +417,9 @@ mod tests {
 
     #[test]
     fn neon_dog_combine_row_matches_scalar_tail_widths() {
+        if !eidos_frame::neon_ready() {
+            return;
+        }
         for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 1920] {
             let s0: Vec<u16> = (0..width).map(|x| ((x * 3 + 5) & 0xff) as u16).collect();
             let s1: Vec<u16> = (0..width).map(|x| ((x * 7 + 9) & 0xff) as u16).collect();

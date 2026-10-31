@@ -373,11 +373,16 @@ fn bilateral_vector_route() -> bool {
     use eidos_core::sync::OnceLock;
     static ROUTE: OnceLock<bool> = OnceLock::new();
     *ROUTE.get_or_init(|| {
-        cfg!(all(feature = "neon", target_arch = "aarch64"))
-            || (cfg!(all(
-                feature = "x86",
-                any(target_arch = "x86", target_arch = "x86_64")
-            )) && crate::lanes::dispatched_lanes().0 >= 32)
+        cfg!(all(
+            feature = "neon",
+            any(
+                target_arch = "aarch64",
+                all(target_arch = "arm", target_os = "linux")
+            )
+        )) || (cfg!(all(
+            feature = "x86",
+            any(target_arch = "x86", target_arch = "x86_64")
+        )) && crate::lanes::dispatched_lanes().0 >= 32)
     })
 }
 

@@ -298,10 +298,13 @@ fn expected_edge_vector_backend(width: usize) -> CvBackendKind {
     expected_lane_rows_backend(width, 1, width.saturating_sub(1))
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 fn expected_sobel_backend(width: usize) -> CvBackendKind {
     if width >= 18 {
-        CvBackendKind::Neon
+        eidos_frame::NEON_BACKEND
     } else {
         CvBackendKind::ScalarSpecialized
     }
@@ -322,7 +325,10 @@ fn expected_sobel_backend(width: usize) -> CvBackendKind {
 #[cfg(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
@@ -332,7 +338,10 @@ fn expected_sobel_backend(width: usize) -> CvBackendKind {
 
 #[cfg(not(any(
     feature = "simd",
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 )))]
 fn expected_sobel_backend(_width: usize) -> CvBackendKind {
@@ -760,10 +769,13 @@ fn expected_yuyv_gradient_backend(kernel: EdgeKernel, width: usize) -> CvBackend
     }
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 fn expected_yuyv_gradient_backend_retained(width: usize) -> CvBackendKind {
     if width >= 18 {
-        CvBackendKind::Neon
+        eidos_frame::NEON_BACKEND
     } else {
         CvBackendKind::ScalarSpecialized
     }
@@ -781,7 +793,10 @@ fn expected_yuyv_gradient_backend_retained(width: usize) -> CvBackendKind {
 #[cfg(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
@@ -795,7 +810,10 @@ fn expected_yuyv_gradient_backend_retained(width: usize) -> CvBackendKind {
 
 #[cfg(not(any(
     feature = "simd",
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 )))]
 fn expected_yuyv_gradient_backend_retained(_width: usize) -> CvBackendKind {

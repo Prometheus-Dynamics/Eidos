@@ -296,7 +296,8 @@ mod tests {
                                 (0..width)
                                     .map(|x| match pattern {
                                         0 => {
-                                            (((x * 97 + r * 131 + width) * 2_654_435_761) >> 11)
+                                            ((x * 97 + r * 131 + width).wrapping_mul(2_654_435_761)
+                                                >> 11)
                                                 as u8
                                         }
                                         1 => {

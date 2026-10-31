@@ -603,7 +603,7 @@ fn non_max_suppression_matches_oracle_for_every_width_orientation_and_threshold(
                 0 => 0,
                 1 => 255,
                 2 | 3 => 128,
-                _ => ((i * 2_654_435_761) >> 13) as u8,
+                _ => (i.wrapping_mul(2_654_435_761) >> 13) as u8,
             })
             .collect();
         let mut magnitude_frame = edge_dst(width as u32, height as u32, 3);

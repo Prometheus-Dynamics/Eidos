@@ -9,7 +9,10 @@ use rayon::prelude::*;
 #[cfg(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
@@ -17,7 +20,10 @@ mod vector;
 #[cfg(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
@@ -364,13 +370,19 @@ fn dog_kernel(
 /// their rows; vector-layer builds note theirs and fall back to this.
 fn dog_ring_backend(width: usize) -> CvBackendKind {
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let _ = width;
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if width >= 8 {
-        return CvBackendKind::Neon;
+        return eidos_frame::NEON_BACKEND;
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
@@ -395,13 +407,19 @@ fn dog_absdiff_backend(width: usize) -> CvBackendKind {
     dog_absdiff_vector_backend()
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 fn dog_absdiff_vector_backend() -> CvBackendKind {
-    CvBackendKind::Neon
+    eidos_frame::NEON_BACKEND
 }
 
 #[cfg(all(
-    not(all(feature = "neon", target_arch = "aarch64")),
+    not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )),
     feature = "x86",
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
@@ -414,7 +432,10 @@ fn dog_absdiff_vector_backend() -> CvBackendKind {
 }
 
 #[cfg(not(any(
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 )))]
 fn dog_absdiff_vector_backend() -> CvBackendKind {
@@ -612,10 +633,16 @@ fn dog_combine_1_2_full_row(
     l4: &[DogSum],
     dst: &mut [u8],
 ) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     let x = super::neon::dog_combine_1_2_clamp_row(s0, s1, s2, l0, l1, l2, l3, l4, dst);
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -623,7 +650,10 @@ fn dog_combine_1_2_full_row(
     #[cfg(all(
         feature = "simd",
         not(any(
-            all(feature = "neon", target_arch = "aarch64"),
+            all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         ))
     ))]
@@ -632,7 +662,10 @@ fn dog_combine_1_2_full_row(
     // these scalar loops, which LLVM auto-vectorizes in `u16` lanes.
     #[cfg(not(any(
         feature = "simd",
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     )))]
     let x = 0;
@@ -788,7 +821,10 @@ fn horizontal_rows_u8_radius1_radius2(
     radius1: &mut [DogSum],
     radius2: &mut [DogSum],
 ) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
         let row_len = width.min(row.len());
         let radius1_len = width.min(radius1.len());
@@ -802,7 +838,10 @@ fn horizontal_rows_u8_radius1_radius2(
         }
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -874,7 +913,10 @@ fn horizontal_row_u8_radius1(row: &[u8], width: usize, out: &mut [DogSum]) {
 }
 
 fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [DogSum]) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     {
         let row_len = width.min(row.len());
         let out_len = width.min(out.len());
@@ -883,7 +925,10 @@ fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [DogSum]) {
         }
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -926,7 +971,10 @@ fn horizontal_row_u8_radius2(row: &[u8], width: usize, out: &mut [DogSum]) {
 #[cfg(not(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 )))]

@@ -171,7 +171,7 @@ mod tests {
                     if x % 3 == 0 {
                         specials[(x / 3 + width) % specials.len()]
                     } else {
-                        let seed = (x * 2_654_435_761 + width) as u32;
+                        let seed = (x.wrapping_mul(2_654_435_761).wrapping_add(width)) as u32;
                         ((seed % 1000) as f32 / 999.0, (seed >> 10) as f32 % 256.0)
                     }
                 })

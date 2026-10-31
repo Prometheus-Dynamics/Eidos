@@ -1,25 +1,38 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
-use core::arch::aarch64::{
+#[cfg(target_arch = "aarch64")]
+use core::arch::aarch64 as neon_arch;
+#[cfg(target_arch = "arm")]
+use eidos_frame::armv7::neon as neon_arch;
+use neon_arch::{
     uint16x8_t, vaddq_u16, vcombine_u16, vdupq_n_u16, vget_high_u8, vget_high_u16, vget_low_u8,
     vget_low_u16, vld1q_u8, vld1q_u16, vld2q_u8, vmovl_u8, vmull_n_u16, vqmovn_u16, vshlq_n_u16,
     vshrn_n_u32, vshrq_n_u16, vst1_u8, vst1q_u16,
 };
 
 pub(crate) fn horizontal_3tap_native_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
+    if !eidos_frame::neon_ready() {
+        return false;
+    }
     let len = width.min(data.len()).min(out.len());
     unsafe { horizontal_3tap_native_row_neon(&data[..len], out) };
     true
 }
 
 pub(crate) fn box_3tap_horizontal_row_u16(data: &[u8], width: usize, out: &mut [u16]) -> bool {
+    if !eidos_frame::neon_ready() {
+        return false;
+    }
     let len = width.min(data.len()).min(out.len());
     unsafe { box_3tap_horizontal_row_u16_neon(&data[..len], out) };
     true
 }
 
 pub(crate) fn horizontal_3tap_yuyv_row(data: &[u8], width: usize, out: &mut [u16]) -> bool {
+    if !eidos_frame::neon_ready() {
+        return false;
+    }
     let len = width.min(data.len() / 2).min(out.len());
     unsafe { horizontal_3tap_yuyv_row_neon(&data[..len * 2], &mut out[..len]) };
     true
@@ -32,6 +45,9 @@ pub(crate) fn gaussian_3tap_vertical_row_u16(
     dst: &mut [u8],
     width: usize,
 ) -> bool {
+    if !eidos_frame::neon_ready() {
+        return false;
+    }
     let len = width
         .min(row0.len())
         .min(row1.len())
@@ -48,6 +64,9 @@ pub(crate) fn box_3tap_vertical_row_u16(
     dst: &mut [u8],
     width: usize,
 ) -> bool {
+    if !eidos_frame::neon_ready() {
+        return false;
+    }
     let len = width
         .min(row0.len())
         .min(row1.len())
@@ -192,9 +211,9 @@ unsafe fn box_3tap_vertical_row_u16_neon(row0: &[u16], row1: &[u16], row2: &[u16
 
 #[inline(always)]
 unsafe fn store_horizontal_3tap_u8x16(
-    left: core::arch::aarch64::uint8x16_t,
-    center: core::arch::aarch64::uint8x16_t,
-    right: core::arch::aarch64::uint8x16_t,
+    left: neon_arch::uint8x16_t,
+    center: neon_arch::uint8x16_t,
+    right: neon_arch::uint8x16_t,
     out: &mut [u16],
     x: usize,
 ) {
@@ -214,9 +233,9 @@ unsafe fn store_horizontal_3tap_u8x16(
 
 #[inline(always)]
 unsafe fn store_box_3tap_u8x16(
-    left: core::arch::aarch64::uint8x16_t,
-    center: core::arch::aarch64::uint8x16_t,
-    right: core::arch::aarch64::uint8x16_t,
+    left: neon_arch::uint8x16_t,
+    center: neon_arch::uint8x16_t,
+    right: neon_arch::uint8x16_t,
     out: &mut [u16],
     x: usize,
 ) {
@@ -289,6 +308,9 @@ mod tests {
 
     #[test]
     fn neon_horizontal_3tap_native_row_matches_scalar_tail_widths() {
+        if !eidos_frame::neon_ready() {
+            return;
+        }
         for width in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1920] {
             let row = data(width);
             let mut actual = vec![0; width];
@@ -299,6 +321,9 @@ mod tests {
 
     #[test]
     fn neon_box_3tap_horizontal_row_matches_scalar_tail_widths() {
+        if !eidos_frame::neon_ready() {
+            return;
+        }
         for width in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1920] {
             let row = data(width);
             let mut actual = vec![0; width];
@@ -309,6 +334,9 @@ mod tests {
 
     #[test]
     fn neon_horizontal_3tap_yuyv_row_matches_scalar_tail_widths() {
+        if !eidos_frame::neon_ready() {
+            return;
+        }
         for width in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1920] {
             let luma = data(width);
             let mut row = vec![0u8; width * 2];
@@ -324,6 +352,9 @@ mod tests {
 
     #[test]
     fn neon_gaussian_3tap_vertical_row_matches_scalar_tail_widths() {
+        if !eidos_frame::neon_ready() {
+            return;
+        }
         for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 1920] {
             let row0: Vec<u16> = (0..width).map(|x| ((x * 3 + 7) & 0xff) as u16).collect();
             let row1: Vec<u16> = (0..width).map(|x| ((x * 5 + 11) & 0xff) as u16).collect();
@@ -345,6 +376,9 @@ mod tests {
 
     #[test]
     fn neon_box_3tap_vertical_row_matches_scalar_tail_widths() {
+        if !eidos_frame::neon_ready() {
+            return;
+        }
         for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 1920] {
             let row0: Vec<u16> = (0..width).map(|x| ((x * 53 + 7) % 766) as u16).collect();
             let row1: Vec<u16> = (0..width).map(|x| ((x * 97 + 11) % 766) as u16).collect();

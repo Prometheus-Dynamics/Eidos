@@ -216,7 +216,10 @@ fn gaussian_radius_one_scalar_fenceposts_match_oracle_for_all_formats_and_stride
 #[cfg(not(any(
     feature = "simd",
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-    all(feature = "neon", target_arch = "aarch64")
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )
 )))]
 #[test]
 fn gaussian_radius_one_contiguous_row_pairs_match_oracle_across_layout_transitions() {
@@ -798,7 +801,7 @@ fn gaussian_auto_fallback_keeps_serial_three_row_ring_below_gate() {
 
 #[cfg(all(feature = "rayon", feature = "neon", target_arch = "aarch64"))]
 fn expected_gaussian_3x3_backend() -> CvBackendKind {
-    CvBackendKind::Neon
+    eidos_frame::NEON_BACKEND
 }
 
 #[cfg(all(
@@ -820,7 +823,10 @@ fn expected_gaussian_3x3_backend() -> CvBackendKind {
 #[cfg(all(
     feature = "rayon",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]

@@ -71,7 +71,13 @@ pub(crate) fn gaussian_blur_rows(
                 feature = "x86",
                 any(target_arch = "x86", target_arch = "x86_64")
             ),
-            all(feature = "neon", target_arch = "aarch64")
+            all(
+                feature = "neon",
+                any(
+                    target_arch = "aarch64",
+                    all(target_arch = "arm", target_os = "linux")
+                )
+            )
         )));
         horizontal_tags.clear();
         horizontal_tags.resize(3, usize::MAX);
@@ -711,7 +717,13 @@ pub(crate) fn gaussian_blur_rows_3x3_separable_clamp_u16(
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ),
-        all(feature = "neon", target_arch = "aarch64")
+        all(
+            feature = "neon",
+            any(
+                target_arch = "aarch64",
+                all(target_arch = "arm", target_os = "linux")
+            )
+        )
     ))) {
         let _ = (horizontal_sums.len(), horizontal_tags.len());
         return gaussian_blur_rows_3x3_clamp_scalar_blocks(
@@ -1274,12 +1286,18 @@ fn add_atomic_elapsed(total: &AtomicU64, started: Option<Instant>) {
 }
 
 fn gaussian_3tap_horizontal_native_row(data: &[u8], width: usize, out: &mut [u16]) {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if super::neon::horizontal_3tap_native_row(data, width, out) {
         return;
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -1297,12 +1315,18 @@ fn gaussian_3tap_vertical_row(
     width: usize,
 ) {
     let note = |backend| eidos_frame::backend_tally::note(backend, width);
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     if super::neon::gaussian_3tap_vertical_row_u16(row0, row1, row2, dst, width) {
-        return note(CvBackendKind::Neon);
+        return note(eidos_frame::NEON_BACKEND);
     }
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -1350,13 +1374,19 @@ pub(crate) fn ensure_gaussian_3tap_row_u16(
             gaussian_3tap_horizontal_native_row(row.data(), width, out);
         }
         LumaSourceKind::Yuyv => {
-            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            #[cfg(all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ))]
             if super::neon::horizontal_3tap_yuyv_row(row.data(), width, out) {
                 horizontal_tags[slot] = y;
                 return Ok(());
             }
             #[cfg(all(
-                not(all(feature = "neon", target_arch = "aarch64")),
+                not(all(
+                    feature = "neon",
+                    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+                )),
                 feature = "x86",
                 any(target_arch = "x86", target_arch = "x86_64")
             ))]

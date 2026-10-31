@@ -578,10 +578,16 @@ pub(crate) fn cross_sharpen_luma_slices(
 
 /// The backend of the cross-sharpen interior rows this build compiles.
 fn cross_sharpen_rows_backend() -> CvBackendKind {
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
-    return CvBackendKind::Neon;
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
+    return eidos_frame::NEON_BACKEND;
+    #[cfg(all(
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -589,7 +595,10 @@ fn cross_sharpen_rows_backend() -> CvBackendKind {
     #[cfg(all(
         feature = "simd",
         not(any(
-            all(feature = "neon", target_arch = "aarch64"),
+            all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         ))
     ))]
@@ -614,10 +623,16 @@ pub(crate) fn write_cross_sharpen_luma_row(
     }
     dst[0] = cross_sharpen_luma_slices(a, b, c, 0, 0, width.min(2) - 1, offset);
     let end = width.saturating_sub(1);
-    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[cfg(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ))]
     let mut x = crate::edges::neon::cross_sharpen_clamp_row(a, b, c, dst, offset);
     #[cfg(all(
-        not(all(feature = "neon", target_arch = "aarch64")),
+        not(all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        )),
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ))]
@@ -625,14 +640,20 @@ pub(crate) fn write_cross_sharpen_luma_row(
     #[cfg(all(
         feature = "simd",
         not(any(
-            all(feature = "neon", target_arch = "aarch64"),
+            all(
+                feature = "neon",
+                any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+            ),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
         ))
     ))]
     let mut x =
         eidos_frame::row_kernels::simd::cross_sharpen_3x3_u8_clamp_interior(a, b, c, dst, offset);
     #[cfg(not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
         feature = "simd"
     )))]
@@ -649,7 +670,10 @@ pub(crate) fn write_cross_sharpen_luma_row(
 }
 
 #[cfg(not(any(
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
     feature = "simd"
 )))]

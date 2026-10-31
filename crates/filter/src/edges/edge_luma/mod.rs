@@ -257,21 +257,27 @@ fn edge_luma_backend(
     edge_vector_backend(config, source, width)
 }
 
-#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
 fn edge_vector_backend(
     _config: EdgeConfig,
     _source: LumaSourceKind,
     width: usize,
 ) -> CvBackendKind {
     if width >= 18 {
-        CvBackendKind::Neon
+        eidos_frame::NEON_BACKEND
     } else {
         CvBackendKind::ScalarSpecialized
     }
 }
 
 #[cfg(all(
-    not(all(feature = "neon", target_arch = "aarch64")),
+    not(all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    )),
     feature = "x86",
     any(target_arch = "x86", target_arch = "x86_64")
 ))]
@@ -309,7 +315,10 @@ fn edge_vector_backend(config: EdgeConfig, source: LumaSourceKind, width: usize)
 #[cfg(all(
     feature = "simd",
     not(any(
-        all(feature = "neon", target_arch = "aarch64"),
+        all(
+            feature = "neon",
+            any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+        ),
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
     ))
 ))]
@@ -328,7 +337,10 @@ fn edge_vector_backend(config: EdgeConfig, _source: LumaSourceKind, width: usize
 
 #[cfg(not(any(
     feature = "simd",
-    all(feature = "neon", target_arch = "aarch64"),
+    all(
+        feature = "neon",
+        any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+    ),
     all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
 )))]
 fn edge_vector_backend(

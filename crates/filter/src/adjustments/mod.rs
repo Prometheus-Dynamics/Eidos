@@ -116,7 +116,7 @@ pub(crate) fn apply_luma_lut_in_place(
     validate_writable(frame.as_frame_mut())?;
     let vector = matches!(
         crate::lanes::dispatched_lanes().1,
-        CvBackendKind::X86Avx2 | CvBackendKind::Neon
+        CvBackendKind::X86Avx2 | eidos_frame::NEON_BACKEND
     );
     // A table lookup per byte costs several compares, so the lookup takes
     // the automatic policy: at 640x480 it ran 1.6x faster on four Rayon
@@ -174,7 +174,13 @@ pub(crate) const STRETCH_ON_VECTOR_LAYER: bool = cfg!(any(
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ),
-    all(feature = "neon", target_arch = "aarch64")
+    all(
+        feature = "neon",
+        any(
+            target_arch = "aarch64",
+            all(target_arch = "arm", target_os = "linux")
+        )
+    )
 ));
 
 /// Stretches every row in place with the exact affine, returning the executor
