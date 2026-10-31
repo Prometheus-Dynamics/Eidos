@@ -1,6 +1,6 @@
 # TODO
 
-## Next release (1.0.1)
+## Next release (1.0.0)
 
 The feature freeze of 2026-10-27, plus the hardware and GPU additions of 2026-10-30.
 Nothing else is added for this release.
@@ -22,11 +22,6 @@ Board-gated items are marked **[board: name]**.
   - Why: the CM5 keyframe is about 700 ms of CPU, roughly one keyframe every 4 s at a 2 ms budget.
   - Done when: `dense_map_node_bench` on the CM5 at the shipped config shows at least 3 times the keyframes per second of dev 4b5d5dc2, with the dense quality gate holding (synth accuracy and completeness, and mesh deltas on the recording).
   - Blocked by: the GPU dense sweep and TSDF (section 2) **[board: CM5]**.
-- **aruco `detect_luma` without the frame copy** (follow-up to BorrowedLuma)
-  - Why: the tracked detect path copies the luma frame; it is about 43 M instructions per 2 frames under qemu.
-  - Done when: the tracked signature stays at 3541/3501/150, the JSONL is byte-identical, and HeliOS still compiles.
-  - Blocked by: nothing (in progress).
-
 ### 2. Hardware support and GPU
 
 - **live_map map-guided tracking front end**
@@ -89,19 +84,38 @@ Board-gated items are marked **[board: name]**.
   - Why: per-camera CPU and RAM figures decide the product tiers. The RK3562 and RK3566 are in-order Cortex-A55 cores, and the NEON kernels were tuned on the A76.
   - Done when: per-frame timing and RAM figures exist for each module on the CI dev board.
   - Blocked by: **[board: Rockchip]**.
-- **Flame (RV1106G2)**
-  - Why: it is a 32-bit Cortex-A7 (armv7) target. The current NEON kernels are aarch64 only.
-  - Done when: an armv7 build passes its tests under qemu with the portable path, and the decision on armv7 NEON is recorded.
-  - Blocked by: a user decision on the armv7 NEON scope **[board: Flame]**.
+- **Full backend coverage across every SIMD backend**
+  - Why: user decision (2026-10-30). No half implementations: every op with a SIMD kernel on one arch gets one on the others where the hardware allows (scalar, x86 SIMD, aarch64 NEON, armv7 NEON, RVV, GPU).
+  - Done when:
+    - the conformance harness lists every op against every backend, each cell either passing or marked impossible with a reason;
+    - the benches route matrix has no `gap` cells.
+  - Blocked by: the conformance harness (GPU M0).
+- **armv7 NEON backend for Flame (RV1106G2, Cortex-A7)**
+  - Why: Flame is a 32-bit armv7 target, and the current NEON kernels are aarch64 only. It is in this release (user decision 2026-10-30).
+  - Done when:
+    - the armv7 build passes its tests under qemu-arm with NEON on and off;
+    - the kernels match scalar in the conformance harness;
+    - the tracked aruco signature is unchanged;
+    - per-frame timing is measured on Flame.
+  - Blocked by: nothing for the build and kernels **[board: Flame]** for timing.
+- **CM5 speed sweep for tag detection**
+  - Why: to predict tag-detection speed on weaker cores (A55, A53, A7, C908) before the boards exist.
+  - Done when: Raze #1 at 1280x800 with tags in view gives per-frame p50 and p99 for:
+    - NEON on vs scalar;
+    - CPU pinned at about 1.0, 1.5 and 2.4 GHz (cpufreq);
+    - tracked vs full search;
+    - 1 thread.
+    It also gives a model, ms per frame ≈ f(clock, SIMD, search mode), written down and applied to the A55, A53, A7 and C908 targets.
+  - Blocked by: **[board: CM5]** (Raze #1 is back after the SystemCore power cycle).
 
 ### 3. Release mechanics
 
 - **Version**
-  - Why: dev is 1.0.1-dev, and only PATCH moves in dev.
-  - Done when: `version` reads 1.0.1 in the workspace and every crate at release, with no `version=` on the Daedalus or Styx git deps.
+  - Why: the release is Eidos 1.0.0 (user decision 2026-10-30). Dev reads 1.0.1-dev today.
+  - Done when: `version` reads 1.0.0 in the workspace and every crate at release, with no `version=` on the Daedalus or Styx git deps.
   - Blocked by: sections 1 and 2.
 - **CHANGELOG**
-  - Done when: the Unreleased section becomes `[1.0.1]` with the date, and every entry carries its measured numbers.
+  - Done when: the Unreleased section becomes `[1.0.0]` with the date, and every entry carries its measured numbers.
   - Blocked by: sections 1 and 2.
 - **Gates**
   - Done when:
@@ -116,8 +130,8 @@ Board-gated items are marked **[board: name]**.
   - Done when: the public-API audit (the 2026-10-29 method) is rerun with no new duplicates, and HeliOS compiles against the release commit.
   - Blocked by: sections 1 and 2.
 - **Merge and tag**
-  - Done when: dev is merged to main and tagged `v1.0.1`.
-  - Blocked by: everything above, and a user go-ahead.
+  - Done when: dev is merged to main and tagged `v1.0.0`, once the whole feature push is done.
+  - Blocked by: everything above.
 
 ## Backlog
 
