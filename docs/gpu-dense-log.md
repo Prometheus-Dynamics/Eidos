@@ -590,3 +590,46 @@ sized by time rather than 64 blocks; let keyframes' sweeps run while a mesh load
   4, late frames 0 / 0; vision core per keyframe 625 / 94 ms; setup tick 0.3 / 31.8 ms; GPU
   creations after the setup 0. (The CPU run varies with its keyframe choice: the run before gave
   p99 4.38, max 7.98, latency 222.) The offload gate holds on x86; the board decides (v3d13b).
+
+### Board (v3d13b, 700 frames) and round 10b
+
+- **v3d13b** (CPU / GPU, two runs each): p99 3.00-3.06 / 3.29-3.44 ms, max 8.55-8.93 / 7.93-8.63,
+  over 8.33 ms 2 / 0-1, latency 315 / 254 ticks, vision core per keyframe 582-632 / 152-154 ms,
+  creations after the setup 0 (round-9 behaviour: 90), setup 209-217 ms, flush 2.1-2.3 s (round-9
+  behaviour 6.7 s); depth delivered in the live frames 2 / 1.
+- **v3d14, the whole recording** (2042 frames, real time, from the board's eMMC; CPU / GPU, two
+  runs): depth delivered 6 / 5 (0.35 / 0.29 per s), mesh 5-6 / 6-7, latency p50 377-387 / 324-328
+  ticks, p99 2.96-3.09 / 3.49-3.75 ms, max 8.47-8.52 / 8.84-9.05, over 4 ms 3-5 / 17-18, over 8.33
+  ms 1 / 3, vision core per keyframe 677-726 / 170-179 ms, flush 1.4-1.75 / 2.6-3.1 s, setup 217-256
+  ms. The gate fails on delivered depth and the tail. The GPU's ticks over 4 ms: the update's
+  encode (3.1-4.0 ms, one unit), the mesh emit ticks (5.8-9.0 ms outside the timed stages),
+  mesh-load steps (3.5-5.4 ms), one fill step (6.3 ms, also on the CPU path).
+- **Round 10b** (every change behind a flag; the same output where noted):
+  - the update's pages encoded a page a poll, then submitted a page a poll
+    (`EIDOS_GPU_SPLIT_SUBMIT=0`: one step); carving 128 blocks a unit (was 1024: the 4-5 ms walk
+    steps, on both paths; the same mesh);
+  - the update's inputs (image, greys, visits, bounds, read lists) and the sweep's grids written in
+    place in host-mapped memory (`EIDOS_GPU_MAPPED_UPLOADS=0`); on v3dv `write_buffer` was 6x
+    slower than `write_mapped`;
+  - the mesh load's reads packed into Daedalus 602b14b's host-cached memory and read in place
+    (`EIDOS_GPU_MAPPED_READS=0`: staging; 16 MiB 3.6 against 13.1 ms on the CM5), pieces sized by
+    the whole step including the next piece's packing, to 0.8 ms, at most doubling, up to 1024
+    blocks;
+  - the emitted mesh packed into presized buffers (the per-word packing was the emit ticks' likely
+    cost on the A76; the same bytes, digest test);
+  - hidden growth found and removed: the read lists and the fallback gather buffer grew through
+    `ensure_size`, which the audit did not count; both are made at their most at warm-up, and the
+    audit counts grown buffers;
+  - `EIDOS_GPU_SPACING_TIME=0` keeps the one-keyframe queue but spaces keyframes at the CPU's rate
+    (for the delivered-depth question).
+- **Frame import** (`gpu-dmabuf` feature, `EIDOS_GPU_FRAME_IMPORT=1`, off; written, untested on
+  board): on a keyframe's own tick its camera frame is imported from its dmabuf
+  (`GpuFrameImports`), halved twice on the GPU with the CPU's rounding into the sweep's reference,
+  and copied into the reference texture at its submission; the lease is released once the halving
+  is done (a tick later). The copy path stays for everything else.
+  - **Ceiling: about 0.2 ms per keyframe** on the CM5 (the reference's upload, 36 grey uploads of
+    1.22 MB took 1.23 ms over 6 keyframes in v3d12a). The CPU still halves every frame (the kept
+    window, keyframe selection, the volume's greys), so nothing more is to be had here.
+  - x86: `dense_map_node_bench --dmabuf 1` feeds frames from `/dev/dma_heap/system`;
+    `EIDOS_GPU_FRAME_IMPORT_CHECK=1` compares each imported reference with the CPU's half: 0 of
+    64000 pixels differ on RADV (4 keyframes) and lavapipe; no creation after the setup.
