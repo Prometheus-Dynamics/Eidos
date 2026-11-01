@@ -26,7 +26,8 @@
 //! engine Daedalus's disk pipeline cache in DIR (loaded at start, saved as it
 //! grows); the summary reports `first_tick_ms` and the cache's status.
 //!
-//! The frames are read strictly in order, so an input can be a FIFO (give
+//! The frames are read ahead on a thread (16 frames, so the input's I/O
+//! stays out of the tick loop) and strictly in order, so an input can be a FIFO (give
 //! `--frames` then). `--realtime 1` paces the ticks at the frame period of
 //! wall time (`late_frames` counts the live ticks that started over a frame
 //! late), so work the node defers to later ticks is measured as a camera
@@ -572,8 +573,34 @@ fn main() -> Result<(), BoxError> {
         .map(|p| File::open(p).map(BufReader::new))
         .collect::<Result<_, _>>()?;
     let frame_bytes = width * height;
-    let mut reader = 0;
     let mut pixels = vec![0u8; frame_bytes];
+    // The input read ahead on its own thread (up to `READ_AHEAD` frames), so
+    // a slow disk (a 2 GB recording past the page cache on eMMC) stays out
+    // of the tick loop, as a camera's frames would. Buffers come back for
+    // reuse; the channel closes at the input's end.
+    const READ_AHEAD: usize = 16;
+    let (frames_tx, frames_rx) = std::sync::mpsc::sync_channel::<Vec<u8>>(READ_AHEAD);
+    let (spare_tx, spare_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+    let input_frames = args.frames;
+    std::thread::spawn(move || {
+        let mut reader = 0;
+        for _ in 0..input_frames {
+            let mut buf = spare_rx
+                .try_recv()
+                .unwrap_or_else(|_| vec![0u8; frame_bytes]);
+            let mut got = false;
+            while reader < readers.len() {
+                if readers[reader].read_exact(&mut buf).is_ok() {
+                    got = true;
+                    break;
+                }
+                reader += 1;
+            }
+            if !got || frames_tx.send(buf).is_err() {
+                break;
+            }
+        }
+    });
 
     let mut tick_ms = Vec::new();
     let mut last_mesh: Option<(u64, u64, u64)> = None;
@@ -636,12 +663,9 @@ fn main() -> Result<(), BoxError> {
     let mut keyframes_csv = String::from("key_frame,done_frame,frames_late,ms_late\n");
     while frame_index < args.frames {
         let mut got = false;
-        while reader < readers.len() {
-            if readers[reader].read_exact(&mut pixels).is_ok() {
-                got = true;
-                break;
-            }
-            reader += 1;
+        if let Ok(buf) = frames_rx.recv() {
+            let _ = spare_tx.send(std::mem::replace(&mut pixels, buf));
+            got = true;
         }
         if !got {
             // Once nothing is queued, 40 more ticks let the mesh come due.

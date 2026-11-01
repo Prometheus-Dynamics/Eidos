@@ -181,6 +181,9 @@ fn load_adaptive() -> bool {
     *ON.get_or_init(|| std::env::var("EIDOS_DENSE_LOAD_PIECE").map_or(true, |v| v != "fixed"))
 }
 
+/// Blocks whose read-back voxels a push drops (see `voxels_to_drop`).
+const DROP_BLOCKS: usize = 2048;
+
 /// Whether a keyframe's sweep and fill run while a mesh job's GPU load is
 /// in flight (`EIDOS_DENSE_LOAD_OVERLAP=0` makes keyframes wait for the
 /// whole mesh job, as before; on by default).
@@ -1286,6 +1289,9 @@ pub struct DenseMapper {
     mesh_waiting: bool,
     /// The GPU setup's time, ms (0 until it ran; see `gpu_setup`).
     setup_ms: f64,
+    /// The voxels a mesh read back are still being dropped, a step a push
+    /// (`DROP_BLOCKS` blocks each).
+    voxels_to_drop: bool,
 }
 
 /// A submap's frame and pose. `anchor` is the submap's local frame: its
@@ -1515,6 +1521,7 @@ impl DenseMapper {
             frame_ms: 0.0,
             mesh_waiting: false,
             setup_ms: 0.0,
+            voxels_to_drop: false,
         })
     }
 
@@ -1819,6 +1826,11 @@ impl DenseMapper {
     ) -> Result<PushReport, String> {
         let frame = self.frames;
         self.frames += 1;
+        if self.voxels_to_drop {
+            let tick = std::time::Instant::now();
+            self.voxels_to_drop = !self.volume.drop_voxels_step(DROP_BLOCKS);
+            stage_trace(&"mesh drop voxels (step)", tick);
+        }
         #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.release_frame();
@@ -2159,6 +2171,10 @@ impl DenseMapper {
                 self.finish(*job, t_ns);
                 report.processed += 1;
             }
+        }
+        // Whatever a mesh read back is dropped now (no later push).
+        if std::mem::take(&mut self.voxels_to_drop) {
+            while !self.volume.drop_voxels_step(usize::MAX) {}
         }
         self.count_work(&report, &mut counted);
         report.wait_ms += std::mem::take(&mut self.load_wait_ms);
@@ -2692,6 +2708,10 @@ impl DenseMapper {
         let load = match self.gpu_load.as_mut() {
             Some(load) => load,
             None => {
+                // A load writes voxels: the last mesh's are dropped first.
+                if std::mem::take(&mut self.voxels_to_drop) {
+                    while !self.volume.drop_voxels_step(usize::MAX) {}
+                }
                 let mut load = Box::new(std::mem::take(&mut self.gpu_reads));
                 load.offsets.clear();
                 load.entry = 0;
@@ -2798,8 +2818,11 @@ impl DenseMapper {
             } else {
                 load.piece
             };
+            // A step over a millisecond halves the piece at least: the
+            // volume grows, and the cost per byte with it, late in a run.
+            let cap = if took > 1.0 { last / 2 } else { 2 * last };
             load.piece = ((done_bytes as f64 * LOAD_TARGET_MS / took) as usize)
-                .min(2 * last)
+                .min(cap)
                 .clamp(16 * block, crate::gpu::GATHER_MAX_BLOCKS * block);
         }
         Ok(LoadStep::Waiting)
@@ -2933,7 +2956,9 @@ impl DenseMapper {
             if job.stage == MeshStage::Done {
                 // With the voxels on the GPU the ones read back go again.
                 if self.volume_on_gpu() {
-                    self.volume.drop_voxels();
+                    // Dropped a step a push (see `push`): at once it was a
+                    // several-millisecond emit tick on the A76.
+                    self.voxels_to_drop = true;
                 }
                 if job.kind == MeshKind::Emit {
                     self.dirty = false;
@@ -3439,6 +3464,7 @@ pub fn dense_map_tick(
     };
     let frame_index = mapper.frames() - 1;
 
+    let outputs_tick = std::time::Instant::now();
     let chunks = mapper.take_chunks();
     let transforms = mapper.take_transforms();
     let mut mesh_out = None;
@@ -3484,6 +3510,7 @@ pub fn dense_map_tick(
         })
     });
 
+    stage_trace(&"node outputs (mesh, chunks, transforms)", outputs_tick);
     let mut depth_out = None;
     if let Some((preview_frame, w, h)) = mapper.take_preview(&mut state.preview) {
         let out = state.depths.fill(

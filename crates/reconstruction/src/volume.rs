@@ -303,6 +303,19 @@ impl TsdfVolume {
         self.grey_weight.drop_pages();
     }
 
+    /// [`drop_voxels`](Self::drop_voxels) a step at a time: up to `max`
+    /// written blocks' voxels per call; true once all are dropped. Nothing
+    /// may write voxels until it is done.
+    pub fn drop_voxels_step(&mut self, max: usize) -> bool {
+        let done = [
+            self.tsdf.drop_pages_step(max),
+            self.weight.drop_pages_step(max),
+            self.grey.drop_pages_step(max),
+            self.grey_weight.drop_pages_step(max),
+        ];
+        done.iter().all(|&d| d)
+    }
+
     /// The blocks within `rings` blocks of `blocks` (each block's 26
     /// neighbours, `rings` times), `blocks` included, each once.
     pub fn grow_blocks(&self, blocks: &[u32], rings: usize) -> Vec<u32> {

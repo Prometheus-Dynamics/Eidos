@@ -33,6 +33,8 @@ pub(crate) struct Paged<T> {
     shift: u32,
     /// A page of `fill`, for range reads of a missing page (lazy only).
     fill_page: Vec<T>,
+    /// Where a stepped drop ([`Paged::drop_pages_step`]) is.
+    drop_at: usize,
 }
 
 impl<T: Copy> Paged<T> {
@@ -44,6 +46,7 @@ impl<T: Copy> Paged<T> {
             lazy: false,
             shift: PAGE_LEN.trailing_zeros(),
             fill_page: Vec::new(),
+            drop_at: 0,
         }
     }
 
@@ -81,6 +84,25 @@ impl<T: Copy> Paged<T> {
     /// Drops every page (a lazy store's voxels, once read).
     pub(crate) fn drop_pages(&mut self) {
         self.pages.fill(None);
+        self.drop_at = 0;
+    }
+
+    /// Drops up to `max` pages, from where the last call stopped; true once
+    /// every page is dropped (a mesh's reads free thousands of one-block
+    /// pages: a few milliseconds at once on the A76).
+    pub(crate) fn drop_pages_step(&mut self, max: usize) -> bool {
+        let mut dropped = 0;
+        while self.drop_at < self.pages.len() && dropped < max {
+            if self.pages[self.drop_at].take().is_some() {
+                dropped += 1;
+            }
+            self.drop_at += 1;
+        }
+        if self.drop_at >= self.pages.len() {
+            self.drop_at = 0;
+            return true;
+        }
+        false
     }
 
     pub(crate) fn clear(&mut self) {
