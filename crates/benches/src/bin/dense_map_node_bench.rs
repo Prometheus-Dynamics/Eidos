@@ -926,7 +926,11 @@ fn main() -> Result<(), BoxError> {
         "late_frames": late_frames,
         "keyframes_submitted": live.arrived,
         "keyframes_processed": live.processed,
+        // Depth outputs are capped by the config's `depth_hz` (at most that
+        // many a second, after a keyframe): a limiter's count, not the
+        // sweep's rate. `keyframes_processed` is the delivered dense work.
         "depth_delivered": live.depth,
+        "depth_hz_cap": eidos_daedalus::dense::DenseConfig::default().depth_hz,
         "mesh_delivered": live.mesh,
         "depth_latency_ticks_p50": pct(&live.latency, 0.5),
         "depth_latency_ticks_p99": pct(&live.latency, 0.99),
