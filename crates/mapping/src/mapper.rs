@@ -6469,6 +6469,9 @@ const CELL_OPEN_FRAMES: usize = 300;
 /// the table.
 const COMPACT_MIN: usize = 512;
 
+/// The farthest a point may settle from the camera (see `budget_points`).
+const FAR_POINT_M: f64 = 8.0;
+
 /// A region's side: its cells share one level (see `budget_points`).
 const REGION_M: f64 = 0.64;
 
@@ -6517,7 +6520,8 @@ fn budget_cell(p: Point3, level: u8) -> u64 {
 /// least-observed point that nothing uses (an invalid one first; on ties the
 /// one not shown, then the oldest). So the first visit keeps its density and a
 /// region seen again and again keeps a fixed number of points. A loaded map's
-/// points are never evicted. An evicted point that was shown is removed from
+/// points are never evicted, and a point settling farther than `FAR_POINT_M`
+/// from the camera is dropped. An evicted point that was shown is removed from
 /// the consumer's map; once enough slots are dead they are freed
 /// (`free_dead_points`).
 fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Result<(), BoxError> {
@@ -6567,6 +6571,23 @@ fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Resu
         let q = points[i].p;
         let t = pose.translation;
         let depth = ((q.x - t.x).powi(2) + (q.y - t.y).powi(2) + (q.z - t.z).powi(2)).sqrt();
+        // A point settling farther than `FAR_POINT_M` from the camera is
+        // dropped: at that depth its triangulation is mostly the error of
+        // the ray directions, and such points scatter into new cells on
+        // every visit.
+        if depth > FAR_POINT_M {
+            let q = &mut points[i];
+            *dead += 1;
+            dying.push(i as u32);
+            q.valid = false;
+            q.confident = false;
+            q.promoted = false;
+            if reported[i] {
+                delta.removed_point_ids.push(q.id);
+                reported[i] = false;
+            }
+            continue;
+        }
         let level = *regions
             .entry(region_key(q))
             .or_insert_with(|| budget_level(depth));

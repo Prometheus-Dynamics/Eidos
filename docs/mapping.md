@@ -53,8 +53,9 @@ The live mapper's memory stays bounded where the camera revisits ground:
   settles into a cell of space. Cells are sized by depth (about 64 px at the
   distance of the first point settled in their 0.64 m region) and keep the
   points their first visit left (at most 16, at least 2); a later point
-  settling into a full cell evicts the least-observed one nothing uses. A
-  loaded map's points are never evicted. Point ids stay stable
+  settling into a full cell evicts the least-observed one nothing uses; a
+  point settling more than 8 m from the camera is dropped. A loaded map's
+  points are never evicted. Point ids stay stable
   (`PointRecord::id`, the deltas' ids) while the point table is closed up.
   `LiveMapper::sizes` reports what the mapper holds.
 - Poses: the mapper keeps every frame's pose and covariance for the window's
