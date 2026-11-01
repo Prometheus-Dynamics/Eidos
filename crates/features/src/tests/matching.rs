@@ -245,3 +245,23 @@ fn descriptor_bytes_round_trip() {
     assert_eq!(odd.words(), &[0x05_0403_0201]);
     assert!(odd.push_bytes(&[1, 2]).is_err());
 }
+
+#[test]
+fn retain_rows_keeps_the_chosen_rows_in_order() {
+    let rows = binary(7, 32, 11, None, 0);
+    let mut set = pack(&rows);
+    set.retain_rows(|r| r % 3 != 1);
+    let kept: Vec<&Vec<u8>> = rows
+        .iter()
+        .enumerate()
+        .filter(|(r, _)| r % 3 != 1)
+        .map(|(_, b)| b)
+        .collect();
+    assert_eq!(set.len(), kept.len());
+    assert_eq!(set.words().len(), kept.len() * set.words_per_row());
+    let mut out = [0u8; 32];
+    for (r, want) in kept.iter().enumerate() {
+        set.row_bytes(r, &mut out);
+        assert_eq!(&out[..], &want[..]);
+    }
+}

@@ -148,6 +148,23 @@ impl BinaryDescriptors {
         Ok(())
     }
 
+    /// Keeps the rows for which `keep(index)` is true, in order, in place
+    /// (the allocation is kept).
+    pub fn retain_rows(&mut self, mut keep: impl FnMut(usize) -> bool) {
+        let w = self.words_per_row;
+        let mut kept = 0;
+        for r in 0..self.rows {
+            if keep(r) {
+                if kept != r {
+                    self.words.copy_within(r * w..(r + 1) * w, kept * w);
+                }
+                kept += 1;
+            }
+        }
+        self.rows = kept;
+        self.words.truncate(kept * w);
+    }
+
     /// Appends a zeroed row and returns it for the caller to fill.
     pub(crate) fn push_zeroed(&mut self) -> &mut [u64] {
         let start = self.words.len();

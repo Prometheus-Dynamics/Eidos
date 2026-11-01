@@ -45,6 +45,17 @@ Plain data the caller owns:
 - **Sessions**: disjoint maps, each in its own reference frame with its own
   scale, until a link (a shared tag, a place match) merges them.
 
+### Memory on long runs
+
+The live mapper's points stay bounded where the camera revisits ground. A
+point no track holds and that has left the window adjustment settles into a
+cell of space. Cells are sized by depth (about 64 px at the distance of the
+first point settled in their 0.64 m region) and keep the points their first
+visit left (at most 16, at least 2); a later point settling into a full cell
+evicts the least-observed one nothing uses. A loaded map's points are never
+evicted. Point ids stay stable (`PointRecord::id`, the deltas' ids) while the
+point table is closed up. `LiveMapper::sizes` reports what the mapper holds.
+
 ## Front end (every frame, one core)
 
 1. **Pyramid** once per frame, shared by tag detection, tracking and ORB

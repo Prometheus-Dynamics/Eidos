@@ -564,7 +564,7 @@ impl PointBuffer {
 /// A map point, in the reference frame.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PointRecord {
-    /// Stable id: the point's index in the mapper's point table.
+    /// Stable id: the one the deltas and snapshots give the point.
     pub id: usize,
     pub p: Point3,
     /// Grey level at its first sighting.
@@ -713,7 +713,8 @@ pub struct FrameOutput<'a> {
     /// Total time in `process`, milliseconds.
     pub total_ms: f64,
     /// The part of `total_ms` spent on map work: window bundle adjustment,
-    /// point triangulation, tag-map optimization and loop correction. Map
+    /// point triangulation, the point budget, tag-map optimization and loop
+    /// correction. Map
     /// work runs inside `process` today and can take about 14 ms per frame on
     /// the CM5 in a bad frame; the frame path is `total_ms - map_ms`.
     pub map_ms: f64,
@@ -724,6 +725,25 @@ pub struct FrameOutput<'a> {
     pub delta: &'a MapDelta,
     /// The tags the detector kept in this frame, with their corners.
     pub observed: &'a [ObservedTag],
+}
+
+/// How much the mapper holds now: the counts its memory grows with, for a
+/// consumer that watches the map's size on a long run.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MapSizes {
+    /// Map points held, valid or not.
+    pub points: usize,
+    /// Of them, the valid ones (the rest wait to be evicted or reused).
+    pub points_valid: usize,
+    /// Frames whose pose the mapper holds.
+    pub poses: usize,
+    /// Frames whose covariance the mapper holds.
+    pub covariances: usize,
+    pub keyframes: usize,
+    /// Descriptor rows of the map's points (for relocalization).
+    pub descriptors: usize,
+    /// Image tracks held, alive or not.
+    pub tracks: usize,
 }
 
 /// The whole map at one moment, in the reference frame: plain data, cheap to

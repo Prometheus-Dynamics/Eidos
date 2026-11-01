@@ -8,9 +8,9 @@ pub(crate) struct Sighting {
 }
 use crate::api::{
     AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, Hypothesis,
-    KeyframeMove, LoopCorrection, MapDelta, MapError, MapSnapshot, MapperConfig, ObservedTag,
-    PointBuffer, PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status, TagRecord,
-    TrackingState, WeakPose,
+    KeyframeMove, LoopCorrection, MapDelta, MapError, MapSizes, MapSnapshot, MapperConfig,
+    ObservedTag, PointBuffer, PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status,
+    TagRecord, TrackingState, WeakPose,
 };
 use crate::calibrate::{MIN_VIEW_SIDE_PX, VIEW_GAP_S, tag_geometry};
 use crate::guided;
@@ -1438,6 +1438,12 @@ fn prune_tracks(tracks: &mut Vec<Track>, frame: usize) {
 
 /// One triangulated map point.
 struct MapPoint {
+    /// The point's id in the map's output: stable, unlike its slot in
+    /// `MapState::points`, which `compact_points` closes up.
+    id: u32,
+    /// The point's budget cell once it has left the tracks and the window
+    /// (see `budget_points`); `NO_CELL` until then.
+    cell: u64,
     /// Window observations counted at the last bundle adjustment.
     observations: u16,
     p: Point3,
@@ -1484,8 +1490,9 @@ struct Solution {
 }
 
 /// The stages that are map work (run inside `process`).
-const MAP_STAGES: [&str; 7] = [
+const MAP_STAGES: [&str; 8] = [
     "map update",
+    "point budget",
     "BA graph",
     "BA solve",
     "window BA",
@@ -2318,6 +2325,21 @@ struct MapState {
     reference_tag: u32,
     pending: HashMap<u32, Vec<(Se3Transform, [PixelCoordinate; 4])>>,
     points: Vec<MapPoint>,
+    /// The id the next triangulated point takes (see `MapPoint::id`).
+    next_point_id: u32,
+    /// The budget cells (see `budget_points`), and the run's points that have
+    /// not settled into one yet, by slot.
+    cells: HashMap<u64, BudgetCell>,
+    unsettled: Vec<u32>,
+    /// Slots of evicted or culled points no track holds, since the table was
+    /// last closed up (see `compact_points`).
+    dead: usize,
+    /// Each region's cell level, set by the first point that settles in it
+    /// (see `budget_points`).
+    regions: HashMap<u64, u8>,
+    /// Per point slot: whether a track or the window uses it (scratch of
+    /// `budget_points`).
+    in_use: Vec<bool>,
     poses: FrameVec<Se3Transform>,
     keyframes: Vec<usize>,
     map_desc: BinaryDescriptors,
@@ -2547,6 +2569,12 @@ impl LiveMapper {
                 reference_tag: u32::MAX,
                 pending: HashMap::new(),
                 points: Vec::new(),
+                next_point_id: 0,
+                cells: HashMap::new(),
+                unsettled: Vec::new(),
+                dead: 0,
+                regions: HashMap::new(),
+                in_use: Vec::new(),
                 poses: FrameVec::default(),
                 keyframes: Vec::new(),
                 map_desc: BinaryDescriptors::new(32),
@@ -4694,10 +4722,10 @@ impl LiveMapper {
                 let xyz = [xyz.x as f32, xyz.y as f32, xyz.z as f32];
                 delta
                     .points
-                    .upsert(id as u32, xyz, point.observations, point.grey);
+                    .upsert(point.id, xyz, point.observations, point.grey);
                 reported[id] = true;
             } else if reported[id] {
-                delta.removed_point_ids.push(id as u32);
+                delta.removed_point_ids.push(point.id);
                 reported[id] = false;
             }
         }
@@ -4862,6 +4890,20 @@ impl LiveMapper {
         self.calibration
     }
 
+    /// What the mapper holds now (see [`MapSizes`]). It walks the per-frame
+    /// stores, so it costs about as much as their length.
+    pub fn sizes(&self) -> MapSizes {
+        MapSizes {
+            points: self.map.points.len(),
+            points_valid: self.map.points.iter().filter(|p| p.valid).count(),
+            poses: self.map.poses.keys().count(),
+            covariances: self.map.cov_of.keys().count(),
+            keyframes: self.map.keyframes.len(),
+            descriptors: self.map.map_desc.len(),
+            tracks: self.front.tracks.len(),
+        }
+    }
+
     /// Replaces the camera's calibration with a refit of the same camera (see
     /// [`TagCalibrator::refit`](crate::TagCalibrator::refit)). The next frame
     /// tracks and maps with it, and the window adjustments then solve the
@@ -4939,6 +4981,8 @@ impl LiveMapper {
         for p in file.points {
             let id = map.points.len();
             map.points.push(MapPoint {
+                id: id as u32,
+                cell: NO_CELL,
                 observations: p.observations,
                 p: Point3 {
                     x: p.position[0],
@@ -4959,6 +5003,7 @@ impl LiveMapper {
                 .map_err(MapError::internal)?;
             map.desc_point.push(id);
         }
+        map.next_point_id = map.points.len() as u32;
         this.front.frame = file.frame_count as usize;
         Ok(this)
     }
@@ -5056,10 +5101,10 @@ impl LiveMapper {
             })
             .collect();
         let mut points = PointBuffer::default();
-        for (id, p) in self.map.points.iter().enumerate() {
+        for p in self.map.points.iter() {
             if p.shown() {
                 let xyz = point_to_reference(&to_ref, p.p);
-                points.ids.push(id as u32);
+                points.ids.push(p.id);
                 points
                     .xyz
                     .extend([xyz.x as f32, xyz.y as f32, xyz.z as f32]);
@@ -5125,10 +5170,9 @@ impl LiveMapper {
             .map
             .points
             .iter()
-            .enumerate()
-            .filter(|(_, p)| p.shown())
-            .map(|(id, p)| PointRecord {
-                id,
+            .filter(|p| p.shown())
+            .map(|p| PointRecord {
+                id: p.id as usize,
                 p: p.p,
                 grey: p.grey,
                 created: p.created,
@@ -5477,7 +5521,10 @@ fn run_map_jobs(
             } => commit_job(map, front, ctx, frame, *committed, sightings, current)?,
             MapJob::WindowBuild { frame } => window_build(map, front, ctx, frame)?,
             MapJob::WindowSolve { frame } => window_solve(map, front, ctx, frame)?,
-            MapJob::WindowApply { frame } => window_apply(map, front, ctx, frame)?,
+            MapJob::WindowApply { frame } => {
+                window_apply(map, front, ctx, frame)?;
+                budget_points(map, front, frame)?;
+            }
             MapJob::TagMap { frame } => {
                 if let Some(c) = tag_map(map, front, ctx, frame)? {
                     map.pending_calibration = Some(c);
@@ -5538,6 +5585,8 @@ fn commit_job(
         ref mut tag_cov,
         ref mut pending,
         ref mut points,
+        ref mut next_point_id,
+        ref mut unsettled,
         ref mut poses,
         ref mut keyframes,
         ref mut map_desc,
@@ -5719,6 +5768,8 @@ fn commit_job(
         let (x, y) = (p1.u as usize, p1.v as usize);
         let focal = 0.5 * (calibration.intrinsics.fx + calibration.intrinsics.fy);
         points.push(MapPoint {
+            id: *next_point_id,
+            cell: NO_CELL,
             observations: 0,
             p: point,
             created: frame,
@@ -5736,6 +5787,8 @@ fn commit_job(
             promoted: false,
             doubted: false,
         });
+        *next_point_id += 1;
+        unsettled.push((points.len() - 1) as u32);
         t.point = Some(points.len() - 1);
         dirty_points.push(points.len() - 1);
         pending_desc.push(KeyPoint {
@@ -6158,6 +6211,239 @@ fn window_apply(
     *ba_ms_run = 0.0;
     ba_ms.push(total);
     stages.add_ms(frame, "window BA", total);
+    Ok(())
+}
+
+/// `MapPoint::cell` of a point that has not settled.
+const NO_CELL: u64 = u64::MAX;
+/// A budget cell's side, as the angle it spans from the camera that saw the
+/// region's first settled point (so far cells are larger): about this many
+/// pixels at the focal length of 566 px. Sides are rounded to powers of two
+/// of `CELL_BASE_M`, so the cells of one level tile space.
+const CELL_PX: f64 = 64.0;
+const CELL_FOCAL_PX: f64 = 566.0;
+const CELL_BASE_M: f64 = 0.01;
+/// Settled points a budget cell keeps: as many as settled in it within
+/// `CELL_OPEN_FRAMES` of its first (the density of its first visit), at most
+/// `CELL_MAX` and at least `CELL_POINTS`. A point settling into a full cell
+/// evicts the cell's least-observed one.
+const CELL_POINTS: usize = 2;
+const CELL_MAX: usize = 16;
+const CELL_OPEN_FRAMES: usize = 300;
+/// Dropped slots (evicted or culled points no track holds) that make
+/// `budget_points` close up the point table: at least this many, and at
+/// least an eighth of the table.
+const COMPACT_MIN: usize = 512;
+
+/// A region's side: its cells share one level (see `budget_points`).
+const REGION_M: f64 = 0.64;
+
+/// The budget cell of a point at `p`, `depth` metres from the camera.
+/// One budget cell: the frame it opened, the points it keeps and its
+/// settled points' slots.
+#[derive(Default)]
+struct BudgetCell {
+    opened: usize,
+    budget: usize,
+    members: Vec<u32>,
+}
+
+/// The cell level (side `CELL_BASE_M * 2^level`) for a point seen from
+/// `depth` metres.
+fn budget_level(depth: f64) -> u8 {
+    let side = (depth.max(0.05) * CELL_PX / CELL_FOCAL_PX).max(CELL_BASE_M);
+    (side / CELL_BASE_M).log2().round().clamp(0.0, 15.0) as u8
+}
+
+/// The key of the region (a cube of `REGION_M`) holding `p`.
+fn region_key(p: Point3) -> u64 {
+    let q = |x: f64| ((x / REGION_M).floor() as i64 as u64) & 0xf_ffff;
+    (q(p.x) << 40) | (q(p.y) << 20) | q(p.z)
+}
+
+/// The key of the cell of `level` holding `p`.
+fn budget_cell(p: Point3, level: u8) -> u64 {
+    let level = i32::from(level);
+    let side = CELL_BASE_M * f64::from(1u32 << level);
+    // 20 bits a coordinate, wrapped: cells 2^20 sides apart share a key,
+    // which only merges two far-apart cells' budgets.
+    let q = |x: f64| ((x / side).floor() as i64 as u64) & 0xf_ffff;
+    (u64::from(level as u32) << 60) | (q(p.x) << 40) | (q(p.y) << 20) | q(p.z)
+}
+
+/// Bounds the map's points per region, at keyframe time. A point that no
+/// track holds and that is not in the window adjustment has left the live
+/// map: it settles into a cell of space. Cells are sized by depth: the
+/// first point to settle in a region (`REGION_M`) sets the region's level from
+/// its distance to the camera (`budget_level`), and the region's later points
+/// share it, so a region seen again from elsewhere keeps its cells. A cell
+/// keeps the points its first visit left (those settled within
+/// `CELL_OPEN_FRAMES` of its first, at most `CELL_MAX`, at least
+/// `CELL_POINTS`); a point settling into a full cell evicts its
+/// least-observed point that nothing uses (an invalid one first; on ties the
+/// one not shown, then the oldest). So the first visit keeps its density and a
+/// region seen again and again keeps a fixed number of points. A loaded map's
+/// points are never evicted. An evicted point that was shown is removed from
+/// the consumer's map; once enough slots are dead the table is closed up
+/// (`compact_points`).
+fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Result<(), BoxError> {
+    let Some(&pose) = map.poses.get(&frame) else {
+        return Ok(());
+    };
+    let t_budget = Instant::now();
+    let MapState {
+        ref mut points,
+        ref mut cells,
+        ref mut regions,
+        ref mut unsettled,
+        ref mut dead,
+        ref mut in_use,
+        ref ba_points,
+        ref mut reported,
+        ref mut delta,
+        ..
+    } = *map;
+    let n = points.len();
+    in_use.clear();
+    in_use.resize(n, false);
+    for t in &front.tracks {
+        if let Some(p) = t.point {
+            in_use[p] = true;
+        }
+    }
+    for (p, id) in ba_points.iter().enumerate().take(n) {
+        if id.is_some() {
+            in_use[p] = true;
+        }
+    }
+    reported.resize(n, false);
+    let mut k = 0;
+    while k < unsettled.len() {
+        let i = unsettled[k] as usize;
+        if in_use[i] {
+            k += 1;
+            continue;
+        }
+        unsettled.swap_remove(k);
+        if !points[i].valid {
+            *dead += 1;
+            continue;
+        }
+        let q = points[i].p;
+        let t = pose.translation;
+        let depth = ((q.x - t.x).powi(2) + (q.y - t.y).powi(2) + (q.z - t.z).powi(2)).sqrt();
+        let level = *regions
+            .entry(region_key(q))
+            .or_insert_with(|| budget_level(depth));
+        let key = budget_cell(q, level);
+        points[i].cell = key;
+        let cell = cells.entry(key).or_insert_with(|| BudgetCell {
+            opened: frame,
+            ..BudgetCell::default()
+        });
+        cell.members.push(i as u32);
+        if frame <= cell.opened + CELL_OPEN_FRAMES {
+            cell.budget = cell.budget.max(cell.members.len().min(CELL_MAX));
+        }
+        if cell.members.len() <= cell.budget.max(CELL_POINTS) {
+            continue;
+        }
+        let victim = cell
+            .members
+            .iter()
+            .enumerate()
+            .filter(|&(_, &m)| !in_use[m as usize])
+            .min_by_key(|&(_, &m)| {
+                let q = &points[m as usize];
+                (q.valid, q.observations, q.shown(), q.created)
+            })
+            .map(|(k, _)| k);
+        if let Some(v) = victim {
+            let m = cell.members.swap_remove(v) as usize;
+            let q = &mut points[m];
+            if q.valid {
+                *dead += 1;
+            }
+            q.valid = false;
+            q.confident = false;
+            q.promoted = false;
+            q.cell = NO_CELL;
+            if reported[m] {
+                delta.removed_point_ids.push(q.id);
+                reported[m] = false;
+            }
+        }
+    }
+    if *dead >= COMPACT_MIN.max(n / 8) {
+        compact_points(map, front)?;
+    }
+    front.stages.add(frame, "point budget", t_budget);
+    Ok(())
+}
+
+/// Closes up the point table: drops the invalid points no track holds and
+/// moves every slot index (tracks, descriptors, cells, the delta's
+/// bookkeeping) to the new slots. Ids stay. Runs after a window apply, when
+/// no adjustment is in flight.
+fn compact_points(map: &mut MapState, front: &mut FrontEnd) -> Result<(), BoxError> {
+    let MapState {
+        ref mut points,
+        ref mut cells,
+        ref mut unsettled,
+        ref mut dead,
+        ref in_use,
+        ref mut desc_point,
+        ref mut map_desc,
+        ref mut reported,
+        ref mut dirty_points,
+        ref mut ba_points,
+        ..
+    } = *map;
+    // In place, so the table never exists twice (on a small board the
+    // copy's peak would outlive it as heap the allocator keeps).
+    let n = points.len();
+    let mut new_index = vec![usize::MAX; n];
+    let mut next = 0;
+    for (i, p) in points.iter().enumerate() {
+        if in_use[i] || p.valid {
+            new_index[i] = next;
+            next += 1;
+        }
+    }
+    map_desc.retain_rows(|r| new_index[desc_point[r]] != usize::MAX);
+    desc_point.retain_mut(|p| {
+        *p = new_index[*p];
+        *p != usize::MAX
+    });
+    let mut i = 0;
+    points.retain(|_| {
+        i += 1;
+        new_index[i - 1] != usize::MAX
+    });
+    let mut i = 0;
+    reported.retain(|_| {
+        i += 1;
+        new_index[i - 1] != usize::MAX
+    });
+    dirty_points.retain_mut(|p| {
+        *p = new_index[*p];
+        *p != usize::MAX
+    });
+    ba_points.clear();
+    for t in front.tracks.iter_mut() {
+        t.point = t.point.map(|p| new_index[p]);
+    }
+    for cell in cells.values_mut() {
+        cell.members.retain_mut(|m| {
+            *m = new_index[*m as usize] as u32;
+            *m != u32::MAX
+        });
+    }
+    unsettled.retain_mut(|m| {
+        *m = new_index[*m as usize] as u32;
+        *m != u32::MAX
+    });
+    *dead = 0;
     Ok(())
 }
 
@@ -7056,5 +7342,117 @@ mod pyramid_tests {
             "nothing after a rejected level"
         );
         assert_ne!(level_data(&frame, 1), half);
+    }
+
+    /// A mapper for the map-state tests: a pinhole camera, no frames.
+    fn bare_mapper() -> LiveMapper {
+        let camera = CameraCalibration {
+            intrinsics: CameraIntrinsics {
+                fx: 500.0,
+                fy: 500.0,
+                cx: 320.0,
+                cy: 240.0,
+                skew: 0.0,
+            },
+            distortion: eidos_calibration::DistortionCoefficients::default(),
+            undistort_iters: 5,
+            lens_model: eidos_calibration::LensModel::Pinhole,
+        };
+        LiveMapper::new(MapperConfig::new(0.2, 640, 480), CameraSetup::Known(camera))
+    }
+
+    fn settled_point(id: u32, at: Point3, observations: u16) -> MapPoint {
+        MapPoint {
+            id,
+            cell: NO_CELL,
+            observations,
+            p: at,
+            created: id as usize,
+            grey: 0,
+            valid: true,
+            confident: true,
+            covariance: [[0.0; 3]; 3],
+            prior: false,
+            promoted: false,
+            doubted: false,
+        }
+    }
+
+    #[test]
+    fn a_full_cell_evicts_its_least_observed_point_and_ids_stay() {
+        let mut m = bare_mapper();
+        // Points in one cell 2 m ahead and one in a cell of its own, each with
+        // a descriptor row. The first visit (frame 10) settles 101 and 102,
+        // and the lone 200; the cell keeps two. A revisit (frame 500) adds
+        // 103..=109: the cell keeps its two most observed. 100 has a track.
+        let at = |k: u32| Point3 {
+            x: 0.001 * f64::from(k),
+            y: 0.0,
+            z: 2.0,
+        };
+        let add = |m: &mut LiveMapper, id: u32, p: Point3, observations: u16| {
+            let slot = m.map.points.len();
+            m.map.points.push(settled_point(id, p, observations));
+            m.map.map_desc.push_bytes(&[slot as u8; 32]).expect("row");
+            m.map.desc_point.push(slot);
+            m.map.unsettled.push(slot as u32);
+        };
+        for k in 0..3 {
+            add(&mut m, 100 + k, at(k), 10 + k as u16);
+        }
+        add(
+            &mut m,
+            200,
+            Point3 {
+                x: 1.5,
+                y: 0.0,
+                z: 2.0,
+            },
+            0,
+        );
+        m.front.tracks.push(Track {
+            obs: vec![Obs::new(10, PixelCoordinate { u: 1.0, v: 1.0 })],
+            point: Some(0),
+            alive: true,
+            candidate: false,
+            patch: None,
+        });
+        m.map.poses.insert(10, se3_identity());
+        m.map.reported = vec![true; 4];
+        budget_points(&mut m.map, &mut m.front, 10).expect("budget");
+        assert!(m.map.points.iter().all(|p| p.valid));
+        for k in 3..10 {
+            add(&mut m, 100 + k, at(k), 10 + k as u16);
+        }
+        m.map.poses.insert(500, se3_identity());
+        m.map.reported.resize(11, true);
+        budget_points(&mut m.map, &mut m.front, 500).expect("budget");
+        let valid: Vec<u32> = m
+            .map
+            .points
+            .iter()
+            .filter(|p| p.valid)
+            .map(|p| p.id)
+            .collect();
+        assert_eq!(valid, vec![100, 200, 108, 109]);
+        let mut removed = m.map.delta.removed_point_ids.clone();
+        removed.sort_unstable();
+        assert_eq!(
+            removed,
+            (101..=107).filter(|&id| id != 100).collect::<Vec<u32>>()
+        );
+        assert_eq!(m.map.dead, 7);
+        // Closing up the table keeps ids, descriptors and the track's slot.
+        compact_points(&mut m.map, &mut m.front).expect("compact");
+        let ids: Vec<u32> = m.map.points.iter().map(|p| p.id).collect();
+        assert_eq!(ids, vec![100, 200, 108, 109]);
+        assert_eq!(m.map.desc_point, vec![0, 1, 2, 3]);
+        let mut row = [0u8; 32];
+        m.map.map_desc.row_bytes(2, &mut row);
+        assert_eq!(row, [9u8; 32]);
+        assert_eq!(m.front.tracks[0].point, Some(0));
+        assert_eq!(m.map.unsettled, vec![0]);
+        let in_cells: usize = m.map.cells.values().map(|c| c.members.len()).sum();
+        assert_eq!(in_cells, 3);
     }
 }

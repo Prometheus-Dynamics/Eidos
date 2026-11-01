@@ -112,6 +112,9 @@ struct Args {
     load_map: Option<String>,
     /// Frames to skip before the run; the run's frame numbers start there.
     skip: usize,
+    /// Prints the process's resident memory and the mapper's sizes every this
+    /// many frames (0: never), for the memory curve of a long run.
+    rss_every: usize,
 }
 
 /// Flips the low bit of one pixel in every 1024, at an offset drawn from the
@@ -171,6 +174,7 @@ fn parse() -> Result<Args, BoxError> {
         save_map: None,
         load_map: None,
         skip: 0,
+        rss_every: 0,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -196,6 +200,7 @@ fn parse() -> Result<Args, BoxError> {
             "--save-map" => args.save_map = Some(value),
             "--load-map" => args.load_map = Some(value),
             "--skip" => args.skip = value.parse()?,
+            "--rss-every" => args.rss_every = value.parse()?,
             "--reference" => args.reference = Some(value),
             "--pyramid" => {
                 args.pyramid = match value.as_str() {
@@ -719,6 +724,11 @@ fn run(args: Args) -> Result<(), BoxError> {
             weak.push(&entry)?;
         }
         frame += 1;
+        if args.rss_every > 0 && frame.is_multiple_of(args.rss_every) {
+            let bench_bytes = frame_ms.capacity() * 8
+                + stages.ms.iter().map(|m| m.capacity() * 16).sum::<usize>();
+            memory_sample(frame, &mapper, bench_bytes);
+        }
     }
     let total_s = started.elapsed().as_secs_f64() - build_s;
     if build_s > 0.0 {
@@ -1236,4 +1246,33 @@ fn stage_table(stages: &StageHistory, frames: usize, frame_ms: &[f64]) {
         let mut when: Vec<f64> = samples.iter().map(|s| s.1).collect();
         row(name, &mut all, &mut when);
     }
+}
+
+/// One line of the memory curve (`--rss-every`): VmRSS and VmHWM from
+/// /proc/self/status (0 where it is not there), the replay's own per-frame
+/// records (timings, which a camera does not keep) and the mapper's sizes.
+fn memory_sample(frame: usize, mapper: &LiveMapper, bench_bytes: usize) {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let field = |key: &str| {
+        status
+            .lines()
+            .find(|l| l.starts_with(key))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    let s = mapper.sizes();
+    eprintln!(
+        "memory frame {frame} rss_kb {} hwm_kb {} bench_kb {} points {} valid {} poses {} covariances {} keyframes {} descriptors {} tracks {}",
+        field("VmRSS:"),
+        field("VmHWM:"),
+        bench_bytes / 1024,
+        s.points,
+        s.points_valid,
+        s.poses,
+        s.covariances,
+        s.keyframes,
+        s.descriptors,
+        s.tracks
+    );
 }
