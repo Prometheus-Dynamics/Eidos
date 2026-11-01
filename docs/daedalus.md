@@ -937,6 +937,7 @@ rate-limited snapshot of the whole map, and the tick's timing.
 | `timing` | `eidos:map_timing` | `frame_ms`, `map_ms` and the per-stage milliseconds of the tick |
 | `delta_log` | `eidos:map_delta_log` | the deltas since the last snapshot, merged into one, every tick (see below) |
 | `saved_map` | `eidos:bytes` | the map file of a save request, on the tick of the request (absent otherwise, and while the self-calibration runs) |
+| `trajectory` | `eidos:map_trajectory` | the trajectory stream over the last 240 ticks (`from_seq ..= to_seq`): newly mapped poses `{frame, pose, sigma, keyframe, revision}` and corrections `{epoch, from_seq, to_seq, transform: {scale, rotation, translation}, revision}` of earlier ones (see below) |
 
 Saved maps. A map is saved on the rising edge of `save`: the tick then gives
 `saved_map`, the whole map in the format of `docs/map-format.md`. The same
@@ -981,6 +982,24 @@ and replaces the camera only when it passes the checks, its held-out error is no
 current calibration's on the same views, and it moves some intrinsic by more
 than that intrinsic's sigma. A refit that is kept leaves `revision` and the
 camera unchanged.
+
+`trajectory` is the whole trajectory as a stream. The mapper holds only the
+recent frames' poses (the window's reach) and the keyframes'; the consumer keeps
+the rest. A pose comes once, when the map first holds it, in the reference frame,
+with its sigma then and the `revision` of the corrections it already includes. A
+correction moves every held pose of frames `from_seq ..= to_seq` whose
+`revision` is below its own: the camera position `p` goes to
+`scale * R p + translation` and the orientation turns by `R`. A loop closure
+gives one correction per keyframe span (the frames hang from their keyframe, so
+one similarity per span is exact), a window adjustment, the tag map or the
+online calibration one per moved keyframe, and a new alignment to the layout one
+rigid correction of every frame. Each output repeats the last 240 ticks, so a
+consumer that reads only the latest value applies it with
+`eidos_mapping::StreamedTrajectory` (which skips the poses it has and the
+corrections at or below the last revision it applied). A new `epoch` (the
+mapper rebuilt, a map loaded) is a new trajectory. The snapshot's `trajectory`
+is that whole trajectory rebuilt by the node, kept until the consumers read this
+port.
 
 `delta_log` is for a consumer that reads only the latest value of each port,
 so that it can miss ticks: the log holds every change since the snapshot it can

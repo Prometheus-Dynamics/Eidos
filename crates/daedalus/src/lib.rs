@@ -74,7 +74,7 @@ use feature_tracks::{
 };
 use gpu_invert::{GpuInvertNode, GpuInvertNodeHandle};
 use mapping::{
-    LensSetting, MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTiming,
+    LensSetting, MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTiming, MapTrajectory,
     MappingLiveMapNode, MappingLiveMapNodeHandle,
 };
 use pnp::{
@@ -207,6 +207,7 @@ fn install_inspection(registry: &mut PluginRegistry) -> PluginResult<()> {
         MapDeltaLog,
         MapSnapshot,
         MapTiming,
+        MapTrajectory,
         DenseMesh,
         DenseTiming,
         DenseDepth,

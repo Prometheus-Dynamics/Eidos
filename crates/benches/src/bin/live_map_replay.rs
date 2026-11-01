@@ -40,7 +40,7 @@ use eidos_calibration::{
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_mapping::{
     CalibrationConfig, CalibrationStep, CameraSetup, FrameInput, LiveMapper, MapRun, MapperConfig,
-    PoseEstimate, TagCalibrator, TrajectoryRecord,
+    PoseEstimate, StreamedTrajectory, TagCalibrator, TrajectoryRecord,
 };
 
 type BoxError = Box<dyn std::error::Error>;
@@ -584,6 +584,9 @@ fn run(args: Args) -> Result<(), BoxError> {
     let mut source_counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut frame_ms: Vec<f64> = Vec::new();
     let mut stages = StageHistory::default();
+    // The whole trajectory, as a consumer holds it: the mapper streams each
+    // newly mapped pose and the corrections of earlier ones.
+    let mut trajectory = StreamedTrajectory::default();
     // Each frame's weak candidate (a lone small or ambiguous tag, beside the
     // main track), written as its own array.
     let mut weak = JsonPart::create(format!("{}.weak-part", args.out))?;
@@ -674,6 +677,7 @@ fn run(args: Args) -> Result<(), BoxError> {
                 writeln!(log)?;
             }
         }
+        trajectory.apply(output.trajectory);
         let aligned = output.alignment.aligned;
         let estimate = output.pose;
         frame_ms.push(output.total_ms);
@@ -726,7 +730,8 @@ fn run(args: Args) -> Result<(), BoxError> {
         frame += 1;
         if args.rss_every > 0 && frame.is_multiple_of(args.rss_every) {
             let bench_bytes = frame_ms.capacity() * 8
-                + stages.ms.iter().map(|m| m.capacity() * 16).sum::<usize>();
+                + stages.ms.iter().map(|m| m.capacity() * 16).sum::<usize>()
+                + std::mem::size_of_val(trajectory.poses());
             memory_sample(frame, &mapper, bench_bytes);
         }
     }
@@ -754,7 +759,7 @@ fn run(args: Args) -> Result<(), BoxError> {
         points_tracked,
         points_culled,
         points,
-        refined,
+        trajectory: tail,
         tags: map_tags,
         evidence,
         failures,
@@ -762,6 +767,8 @@ fn run(args: Args) -> Result<(), BoxError> {
         calibration: calibration_info,
         ..
     } = run;
+    trajectory.apply(&tail);
+    let refined = trajectory.poses();
     for (revised_frame, pose) in &revised {
         if let Some(p) = pending
             .iter_mut()
@@ -1250,7 +1257,8 @@ fn stage_table(stages: &StageHistory, frames: usize, frame_ms: &[f64]) {
 
 /// One line of the memory curve (`--rss-every`): VmRSS and VmHWM from
 /// /proc/self/status (0 where it is not there), the replay's own per-frame
-/// records (timings, which a camera does not keep) and the mapper's sizes.
+/// records (timings, which a camera does not keep, and the consumer's copy of
+/// the whole trajectory) and the mapper's sizes.
 fn memory_sample(frame: usize, mapper: &LiveMapper, bench_bytes: usize) {
     let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
     let field = |key: &str| {

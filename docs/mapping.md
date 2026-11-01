@@ -47,14 +47,25 @@ Plain data the caller owns:
 
 ### Memory on long runs
 
-The live mapper's points stay bounded where the camera revisits ground. A
-point no track holds and that has left the window adjustment settles into a
-cell of space. Cells are sized by depth (about 64 px at the distance of the
-first point settled in their 0.64 m region) and keep the points their first
-visit left (at most 16, at least 2); a later point settling into a full cell
-evicts the least-observed one nothing uses. A loaded map's points are never
-evicted. Point ids stay stable (`PointRecord::id`, the deltas' ids) while the
-point table is closed up. `LiveMapper::sizes` reports what the mapper holds.
+The live mapper's memory stays bounded where the camera revisits ground:
+
+- Points: a point no track holds and that has left the window adjustment
+  settles into a cell of space. Cells are sized by depth (about 64 px at the
+  distance of the first point settled in their 0.64 m region) and keep the
+  points their first visit left (at most 16, at least 2); a later point
+  settling into a full cell evicts the least-observed one nothing uses. A
+  loaded map's points are never evicted. Point ids stay stable
+  (`PointRecord::id`, the deltas' ids) while the point table is closed up.
+  `LiveMapper::sizes` reports what the mapper holds.
+- Poses: the mapper keeps every frame's pose and covariance for the window's
+  reach (160 frames), and after that only the keyframes' (and the few frames
+  it still reads). The whole trajectory streams with
+  `FrameOutput::trajectory`: each newly mapped pose once, and corrections
+  `{from_seq, to_seq, transform, revision}` of the poses streamed before, a
+  similarity per keyframe span for a loop closure, one frame for a window
+  adjustment or the tag map, every frame for a new alignment.
+  `StreamedTrajectory` applies them and holds the trajectory the mapper used
+  to hold. `MapSnapshot` carries the keyframes' poses only.
 
 ## Front end (every frame, one core)
 

@@ -86,6 +86,10 @@ pub mod ports {
     /// Output: the live mapper's delta log (`eidos:map_delta_log`); only
     /// with [`super::LiveMapTemplate::delta_outputs`].
     pub const MAP_DELTA_LOG: &str = "map_delta_log";
+    /// Output: the live mapper's trajectory stream (`eidos:map_trajectory`):
+    /// the newly mapped poses and the corrections of earlier ones, over the
+    /// last ticks; only with the live mapper.
+    pub const MAP_TRAJECTORY: &str = "map_trajectory";
     /// Output: the dense mesh (`eidos:dense_mesh`); only with the dense
     /// reconstruction.
     pub const DENSE_MESH: &str = "dense_mesh";
@@ -698,7 +702,8 @@ fn map_tails(
         .try_connect(refined, &port("live_map", "refined_corners"))?
         .try_connect(&port("live_map", "pose"), ports::MAP_POSE)?
         .try_connect(&port("live_map", "snapshot"), ports::MAP_SNAPSHOT)?
-        .try_connect(&port("live_map", "timing"), ports::MAP_TIMING)?;
+        .try_connect(&port("live_map", "timing"), ports::MAP_TIMING)?
+        .try_connect(&port("live_map", "trajectory"), ports::MAP_TRAJECTORY)?;
     if live.delta_outputs {
         builder = builder
             .try_connect(&port("live_map", "delta"), ports::MAP_DELTA)?

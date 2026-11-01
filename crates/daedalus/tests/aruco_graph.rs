@@ -1741,6 +1741,7 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
         "eidos:mapping.live_map.pose -> host:map_pose",
         "eidos:mapping.live_map.snapshot -> host:map_snapshot",
         "eidos:mapping.live_map.timing -> host:map_timing",
+        "eidos:mapping.live_map.trajectory -> host:map_trajectory",
     ] {
         assert!(
             live_wiring.iter().any(|e| e == edge),

@@ -12,7 +12,8 @@ use eidos_calibration::{
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_frame::BorrowedLuma;
 use eidos_mapping::{
-    CameraSetup, FrameInput, LiveMapper, MapSnapshot, MapperConfig, TrackingState,
+    CameraSetup, FrameInput, LiveMapper, MapSnapshot, MapperConfig, StreamedTrajectory,
+    TrackingState,
 };
 
 const W: usize = 640;
@@ -114,7 +115,7 @@ fn deltas_apply_to_the_snapshot_and_the_pose_is_found() {
     }
     assert_eq!(replay, snapshot, "the deltas rebuild the snapshot");
     assert_eq!(snapshot.tags.len(), 1);
-    assert_eq!(snapshot.trajectory.len(), 30);
+    assert_eq!(snapshot.keyframe_poses.len(), 6);
 }
 
 #[test]
@@ -192,6 +193,83 @@ fn a_known_layout_puts_the_outputs_in_its_frame() {
         "layout x {}",
         pose.translation.x
     );
+}
+
+/// The trajectory a consumer rebuilds from the stream (each newly mapped
+/// pose, then the corrections) is the full trajectory the mapper used to
+/// hold: on a run short enough that the mapper still holds every pose, the
+/// deltas' pose records (every change of a held pose, all of them again on a
+/// new alignment) give that full trajectory, and the two agree to float
+/// rounding. The run aligns to a layout midway (a rigid correction of the
+/// whole trajectory) and its window adjustments and tag map move keyframes
+/// (single-frame corrections).
+#[test]
+fn the_streamed_trajectory_rebuilds_the_full_trajectory() {
+    use eidos_calibration::{KnownTag, KnownTagPoses, Translation3, se3_identity};
+    let layout_at = |x: f64| {
+        let mut pose = se3_identity();
+        pose.translation = Translation3 { x, y: 0.2, z: 0.1 };
+        pose
+    };
+    let layout = KnownTagPoses::new(vec![
+        KnownTag {
+            id: 7,
+            side: TAG_SIDE,
+            reference_from_tag: layout_at(1.0),
+            placement: None,
+        },
+        KnownTag {
+            id: 8,
+            side: TAG_SIDE,
+            reference_from_tag: layout_at(1.5),
+            placement: None,
+        },
+    ]);
+    let mut config = MapperConfig::new(TAG_SIDE, W, H);
+    config.reference = Some(layout);
+    let mut mapper = LiveMapper::new(config, CameraSetup::Known(camera()));
+    let pixels = blank();
+    let mut full = std::collections::BTreeMap::new();
+    let mut streamed = StreamedTrajectory::default();
+    let mut corrections = 0;
+    for k in 0..60 {
+        let x = -0.4 + 0.02 * k as f64;
+        // The second tag comes into view later: placing it aligns the map.
+        let tags = if k < 20 {
+            detections(x, &[(7, 0.0)])
+        } else {
+            detections(x, &[(7, 0.0), (8, 0.5)])
+        };
+        let out = mapper
+            .process(
+                FrameInput::new(
+                    k * 33_333_333,
+                    BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
+                )
+                .with_tags(&tags),
+            )
+            .expect("a valid frame");
+        for p in &out.delta.poses {
+            full.insert(p.frame, p.pose);
+        }
+        corrections += out.trajectory.corrections.len();
+        streamed.apply(out.trajectory);
+    }
+    assert!(corrections > 0, "the run corrected its trajectory");
+    let poses = streamed.poses();
+    assert_eq!(poses.len(), full.len());
+    for p in poses {
+        let want = full[&p.frame];
+        let (a, b) = (p.pose.translation, want.translation);
+        let moved = ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt();
+        assert!(moved < 1e-9, "frame {}: {moved} m off", p.frame);
+        for i in 0..3 {
+            for j in 0..3 {
+                let d = (p.pose.rotation.m[i][j] - want.rotation.m[i][j]).abs();
+                assert!(d < 1e-9, "frame {}: rotation off by {d}", p.frame);
+            }
+        }
+    }
 }
 
 #[test]

@@ -10,7 +10,7 @@ use crate::api::{
     AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, Hypothesis,
     KeyframeMove, LoopCorrection, MapDelta, MapError, MapSizes, MapSnapshot, MapperConfig,
     ObservedTag, PointBuffer, PointRecord, PoseEstimate, PosePrior, PosedFrame, RigPose, Status,
-    TagRecord, TrackingState, WeakPose,
+    TagRecord, TrackingState, TrajectoryCorrection, TrajectoryDelta, TrajectoryPose, WeakPose,
 };
 use crate::calibrate::{MIN_VIEW_SIDE_PX, VIEW_GAP_S, tag_geometry};
 use crate::guided;
@@ -371,6 +371,93 @@ fn to_reference(t: &Se3Transform, p: &Se3Transform) -> Se3Transform {
 
 fn point_to_reference(t: &Se3Transform, p: Point3) -> Point3 {
     if *t == se3_identity() { p } else { apply(t, p) }
+}
+
+/// Streams a frame the map has just posed (see [`TrajectoryDelta`]): its
+/// pose and sigma in the reference frame, with the corrections it includes.
+#[allow(clippy::too_many_arguments)]
+fn stream_pose(
+    stream: &mut TrajectoryDelta,
+    revision: u64,
+    to_ref: &Se3Transform,
+    align: &[[f64; 6]; 6],
+    frame: usize,
+    pose: &Se3Transform,
+    cov: Option<&[[f64; 6]; 6]>,
+    keyframe: bool,
+) {
+    stream.poses.push(TrajectoryPose {
+        frame,
+        pose: to_reference(to_ref, pose),
+        sigma: posed_sigma(to_ref, align, pose, cov),
+        keyframe,
+        revision,
+    });
+}
+
+/// Streams the move of the frames `from ..= to` by `moved`, a similarity of
+/// the map frame (a point `p` goes to `s R p + t`): the stream's
+/// correction is the same move in the reference frame.
+fn stream_correction(
+    stream: &mut TrajectoryDelta,
+    revision: &mut u64,
+    to_ref: &Se3Transform,
+    (from, to): (usize, usize),
+    moved: eidos_calibration::Sim3Transform,
+) {
+    let a = eidos_calibration::sim3_from_se3(*to_ref);
+    let transform = eidos_calibration::sim3_compose(
+        eidos_calibration::sim3_compose(a, moved),
+        eidos_calibration::sim3_inverse(a),
+    );
+    *revision += 1;
+    stream.corrections.push(TrajectoryCorrection {
+        from_seq: from,
+        to_seq: to,
+        transform,
+        revision: *revision,
+    });
+}
+
+/// The similarity of the map frame a loop correction moves a keyframe span
+/// by: a frame at `p` that hangs from the keyframe `old` (corrected to
+/// `fixed`, scale `s`) goes to `fixed (s (old^-1 p))`, which is the point map
+/// `x -> s R x + t` with `R = R_fixed R_old^T` and `t = t_fixed - s R t_old`,
+/// the orientation turning by `R`.
+fn loop_segment_move(
+    old: &Se3Transform,
+    fixed: &Se3Transform,
+    s: f64,
+) -> eidos_calibration::Sim3Transform {
+    let rotation = se3_compose(*fixed, se3_inverse(*old)).rotation;
+    let m = rotation.m;
+    let o = old.translation;
+    let r = |i: usize| m[i][0] * o.x + m[i][1] * o.y + m[i][2] * o.z;
+    eidos_calibration::Sim3Transform {
+        rotation,
+        translation: Translation3 {
+            x: fixed.translation.x - s * r(0),
+            y: fixed.translation.y - s * r(1),
+            z: fixed.translation.z - s * r(2),
+        },
+        scale: s,
+    }
+}
+
+/// Streams one frame's pose moving from `old` to `new` (map frame), if it moved.
+fn stream_move(
+    stream: &mut TrajectoryDelta,
+    revision: &mut u64,
+    to_ref: &Se3Transform,
+    frame: usize,
+    old: &Se3Transform,
+    new: &Se3Transform,
+) {
+    if old == new {
+        return;
+    }
+    let moved = eidos_calibration::sim3_from_se3(se3_compose(*new, se3_inverse(*old)));
+    stream_correction(stream, revision, to_ref, (frame, frame), moved);
 }
 
 /// The solver's pose covariance in the library's convention: the covariance
@@ -2262,22 +2349,34 @@ struct FrontEnd {
     boot_chains: Vec<Vec<BootSample>>,
 }
 
-/// Values by frame in a dense vector: frame `f` is slot `f`, so a map keeps
-/// one entry per frame without a `BTreeMap`'s node overhead.
+/// Values by frame: the recent frames in a dense vector (frame `f` is slot
+/// `f - base`), so a map keeps one entry per frame without a `BTreeMap`'s
+/// node overhead, and the older frames that were kept (`retire`) in a sorted
+/// map, so the store stays as long as the window plus what is kept.
 #[derive(Clone)]
 struct FrameVec<T> {
-    slots: Vec<Option<T>>,
+    base: usize,
+    slots: VecDeque<Option<T>>,
+    old: BTreeMap<usize, T>,
 }
 
 impl<T> Default for FrameVec<T> {
     fn default() -> Self {
-        Self { slots: Vec::new() }
+        Self {
+            base: 0,
+            slots: VecDeque::new(),
+            old: BTreeMap::new(),
+        }
     }
 }
 
 impl<T> FrameVec<T> {
     fn get(&self, f: &usize) -> Option<&T> {
-        self.slots.get(*f).and_then(Option::as_ref)
+        if *f < self.base {
+            self.old.get(f)
+        } else {
+            self.slots.get(*f - self.base).and_then(Option::as_ref)
+        }
     }
 
     fn contains_key(&self, f: &usize) -> bool {
@@ -2285,29 +2384,73 @@ impl<T> FrameVec<T> {
     }
 
     fn insert(&mut self, f: usize, value: T) {
-        if self.slots.len() <= f {
-            self.slots.resize_with(f + 1, || None);
+        if f < self.base {
+            self.old.insert(f, value);
+            return;
         }
-        self.slots[f] = Some(value);
+        let i = f - self.base;
+        if self.slots.len() <= i {
+            self.slots.resize_with(i + 1, || None);
+        }
+        self.slots[i] = Some(value);
+    }
+
+    /// The number of frames that hold a value.
+    fn len(&self) -> usize {
+        self.old.len() + self.slots.iter().filter(|s| s.is_some()).count()
     }
 
     /// The frames that hold a value, ascending.
     fn keys(&self) -> impl Iterator<Item = usize> + '_ {
-        self.slots
-            .iter()
-            .enumerate()
-            .filter(|(_, slot)| slot.is_some())
-            .map(|(f, _)| f)
+        let base = self.base;
+        self.old.keys().copied().chain(
+            self.slots
+                .iter()
+                .enumerate()
+                .filter(|(_, slot)| slot.is_some())
+                .map(move |(i, _)| base + i),
+        )
     }
 
     /// The values of the frames in `range`, ascending.
     fn range_mut(&mut self, range: RangeInclusive<usize>) -> impl Iterator<Item = (usize, &mut T)> {
-        let end = (*range.end() + 1).min(self.slots.len());
-        let start = (*range.start()).min(end);
-        self.slots[start..end]
-            .iter_mut()
+        let base = self.base;
+        let (lo, hi) = (*range.start(), *range.end());
+        let old = (lo < base && lo <= hi)
+            .then(|| self.old.range_mut(lo..=hi.min(base - 1)))
+            .into_iter()
+            .flatten()
+            .map(|(&f, v)| (f, v));
+        let end = (hi + 1).saturating_sub(base).min(self.slots.len());
+        let start = lo.saturating_sub(base).min(end);
+        let recent = self
+            .slots
+            .range_mut(start..end)
             .enumerate()
-            .filter_map(move |(i, slot)| slot.as_mut().map(|v| (start + i, v)))
+            .filter_map(move |(i, slot)| slot.as_mut().map(|v| (base + start + i, v)));
+        old.chain(recent)
+    }
+
+    /// Moves the frames before `before` out of the dense part: those `keep`
+    /// accepts go to the sorted map, the rest are dropped.
+    fn retire(&mut self, before: usize, mut keep: impl FnMut(usize) -> bool) {
+        while self.base < before {
+            let Some(slot) = self.slots.pop_front() else {
+                self.base = before;
+                break;
+            };
+            if let Some(v) = slot
+                && keep(self.base)
+            {
+                self.old.insert(self.base, v);
+            }
+            self.base += 1;
+        }
+    }
+
+    /// Drops the kept older frames that `keep` no longer accepts.
+    fn retain_old(&mut self, mut keep: impl FnMut(usize) -> bool) {
+        self.old.retain(|&f, _| keep(f));
     }
 }
 
@@ -2380,6 +2523,10 @@ struct MapState {
     /// The last online refinement whose poses and tags were applied.
     online_last: Option<OnlineRefinement>,
     delta: MapDelta,
+    /// This call's trajectory changes (see [`TrajectoryDelta`]) and the
+    /// corrections issued so far.
+    stream: TrajectoryDelta,
+    revision: u64,
     dirty_poses: Vec<usize>,
     dirty_points: Vec<usize>,
     dirty_tags: Vec<u32>,
@@ -2601,6 +2748,8 @@ impl LiveMapper {
                 online_fit_sigma: None,
                 online_last: None,
                 delta: MapDelta::default(),
+                stream: TrajectoryDelta::default(),
+                revision: 0,
                 dirty_poses: Vec::new(),
                 dirty_points: Vec::new(),
                 dirty_tags: Vec::new(),
@@ -2648,6 +2797,7 @@ impl LiveMapper {
         self.front.stages.frames.clear();
         self.front.revised.clear();
         self.map.delta.clear();
+        self.map.stream.clear();
         let provided = input.pyramid.map(|views| Provided {
             views,
             trusted: input.pyramid_trusted,
@@ -2847,6 +2997,9 @@ impl LiveMapper {
             ref mut map_desc,
             ref mut desc_point,
             ref mut delta,
+            ref mut stream,
+            ref mut revision,
+            ref reference_from_map,
             ref mut dirty_poses,
             ref mut dirty_points,
             ref mut dirty_tags,
@@ -3642,6 +3795,20 @@ impl LiveMapper {
                             .collect(),
                     });
                     dirty_poses.extend(last..=frame);
+                    // The stream's corrections: one similarity per keyframe
+                    // span, the move the poses below make (a pose at `p`
+                    // goes to `fix_k (s_k (old_k^-1 p))`).
+                    for k in 0..nodes.len() {
+                        let to = nodes.get(k + 1).map_or(frame, |&n| n - 1);
+                        let moved = loop_segment_move(&old[k], &fix.poses[k], fix.scales[k]);
+                        stream_correction(
+                            stream,
+                            revision,
+                            reference_from_map,
+                            (nodes[k], to),
+                            moved,
+                        );
+                    }
                     for (f, p) in poses.range_mut(last..=frame) {
                         let k = node_of(f);
                         let relative = se3_compose(se3_inverse(old[k]), *p);
@@ -4509,6 +4676,8 @@ impl LiveMapper {
             ref mut reference_from_map,
             ref mut alignment,
             ref mut alignment_cov,
+            ref mut stream,
+            ref mut revision,
             ..
         } = *map;
         if frame.is_multiple_of(10) {
@@ -4687,6 +4856,19 @@ impl LiveMapper {
         let align = anchor.map_or([[0.0; 6]; 6], |id| {
             alignment_covariance(&next, tag_cov.get(&id), placement)
         });
+        if next != *reference_from_map {
+            // The streamed poses move with the reference frame: every frame
+            // so far by `next old^-1`, a rigid move of the reference frame
+            // (given as the map-frame move `old^-1 next` it conjugates to).
+            let moved = se3_compose(se3_inverse(*reference_from_map), next);
+            stream_correction(
+                stream,
+                revision,
+                reference_from_map,
+                (0, frame),
+                eidos_calibration::sim3_from_se3(moved),
+            );
+        }
         if next != *reference_from_map || align != *alignment_cov {
             *reference_from_map = next;
             dirty_poses.extend(poses.keys());
@@ -4814,6 +4996,7 @@ impl LiveMapper {
             map_ms,
             pending_map: self.map.jobs.len(),
             delta: &self.map.delta,
+            trajectory: &self.map.stream,
             observed: &self.front.observed,
         }
     }
@@ -4896,8 +5079,8 @@ impl LiveMapper {
         MapSizes {
             points: self.map.points.len(),
             points_valid: self.map.points.iter().filter(|p| p.valid).count(),
-            poses: self.map.poses.keys().count(),
-            covariances: self.map.cov_of.keys().count(),
+            poses: self.map.poses.len(),
+            covariances: self.map.cov_of.len(),
             keyframes: self.map.keyframes.len(),
             descriptors: self.map.map_desc.len(),
             tracks: self.front.tracks.len(),
@@ -5083,11 +5266,11 @@ impl LiveMapper {
 
     pub fn snapshot(&self) -> MapSnapshot {
         let to_ref = self.map.reference_from_map;
-        let trajectory = self
+        let keyframe_poses = self
             .map
-            .poses
-            .keys()
-            .map(|frame| (frame, self.map.poses[&frame]))
+            .keyframes
+            .iter()
+            .filter_map(|&frame| Some((frame, *self.map.poses.get(&frame)?)))
             .map(|(frame, pose)| PosedFrame {
                 frame,
                 pose: to_reference(&to_ref, &pose),
@@ -5097,7 +5280,7 @@ impl LiveMapper {
                     &pose,
                     self.map.cov_of.get(&frame),
                 ),
-                keyframe: self.map.keyframes.binary_search(&frame).is_ok(),
+                keyframe: true,
             })
             .collect();
         let mut points = PointBuffer::default();
@@ -5119,8 +5302,8 @@ impl LiveMapper {
             camera: self.calibration,
             tag_size_m: self.side,
             alignment: self.map.alignment,
-            trajectory,
             keyframes: self.map.keyframes.clone(),
+            keyframe_poses,
             points,
             tags: self
                 .map
@@ -5164,6 +5347,7 @@ impl LiveMapper {
             warm: false,
         };
         self.front.revised.clear();
+        self.map.stream.clear();
         run_map_jobs(&mut self.map, &mut self.front, &ctx, None).expect("map work finishes");
         let snap = self.snapshot();
         let points = self
@@ -5189,7 +5373,7 @@ impl LiveMapper {
             points_tracked: self.map.points.iter().filter(|p| p.valid).count(),
             points_culled: self.map.points.iter().filter(|p| !p.valid).count(),
             points,
-            refined: snap.trajectory,
+            trajectory: std::mem::take(&mut self.map.stream),
             tags: snap.tags,
             evidence: self.front.evidence,
             failures: self.front.failures,
@@ -5524,6 +5708,7 @@ fn run_map_jobs(
             MapJob::WindowApply { frame } => {
                 window_apply(map, front, ctx, frame)?;
                 budget_points(map, front, frame)?;
+                bound_history(map, front, frame);
             }
             MapJob::TagMap { frame } => {
                 if let Some(c) = tag_map(map, front, ctx, frame)? {
@@ -5595,6 +5780,10 @@ fn commit_job(
         ref mut walk,
         ref step_cov,
         ref mut delta,
+        ref mut stream,
+        revision,
+        ref reference_from_map,
+        ref alignment_cov,
         ref mut dirty_poses,
         ref mut dirty_points,
         ref mut dirty_tags,
@@ -5630,6 +5819,16 @@ fn commit_job(
         }
     }
     cov_of.insert(frame, local);
+    stream_pose(
+        stream,
+        revision,
+        reference_from_map,
+        alignment_cov,
+        frame,
+        &pose,
+        cov_of.get(&frame),
+        frame.is_multiple_of(KEYFRAME_EVERY),
+    );
     // New tags: placed from six posed sightings at once. Each
     // sighting's camera is one camera of a "rig" whose frame is the
     // reference frame, and the tag is the one known tag at the
@@ -6129,6 +6328,9 @@ fn window_apply(
         ref mut ba_poses,
         ref mut ba_points,
         ref mut ba_ms,
+        ref mut stream,
+        ref mut revision,
+        ref reference_from_map,
         ref mut dirty_poses,
         ref mut dirty_points,
         ref mut ba_left,
@@ -6142,6 +6344,9 @@ fn window_apply(
         let graph = &*ba_graph;
         for &(f, id) in &*ba_poses {
             if let Some(p) = graph.pose(id) {
+                if let Some(old) = poses.get(&f) {
+                    stream_move(stream, revision, reference_from_map, f, old, &p);
+                }
                 poses.insert(f, p);
                 dirty_poses.push(f);
             }
@@ -6381,6 +6586,53 @@ fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Resu
     Ok(())
 }
 
+/// How far back the mapper holds every frame's pose and covariance: the
+/// feature window's reach, twice over.
+const POSE_REACH: usize = 2 * KEYFRAME_EVERY * FEATURE_WINDOW_KEYFRAMES;
+
+/// Bounds the per-frame history, at keyframe time. Past `POSE_REACH` a
+/// frame's pose is kept only where the mapper still reads it: a keyframe, the
+/// last tag view (a loop closure's anchor), a track's first posed sighting (a
+/// new point's triangulation), or a loaded map's frame. Past it a
+/// covariance is kept only for a keyframe (saved maps carry them). The
+/// consumer holds the whole trajectory from the stream (see
+/// [`TrajectoryDelta`]).
+fn bound_history(map: &mut MapState, front: &FrontEnd, frame: usize) {
+    let before = frame.saturating_sub(POSE_REACH);
+    let MapState {
+        ref mut poses,
+        ref mut cov_of,
+        ref keyframes,
+        loaded_frames,
+        ..
+    } = *map;
+    let mut first_seen: Vec<usize> = front
+        .tracks
+        .iter()
+        .filter_map(|t| {
+            t.obs
+                .iter()
+                .map(|o| o.frame as usize)
+                .take_while(|&f| f < before.max(1))
+                .find(|f| poses.contains_key(f))
+        })
+        .collect();
+    first_seen.sort_unstable();
+    first_seen.dedup();
+    let last_tag = front.last_tag_frame;
+    let keep = |f: usize| {
+        f < loaded_frames
+            || Some(f) == last_tag
+            || keyframes.binary_search(&f).is_ok()
+            || first_seen.binary_search(&f).is_ok()
+    };
+    poses.retire(before, keep);
+    if frame.is_multiple_of(20 * KEYFRAME_EVERY) {
+        poses.retain_old(keep);
+    }
+    cov_of.retire(before, |f| keyframes.binary_search(&f).is_ok());
+}
+
 /// Closes up the point table: drops the invalid points no track holds and
 /// moves every slot index (tracks, descriptors, cells, the delta's
 /// bookkeeping) to the new slots. Ids stay. Runs after a window apply, when
@@ -6503,6 +6755,9 @@ fn tag_map(
         ref mut online_sigma,
         ref mut online_fit_sigma,
         ref mut online_last,
+        ref mut stream,
+        ref mut revision,
+        ref reference_from_map,
         ..
     } = *map;
     let MapCtx {
@@ -6596,6 +6851,16 @@ fn tag_map(
             }
             if consistent {
                 for frame_pose in &fit.frame_poses {
+                    if let Some(old) = poses.get(&frame_pose.frame) {
+                        stream_move(
+                            stream,
+                            revision,
+                            reference_from_map,
+                            frame_pose.frame,
+                            old,
+                            &frame_pose.reference_from_rig,
+                        );
+                    }
                     poses.insert(frame_pose.frame, frame_pose.reference_from_rig);
                     dirty_poses.push(frame_pose.frame);
                 }
@@ -6658,6 +6923,9 @@ fn tag_map(
             *online_last = consistent.then(|| fit.clone());
             if consistent {
                 for (f, pose) in &fit.poses {
+                    if let Some(old) = poses.get(f) {
+                        stream_move(stream, revision, reference_from_map, *f, old, pose);
+                    }
                     poses.insert(*f, *pose);
                     dirty_poses.push(*f);
                 }
@@ -6715,9 +6983,12 @@ pub struct MapRun {
     /// Points that are valid, and those culled.
     pub points_tracked: usize,
     pub points_culled: usize,
-    /// Shown points, tags, and the refined trajectory.
+    /// Shown points and tags.
     pub points: Vec<PointRecord>,
-    pub refined: Vec<PosedFrame>,
+    /// The trajectory changes of the map work that `finish` ran after the
+    /// last frame: a consumer that kept the frames' [`TrajectoryDelta`]s
+    /// applies this last to hold the refined trajectory.
+    pub trajectory: TrajectoryDelta,
     pub tags: Vec<TagRecord>,
     pub evidence: Vec<serde_json::Value>,
     pub failures: BTreeMap<&'static str, usize>,
@@ -7454,5 +7725,112 @@ mod pyramid_tests {
         assert_eq!(m.map.unsettled, vec![0]);
         let in_cells: usize = m.map.cells.values().map(|c| c.members.len()).sum();
         assert_eq!(in_cells, 3);
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+    use eidos_calibration::se3_exp;
+
+    /// Splitmix64 uniforms in (-1, 1).
+    struct Uniforms(u64);
+
+    impl Uniforms {
+        fn next(&mut self) -> f64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+            z ^= z >> 31;
+            2.0 * ((z >> 11) as f64 / (1u64 << 53) as f64) - 1.0
+        }
+    }
+
+    fn random_pose(n: &mut Uniforms) -> Se3Transform {
+        se3_exp([
+            n.next(),
+            n.next(),
+            n.next(),
+            2.0 * n.next(),
+            2.0 * n.next(),
+            2.0 * n.next(),
+        ])
+    }
+
+    /// A loop correction's stream record moves a consumer's pose (held in
+    /// the reference frame) where the mapper's own per-frame correction moves
+    /// the map's pose.
+    #[test]
+    fn a_loop_span_correction_matches_the_per_frame_move() {
+        let mut n = Uniforms(7);
+        for _ in 0..50 {
+            let (old, fixed, p, to_ref) = (
+                random_pose(&mut n),
+                random_pose(&mut n),
+                random_pose(&mut n),
+                random_pose(&mut n),
+            );
+            let s = 1.0 + 0.3 * n.next();
+            // The mapper's move of a frame hanging from `old`.
+            let relative = se3_compose(se3_inverse(old), p);
+            let t = relative.translation;
+            let want = se3_compose(
+                fixed,
+                Se3Transform {
+                    rotation: relative.rotation,
+                    translation: Translation3 {
+                        x: s * t.x,
+                        y: s * t.y,
+                        z: s * t.z,
+                    },
+                },
+            );
+            let mut stream = TrajectoryDelta::default();
+            let mut revision = 0;
+            stream_correction(
+                &mut stream,
+                &mut revision,
+                &to_ref,
+                (3, 9),
+                loop_segment_move(&old, &fixed, s),
+            );
+            let got = stream.corrections[0].apply(&to_reference(&to_ref, &p));
+            let want = to_reference(&to_ref, &want);
+            assert!(distance(got.translation, want.translation) < 1e-9);
+            for i in 0..3 {
+                for j in 0..3 {
+                    assert!((got.rotation.m[i][j] - want.rotation.m[i][j]).abs() < 1e-9);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_frame_store_keeps_what_it_is_told_past_the_window() {
+        let mut v: FrameVec<usize> = FrameVec::default();
+        for f in 0..20 {
+            v.insert(f, f);
+        }
+        v.retire(10, |f| f % 5 == 0);
+        assert_eq!(
+            v.keys().collect::<Vec<_>>(),
+            [0, 5, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+        );
+        assert_eq!(v.len(), 12);
+        assert_eq!(v.get(&5), Some(&5));
+        assert_eq!(v.get(&6), None);
+        // Ranges that start after, inside, before and past the kept part.
+        let frames = |v: &mut FrameVec<usize>, r: RangeInclusive<usize>| {
+            v.range_mut(r).map(|(f, _)| f).collect::<Vec<_>>()
+        };
+        assert_eq!(frames(&mut v, 12..=14), [12, 13, 14]);
+        assert_eq!(frames(&mut v, 3..=11), [5, 10, 11]);
+        assert_eq!(frames(&mut v, 0..=4), [0]);
+        assert_eq!(frames(&mut v, 18..=40), [18, 19]);
+        assert!(frames(&mut v, 30..=40).is_empty());
+        v.insert(2, 2);
+        v.retain_old(|f| f != 0);
+        assert_eq!(v.keys().take(3).collect::<Vec<_>>(), [2, 5, 10]);
     }
 }

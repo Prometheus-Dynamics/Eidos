@@ -22,7 +22,10 @@ use eidos_frame::BorrowedLuma;
 use std::collections::HashMap;
 use std::hash::Hash;
 
-use eidos_calibration::{CameraCalibration, KnownTagPoses, PixelCoordinate, Point3, Se3Transform};
+use eidos_calibration::{
+    CameraCalibration, KnownTagPoses, PixelCoordinate, Point3, RotationMatrix3, Se3Transform,
+    Sim3Transform, Translation3,
+};
 use eidos_estimation::PoseSigma;
 
 use crate::mapper::TrajectoryRecord;
@@ -629,6 +632,146 @@ pub struct LoopCorrection {
     pub moved: Vec<KeyframeMove>,
 }
 
+/// One frame's pose as the trajectory stream gives it (see
+/// [`TrajectoryDelta`]): the pose the map first held for the frame, in the
+/// reference frame then, with its sigma then.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrajectoryPose {
+    pub frame: usize,
+    /// `reference_from_camera`.
+    pub pose: Se3Transform,
+    pub sigma: PoseSigma,
+    pub keyframe: bool,
+    /// The corrections issued before this pose: it already includes every
+    /// correction up to this revision, and takes only the later ones.
+    pub revision: u64,
+}
+
+/// A correction of poses already streamed: every streamed pose of frames
+/// `from_seq ..= to_seq` (frame indices) whose `revision` is below this one's
+/// moves by `transform`, a similarity of the reference frame. A pose
+/// `(R, t)` becomes `(T.R R, T.scale T.R t + T.t)` (see [`Self::apply`]): the
+/// camera's position moves as a point, and its orientation turns with `T.R`.
+///
+/// The mapper's edits of its trajectory are all of this form, exactly: a
+/// loop closure moves the stretch since the last tag view by one similarity
+/// per keyframe span (the span's frames hang from that keyframe); a window
+/// adjustment, the tag map's optimization or the online calibration moves a
+/// keyframe on its own; a new alignment to the tag layout moves the whole
+/// trajectory rigidly.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TrajectoryCorrection {
+    pub from_seq: usize,
+    pub to_seq: usize,
+    pub transform: Sim3Transform,
+    /// 1, 2, ... within the run: the corrections' order, and how a pose
+    /// knows which ones it already includes.
+    pub revision: u64,
+}
+
+impl TrajectoryCorrection {
+    /// The pose moved by the correction.
+    pub fn apply(&self, pose: &Se3Transform) -> Se3Transform {
+        let r = &self.transform.rotation.m;
+        let p = &pose.rotation.m;
+        let mut m = [[0.0; 3]; 3];
+        for (i, row) in m.iter_mut().enumerate() {
+            for (j, v) in row.iter_mut().enumerate() {
+                *v = r[i][0] * p[0][j] + r[i][1] * p[1][j] + r[i][2] * p[2][j];
+            }
+        }
+        let t = pose.translation;
+        let (s, d) = (self.transform.scale, self.transform.translation);
+        let rot = |i: usize| r[i][0] * t.x + r[i][1] * t.y + r[i][2] * t.z;
+        Se3Transform {
+            rotation: RotationMatrix3 { m },
+            translation: Translation3 {
+                x: s * rot(0) + d.x,
+                y: s * rot(1) + d.y,
+                z: s * rot(2) + d.z,
+            },
+        }
+    }
+}
+
+/// The trajectory's changes since the last `process` call: the frames newly
+/// posed in the map and the corrections of frames posed before. The mapper
+/// holds only the recent frames' poses (and the keyframes'); a consumer that
+/// keeps the whole trajectory applies these in order (see
+/// [`StreamedTrajectory`]) and holds the same trajectory the mapper would
+/// have had in full.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct TrajectoryDelta {
+    pub poses: Vec<TrajectoryPose>,
+    pub corrections: Vec<TrajectoryCorrection>,
+}
+
+impl TrajectoryDelta {
+    pub fn clear(&mut self) {
+        self.poses.clear();
+        self.corrections.clear();
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.poses.is_empty() && self.corrections.is_empty()
+    }
+}
+
+/// A consumer's whole trajectory, built from the [`TrajectoryDelta`]s of
+/// one run: each new pose is stored, each correction moves the stored poses
+/// of its frames that predate it. Costs a binary search per pose and the
+/// frames in a correction's range.
+///
+/// Applying is idempotent over overlapping deltas (a log of the last ticks
+/// read again): a frame already stored keeps its stored pose, and a
+/// correction at or below the last applied revision is skipped. A delta
+/// that skips ticks (one whose poses or corrections were never applied)
+/// leaves the trajectory without them.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct StreamedTrajectory {
+    poses: Vec<TrajectoryPose>,
+    applied: u64,
+}
+
+impl StreamedTrajectory {
+    /// Applies one call's trajectory changes.
+    pub fn apply(&mut self, delta: &TrajectoryDelta) {
+        for p in &delta.poses {
+            if let Err(i) = self.poses.binary_search_by_key(&p.frame, |q| q.frame) {
+                self.poses.insert(i, *p);
+            }
+        }
+        for c in &delta.corrections {
+            if c.revision <= self.applied {
+                continue;
+            }
+            self.applied = c.revision;
+            let lo = self.poses.partition_point(|q| q.frame < c.from_seq);
+            let hi = self.poses.partition_point(|q| q.frame <= c.to_seq);
+            for q in &mut self.poses[lo..hi] {
+                if q.revision < c.revision {
+                    q.pose = c.apply(&q.pose);
+                }
+            }
+        }
+    }
+
+    /// The poses, by frame.
+    pub fn poses(&self) -> &[TrajectoryPose] {
+        &self.poses
+    }
+
+    /// The last correction applied (0: none).
+    pub fn revision(&self) -> u64 {
+        self.applied
+    }
+
+    pub fn clear(&mut self) {
+        self.poses.clear();
+        self.applied = 0;
+    }
+}
+
 /// Map changes since the last `process` call.
 ///
 /// Every record is a full new value in the reference frame, so applying the
@@ -649,9 +792,11 @@ pub struct MapDelta {
     pub removed_point_ids: Vec<u32>,
     /// Keyframes added, in order.
     pub new_keyframes: Vec<usize>,
-    /// Trajectory entries that are new or whose pose or sigma changed,
-    /// including keyframes moved by bundle adjustment, map optimization and
-    /// loop corrections. A change of the reference frame re-sends all of them.
+    /// Poses the mapper holds (the keyframes' and the recent frames') that
+    /// are new or whose pose or sigma changed, including keyframes moved by
+    /// bundle adjustment, map optimization and loop corrections. A change of
+    /// the reference frame re-sends all of them. The whole trajectory streams
+    /// with [`FrameOutput::trajectory`].
     pub poses: Vec<PosedFrame>,
     /// Tags placed or moved.
     pub tags: Vec<TagRecord>,
@@ -723,6 +868,9 @@ pub struct FrameOutput<'a> {
     pub pending_map: usize,
     /// Map changes this frame.
     pub delta: &'a MapDelta,
+    /// Trajectory changes this frame: the frames newly posed in the map and
+    /// the corrections of earlier ones (see [`TrajectoryDelta`]).
+    pub trajectory: &'a TrajectoryDelta,
     /// The tags the detector kept in this frame, with their corners.
     pub observed: &'a [ObservedTag],
 }
@@ -757,10 +905,11 @@ pub struct MapSnapshot {
     pub camera: CameraCalibration,
     pub tag_size_m: f64,
     pub alignment: AlignmentState,
-    /// Every posed frame, by frame index.
-    pub trajectory: Vec<PosedFrame>,
     /// Keyframe frame indices, ascending.
     pub keyframes: Vec<usize>,
+    /// The keyframes' poses, by frame. The other frames' poses are not kept:
+    /// the trajectory streams with [`FrameOutput::trajectory`].
+    pub keyframe_poses: Vec<PosedFrame>,
     /// Shown points, by id.
     pub points: PointBuffer,
     /// Tags, by id.
@@ -781,8 +930,8 @@ impl MapSnapshot {
                 matched_tags: 0,
                 residual_m: 0.0,
             },
-            trajectory: Vec::new(),
             keyframes: Vec::new(),
+            keyframe_poses: Vec::new(),
             points: PointBuffer::default(),
             tags: Vec::new(),
         }
@@ -792,10 +941,13 @@ impl MapSnapshot {
     pub fn apply(&mut self, delta: &MapDelta) {
         self.seq = delta.seq;
         self.run_id = delta.run_id;
-        for p in &delta.poses {
-            match self.trajectory.binary_search_by_key(&p.frame, |t| t.frame) {
-                Ok(i) => self.trajectory[i] = *p,
-                Err(i) => self.trajectory.insert(i, *p),
+        for p in delta.poses.iter().filter(|p| p.keyframe) {
+            match self
+                .keyframe_poses
+                .binary_search_by_key(&p.frame, |t| t.frame)
+            {
+                Ok(i) => self.keyframe_poses[i] = *p,
+                Err(i) => self.keyframe_poses.insert(i, *p),
             }
         }
         for &f in &delta.new_keyframes {
@@ -1231,7 +1383,7 @@ mod tests {
 
     /// The map as the consumer compares it: every record the deltas carry.
     fn same_map(a: &MapSnapshot, b: &MapSnapshot) -> bool {
-        a.trajectory == b.trajectory
+        a.keyframe_poses == b.keyframe_poses
             && a.keyframes == b.keyframes
             && a.points == b.points
             && a.tags == b.tags
@@ -1379,5 +1531,79 @@ mod tests {
         assert!(BorrowedLuma::grey(&data, 8, 10, 10).is_ok());
         assert!(BorrowedLuma::grey(&data, 8, 10, 16).is_err());
         assert!(BorrowedLuma::grey(&data, 8, 10, 4).is_err());
+    }
+
+    /// Ticks of a stream: frame `k` posed at tick `k`, and every third tick
+    /// a correction of a random span, with the poses as an unbounded mapper
+    /// would hold them after each tick.
+    fn stream_ticks(count: usize) -> (Vec<TrajectoryDelta>, Vec<Se3Transform>) {
+        let mut rng = Lcg(3);
+        let (mut ticks, mut held) = (Vec::new(), Vec::new());
+        let mut revision = 0;
+        for k in 0..count {
+            let mut delta = TrajectoryDelta::default();
+            let at = pose_at(k, 0.1 * k as f64);
+            let pose = at.pose;
+            delta.poses.push(TrajectoryPose {
+                frame: k,
+                pose,
+                sigma: at.sigma,
+                keyframe: false,
+                revision,
+            });
+            held.push(pose);
+            if k % 3 == 2 {
+                revision += 1;
+                let from = rng.next(k as u64 + 1) as usize;
+                let angle = 0.01 * rng.next(100) as f64;
+                let (c, sn) = (angle.cos(), angle.sin());
+                let correction = TrajectoryCorrection {
+                    from_seq: from,
+                    to_seq: k,
+                    transform: Sim3Transform {
+                        rotation: RotationMatrix3 {
+                            m: [[c, -sn, 0.0], [sn, c, 0.0], [0.0, 0.0, 1.0]],
+                        },
+                        translation: Translation3 {
+                            x: 0.01 * rng.next(10) as f64,
+                            y: 0.0,
+                            z: -0.02,
+                        },
+                        scale: 1.0 + 0.001 * rng.next(20) as f64,
+                    },
+                    revision,
+                };
+                for p in &mut held[from..=k] {
+                    *p = correction.apply(p);
+                }
+                delta.corrections.push(correction);
+            }
+            ticks.push(delta);
+        }
+        (ticks, held)
+    }
+
+    #[test]
+    fn a_streamed_trajectory_is_the_held_one_also_from_overlapping_logs() {
+        let (ticks, held) = stream_ticks(60);
+        let mut each = StreamedTrajectory::default();
+        for t in &ticks {
+            each.apply(t);
+        }
+        // A consumer that reads a log of the last 8 ticks every 5 ticks.
+        let mut logs = StreamedTrajectory::default();
+        for end in (5..=60usize).step_by(5) {
+            let mut log = TrajectoryDelta::default();
+            for t in &ticks[end.saturating_sub(8)..end] {
+                log.poses.extend_from_slice(&t.poses);
+                log.corrections.extend_from_slice(&t.corrections);
+            }
+            logs.apply(&log);
+        }
+        assert_eq!(each, logs);
+        assert_eq!(each.poses().len(), held.len());
+        for (p, want) in each.poses().iter().zip(&held) {
+            assert_eq!(p.pose, *want);
+        }
     }
 }

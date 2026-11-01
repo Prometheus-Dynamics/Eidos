@@ -14,8 +14,8 @@ use daedalus::transport::Payload;
 use eidos_aruco::ArucoDictionaryKind;
 use eidos_core::FrameLease;
 use eidos_daedalus::mapping::{
-    LensSetting, MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MappingConfig,
-    MappingState, mapping_live_map_impl,
+    LensSetting, MapDelta, MapDeltaLog, MapPoints, MapPose, MapSnapshot, MapTrajectory,
+    MappingConfig, MappingState, mapping_live_map_impl,
 };
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::{
@@ -159,12 +159,13 @@ fn config() -> MappingConfig {
     }
 }
 
-/// One tick's pose, delta, snapshot (when due) and delta log.
+/// One tick's pose, delta, snapshot (when due), delta log and trajectory.
 type Tick = (
     Arc<MapPose>,
     Arc<MapDelta>,
     Option<Arc<MapSnapshot>>,
     Arc<MapDeltaLog>,
+    Arc<MapTrajectory>,
 );
 
 /// Runs `frames` ticks with `calibration` set and `config`; returns the
@@ -174,7 +175,7 @@ fn run_with(frames: usize, layout: Option<KnownTagPoses>, config: MappingConfig)
     let calibration = Some(calibration());
     (0..frames)
         .map(|index| {
-            let (pose, delta, snapshot, _timing, log, _saved) = mapping_live_map_impl(
+            let (pose, delta, snapshot, _timing, log, _saved, trajectory) = mapping_live_map_impl(
                 frame(index),
                 calibration,
                 None,
@@ -188,7 +189,7 @@ fn run_with(frames: usize, layout: Option<KnownTagPoses>, config: MappingConfig)
                 &mut state,
             )
             .expect("tick");
-            (pose, delta, snapshot, log)
+            (pose, delta, snapshot, log, trajectory)
         })
         .collect()
 }
@@ -208,7 +209,7 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
     for index in 0..12 {
         // `save` high from frame 9 on: one save, at its rising edge.
         let save = Some(index >= 9);
-        let (_, _, _, _, _, out) = mapping_live_map_impl(
+        let (_, _, _, _, _, out, _) = mapping_live_map_impl(
             frame(index),
             Some(calibration()),
             None,
@@ -231,7 +232,7 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
     assert!(!map.bytes.is_empty());
 
     let mut loaded = MappingState::default();
-    let (pose, _delta, _snapshot, _timing, _log, out) = mapping_live_map_impl(
+    let (pose, _delta, _snapshot, _timing, _log, out, _) = mapping_live_map_impl(
         frame(12),
         None,
         None,
@@ -254,7 +255,7 @@ fn a_saved_map_starts_a_run_that_poses_on_its_first_frame() {
         pose.estimate.is_none(),
         "no pose before the candidate is confirmed"
     );
-    let (pose, _delta, snapshot, _timing, _log, _out) = mapping_live_map_impl(
+    let (pose, _delta, snapshot, _timing, _log, _out, _) = mapping_live_map_impl(
         frame(13),
         None,
         None,
@@ -300,7 +301,7 @@ fn check_delta_logs(runs: &[Tick]) -> (usize, usize) {
         config().tag_size_m,
     );
     let (mut checked, mut truncated) = (0, 0);
-    for (_, delta, snapshot, log) in runs {
+    for (_, delta, snapshot, log, _) in runs {
         if log.truncated {
             truncated += 1;
         } else {
@@ -320,7 +321,7 @@ fn check_delta_logs(runs: &[Tick]) -> (usize, usize) {
                     "points at seq {}",
                     target.seq
                 );
-                assert_eq!(applied.trajectory, target.trajectory);
+                assert_eq!(applied.keyframe_poses, target.keyframe_poses);
                 assert_eq!(applied.keyframes, target.keyframes);
                 assert_eq!(applied.tags, target.tags);
             }
@@ -466,12 +467,13 @@ fn the_camera_is_reported_known_or_estimated() {
 fn a_synthetic_run_tracks_and_its_snapshot_is_the_applied_deltas() {
     let runs = run(40, None);
     assert!(
-        runs.iter().any(|(pose, _, _, _)| pose.state == "tracking"),
+        runs.iter()
+            .any(|(pose, _, _, _, _)| pose.state == "tracking"),
         "the mapper never reached tracking"
     );
     let posed = runs
         .iter()
-        .filter(|(pose, _, _, _)| pose.estimate.is_some())
+        .filter(|(pose, _, _, _, _)| pose.estimate.is_some())
         .count();
     assert!(posed >= 20, "only {posed} of 40 frames posed");
 
@@ -482,7 +484,7 @@ fn a_synthetic_run_tracks_and_its_snapshot_is_the_applied_deltas() {
     );
     let mut last_seq = 0;
     let mut last_snapshot = None;
-    for (_, delta, snapshot, _) in &runs {
+    for (_, delta, snapshot, _, _) in &runs {
         assert_eq!(delta.seq, last_seq + 1, "delta sequence numbers jump");
         last_seq = delta.seq;
         applied.apply(&eidos_mapping::MapDelta {
@@ -502,7 +504,7 @@ fn a_synthetic_run_tracks_and_its_snapshot_is_the_applied_deltas() {
     let snapshot = last_snapshot.expect("a snapshot at 2 Hz on 0.5 s frames");
     assert_eq!(snapshot.snapshot.seq, applied.seq);
     assert_eq!(snapshot.snapshot.points, applied.points);
-    assert_eq!(snapshot.snapshot.trajectory, applied.trajectory);
+    assert_eq!(snapshot.snapshot.keyframe_poses, applied.keyframe_poses);
     assert_eq!(snapshot.snapshot.keyframes, applied.keyframes);
     assert_eq!(snapshot.snapshot.tags, applied.tags);
 }
@@ -515,7 +517,7 @@ fn a_known_layout_aligns_the_map() {
     let placed = first
         .iter()
         .rev()
-        .find_map(|(_, _, snapshot, _)| snapshot.clone())
+        .find_map(|(_, _, snapshot, _, _)| snapshot.clone())
         .expect("a snapshot")
         .snapshot
         .tags
@@ -541,7 +543,7 @@ fn a_known_layout_aligns_the_map() {
     assert!(tags.len() >= 2, "the first run placed {} tags", tags.len());
     let layout = KnownTagPoses { tags };
     let second = run(40, Some(layout));
-    let (pose, _, _, _) = second.last().expect("frames");
+    let (pose, _, _, _, _) = second.last().expect("frames");
     assert!(pose.alignment.aligned, "the map did not align");
     assert!(pose.alignment.matched_tags >= 2);
     assert!(
@@ -549,6 +551,87 @@ fn a_known_layout_aligns_the_map() {
         "residual {}",
         pose.alignment.residual_m
     );
+}
+
+/// The trajectory port read every third tick only (a consumer that keeps
+/// the latest value): its logs of the last ticks rebuild the whole
+/// trajectory, the one the snapshot carries, through a layout alignment that
+/// moves every frame.
+#[test]
+fn the_trajectory_port_rebuilds_the_snapshot_trajectory() {
+    let first = run(40, None);
+    let placed = first
+        .iter()
+        .rev()
+        .find_map(|(_, _, snapshot, _, _)| snapshot.clone())
+        .expect("a snapshot")
+        .snapshot
+        .tags
+        .clone();
+    let layout = KnownTagPoses {
+        tags: placed
+            .iter()
+            .map(|record| KnownTagValue {
+                id: record.id,
+                side: config().tag_size_m,
+                reference_from_tag: Pose3::from_se3(&record.pose),
+                placement_covariance: None,
+                placement_sigma_m: None,
+                placement_sigma_rad: None,
+            })
+            .collect(),
+    };
+    let mut every = MappingConfig {
+        snapshot_hz: 100.0,
+        ..config()
+    };
+    every.dictionary = config().dictionary;
+    let runs = run_with(40, Some(layout), every);
+    let mut consumer = eidos_mapping::StreamedTrajectory::default();
+    let mut epoch = None;
+    let mut corrections = 0;
+    for (k, (_, _, snapshot, _, trajectory)) in runs.iter().enumerate() {
+        if *epoch.get_or_insert(trajectory.epoch) != trajectory.epoch {
+            consumer.clear();
+            epoch = Some(trajectory.epoch);
+        }
+        corrections = corrections.max(trajectory.changes.corrections.len());
+        if k % 3 == 2 || k + 1 == runs.len() {
+            consumer.apply(&trajectory.changes);
+        }
+        if k + 1 == runs.len() {
+            let snapshot = snapshot.as_ref().expect("a snapshot every tick");
+            assert!(!snapshot.trajectory.is_empty());
+            let rebuilt: Vec<eidos_mapping::PosedFrame> = consumer
+                .poses()
+                .iter()
+                .map(|p| eidos_mapping::PosedFrame {
+                    frame: p.frame,
+                    pose: p.pose,
+                    sigma: p.sigma,
+                    keyframe: p.keyframe,
+                })
+                .collect();
+            assert_eq!(rebuilt, snapshot.trajectory);
+        }
+    }
+    assert!(corrections > 0, "nothing was corrected");
+    let Value::Struct(fields) = runs[39].4.to_value() else {
+        panic!("trajectory is not a struct");
+    };
+    let names: Vec<&str> = fields.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "run_id",
+            "epoch",
+            "from_seq",
+            "to_seq",
+            "poses",
+            "corrections"
+        ]
+    );
+    assert_eq!(MapTrajectory::TYPE_KEY, "eidos:map_trajectory");
 }
 
 /// The delta log on the default snapshot rate: a log merges the deltas since
@@ -565,7 +648,7 @@ fn the_delta_log_merges_the_deltas_since_the_snapshot() {
     let (checked, truncated) = check_delta_logs(&runs);
     assert_eq!(truncated, 0, "a log truncated with the default caps");
     assert!(checked >= 36, "only {checked} log checks");
-    let longest = runs.iter().map(|(_, _, _, log)| log.count).max();
+    let longest = runs.iter().map(|(_, _, _, log, _)| log.count).max();
     assert!(longest >= Some(3), "logs never merged more than one delta");
 }
 
@@ -582,7 +665,7 @@ fn a_full_delta_log_is_flagged_until_the_next_snapshot() {
     let (checked, truncated) = check_delta_logs(&runs);
     assert!(truncated > 0, "no log was truncated at a cap of 2");
     assert!(checked > 0, "no log was checked after a snapshot");
-    for (_, _, _, log) in &runs {
+    for (_, _, _, log, _) in &runs {
         assert!(log.count <= 2 || log.truncated);
     }
 }
