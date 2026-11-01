@@ -3454,7 +3454,7 @@ pub fn dense_map_tick(
     {
         let imports = state
             .frame_imports
-            .get_or_insert_with(|| daedalus::gpu::GpuFrameImports::new(gpu, 4));
+            .get_or_insert_with(|| daedalus::gpu::GpuFrameImports::new(gpu, 8));
         mapper.import_frame(mapper.frames() - 1, &frame, imports);
     }
     let state_name = if posed.is_some() {
