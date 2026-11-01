@@ -106,8 +106,10 @@ pub(crate) fn tallied<T>(op: impl FnOnce() -> EidosResult<T>) -> EidosResult<(T,
 
 /// Maps every pixel through `table` in place, returning the executor report
 /// and the backend that wrote most rows. The vector lookup runs where the
-/// backend has native table lookups (AVX2, NEON); SSE2 has no byte shuffle,
-/// and `wide` measured 1.16-1.22x of the scalar loop on an x86-64 host.
+/// backend has native table lookups (AVX2, NEON, RVV's indexed loads: 4.4x
+/// fewer instructions than the scalar loop under qemu); SSE2 has no byte
+/// shuffle, and `wide` measured 1.16-1.22x of the scalar loop on an x86-64
+/// host.
 pub(crate) fn apply_luma_lut_in_place(
     frame: &mut eidos_core::LumaFrame,
     table: &[u8; 256],
@@ -116,7 +118,7 @@ pub(crate) fn apply_luma_lut_in_place(
     validate_writable(frame.as_frame_mut())?;
     let vector = matches!(
         crate::lanes::dispatched_lanes().1,
-        CvBackendKind::X86Avx2 | eidos_frame::NEON_BACKEND
+        CvBackendKind::X86Avx2 | eidos_frame::NEON_BACKEND | CvBackendKind::Rvv
     );
     // A table lookup per byte costs several compares, so the lookup takes
     // the automatic policy: at 640x480 it ran 1.6x faster on four Rayon
