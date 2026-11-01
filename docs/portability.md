@@ -110,6 +110,9 @@ and its `with` closure must not reach the same key again.
   registers are 32 bytes in memory with one asm block per primitive; hot rows
   are strip-mined loops of their own. `scripts/qemu-riscv64.sh` runs the
   tests under qemu-user (`RVV_QEMU_CPU` picks the VLEN, or `v=false`).
+  Every crate on the vector layer forwards `rvv`, and `rvv` implies the
+  crate's `simd` (as AArch64 builds pair `neon` with `simd`), so without V
+  the vector-layer routes fall back to `wide`.
 - The vector layer inlines into the kernels the same way in both builds
   (`scripts/check-inlined-intrinsics.sh`).
 
