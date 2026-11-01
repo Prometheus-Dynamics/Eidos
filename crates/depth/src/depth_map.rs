@@ -81,10 +81,14 @@ impl DepthMap {
 }
 
 /// The undistorted normalized ray (`x/z`, `y/z`) of every pixel of one
-/// camera, kept while the calibration and size stay the same.
+/// camera, kept while the calibration and size stay the same. The table is
+/// made a row at a time ([`begin`](Self::begin), then
+/// [`build_rows`](Self::build_rows)) so a stage can make the rows it reads.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Rays {
     key: Option<(CameraCalibration, usize, usize)>,
+    /// The camera whose table is being made (rows `..rays.len() / width`).
+    pending: Option<(CameraCalibration, usize, usize)>,
     /// Per pixel, row-major; `NaN` where the lens has no inverse.
     pub(crate) rays: Vec<[f64; 2]>,
 }
@@ -93,24 +97,57 @@ impl Rays {
     /// The rays of `calibration` at `width x height`, computed when either
     /// changed since the last call.
     pub(crate) fn update(&mut self, calibration: &CameraCalibration, width: usize, height: usize) {
-        if self.key == Some((*calibration, width, height)) {
+        self.begin(calibration, width, height);
+        self.build_rows(height);
+    }
+
+    /// Starts the table of `calibration` at `width x height` (nothing is
+    /// made yet, unless it is whole already). Rows are made by
+    /// [`build_rows`](Self::build_rows) before they are read.
+    pub(crate) fn begin(&mut self, calibration: &CameraCalibration, width: usize, height: usize) {
+        let key = (*calibration, width, height);
+        if self.key == Some(key) || self.pending == Some(key) {
             return;
         }
+        self.key = None;
         self.rays.clear();
         self.rays.reserve(width * height);
-        for v in 0..height {
+        self.pending = Some(key);
+    }
+
+    /// The rows of the table begun and not yet whole (`None` once whole).
+    pub(crate) fn rows_made(&self) -> Option<usize> {
+        let (_, width, _) = self.pending?;
+        Some(self.rays.len() / width.max(1))
+    }
+
+    /// Makes the rows of the table begun by [`begin`](Self::begin) up to
+    /// row `rows` (exclusive, at most the height); true once it is whole.
+    pub(crate) fn build_rows(&mut self, rows: usize) -> bool {
+        let Some(key) = self.pending else {
+            return true;
+        };
+        let (calibration, width, height) = key;
+        let first = self.rays.len() / width.max(1);
+        let end = rows.min(height);
+        for v in first..end {
             for u in 0..width {
                 let ray = unproject_pixel(
                     PixelCoordinate {
                         u: u as f64,
                         v: v as f64,
                     },
-                    calibration,
+                    &calibration,
                 );
                 self.rays
                     .push(ray.map_or([f64::NAN; 2], |point| [point.x, point.y]));
             }
         }
-        self.key = Some((*calibration, width, height));
+        if self.rays.len() < width * height {
+            return false;
+        }
+        self.key = Some(key);
+        self.pending = None;
+        true
     }
 }

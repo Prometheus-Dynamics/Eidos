@@ -104,6 +104,8 @@ pub struct PlaneFill {
 
 /// Image rows of the gradient and textureless passes per unit of work.
 const PREP_ROWS: usize = 40;
+/// Pixel-ray rows made per unit of work (`FillStage::Rays`).
+const RAY_ROWS: usize = 8;
 
 /// Where a fill is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -111,6 +113,8 @@ enum FillStage {
     #[default]
     Idle,
     Prepare,
+    /// The pixel rays, [`RAY_ROWS`] rows a unit, before any use.
+    Rays,
     /// The gradient energy and the textureless pixels, [`PREP_ROWS`] image
     /// rows a unit.
     Gradient,
@@ -120,11 +124,55 @@ enum FillStage {
     Done,
 }
 
+/// Region pixels (gather, fill candidates) and neighbour depths (photometric
+/// check) per unit of work.
+const REGION_PIXELS: usize = 1024;
+/// RANSAC rounds per unit of work.
+const RANSAC_PER_UNIT: usize = 16;
+/// Pixels a unit's flood visits (a region's flood runs over several units).
+const FLOOD_PIXELS: usize = 8192;
+
+/// Where a region's plane fit is (see `PlaneFill::fit_step`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum FitStage {
+    #[default]
+    Gather,
+    Ransac,
+    Plane,
+    Fill,
+    Photometric,
+}
+
+/// A region's plane fit and fill, kept between units of work: its
+/// position in the region, the RANSAC state and best model so far, and the
+/// photometric check's progress.
+#[derive(Clone, Debug, Default)]
+struct RegionFit {
+    id: u32,
+    stage: FitStage,
+    cursor: usize,
+    state: u64,
+    best: Option<([f64; 3], f64, usize)>,
+    /// The fitted plane: unit normal and offset (positive).
+    normal: [f64; 3],
+    offset: f64,
+    view: usize,
+    inside: usize,
+    sum: f32,
+    accepted: usize,
+}
+
 /// A fill's progress between calls of [`PlaneFill::advance`].
 #[derive(Clone, Debug, Default)]
 struct FillRun {
     stage: FillStage,
     row: usize,
+    /// The next pixel to look at for a region start.
+    next: usize,
+    /// Whether a region's flood is in progress (its stack is in `stack`).
+    flooding: bool,
+    /// The region being fitted, if one is.
+    fit: Option<RegionFit>,
     /// The last region label given.
     id: u32,
     report: FillReport,
@@ -203,7 +251,7 @@ impl PlaneFill {
                 reason: "plane fill depth map differs in size",
             });
         }
-        self.rays.update(calibration, width, height);
+        self.rays.begin(calibration, width, height);
         self.run = FillRun {
             stage: FillStage::Prepare,
             ..FillRun::default()
@@ -244,7 +292,14 @@ impl PlaneFill {
                     self.textureless.clear();
                     self.textureless.resize(pixels, false);
                     self.run.row = 1;
-                    self.run.stage = FillStage::Gradient;
+                    self.run.stage = FillStage::Rays;
+                }
+                FillStage::Rays => {
+                    units -= 1;
+                    let made = self.rays.rows_made().unwrap_or(height);
+                    if self.rays.build_rows(made + RAY_ROWS) {
+                        self.run.stage = FillStage::Gradient;
+                    }
                 }
                 FillStage::Gradient => {
                     units -= 1;
@@ -289,240 +344,337 @@ impl PlaneFill {
                         self.stamp.clear();
                         self.stamp.resize(pixels, 0);
                         self.run.row = 0;
+                        self.run.next = 0;
                         self.run.stage = FillStage::Regions;
                     }
                 }
                 FillStage::Regions => {
                     units -= 1;
-                    let y = self.run.row;
-                    for start in y * width..(y + 1) * width {
-                        if !self.textureless[start] || self.label[start] != 0 {
+                    // A region in progress takes one unit of its fit.
+                    if let Some(mut fit) = self.run.fit.take() {
+                        match self.fit_step(
+                            &mut fit,
+                            calibration,
+                            reference,
+                            neighbours,
+                            depth_range,
+                            out,
+                        ) {
+                            None => self.run.fit = Some(fit),
+                            Some(filled) => {
+                                if let Some(n) = filled {
+                                    self.run.report.planes += 1;
+                                    self.run.report.filled += n;
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    // A region's flood, a bounded number of pixels a unit.
+                    if !self.run.flooding {
+                        // The next region start (in scan order).
+                        let mut start = self.run.next;
+                        while start < pixels && !(self.textureless[start] && self.label[start] == 0)
+                        {
+                            start += 1;
+                        }
+                        if start == pixels {
+                            self.run.stage = FillStage::Done;
                             continue;
                         }
+                        self.run.next = start + 1;
                         self.run.id += 1;
                         let id = self.run.id;
                         self.region.clear();
                         self.stack.clear();
                         self.stack.push(start);
                         self.label[start] = id;
-                        while let Some(p) = self.stack.pop() {
-                            self.region.push(p);
-                            let (x, y) = (p % width, p / width);
-                            let visit = |q: usize, stack: &mut Vec<usize>, label: &mut Vec<u32>| {
-                                if self.textureless[q] && label[q] == 0 {
-                                    label[q] = id;
-                                    stack.push(q);
-                                }
-                            };
-                            if x > 0 {
-                                visit(p - 1, &mut self.stack, &mut self.label);
+                        self.run.flooding = true;
+                        continue;
+                    }
+                    let id = self.run.id;
+                    for _ in 0..FLOOD_PIXELS {
+                        let Some(p) = self.stack.pop() else {
+                            break;
+                        };
+                        self.region.push(p);
+                        let (x, y) = (p % width, p / width);
+                        let visit = |q: usize, stack: &mut Vec<usize>, label: &mut Vec<u32>| {
+                            if self.textureless[q] && label[q] == 0 {
+                                label[q] = id;
+                                stack.push(q);
                             }
-                            if x + 1 < width {
-                                visit(p + 1, &mut self.stack, &mut self.label);
-                            }
-                            if y > 0 {
-                                visit(p - width, &mut self.stack, &mut self.label);
-                            }
-                            if y + 1 < height {
-                                visit(p + width, &mut self.stack, &mut self.label);
-                            }
+                        };
+                        if x > 0 {
+                            visit(p - 1, &mut self.stack, &mut self.label);
                         }
-                        if self.region.len() < config.min_region
-                            || !self.region.iter().any(|&p| out.depth[p] == 0.0)
-                        {
-                            continue;
+                        if x + 1 < width {
+                            visit(p + 1, &mut self.stack, &mut self.label);
                         }
-                        self.run.report.regions += 1;
-                        let region = core::mem::take(&mut self.region);
-                        let filled = self.fill_region(
-                            &region,
-                            id,
-                            calibration,
-                            reference,
-                            neighbours,
-                            depth_range,
-                            out,
-                        );
-                        self.region = region;
-                        if let Some(n) = filled {
-                            self.run.report.planes += 1;
-                            self.run.report.filled += n;
+                        if y > 0 {
+                            visit(p - width, &mut self.stack, &mut self.label);
+                        }
+                        if y + 1 < height {
+                            visit(p + width, &mut self.stack, &mut self.label);
                         }
                     }
-                    self.run.row += 1;
-                    if self.run.row == height {
-                        self.run.stage = FillStage::Done;
+                    if !self.stack.is_empty() {
+                        continue;
                     }
+                    self.run.flooding = false;
+                    if self.region.len() < config.min_region
+                        || !self.region.iter().any(|&p| out.depth[p] == 0.0)
+                    {
+                        continue;
+                    }
+                    self.run.report.regions += 1;
+                    self.points.clear();
+                    self.fill.clear();
+                    self.run.fit = Some(RegionFit {
+                        id,
+                        ..RegionFit::default()
+                    });
                 }
             }
         }
     }
 
-    /// Fits the plane of region `region` (label `id`) and fills its
-    /// unfilled pixels if the plane agrees with the neighbours. Returns the
-    /// number filled, `None` when no plane was accepted.
-    fn fill_region(
+    /// One unit of a region's fit (see [`RegionFit`]): a chunk of its
+    /// gather, a few RANSAC rounds, the plane, a chunk of its fill, or a
+    /// neighbour's photometric check (the last one commits the fill). Returns
+    /// the result once the region is done: `Some(Some(n))` when `n` pixels
+    /// were filled, `Some(None)` when no plane was accepted.
+    fn fit_step(
         &mut self,
-        region: &[usize],
-        id: u32,
+        fit: &mut RegionFit,
         calibration: &CameraCalibration,
         reference: SweepView<'_>,
         neighbours: &[SweepView<'_>],
         depth_range: (f64, f64),
         out: &mut DepthMap,
-    ) -> Option<usize> {
+    ) -> Option<Option<usize>> {
         let config = self.config;
         let (width, height) = (reference.image.width(), reference.image.height());
-        // The confident depths of the band around the region.
-        self.points.clear();
-        let band = config.band as isize;
-        for &p in region {
-            let (x, y) = ((p % width) as isize, (p / width) as isize);
-            for dy in -band..=band {
-                for dx in -band..=band {
-                    let (nx, ny) = (x + dx, y + dy);
-                    if nx < 0 || ny < 0 || nx >= width as isize || ny >= height as isize {
-                        continue;
-                    }
-                    let q = ny as usize * width + nx as usize;
-                    if self.label[q] == id || self.stamp[q] == id {
-                        continue;
-                    }
-                    self.stamp[q] = id;
-                    let z = f64::from(out.depth[q]);
-                    if z > 0.0 && out.confidence[q] >= config.min_confidence {
-                        let r = self.rays.rays[q];
-                        if r[0].is_finite() {
-                            self.points.push([r[0] * z, r[1] * z, z]);
+        let tolerance = config.tolerance;
+        let inlier = |normal: &[f64; 3], d: f64, p: &[f64; 3]| {
+            let dot = normal[0] * p[0] + normal[1] * p[1] + normal[2] * p[2];
+            (dot - d).abs() <= tolerance * p[2]
+        };
+        match fit.stage {
+            FitStage::Gather => {
+                // The confident depths of the band around the region.
+                let band = config.band as isize;
+                let end = (fit.cursor + REGION_PIXELS).min(self.region.len());
+                for idx in fit.cursor..end {
+                    let p = self.region[idx];
+                    let (x, y) = ((p % width) as isize, (p / width) as isize);
+                    for dy in -band..=band {
+                        for dx in -band..=band {
+                            let (nx, ny) = (x + dx, y + dy);
+                            if nx < 0 || ny < 0 || nx >= width as isize || ny >= height as isize {
+                                continue;
+                            }
+                            let q = ny as usize * width + nx as usize;
+                            if self.label[q] == fit.id || self.stamp[q] == fit.id {
+                                continue;
+                            }
+                            self.stamp[q] = fit.id;
+                            let z = f64::from(out.depth[q]);
+                            if z > 0.0 && out.confidence[q] >= config.min_confidence {
+                                let r = self.rays.rays[q];
+                                if r[0].is_finite() {
+                                    self.points.push([r[0] * z, r[1] * z, z]);
+                                }
+                            }
                         }
                     }
                 }
+                fit.cursor = end;
+                if end < self.region.len() {
+                    return None;
+                }
+                if self.points.len() < config.min_points {
+                    return Some(None);
+                }
+                fit.stage = FitStage::Ransac;
+                fit.cursor = 0;
+                fit.state = 0x9E37_79B9_7F4A_7C15u64 ^ u64::from(fit.id);
+                None
+            }
+            FitStage::Ransac => {
+                // RANSAC over three-point planes; deterministic per region.
+                let count = self.points.len();
+                let end = (fit.cursor + RANSAC_PER_UNIT).min(RANSAC_ROUNDS);
+                for _ in fit.cursor..end {
+                    let a = next_index(&mut fit.state, count);
+                    let b = next_index(&mut fit.state, count);
+                    let c = next_index(&mut fit.state, count);
+                    if a == b || b == c || a == c {
+                        continue;
+                    }
+                    let (pa, pb, pc) = (self.points[a], self.points[b], self.points[c]);
+                    let u = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+                    let v = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
+                    let mut normal = [
+                        u[1] * v[2] - u[2] * v[1],
+                        u[2] * v[0] - u[0] * v[2],
+                        u[0] * v[1] - u[1] * v[0],
+                    ];
+                    let length =
+                        (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
+                            .sqrt();
+                    if length.is_nan() || length <= 1e-12 {
+                        continue;
+                    }
+                    normal = normal.map(|x| x / length);
+                    let d = normal[0] * pa[0] + normal[1] * pa[1] + normal[2] * pa[2];
+                    let inliers = self.points.iter().filter(|p| inlier(&normal, d, p)).count();
+                    if fit.best.is_none_or(|(_, _, n)| inliers > n) {
+                        fit.best = Some((normal, d, inliers));
+                    }
+                }
+                fit.cursor = end;
+                if end < RANSAC_ROUNDS {
+                    return None;
+                }
+                fit.stage = FitStage::Plane;
+                None
+            }
+            FitStage::Plane => {
+                // The median offset of the best model's inliers.
+                let Some((mut normal, model, _)) = fit.best else {
+                    return Some(None);
+                };
+                let count = self.points.len();
+                let mut offsets: Vec<f64> = self
+                    .points
+                    .iter()
+                    .filter(|p| inlier(&normal, model, p))
+                    .map(|p| normal[0] * p[0] + normal[1] * p[1] + normal[2] * p[2])
+                    .collect();
+                if offsets.len() < config.min_points || offsets.len() * 10 < count * 6 {
+                    return Some(None);
+                }
+                offsets.sort_by(f64::total_cmp);
+                let mut d = offsets[offsets.len() / 2];
+                if d < 0.0 {
+                    normal = normal.map(|x| -x);
+                    d = -d;
+                }
+                if d.is_nan() || d <= 0.0 {
+                    return Some(None);
+                }
+                fit.normal = normal;
+                fit.offset = d;
+                fit.stage = FitStage::Fill;
+                fit.cursor = 0;
+                None
+            }
+            FitStage::Fill => {
+                // The region's unfilled pixels that the plane meets in front.
+                let end = (fit.cursor + REGION_PIXELS).min(self.region.len());
+                let normal = fit.normal;
+                for idx in fit.cursor..end {
+                    let p = self.region[idx];
+                    if out.depth[p] != 0.0 {
+                        continue;
+                    }
+                    let r = self.rays.rays[p];
+                    if !r[0].is_finite() {
+                        continue;
+                    }
+                    let dot = normal[0] * r[0] + normal[1] * r[1] + normal[2];
+                    if dot.is_nan() || dot <= 0.0 {
+                        continue;
+                    }
+                    let z = fit.offset / dot;
+                    if z >= depth_range.0 && z <= depth_range.1 {
+                        self.fill.push((p, z));
+                    }
+                }
+                fit.cursor = end;
+                if end < self.region.len() {
+                    return None;
+                }
+                if self.fill.is_empty() {
+                    return Some(None);
+                }
+                fit.stage = FitStage::Photometric;
+                fit.cursor = 0;
+                fit.view = 0;
+                fit.inside = 0;
+                fit.sum = 0.0;
+                fit.accepted = 0;
+                None
+            }
+            FitStage::Photometric => {
+                // Each neighbour's grey where the plane sends the reference
+                // pixel must match the reference's; the last one commits.
+                let required = config.min_views.min(neighbours.len()).max(1);
+                if fit.view == neighbours.len() {
+                    if fit.accepted < required {
+                        return Some(None);
+                    }
+                    for &(p, z) in &self.fill {
+                        out.depth[p] = z as f32;
+                        out.confidence[p] = config.confidence;
+                        out.views[p] = fit.accepted.min(usize::from(u8::MAX)) as u8;
+                    }
+                    return Some(Some(self.fill.len()));
+                }
+                let view = neighbours[fit.view];
+                let relative = se3_compose(
+                    se3_inverse(view.reference_from_camera),
+                    reference.reference_from_camera,
+                );
+                let end = (fit.cursor + REGION_PIXELS).min(self.fill.len());
+                self.photometric_chunk(
+                    &self.fill[fit.cursor..end],
+                    &relative,
+                    calibration,
+                    reference,
+                    view,
+                    &mut fit.inside,
+                    &mut fit.sum,
+                );
+                fit.cursor = end;
+                if end < self.fill.len() {
+                    return None;
+                }
+                let (inside, sum) = (fit.inside, fit.sum);
+                if inside * 2 >= self.fill.len()
+                    && inside > 0
+                    && sum / inside as f32 <= config.max_photometric
+                {
+                    fit.accepted += 1;
+                }
+                fit.view += 1;
+                fit.cursor = 0;
+                fit.inside = 0;
+                fit.sum = 0.0;
+                None
             }
         }
-        if self.points.len() < config.min_points {
-            return None;
-        }
-
-        // RANSAC over three-point planes, then the median offset of the
-        // inliers. Deterministic: the same frame gives the same planes.
-        let count = self.points.len();
-        let mut state = 0x9E37_79B9_7F4A_7C15u64 ^ u64::from(id);
-        let mut best: Option<([f64; 3], f64, usize)> = None;
-        let inlier = |normal: &[f64; 3], d: f64, p: &[f64; 3]| {
-            let dot = normal[0] * p[0] + normal[1] * p[1] + normal[2] * p[2];
-            (dot - d).abs() <= config.tolerance * p[2]
-        };
-        for _ in 0..RANSAC_ROUNDS {
-            let a = next_index(&mut state, count);
-            let b = next_index(&mut state, count);
-            let c = next_index(&mut state, count);
-            if a == b || b == c || a == c {
-                continue;
-            }
-            let (pa, pb, pc) = (self.points[a], self.points[b], self.points[c]);
-            let u = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
-            let v = [pc[0] - pa[0], pc[1] - pa[1], pc[2] - pa[2]];
-            let mut normal = [
-                u[1] * v[2] - u[2] * v[1],
-                u[2] * v[0] - u[0] * v[2],
-                u[0] * v[1] - u[1] * v[0],
-            ];
-            let length =
-                (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
-            if length.is_nan() || length <= 1e-12 {
-                continue;
-            }
-            normal = normal.map(|x| x / length);
-            let d = normal[0] * pa[0] + normal[1] * pa[1] + normal[2] * pa[2];
-            let inliers = self.points.iter().filter(|p| inlier(&normal, d, p)).count();
-            if best.is_none_or(|(_, _, n)| inliers > n) {
-                best = Some((normal, d, inliers));
-            }
-        }
-        let (mut normal, model, _) = best?;
-        // The median offset of the model's inliers.
-        let mut offsets: Vec<f64> = self
-            .points
-            .iter()
-            .filter(|p| inlier(&normal, model, p))
-            .map(|p| normal[0] * p[0] + normal[1] * p[1] + normal[2] * p[2])
-            .collect();
-        if offsets.len() < config.min_points || offsets.len() * 10 < count * 6 {
-            return None;
-        }
-        offsets.sort_by(f64::total_cmp);
-        let mut d = offsets[offsets.len() / 2];
-        if d < 0.0 {
-            normal = normal.map(|x| -x);
-            d = -d;
-        }
-        if d.is_nan() || d <= 0.0 {
-            return None;
-        }
-
-        // The region's unfilled pixels that the plane meets in front.
-        self.fill.clear();
-        for &p in region {
-            if out.depth[p] != 0.0 {
-                continue;
-            }
-            let r = self.rays.rays[p];
-            if !r[0].is_finite() {
-                continue;
-            }
-            let dot = normal[0] * r[0] + normal[1] * r[1] + normal[2];
-            if dot.is_nan() || dot <= 0.0 {
-                continue;
-            }
-            let z = d / dot;
-            if z >= depth_range.0 && z <= depth_range.1 {
-                self.fill.push((p, z));
-            }
-        }
-        if self.fill.is_empty() {
-            return None;
-        }
-
-        // Photometric check through the plane: each neighbour's grey where
-        // the plane sends the reference pixel must match the reference's.
-        let required = config.min_views.min(neighbours.len()).max(1);
-        let mut accepted = 0usize;
-        for view in neighbours {
-            let relative = se3_compose(
-                se3_inverse(view.reference_from_camera),
-                reference.reference_from_camera,
-            );
-            if self.photometric_agrees(&relative, calibration, reference, *view) {
-                accepted += 1;
-            }
-        }
-        if accepted < required {
-            return None;
-        }
-
-        for &(p, z) in &self.fill {
-            out.depth[p] = z as f32;
-            out.confidence[p] = config.confidence;
-            out.views[p] = accepted.min(usize::from(u8::MAX)) as u8;
-        }
-        Some(self.fill.len())
     }
 
-    /// Whether `view` agrees with the planar depths in `self.fill`: over
-    /// most of them the view's grey matches the reference's to within the
-    /// photometric threshold.
-    fn photometric_agrees(
+    /// The photometric samples of the fill entries `entries` through
+    /// `relative` into `view`: the count that project inside the view and
+    /// the sum of the grey differences (see `fit_step`).
+    #[allow(clippy::too_many_arguments)]
+    fn photometric_chunk(
         &self,
+        entries: &[(usize, f64)],
         relative: &Se3Transform,
         calibration: &CameraCalibration,
         reference: SweepView<'_>,
         view: SweepView<'_>,
-    ) -> bool {
+        inside: &mut usize,
+        sum: &mut f32,
+    ) {
         let (width, height) = (view.image.width(), view.image.height());
         let (max_x, max_y) = ((width - 1) as f64, (height - 1) as f64);
         let ref_width = reference.image.width();
-        let (mut inside, mut sum) = (0usize, 0f32);
-        for &(p, z) in &self.fill {
+        for &(p, z) in entries {
             let r = self.rays.rays[p];
             let point = Point3 {
                 x: r[0] * z,
@@ -538,12 +690,9 @@ impl PlaneFill {
             }
             let grey = sample_fixed(view.image, px.u as f32, px.v as f32);
             let here = reference.image.at(p % ref_width, p / ref_width);
-            inside += 1;
-            sum += f32::from(grey.abs_diff(here));
+            *inside += 1;
+            *sum += f32::from(grey.abs_diff(here));
         }
-        inside * 2 >= self.fill.len()
-            && inside > 0
-            && sum / inside as f32 <= self.config.max_photometric
     }
 }
 

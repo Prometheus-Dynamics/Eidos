@@ -304,6 +304,8 @@ enum Stage {
     Coarse,
     /// The reference's census planes, a band of rows a unit.
     Reference,
+    /// The pixel rays, `RAY_ROWS` rows a unit, before the first use.
+    Rays,
     /// A plane family's set-up (its dots, plane ranges and grids).
     Prologue,
     /// The family's planes, one unit each.
@@ -318,6 +320,9 @@ enum Stage {
     Output,
     Done,
 }
+
+/// Rows of the pixel rays made per unit of work (`Stage::Rays`).
+const RAY_ROWS: usize = 8;
 
 /// Rows of a plane's aggregation per unit of work.
 const PLANE_ROWS: usize = 40;
@@ -364,6 +369,8 @@ struct Run {
     /// The reference census's next row, and the stage it returns to.
     reference_row: usize,
     after_reference: Stage,
+    /// The stage that follows the rays (`Stage::Rays`).
+    after_rays: Stage,
     pro_phase: usize,
     pro_row: usize,
     pro_total: usize,
@@ -597,7 +604,8 @@ impl PlaneSweep {
             })?;
 
         self.evaluated = 0;
-        self.rays.update(calibration, width, height);
+        // The rays are made a few rows a unit (`Stage::Rays`) before any use.
+        self.rays.begin(calibration, width, height);
         self.xs.build(width, config.grid_step);
         self.ys.build(height, config.grid_step);
         // Neighbour-from-reference transforms.
@@ -755,6 +763,10 @@ impl PlaneSweep {
             self.run.after_reference = self.run.stage;
             self.run.stage = Stage::Reference;
         }
+        if self.rays.rows_made().is_some() {
+            self.run.after_rays = self.run.stage;
+            self.run.stage = Stage::Rays;
+        }
         Ok(())
     }
 
@@ -805,6 +817,13 @@ impl PlaneSweep {
                 Stage::Coarse => {
                     units -= 1;
                     self.coarse_unit()?;
+                }
+                Stage::Rays => {
+                    units -= 1;
+                    let made = self.rays.rows_made().unwrap_or(height);
+                    if self.rays.build_rows(made + RAY_ROWS) {
+                        self.run.stage = self.run.after_rays;
+                    }
                 }
                 Stage::Reference => {
                     units -= 1;

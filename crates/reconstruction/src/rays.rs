@@ -43,6 +43,12 @@ impl RayTable {
         &self.rays
     }
 
+    /// The table as made so far (the rows [`prepare_rows`](Self::prepare_rows)
+    /// has returned).
+    pub fn table(&self) -> &[Ray] {
+        &self.rays
+    }
+
     /// Makes up to `rows` more rows of the table for this camera (a
     /// previous call's rows for it kept); true once it is whole.
     pub fn prepare_rows(

@@ -161,7 +161,9 @@ enum Stage {
 /// Visited blocks per voxel-update unit.
 const UPDATE_BLOCKS: usize = 8;
 /// Volume blocks per carving unit.
-const CARVE_BLOCKS: usize = 1024;
+const CARVE_BLOCKS: usize = 256;
+/// Image columns of the block walk per unit (of a row).
+const WALK_COLS: usize = 32;
 
 /// An integration's progress between calls of [`TsdfIntegrator::advance`].
 #[derive(Clone, Debug, Default)]
@@ -176,6 +178,8 @@ struct Run {
     origin: [f64; 3],
     /// The next image row of the walk; the next visited block of the update.
     row: usize,
+    /// The next image column of the walk's row.
+    col: usize,
     block: usize,
     /// The next volume block the carving looks at.
     carve: usize,
@@ -263,8 +267,9 @@ impl TsdfIntegrator {
             new_from: volume.block_count(),
             ..Run::default()
         };
+        // The walk makes the rays of each row it reads (see `walk_row`).
         self.rays
-            .prepare(calibration, image.width(), image.height());
+            .prepare_rows(calibration, image.width(), image.height(), 0);
         Ok(())
     }
 
@@ -312,14 +317,21 @@ impl TsdfIntegrator {
                 _ if units == 0 => return Ok(None),
                 Stage::Walk => {
                     units -= 1;
-                    self.walk_row(
+                    let width = image.width();
+                    let end = (self.run.col + WALK_COLS).min(width);
+                    self.walk_cols(
                         volume,
                         image,
                         &config,
                         truncation,
                         block_size,
-                        image.width(),
+                        self.run.col..end,
                     );
+                    self.run.col = end;
+                    if end < width {
+                        continue;
+                    }
+                    self.run.col = 0;
                     self.run.row += 1;
                     if self.run.row == image.height() {
                         self.run.stage = Stage::Carve;
@@ -420,21 +432,25 @@ impl TsdfIntegrator {
     /// the truncation band of its depth are allocated (on the allocating
     /// pixels) and listed to visit.
     #[allow(clippy::too_many_arguments)]
-    fn walk_row(
+    fn walk_cols(
         &mut self,
         volume: &mut TsdfVolume,
         image: &DepthImage<'_>,
         config: &IntegrationConfig,
         truncation: f32,
         block_size: f64,
-        width: usize,
+        cols: core::ops::Range<usize>,
     ) {
         let y = self.run.row;
-        let height = image.height();
+        let (width, height) = (image.width(), image.height());
         let Some(calibration) = self.run.calibration else {
             return;
         };
-        let rays = self.rays.prepare(&calibration, width, height);
+        // The row's rays, made now if the walk has not reached them yet.
+        if cols.start == 0 {
+            self.rays.prepare_rows(&calibration, width, height, 1);
+        }
+        let rays = self.rays.table();
         let inv_block = 1.0 / block_size;
         let reference_from_camera = self.run.reference_from_camera;
         let origin = self.run.origin;
@@ -447,14 +463,10 @@ impl TsdfIntegrator {
         let weights = image.weight_row(y);
         let row_rays = &rays[y * width..(y + 1) * width];
         let allocating_row = y.is_multiple_of(stride);
-        let mut countdown = 0;
-        for (x, (&depth, ray)) in depths.iter().zip(row_rays).enumerate() {
-            let allocating = allocating_row && countdown == 0;
-            countdown = if countdown == 0 {
-                stride - 1
-            } else {
-                countdown - 1
-            };
+        for x in cols {
+            let (depth, ray) = (depths[x], row_rays[x]);
+            // Every `stride`-th column of an allocating row allocates.
+            let allocating = allocating_row && x.is_multiple_of(stride);
             if !(depth >= config.min_depth && depth <= config.max_depth) || !ray.is_valid() {
                 continue;
             }
