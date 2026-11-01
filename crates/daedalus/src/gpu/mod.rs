@@ -27,7 +27,7 @@ pub use readback::{ReadState, Readback};
 pub use sweep::{
     BoxKernel, GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, SweepForm, SweepPoll,
 };
-pub use tsdf::{BLOCK_BYTES, GpuTsdf, PAGE_BLOCKS};
+pub use tsdf::{BLOCK_BYTES, GATHER_MAX_BLOCKS, GpuTsdf, PAGE_BLOCKS};
 
 /// Experiment flag (`docs/gpu-dense-log.md`, round 6b): whether the
 /// warm-up runs its blank sweep and blank update (`EIDOS_GPU_WARM_DRY=1`;
@@ -62,6 +62,14 @@ pub(crate) fn pool_blocks(budget: usize) -> usize {
 pub(crate) fn mapped_uploads() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| std::env::var("EIDOS_GPU_MAPPED_UPLOADS").map_or(true, |v| v != "0"))
+}
+
+/// Whether the mesher's volume reads land in a host-cached buffer the CPU
+/// reads in place (`EIDOS_GPU_MAPPED_READS=0`: a device buffer read through
+/// a staging copy and a map; in place by default where the device has it).
+pub(crate) fn mapped_reads() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("EIDOS_GPU_MAPPED_READS").map_or(true, |v| v != "0"))
 }
 
 /// Whether a volume update is encoded on one step and given to the queue on

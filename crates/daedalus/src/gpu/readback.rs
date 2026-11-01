@@ -3,7 +3,9 @@
 //! the work submitted before it, and one non-blocking poll per tick
 //! (`try_read_into`) takes the bytes into a buffer kept across readbacks.
 
-use daedalus::gpu::{GpuReadback, GpuStorage};
+use std::sync::Arc;
+
+use daedalus::gpu::{GpuReadback, GpuStorage, GpuTicket};
 
 /// Where a readback is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +24,9 @@ pub enum ReadState {
 #[derive(Default)]
 pub struct Readback {
     pending: Option<GpuReadback>,
+    /// A read in place: the host-mapped buffer the GPU writes and the
+    /// ticket of that work (see [`Readback::start_mapped`]).
+    mapped: Option<(Arc<GpuStorage>, Arc<GpuTicket>)>,
     bytes: Vec<u8>,
     state: Option<ReadState>,
 }
@@ -60,9 +65,37 @@ impl Readback {
         Ok(())
     }
 
+    /// Reads `len` bytes of a host-mapped (host-cached) `storage` in place
+    /// once the work of `ticket` (which writes it) is done: no staging copy
+    /// and no map. Nothing waits.
+    pub fn start_mapped(&mut self, storage: Arc<GpuStorage>, ticket: Arc<GpuTicket>, len: usize) {
+        self.bytes.resize(len, 0);
+        self.pending = None;
+        self.mapped = Some((storage, ticket));
+        self.state = Some(ReadState::Pending);
+    }
+
     /// The state after one non-blocking poll; once the copy has arrived its
     /// bytes are in [`bytes`](Self::bytes).
     pub fn poll(&mut self) -> ReadState {
+        if let Some((storage, ticket)) = self.mapped.as_ref()
+            && ticket.try_complete().is_some()
+        {
+            let tick = std::time::Instant::now();
+            let result = storage.read_mapped(0, &mut self.bytes);
+            super::audit::copied(
+                super::audit::CopyKind::CpuScratch,
+                "readback in place (host-cached)",
+                self.bytes.len() as u64,
+                Some(tick),
+            );
+            self.mapped = None;
+            self.state = Some(if result.is_ok() {
+                ReadState::Ready
+            } else {
+                ReadState::Failed
+            });
+        }
         if let Some(readback) = self.pending.as_mut()
             && let Some(result) = readback.try_read_into(&mut self.bytes)
         {
@@ -92,6 +125,9 @@ impl Readback {
     pub fn wait(&mut self) -> ReadState {
         if let Some(readback) = self.pending.as_ref() {
             readback.wait();
+        }
+        if let Some((_, ticket)) = self.mapped.as_ref() {
+            ticket.wait();
         }
         self.poll()
     }

@@ -49,6 +49,16 @@ pub const PAGE_BLOCKS: usize = ATLAS_COLS * 16;
 /// atlas and the visit buffer start this large.
 const WARM_VISITS: usize = 8192;
 
+/// The mesher's read lists' buffer, bytes: a piece's lists at their most
+/// (4096 blocks and their seams).
+const LIST_BYTES: usize = 256 << 10;
+
+/// The largest piece of a mesh's reads, blocks (the dense node's mesh load
+/// sizes its pieces up to this), and the packed reads' buffer for it (a
+/// block's slack: a piece holds whole entries).
+pub const GATHER_MAX_BLOCKS: usize = 1024;
+const GATHER_MAX: usize = (GATHER_MAX_BLOCKS + 1) * BLOCK_VOXELS * 8;
+
 /// Bytes the mesher's read buffer is warmed for: a dense node's load piece
 /// (64 blocks) and a seam entry over.
 const WARM_GATHER: usize = 65 * BLOCK_VOXELS * 8;
@@ -97,6 +107,11 @@ pub struct GpuTsdf {
     gather_seams: Option<wgpu::ComputePipeline>,
     params: wgpu::Buffer,
     gathered: Option<GpuStorage>,
+    /// The packed reads in host-cached memory the CPU reads in place (see
+    /// [`super::mapped_reads`]), sized for a whole piece, and the ticket of
+    /// the packing written into it.
+    gathered_cached: Option<std::sync::Arc<GpuStorage>>,
+    gather_ticket: Option<std::sync::Arc<GpuTicket>>,
     list: Option<GpuStorage>,
     visits: Option<GpuStorage>,
     image: Option<GpuStorage>,
@@ -110,7 +125,7 @@ pub struct GpuTsdf {
     ticket: Option<(GpuTicket, Instant)>,
     /// An update encoded and not yet given to the queue (see
     /// [`GpuTsdf::submit`]): the next poll submits it.
-    encoded: Option<wgpu::CommandBuffer>,
+    encoded: std::collections::VecDeque<wgpu::CommandBuffer>,
     gpu_ms: f64,
     scratch: Vec<u8>,
     order: Vec<u32>,
@@ -140,6 +155,8 @@ impl GpuTsdf {
             gather_seams: None,
             params: gpu.uniform("eidos.tsdf.params", 1152),
             gathered: None,
+            gathered_cached: None,
+            gather_ticket: None,
             list: None,
             visits: None,
             image: None,
@@ -149,7 +166,7 @@ impl GpuTsdf {
             gather_warmed: false,
             bounds: None,
             ticket: None,
-            encoded: None,
+            encoded: std::collections::VecDeque::new(),
             gpu_ms: 0.0,
             scratch: Vec::new(),
             order: Vec::new(),
@@ -236,7 +253,26 @@ impl GpuTsdf {
         // The mesher's reads: their buffer (a piece's size) and a first
         // readback (its staging), so the first mesh makes neither.
         if self.gathered.is_none() {
-            grow(&gpu, &mut self.gathered, "eidos.tsdf.gathered", WARM_GATHER)?;
+            // A piece at its most when there is no host-cached buffer.
+            let size = if super::mapped_reads() {
+                WARM_GATHER
+            } else {
+                GATHER_MAX
+            };
+            grow(&gpu, &mut self.gathered, "eidos.tsdf.gathered", size)?;
+            return Ok(true);
+        }
+        if super::mapped_reads() && self.gathered_cached.is_none() {
+            let bytes = GATHER_MAX as u64;
+            if let Ok(storage) = super::audit::create(
+                &gpu,
+                "storage (host-cached)",
+                "eidos.tsdf.gathered",
+                bytes,
+                || GpuStorage::new_host_cached(&gpu.context, bytes, Some("eidos.tsdf.gathered")),
+            ) {
+                self.gathered_cached = Some(std::sync::Arc::new(storage));
+            }
             return Ok(true);
         }
         if !self.gather_warmed {
@@ -557,9 +593,7 @@ impl GpuTsdf {
         image: &DepthImage<'_>,
         calibration: &CameraCalibration,
     ) -> Result<(), String> {
-        if let Some(commands) = self.encoded.take() {
-            self.queue_submit(commands);
-        }
+        while self.submit_part() {}
         if let Some((ticket, _)) = &self.ticket {
             // The warm-up's update, if still on its way (short).
             ticket.wait();
@@ -873,6 +907,17 @@ impl GpuTsdf {
                         .copy
                         .encode_rects(&mut encoder, &bound, copy_rects, &[texture], true)
                         .map_err(err)?;
+                    if super::split_submit() {
+                        // A page a submission, each on its own poll: one
+                        // queue submission of every page is 2-2.5 ms on v3dv.
+                        let next =
+                            gpu.device
+                                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                                    label: Some("eidos.tsdf"),
+                                });
+                        self.encoded
+                            .push_back(std::mem::replace(&mut encoder, next).finish());
+                    }
                 }
             }
             None => {
@@ -925,8 +970,8 @@ impl GpuTsdf {
         let part_tick = Instant::now();
         let commands = encoder.finish();
         if super::split_submit() {
-            // The queue's submission (2-2.5 ms on v3dv) on the next poll.
-            self.encoded = Some(commands);
+            // The queue's submissions on the next polls, one each.
+            self.encoded.push_back(commands);
         } else {
             self.queue_submit(commands);
         }
@@ -943,17 +988,34 @@ impl GpuTsdf {
         self.ticket = Some((ticket, Instant::now()));
     }
 
+    /// Gives the next encoded part of an update to the queue; the last one
+    /// carries the update's ticket. True while parts are left.
+    fn submit_part(&mut self) -> bool {
+        let Some(commands) = self.encoded.pop_front() else {
+            return false;
+        };
+        if self.encoded.is_empty() {
+            self.queue_submit(commands);
+            false
+        } else {
+            let tick = Instant::now();
+            self.gpu.queue.submit([commands]);
+            super::trace(&"tsdf queue submit (part)", tick);
+            true
+        }
+    }
+
     /// Whether an update is encoded and waiting for its queue submission
     /// (the next [`poll`](Self::poll) submits it).
     pub fn has_encoded(&self) -> bool {
-        self.encoded.is_some()
+        !self.encoded.is_empty()
     }
 
     /// True once the update in flight is done (one non-blocking poll); also
     /// with none in flight.
     pub fn poll(&mut self) -> bool {
-        if let Some(commands) = self.encoded.take() {
-            self.queue_submit(commands);
+        if !self.encoded.is_empty() {
+            self.submit_part();
             return false;
         }
         match &self.ticket {
@@ -974,9 +1036,7 @@ impl GpuTsdf {
     /// Blocks until the update in flight is done (benches, tests, the
     /// whole-keyframe mode).
     pub fn wait(&mut self) {
-        if let Some(commands) = self.encoded.take() {
-            self.queue_submit(commands);
-        }
+        while self.submit_part() {}
         if let Some((ticket, _)) = &self.ticket {
             ticket.wait();
         }
@@ -1053,11 +1113,27 @@ impl GpuTsdf {
             at = end;
         }
         let len = out_word * 4;
-        let list = grow_upload(&gpu, &mut self.list, "eidos.tsdf.list", self.scratch.len())?;
+        // The read lists at their most for a piece (made once, at warm-up).
+        let list = grow_upload(
+            &gpu,
+            &mut self.list,
+            "eidos.tsdf.list",
+            self.scratch.len().max(LIST_BYTES),
+        )?;
         upload_to(list, &self.scratch).map_err(|e| format!("GPU list upload: {e}"))?;
 
         let list = self.list.as_ref().expect("made above");
-        let out = grow(&gpu, &mut self.gathered, "eidos.tsdf.gathered", len)?;
+        // Into the host-cached buffer when the piece fits it, else a device
+        // buffer read through a staging copy.
+        let cached = self
+            .gathered_cached
+            .as_ref()
+            .filter(|c| len as u64 <= c.size())
+            .cloned();
+        let out = match &cached {
+            Some(c) => c.as_ref(),
+            None => grow(&gpu, &mut self.gathered, "eidos.tsdf.gathered", len)?,
+        };
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
@@ -1104,7 +1180,8 @@ impl GpuTsdf {
                 pass.dispatch_workgroups(x, y, 1);
             }
         }
-        gpu.queue.submit([encoder.finish()]);
+        let ticket = GpuTicket::submit_on(&gpu.device, &gpu.queue, [encoder.finish()]);
+        self.gather_ticket = cached.is_some().then(|| std::sync::Arc::new(ticket));
         super::timeline(&format_args!("tsdf gather submit"));
         Ok(len)
     }
@@ -1121,7 +1198,10 @@ impl GpuTsdf {
     ) -> Result<usize, String> {
         let len = self.start_gather(blocks, seams, seam_lens)?;
         if len > 0 {
-            readback.start(self.gathered.as_ref().expect("gathered"), len)?;
+            match (self.gather_ticket.take(), &self.gathered_cached) {
+                (Some(ticket), Some(cached)) => readback.start_mapped(cached.clone(), ticket, len),
+                _ => readback.start(self.gathered.as_ref().expect("gathered"), len)?,
+            }
         }
         Ok(len)
     }
@@ -1142,7 +1222,10 @@ impl GpuTsdf {
             return Ok(Vec::new());
         }
         let mut readback = Readback::new();
-        readback.start(self.gathered.as_ref().expect("gathered"), len)?;
+        match (self.gather_ticket.take(), &self.gathered_cached) {
+            (Some(ticket), Some(cached)) => readback.start_mapped(cached.clone(), ticket, len),
+            _ => readback.start(self.gathered.as_ref().expect("gathered"), len)?,
+        }
         match readback.wait() {
             super::ReadState::Ready => {
                 super::audit::copied(
@@ -1221,9 +1304,12 @@ fn grow<'a>(
     let bytes = (bytes as u64).max(16).next_multiple_of(16);
     match slot {
         Some(storage) => {
-            storage
-                .ensure_size(bytes)
+            if storage.size() < bytes {
+                super::audit::create(gpu, "storage (grown)", label, bytes, || {
+                    storage.ensure_size(bytes)
+                })
                 .map_err(|e| format!("GPU storage {label}: {e}"))?;
+            }
         }
         None => *slot = Some(gpu.persistent(label, bytes)?),
     }

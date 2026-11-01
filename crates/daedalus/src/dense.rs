@@ -2525,13 +2525,13 @@ impl DenseMapper {
         self.gpu_readback.take();
         // The next piece sized by this step's cost (its poll, the copy out of
         // the readback and into the volume; see `LOAD_TARGET_MS`), between 16
-        // and 4096 blocks. The next piece's packing is issued after.
+        // and `GATHER_MAX_BLOCKS` blocks. The next piece's packing is issued after.
         let took = step_start.elapsed().as_secs_f64() * 1e3;
         let done_bytes = load.offsets[load.end] - start;
         if took > 0.0 && load_adaptive() {
             let block = crate::gpu::BLOCK_BYTES as usize;
             load.piece = ((done_bytes as f64 * LOAD_TARGET_MS / took) as usize)
-                .clamp(16 * block, 4096 * block);
+                .clamp(16 * block, crate::gpu::GATHER_MAX_BLOCKS * block);
         }
         load.entry = load.end;
         if load.entry >= entries {
