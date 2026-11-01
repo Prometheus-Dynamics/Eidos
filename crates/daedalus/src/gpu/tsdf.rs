@@ -126,6 +126,8 @@ pub struct GpuTsdf {
     /// An update encoded and not yet given to the queue (see
     /// [`GpuTsdf::submit`]): the next poll submits it.
     encoded: std::collections::VecDeque<wgpu::CommandBuffer>,
+    /// The update's pages still to encode (page, first visit, visits).
+    page_queue: std::collections::VecDeque<(usize, usize, usize)>,
     gpu_ms: f64,
     scratch: Vec<u8>,
     order: Vec<u32>,
@@ -167,6 +169,7 @@ impl GpuTsdf {
             bounds: None,
             ticket: None,
             encoded: std::collections::VecDeque::new(),
+            page_queue: std::collections::VecDeque::new(),
             gpu_ms: 0.0,
             scratch: Vec::new(),
             order: Vec::new(),
@@ -593,6 +596,7 @@ impl GpuTsdf {
         image: &DepthImage<'_>,
         calibration: &CameraCalibration,
     ) -> Result<(), String> {
+        while matches!(self.encode_next_page(), Ok(true)) {}
         while self.submit_part() {}
         if let Some((ticket, _)) = &self.ticket {
             // The warm-up's update, if still on its way (short).
@@ -830,93 +834,25 @@ impl GpuTsdf {
                         .map_err(|e| format!("GPU TSDF scratch: {e}"))?,
                     );
                 }
-                let scratch = fragment.scratch.as_ref().expect("made above");
-                let err = |e: daedalus::gpu::GpuError| format!("GPU TSDF pass: {e}");
-                let tile = |i: usize| {
-                    [
-                        ((i % ATLAS_COLS) * 64) as u32,
-                        ((i / ATLAS_COLS) * 8) as u32,
-                        64,
-                        8,
-                    ]
-                };
-                for (index, page) in self.pages.iter_mut().enumerate() {
-                    let (first, count) = ranges[index];
-                    if count == 0 {
-                        continue;
+                // A page's draws a unit: encoded on later polls (one each)
+                // with `split_submit`, all here otherwise.
+                self.page_queue.clear();
+                for (index, &(first, count)) in ranges.iter().enumerate() {
+                    if count > 0 {
+                        self.page_queue.push_back((index, first, count));
                     }
-                    let texture = page.texture.as_ref().expect("an atlas page");
-                    let visits_here = &self.order[first..first + count];
-                    let update: Vec<[u32; 4]> = (first..first + count).map(tile).collect();
-                    let copy: Vec<[u32; 4]> = visits_here
-                        .iter()
-                        .map(|&b| tile(b as usize % page_blocks))
-                        .collect();
-                    let (mut lo, mut hi) = (usize::MAX, 0);
-                    for (i, &b) in visits_here.iter().enumerate() {
-                        let slot = b as usize % page_blocks;
-                        page.slot_mirror[slot] = (first + i) as u32;
-                        lo = lo.min(slot);
-                        hi = hi.max(slot);
-                    }
-                    let slot_visit = page.slot_visit.as_ref().expect("an atlas page");
-                    let audit_t6 = std::time::Instant::now();
-                    slot_visit
-                        .write(
-                            lo as u64 * 4,
-                            &super::invert::words_bytes(&page.slot_mirror[lo..=hi]),
-                        )
-                        .map_err(|e| format!("GPU TSDF slots: {e}"))?;
-                    super::audit::copied(
-                        super::audit::CopyKind::WriteBuffer,
-                        concat!(file!(), ":", line!()),
-                        ((hi + 1 - lo) * 4) as u64,
-                        Some(audit_t6),
-                    );
-                    let update_rects = page.update_rects.as_mut().expect("an atlas page");
-                    let audit_t7 = std::time::Instant::now();
-                    update_rects.write(scratch.size(), &update).map_err(err)?;
-                    super::audit::copied(
-                        super::audit::CopyKind::WriteBuffer,
-                        concat!(file!(), ":", line!()),
-                        (std::mem::size_of_val(&update[..])) as u64,
-                        Some(audit_t7),
-                    );
-                    let copy_rects = page.copy_rects.as_mut().expect("an atlas page");
-                    let audit_t8 = std::time::Instant::now();
-                    copy_rects.write(texture.size(), &copy).map_err(err)?;
-                    super::audit::copied(
-                        super::audit::CopyKind::WriteBuffer,
-                        concat!(file!(), ":", line!()),
-                        (std::mem::size_of_val(&copy[..])) as u64,
-                        Some(audit_t8),
-                    );
-                    let bound = fragment
-                        .update
-                        .bind(
-                            &[texture],
-                            &[&fragment.params, visits, image_buffer, greys, bounds],
-                        )
-                        .map_err(err)?;
-                    fragment
-                        .update
-                        .encode_rects(&mut encoder, &bound, update_rects, &[scratch], true)
-                        .map_err(err)?;
-                    let bound = fragment.copy.bind(&[scratch], &[slot_visit]).map_err(err)?;
-                    fragment
-                        .copy
-                        .encode_rects(&mut encoder, &bound, copy_rects, &[texture], true)
-                        .map_err(err)?;
-                    if super::split_submit() {
-                        // A page a submission, each on its own poll: one
-                        // queue submission of every page is 2-2.5 ms on v3dv.
-                        let next =
-                            gpu.device
-                                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                                    label: Some("eidos.tsdf"),
-                                });
-                        self.encoded
-                            .push_back(std::mem::replace(&mut encoder, next).finish());
+                }
+                if super::split_submit() {
+                    let next = gpu
+                        .device
+                        .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                            label: Some("eidos.tsdf"),
+                        });
+                    self.encoded
+                        .push_back(std::mem::replace(&mut encoder, next).finish());
+                } else {
+                    while let Some((index, first, count)) = self.page_queue.pop_front() {
+                        self.encode_page(&mut encoder, index, first, count)?;
                     }
                 }
             }
@@ -979,6 +915,116 @@ impl GpuTsdf {
         Ok(())
     }
 
+    /// Encodes page `index`'s update and copy draws (`count` visits from
+    /// `first` of the visit order) into `encoder` (the fragment form).
+    fn encode_page(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        index: usize,
+        first: usize,
+        count: usize,
+    ) -> Result<(), String> {
+        let page_blocks = self.page_blocks;
+        let fragment = self.fragment.as_mut().ok_or("no fragment TSDF")?;
+        let scratch = fragment.scratch.as_ref().ok_or("no GPU TSDF scratch")?;
+        let visits = self.visits.as_ref().ok_or("no GPU TSDF visits")?;
+        let image_buffer = self.image.as_ref().ok_or("no GPU TSDF image")?;
+        let greys = self.greys.as_ref().ok_or("no GPU TSDF image")?;
+        let bounds = self.bounds.as_ref().ok_or("no GPU TSDF bounds")?;
+        let page = &mut self.pages[index];
+        let err = |e: daedalus::gpu::GpuError| format!("GPU TSDF pass: {e}");
+        let tile = |i: usize| {
+            [
+                ((i % ATLAS_COLS) * 64) as u32,
+                ((i / ATLAS_COLS) * 8) as u32,
+                64,
+                8,
+            ]
+        };
+        let texture = page.texture.as_ref().expect("an atlas page");
+        let visits_here = &self.order[first..first + count];
+        let update: Vec<[u32; 4]> = (first..first + count).map(tile).collect();
+        let copy: Vec<[u32; 4]> = visits_here
+            .iter()
+            .map(|&b| tile(b as usize % page_blocks))
+            .collect();
+        let (mut lo, mut hi) = (usize::MAX, 0);
+        for (i, &b) in visits_here.iter().enumerate() {
+            let slot = b as usize % page_blocks;
+            page.slot_mirror[slot] = (first + i) as u32;
+            lo = lo.min(slot);
+            hi = hi.max(slot);
+        }
+        let slot_visit = page.slot_visit.as_ref().expect("an atlas page");
+        let audit_t6 = std::time::Instant::now();
+        slot_visit
+            .write(
+                lo as u64 * 4,
+                &super::invert::words_bytes(&page.slot_mirror[lo..=hi]),
+            )
+            .map_err(|e| format!("GPU TSDF slots: {e}"))?;
+        super::audit::copied(
+            super::audit::CopyKind::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            ((hi + 1 - lo) * 4) as u64,
+            Some(audit_t6),
+        );
+        let update_rects = page.update_rects.as_mut().expect("an atlas page");
+        let audit_t7 = std::time::Instant::now();
+        update_rects.write(scratch.size(), &update).map_err(err)?;
+        super::audit::copied(
+            super::audit::CopyKind::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            (std::mem::size_of_val(&update[..])) as u64,
+            Some(audit_t7),
+        );
+        let copy_rects = page.copy_rects.as_mut().expect("an atlas page");
+        let audit_t8 = std::time::Instant::now();
+        copy_rects.write(texture.size(), &copy).map_err(err)?;
+        super::audit::copied(
+            super::audit::CopyKind::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            (std::mem::size_of_val(&copy[..])) as u64,
+            Some(audit_t8),
+        );
+        let bound = fragment
+            .update
+            .bind(
+                &[texture],
+                &[&fragment.params, visits, image_buffer, greys, bounds],
+            )
+            .map_err(err)?;
+        fragment
+            .update
+            .encode_rects(encoder, &bound, update_rects, &[scratch], true)
+            .map_err(err)?;
+        let bound = fragment.copy.bind(&[scratch], &[slot_visit]).map_err(err)?;
+        fragment
+            .copy
+            .encode_rects(encoder, &bound, copy_rects, &[texture], true)
+            .map_err(err)?;
+        Ok(())
+    }
+
+    /// Encodes the next page of the update in progress (see `encode_page`);
+    /// true while pages are left.
+    fn encode_next_page(&mut self) -> Result<bool, String> {
+        let Some((index, first, count)) = self.page_queue.pop_front() else {
+            return Ok(false);
+        };
+        let tick = Instant::now();
+        let mut encoder = self
+            .gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("eidos.tsdf"),
+            });
+        self.encode_page(&mut encoder, index, first, count)?;
+        self.encoded.push_back(encoder.finish());
+        super::trace(&"tsdf encode (page)", tick);
+        Ok(true)
+    }
+
     /// Gives an encoded update to the queue.
     fn queue_submit(&mut self, commands: wgpu::CommandBuffer) {
         let tick = Instant::now();
@@ -1008,12 +1054,22 @@ impl GpuTsdf {
     /// Whether an update is encoded and waiting for its queue submission
     /// (the next [`poll`](Self::poll) submits it).
     pub fn has_encoded(&self) -> bool {
-        !self.encoded.is_empty()
+        !self.encoded.is_empty() || !self.page_queue.is_empty()
     }
 
     /// True once the update in flight is done (one non-blocking poll); also
     /// with none in flight.
     pub fn poll(&mut self) -> bool {
+        match self.encode_next_page() {
+            Ok(true) => return false,
+            Ok(false) => {}
+            Err(e) => {
+                // A page that cannot be encoded (a lost device): the update
+                // is abandoned (its ticket never comes).
+                super::trace(&format_args!("tsdf encode failed: {e}"), Instant::now());
+                self.page_queue.clear();
+            }
+        }
         if !self.encoded.is_empty() {
             self.submit_part();
             return false;
@@ -1036,6 +1092,7 @@ impl GpuTsdf {
     /// Blocks until the update in flight is done (benches, tests, the
     /// whole-keyframe mode).
     pub fn wait(&mut self) {
+        while matches!(self.encode_next_page(), Ok(true)) {}
         while self.submit_part() {}
         if let Some((ticket, _)) = &self.ticket {
             ticket.wait();

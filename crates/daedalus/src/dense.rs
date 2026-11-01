@@ -146,6 +146,29 @@ const MAX_BLOCKS: u32 = 49152;
 const MIN_COMPONENT: u32 = 30;
 const KEYFRAMES_PER_TICK: u32 = 1;
 
+/// With `EIDOS_GPU_TRACE` set, prints a node step over the trace threshold
+/// (`EIDOS_GPU_TRACE_MS`, 1.5 ms by default), on either backend.
+fn stage_trace(label: &dyn std::fmt::Display, since: std::time::Instant) {
+    static MIN: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    let min = *MIN.get_or_init(|| {
+        std::env::var_os("EIDOS_GPU_TRACE").map(|_| {
+            std::env::var("EIDOS_GPU_TRACE_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1.5)
+        })
+    });
+    if let Some(min) = min {
+        let ms = since.elapsed().as_secs_f64() * 1e3;
+        if ms > min {
+            #[allow(clippy::print_stderr)]
+            {
+                eprintln!("eidos dense trace: {label} {ms:.2} ms");
+            }
+        }
+    }
+}
+
 /// Whether a mesh job's GPU load sizes its pieces by their cost on arrival
 /// (`EIDOS_DENSE_LOAD_PIECE=fixed`: 64 blocks a piece, as before; adaptive by
 /// default).
@@ -981,7 +1004,7 @@ struct GpuLoad {
 /// The vision core's time a mesh load's piece should cost on arrival (its
 /// copy out of the readback and into the CPU volume), ms.
 #[cfg(feature = "gpu")]
-const LOAD_TARGET_MS: f64 = 1.0;
+const LOAD_TARGET_MS: f64 = 0.8;
 
 /// What a load step did.
 #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
@@ -2523,16 +2546,7 @@ impl DenseMapper {
             }
         }
         self.gpu_readback.take();
-        // The next piece sized by this step's cost (its poll, the copy out of
-        // the readback and into the volume; see `LOAD_TARGET_MS`), between 16
-        // and `GATHER_MAX_BLOCKS` blocks. The next piece's packing is issued after.
-        let took = step_start.elapsed().as_secs_f64() * 1e3;
         let done_bytes = load.offsets[load.end] - start;
-        if took > 0.0 && load_adaptive() {
-            let block = crate::gpu::BLOCK_BYTES as usize;
-            load.piece = ((done_bytes as f64 * LOAD_TARGET_MS / took) as usize)
-                .clamp(16 * block, crate::gpu::GATHER_MAX_BLOCKS * block);
-        }
         load.entry = load.end;
         if load.entry >= entries {
             let load = self.gpu_load.take().expect("a load");
@@ -2541,6 +2555,22 @@ impl DenseMapper {
         }
         // The next piece comes while the tick ends.
         load.issue(gpu, &mut self.gpu_readback)?;
+        // The piece after it sized by this whole step's cost (the poll, the
+        // copy into the volume and the next piece's packing, which scale
+        // with the piece; see `LOAD_TARGET_MS`), at most double the last,
+        // between 16 blocks and `GATHER_MAX_BLOCKS`.
+        let took = step_start.elapsed().as_secs_f64() * 1e3;
+        if took > 0.0 && load_adaptive() {
+            let block = crate::gpu::BLOCK_BYTES as usize;
+            let last = if load.piece == 0 {
+                LOAD_PIECE
+            } else {
+                load.piece
+            };
+            load.piece = ((done_bytes as f64 * LOAD_TARGET_MS / took) as usize)
+                .min(2 * last)
+                .clamp(16 * block, crate::gpu::GATHER_MAX_BLOCKS * block);
+        }
         Ok(LoadStep::Waiting)
     }
 
@@ -2727,38 +2757,50 @@ impl DenseMapper {
     pub fn pack_pending_emit(&self, out: &mut DenseMesh) {
         let [vertices, triangles, grey] = self.emit_frozen;
         let (frozen, piece) = (&self.frozen, &self.emit_piece);
-        out.positions.clear();
-        for p in frozen.positions[..vertices]
-            .iter()
-            .chain(piece.positions.iter())
-        {
-            for v in p {
-                out.positions.extend_from_slice(&v.to_le_bytes());
+        // Little-endian words, written into buffers sized once (a word at a
+        // time into a growing vector was most of an emit's tick on the A76).
+        fn put3<T: Copy>(out: &mut Vec<u8>, parts: [&[[T; 3]]; 2], word: impl Fn(T) -> [u8; 4]) {
+            let n: usize = parts.iter().map(|p| p.len()).sum();
+            out.clear();
+            out.resize(n * 12, 0);
+            let mut slots = out.as_chunks_mut::<4>().0.iter_mut();
+            for part in parts {
+                for item in part {
+                    for &v in item {
+                        *slots.next().expect("sized above") = word(v);
+                    }
+                }
             }
         }
-        out.normals.clear();
-        for n in frozen.normals[..vertices]
-            .iter()
-            .chain(piece.normals.iter())
-        {
-            for v in n {
-                out.normals.extend_from_slice(&v.to_le_bytes());
-            }
-        }
+        let f = |v: f32| v.to_le_bytes();
+        put3(
+            &mut out.positions,
+            [&frozen.positions[..vertices], &piece.positions],
+            f,
+        );
+        put3(
+            &mut out.normals,
+            [&frozen.normals[..vertices], &piece.normals],
+            f,
+        );
         out.grey.clear();
         out.grey.extend_from_slice(&frozen.grey[..grey]);
         out.grey.extend_from_slice(&piece.grey);
-        out.indices.clear();
-        for t in &frozen.triangles[..triangles] {
-            for v in t {
-                out.indices.extend_from_slice(&v.to_le_bytes());
-            }
-        }
+        put3(
+            &mut out.indices,
+            [&frozen.triangles[..triangles], &[]],
+            |v: u32| v.to_le_bytes(),
+        );
+        let base = out.indices.len();
+        out.indices.resize(base + piece.triangles.len() * 12, 0);
         let offset = vertices as u32;
-        for t in &piece.triangles {
-            for v in t {
-                out.indices.extend_from_slice(&(v + offset).to_le_bytes());
-            }
+        for (slot, &v) in out.indices[base..]
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(piece.triangles.iter().flatten())
+        {
+            *slot = (v + offset).to_le_bytes();
         }
         out.vertices = (vertices + piece.positions.len()) as u64;
         out.triangles = (triangles + piece.triangles.len()) as u64;
@@ -3166,7 +3208,9 @@ pub fn dense_map_tick(
                 out.keyframes = keyframes;
                 out.submaps = submaps as u64;
                 out.voxel_m = voxel_m;
+                let tick = std::time::Instant::now();
                 packer.pack_pending_emit(out);
+                stage_trace(&"mesh emit pack", tick);
                 Ok::<(), NodeError>(())
             },
         )?;

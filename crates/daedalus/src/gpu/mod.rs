@@ -87,6 +87,14 @@ pub(crate) fn gpu_spacing() -> bool {
     *ON.get_or_init(|| std::env::var("EIDOS_GPU_SPACING").map_or(true, |v| v != "0"))
 }
 
+/// Whether the GPU node's spacing counts the GPU's own time per keyframe
+/// (`EIDOS_GPU_SPACING_TIME=0`: the vision core's cost alone, with the
+/// one-keyframe queue of `gpu_spacing` kept; on by default).
+pub(crate) fn gpu_spacing_time() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("EIDOS_GPU_SPACING_TIME").map_or(true, |v| v != "0"))
+}
+
 /// Experiment flag (round 11): whether the warm-up runs its blank update
 /// (a small patch of a full-size image through the walk, the upload and
 /// the submit), so the first real update's first-use costs land on an
