@@ -281,32 +281,27 @@ unsafe fn gram_neon(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
         let block = (chunks - done).min(DOT_FLUSH_CHUNKS);
         // [low half, high half] of the (xx, xy, yy) sums, two sets.
         let mut acc = [[[vdupq_n_s32(0); 2]; 3]; 2];
-        let mut k = 0;
-        while k < block {
-            let lanes = if k + 2 <= block { 2 } else { 1 };
-            // SAFETY: `i + lanes * LANES <= a.len() == b.len()`.
-            let v = unsafe {
-                [
-                    (vld1q_s16(a.as_ptr().add(i)), vld1q_s16(b.as_ptr().add(i))),
-                    (
-                        vld1q_s16(a.as_ptr().add(i + LANES * (lanes - 1))),
-                        vld1q_s16(b.as_ptr().add(i + LANES * (lanes - 1))),
-                    ),
-                ]
-            };
-            for (set, &(x, y)) in v.iter().enumerate().take(lanes) {
-                let (xl, xh) = (vget_low_s16(x), vget_high_s16(x));
-                let (yl, yh) = (vget_low_s16(y), vget_high_s16(y));
-                let s = &mut acc[set];
-                s[0][0] = vmlal_s16(s[0][0], xl, xl);
-                s[0][1] = vmlal_s16(s[0][1], xh, xh);
-                s[1][0] = vmlal_s16(s[1][0], xl, yl);
-                s[1][1] = vmlal_s16(s[1][1], xh, yh);
-                s[2][0] = vmlal_s16(s[2][0], yl, yl);
-                s[2][1] = vmlal_s16(s[2][1], yh, yh);
-            }
-            i += LANES * lanes;
-            k += lanes;
+        // SAFETY (all loads below): `i + 2 * LANES <= a.len() == b.len()` in
+        // the pair loop, `i + LANES <=` for the odd chunk.
+        let step = |s: &mut [[int32x4_t; 2]; 3], at: usize| unsafe {
+            let (x, y) = (vld1q_s16(a.as_ptr().add(at)), vld1q_s16(b.as_ptr().add(at)));
+            let (xl, xh) = (vget_low_s16(x), vget_high_s16(x));
+            let (yl, yh) = (vget_low_s16(y), vget_high_s16(y));
+            s[0][0] = vmlal_s16(s[0][0], xl, xl);
+            s[0][1] = vmlal_s16(s[0][1], xh, xh);
+            s[1][0] = vmlal_s16(s[1][0], xl, yl);
+            s[1][1] = vmlal_s16(s[1][1], xh, yh);
+            s[2][0] = vmlal_s16(s[2][0], yl, yl);
+            s[2][1] = vmlal_s16(s[2][1], yh, yh);
+        };
+        for _ in 0..block / 2 {
+            step(&mut acc[0], i);
+            step(&mut acc[1], i + LANES);
+            i += 2 * LANES;
+        }
+        if block % 2 == 1 {
+            step(&mut acc[0], i);
+            i += LANES;
         }
         let sum = |p: usize, h: usize| vaddq_s32(acc[0][p][h], acc[1][p][h]);
         txx = vpadalq_s32(vpadalq_s32(txx, sum(0, 0)), sum(0, 1));
@@ -343,28 +338,27 @@ unsafe fn dot2_neon(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
         let block = (chunks - done).min(DOT_FLUSH_CHUNKS);
         // [low half, high half] of the (a . x, a . y) sums, two sets.
         let mut acc = [[[vdupq_n_s32(0); 2]; 2]; 2];
-        let mut k = 0;
-        while k < block {
-            let lanes = if k + 2 <= block { 2 } else { 1 };
-            for set in 0..lanes {
-                let at = i + LANES * set;
-                // SAFETY: `at + LANES <= a.len() == x.len() == y.len()`.
-                let (va, vx, vy) = unsafe {
-                    (
-                        vld1q_s16(a.as_ptr().add(at)),
-                        vld1q_s16(x.as_ptr().add(at)),
-                        vld1q_s16(y.as_ptr().add(at)),
-                    )
-                };
-                let (al, ah) = (vget_low_s16(va), vget_high_s16(va));
-                let s = &mut acc[set];
-                s[0][0] = vmlal_s16(s[0][0], al, vget_low_s16(vx));
-                s[0][1] = vmlal_s16(s[0][1], ah, vget_high_s16(vx));
-                s[1][0] = vmlal_s16(s[1][0], al, vget_low_s16(vy));
-                s[1][1] = vmlal_s16(s[1][1], ah, vget_high_s16(vy));
-            }
-            i += LANES * lanes;
-            k += lanes;
+        // SAFETY (all loads below): as in `gram_neon`.
+        let step = |s: &mut [[int32x4_t; 2]; 2], at: usize| unsafe {
+            let (va, vx, vy) = (
+                vld1q_s16(a.as_ptr().add(at)),
+                vld1q_s16(x.as_ptr().add(at)),
+                vld1q_s16(y.as_ptr().add(at)),
+            );
+            let (al, ah) = (vget_low_s16(va), vget_high_s16(va));
+            s[0][0] = vmlal_s16(s[0][0], al, vget_low_s16(vx));
+            s[0][1] = vmlal_s16(s[0][1], ah, vget_high_s16(vx));
+            s[1][0] = vmlal_s16(s[1][0], al, vget_low_s16(vy));
+            s[1][1] = vmlal_s16(s[1][1], ah, vget_high_s16(vy));
+        };
+        for _ in 0..block / 2 {
+            step(&mut acc[0], i);
+            step(&mut acc[1], i + LANES);
+            i += 2 * LANES;
+        }
+        if block % 2 == 1 {
+            step(&mut acc[0], i);
+            i += LANES;
         }
         let sum = |p: usize, h: usize| vaddq_s32(acc[0][p][h], acc[1][p][h]);
         tx = vpadalq_s32(vpadalq_s32(tx, sum(0, 0)), sum(0, 1));
