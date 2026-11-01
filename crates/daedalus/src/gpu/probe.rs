@@ -236,7 +236,7 @@ pub fn probe(
     Ok(result)
 }
 
-/// One GPU sweep of the probe's planes: submit to ready, and the vision core's
+/// A GPU sweep of the probe's planes: submit to ready, and the vision core's
 /// time in it.
 fn gpu_sweep_once(
     gpu: &GpuDevice,
@@ -247,12 +247,16 @@ fn gpu_sweep_once(
     neighbours: &[SweepView<'_>],
 ) -> Result<(f64, f64), String> {
     let mut sweep = GpuSweep::with_variant(gpu, config, variant)?;
-    sweep.submit(calibration, reference, neighbours, None)?;
-    sweep.wait()?;
-    let mut map = DepthMap::new();
-    sweep
-        .take(&mut map)
-        .ok_or("the probe's GPU sweep gave nothing")??;
+    // Twice, the second timed: the first builds the kernels it needs (a cold
+    // pipeline compile can be seconds) and touches its buffers.
+    for _ in 0..2 {
+        sweep.submit(calibration, reference, neighbours, None)?;
+        sweep.wait()?;
+        let mut map = DepthMap::new();
+        sweep
+            .take(&mut map)
+            .ok_or("the probe's GPU sweep gave nothing")??;
+    }
     let cost = sweep.cost();
     Ok((cost.gpu_ms, cost.cpu_ms))
 }
@@ -345,6 +349,14 @@ fn measure(
             gpu_sweep_ms = ms;
             gpu_sweep_core_ms = core;
         }
+    }
+
+    // The winner again, the shortest kept: another job on the GPU or the core
+    // during one run must not decide the backend for good.
+    for _ in 0..2 {
+        let (ms, core) = run(variant)?;
+        gpu_sweep_ms = gpu_sweep_ms.min(ms);
+        gpu_sweep_core_ms = gpu_sweep_core_ms.min(core);
     }
 
     // The update: a scattered depth (a depth per 8-pixel tile, so it visits
