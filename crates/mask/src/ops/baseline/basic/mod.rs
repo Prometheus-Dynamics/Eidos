@@ -181,30 +181,41 @@ mod vector_tests {
 
     #[test]
     fn sparse_apply_rows_match_the_scalar_rule_and_count() {
-        // The last width runs more than 255 registers through one lane count.
-        for width in (0..70).chain([257, 1000, 255 * 32 + 17]) {
-            let src: Vec<u8> = (0..width)
-                .map(|i| [0u8, 1, 255, 0, 128][(i * 7 + i / 5) % 5])
-                .collect();
-            let base: Vec<u8> = (0..width).map(|i| (i * 13) as u8).collect();
-            for value in [0u8, 255] {
-                let mut expected = base.clone();
-                let mut count = 0u32;
-                for (dst, &src) in expected.iter_mut().zip(&src) {
-                    if src != 0 {
-                        *dst = value;
-                        count += 1;
+        crate::accel::conform_all(
+            &[
+                ("eidos.mask.apply_sparse", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.apply_sparse", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.apply_sparse", daedalus_accel::Backend::Neon64),
+                ("eidos.mask.apply_sparse", daedalus_accel::Backend::X86Avx2),
+                ("eidos.mask.apply_sparse", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                // The last width runs more than 255 registers through one lane count.
+                for width in (0..70).chain([257, 1000, 255 * 32 + 17]) {
+                    let src: Vec<u8> = (0..width)
+                        .map(|i| [0u8, 1, 255, 0, 128][(i * 7 + i / 5) % 5])
+                        .collect();
+                    let base: Vec<u8> = (0..width).map(|i| (i * 13) as u8).collect();
+                    for value in [0u8, 255] {
+                        let mut expected = base.clone();
+                        let mut count = 0u32;
+                        for (dst, &src) in expected.iter_mut().zip(&src) {
+                            if src != 0 {
+                                *dst = value;
+                                count += 1;
+                            }
+                        }
+                        let mut actual = base.clone();
+                        let (changed, _) = sparse_apply_row(&src, &mut actual, value);
+                        assert_eq!(actual, expected, "width={width} value={value}");
+                        assert_eq!(changed, count, "width={width} value={value}");
                     }
                 }
-                let mut actual = base.clone();
-                let (changed, _) = sparse_apply_row(&src, &mut actual, value);
-                assert_eq!(actual, expected, "width={width} value={value}");
-                assert_eq!(changed, count, "width={width} value={value}");
-            }
-        }
-        // All-set rows saturate every lane count.
-        let src = vec![255u8; 255 * 64 + 5];
-        let mut dst = vec![0u8; src.len()];
-        assert_eq!(sparse_apply_row(&src, &mut dst, 255).0, src.len() as u32);
+                // All-set rows saturate every lane count.
+                let src = vec![255u8; 255 * 64 + 5];
+                let mut dst = vec![0u8; src.len()];
+                assert_eq!(sparse_apply_row(&src, &mut dst, 255).0, src.len() as u32);
+            },
+        );
     }
 }

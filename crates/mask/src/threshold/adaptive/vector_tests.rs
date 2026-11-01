@@ -74,121 +74,244 @@ fn sizes(format: FixtureFormat) -> impl Iterator<Item = (usize, usize)> {
 
 #[test]
 fn sauvola_and_niblack_windows_match_the_scalar_rows() {
-    let mut window = WindowStatsBuffers::new();
-    for format in FORMATS {
-        for (width, height) in sizes(format) {
-            for radius in [0, 1, 3, 8] {
-                for (k_milli, mode) in [
-                    (200, LocalThresholdMode::Sauvola),
-                    (-1000, LocalThresholdMode::Sauvola),
-                    (i16::MAX, LocalThresholdMode::Sauvola),
-                    (-200, LocalThresholdMode::Niblack),
-                    (700, LocalThresholdMode::Niblack),
-                ] {
-                    let config = LocalThresholdConfig { radius, k_milli };
-                    let src = source(
-                        format,
-                        width,
-                        height,
-                        radius + k_milli.unsigned_abs() as usize,
-                    );
-                    let expected = mask_rows(&src, |rows, dst| {
-                        local_stats_threshold_rows(config, mode, rows, dst, &mut Scratch::new())
-                            .expect("scalar")
-                    });
-                    let (mut integral, mut squared) = (Vec::new(), Vec::new());
-                    let integral_expected = mask_rows(&src, |rows, dst| {
-                        integral_local_stats_threshold_rows(
-                            config,
-                            mode,
-                            rows,
-                            dst,
-                            &mut integral,
-                            &mut squared,
-                        )
-                        .expect("scalar integral")
-                    });
-                    assert_eq!(expected, integral_expected);
-                    let sauvola = matches!(mode, LocalThresholdMode::Sauvola);
-                    let context = format!("{format:?} {width}x{height} r{radius} k{k_milli}");
-                    for integral in [false, true] {
-                        let actual = mask_rows(&src, |rows, dst| {
-                            let (sauvola_rule, niblack_rule) = (
-                                LocalStatsRule::<true> { k_milli },
-                                LocalStatsRule::<false> { k_milli },
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.mask.threshold_sauvola",
+                daedalus_accel::Backend::Neon32,
+            ),
+            ("eidos.mask.threshold_sauvola", daedalus_accel::Backend::Rvv),
+            (
+                "eidos.mask.threshold_sauvola",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.mask.threshold_sauvola",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.mask.threshold_sauvola",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            (
+                "eidos.mask.threshold_niblack",
+                daedalus_accel::Backend::Neon32,
+            ),
+            ("eidos.mask.threshold_niblack", daedalus_accel::Backend::Rvv),
+            (
+                "eidos.mask.threshold_niblack",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.mask.threshold_niblack",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.mask.threshold_niblack",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            (
+                "eidos.mask.threshold_integral_sauvola",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.mask.threshold_integral_sauvola",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.mask.threshold_integral_sauvola",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.mask.threshold_integral_sauvola",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.mask.threshold_integral_sauvola",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            (
+                "eidos.mask.threshold_integral_niblack",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.mask.threshold_integral_niblack",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.mask.threshold_integral_niblack",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.mask.threshold_integral_niblack",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.mask.threshold_integral_niblack",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            let mut window = WindowStatsBuffers::new();
+            for format in FORMATS {
+                for (width, height) in sizes(format) {
+                    for radius in [0, 1, 3, 8] {
+                        for (k_milli, mode) in [
+                            (200, LocalThresholdMode::Sauvola),
+                            (-1000, LocalThresholdMode::Sauvola),
+                            (i16::MAX, LocalThresholdMode::Sauvola),
+                            (-200, LocalThresholdMode::Niblack),
+                            (700, LocalThresholdMode::Niblack),
+                        ] {
+                            let config = LocalThresholdConfig { radius, k_milli };
+                            let src = source(
+                                format,
+                                width,
+                                height,
+                                radius + k_milli.unsigned_abs() as usize,
                             );
-                            let result = match (sauvola, integral) {
-                                (true, false) => {
-                                    box_window_rows(sauvola_rule, radius, rows, dst, &mut window)
-                                }
-                                (false, false) => {
-                                    box_window_rows(niblack_rule, radius, rows, dst, &mut window)
-                                }
-                                (true, true) => integral_window_rows(
-                                    sauvola_rule,
-                                    radius,
+                            let expected = mask_rows(&src, |rows, dst| {
+                                local_stats_threshold_rows(
+                                    config,
+                                    mode,
                                     rows,
                                     dst,
-                                    &mut window,
-                                ),
-                                (false, true) => integral_window_rows(
-                                    niblack_rule,
-                                    radius,
+                                    &mut Scratch::new(),
+                                )
+                                .expect("scalar")
+                            });
+                            let (mut integral, mut squared) = (Vec::new(), Vec::new());
+                            let integral_expected = mask_rows(&src, |rows, dst| {
+                                integral_local_stats_threshold_rows(
+                                    config,
+                                    mode,
                                     rows,
                                     dst,
-                                    &mut window,
-                                ),
-                            };
-                            result.expect("vector");
-                        });
-                        assert_eq!(actual, expected, "{context} integral {integral}");
+                                    &mut integral,
+                                    &mut squared,
+                                )
+                                .expect("scalar integral")
+                            });
+                            assert_eq!(expected, integral_expected);
+                            let sauvola = matches!(mode, LocalThresholdMode::Sauvola);
+                            let context =
+                                format!("{format:?} {width}x{height} r{radius} k{k_milli}");
+                            for integral in [false, true] {
+                                let actual = mask_rows(&src, |rows, dst| {
+                                    let (sauvola_rule, niblack_rule) = (
+                                        LocalStatsRule::<true> { k_milli },
+                                        LocalStatsRule::<false> { k_milli },
+                                    );
+                                    let result = match (sauvola, integral) {
+                                        (true, false) => box_window_rows(
+                                            sauvola_rule,
+                                            radius,
+                                            rows,
+                                            dst,
+                                            &mut window,
+                                        ),
+                                        (false, false) => box_window_rows(
+                                            niblack_rule,
+                                            radius,
+                                            rows,
+                                            dst,
+                                            &mut window,
+                                        ),
+                                        (true, true) => integral_window_rows(
+                                            sauvola_rule,
+                                            radius,
+                                            rows,
+                                            dst,
+                                            &mut window,
+                                        ),
+                                        (false, true) => integral_window_rows(
+                                            niblack_rule,
+                                            radius,
+                                            rows,
+                                            dst,
+                                            &mut window,
+                                        ),
+                                    };
+                                    result.expect("vector");
+                                });
+                                assert_eq!(actual, expected, "{context} integral {integral}");
+                            }
+                        }
                     }
                 }
             }
-        }
-    }
+        },
+    );
 }
 
 #[test]
 fn cascade_window_matches_the_scalar_rows() {
-    let mut window = WindowStatsBuffers::new();
-    for format in FORMATS {
-        for (width, height) in sizes(format) {
-            for radius in [0, 1, 3, 8] {
-                for (mean_offset, confidence_margin) in
-                    [(5, 4), (0, 0), (-300, 2), (255, 255), (-5, 40)]
-                {
-                    let config = MeanSauvolaCascadeThresholdConfig {
-                        radius,
-                        mean_offset,
-                        sauvola_k_milli: 200,
-                        confidence_margin,
-                    };
-                    let rule = CascadeRule { config };
-                    assert!(rule.fits(radius, width, height));
-                    let src = source(format, width, height, radius + confidence_margin as usize);
-                    let expected = mask_rows(&src, |rows, dst| {
-                        mean_sauvola_cascade_threshold_rows(
-                            config,
-                            rows,
-                            dst,
-                            &mut Scratch::new(),
-                            &mut Vec::new(),
-                            &mut Vec::new(),
-                        )
-                        .expect("scalar")
-                    });
-                    let actual = mask_rows(&src, |rows, dst| {
-                        box_window_rows(rule, radius, rows, dst, &mut window).expect("vector")
-                    });
-                    assert_eq!(
-                        actual, expected,
-                        "{format:?} {width}x{height} r{radius} {mean_offset} {confidence_margin}"
-                    );
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.mask.threshold_mean_sauvola_cascade",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.mask.threshold_mean_sauvola_cascade",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.mask.threshold_mean_sauvola_cascade",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.mask.threshold_mean_sauvola_cascade",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.mask.threshold_mean_sauvola_cascade",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            let mut window = WindowStatsBuffers::new();
+            for format in FORMATS {
+                for (width, height) in sizes(format) {
+                    for radius in [0, 1, 3, 8] {
+                        for (mean_offset, confidence_margin) in
+                            [(5, 4), (0, 0), (-300, 2), (255, 255), (-5, 40)]
+                        {
+                            let config = MeanSauvolaCascadeThresholdConfig {
+                                radius,
+                                mean_offset,
+                                sauvola_k_milli: 200,
+                                confidence_margin,
+                            };
+                            let rule = CascadeRule { config };
+                            assert!(rule.fits(radius, width, height));
+                            let src =
+                                source(format, width, height, radius + confidence_margin as usize);
+                            let expected = mask_rows(&src, |rows, dst| {
+                                mean_sauvola_cascade_threshold_rows(
+                                    config,
+                                    rows,
+                                    dst,
+                                    &mut Scratch::new(),
+                                    &mut Vec::new(),
+                                    &mut Vec::new(),
+                                )
+                                .expect("scalar")
+                            });
+                            let actual = mask_rows(&src, |rows, dst| {
+                                box_window_rows(rule, radius, rows, dst, &mut window)
+                                    .expect("vector")
+                            });
+                            assert_eq!(
+                                actual, expected,
+                                "{format:?} {width}x{height} r{radius} {mean_offset} {confidence_margin}"
+                            );
+                        }
+                    }
                 }
             }
-        }
-    }
+        },
+    );
 }
 
 #[test]

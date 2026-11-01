@@ -974,55 +974,121 @@ mod tests {
 
     #[test]
     fn window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge() {
-        let rules = [
-            MeanRule {
-                offset: 5,
-                polarity: ThresholdPolarity::Binary,
-            },
-            MeanRule {
-                offset: -300,
-                polarity: ThresholdPolarity::BinaryInv,
-            },
-            MeanRule {
-                offset: 255,
-                polarity: ThresholdPolarity::Binary,
-            },
-            MeanRule {
-                offset: 0,
-                polarity: ThresholdPolarity::BinaryInv,
-            },
-        ];
-        for format in [
-            FixtureFormat::R8,
-            FixtureFormat::Yuyv,
-            FixtureFormat::Rgb3,
-            FixtureFormat::Bgra,
-        ] {
-            for width in (1..70).chain([257]) {
-                let height = 1 + width % 19;
-                for rule in rules {
-                    check(rule, None, format, width, height);
-                    for radius in [1, 3, 8] {
-                        check(rule, Some(radius), format, width, height);
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.mask.threshold_adaptive_gaussian",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.mask.threshold_adaptive_gaussian",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.mask.threshold_adaptive_gaussian",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.mask.threshold_adaptive_gaussian",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.threshold_adaptive_gaussian",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.mask.threshold_adaptive_mean_radius8",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.mask.threshold_adaptive_mean_radius8",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.mask.threshold_adaptive_mean_radius8",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.mask.threshold_adaptive_mean_radius8",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.threshold_adaptive_mean_radius8",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.mask.threshold_bradley_roth",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.mask.threshold_bradley_roth",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.mask.threshold_bradley_roth",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.mask.threshold_bradley_roth",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.threshold_bradley_roth",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let rules = [
+                    MeanRule {
+                        offset: 5,
+                        polarity: ThresholdPolarity::Binary,
+                    },
+                    MeanRule {
+                        offset: -300,
+                        polarity: ThresholdPolarity::BinaryInv,
+                    },
+                    MeanRule {
+                        offset: 255,
+                        polarity: ThresholdPolarity::Binary,
+                    },
+                    MeanRule {
+                        offset: 0,
+                        polarity: ThresholdPolarity::BinaryInv,
+                    },
+                ];
+                for format in [
+                    FixtureFormat::R8,
+                    FixtureFormat::Yuyv,
+                    FixtureFormat::Rgb3,
+                    FixtureFormat::Bgra,
+                ] {
+                    for width in (1..70).chain([257]) {
+                        let height = 1 + width % 19;
+                        for rule in rules {
+                            check(rule, None, format, width, height);
+                            for radius in [1, 3, 8] {
+                                check(rule, Some(radius), format, width, height);
+                            }
+                        }
+                        for keep_milli in [0, 850, 1000] {
+                            for radius in [1, 3, 8] {
+                                let rule = BradleyRothRule { keep_milli };
+                                check(rule, Some(radius), format, width, height);
+                            }
+                        }
                     }
                 }
-                for keep_milli in [0, 850, 1000] {
-                    for radius in [1, 3, 8] {
-                        let rule = BradleyRothRule { keep_milli };
-                        check(rule, Some(radius), format, width, height);
-                    }
-                }
-            }
-        }
-        check(
-            MeanRule {
-                offset: 5,
-                polarity: ThresholdPolarity::Binary,
+                check(
+                    MeanRule {
+                        offset: 5,
+                        polarity: ThresholdPolarity::Binary,
+                    },
+                    Some(MAX_PLANE_RADIUS),
+                    FixtureFormat::R8,
+                    300,
+                    140,
+                );
             },
-            Some(MAX_PLANE_RADIUS),
-            FixtureFormat::R8,
-            300,
-            140,
         );
     }
 }

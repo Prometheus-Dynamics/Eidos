@@ -459,3 +459,63 @@ pub(crate) fn skeleton_dilate3x3_value(
     }
     Ok(false)
 }
+
+#[cfg(test)]
+mod vector_tests {
+    use super::accumulate_eroded_minus_dilated_interior;
+
+    /// The eroded-minus-opened accumulation on the dispatched lanes against
+    /// its rule, per pixel, at every column-span tail.
+    #[test]
+    fn eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail() {
+        crate::accel::conform_all(
+            &[
+                ("eidos.mask.skeletonize", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.skeletonize", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.skeletonize", daedalus_accel::Backend::Neon64),
+                ("eidos.mask.skeletonize", daedalus_accel::Backend::X86Avx2),
+                ("eidos.mask.skeletonize", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                for width in (3usize..=72).chain([97, 129, 259, 1003]) {
+                    for seed in 0..3 {
+                        let row = |s: usize| -> Vec<u8> {
+                            (0..width)
+                                .map(|x| {
+                                    if (x * 13 + s * 7 + x / 3) % 5 == 0 {
+                                        255
+                                    } else {
+                                        0
+                                    }
+                                })
+                                .collect()
+                        };
+                        let (top, mid, bottom) = (row(seed), row(seed + 1), row(seed + 2));
+                        let eroded: Vec<u8> =
+                            (0..width).map(|x| [0, 255, 1][(x + seed) % 3]).collect();
+                        let dst0: Vec<u8> =
+                            (0..width).map(|x| [0, 255][(x / 2 + seed) % 2]).collect();
+                        let columns = 1..width - 1;
+                        let mut dst = dst0.clone();
+                        accumulate_eroded_minus_dilated_interior(
+                            [&top, &mid, &bottom],
+                            &eroded,
+                            &mut dst,
+                            columns.clone(),
+                        );
+                        let mut expected = dst0.clone();
+                        for x in columns {
+                            let clear = [&top, &mid, &bottom]
+                                .iter()
+                                .all(|r| r[x - 1] == 0 && r[x] == 0 && r[x + 1] == 0);
+                            if eroded[x] != 0 && clear {
+                                expected[x] = 255;
+                            }
+                        }
+                        assert_eq!(dst, expected, "width {width} seed {seed}");
+                    }
+                }
+            },
+        );
+    }
+}

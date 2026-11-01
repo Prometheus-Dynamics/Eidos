@@ -1699,3 +1699,49 @@ impl eidos_core::ExternalBacking for GrayscaleArithmeticAliasBacking {
         true
     }
 }
+
+/// Invert over widths that reach every register tail and past two
+/// registers, with and without stride padding: every byte is complemented
+/// (0 and 255 swap), and the padding is untouched.
+#[test]
+fn invert_rows_match_the_mask_rule_at_every_width_and_tail() {
+    crate::accel::conform_all(
+        &[
+            ("eidos.mask.invert", daedalus_accel::Backend::Neon32),
+            ("eidos.mask.invert", daedalus_accel::Backend::Rvv),
+            ("eidos.mask.invert", daedalus_accel::Backend::Neon64),
+            ("eidos.mask.invert", daedalus_accel::Backend::X86Avx2),
+            ("eidos.mask.invert", daedalus_accel::Backend::X86Sse2),
+        ],
+        || {
+            for width in (1u32..=70).chain([95, 96, 97, 127, 128, 129, 257, 1001]) {
+                for (height, padding) in [(1u32, 0usize), (3, 0), (2, 5)] {
+                    let size = FixtureSize { width, height };
+                    let mut mask = FrameFixture::new(size)
+                        .stride_padding(padding)
+                        .pattern(FixturePattern::DeterministicNoise {
+                            seed: 0x1a7e_0000 ^ width,
+                            low: 0,
+                            high: 3,
+                        })
+                        .build_mask()
+                        .expect("mask");
+                    let (w, h) = (width as usize, height as usize);
+                    let values = visible_mask_bytes(&mask, w, h);
+                    let expected: Vec<u8> = values.iter().map(|&value| !value).collect();
+                    InvertMask::new()
+                        .apply(InvertMaskArgs { mask: &mut mask })
+                        .expect("invert");
+                    assert_eq!(
+                        visible_mask_bytes(&mask, w, h),
+                        expected,
+                        "{width}x{height} padding {padding}"
+                    );
+                    if padding > 0 {
+                        assert_padding_bytes(mask.as_frame(), w, h, padding);
+                    }
+                }
+            }
+        },
+    );
+}

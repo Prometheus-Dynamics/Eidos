@@ -485,39 +485,68 @@ mod vector_tests {
 
     #[test]
     fn radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail() {
-        for width in (1..72).chain([259]) {
-            let row = |seed: usize| -> Vec<u8> {
-                (0..width)
-                    .map(|x| [0u8, 255, 1, 0, 128, 255][(x * 7 + seed + x / 4) % 6])
-                    .collect()
-            };
-            let (prev, current, next) = (row(1), row(2), row(3));
-            for (has_prev, has_next) in [(true, true), (false, true), (true, false), (false, false)]
-            {
-                let rows = [
-                    has_prev.then_some(&prev[..]),
-                    Some(&current[..]),
-                    has_next.then_some(&next[..]),
-                ];
-                for threshold in [0u32, 1, 2, 4, 5, 9, 10, 300] {
-                    let config = NeighborhoodConfig {
-                        radius: 1,
-                        threshold,
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.mask.filter_majority",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.mask.filter_majority", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.mask.filter_majority",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.mask.filter_majority",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.filter_majority",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                ("eidos.mask.prune_sparse", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.prune_sparse", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.prune_sparse", daedalus_accel::Backend::Neon64),
+                ("eidos.mask.prune_sparse", daedalus_accel::Backend::X86Avx2),
+                ("eidos.mask.prune_sparse", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                for width in (1..72).chain([259]) {
+                    let row = |seed: usize| -> Vec<u8> {
+                        (0..width)
+                            .map(|x| [0u8, 255, 1, 0, 128, 255][(x * 7 + seed + x / 4) % 6])
+                            .collect()
                     };
-                    for majority in [false, true] {
-                        let mut out = vec![7u8; width];
-                        write_neighborhood_radius1_row(
-                            rows[0], &current, rows[2], &mut out, majority, config,
-                        );
-                        assert_eq!(
-                            out,
-                            reference(rows, majority, config),
-                            "width={width} prev={has_prev} next={has_next} \
-                             threshold={threshold} majority={majority}"
-                        );
+                    let (prev, current, next) = (row(1), row(2), row(3));
+                    for (has_prev, has_next) in
+                        [(true, true), (false, true), (true, false), (false, false)]
+                    {
+                        let rows = [
+                            has_prev.then_some(&prev[..]),
+                            Some(&current[..]),
+                            has_next.then_some(&next[..]),
+                        ];
+                        for threshold in [0u32, 1, 2, 4, 5, 9, 10, 300] {
+                            let config = NeighborhoodConfig {
+                                radius: 1,
+                                threshold,
+                            };
+                            for majority in [false, true] {
+                                let mut out = vec![7u8; width];
+                                write_neighborhood_radius1_row(
+                                    rows[0], &current, rows[2], &mut out, majority, config,
+                                );
+                                assert_eq!(
+                                    out,
+                                    reference(rows, majority, config),
+                                    "width={width} prev={has_prev} next={has_next} \
+                                 threshold={threshold} majority={majority}"
+                                );
+                            }
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
     }
 }

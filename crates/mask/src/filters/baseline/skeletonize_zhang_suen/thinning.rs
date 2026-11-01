@@ -757,3 +757,90 @@ impl ZhangSuenMarkBuffer for Vec<u32> {
         self[index] as usize
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Deletes;
+    use eidos_frame::vector::{Lane1, U8Kernel, dispatch};
+
+    fn bits(len: usize, seed: usize) -> Vec<u8> {
+        (0..len)
+            .map(|x| u8::from((x * 37 + seed * 11 + x / 5) % 7 < 3))
+            .collect()
+    }
+
+    /// The Zhang-Suen delete marks of both subiterations on the dispatched
+    /// lanes against the one-lane form of the same kernel, at every span tail.
+    #[test]
+    fn delete_marks_match_the_one_lane_rule_at_every_tail() {
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.mask.skeletonize_zhang_suen",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.mask.skeletonize_zhang_suen",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.mask.skeletonize_zhang_suen",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.mask.skeletonize_zhang_suen",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.skeletonize_zhang_suen",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for span in (1usize..=70).chain([95, 96, 97, 127, 128, 129, 257, 1001]) {
+                    for seed in 0..4 {
+                        let (up, mid, down) = (
+                            bits(span + 2, seed),
+                            bits(span + 2, seed + 5),
+                            bits(span + 2, seed + 9),
+                        );
+                        for second in [false, true] {
+                            let mut lanes = vec![0xA5u8; span];
+                            let mut scalar = vec![0x5Au8; span];
+                            if second {
+                                dispatch(Deletes::<true> {
+                                    up: &up,
+                                    mid: &mid,
+                                    down: &down,
+                                    deletes: &mut lanes,
+                                });
+                                Deletes::<true> {
+                                    up: &up,
+                                    mid: &mid,
+                                    down: &down,
+                                    deletes: &mut scalar,
+                                }
+                                .run::<Lane1>();
+                            } else {
+                                dispatch(Deletes::<false> {
+                                    up: &up,
+                                    mid: &mid,
+                                    down: &down,
+                                    deletes: &mut lanes,
+                                });
+                                Deletes::<false> {
+                                    up: &up,
+                                    mid: &mid,
+                                    down: &down,
+                                    deletes: &mut scalar,
+                                }
+                                .run::<Lane1>();
+                            }
+                            assert_eq!(lanes, scalar, "span {span} seed {seed} second {second}");
+                        }
+                    }
+                }
+            },
+        );
+    }
+}

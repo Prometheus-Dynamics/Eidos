@@ -700,44 +700,123 @@ mod vector_tests {
 
     #[test]
     fn fused_rows_match_the_window_oracle_for_every_op_radius_and_tail() {
-        let pool = RectScratchPool::new();
-        for radius in 1..=3 {
-            for height in [1, 2, 3, 4, 5, 8, 11] {
-                for width in (1..72).chain([259]) {
-                    let src = mask(width, height, width + height);
-                    let expected_src = values(src.as_frame(), width, height);
-                    for op in OPS {
-                        let mut dst = mask(width, height, 1);
-                        morphology_rect_fused(&src, &mut dst, radius, op, &pool)
-                            .expect("fused morphology");
-                        assert_eq!(
-                            values(dst.as_frame(), width, height),
-                            oracle(&expected_src, width, height, radius, op),
-                            "radius={radius} {op:?} {width}x{height}"
-                        );
+        crate::accel::conform_all(
+            &[
+                ("eidos.mask.morphology", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.morphology", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.morphology", daedalus_accel::Backend::Neon64),
+                ("eidos.mask.morphology", daedalus_accel::Backend::X86Avx2),
+                ("eidos.mask.morphology", daedalus_accel::Backend::X86Sse2),
+                (
+                    "eidos.mask.morphology_dilate_rect_radius2",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.mask.morphology_dilate_rect_radius2",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.mask.morphology_dilate_rect_radius2",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.mask.morphology_dilate_rect_radius2",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.morphology_dilate_rect_radius2",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.mask.morphology_erode_rect_radius2",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.mask.morphology_erode_rect_radius2",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.mask.morphology_erode_rect_radius2",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.mask.morphology_erode_rect_radius2",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.morphology_erode_rect_radius2",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.mask.gate_by_gradient",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.mask.gate_by_gradient", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.mask.gate_by_gradient",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.mask.gate_by_gradient",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.gate_by_gradient",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let pool = RectScratchPool::new();
+                for radius in 1..=3 {
+                    for height in [1, 2, 3, 4, 5, 8, 11] {
+                        for width in (1..72).chain([259]) {
+                            let src = mask(width, height, width + height);
+                            let expected_src = values(src.as_frame(), width, height);
+                            for op in OPS {
+                                let mut dst = mask(width, height, 1);
+                                morphology_rect_fused(&src, &mut dst, radius, op, &pool)
+                                    .expect("fused morphology");
+                                assert_eq!(
+                                    values(dst.as_frame(), width, height),
+                                    oracle(&expected_src, width, height, radius, op),
+                                    "radius={radius} {op:?} {width}x{height}"
+                                );
+                            }
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
     }
 
     #[test]
     fn fused_bands_match_one_band_on_tall_frames() {
-        // Frames tall enough to take several Rayon bands where enabled.
-        let pool = RectScratchPool::new();
-        let (width, height) = (517, 600);
-        let src = mask(width, height, 5);
-        let expected_src = values(src.as_frame(), width, height);
-        for radius in 1..=2 {
-            for op in OPS {
-                let mut dst = mask(width, height, 1);
-                morphology_rect_fused(&src, &mut dst, radius, op, &pool).expect("fused");
-                assert_eq!(
-                    values(dst.as_frame(), width, height),
-                    oracle(&expected_src, width, height, radius, op),
-                    "radius={radius} {op:?}"
-                );
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                ("eidos.mask.morphology", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.morphology", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.morphology", daedalus_accel::Backend::Neon64),
+                ("eidos.mask.morphology", daedalus_accel::Backend::X86Avx2),
+                ("eidos.mask.morphology", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                // Frames tall enough to take several Rayon bands where enabled.
+                let pool = RectScratchPool::new();
+                let (width, height) = (517, 600);
+                let src = mask(width, height, 5);
+                let expected_src = values(src.as_frame(), width, height);
+                for radius in 1..=2 {
+                    for op in OPS {
+                        let mut dst = mask(width, height, 1);
+                        morphology_rect_fused(&src, &mut dst, radius, op, &pool).expect("fused");
+                        assert_eq!(
+                            values(dst.as_frame(), width, height),
+                            oracle(&expected_src, width, height, radius, op),
+                            "radius={radius} {op:?}"
+                        );
+                    }
+                }
+            },
+        );
     }
 }

@@ -775,6 +775,13 @@ fn topology_cases() -> impl Iterator<Item = (usize, usize, Vec<u8>)> {
         (16, 5),
         (37, 23),
         (64, 48),
+        // Every register tail past one and two 32-lane registers.
+        (31, 3),
+        (33, 4),
+        (63, 2),
+        (65, 5),
+        (70, 3),
+        (129, 3),
     ];
     sizes.into_iter().flat_map(|(width, height)| {
         [20, 45, 55, 70, 90].into_iter().map(move |density| {
@@ -790,27 +797,38 @@ fn topology_cases() -> impl Iterator<Item = (usize, usize, Vec<u8>)> {
 
 #[test]
 fn border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks() {
-    for (width, height, source) in topology_cases() {
-        let mut cleared = mask_frame(width as u32, height as u32, 3, &source);
-        BorderClear::new()
-            .apply(MaskInPlaceArgs { mask: &mut cleared })
-            .expect("border clear");
-        assert_eq!(
-            visible_mask_bytes(&cleared, width, height),
-            border_clear_oracle(&source, width, height),
-            "border clear {width}x{height}"
-        );
+    crate::accel::conform_all(
+        &[
+            ("eidos.mask.fill_holes", daedalus_accel::Backend::Neon32),
+            ("eidos.mask.fill_holes", daedalus_accel::Backend::Rvv),
+            ("eidos.mask.fill_holes", daedalus_accel::Backend::Neon64),
+            ("eidos.mask.fill_holes", daedalus_accel::Backend::X86Avx2),
+            ("eidos.mask.fill_holes", daedalus_accel::Backend::X86Sse2),
+        ],
+        || {
+            for (width, height, source) in topology_cases() {
+                let mut cleared = mask_frame(width as u32, height as u32, 3, &source);
+                BorderClear::new()
+                    .apply(MaskInPlaceArgs { mask: &mut cleared })
+                    .expect("border clear");
+                assert_eq!(
+                    visible_mask_bytes(&cleared, width, height),
+                    border_clear_oracle(&source, width, height),
+                    "border clear {width}x{height}"
+                );
 
-        let mut filled = mask_frame(width as u32, height as u32, 3, &source);
-        HoleFill::new()
-            .apply(MaskInPlaceArgs { mask: &mut filled })
-            .expect("hole fill");
-        assert_eq!(
-            visible_mask_bytes(&filled, width, height),
-            hole_fill_oracle(&source, width, height),
-            "hole fill {width}x{height}"
-        );
-    }
+                let mut filled = mask_frame(width as u32, height as u32, 3, &source);
+                HoleFill::new()
+                    .apply(MaskInPlaceArgs { mask: &mut filled })
+                    .expect("hole fill");
+                assert_eq!(
+                    visible_mask_bytes(&filled, width, height),
+                    hole_fill_oracle(&source, width, height),
+                    "hole fill {width}x{height}"
+                );
+            }
+        },
+    );
 }
 
 #[test]

@@ -325,39 +325,81 @@ mod tests {
 
     #[test]
     fn derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level() {
-        for kind in KINDS {
-            for width in (0..70).chain([257, 1000]) {
-                let len = width * derived_bytes(kind);
-                let src: Vec<u8> = (0..len)
-                    .map(|i| match i % 11 {
-                        0 => 0,
-                        1 => 255,
-                        _ => (i * 97 + width) as u8,
-                    })
-                    .collect();
-                let other: Vec<u8> = (0..len).map(|i| (i * 31 + 7) as u8).collect();
-                for level in [1u8, 2, 77, 128, 254, 255] {
-                    let mut dst = vec![7u8; width];
-                    assert!(threshold_row(kind, level, &src, &mut dst).is_some());
-                    let expected = frame_threshold(kind, level, &src, width);
-                    assert_eq!(dst, expected, "{kind:?} width={width} level={level}");
+        crate::accel::conform_all(
+            &[
+                ("eidos.mask.threshold", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.threshold", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.threshold", daedalus_accel::Backend::Neon64),
+                ("eidos.mask.threshold", daedalus_accel::Backend::X86Avx2),
+                ("eidos.mask.threshold", daedalus_accel::Backend::X86Sse2),
+                ("eidos.mask.threshold_otsu", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.threshold_otsu", daedalus_accel::Backend::Rvv),
+                ("eidos.mask.threshold_otsu", daedalus_accel::Backend::Neon64),
+                (
+                    "eidos.mask.threshold_otsu",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.threshold_otsu",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.mask.threshold_triangle",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.mask.threshold_triangle",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.mask.threshold_triangle",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.mask.threshold_triangle",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.threshold_triangle",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for kind in KINDS {
+                    for width in (0..70).chain([257, 1000]) {
+                        let len = width * derived_bytes(kind);
+                        let src: Vec<u8> = (0..len)
+                            .map(|i| match i % 11 {
+                                0 => 0,
+                                1 => 255,
+                                _ => (i * 97 + width) as u8,
+                            })
+                            .collect();
+                        let other: Vec<u8> = (0..len).map(|i| (i * 31 + 7) as u8).collect();
+                        for level in [1u8, 2, 77, 128, 254, 255] {
+                            let mut dst = vec![7u8; width];
+                            assert!(threshold_row(kind, level, &src, &mut dst).is_some());
+                            let expected = frame_threshold(kind, level, &src, width);
+                            assert_eq!(dst, expected, "{kind:?} width={width} level={level}");
+                        }
+                        let mut dst = vec![7u8; width];
+                        assert!(pair_row(kind, AbsDiff, &src, &other, &mut dst).is_some());
+                        let expected = frame_absdiff(kind, &src, &other, width);
+                        assert_eq!(dst, expected, "{kind:?} width={width} absdiff");
+                    }
                 }
-                let mut dst = vec![7u8; width];
-                assert!(pair_row(kind, AbsDiff, &src, &other, &mut dst).is_some());
-                let expected = frame_absdiff(kind, &src, &other, width);
-                assert_eq!(dst, expected, "{kind:?} width={width} absdiff");
-            }
-        }
-        // Every channel value of every position reaches the luma rule.
-        for kind in KINDS {
-            let width = 256 * 3;
-            let src: Vec<u8> = (0..width * derived_bytes(kind))
-                .map(|i| (i / derived_bytes(kind) + i % derived_bytes(kind) * 85) as u8)
-                .collect();
-            let zero = vec![0u8; src.len()];
-            let mut dst = vec![0u8; width];
-            assert!(pair_row(kind, AbsDiff, &src, &zero, &mut dst).is_some());
-            assert_eq!(dst, frame_absdiff(kind, &src, &zero, width), "{kind:?}");
-        }
+                // Every channel value of every position reaches the luma rule.
+                for kind in KINDS {
+                    let width = 256 * 3;
+                    let src: Vec<u8> = (0..width * derived_bytes(kind))
+                        .map(|i| (i / derived_bytes(kind) + i % derived_bytes(kind) * 85) as u8)
+                        .collect();
+                    let zero = vec![0u8; src.len()];
+                    let mut dst = vec![0u8; width];
+                    assert!(pair_row(kind, AbsDiff, &src, &zero, &mut dst).is_some());
+                    assert_eq!(dst, frame_absdiff(kind, &src, &zero, width), "{kind:?}");
+                }
+            },
+        );
     }
 }
