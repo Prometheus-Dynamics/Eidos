@@ -102,6 +102,14 @@ and its `with` closure must not reach the same key again.
   (`thumbv7em-none-eabihf`) stay scalar with `neon` on. Link with `rust-lld`
   (`-C linker=rust-lld -C linker-flavor=ld.lld`); `scripts/qemu-arm.sh` runs
   the tests under qemu-user.
+- On riscv64 Linux (`riscv64gc-unknown-linux-musl`) the `rvv` feature
+  selects the RVV 1.0 kernels, chosen at run time:
+  `eidos_frame::rvv::available()` reads the `V` bit of `AT_HWCAP` once and
+  caches it. They are inline asm inside `.option arch, +v` (the toolchain
+  has no RVV intrinsics) and run at any VLEN from 128 on. The vector layer's
+  registers are 32 bytes in memory with one asm block per primitive; hot rows
+  are strip-mined loops of their own. `scripts/qemu-riscv64.sh` runs the
+  tests under qemu-user (`RVV_QEMU_CPU` picks the VLEN, or `v=false`).
 - The vector layer inlines into the kernels the same way in both builds
   (`scripts/check-inlined-intrinsics.sh`).
 
