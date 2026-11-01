@@ -1126,6 +1126,8 @@ fn main() -> Result<(), BoxError> {
     let heap = heap_counter();
     let mut tally = HeapTally::default();
     let (mut sweep_ms, mut integrate_ms, mut snap_ms) = (Vec::new(), Vec::new(), 0.0);
+    // The CPU sweep's time per stage, per keyframe (the CPU backend).
+    let mut cpu_stages: Vec<[(&'static str, f64); 8]> = Vec::new();
     // Cost evaluations (pixel-plane pairs over the families) and pixels, summed over the keyframes.
     let (mut plane_pairs, mut swept_pixels) = (0usize, 0usize);
     let mut posed_count = 0usize;
@@ -1365,6 +1367,9 @@ fn main() -> Result<(), BoxError> {
                 write_depth_pgm(&format!("{}/depth_{key:05}.pgm", args.depth_dir), &map)?;
             }
             sweep_ms.push(best_ms);
+            if !args.gpu_sweep {
+                cpu_stages.push(sweep.stage_ms());
+            }
             let key_grey = &kept.iter().find(|k| k.frame == key).ok_or("key")?.grey;
             let tick = Instant::now();
             let fused = (args.depth_weight > 0.0 || args.grazing_weight)
@@ -1443,6 +1448,7 @@ fn main() -> Result<(), BoxError> {
                 "fill_planes": filled.planes,
                 "textureless": filled.textureless as f64 / report.pixels.max(1) as f64,
                 "sweep_ms": sweep_ms.last(),
+                "cpu_stages_ms": (!args.gpu_sweep).then(|| sweep.stage_ms().iter().map(|(n, ms)| ((*n).to_string(), *ms)).collect::<std::collections::BTreeMap<_, _>>()),
                 "gpu_ms": gpu_ms.last(),
                 "gpu_cpu_ms": gpu_cpu_ms.last(),
                 "gpu_grid_ms": gpu_grid_ms.last(),
@@ -1729,6 +1735,18 @@ fn main() -> Result<(), BoxError> {
         plane_pairs as f64 / (swept_pixels.max(1) * families) as f64,
         args.planes
     );
+    if !cpu_stages.is_empty() {
+        let line: Vec<String> = (0..8)
+            .map(|i| {
+                let v: Vec<f64> = cpu_stages.iter().map(|s| s[i].1).collect();
+                format!("{} {:.2}", cpu_stages[0][i].0, median(&v))
+            })
+            .collect();
+        eprintln!(
+            "CPU sweep stages, ms per keyframe (median): {}",
+            line.join(", ")
+        );
+    }
     eprintln!(
         "{frame} frames, {} keyframes in {:.1} s; sweep median {:.0} ms, integrate median {:.0} ms ({})",
         keyframe_count,

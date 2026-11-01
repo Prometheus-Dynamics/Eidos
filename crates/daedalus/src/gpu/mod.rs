@@ -12,12 +12,15 @@
 //! one ([`Readback`]): the vision core never waits on the GPU inside a tick,
 //! except in the whole-keyframe mode that has no budget.
 
+mod audit;
 mod device;
 pub(crate) mod invert;
 mod readback;
 mod sweep;
 mod tsdf;
 
+pub(crate) use audit::mark_warm;
+pub use audit::{copy_report, creates, creates_after_warm, reset as reset_audit};
 pub use device::{GpuClass, GpuDevice};
 pub use invert::GpuInvert;
 pub use readback::{ReadState, Readback};
@@ -31,6 +34,14 @@ pub use tsdf::{BLOCK_BYTES, GpuTsdf, PAGE_BLOCKS};
 /// off by default: on the CM5 it cost a keyframe or two and fixed nothing).
 pub(crate) fn warm_dry() -> bool {
     std::env::var("EIDOS_GPU_WARM_DRY").is_ok_and(|v| v == "1")
+}
+
+/// Experiment flag (round 11): whether the warm-up runs its blank update
+/// (a small patch of a full-size image through the walk, the upload and
+/// the submit), so the first real update's first-use costs land on an
+/// idle tick (`EIDOS_GPU_WARM_DRY_TSDF=0` skips it; on by default).
+pub(crate) fn warm_dry_tsdf() -> bool {
+    std::env::var("EIDOS_GPU_WARM_DRY_TSDF").map_or(true, |v| v != "0")
 }
 
 /// Experiment flag (`docs/gpu-dense-log.md`, round 7): whether a buffer or
@@ -52,6 +63,21 @@ pub(crate) fn trace(label: &dyn std::fmt::Display, since: std::time::Instant) {
             {
                 eprintln!("eidos gpu trace: {label} {ms:.2} ms");
             }
+        }
+    }
+}
+
+/// With `EIDOS_GPU_TIMELINE=1`, prints `label` at its wall time since the
+/// first event (milliseconds): every GPU submission, poll result and wait of
+/// the dense path, to lay against the per-pass GPU profile.
+pub(crate) fn timeline(label: &dyn std::fmt::Display) {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    if *ON.get_or_init(|| std::env::var("EIDOS_GPU_TIMELINE").is_ok_and(|v| v == "1")) {
+        let t = START.get_or_init(std::time::Instant::now).elapsed();
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("eidos gpu timeline: {:.3} {label}", t.as_secs_f64() * 1e3);
         }
     }
 }

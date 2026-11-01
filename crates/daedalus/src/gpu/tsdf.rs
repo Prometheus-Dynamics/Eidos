@@ -208,15 +208,25 @@ impl GpuTsdf {
             let rows =
                 (WARM_VISITS / ATLAS_COLS * 8).min(gpu.limits.max_texture_dimension_2d as usize);
             fragment.scratch = Some(
-                GpuTexture::new(
-                    &gpu.context,
-                    ((ATLAS_COLS * 64) as u32, rows as u32),
-                    wgpu::TextureFormat::Rgba16Uint,
-                    Some("eidos.tsdf.scratch"),
+                super::audit::create(
+                    &gpu,
+                    "texture",
+                    "eidos.tsdf.scratch",
+                    (ATLAS_COLS * 64 * rows * 8) as u64,
+                    || {
+                        GpuTexture::new(
+                            &gpu.context,
+                            ((ATLAS_COLS * 64) as u32, rows as u32),
+                            wgpu::TextureFormat::Rgba16Uint,
+                            Some("eidos.tsdf.scratch"),
+                        )
+                    },
                 )
                 .map_err(|e| format!("GPU TSDF scratch: {e}"))?,
             );
+            let tick = Instant::now();
             super::touch_texture(&gpu, fragment.scratch.as_ref().expect("made above"));
+            super::audit::first_use(&"eidos.tsdf.scratch", tick);
             return Ok(true);
         }
         // The mesher's reads: their buffer (a piece's size) and a first
@@ -382,20 +392,37 @@ impl GpuTsdf {
                         size.0, size.1
                     ));
                 }
+                let created = Instant::now();
+                let bytes = u64::from(size.0) * u64::from(size.1) * 8;
                 page.texture = Some(
-                    GpuTexture::new(
-                        ctx,
-                        size,
-                        wgpu::TextureFormat::Rgba16Uint,
-                        Some("eidos.tsdf.atlas"),
-                    )
+                    super::audit::create(gpu, "texture", "eidos.tsdf.atlas", bytes, || {
+                        GpuTexture::new(
+                            ctx,
+                            size,
+                            wgpu::TextureFormat::Rgba16Uint,
+                            Some("eidos.tsdf.atlas"),
+                        )
+                    })
                     .map_err(err)?,
                 );
+                super::trace(&"tsdf page texture: create", created);
+                let tick = Instant::now();
                 super::touch_texture(gpu, page.texture.as_ref().expect("made above"));
-                page.update_rects = Some(FragmentRects::new(ctx, capacity).map_err(err)?);
-                page.copy_rects = Some(FragmentRects::new(ctx, capacity).map_err(err)?);
+                super::trace(&"tsdf page texture: first use", tick);
+                super::audit::first_use(&"eidos.tsdf.atlas", tick);
+                let tick = Instant::now();
+                let rects = || FragmentRects::new(ctx, capacity);
+                page.update_rects = Some(
+                    super::audit::create(gpu, "rects", "tsdf update", capacity as u64 * 16, rects)
+                        .map_err(err)?,
+                );
+                page.copy_rects = Some(
+                    super::audit::create(gpu, "rects", "tsdf copy", capacity as u64 * 16, rects)
+                        .map_err(err)?,
+                );
                 page.slot_visit =
                     Some(gpu.persistent("eidos.tsdf.slot_visit", capacity as u64 * 4)?);
+                super::trace(&"tsdf page rects and slots: create", tick);
                 page.slot_mirror = vec![0; capacity];
             }
         }
@@ -426,7 +453,7 @@ impl GpuTsdf {
         let page = self.new_page(self.page_blocks)?;
         self.pages.push(page);
         super::trace(
-            &format_args!("tsdf page ahead ({})", self.pages.len()),
+            &format_args!("tsdf page ahead ({}, with its first use)", self.pages.len()),
             tick,
         );
         Ok(true)
@@ -462,9 +489,16 @@ impl GpuTsdf {
             }
         }
         let image_buffer = grow(&gpu, &mut self.image, "eidos.tsdf.image", 2 * n * 4)?;
+        let audit_t0 = std::time::Instant::now();
         image_buffer
             .write(0, &self.scratch)
             .map_err(|e| format!("GPU image upload: {e}"))?;
+        super::audit::copied(
+            super::audit::Copy::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            (self.scratch.len()) as u64,
+            Some(audit_t0),
+        );
         self.scratch.clear();
         if image.has_grey() {
             for y in 0..height {
@@ -480,9 +514,16 @@ impl GpuTsdf {
             "eidos.tsdf.greys",
             self.scratch.len(),
         )?;
+        let audit_t1 = std::time::Instant::now();
         greys
             .write(0, &self.scratch)
             .map_err(|e| format!("GPU grey upload: {e}"))?;
+        super::audit::copied(
+            super::audit::Copy::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            (self.scratch.len()) as u64,
+            Some(audit_t1),
+        );
         self.uploaded = Some((width, height, image.has_grey(), image.has_weight()));
         Ok(())
     }
@@ -601,9 +642,16 @@ impl GpuTsdf {
             "eidos.tsdf.visits",
             self.scratch.len(),
         )?;
+        let audit_t2 = std::time::Instant::now();
         visits
             .write(0, &self.scratch)
             .map_err(|e| format!("GPU visit upload: {e}"))?;
+        super::audit::copied(
+            super::audit::Copy::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            (self.scratch.len()) as u64,
+            Some(audit_t2),
+        );
         let image_buffer = self.image.as_ref().ok_or("no GPU TSDF image")?;
         let greys = self.greys.as_ref().ok_or("no GPU TSDF image")?;
         // The depth bounds pyramid, the levels one after the other.
@@ -624,9 +672,16 @@ impl GpuTsdf {
             "eidos.tsdf.bounds",
             self.scratch.len(),
         )?;
+        let audit_t3 = std::time::Instant::now();
         bounds
             .write(0, &self.scratch)
             .map_err(|e| format!("GPU bounds upload: {e}"))?;
+        super::audit::copied(
+            super::audit::Copy::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            (self.scratch.len()) as u64,
+            Some(audit_t3),
+        );
 
         // The parameters.
         let (i, d) = (calibration.intrinsics, calibration.distortion);
@@ -692,16 +747,30 @@ impl GpuTsdf {
                 words.extend(v.iter().map(|f| f.to_bits()));
             }
         }
+        let audit_t4 = std::time::Instant::now();
         gpu.queue
             .write_buffer(&self.params, 0, &super::invert::words_bytes(&words));
+        super::audit::copied(
+            super::audit::Copy::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            (words.len() * 4) as u64,
+            Some(audit_t4),
+        );
 
         match self.fragment.as_mut() {
             Some(fragment) => {
                 let params = super::invert::words_bytes(&words);
+                let audit_t5 = std::time::Instant::now();
                 fragment
                     .params
                     .write(0, &params)
                     .map_err(|e| format!("GPU TSDF params: {e}"))?;
+                super::audit::copied(
+                    super::audit::Copy::WriteBuffer,
+                    concat!(file!(), ":", line!()),
+                    (params.len()) as u64,
+                    Some(audit_t5),
+                );
                 // The scratch atlas: a tile per visit.
                 let rows = plan.visit.len().div_ceil(ATLAS_COLS).max(1) * 8;
                 let max = gpu.limits.max_texture_dimension_2d as usize;
@@ -719,11 +788,19 @@ impl GpuTsdf {
                 {
                     let rows = rows.next_power_of_two().min(max / 8 * 8);
                     fragment.scratch = Some(
-                        GpuTexture::new(
-                            &gpu.context,
-                            ((ATLAS_COLS * 64) as u32, rows as u32),
-                            wgpu::TextureFormat::Rgba16Uint,
-                            Some("eidos.tsdf.scratch"),
+                        super::audit::create(
+                            &gpu,
+                            "texture (grown)",
+                            "eidos.tsdf.scratch",
+                            (ATLAS_COLS * 64 * rows * 8) as u64,
+                            || {
+                                GpuTexture::new(
+                                    &gpu.context,
+                                    ((ATLAS_COLS * 64) as u32, rows as u32),
+                                    wgpu::TextureFormat::Rgba16Uint,
+                                    Some("eidos.tsdf.scratch"),
+                                )
+                            },
                         )
                         .map_err(|e| format!("GPU TSDF scratch: {e}"))?,
                     );
@@ -758,16 +835,37 @@ impl GpuTsdf {
                         hi = hi.max(slot);
                     }
                     let slot_visit = page.slot_visit.as_ref().expect("an atlas page");
+                    let audit_t6 = std::time::Instant::now();
                     slot_visit
                         .write(
                             lo as u64 * 4,
                             &super::invert::words_bytes(&page.slot_mirror[lo..=hi]),
                         )
                         .map_err(|e| format!("GPU TSDF slots: {e}"))?;
+                    super::audit::copied(
+                        super::audit::Copy::WriteBuffer,
+                        concat!(file!(), ":", line!()),
+                        ((hi + 1 - lo) * 4) as u64,
+                        Some(audit_t6),
+                    );
                     let update_rects = page.update_rects.as_mut().expect("an atlas page");
+                    let audit_t7 = std::time::Instant::now();
                     update_rects.write(scratch.size(), &update).map_err(err)?;
+                    super::audit::copied(
+                        super::audit::Copy::WriteBuffer,
+                        concat!(file!(), ":", line!()),
+                        (std::mem::size_of_val(&update[..])) as u64,
+                        Some(audit_t7),
+                    );
                     let copy_rects = page.copy_rects.as_mut().expect("an atlas page");
+                    let audit_t8 = std::time::Instant::now();
                     copy_rects.write(texture.size(), &copy).map_err(err)?;
+                    super::audit::copied(
+                        super::audit::Copy::WriteBuffer,
+                        concat!(file!(), ":", line!()),
+                        (std::mem::size_of_val(&copy[..])) as u64,
+                        Some(audit_t8),
+                    );
                     let bound = fragment
                         .update
                         .bind(
@@ -794,10 +892,17 @@ impl GpuTsdf {
                     if count == 0 {
                         continue;
                     }
+                    let audit_t9 = std::time::Instant::now();
                     gpu.queue.write_buffer(
                         &page.uniform,
                         0,
                         &super::invert::words_bytes(&[first as u32, count as u32, 0, 0]),
+                    );
+                    super::audit::copied(
+                        super::audit::Copy::WriteBuffer,
+                        concat!(file!(), ":", line!()),
+                        (16) as u64,
+                        Some(audit_t9),
                     );
                     let group = gpu.bind_at(
                         pipeline,
@@ -826,6 +931,7 @@ impl GpuTsdf {
             }
         }
         let ticket = GpuTicket::submit_on(&gpu.device, &gpu.queue, [encoder.finish()]);
+        super::timeline(&"tsdf update submit");
         self.ticket = Some((ticket, Instant::now()));
         Ok(())
     }
@@ -837,6 +943,7 @@ impl GpuTsdf {
             None => true,
             Some((ticket, start)) => {
                 if ticket.try_complete().is_some() {
+                    super::timeline(&"tsdf update ready");
                     self.gpu_ms = start.elapsed().as_secs_f64() * 1e3;
                     self.ticket = None;
                     true
@@ -927,8 +1034,15 @@ impl GpuTsdf {
         }
         let len = out_word * 4;
         let list = grow(&gpu, &mut self.list, "eidos.tsdf.list", self.scratch.len())?;
+        let audit_t10 = std::time::Instant::now();
         list.write(0, &self.scratch)
             .map_err(|e| format!("GPU list upload: {e}"))?;
+        super::audit::copied(
+            super::audit::Copy::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            (self.scratch.len()) as u64,
+            Some(audit_t10),
+        );
         let list = self.list.as_ref().expect("made above");
         let out = grow(&gpu, &mut self.gathered, "eidos.tsdf.gathered", len)?;
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -978,6 +1092,7 @@ impl GpuTsdf {
             }
         }
         gpu.queue.submit([encoder.finish()]);
+        super::timeline(&format_args!("tsdf gather submit"));
         Ok(len)
     }
 
@@ -1016,7 +1131,15 @@ impl GpuTsdf {
         let mut readback = Readback::new();
         readback.start(self.gathered.as_ref().expect("gathered"), len)?;
         match readback.wait() {
-            super::ReadState::Ready => Ok(readback.bytes().to_vec()),
+            super::ReadState::Ready => {
+                super::audit::copied(
+                    super::audit::Copy::CpuScratch,
+                    "tsdf gather to_vec",
+                    readback.bytes().len() as u64,
+                    None,
+                );
+                Ok(readback.bytes().to_vec())
+            }
             _ => Err("GPU volume readback failed".into()),
         }
     }

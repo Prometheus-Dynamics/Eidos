@@ -44,9 +44,16 @@ impl Readback {
         offset: u64,
         len: usize,
     ) -> Result<(), String> {
+        let audit_t0 = std::time::Instant::now();
         let readback = storage
             .start_read(offset, len as u64)
             .map_err(|e| format!("GPU readback: {e}"))?;
+        super::audit::copied(
+            super::audit::Copy::Readback,
+            concat!(file!(), ":", line!()),
+            (len) as u64,
+            Some(audit_t0),
+        );
         self.bytes.resize(len, 0);
         self.pending = Some(readback);
         self.state = Some(ReadState::Pending);
@@ -59,6 +66,12 @@ impl Readback {
         if let Some(readback) = self.pending.as_mut()
             && let Some(result) = readback.try_read_into(&mut self.bytes)
         {
+            super::audit::copied(
+                super::audit::Copy::CpuScratch,
+                "readback copy out of the mapping",
+                self.bytes.len() as u64,
+                None,
+            );
             self.pending = None;
             self.state = Some(if result.is_ok() {
                 ReadState::Ready

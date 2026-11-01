@@ -373,6 +373,14 @@ pub struct DenseTiming {
     /// milliseconds (0 on the CPU; seen on the next tick's poll, so an upper
     /// bound by up to a frame).
     pub gpu_ms: f64,
+    /// Keyframes waiting for their sweep (or in it), keyframes in their fill
+    /// or integration, and whether a mesh job is in progress, after this tick.
+    pub queued_sweeps: u64,
+    pub queued_integrations: u64,
+    pub mesh_pending: u64,
+    /// Milliseconds this tick spent blocked on the GPU (only at the stream's
+    /// end or without a budget: a budgeted tick never waits).
+    pub wait_ms: f64,
 }
 
 /// The inverse depth of a keyframe, 8 bits, half the sweep size
@@ -699,6 +707,10 @@ impl DaedalusTypeExpr for DenseTiming {
             ("volume_bytes", int()),
             ("backend", string_type()),
             ("gpu_ms", float()),
+            ("queued_sweeps", int()),
+            ("queued_integrations", int()),
+            ("mesh_pending", int()),
+            ("wait_ms", float()),
         ])
     }
 }
@@ -735,6 +747,13 @@ impl ToValue for DenseTiming {
             entry("volume_bytes", Value::Int(self.volume_bytes as i64)),
             entry("backend", Value::String(Cow::Borrowed(self.backend))),
             entry("gpu_ms", Value::Float(self.gpu_ms)),
+            entry("queued_sweeps", Value::Int(self.queued_sweeps as i64)),
+            entry(
+                "queued_integrations",
+                Value::Int(self.queued_integrations as i64),
+            ),
+            entry("mesh_pending", Value::Int(self.mesh_pending as i64)),
+            entry("wait_ms", Value::Float(self.wait_ms)),
         ])
     }
 }
@@ -782,6 +801,9 @@ pub struct PushReport {
     pub integrate_ms: f64,
     pub mesh_ms: f64,
     pub dropped_blocks: u64,
+    /// Milliseconds this push spent blocked on the GPU (a sweep, an update
+    /// or a mesh read waited for, at the stream's end or without a budget).
+    pub wait_ms: f64,
 }
 
 /// Where a keyframe's work is.
@@ -1089,6 +1111,9 @@ pub struct DenseMapper {
     gpu_readback: crate::gpu::Readback,
     /// The GPU time of the last keyframe swept there, ms.
     gpu_ms: f64,
+    /// Milliseconds the mesh load blocked on its readback since the last
+    /// push's report.
+    load_wait_ms: f64,
 }
 
 /// A submap's frame and pose. `anchor` is the submap's local frame: its
@@ -1311,6 +1336,7 @@ impl DenseMapper {
             #[cfg(feature = "gpu")]
             gpu_readback: crate::gpu::Readback::new(),
             gpu_ms: 0.0,
+            load_wait_ms: 0.0,
         })
     }
 
@@ -1656,6 +1682,7 @@ impl DenseMapper {
             }
         }
         self.count_work(&report, &mut counted);
+        report.wait_ms += std::mem::take(&mut self.load_wait_ms);
         Ok(report)
     }
 
@@ -1685,13 +1712,16 @@ impl DenseMapper {
         // steps on idle ticks: the update's first draws, bindings and
         // uploads before a keyframe's (the real volume's first update takes
         // every block fresh, so the pages it wrote do not matter).
-        if !did && self.gpu_tsdf.is_some() && !self.gpu_dry_done && crate::gpu::warm_dry() {
+        if !did && self.gpu_tsdf.is_some() && !self.gpu_dry_done && crate::gpu::warm_dry_tsdf() {
             did = self.dry_integrate_step(hw, hh)?;
             self.gpu_dry_done = !did;
         }
         // Done once the sweep and the volume (made on the second tick) have
         // nothing left to build.
         self.gpu_warm = !did && self.gpu.is_some() && !self.gpu_tsdf_due;
+        if self.gpu_warm {
+            crate::gpu::mark_warm();
+        }
         report.sweep_ms += tick.elapsed().as_secs_f64() * 1e3;
         Ok(())
     }
@@ -1795,6 +1825,7 @@ impl DenseMapper {
             }
         }
         self.count_work(&report, &mut counted);
+        report.wait_ms += std::mem::take(&mut self.load_wait_ms);
         Ok(report)
     }
 
@@ -1984,7 +2015,10 @@ impl DenseMapper {
                         let ready = if deadline.is_some() {
                             gpu.poll()? == crate::gpu::SweepPoll::Ready
                         } else {
-                            gpu.wait()? == crate::gpu::SweepPoll::Ready
+                            let waited = std::time::Instant::now();
+                            let ready = gpu.wait()? == crate::gpu::SweepPoll::Ready;
+                            report.wait_ms += waited.elapsed().as_secs_f64() * 1e3;
+                            ready
                         };
                         if ready {
                             gpu.take(&mut job.map).ok_or("GPU sweep not ready")??;
@@ -2120,7 +2154,9 @@ impl DenseMapper {
                             && if deadline.is_some() {
                                 gpu.poll()
                             } else {
+                                let waited = std::time::Instant::now();
                                 gpu.wait();
+                                report.wait_ms += waited.elapsed().as_secs_f64() * 1e3;
                                 true
                             };
                         if !done {
@@ -2300,7 +2336,10 @@ impl DenseMapper {
             }
         }
         let state = if wait {
-            self.gpu_readback.wait()
+            let waited = std::time::Instant::now();
+            let state = self.gpu_readback.wait();
+            self.load_wait_ms += waited.elapsed().as_secs_f64() * 1e3;
+            state
         } else {
             self.gpu_readback.poll()
         };
@@ -2688,6 +2727,19 @@ impl DenseMapper {
         self.dropped_no_neighbour
     }
 
+    /// The work queued now: keyframes waiting for their neighbours, waiting
+    /// for or in their sweep, in their fill or integration, and whether a
+    /// mesh job is in progress.
+    pub fn queues(&self) -> [u64; 4] {
+        let active = self.active.as_ref().map(|j| j.stage);
+        [
+            self.pending.len() as u64,
+            (self.ready.len() + usize::from(active == Some(JobStage::Sweep))) as u64,
+            u64::from(matches!(active, Some(JobStage::Fill | JobStage::Integrate))),
+            u64::from(self.mesh_job.is_some()),
+        ]
+    }
+
     /// Keyframes waiting for their neighbours, ready, or in progress.
     pub fn pending(&self) -> u64 {
         (self.pending.len() + self.ready.len() + usize::from(self.active.is_some())) as u64
@@ -3025,6 +3077,7 @@ pub fn dense_map_tick(
             arrived: mapper.arrived(),
             backend: mapper.backend().name(),
             gpu_ms: mapper.gpu_ms(),
+            queues: mapper.queues(),
         }),
     )?;
     let status = status_output(state, frame_index, t_ns, Some(status_counts))?;
@@ -3082,6 +3135,7 @@ struct TimingCounts {
     arrived: u64,
     backend: &'static str,
     gpu_ms: f64,
+    queues: [u64; 4],
 }
 
 fn timing_output(
@@ -3121,6 +3175,10 @@ fn timing_output(
                 timing.arrived = c.arrived;
                 timing.backend = c.backend;
                 timing.gpu_ms = c.gpu_ms;
+                timing.queued_sweeps = c.queues[1];
+                timing.queued_integrations = c.queues[2];
+                timing.mesh_pending = c.queues[3];
+                timing.wait_ms = c.report.wait_ms;
                 timing.keyframe_rate = c.keyframes as f64 / (frame as f64 + 1.0);
             }
             Ok::<(), NodeError>(())

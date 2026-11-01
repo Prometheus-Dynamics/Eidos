@@ -357,9 +357,12 @@ impl Grown {
         let size = size.max(16).next_multiple_of(16);
         match &mut self.storage {
             Some(storage) => {
-                storage
-                    .ensure_size(size)
+                if storage.size() < size {
+                    super::audit::create(gpu, "storage (grown)", label, size, || {
+                        storage.ensure_size(size)
+                    })
                     .map_err(|e| format!("GPU storage {label}: {e}"))?;
+                }
             }
             None => self.storage = Some(gpu.persistent(label, size)?),
         }
@@ -399,9 +402,14 @@ impl Tex {
             .as_ref()
             .is_none_or(|t| t.size() != size || t.format() != format)
         {
+            let bytes = u64::from(size.0)
+                * u64::from(size.1)
+                * u64::from(format.block_copy_size(None).unwrap_or(4));
             self.texture = Some(
-                GpuTexture::new(&gpu.context, size, format, Some(label))
-                    .map_err(|e| format!("GPU texture {label}: {e}"))?,
+                super::audit::create(gpu, "texture", label, bytes, || {
+                    GpuTexture::new(&gpu.context, size, format, Some(label))
+                })
+                .map_err(|e| format!("GPU texture {label}: {e}"))?,
             );
         }
         Ok(self.texture.as_ref().expect("made above"))
@@ -1180,6 +1188,7 @@ impl GpuSweep {
             // A first submission, on its own (a driver's first one is slow).
             let encoder = self.gpu.device.create_command_encoder(&Default::default());
             self.gpu.queue.submit([encoder.finish()]);
+            super::timeline(&format_args!("sweep submit (sweep.rs:1190)"));
             self.warm.submitted = true;
             return Ok(true);
         }
@@ -1325,9 +1334,16 @@ impl GpuSweep {
             level.rays_bytes.extend_from_slice(&x.to_le_bytes());
             level.rays_bytes.extend_from_slice(&y.to_le_bytes());
         }
+        let audit_t0 = std::time::Instant::now();
         self.gpu
             .queue
             .write_buffer(&rays_buffer, 0, &level.rays_bytes);
+        super::audit::copied(
+            super::audit::Copy::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            (level.rays_bytes.len()) as u64,
+            Some(audit_t0),
+        );
         level.rays_key = Some(key);
         Ok(())
     }
@@ -1425,6 +1441,7 @@ impl GpuSweep {
         coarse: Option<CoarseToFine>,
     ) -> Result<(), String> {
         let tick = Instant::now();
+        super::timeline(&"sweep keyframe submit");
         if self.dry {
             // The warm-up's blank sweep gives way (its GPU work, queued
             // before this one's, runs out harmlessly).
@@ -1554,8 +1571,16 @@ impl GpuSweep {
             if buffer.needs(size as u64) {
                 let tick = Instant::now();
                 let b = buffer.get(&gpu, label, size as u64)?;
+                super::trace(
+                    &format_args!("alloc level {index} {label} {size} B: create"),
+                    tick,
+                );
+                let tick = Instant::now();
                 super::touch_buffer(&gpu, &b);
-                super::trace(&format_args!("alloc level {index} {label} {size} B"), tick);
+                super::trace(
+                    &format_args!("alloc level {index} {label} {size} B: first use"),
+                    tick,
+                );
                 return Ok(true);
             }
         }
@@ -1630,9 +1655,14 @@ impl GpuSweep {
                 if t.needs(size, format) {
                     let tick = Instant::now();
                     let texture = t.get(&gpu, label, size, format)?;
+                    super::trace(
+                        &format_args!("alloc level {index} {label} {size:?} {format:?}: create"),
+                        tick,
+                    );
+                    let tick = Instant::now();
                     super::touch_texture(&gpu, texture);
                     super::trace(
-                        &format_args!("alloc level {index} {label} {size:?} {format:?}"),
+                        &format_args!("alloc level {index} {label} {size:?} {format:?}: first use"),
                         tick,
                     );
                     return Ok(true);
@@ -1781,6 +1811,7 @@ impl GpuSweep {
                 self.profiler = profiler;
                 result?;
                 self.gpu.queue.submit([encoder.finish()]);
+                super::timeline(&format_args!("sweep submit (sweep.rs:1811)"));
                 start.step = StartStep::CoarseSubmit { f: 0 };
             }
             StartStep::CoarseSubmit { f } => {
@@ -1801,6 +1832,7 @@ impl GpuSweep {
                 self.profiler = profiler;
                 result?;
                 self.gpu.queue.submit([encoder.finish()]);
+                super::timeline(&format_args!("sweep submit (sweep.rs:1831)"));
                 start.step = if f + 1 < start.families {
                     StartStep::CoarseSubmit { f: f + 1 }
                 } else {
@@ -1840,6 +1872,7 @@ impl GpuSweep {
                 self.profiler = profiler;
                 result?;
                 self.gpu.queue.submit([encoder.finish()]);
+                super::timeline(&format_args!("sweep submit (sweep.rs:1870)"));
                 // The coarse depth, read back for the fine bands and the grid
                 // nodes they need; without a coarse pass the bands come next.
                 let mut depth = Readback::new();
@@ -1982,6 +2015,7 @@ impl GpuSweep {
             }
             Stage::Depth => match self.readback.poll() {
                 ReadState::Ready => {
+                    super::timeline(&"sweep ready");
                     if self.cost.gpu_ms == 0.0 {
                         self.cost.gpu_ms = job.start.elapsed().as_secs_f64() * 1e3;
                     }
@@ -2039,6 +2073,7 @@ impl GpuSweep {
         result?;
         let encoded = Instant::now();
         self.gpu.queue.submit([encoder.finish()]);
+        super::timeline(&format_args!("sweep submit (sweep.rs:2069)"));
         let submitted = Instant::now();
         let started = if f + 1 == dims.families {
             self.readback
@@ -2160,7 +2195,14 @@ impl GpuSweep {
                 level.rays_bytes.extend_from_slice(&x.to_le_bytes());
                 level.rays_bytes.extend_from_slice(&y.to_le_bytes());
             }
+            let audit_t1 = std::time::Instant::now();
             gpu.queue.write_buffer(&rays_buffer, 0, &level.rays_bytes);
+            super::audit::copied(
+                super::audit::Copy::WriteBuffer,
+                concat!(file!(), ":", line!()),
+                (level.rays_bytes.len()) as u64,
+                Some(audit_t1),
+            );
             level.rays_key = Some(key);
         }
         // The images: in one packed buffer (compute) or as textures (fragment).
@@ -2171,6 +2213,7 @@ impl GpuSweep {
                     .chain(std::iter::repeat(&images[images.len() - 1]))
                     .take(3),
             ) {
+                let audit_t2 = std::time::Instant::now();
                 t.get(
                     &gpu,
                     "eidos.sweep.grey",
@@ -2179,6 +2222,12 @@ impl GpuSweep {
                 )?
                 .write(&image[..n])
                 .map_err(|e| format!("GPU grey upload: {e}"))?;
+                super::audit::copied(
+                    super::audit::Copy::WriteTexture,
+                    concat!(file!(), ":", line!()),
+                    (n) as u64,
+                    Some(audit_t2),
+                );
             }
         } else {
             level.grey_scratch.clear();
@@ -2191,7 +2240,14 @@ impl GpuSweep {
             let grey = level
                 .grey
                 .get(&gpu, "eidos.sweep.grey", level.grey_scratch.len() as u64)?;
+            let audit_t3 = std::time::Instant::now();
             gpu.queue.write_buffer(&grey, 0, &level.grey_scratch);
+            super::audit::copied(
+                super::audit::Copy::WriteBuffer,
+                concat!(file!(), ":", line!()),
+                (level.grey_scratch.len()) as u64,
+                Some(audit_t3),
+            );
         }
         // The camera: intrinsics, lens and the neighbour-from-reference poses.
         let c = calibration;
@@ -2235,8 +2291,15 @@ impl GpuSweep {
             .camera
             .get_or_insert_with(|| gpu.uniform("eidos.sweep.camera", (camera.len() * 4) as u64))
             .clone();
+        let audit_t4 = std::time::Instant::now();
         gpu.queue
             .write_buffer(&camera_buffer, 0, &f32_bytes(&camera));
+        super::audit::copied(
+            super::audit::Copy::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            (camera.len() * 4) as u64,
+            Some(audit_t4),
+        );
         // One parameter set per family.
         let cfg = &dims.config;
         level.params_bytes.clear();
@@ -2287,7 +2350,14 @@ impl GpuSweep {
             level.params.push(gpu.uniform("eidos.sweep.level", 144));
         }
         for (buffer, bytes) in level.params.iter().zip(&level.params_bytes) {
+            let audit_t5 = std::time::Instant::now();
             gpu.queue.write_buffer(buffer, 0, bytes);
+            super::audit::copied(
+                super::audit::Copy::WriteBuffer,
+                concat!(file!(), ":", line!()),
+                (bytes.len()) as u64,
+                Some(audit_t5),
+            );
         }
         while level.tiles.len() < normals.len() {
             level.tiles.push(Grown::default());
@@ -2321,9 +2391,16 @@ impl GpuSweep {
                 fl.own.push(None);
             }
             for (f, bytes) in level.params_bytes.iter().enumerate() {
+                let audit_t6 = std::time::Instant::now();
                 fl.params[f]
                     .write(0, bytes)
                     .map_err(|e| format!("GPU sweep params: {e}"))?;
+                super::audit::copied(
+                    super::audit::Copy::WriteBuffer,
+                    concat!(file!(), ":", line!()),
+                    (bytes.len()) as u64,
+                    Some(audit_t6),
+                );
                 fl.grids[f].get(
                     &gpu,
                     "eidos.sweep.grids",
@@ -2435,12 +2512,26 @@ impl GpuSweep {
             tight.extend_from_slice(&b[1].to_le_bytes());
         }
         let buffer = level.tiles[f].storage()?.buffer().clone();
+        let audit_t7 = std::time::Instant::now();
         self.gpu.queue.write_buffer(&buffer, 0, &bytes);
+        super::audit::copied(
+            super::audit::Copy::WriteBuffer,
+            concat!(file!(), ":", line!()),
+            (bytes.len()) as u64,
+            Some(audit_t7),
+        );
         if self.form == SweepForm::Fragment {
+            let audit_t8 = std::time::Instant::now();
             level.frag.bands[f]
                 .tex()
                 .write(&tight)
                 .map_err(|e| format!("GPU band upload: {e}"))?;
+            super::audit::copied(
+                super::audit::Copy::WriteTexture,
+                concat!(file!(), ":", line!()),
+                (tight.len()) as u64,
+                Some(audit_t8),
+            );
             let (near, own) = band_rects(dims, &bands);
             let ctx = &self.gpu.context;
             let atlas = dims.atlas();
@@ -2450,15 +2541,29 @@ impl GpuSweep {
                 (&mut level.frag.own[f], own),
             ] {
                 if slot.as_ref().is_none_or(|r| r.capacity() < rects.len()) {
+                    let cap = rects.len().next_power_of_two();
                     *slot = Some(
-                        FragmentRects::new(ctx, rects.len().next_power_of_two())
-                            .map_err(|e| format!("GPU sweep rects: {e}"))?,
+                        super::audit::create(
+                            &self.gpu,
+                            "rects",
+                            "sweep rects",
+                            cap as u64 * 16,
+                            || FragmentRects::new(ctx, cap),
+                        )
+                        .map_err(|e| format!("GPU sweep rects: {e}"))?,
                     );
                 }
+                let audit_t9 = std::time::Instant::now();
                 slot.as_mut()
                     .expect("made above")
                     .write(atlas, &rects)
                     .map_err(|e| format!("GPU sweep rects: {e}"))?;
+                super::audit::copied(
+                    super::audit::Copy::WriteBuffer,
+                    concat!(file!(), ":", line!()),
+                    (std::mem::size_of_val(&rects[..])) as u64,
+                    Some(audit_t9),
+                );
             }
         }
         Ok(bands)
@@ -2520,13 +2625,27 @@ impl GpuSweep {
             }
         }
         if self.form == SweepForm::Fragment {
+            let audit_t10 = std::time::Instant::now();
             level.frag.grids[f]
                 .tex()
                 .write(&bytes)
                 .map_err(|e| format!("GPU grid upload: {e}"))?;
+            super::audit::copied(
+                super::audit::Copy::WriteTexture,
+                concat!(file!(), ":", line!()),
+                (bytes.len()) as u64,
+                Some(audit_t10),
+            );
         } else {
             let buffer = level.grids[f].storage()?.buffer().clone();
+            let audit_t11 = std::time::Instant::now();
             self.gpu.queue.write_buffer(&buffer, 0, &bytes);
+            super::audit::copied(
+                super::audit::Copy::WriteBuffer,
+                concat!(file!(), ":", line!()),
+                (bytes.len()) as u64,
+                Some(audit_t11),
+            );
         }
         self.cost.projected += projected;
         self.cost.grid_nodes += dims.grid_len();
@@ -2596,13 +2715,27 @@ impl GpuSweep {
         let done = n >= total;
         if done {
             if self.form == SweepForm::Fragment {
+                let audit_t12 = std::time::Instant::now();
                 level.frag.grids[f]
                     .tex()
                     .write(bytes)
                     .map_err(|e| format!("GPU grid upload: {e}"))?;
+                super::audit::copied(
+                    super::audit::Copy::WriteTexture,
+                    concat!(file!(), ":", line!()),
+                    (bytes.len()) as u64,
+                    Some(audit_t12),
+                );
             } else {
                 let buffer = level.grids[f].storage()?.buffer().clone();
+                let audit_t13 = std::time::Instant::now();
                 self.gpu.queue.write_buffer(&buffer, 0, bytes);
+                super::audit::copied(
+                    super::audit::Copy::WriteBuffer,
+                    concat!(file!(), ":", line!()),
+                    (bytes.len()) as u64,
+                    Some(audit_t13),
+                );
             }
             self.cost.grid_nodes += dims.grid_len();
         }
@@ -2781,6 +2914,7 @@ impl GpuSweep {
                         }
                     }
                     let (aw, ah) = dims.atlas();
+                    let audit_t14 = std::time::Instant::now();
                     encoder.copy_texture_to_buffer(
                         fl.cost.tex().texture().as_image_copy(),
                         wgpu::TexelCopyBufferInfo {
@@ -2796,6 +2930,12 @@ impl GpuSweep {
                             height: ah as u32,
                             depth_or_array_layers: 1,
                         },
+                    );
+                    super::audit::copied(
+                        super::audit::Copy::GpuCopy,
+                        concat!(file!(), ":", line!()),
+                        (dims.cost_row * 4 * dims.atlas().1) as u64,
+                        Some(audit_t14),
                     );
                 }
                 None => {

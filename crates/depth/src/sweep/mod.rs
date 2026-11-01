@@ -467,6 +467,40 @@ pub struct PlaneSweep {
     coarse_tmp: Vec<u8>,
     /// The progress of the sweep begun by `begin`.
     run: Run,
+    /// The CPU time of each stage of the sweep begun last (see
+    /// [`PlaneSweep::stage_ms`]).
+    #[cfg(feature = "std")]
+    clock: StageClock,
+}
+
+/// Wall time per [`Stage`], summed over the units of one sweep.
+#[cfg(feature = "std")]
+#[derive(Clone, Debug, Default)]
+struct StageClock {
+    ns: [u64; STAGES],
+    last: Option<(usize, std::time::Instant)>,
+}
+
+#[cfg(feature = "std")]
+const STAGES: usize = 10;
+
+#[cfg(feature = "std")]
+impl StageClock {
+    /// Ends the unit in progress (adding its time to its stage) and starts
+    /// one of `stage`.
+    fn mark(&mut self, stage: Stage) {
+        let now = std::time::Instant::now();
+        if let Some((at, since)) = self.last {
+            self.ns[at] += now.duration_since(since).as_nanos() as u64;
+        }
+        self.last = Some((stage as usize, now));
+    }
+
+    fn stop(&mut self) {
+        if let Some((at, since)) = self.last.take() {
+            self.ns[at] += since.elapsed().as_nanos() as u64;
+        }
+    }
 }
 
 /// A pixel's best plane so far: its score (lower is better), depth and
@@ -492,6 +526,25 @@ impl PlaneSweep {
             config,
             ..Self::default()
         }
+    }
+
+    /// The CPU time of each stage of the sweep begun last, milliseconds:
+    /// the coarse sweep, the reference census, the families' set-up, their
+    /// planes (warp, census distance and box cost), the transpose, the
+    /// semi-global aggregation, the pick and the output.
+    #[cfg(feature = "std")]
+    pub fn stage_ms(&self) -> [(&'static str, f64); 8] {
+        let ms = |s: Stage| self.clock.ns[s as usize] as f64 / 1e6;
+        [
+            ("coarse", ms(Stage::Coarse)),
+            ("reference", ms(Stage::Reference)),
+            ("prologue", ms(Stage::Prologue)),
+            ("planes", ms(Stage::Planes)),
+            ("transpose", ms(Stage::Transpose)),
+            ("aggregate", ms(Stage::Aggregate)),
+            ("pick", ms(Stage::Pick)),
+            ("output", ms(Stage::Output)),
+        ]
     }
 
     pub fn config(&self) -> &PlaneSweepConfig {
@@ -567,6 +620,10 @@ impl PlaneSweep {
     ) -> EidosResult<()> {
         let config = self.config;
         config.validate()?;
+        #[cfg(feature = "std")]
+        {
+            self.clock = StageClock::default();
+        }
         if calibration.status() != CalibrationStatus::Calibrated {
             return Err(EidosError::InvalidFrameDescriptor {
                 reason: "plane sweep needs a calibrated camera",
@@ -806,14 +863,24 @@ impl PlaneSweep {
         let k = self.run.k;
         let mut units = units;
         loop {
+            #[cfg(feature = "std")]
+            self.clock.mark(self.run.stage);
             match self.run.stage {
                 Stage::Idle => {
                     return Err(EidosError::InvalidFrameDescriptor {
                         reason: "plane sweep advanced before it began",
                     });
                 }
-                Stage::Done => return Ok(Some(self.run.report)),
-                _ if units == 0 => return Ok(None),
+                Stage::Done => {
+                    #[cfg(feature = "std")]
+                    self.clock.stop();
+                    return Ok(Some(self.run.report));
+                }
+                _ if units == 0 => {
+                    #[cfg(feature = "std")]
+                    self.clock.stop();
+                    return Ok(None);
+                }
                 Stage::Coarse => {
                     units -= 1;
                     self.coarse_unit()?;

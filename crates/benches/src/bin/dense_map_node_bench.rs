@@ -28,9 +28,21 @@
 //!
 //! The frames are read strictly in order, so an input can be a FIFO (give
 //! `--frames` then). `--realtime 1` paces the ticks at the frame period of
-//! wall time (`late_frames` counts the ticks that started over a frame
+//! wall time (`late_frames` counts the live ticks that started over a frame
 //! late), so work the node defers to later ticks is measured as a camera
 //! would feed it.
+//!
+//! `live` in the summary covers the live frames: every input frame before
+//! the stream's last one, whose tick (`flush_tick`, broken down by stage and
+//! GPU wait) runs every queued keyframe with `--flush 1`; the tail ticks
+//! after it are not counted (`late_frames_tail`). It gives the tick
+//! percentiles and counts over 4, 6 and 8.33 ms, the keyframes submitted and
+//! processed, the depth and mesh outputs delivered (and per second of wall
+//! time), and the depth latency in ticks. The ticks CSV adds per tick the
+//! start lateness, the wall time outside the tick (frame read, frame build),
+//! the queues after it and its GPU wait. With the `gpu` feature `audit`
+//! counts the GPU resources made (in all, after the warm-up) and, with
+//! `EIDOS_GPU_AUDIT=1`, the copies per site.
 //!
 //! Single-core: pin it with `taskset -c N`.
 
@@ -248,6 +260,19 @@ fn grey_frame(pixels: &[u8], width: u32, height: u32, t_ns: u64) -> Arc<FrameLea
     Arc::new(frame)
 }
 
+/// What the live frames (before the stream's flush) did and delivered.
+#[derive(Default)]
+struct LiveCounts {
+    ticks: Vec<f64>,
+    latency: Vec<f64>,
+    depth: u64,
+    mesh: u64,
+    processed: u64,
+    arrived: u64,
+    wall_s: f64,
+    queued_last: serde_json::Value,
+}
+
 fn median(values: &mut [f64]) -> f64 {
     values.sort_by(f64::total_cmp);
     values.get(values.len() / 2).copied().unwrap_or(0.0)
@@ -381,6 +406,13 @@ fn main() -> Result<(), BoxError> {
     let mut depth_outputs = 0u64;
     let started = Instant::now();
     let mut late_frames = 0u64;
+    let mut late_tail = 0u64;
+    // The live frames: every input frame before the stream's last one (whose
+    // tick flushes the queue when `--flush 1`), and what they delivered.
+    let live_end = total_frames.min(args.frames).saturating_sub(1);
+    let mut live = LiveCounts::default();
+    let mut flush_tick: Option<serde_json::Value> = None;
+    let mut last_end = started;
     let mut frame_index = 0usize;
     // Ticks after the stream's end (see the module docs).
     let mut tail = 0usize;
@@ -394,7 +426,7 @@ fn main() -> Result<(), BoxError> {
     let mut keyframe_ms = Vec::new();
     let mut mesh_ms = Vec::new();
     let mut ticks_csv = String::from(
-        "frame,tick_ms,processed,sweep_ms,fill_ms,integrate_ms,mesh_ms,mesh,pending,dropped_keyframes\n",
+        "frame,tick_ms,processed,sweep_ms,fill_ms,integrate_ms,mesh_ms,mesh,pending,dropped_keyframes,start_late_ms,outside_ms,queued_sweeps,queued_integrations,mesh_pending,wait_ms,depth\n",
     );
     let mut keyframes_csv = String::from("key_frame,done_frame,frames_late,ms_late\n");
     while frame_index < args.frames {
@@ -418,16 +450,27 @@ fn main() -> Result<(), BoxError> {
             tail += 1;
         }
         let t_ns = frame_index as i64 * args.frame_ns;
+        let mut start_late_ms = 0.0;
+        let mut slept = std::time::Duration::ZERO;
         if args.realtime {
             // Tick `i` at `i * frame_ns` of wall time; a tick that starts
-            // more than a frame late (slow input or a slow tick before) counts.
+            // more than a frame late (slow input or a slow tick before) counts,
+            // in the live frames only (the flush's tail is always late).
             let due = started
                 + std::time::Duration::from_nanos(frame_index as u64 * args.frame_ns as u64);
             let now = Instant::now();
             if now < due {
-                std::thread::sleep(due - now);
-            } else if (now - due).as_nanos() > args.frame_ns as u128 {
-                late_frames += 1;
+                slept = due - now;
+                std::thread::sleep(slept);
+            } else {
+                start_late_ms = (now - due).as_secs_f64() * 1e3;
+                if (now - due).as_nanos() > args.frame_ns as u128 {
+                    if frame_index <= live_end && tail == 0 {
+                        late_frames += 1;
+                    } else {
+                        late_tail += 1;
+                    }
+                }
             }
         }
         let frame = grey_frame(&pixels, args.width, args.height, t_ns as u64);
@@ -437,6 +480,13 @@ fn main() -> Result<(), BoxError> {
             poses.get(&(frame_index as u64)).copied()
         };
         let tick = Instant::now();
+        // Wall time between ticks not spent sleeping to the due time: the
+        // frame read, `grey_frame`, the bench's own bookkeeping.
+        let outside_ms = (tick
+            .saturating_duration_since(last_end)
+            .saturating_sub(slept))
+        .as_secs_f64()
+            * 1e3;
         host.push_payload(ports::FRAME, shared_frame_payload(frame));
         host.push_payload(
             "pose",
@@ -488,13 +538,42 @@ fn main() -> Result<(), BoxError> {
             mesh_ms.push(timing.mesh_ms);
             last_mesh = Some((mesh.vertices, mesh.triangles, mesh.submaps));
         }
+        let mut depth = 0;
         if host.take_payload("depth").is_some() {
             depth_outputs += 1;
+            depth = 1;
         }
         let elapsed = tick.elapsed();
+        let tick_ms_now = elapsed.as_secs_f64() * 1e3;
+        let is_live = frame_index < live_end && tail == 0;
+        if is_live {
+            live.ticks.push(tick_ms_now);
+            live.depth += depth;
+            live.mesh += emitted;
+            live.processed += timing.processed;
+            live.arrived = timing.arrived;
+            live.wall_s = (tick + elapsed).duration_since(started).as_secs_f64();
+        } else if frame_index == live_end && tail == 0 {
+            flush_tick = Some(serde_json::json!({
+                "frame": frame_index,
+                "tick_ms": tick_ms_now,
+                "processed": timing.processed,
+                "depth": depth,
+                "mesh": emitted,
+                "sweep_ms": timing.sweep_ms,
+                "fill_ms": timing.fill_ms,
+                "integrate_ms": timing.integrate_ms,
+                "mesh_ms": timing.mesh_ms,
+                "wait_ms": timing.wait_ms,
+                "queued_before": live.queued_last,
+            }));
+        }
         for _ in 0..timing.processed {
             if let Some((key, arrived)) = arrivals.pop_front() {
                 let late = frame_index as u64 - key;
+                if is_live {
+                    live.latency.push(late as f64);
+                }
                 let ms = (tick + elapsed)
                     .saturating_duration_since(arrived)
                     .as_secs_f64()
@@ -505,7 +584,7 @@ fn main() -> Result<(), BoxError> {
             }
         }
         ticks_csv.push_str(&format!(
-            "{frame_index},{:.3},{},{:.3},{:.3},{:.3},{:.3},{emitted},{},{}\n",
+            "{frame_index},{:.3},{},{:.3},{:.3},{:.3},{:.3},{emitted},{},{},{start_late_ms:.3},{outside_ms:.3},{},{},{},{:.3},{depth}\n",
             elapsed.as_secs_f64() * 1e3,
             timing.processed,
             timing.sweep_ms,
@@ -514,7 +593,20 @@ fn main() -> Result<(), BoxError> {
             timing.mesh_ms,
             timing.pending,
             timing.dropped_keyframes,
+            timing.queued_sweeps,
+            timing.queued_integrations,
+            timing.mesh_pending,
+            timing.wait_ms,
         ));
+        if is_live {
+            live.queued_last = serde_json::json!({
+                "pending": timing.pending,
+                "queued_sweeps": timing.queued_sweeps,
+                "queued_integrations": timing.queued_integrations,
+                "mesh_pending": timing.mesh_pending,
+            });
+        }
+        last_end = Instant::now();
         tick_ms.push(elapsed.as_secs_f64() * 1e3);
         last_timing = Some(timing);
         frame_index += 1;
@@ -553,7 +645,46 @@ fn main() -> Result<(), BoxError> {
         }
         v[((v.len() - 1) as f64 * q).round() as usize]
     };
+    let over = |ms: f64| live.ticks.iter().filter(|&&t| t > ms).count();
+    let live_json = serde_json::json!({
+        "frames": live.ticks.len(),
+        "tick_ms_p50": pct(&live.ticks, 0.5),
+        "tick_ms_p99": pct(&live.ticks, 0.99),
+        "tick_ms_max": live.ticks.iter().cloned().fold(0.0, f64::max),
+        "ticks_over_4ms": over(4.0),
+        "ticks_over_6ms": over(6.0),
+        "ticks_over_8_33ms": over(8.333),
+        "late_frames": late_frames,
+        "keyframes_submitted": live.arrived,
+        "keyframes_processed": live.processed,
+        "depth_delivered": live.depth,
+        "mesh_delivered": live.mesh,
+        "depth_latency_ticks_p50": pct(&live.latency, 0.5),
+        "depth_latency_ticks_p99": pct(&live.latency, 0.99),
+        "depth_latency_ticks_max": live.latency.iter().cloned().fold(0.0, f64::max),
+        "wall_s": live.wall_s,
+        "depth_per_s": live.depth as f64 / live.wall_s.max(1e-9),
+        "mesh_per_s": live.mesh as f64 / live.wall_s.max(1e-9),
+        "keyframes_per_s": live.processed as f64 / live.wall_s.max(1e-9),
+        "queued_at_end": live.queued_last,
+    });
+    #[cfg(feature = "gpu")]
+    let audit = {
+        let (after, late) = eidos_daedalus::gpu::creates_after_warm();
+        serde_json::json!({
+            "gpu_creates": eidos_daedalus::gpu::creates(),
+            "gpu_creates_after_warm": after,
+            "after_warm": late,
+            "copies": eidos_daedalus::gpu::copy_report(),
+        })
+    };
+    #[cfg(not(feature = "gpu"))]
+    let audit = serde_json::Value::Null;
     let summary = serde_json::json!({
+        "live": live_json,
+        "flush_tick": flush_tick,
+        "late_frames_tail": late_tail,
+        "audit": audit,
         "sweep_ms_total": sweep_total,
         "sweep_ms_per_keyframe": sweep_total / (keyframes.max(1) as f64),
         "backend": backend,
@@ -562,7 +693,8 @@ fn main() -> Result<(), BoxError> {
         "integrate_ms_total": integrate_total,
         "mesh_ms_total": mesh_total,
         "tick_ms_p90": pct(&tick_ms, 0.9),
-        "tick_ms_p99": pct(&tick_ms, 0.99),
+        "tick_ms_p99_all": pct(&tick_ms, 0.99),
+        "tick_ms_p99": pct(&live.ticks, 0.99),
         "mesh_ms_p50": median(&mut mesh_ms.clone()),
         "mesh_ms_max": mesh_ms.iter().cloned().fold(0.0, f64::max),
         "mesh_emits": mesh_ms.len(),

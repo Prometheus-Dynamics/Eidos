@@ -95,8 +95,11 @@ impl GpuDevice {
     /// A node-owned persistent storage buffer of `size` bytes (Daedalus's
     /// `GpuStorage`: zeroed, also a copy source and destination).
     pub fn persistent(&self, label: &str, size: u64) -> Result<GpuStorage, String> {
-        GpuStorage::new(&self.context, size.max(4).next_multiple_of(4), Some(label))
-            .map_err(|e| format!("GPU storage {label}: {e}"))
+        let size = size.max(4).next_multiple_of(4);
+        super::audit::create(self, "storage", label, size, || {
+            GpuStorage::new(&self.context, size, Some(label))
+        })
+        .map_err(|e| format!("GPU storage {label}: {e}"))
     }
 
     /// [`pipeline`](Self::pipeline), with the shader's and the pipeline's
@@ -198,23 +201,29 @@ impl GpuDevice {
     /// A storage buffer of `size` bytes (at least 4), also a copy source and
     /// destination.
     pub fn storage(&self, label: &str, size: u64) -> wgpu::Buffer {
-        self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: size.max(4).next_multiple_of(4),
-            usage: wgpu::BufferUsages::STORAGE
-                | wgpu::BufferUsages::COPY_DST
-                | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
+        let size = size.max(4).next_multiple_of(4);
+        super::audit::create(self, "buffer", label, size, || {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::STORAGE
+                    | wgpu::BufferUsages::COPY_DST
+                    | wgpu::BufferUsages::COPY_SRC,
+                mapped_at_creation: false,
+            })
         })
     }
 
     /// A uniform buffer of `size` bytes, written with `queue.write_buffer`.
     pub fn uniform(&self, label: &str, size: u64) -> wgpu::Buffer {
-        self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size: size.max(16).next_multiple_of(16),
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+        let size = size.max(16).next_multiple_of(16);
+        super::audit::create(self, "uniform", label, size, || {
+            self.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some(label),
+                size,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
         })
     }
 
