@@ -314,12 +314,18 @@ enum Stage {
     Transpose,
     /// The semi-global passes, one row each (`2 * height` of them).
     Aggregate,
+    /// The candidate buffer sized to the frame, a few rows a unit, before
+    /// the first pick of the sweep (a fresh buffer's first touch is costly).
+    Candidates,
     /// Each row's best plane per pixel, for every family.
     Pick,
     /// The output, one row each.
     Output,
     Done,
 }
+
+/// Rows of the candidate buffer sized per unit of work (`Stage::Candidates`).
+const CANDIDATE_ROWS: usize = 8;
 
 /// Rows of the pixel rays made per unit of work (`Stage::Rays`).
 const RAY_ROWS: usize = 8;
@@ -533,7 +539,7 @@ impl PlaneSweep {
     /// planes (warp, census distance and box cost), the transpose, the
     /// semi-global aggregation, the pick and the output.
     #[cfg(feature = "std")]
-    pub fn stage_ms(&self) -> [(&'static str, f64); 9] {
+    pub fn stage_ms(&self) -> [(&'static str, f64); 10] {
         let ms = |s: Stage| self.clock.ns[s as usize] as f64 / 1e6;
         [
             ("coarse", ms(Stage::Coarse)),
@@ -543,9 +549,20 @@ impl PlaneSweep {
             ("planes", ms(Stage::Planes)),
             ("transpose", ms(Stage::Transpose)),
             ("aggregate", ms(Stage::Aggregate)),
+            ("candidates", ms(Stage::Candidates)),
             ("pick", ms(Stage::Pick)),
             ("output", ms(Stage::Output)),
         ]
+    }
+
+    /// The stage that picks the best planes next: the candidate buffer is
+    /// sized first, if the sweep has not yet.
+    fn pick_stage(&self) -> Stage {
+        if self.candidates.len() < self.run.width * self.run.height {
+            Stage::Candidates
+        } else {
+            Stage::Pick
+        }
     }
 
     pub fn config(&self) -> &PlaneSweepConfig {
@@ -764,8 +781,8 @@ impl PlaneSweep {
         // Every plane family (the fronto-parallel one first) is swept and
         // aggregated on its own; each pixel keeps its best plane over them.
         let (families, family_count) = family_normals(&config, reference.reference_from_camera);
+        // Sized by `Stage::Candidates` before the first pick.
         self.candidates.clear();
-        self.candidates.resize(pixels, Candidate::NONE);
 
         self.band = coarse_to_fine.map(|c| c.band);
         self.run = Run {
@@ -1140,7 +1157,7 @@ impl PlaneSweep {
                         self.sums.clear();
                         self.sums.extend(self.volume.iter().map(|&c| i16::from(c)));
                         self.run.row = 0;
-                        self.run.stage = Stage::Pick;
+                        self.run.stage = self.pick_stage();
                     }
                 }
                 Stage::Aggregate => {
@@ -1171,6 +1188,15 @@ impl PlaneSweep {
                     self.run.aggregated += 1;
                     if self.run.aggregated == 2 * height {
                         self.run.row = 0;
+                        self.run.stage = self.pick_stage();
+                    }
+                }
+                Stage::Candidates => {
+                    units -= 1;
+                    let (width, height) = (self.run.width, self.run.height);
+                    let rows = (self.candidates.len() / width.max(1) + CANDIDATE_ROWS).min(height);
+                    self.candidates.resize(rows * width, Candidate::NONE);
+                    if rows == height {
                         self.run.stage = Stage::Pick;
                     }
                 }
