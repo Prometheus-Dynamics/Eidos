@@ -11861,6 +11861,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "backend plumbing (GPU device, readback and the dense node's GPU dispatch (host side of the kernels above))",
     },
     Exempt {
+        path: "crates/daedalus/src/gpu/frame_ref.rs",
+        reason: "unclaimed: add it to a family in docs/accel/eidos-ops.toml",
+    },
+    Exempt {
         path: "crates/daedalus/src/gpu/shaders/grey_buffer.wgsl",
         reason: "dispatch or helper code of depth.sweep; its kernels are registered under the family's ops",
     },
