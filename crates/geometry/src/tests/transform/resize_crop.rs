@@ -956,6 +956,7 @@ fn half_area_resize_reports_specialized_backend() {
                 | CvBackendKind::X86Sse2
                 | CvBackendKind::X86Avx2
                 | eidos_frame::NEON_BACKEND
+                | CvBackendKind::Rvv
         ),
         "unexpected backend: {backend:?}"
     );

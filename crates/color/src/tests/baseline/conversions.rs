@@ -96,8 +96,15 @@ fn color_to_luma_reports_the_backend_that_really_writes_pixels() {
     })
     .expect("portable luma");
 
-    // `wide` runs the lane rows on x86-64, else eidos-frame's preferred row.
-    let expected_backend = if cfg!(target_arch = "x86_64")
+    // The RVV lanes run the lane rows where V is present; else `wide` runs
+    // them on x86-64, and elsewhere eidos-frame's preferred row.
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    let rvv = eidos_frame::rvv::available();
+    #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+    let rvv = false;
+    let expected_backend = if rvv {
+        eidos_core::CvBackendKind::Rvv
+    } else if cfg!(target_arch = "x86_64")
         || eidos_frame::row_kernels::simd::packed_luma_is_preferred()
     {
         eidos_core::CvBackendKind::PortableSimd
