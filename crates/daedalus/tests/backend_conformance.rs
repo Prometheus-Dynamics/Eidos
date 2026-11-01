@@ -625,6 +625,26 @@ const CASES: &[Case] = &[
                 gpu.take(&mut map).expect("ready").expect("sweep");
                 Output::Floats(map.depth)
             }),
+            ("gpu-fragment-lines-sums16", |device, input| {
+                use eidos_daedalus::gpu::{GpuSweep, SgmKernel, SweepForm};
+                let (config, coarse) = dense_sweep();
+                let (reference, neighbours) = views(input);
+                let mut gpu =
+                    GpuSweep::new(device, config, SweepForm::Fragment).expect("GPU sweep");
+                gpu.set_sgm_kernel(SgmKernel::Lines);
+                gpu.set_sums16(true);
+                gpu.submit(
+                    input.calibration.as_ref().expect("calibration"),
+                    reference,
+                    &neighbours,
+                    Some(coarse),
+                )
+                .expect("submit");
+                gpu.wait().expect("wait");
+                let mut map = DepthMap::new();
+                gpu.take(&mut map).expect("ready").expect("sweep");
+                Output::Floats(map.depth)
+            }),
             // Mali's pick (`SweepForm::for_device`, `SgmKernel::for_device`).
             ("gpu-compute-lines", |device, input| {
                 use eidos_daedalus::gpu::{SgmKernel, SweepForm};

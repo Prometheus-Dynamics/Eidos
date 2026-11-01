@@ -332,3 +332,16 @@ packing, the aggregation.
   - On the throttled run the GPU node completes 9 keyframes in 700 frames; tick p99 6.7 ms. Its
     late frames come from the warm-up's first ticks (shader compiles).
 - **CM5:** pending.
+
+## Round 10: packed i16 sums in the line aggregation
+
+- **Change:** with the line aggregation, the aggregated costs are kept two labels a word as i16
+  (`EIDOS_GPU_SUMS16=1`; exact while 4(p2 + 255) < 32768, the dense node's p2 being 240). Each
+  word is read and written once for its two labels, halving the sums' traffic. The pick is built
+  from the same specialised module. The lanes kernel keeps i32, since its invocations write
+  neighbouring labels concurrently.
+- **x86:** the same depth and a byte-identical mesh (300 frames); conformance cell
+  `gpu-fragment-lines-sums16`. Aggregate 29.1 → 30.6 ms with lines on RADV, where the kernel is
+  bound by latency, not traffic.
+- **CM5:** pending; the aggregation is the largest V3D stage (~490 ms) and nearly fixed across
+  radii.

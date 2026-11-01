@@ -900,7 +900,14 @@ pub struct GpuSweep {
     pack: usize,
     /// The line aggregation's pipelines per plane count (its source is
     /// specialised to it), made on first use.
-    line_kernels: Vec<(usize, [wgpu::ComputePipeline; 4])>,
+    line_kernels: Vec<(
+        usize,
+        [wgpu::ComputePipeline; 4],
+        Option<wgpu::ComputePipeline>,
+    )>,
+    /// The line aggregation's sums two labels a word as i16, with its own
+    /// pick (`EIDOS_GPU_SUMS16=1`; the experiment log's round 10).
+    sums16: bool,
     form: SweepForm,
     fragment: Option<FragmentKernels>,
     levels: [Level; 2],
@@ -1002,6 +1009,8 @@ impl GpuSweep {
                 BoxKernel::Separable
             },
             line_kernels: Vec::new(),
+            sums16: std::env::var("EIDOS_GPU_SUMS16").is_ok_and(|v| v == "1")
+                && 4 * (u32::from(config.p2) + 255) < 32768,
             form,
             fragment: None,
             levels: Default::default(),
@@ -1075,32 +1084,41 @@ impl GpuSweep {
     /// (with that kernel); false once they are there.
     fn warm_lines(&mut self, planes: usize) -> Result<bool, String> {
         if self.sgm_kernel != SgmKernel::Lines
-            || self.line_kernels.iter().any(|(p, _)| *p == planes)
+            || self.line_kernels.iter().any(|(p, _, _)| *p == planes)
         {
             return Ok(false);
         }
-        const ENTRIES: [&str; 4] = [
+        let sums16 = self.sums16 && planes.is_multiple_of(2);
+        let count = if sums16 { 5 } else { 4 };
+        const ENTRIES: [&str; 5] = [
             "sgm_line_left",
             "sgm_line_right",
             "sgm_line_down",
             "sgm_line_up",
+            "pick",
         ];
         match &mut self.warm.line {
             Some((p, module, pipelines)) if *p == planes => {
                 let entry = ENTRIES[pipelines.len()];
                 pipelines.push(self.gpu.pipeline_from("eidos.sweep", module, entry)?);
-                if pipelines.len() == 4 {
-                    let (_, _, pipelines) = self.warm.line.take().expect("matched");
+                if pipelines.len() == count {
+                    let (_, _, mut pipelines) = self.warm.line.take().expect("matched");
+                    let pick = if sums16 { pipelines.pop() } else { None };
                     let kernels: [wgpu::ComputePipeline; 4] =
                         pipelines.try_into().map_err(|_| "four line pipelines")?;
-                    self.line_kernels.push((planes, kernels));
+                    self.line_kernels.push((planes, kernels, pick));
                 }
             }
             _ => {
-                let source = format!("{SWEEP}\n{GREY_BUFFER}").replace(
-                    "const LINE_LABELS: u32 = 512u;",
-                    &format!("const LINE_LABELS: u32 = {planes}u;"),
-                );
+                let source = format!("{SWEEP}\n{GREY_BUFFER}")
+                    .replace(
+                        "const LINE_LABELS: u32 = 512u;",
+                        &format!("const LINE_LABELS: u32 = {planes}u;"),
+                    )
+                    .replace(
+                        "const SUMS16: bool = false;",
+                        &format!("const SUMS16: bool = {sums16};"),
+                    );
                 let module = self.gpu.module_checked("eidos.sweep.lines", &source)?;
                 self.warm.line = Some((planes, module, Vec::new()));
             }
@@ -1316,6 +1334,14 @@ impl GpuSweep {
 
     pub fn config(&self) -> &PlaneSweepConfig {
         &self.config
+    }
+
+    /// The line aggregation's packed i16 sums (tests compare them; the same
+    /// values). Set before the first sweep.
+    #[doc(hidden)]
+    pub fn set_sums16(&mut self, on: bool) {
+        self.sums16 = on && 4 * (u32::from(self.config.p2) + 255) < 32768;
+        self.line_kernels.clear();
     }
 
     /// The fragment form's box cost (tests compare them; the same values).
@@ -2791,12 +2817,17 @@ impl GpuSweep {
                     );
                 }
             }
-            let line_kernels = self
+            let line_entry = self
                 .line_kernels
                 .iter()
-                .find(|(p, _)| *p == dims.planes)
-                .map(|(_, k)| k)
+                .find(|(p, _, _)| *p == dims.planes)
                 .filter(|_| self.sgm_kernel == SgmKernel::Lines);
+            let line_kernels = line_entry.map(|(_, k, _)| k);
+            // The packed sums' own pick, with the line aggregation that
+            // writes them.
+            let pick = line_entry
+                .and_then(|(_, _, pick)| pick.as_ref())
+                .unwrap_or(&k.pick);
             for i in 0..4 {
                 let sgm = line_kernels.map_or(&k.sgm[i], |l| &l[i]);
                 let g = bind(gpu, sgm, params, &[(5, tiles), (7, cost), (8, sums)]);
@@ -2819,13 +2850,13 @@ impl GpuSweep {
             }
             let g = bind(
                 gpu,
-                &k.pick,
+                pick,
                 params,
                 &[(3, rays), (5, tiles), (7, cost), (8, sums), (9, cand)],
             );
             dispatch(
                 encoder,
-                &k.pick,
+                pick,
                 &g,
                 per_pixel,
                 profiler.as_deref_mut(),
