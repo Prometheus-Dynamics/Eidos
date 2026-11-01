@@ -34,6 +34,17 @@ use core::mem::MaybeUninit;
 
 use super::{F32x, I16x, I32x, MAX_LANES, TileRows, U8Kernel, U8x, sealed::Sealed, window_last};
 
+/// `asm!` that declares every vector register clobbered. A compiler that
+/// may use them itself (`-C target-feature=+v`, as the acceleration lanes
+/// build, which stable `cfg` cannot see) keeps auto-vectorized values there,
+/// and a block inlined between their uses would overwrite them. Without V
+/// the compiler never allocates them, and the clobbers cost nothing.
+macro_rules! vasm {
+    ($($args:tt)*) => {
+        asm!($($args)* out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _, out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _, out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _, out("v22") _, out("v23") _, out("v24") _, out("v25") _, out("v26") _, out("v27") _, out("v28") _, out("v29") _, out("v30") _, out("v31") _,)
+    };
+}
+
 pub(super) fn run<K: U8Kernel>(kernel: K) -> K::Output {
     kernel.run::<RvvU8>()
 }
@@ -91,7 +102,7 @@ macro_rules! lanewise {
     };
     (@inputs $ty:ident, $sew:literal, [$a:expr], $res:literal, [$($ins:literal),*] $(, $name:ident = $value:expr)*) => {{
         let a: $ty = $a;
-        produce!($ty, |o| asm!(
+        produce!($ty, |o| vasm!(
             ".option push",
             ".option arch, +v",
             concat!("vsetvli zero, {n}, e", $sew, ", m2, ta, ma"),
@@ -108,7 +119,7 @@ macro_rules! lanewise {
     }};
     (@inputs $ty:ident, $sew:literal, [$a:expr, $b:expr], $res:literal, [$($ins:literal),*] $(, $name:ident = $value:expr)*) => {{
         let (a, b): ($ty, $ty) = ($a, $b);
-        produce!($ty, |o| asm!(
+        produce!($ty, |o| vasm!(
             ".option push",
             ".option arch, +v",
             concat!("vsetvli zero, {n}, e", $sew, ", m2, ta, ma"),
@@ -127,7 +138,7 @@ macro_rules! lanewise {
     }};
     (@inputs $ty:ident, $sew:literal, [$a:expr, $b:expr, $c:expr], $res:literal, [$($ins:literal),*] $(, $name:ident = $value:expr)*) => {{
         let (a, b, c): ($ty, $ty, $ty) = ($a, $b, $c);
-        produce!($ty, |o| asm!(
+        produce!($ty, |o| vasm!(
             ".option push",
             ".option arch, +v",
             concat!("vsetvli zero, {n}, e", $sew, ", m2, ta, ma"),
@@ -151,7 +162,7 @@ macro_rules! lanewise {
 /// `vmv.v.x` of a scalar into every lane.
 macro_rules! splat {
     ($ty:ident, $sew:literal, $value:expr) => {
-        produce!($ty, |o| asm!(
+        produce!($ty, |o| vasm!(
             ".option push",
             ".option arch, +v",
             concat!("vsetvli zero, {n}, e", $sew, ", m2, ta, ma"),
@@ -169,7 +180,7 @@ macro_rules! splat {
 /// Loads `$ty::N` elements of `e$sew` from a pointer the caller checked.
 macro_rules! load {
     ($ty:ident, $sew:literal, $src:expr) => {
-        produce!($ty, |o| asm!(
+        produce!($ty, |o| vasm!(
             ".option push",
             ".option arch, +v",
             concat!("vsetvli zero, {n}, e", $sew, ", m2, ta, ma"),
@@ -190,7 +201,7 @@ macro_rules! store {
     ($ty:ident, $sew:literal, $value:expr, $dst:expr) => {{
         let value: $ty = $value;
         unsafe {
-            asm!(
+            vasm!(
                 ".option push",
                 ".option arch, +v",
                 concat!("vsetvli zero, {n}, e", $sew, ", m2, ta, ma"),
@@ -210,7 +221,7 @@ macro_rules! store {
 /// `count * SEW / 8` bytes of `$ty` (a run of registers).
 macro_rules! load_run {
     ($ty:ty, $sew:literal, $lmul:literal, $count:expr, $src:expr) => {
-        produce!($ty, |o| asm!(
+        produce!($ty, |o| vasm!(
             ".option push",
             ".option arch, +v",
             concat!("vsetvli zero, {n}, e", $sew, ", ", $lmul, ", ta, ma"),
@@ -230,7 +241,7 @@ macro_rules! store_run {
     ($ty:ty, $sew:literal, $lmul:literal, $count:expr, $value:expr, $dst:expr) => {{
         let value: $ty = $value;
         unsafe {
-            asm!(
+            vasm!(
                 ".option push",
                 ".option arch, +v",
                 concat!("vsetvli zero, {n}, e", $sew, ", ", $lmul, ", ta, ma"),
@@ -253,7 +264,7 @@ macro_rules! store_run {
 #[inline(always)]
 unsafe fn copy_bytes(src: *const u8, dst: *mut u8, len: usize) {
     unsafe {
-        asm!(
+        vasm!(
             ".option push",
             ".option arch, +v",
             "2:",
@@ -310,7 +321,7 @@ impl U8x for RvvU8 {
 
     #[inline(always)]
     fn widen(self) -> [RvvI16; 2] {
-        produce!([RvvI16; 2], |o| asm!(
+        produce!([RvvI16; 2], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -327,7 +338,7 @@ impl U8x for RvvU8 {
     }
     #[inline(always)]
     fn narrow_sat(parts: [RvvI16; 2]) -> Self {
-        produce!(Self, |o| asm!(
+        produce!(Self, |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetvli zero, {n}, e16, m4, ta, ma",
@@ -346,7 +357,7 @@ impl U8x for RvvU8 {
     #[inline(always)]
     fn narrow_mask(parts: [RvvI16; 2]) -> Self {
         // Signed saturation keeps -1 as 0xFF and 0 as 0, like `sqxtn`.
-        produce!(Self, |o| asm!(
+        produce!(Self, |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetvli zero, {n}, e16, m4, ta, ma",
@@ -395,7 +406,7 @@ impl U8x for RvvU8 {
     }
     #[inline(always)]
     fn reverse_triples(block: [Self; 3]) -> [Self; 3] {
-        produce!([Self; 3], |o| asm!(
+        produce!([Self; 3], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -417,7 +428,7 @@ impl U8x for RvvU8 {
     #[inline(always)]
     fn zip_quads(a: Self, b: Self) -> [Self; 2] {
         // `a + b * (2^32 - 1) + b` per 32-bit pair: `b` lands in the high word.
-        produce!([Self; 2], |o| asm!(
+        produce!([Self; 2], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetivli zero, 8, e32, m2, ta, ma",
@@ -437,7 +448,7 @@ impl U8x for RvvU8 {
     }
     #[inline(always)]
     fn unzip_quads(a: Self, b: Self) -> [Self; 2] {
-        produce!([Self; 2], |o| asm!(
+        produce!([Self; 2], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetivli zero, 4, e32, m2, ta, ma",
@@ -464,7 +475,7 @@ impl U8x for RvvU8 {
         let tile = copy.as_mut_ptr().cast::<u8>();
         unsafe {
             copy_bytes(base, tile, Self::N * Self::N);
-            asm!(
+            vasm!(
                 ".option push",
                 ".option arch, +v",
                 "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -491,7 +502,7 @@ impl U8x for RvvU8 {
         let tile = copy.as_mut_ptr().cast::<u8>();
         unsafe {
             copy_bytes(base, tile, Self::N * Self::N / 4);
-            asm!(
+            vasm!(
                 ".option push",
                 ".option arch, +v",
                 "vsetivli zero, 8, e32, m2, ta, ma",
@@ -519,7 +530,7 @@ impl U8x for RvvU8 {
         // Column `j` of the source rows is one strided load; `check` bounded
         // every row, so every byte it reads lies in `src`.
         unsafe {
-            asm!(
+            vasm!(
                 ".option push",
                 ".option arch, +v",
                 "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -597,7 +608,7 @@ impl U8x for RvvU8 {
     #[inline(always)]
     fn unzip(a: Self, b: Self) -> [Self; 2] {
         // Even and odd bytes of each half, then the halves joined.
-        produce!([Self; 2], |o| asm!(
+        produce!([Self; 2], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetivli zero, 16, e8, m2, ta, ma",
@@ -620,7 +631,7 @@ impl U8x for RvvU8 {
     #[inline(always)]
     fn zip(a: Self, b: Self) -> [Self; 2] {
         // `a + b * 255 + b` per byte pair: `b` lands in the high byte.
-        produce!([Self; 2], |o| asm!(
+        produce!([Self; 2], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -641,7 +652,7 @@ impl U8x for RvvU8 {
     }
     #[inline(always)]
     fn pair_sums(self, next: Self) -> [RvvI16; 2] {
-        produce!([RvvI16; 2], |o| asm!(
+        produce!([RvvI16; 2], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetivli zero, 16, e8, m1, ta, ma",
@@ -663,7 +674,7 @@ impl U8x for RvvU8 {
     #[inline(always)]
     fn load2(src: &[u8]) -> [Self; 2] {
         let src = &src[..2 * Self::N];
-        produce!([Self; 2], |o| asm!(
+        produce!([Self; 2], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -682,7 +693,7 @@ impl U8x for RvvU8 {
     fn store2(channels: [Self; 2], dst: &mut [u8]) {
         let dst = &mut dst[..2 * Self::N];
         unsafe {
-            asm!(
+            vasm!(
                 ".option push",
                 ".option arch, +v",
                 "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -701,7 +712,7 @@ impl U8x for RvvU8 {
     #[inline(always)]
     fn load3(src: &[u8]) -> [Self; 3] {
         let src = &src[..3 * Self::N];
-        produce!([Self; 3], |o| asm!(
+        produce!([Self; 3], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -722,7 +733,7 @@ impl U8x for RvvU8 {
     fn store3(channels: [Self; 3], dst: &mut [u8]) {
         let dst = &mut dst[..3 * Self::N];
         unsafe {
-            asm!(
+            vasm!(
                 ".option push",
                 ".option arch, +v",
                 "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -743,7 +754,7 @@ impl U8x for RvvU8 {
     #[inline(always)]
     fn load4(src: &[u8]) -> [Self; 4] {
         let src = &src[..4 * Self::N];
-        produce!([Self; 4], |o| asm!(
+        produce!([Self; 4], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -766,7 +777,7 @@ impl U8x for RvvU8 {
     fn store4(channels: [Self; 4], dst: &mut [u8]) {
         let dst = &mut dst[..4 * Self::N];
         unsafe {
-            asm!(
+            vasm!(
                 ".option push",
                 ".option arch, +v",
                 "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -803,7 +814,7 @@ impl U8x for RvvU8 {
     fn first_set_lane(self) -> Option<usize> {
         let first: isize;
         unsafe {
-            asm!(
+            vasm!(
                 ".option push",
                 ".option arch, +v",
                 "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -925,7 +936,7 @@ impl U8x for RvvU8 {
     #[inline(always)]
     fn lookup16(self, table: &[u8; 16]) -> Self {
         // Indices from 16 on read past the table's 16 lanes; they are zeroed.
-        produce!(Self, |o| asm!(
+        produce!(Self, |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetivli zero, 16, e8, m2, ta, ma",
@@ -947,7 +958,7 @@ impl U8x for RvvU8 {
     #[inline(always)]
     fn lookup256(self, table: &[u8; 256]) -> Self {
         // An indexed load: every byte offset lies inside the 256 entries.
-        produce!(Self, |o| asm!(
+        produce!(Self, |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetvli zero, {n}, e8, m2, ta, ma",
@@ -967,7 +978,7 @@ impl U8x for RvvU8 {
         // At most 32 * 255, so the 16-bit widening sum is exact.
         let sum: usize;
         unsafe {
-            asm!(
+            vasm!(
                 ".option push",
                 ".option arch, +v",
                 "vsetivli zero, 1, e16, m1, ta, ma",
@@ -1146,7 +1157,7 @@ impl I16x for RvvI16 {
     fn mul_add_pairs(self, other: Self) -> RvvI32 {
         // The 32-bit products read as 64-bit pairs: low and high words are
         // the even and odd products.
-        produce!(RvvI32, |o| asm!(
+        produce!(RvvI32, |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetivli zero, 16, e16, m2, ta, ma",
@@ -1168,7 +1179,7 @@ impl I16x for RvvI16 {
     }
     #[inline(always)]
     fn widen(self) -> [RvvI32; 2] {
-        produce!([RvvI32; 2], |o| asm!(
+        produce!([RvvI32; 2], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetivli zero, 16, e16, m2, ta, ma",
@@ -1184,7 +1195,7 @@ impl I16x for RvvI16 {
     }
     #[inline(always)]
     fn narrow_sat(parts: [RvvI32; 2]) -> Self {
-        produce!(Self, |o| asm!(
+        produce!(Self, |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetivli zero, 16, e32, m4, ta, ma",
@@ -1212,7 +1223,7 @@ macro_rules! gather {
         let bad: usize;
         let mut out = MaybeUninit::<RvvI32>::uninit();
         if len <= 1 << (32 - $scale) {
-            unsafe { asm!(
+            unsafe { vasm!(
                 ".option push",
                 ".option arch, +v",
                 "vsetivli zero, 8, e32, m2, ta, ma",
@@ -1236,7 +1247,7 @@ macro_rules! gather {
                 options(nostack),
             ) };
         } else {
-            unsafe { asm!(
+            unsafe { vasm!(
                 ".option push",
                 ".option arch, +v",
                 "vsetivli zero, 8, e32, m2, ta, ma",
@@ -1279,7 +1290,7 @@ impl I32x for RvvI32 {
         // clamped start, so no load is misaligned; the bytes are assembled
         // into 64-bit words, shifted down by the bytes the start moved back
         // (zero once that reaches 8), and split into the two words.
-        produce!([Self; 2], |o| asm!(
+        produce!([Self; 2], |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetivli zero, 8, e32, m2, ta, ma",
@@ -1611,7 +1622,7 @@ impl F32x for RvvF32 {
         // `frm` = RMM (round to nearest, ties to max magnitude) around the
         // conversion, then the caller's mode again.
         let bits = self.bits();
-        produce!(RvvI32, |o| asm!(
+        produce!(RvvI32, |o| vasm!(
             ".option push",
             ".option arch, +v",
             "vsetivli zero, 8, e32, m2, ta, ma",
