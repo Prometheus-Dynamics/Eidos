@@ -832,71 +832,104 @@ mod tests {
 
     #[test]
     fn window_interiors_match_the_scalar_rule_on_every_backend() {
-        for width in (1..70).chain([257]) {
-            for radius in [0, 1, 3, 8] {
-                if width <= radius * 2 {
-                    continue;
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.frame.window_stats_rows",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.frame.window_stats_rows",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.frame.window_stats_rows",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.frame.window_stats_rows",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.frame.window_stats_rows",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for width in (1..70).chain([257]) {
+                    for radius in [0, 1, 3, 8] {
+                        if width <= radius * 2 {
+                            continue;
+                        }
+                        let values = row(width, radius);
+                        let entering = row(width, radius + 3);
+                        let columns: Vec<i32> =
+                            entering.iter().map(|&v| i32::from(v) * 5).collect();
+                        let squares: Vec<i32> =
+                            entering.iter().map(|&v| i32::from(v).pow(2) * 5).collect();
+                        let (mut sum_prefix, mut square_prefix) =
+                            (vec![0; width + 1], vec![0; width + 1]);
+                        prefix_rows(&columns, &squares, &mut sum_prefix, &mut square_prefix);
+                        let window = WindowRow {
+                            values: &values,
+                            sums: Band {
+                                upper: &sum_prefix,
+                                lower: None,
+                            },
+                            squares: Band {
+                                upper: &square_prefix,
+                                lower: None,
+                            },
+                            radius,
+                            rows: 5,
+                        };
+                        let expected: Vec<u8> = (radius..width - radius)
+                            .map(|x| {
+                                let span = x - radius..x + radius + 1;
+                                let sum: i32 = columns[span.clone()].iter().sum();
+                                let total: i32 = squares[span].iter().sum();
+                                let count = (radius * 2 + 1) as u32 * 5;
+                                Deviation.scalar(values[x], sum as u32, total as u64, count)
+                            })
+                            .collect();
+                        for (backend, actual) in
+                            for_each_backend(|| OwnedInterior { row: window, width })
+                        {
+                            assert_eq!(actual, expected, "{backend:?} {width} r{radius}");
+                        }
+                        // The same windows as the difference of two integral rows.
+                        let offset = |prefix: &[i32]| -> (Vec<i32>, Vec<i32>) {
+                            let lower: Vec<i32> = (0..prefix.len())
+                                .map(|x| (x as i32).wrapping_mul(0x3f1f_2e5d))
+                                .collect();
+                            let upper = prefix
+                                .iter()
+                                .zip(&lower)
+                                .map(|(value, lower)| value.wrapping_add(*lower))
+                                .collect();
+                            (upper, lower)
+                        };
+                        let (sum_upper, sum_lower) = offset(&sum_prefix);
+                        let (square_upper, square_lower) = offset(&square_prefix);
+                        let banded = WindowRow {
+                            sums: Band {
+                                upper: &sum_upper,
+                                lower: Some(&sum_lower),
+                            },
+                            squares: Band {
+                                upper: &square_upper,
+                                lower: Some(&square_lower),
+                            },
+                            ..window
+                        };
+                        for (backend, actual) in
+                            for_each_backend(|| OwnedInterior { row: banded, width })
+                        {
+                            assert_eq!(actual, expected, "{backend:?} {width} r{radius} banded");
+                        }
+                    }
                 }
-                let values = row(width, radius);
-                let entering = row(width, radius + 3);
-                let columns: Vec<i32> = entering.iter().map(|&v| i32::from(v) * 5).collect();
-                let squares: Vec<i32> = entering.iter().map(|&v| i32::from(v).pow(2) * 5).collect();
-                let (mut sum_prefix, mut square_prefix) = (vec![0; width + 1], vec![0; width + 1]);
-                prefix_rows(&columns, &squares, &mut sum_prefix, &mut square_prefix);
-                let window = WindowRow {
-                    values: &values,
-                    sums: Band {
-                        upper: &sum_prefix,
-                        lower: None,
-                    },
-                    squares: Band {
-                        upper: &square_prefix,
-                        lower: None,
-                    },
-                    radius,
-                    rows: 5,
-                };
-                let expected: Vec<u8> = (radius..width - radius)
-                    .map(|x| {
-                        let span = x - radius..x + radius + 1;
-                        let sum: i32 = columns[span.clone()].iter().sum();
-                        let total: i32 = squares[span].iter().sum();
-                        let count = (radius * 2 + 1) as u32 * 5;
-                        Deviation.scalar(values[x], sum as u32, total as u64, count)
-                    })
-                    .collect();
-                for (backend, actual) in for_each_backend(|| OwnedInterior { row: window, width }) {
-                    assert_eq!(actual, expected, "{backend:?} {width} r{radius}");
-                }
-                // The same windows as the difference of two integral rows.
-                let offset = |prefix: &[i32]| -> (Vec<i32>, Vec<i32>) {
-                    let lower: Vec<i32> = (0..prefix.len())
-                        .map(|x| (x as i32).wrapping_mul(0x3f1f_2e5d))
-                        .collect();
-                    let upper = prefix
-                        .iter()
-                        .zip(&lower)
-                        .map(|(value, lower)| value.wrapping_add(*lower))
-                        .collect();
-                    (upper, lower)
-                };
-                let (sum_upper, sum_lower) = offset(&sum_prefix);
-                let (square_upper, square_lower) = offset(&square_prefix);
-                let banded = WindowRow {
-                    sums: Band {
-                        upper: &sum_upper,
-                        lower: Some(&sum_lower),
-                    },
-                    squares: Band {
-                        upper: &square_upper,
-                        lower: Some(&square_lower),
-                    },
-                    ..window
-                };
-                for (backend, actual) in for_each_backend(|| OwnedInterior { row: banded, width }) {
-                    assert_eq!(actual, expected, "{backend:?} {width} r{radius} banded");
-                }
-            }
-        }
+            },
+        );
     }
 }

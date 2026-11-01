@@ -376,87 +376,133 @@ mod tests {
 
     #[test]
     fn model_rows_match_the_scalar_updates_bit_for_bit() {
-        let configs = [
-            (0.05, 16.0, 0.05, 3.0),
-            (1.0, 0.0, 1.0, 0.0),
-            (0.0, 255.0, 0.0, 1.5),
-            (0.3, 4.0, 0.7, 2.0),
-        ];
-        for width in (0..70).chain([257, 1000]) {
-            for (alpha, threshold, variance_alpha, sigma) in configs {
-                let params = VarianceUpdateParams {
-                    alpha,
-                    variance_alpha,
-                    absolute_threshold: threshold,
-                    sigma_threshold: sigma,
-                };
-                let first = luma(width, 0);
-                let mut model: Vec<f32> = first.iter().map(|&v| f32::from(v)).collect();
-                let (mut expected_model, mut mean, mut expected_mean) =
-                    (model.clone(), model.clone(), model.clone());
-                let (mut yuyv_model, mut yuyv_mean) = (model.clone(), model.clone());
-                let mut variance = vec![25.0f32; width];
-                let (mut expected_variance, mut yuyv_variance) =
-                    (variance.clone(), variance.clone());
-                for frame in 1..6 {
-                    let values = luma(width, frame);
-                    let packed = yuyv(&values);
-                    let mut dst = vec![7u8; width];
-                    update_average_row(
-                        RowLuma::Source(&values),
-                        &mut model,
-                        &mut dst,
-                        alpha,
-                        threshold,
-                    );
-                    let expected: Vec<u8> = values
-                        .iter()
-                        .zip(&mut expected_model)
-                        .map(|(&v, bg)| average_pixel(f32::from(v), bg, alpha, threshold))
-                        .collect();
-                    assert_eq!(dst, expected, "average {width} {alpha}");
-                    assert_eq!(bits(&model), bits(&expected_model));
-                    let mut dst = vec![7u8; width];
-                    update_average_row(
-                        RowLuma::Yuyv(&packed),
-                        &mut yuyv_model,
-                        &mut dst,
-                        alpha,
-                        threshold,
-                    );
-                    assert_eq!(dst, expected, "yuyv average {width} {alpha}");
-                    assert_eq!(bits(&yuyv_model), bits(&expected_model));
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.motion.running_average_background",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.motion.running_average_background",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.motion.running_average_background",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.motion.running_average_background",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.motion.running_average_background",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.motion.running_variance_background",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.motion.running_variance_background",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.motion.running_variance_background",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.motion.running_variance_background",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.motion.running_variance_background",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let configs = [
+                    (0.05, 16.0, 0.05, 3.0),
+                    (1.0, 0.0, 1.0, 0.0),
+                    (0.0, 255.0, 0.0, 1.5),
+                    (0.3, 4.0, 0.7, 2.0),
+                ];
+                for width in (0..70).chain([257, 1000]) {
+                    for (alpha, threshold, variance_alpha, sigma) in configs {
+                        let params = VarianceUpdateParams {
+                            alpha,
+                            variance_alpha,
+                            absolute_threshold: threshold,
+                            sigma_threshold: sigma,
+                        };
+                        let first = luma(width, 0);
+                        let mut model: Vec<f32> = first.iter().map(|&v| f32::from(v)).collect();
+                        let (mut expected_model, mut mean, mut expected_mean) =
+                            (model.clone(), model.clone(), model.clone());
+                        let (mut yuyv_model, mut yuyv_mean) = (model.clone(), model.clone());
+                        let mut variance = vec![25.0f32; width];
+                        let (mut expected_variance, mut yuyv_variance) =
+                            (variance.clone(), variance.clone());
+                        for frame in 1..6 {
+                            let values = luma(width, frame);
+                            let packed = yuyv(&values);
+                            let mut dst = vec![7u8; width];
+                            update_average_row(
+                                RowLuma::Source(&values),
+                                &mut model,
+                                &mut dst,
+                                alpha,
+                                threshold,
+                            );
+                            let expected: Vec<u8> = values
+                                .iter()
+                                .zip(&mut expected_model)
+                                .map(|(&v, bg)| average_pixel(f32::from(v), bg, alpha, threshold))
+                                .collect();
+                            assert_eq!(dst, expected, "average {width} {alpha}");
+                            assert_eq!(bits(&model), bits(&expected_model));
+                            let mut dst = vec![7u8; width];
+                            update_average_row(
+                                RowLuma::Yuyv(&packed),
+                                &mut yuyv_model,
+                                &mut dst,
+                                alpha,
+                                threshold,
+                            );
+                            assert_eq!(dst, expected, "yuyv average {width} {alpha}");
+                            assert_eq!(bits(&yuyv_model), bits(&expected_model));
 
-                    // The in-place form reads the luma from the destination.
-                    let mut dst = values.clone();
-                    update_variance_row(
-                        RowLuma::InDestination,
-                        &mut mean,
-                        &mut variance,
-                        &mut dst,
-                        params,
-                    );
-                    let expected: Vec<u8> = values
-                        .iter()
-                        .zip(expected_mean.iter_mut().zip(&mut expected_variance))
-                        .map(|(&v, (m, var))| variance_pixel(f32::from(v), m, var, params))
-                        .collect();
-                    assert_eq!(dst, expected, "variance {width} {alpha}");
-                    assert_eq!(bits(&mean), bits(&expected_mean));
-                    assert_eq!(bits(&variance), bits(&expected_variance));
-                    let mut dst = vec![7u8; width];
-                    update_variance_row(
-                        RowLuma::Yuyv(&packed),
-                        &mut yuyv_mean,
-                        &mut yuyv_variance,
-                        &mut dst,
-                        params,
-                    );
-                    assert_eq!(dst, expected, "yuyv variance {width} {alpha}");
-                    assert_eq!(bits(&yuyv_mean), bits(&expected_mean));
-                    assert_eq!(bits(&yuyv_variance), bits(&expected_variance));
+                            // The in-place form reads the luma from the destination.
+                            let mut dst = values.clone();
+                            update_variance_row(
+                                RowLuma::InDestination,
+                                &mut mean,
+                                &mut variance,
+                                &mut dst,
+                                params,
+                            );
+                            let expected: Vec<u8> = values
+                                .iter()
+                                .zip(expected_mean.iter_mut().zip(&mut expected_variance))
+                                .map(|(&v, (m, var))| variance_pixel(f32::from(v), m, var, params))
+                                .collect();
+                            assert_eq!(dst, expected, "variance {width} {alpha}");
+                            assert_eq!(bits(&mean), bits(&expected_mean));
+                            assert_eq!(bits(&variance), bits(&expected_variance));
+                            let mut dst = vec![7u8; width];
+                            update_variance_row(
+                                RowLuma::Yuyv(&packed),
+                                &mut yuyv_mean,
+                                &mut yuyv_variance,
+                                &mut dst,
+                                params,
+                            );
+                            assert_eq!(dst, expected, "yuyv variance {width} {alpha}");
+                            assert_eq!(bits(&yuyv_mean), bits(&expected_mean));
+                            assert_eq!(bits(&yuyv_variance), bits(&expected_variance));
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 }

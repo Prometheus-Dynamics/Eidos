@@ -112,39 +112,118 @@ const BLENDS: [ColorBlend; 3] = [
 
 #[test]
 fn pattern_spans_match_scalar_span_kernels() {
-    for channels in CHANNELS {
-        let bpp = channels.bytes_per_pixel();
-        for color in colors() {
-            for blend in BLENDS {
-                let Some(vector) = vector_blend(color, blend) else {
-                    continue;
-                };
-                for width in widths() {
-                    let source = row_bytes(width * bpp + 5, width);
-                    let mut expected = source.clone();
-                    scalar_span(channels, color, blend, &mut expected[..width * bpp]);
-                    let mut actual = source.clone();
-                    pattern_span(
-                        PixelPattern::new(channels, color, vector),
-                        width,
-                        &mut actual,
-                    );
-                    assert_eq!(
-                        actual,
-                        expected,
-                        "{channels:?} {color:?} {} width={width}",
-                        blend_name(blend)
-                    );
+    crate::accel::conform_all(
+        &[
+            ("eidos.draw.draw_contours", daedalus_accel::Backend::Neon32),
+            ("eidos.draw.draw_contours", daedalus_accel::Backend::Rvv),
+            ("eidos.draw.draw_contours", daedalus_accel::Backend::Neon64),
+            ("eidos.draw.draw_contours", daedalus_accel::Backend::X86Avx2),
+            ("eidos.draw.draw_contours", daedalus_accel::Backend::X86Sse2),
+            (
+                "eidos.draw.draw_primitives",
+                daedalus_accel::Backend::Neon32,
+            ),
+            ("eidos.draw.draw_primitives", daedalus_accel::Backend::Rvv),
+            (
+                "eidos.draw.draw_primitives",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.draw.draw_primitives",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.draw.draw_primitives",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            ("eidos.draw.draw_pose_axes", daedalus_accel::Backend::Neon32),
+            ("eidos.draw.draw_pose_axes", daedalus_accel::Backend::Rvv),
+            ("eidos.draw.draw_pose_axes", daedalus_accel::Backend::Neon64),
+            (
+                "eidos.draw.draw_pose_axes",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.draw.draw_pose_axes",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            for channels in CHANNELS {
+                let bpp = channels.bytes_per_pixel();
+                for color in colors() {
+                    for blend in BLENDS {
+                        let Some(vector) = vector_blend(color, blend) else {
+                            continue;
+                        };
+                        for width in widths() {
+                            let source = row_bytes(width * bpp + 5, width);
+                            let mut expected = source.clone();
+                            scalar_span(channels, color, blend, &mut expected[..width * bpp]);
+                            let mut actual = source.clone();
+                            pattern_span(
+                                PixelPattern::new(channels, color, vector),
+                                width,
+                                &mut actual,
+                            );
+                            assert_eq!(
+                                actual,
+                                expected,
+                                "{channels:?} {color:?} {} width={width}",
+                                blend_name(blend)
+                            );
+                        }
+                    }
                 }
             }
-        }
-    }
+        },
+    );
 }
 
 #[test]
 fn masked_patterns_match_scalar_mask_kernels() {
     crate::accel::conform_all(
         &[
+            (
+                "eidos.draw.overlay_mask_replace",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.draw.overlay_mask_replace",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.draw.overlay_mask_replace",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.draw.overlay_mask_replace",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.draw.overlay_mask_replace",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            (
+                "eidos.draw.overlay_mask_source_over",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.draw.overlay_mask_source_over",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.draw.overlay_mask_source_over",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.draw.overlay_mask_source_over",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.draw.overlay_mask_source_over",
+                daedalus_accel::Backend::X86Sse2,
+            ),
             ("eidos.draw.overlay_mask", daedalus_accel::Backend::Neon32),
             ("eidos.draw.overlay_mask", daedalus_accel::Backend::Rvv),
             ("eidos.draw.overlay_mask", daedalus_accel::Backend::Neon64),
@@ -401,6 +480,11 @@ fn visible(frame: &eidos_core::FrameLease) -> Vec<Vec<u8>> {
 fn heat_and_label_maps_match_scalar_pixel_writes() {
     crate::accel::conform_all(
         &[
+            ("eidos.draw.draw_heat_map", daedalus_accel::Backend::Neon32),
+            ("eidos.draw.draw_heat_map", daedalus_accel::Backend::Rvv),
+            ("eidos.draw.draw_heat_map", daedalus_accel::Backend::Neon64),
+            ("eidos.draw.draw_heat_map", daedalus_accel::Backend::X86Avx2),
+            ("eidos.draw.draw_heat_map", daedalus_accel::Backend::X86Sse2),
             ("eidos.draw.draw_label_map", daedalus_accel::Backend::Neon32),
             ("eidos.draw.draw_label_map", daedalus_accel::Backend::Rvv),
             ("eidos.draw.draw_label_map", daedalus_accel::Backend::Neon64),

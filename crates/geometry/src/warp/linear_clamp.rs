@@ -802,13 +802,116 @@ mod tests {
 
     #[test]
     fn lane_samples_match_the_row_sampler_for_every_layout_and_tail() {
-        for math in [LinearMath::Float, LinearMath::FixedPoint] {
-            for padding in [0, 5] {
-                lane_samples_match::<1>(FixtureFormat::Grey, padding, math);
-                lane_samples_match::<3>(FixtureFormat::Rgb3, padding, math);
-                lane_samples_match::<4>(FixtureFormat::Rgba, padding, math);
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.remap_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.geometry.remap_linear", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.geometry.remap_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.remap_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.remap_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_fixed_point_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_fixed_point_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_fixed_point_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_fixed_point_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_fixed_point_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_compact_fixed_point_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_compact_fixed_point_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_compact_fixed_point_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_compact_fixed_point_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.remap_prepared_compact_fixed_point_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for math in [LinearMath::Float, LinearMath::FixedPoint] {
+                    for padding in [0, 5] {
+                        lane_samples_match::<1>(FixtureFormat::Grey, padding, math);
+                        lane_samples_match::<3>(FixtureFormat::Rgb3, padding, math);
+                        lane_samples_match::<4>(FixtureFormat::Rgba, padding, math);
+                    }
+                }
+            },
+        );
     }
 
     fn noise_frame(
@@ -1044,13 +1147,59 @@ mod tests {
 
     #[test]
     fn generated_affine_and_perspective_rows_match_the_row_sampler() {
-        for math in [LinearMath::Float, LinearMath::FixedPoint] {
-            for padding in [0, 3] {
-                generated_rows_match::<1>(FixtureFormat::Grey, padding, math);
-                generated_rows_match::<3>(FixtureFormat::Rgb3, padding, math);
-                generated_rows_match::<4>(FixtureFormat::Rgba, padding, math);
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.warp_affine_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.warp_perspective_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for math in [LinearMath::Float, LinearMath::FixedPoint] {
+                    for padding in [0, 3] {
+                        generated_rows_match::<1>(FixtureFormat::Grey, padding, math);
+                        generated_rows_match::<3>(FixtureFormat::Rgb3, padding, math);
+                        generated_rows_match::<4>(FixtureFormat::Rgba, padding, math);
+                    }
+                }
+            },
+        );
     }
 
     fn generated_rows_match<const BPP: usize>(

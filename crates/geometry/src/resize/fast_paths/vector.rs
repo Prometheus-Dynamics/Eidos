@@ -513,15 +513,38 @@ mod tests {
 
     #[test]
     fn area_half_rows_match_rounded_block_means() {
-        assert_area_means(1, area_half_row_luma);
-        assert_area_means(3, area_half_row_packed3);
-        assert_area_means(4, area_half_row_packed4);
-        let (row0, row1) = ([255u8; 192], [255u8; 192]);
-        let mut dst = [0u8; 96];
-        area_half_row_luma([&row0, &row1], &mut dst);
-        area_half_row_packed3([&row0, &row1], &mut dst);
-        area_half_row_packed4([&row0, &row1], &mut dst);
-        assert!(dst.iter().all(|&value| value == 255));
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.resize_area",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.geometry.resize_area", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.geometry.resize_area",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.resize_area",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.resize_area",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                assert_area_means(1, area_half_row_luma);
+                assert_area_means(3, area_half_row_packed3);
+                assert_area_means(4, area_half_row_packed4);
+                let (row0, row1) = ([255u8; 192], [255u8; 192]);
+                let mut dst = [0u8; 96];
+                area_half_row_luma([&row0, &row1], &mut dst);
+                area_half_row_packed3([&row0, &row1], &mut dst);
+                area_half_row_packed4([&row0, &row1], &mut dst);
+                assert!(dst.iter().all(|&value| value == 255));
+            },
+        );
     }
 
     /// The OpenCV 2x vertical step on horizontal quarter sums.
@@ -564,35 +587,110 @@ mod tests {
 
     #[test]
     fn linear_double_pairs_match_the_opencv_quarter_weights() {
-        assert_linear_double_pairs::<1>();
-        assert_linear_double_pairs::<3>();
-        assert_linear_double_pairs::<4>();
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.resize_linear",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.geometry.resize_linear", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.geometry.resize_linear",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.resize_linear",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.resize_linear",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                assert_linear_double_pairs::<1>();
+                assert_linear_double_pairs::<3>();
+                assert_linear_double_pairs::<4>();
+            },
+        );
     }
 
     #[test]
     fn nearest_half_rows_match_even_pixels() {
-        for width in widths() {
-            let src = pattern(6 * width, 5);
-            let mut dst = vec![0xa5; 3 * width];
-            nearest_half_row_packed3(&src, &mut dst);
-            for x in 0..width {
-                assert_eq!(
-                    &dst[3 * x..3 * x + 3],
-                    &src[6 * x..6 * x + 3],
-                    "width {width} pixel {x}"
-                );
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for width in widths() {
+                    let src = pattern(6 * width, 5);
+                    let mut dst = vec![0xa5; 3 * width];
+                    nearest_half_row_packed3(&src, &mut dst);
+                    for x in 0..width {
+                        assert_eq!(
+                            &dst[3 * x..3 * x + 3],
+                            &src[6 * x..6 * x + 3],
+                            "width {width} pixel {x}"
+                        );
+                    }
+                }
+            },
+        );
     }
 
     #[test]
     fn nearest_quarter_rows_match_every_fourth_byte() {
-        for width in widths() {
-            let src = pattern(4 * width, 2);
-            let mut dst = vec![0xa5; width];
-            nearest_quarter_row_luma(&src, &mut dst);
-            let expected: Vec<u8> = src.iter().step_by(4).copied().collect();
-            assert_eq!(dst, expected, "width {width}");
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for width in widths() {
+                    let src = pattern(4 * width, 2);
+                    let mut dst = vec![0xa5; width];
+                    nearest_quarter_row_luma(&src, &mut dst);
+                    let expected: Vec<u8> = src.iter().step_by(4).copied().collect();
+                    assert_eq!(dst, expected, "width {width}");
+                }
+            },
+        );
     }
 }
