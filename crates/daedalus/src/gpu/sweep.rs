@@ -1394,7 +1394,7 @@ impl GpuSweep {
             .queue
             .write_buffer(&rays_buffer, 0, &level.rays_bytes);
         super::audit::copied(
-            super::audit::Copy::WriteBuffer,
+            super::audit::CopyKind::WriteBuffer,
             concat!(file!(), ":", line!()),
             (level.rays_bytes.len()) as u64,
             Some(audit_t0),
@@ -2277,7 +2277,7 @@ impl GpuSweep {
             let audit_t1 = std::time::Instant::now();
             gpu.queue.write_buffer(&rays_buffer, 0, &level.rays_bytes);
             super::audit::copied(
-                super::audit::Copy::WriteBuffer,
+                super::audit::CopyKind::WriteBuffer,
                 concat!(file!(), ":", line!()),
                 (level.rays_bytes.len()) as u64,
                 Some(audit_t1),
@@ -2302,7 +2302,7 @@ impl GpuSweep {
                 .write(&image[..n])
                 .map_err(|e| format!("GPU grey upload: {e}"))?;
                 super::audit::copied(
-                    super::audit::Copy::WriteTexture,
+                    super::audit::CopyKind::WriteTexture,
                     concat!(file!(), ":", line!()),
                     (n) as u64,
                     Some(audit_t2),
@@ -2322,7 +2322,7 @@ impl GpuSweep {
             let audit_t3 = std::time::Instant::now();
             gpu.queue.write_buffer(&grey, 0, &level.grey_scratch);
             super::audit::copied(
-                super::audit::Copy::WriteBuffer,
+                super::audit::CopyKind::WriteBuffer,
                 concat!(file!(), ":", line!()),
                 (level.grey_scratch.len()) as u64,
                 Some(audit_t3),
@@ -2374,7 +2374,7 @@ impl GpuSweep {
         gpu.queue
             .write_buffer(&camera_buffer, 0, &f32_bytes(&camera));
         super::audit::copied(
-            super::audit::Copy::WriteBuffer,
+            super::audit::CopyKind::WriteBuffer,
             concat!(file!(), ":", line!()),
             (camera.len() * 4) as u64,
             Some(audit_t4),
@@ -2432,7 +2432,7 @@ impl GpuSweep {
             let audit_t5 = std::time::Instant::now();
             gpu.queue.write_buffer(buffer, 0, bytes);
             super::audit::copied(
-                super::audit::Copy::WriteBuffer,
+                super::audit::CopyKind::WriteBuffer,
                 concat!(file!(), ":", line!()),
                 (bytes.len()) as u64,
                 Some(audit_t5),
@@ -2475,7 +2475,7 @@ impl GpuSweep {
                     .write(0, bytes)
                     .map_err(|e| format!("GPU sweep params: {e}"))?;
                 super::audit::copied(
-                    super::audit::Copy::WriteBuffer,
+                    super::audit::CopyKind::WriteBuffer,
                     concat!(file!(), ":", line!()),
                     (bytes.len()) as u64,
                     Some(audit_t6),
@@ -2594,7 +2594,7 @@ impl GpuSweep {
         let audit_t7 = std::time::Instant::now();
         self.gpu.queue.write_buffer(&buffer, 0, &bytes);
         super::audit::copied(
-            super::audit::Copy::WriteBuffer,
+            super::audit::CopyKind::WriteBuffer,
             concat!(file!(), ":", line!()),
             (bytes.len()) as u64,
             Some(audit_t7),
@@ -2606,7 +2606,7 @@ impl GpuSweep {
                 .write(&tight)
                 .map_err(|e| format!("GPU band upload: {e}"))?;
             super::audit::copied(
-                super::audit::Copy::WriteTexture,
+                super::audit::CopyKind::WriteTexture,
                 concat!(file!(), ":", line!()),
                 (tight.len()) as u64,
                 Some(audit_t8),
@@ -2638,7 +2638,7 @@ impl GpuSweep {
                     .write(atlas, &rects)
                     .map_err(|e| format!("GPU sweep rects: {e}"))?;
                 super::audit::copied(
-                    super::audit::Copy::WriteBuffer,
+                    super::audit::CopyKind::WriteBuffer,
                     concat!(file!(), ":", line!()),
                     (std::mem::size_of_val(&rects[..])) as u64,
                     Some(audit_t9),
@@ -2708,7 +2708,7 @@ impl GpuSweep {
             write_rows(&self.gpu.queue, level.frag.grids[f].tex(), &bytes)
                 .map_err(|e| format!("GPU grid upload: {e}"))?;
             super::audit::copied(
-                super::audit::Copy::WriteTexture,
+                super::audit::CopyKind::WriteTexture,
                 concat!(file!(), ":", line!()),
                 (bytes.len()) as u64,
                 Some(audit_t10),
@@ -2718,7 +2718,7 @@ impl GpuSweep {
             let audit_t11 = std::time::Instant::now();
             self.gpu.queue.write_buffer(&buffer, 0, &bytes);
             super::audit::copied(
-                super::audit::Copy::WriteBuffer,
+                super::audit::CopyKind::WriteBuffer,
                 concat!(file!(), ":", line!()),
                 (bytes.len()) as u64,
                 Some(audit_t11),
@@ -2796,7 +2796,7 @@ impl GpuSweep {
                 write_rows(&self.gpu.queue, level.frag.grids[f].tex(), bytes)
                     .map_err(|e| format!("GPU grid upload: {e}"))?;
                 super::audit::copied(
-                    super::audit::Copy::WriteTexture,
+                    super::audit::CopyKind::WriteTexture,
                     concat!(file!(), ":", line!()),
                     (bytes.len()) as u64,
                     Some(audit_t12),
@@ -2806,7 +2806,7 @@ impl GpuSweep {
                 let audit_t13 = std::time::Instant::now();
                 self.gpu.queue.write_buffer(&buffer, 0, bytes);
                 super::audit::copied(
-                    super::audit::Copy::WriteBuffer,
+                    super::audit::CopyKind::WriteBuffer,
                     concat!(file!(), ":", line!()),
                     (bytes.len()) as u64,
                     Some(audit_t13),
@@ -3007,7 +3007,7 @@ impl GpuSweep {
                         },
                     );
                     super::audit::copied(
-                        super::audit::Copy::GpuCopy,
+                        super::audit::CopyKind::GpuCopy,
                         concat!(file!(), ":", line!()),
                         (dims.cost_row * 4 * dims.atlas().1) as u64,
                         Some(audit_t14),

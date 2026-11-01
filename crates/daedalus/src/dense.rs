@@ -1393,6 +1393,11 @@ impl DenseMapper {
         self.gpu_ms
     }
 
+    /// The GPU setup's time, ms (0 until it ran, and on the CPU).
+    pub fn setup_ms(&self) -> f64 {
+        self.setup_ms
+    }
+
     /// Records where the sweep was asked to run and could not (the CPU
     /// fallbacks of [`BackendStatus`]); the sweep stays on the CPU.
     pub fn set_backend_status(&mut self, status: BackendStatus) {
@@ -2500,8 +2505,10 @@ impl DenseMapper {
             load.words.clear();
             load.words.extend(
                 bytes[from..to]
-                    .chunks_exact(4)
-                    .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])),
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|w| u32::from_le_bytes(*w)),
             );
             if e < blocks {
                 self.volume

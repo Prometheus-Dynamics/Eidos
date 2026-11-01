@@ -122,7 +122,7 @@ pub(crate) fn first_use(label: &dyn std::fmt::Display, since: Instant) {
 
 /// One kind of copy the GPU dense path makes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum Copy {
+pub(crate) enum CopyKind {
     /// A CPU copy into a scratch vector before an upload (`grey_scratch`,
     /// packed rect lists).
     CpuScratch,
@@ -138,11 +138,14 @@ pub(crate) enum Copy {
     Readback,
 }
 
-static COPIES: Mutex<Vec<(Copy, &'static str, u64, u64, f64)>> = Mutex::new(Vec::new());
+/// Per kind and site: copies, bytes, CPU ms.
+type CopyRow = (CopyKind, &'static str, u64, u64, f64);
+
+static COPIES: Mutex<Vec<CopyRow>> = Mutex::new(Vec::new());
 
 /// Adds one copy of `bytes` (made in `since..now` on the CPU) to the
 /// report (audit on).
-pub(crate) fn copied(kind: Copy, site: &'static str, bytes: u64, since: Option<Instant>) {
+pub(crate) fn copied(kind: CopyKind, site: &'static str, bytes: u64, since: Option<Instant>) {
     if !on() {
         return;
     }

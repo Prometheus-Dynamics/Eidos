@@ -49,7 +49,7 @@ impl Readback {
             .start_read(offset, len as u64)
             .map_err(|e| format!("GPU readback: {e}"))?;
         super::audit::copied(
-            super::audit::Copy::Readback,
+            super::audit::CopyKind::Readback,
             concat!(file!(), ":", line!()),
             (len) as u64,
             Some(audit_t0),
@@ -67,7 +67,7 @@ impl Readback {
             && let Some(result) = readback.try_read_into(&mut self.bytes)
         {
             super::audit::copied(
-                super::audit::Copy::CpuScratch,
+                super::audit::CopyKind::CpuScratch,
                 "readback copy out of the mapping",
                 self.bytes.len() as u64,
                 None,

@@ -508,7 +508,7 @@ impl GpuTsdf {
             .write(0, &self.scratch)
             .map_err(|e| format!("GPU image upload: {e}"))?;
         super::audit::copied(
-            super::audit::Copy::WriteBuffer,
+            super::audit::CopyKind::WriteBuffer,
             concat!(file!(), ":", line!()),
             (self.scratch.len()) as u64,
             Some(audit_t0),
@@ -533,7 +533,7 @@ impl GpuTsdf {
             .write(0, &self.scratch)
             .map_err(|e| format!("GPU grey upload: {e}"))?;
         super::audit::copied(
-            super::audit::Copy::WriteBuffer,
+            super::audit::CopyKind::WriteBuffer,
             concat!(file!(), ":", line!()),
             (self.scratch.len()) as u64,
             Some(audit_t1),
@@ -667,7 +667,7 @@ impl GpuTsdf {
             .write(0, &self.scratch)
             .map_err(|e| format!("GPU visit upload: {e}"))?;
         super::audit::copied(
-            super::audit::Copy::WriteBuffer,
+            super::audit::CopyKind::WriteBuffer,
             concat!(file!(), ":", line!()),
             (self.scratch.len()) as u64,
             Some(audit_t2),
@@ -699,7 +699,7 @@ impl GpuTsdf {
             .write(0, &self.scratch)
             .map_err(|e| format!("GPU bounds upload: {e}"))?;
         super::audit::copied(
-            super::audit::Copy::WriteBuffer,
+            super::audit::CopyKind::WriteBuffer,
             concat!(file!(), ":", line!()),
             (self.scratch.len()) as u64,
             Some(audit_t3),
@@ -773,7 +773,7 @@ impl GpuTsdf {
         gpu.queue
             .write_buffer(&self.params, 0, &super::invert::words_bytes(&words));
         super::audit::copied(
-            super::audit::Copy::WriteBuffer,
+            super::audit::CopyKind::WriteBuffer,
             concat!(file!(), ":", line!()),
             (words.len() * 4) as u64,
             Some(audit_t4),
@@ -790,7 +790,7 @@ impl GpuTsdf {
                     .write(0, &params)
                     .map_err(|e| format!("GPU TSDF params: {e}"))?;
                 super::audit::copied(
-                    super::audit::Copy::WriteBuffer,
+                    super::audit::CopyKind::WriteBuffer,
                     concat!(file!(), ":", line!()),
                     (params.len()) as u64,
                     Some(audit_t5),
@@ -867,7 +867,7 @@ impl GpuTsdf {
                         )
                         .map_err(|e| format!("GPU TSDF slots: {e}"))?;
                     super::audit::copied(
-                        super::audit::Copy::WriteBuffer,
+                        super::audit::CopyKind::WriteBuffer,
                         concat!(file!(), ":", line!()),
                         ((hi + 1 - lo) * 4) as u64,
                         Some(audit_t6),
@@ -876,7 +876,7 @@ impl GpuTsdf {
                     let audit_t7 = std::time::Instant::now();
                     update_rects.write(scratch.size(), &update).map_err(err)?;
                     super::audit::copied(
-                        super::audit::Copy::WriteBuffer,
+                        super::audit::CopyKind::WriteBuffer,
                         concat!(file!(), ":", line!()),
                         (std::mem::size_of_val(&update[..])) as u64,
                         Some(audit_t7),
@@ -885,7 +885,7 @@ impl GpuTsdf {
                     let audit_t8 = std::time::Instant::now();
                     copy_rects.write(texture.size(), &copy).map_err(err)?;
                     super::audit::copied(
-                        super::audit::Copy::WriteBuffer,
+                        super::audit::CopyKind::WriteBuffer,
                         concat!(file!(), ":", line!()),
                         (std::mem::size_of_val(&copy[..])) as u64,
                         Some(audit_t8),
@@ -923,9 +923,9 @@ impl GpuTsdf {
                         &super::invert::words_bytes(&[first as u32, count as u32, 0, 0]),
                     );
                     super::audit::copied(
-                        super::audit::Copy::WriteBuffer,
+                        super::audit::CopyKind::WriteBuffer,
                         concat!(file!(), ":", line!()),
-                        (16) as u64,
+                        16,
                         Some(audit_t9),
                     );
                     let group = gpu.bind_at(
@@ -1091,7 +1091,7 @@ impl GpuTsdf {
         list.write(0, &self.scratch)
             .map_err(|e| format!("GPU list upload: {e}"))?;
         super::audit::copied(
-            super::audit::Copy::WriteBuffer,
+            super::audit::CopyKind::WriteBuffer,
             concat!(file!(), ":", line!()),
             (self.scratch.len()) as u64,
             Some(audit_t10),
@@ -1186,7 +1186,7 @@ impl GpuTsdf {
         match readback.wait() {
             super::ReadState::Ready => {
                 super::audit::copied(
-                    super::audit::Copy::CpuScratch,
+                    super::audit::CopyKind::CpuScratch,
                     "tsdf gather to_vec",
                     readback.bytes().len() as u64,
                     None,
