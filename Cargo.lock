@@ -810,6 +810,7 @@ dependencies = [
 name = "eidos-frame"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel",
  "eidos-core",
  "rayon",
  "smallvec",

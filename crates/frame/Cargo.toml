@@ -15,6 +15,10 @@ smallvec.workspace = true
 styx-core.workspace = true
 wide = { workspace = true, optional = true }
 
+[dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
+
 [features]
 default = ["std"]
 std = ["eidos-core/std"]
