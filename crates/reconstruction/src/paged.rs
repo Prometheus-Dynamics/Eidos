@@ -81,6 +81,12 @@ impl<T: Copy> Paged<T> {
         self.len += BLOCK_VOXELS;
     }
 
+    /// Room for `blocks` blocks' page table without growing it.
+    pub(crate) fn reserve_blocks(&mut self, blocks: usize) {
+        let pages = (blocks * BLOCK_VOXELS).div_ceil(self.page_len());
+        self.pages.reserve(pages.saturating_sub(self.pages.len()));
+    }
+
     /// Drops every page (a lazy store's voxels, once read).
     pub(crate) fn drop_pages(&mut self) {
         self.pages.fill(None);

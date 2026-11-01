@@ -11,10 +11,25 @@
 //! about the same on both paths (70-78 ms against 88 ms on the CM5).
 //!
 //! This says nothing of the tick tail, which only a board A/B can tell.
+//!
+//! Two steps, two costs. [`probe`] decides the backend on the node's setup
+//! tick with one variant only, the stored one or the device class's: it
+//! compiles nothing the GPU path would not. [`choose_variant`] compiles and
+//! times the others, seconds or a minute cold, so it never runs in a tick: a
+//! consumer calls it (or `gpu_probe --mode dense-variants`) once per device
+//! outside its real-time path, and the node reads what it stored.
+//!
+//! Every measure is repeated: repeats further apart than [`NOISE_RATIO`] (a
+//! job beside it on the GPU or the core) still decide this run, but are not
+//! stored. A stored CPU pick lasts [`CPU_PICK_SECS`], then is measured again;
+//! a new driver or new kernels change the key.
 
 use std::time::Instant;
 
-use eidos_calibration::{CameraCalibration, Se3Transform, Translation3, se3_identity};
+use eidos_calibration::{
+    CameraCalibration, CameraIntrinsics, DistortionCoefficients, LensModel, Se3Transform,
+    Translation3, se3_identity,
+};
 use eidos_depth::{DepthMap, PlaneFill, PlaneFillConfig, PlaneSweep, PlaneSweepConfig, SweepView};
 use eidos_frame::BorrowedLuma;
 use eidos_reconstruction::{DepthImage, TsdfIntegrator, TsdfVolume};
@@ -32,6 +47,13 @@ const RATE_TOLERANCE: f64 = 0.9;
 /// The frame period assumed for the tick budget's share of the core: the
 /// first tick has seen one frame only.
 const NOMINAL_FRAME_MS: f64 = 8.333;
+
+/// Timed repeats of each measure.
+const REPEATS: usize = 3;
+/// Repeats further apart than this (longest over shortest) are noise.
+const NOISE_RATIO: f64 = 1.5;
+/// How long a stored choice of the CPU lasts (a week), seconds.
+const CPU_PICK_SECS: u64 = 7 * 24 * 3600;
 
 /// A GPU variant (each gives the same output).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +127,8 @@ pub fn core_share(budget_ms: f64) -> f64 {
 pub struct ProbeResult {
     pub times: ProbeTimes,
     pub variant: GpuVariant,
+    /// The repeats disagreed: it decides this run and is not stored.
+    pub noisy: bool,
 }
 
 impl ProbeResult {
@@ -113,7 +137,7 @@ impl ProbeResult {
         let t = &self.times;
         let (cpu, gpu) = t.rates(share);
         format!(
-            "probe: t_cpu {:.1} ms (sweep {:.1}, fill {:.1}, integrate {:.1}), t_gpu {:.1} ms (sweep {:.1}, update {:.1}), v_gpu {:.1} ms (sweep {:.1}, fill, walk {:.1}), share {share:.3}, rate cpu {cpu:.2} gpu {gpu:.2} keyframes/s, variant {:?} {:?} pack {}",
+            "probe: t_cpu {:.1} ms (sweep {:.1}, fill {:.1}, integrate {:.1}), t_gpu {:.1} ms (sweep {:.1}, update {:.1}), v_gpu {:.1} ms (sweep {:.1}, fill, walk {:.1}), share {share:.3}, rate cpu {cpu:.2} gpu {gpu:.2} keyframes/s, variant {:?} {:?} pack {}{}",
             t.t_cpu(),
             t.cpu_sweep_ms,
             t.fill_ms,
@@ -127,6 +151,11 @@ impl ProbeResult {
             self.variant.form,
             self.variant.sgm,
             self.variant.pack,
+            if self.noisy {
+                ", noisy repeats: not stored"
+            } else {
+                ""
+            },
         )
     }
 
@@ -179,6 +208,7 @@ impl ProbeResult {
                 },
                 pack: *pack as usize,
             },
+            noisy: false,
         })
     }
 }
@@ -200,22 +230,97 @@ fn cache_key(gpu: &GpuDevice, config: &PlaneSweepConfig, size: (usize, usize)) -
     )
 }
 
-/// The stored probe at `path` for `key`, if any.
-fn load(path: &std::path::Path, key: &str) -> Option<ProbeResult> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let (stored, values) = text.split_once('\n')?;
-    (stored == key)
-        .then(|| ProbeResult::from_text(values))
-        .flatten()
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
-/// The probe of this device: the stored one under `dir`, else measured (and
-/// stored there). `grey` is a frame at sweep size, `calibration` its camera,
-/// `integrator` and `volume` the node's (the update runs on scratch copies).
+/// Stored text under `key`: `(values, stored at)`.
+fn load(path: &std::path::Path, key: &str) -> Option<(String, u64)> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let mut lines = text.lines();
+    if lines.next()? != key {
+        return None;
+    }
+    let at = lines.next()?.parse().ok()?;
+    Some((lines.next()?.to_string(), at))
+}
+
+/// Stores `values` under `key`. A probe not stored is measured again next
+/// start: nothing depends on it.
+fn store(path: &std::path::Path, key: &str, values: &str) {
+    let _ = std::fs::write(path, format!("{key}\n{}\n{values}\n", now_secs()));
+}
+
+/// The longest over the shortest of `values`.
+fn spread(values: &[f64]) -> f64 {
+    let (lo, hi) = values
+        .iter()
+        .fold((f64::INFINITY, 0.0f64), |(l, h), &v| (l.min(v), h.max(v)));
+    if lo > 0.0 { hi / lo } else { 1.0 }
+}
+
+fn shortest(values: &[f64]) -> f64 {
+    values.iter().copied().fold(f64::INFINITY, f64::min)
+}
+
+/// The device class's variant.
+fn class_variant(gpu: &GpuDevice) -> GpuVariant {
+    GpuVariant {
+        form: SweepForm::for_device(gpu),
+        sgm: SgmKernel::for_device(gpu),
+        pack: 4,
+    }
+}
+
+/// The variant [`choose_variant`] stored beside the pipeline cache file `cache`
+/// for this device, else the class's.
+fn stored_variant(
+    gpu: &GpuDevice,
+    cache: Option<&std::path::Path>,
+    config: &PlaneSweepConfig,
+    size: (usize, usize),
+) -> GpuVariant {
+    let key = cache_key(gpu, config, size);
+    cache
+        .and_then(|c| load(&c.with_extension("eidos-variants"), &key))
+        .and_then(|(values, _)| {
+            let [form, sgm, pack] = values
+                .split_whitespace()
+                .map(str::parse)
+                .collect::<Result<Vec<usize>, _>>()
+                .ok()?[..]
+            else {
+                return None;
+            };
+            Some(GpuVariant {
+                form: if form == 1 {
+                    SweepForm::Compute
+                } else {
+                    SweepForm::Fragment
+                },
+                sgm: if sgm == 1 {
+                    SgmKernel::Lines
+                } else {
+                    SgmKernel::Lanes
+                },
+                pack,
+            })
+        })
+        .unwrap_or_else(|| class_variant(gpu))
+}
+
+/// The probe of this device for the node's setup: the one stored beside the
+/// pipeline cache file `cache` (Daedalus's `pipeline_cache_path_for`; a pick of the CPU only while it is young), else measured, and stored when
+/// its repeats agree. `share` is the core's share the rule is judged at, `grey`
+/// a frame at sweep size, `calibration` its camera, `integrator` and `volume`
+/// the node's (the update runs on scratch copies).
 #[allow(clippy::too_many_arguments)]
 pub fn probe(
     gpu: &GpuDevice,
-    dir: Option<&std::path::Path>,
+    cache: Option<&std::path::Path>,
+    share: f64,
     config: &PlaneSweepConfig,
     calibration: &CameraCalibration,
     grey: &[u8],
@@ -224,46 +329,163 @@ pub fn probe(
     volume: &TsdfVolume,
 ) -> Result<ProbeResult, String> {
     let key = cache_key(gpu, config, size);
-    let path = dir.map(|d| d.join("eidos-dense-probe.txt"));
-    if let Some(found) = path.as_deref().and_then(|p| load(p, &key)) {
+    let path = cache.map(|c| c.with_extension("eidos-backends"));
+    if let Some((values, at)) = path.as_deref().and_then(|p| load(p, &key))
+        && let Some(found) = ProbeResult::from_text(&values)
+        && (found.times.prefers_gpu(share) || now_secs().saturating_sub(at) < CPU_PICK_SECS)
+    {
         return Ok(found);
     }
-    let result = measure(gpu, config, calibration, grey, size, integrator, volume)?;
-    if let Some(path) = path {
-        // A probe not stored is measured again next start: nothing depends on it.
-        let _ = std::fs::write(path, format!("{key}\n{}", result.to_text()));
+    let variant = stored_variant(gpu, cache, config, size);
+    let result = measure(
+        gpu,
+        config,
+        variant,
+        calibration,
+        grey,
+        size,
+        integrator,
+        volume,
+    )?;
+    if let Some(path) = path
+        && !result.noisy
+    {
+        store(&path, &key, result.to_text().trim());
     }
     Ok(result)
 }
 
-/// A GPU sweep of the probe's planes: submit to ready, and the vision core's
-/// time in it.
-fn gpu_sweep_once(
+/// The fastest of the device's variants by a sweep's submit to ready, greedy
+/// from its class's: the other form, the other aggregation, 16 planes a cell.
+/// Stored beside the pipeline cache file `cache` when the winner's repeats
+/// agree; returns it and whether they did. This
+/// compiles every variant (a minute cold is possible), so it never runs in a
+/// tick: call it once per device outside the real-time path.
+pub fn choose_variant(
+    gpu: &GpuDevice,
+    cache: Option<&std::path::Path>,
+    config: &PlaneSweepConfig,
+    size: (usize, usize),
+) -> Result<(GpuVariant, bool), String> {
+    let (w, h) = size;
+    // Any texture will do: the kernels' cost does not read the scene's.
+    let grey: Vec<u8> = (0..w * h)
+        .map(|i| ((i as u32).wrapping_mul(2_654_435_761) >> 24) as u8)
+        .collect();
+    let calibration = CameraCalibration {
+        intrinsics: CameraIntrinsics {
+            fx: w as f64,
+            fy: w as f64,
+            cx: w as f64 / 2.0,
+            cy: h as f64 / 2.0,
+            skew: 0.0,
+        },
+        distortion: DistortionCoefficients::default(),
+        undistort_iters: 8,
+        lens_model: LensModel::Pinhole,
+    };
+    let config = PlaneSweepConfig {
+        planes: PROBE_PLANES,
+        ..*config
+    };
+    let e = |e: eidos_core::EidosError| format!("{e:?}");
+    let view = |x: f64| -> Result<SweepView<'_>, String> {
+        Ok(SweepView {
+            image: BorrowedLuma::tight_grey(&grey, w, h).map_err(e)?,
+            reference_from_camera: Se3Transform {
+                translation: Translation3 { x, y: 0.0, z: 0.0 },
+                ..se3_identity()
+            },
+        })
+    };
+    let (reference, neighbours) = (view(0.0)?, [view(0.05)?, view(-0.05)?]);
+    let run = |v: GpuVariant| gpu_sweeps(gpu, config, v, &calibration, reference, &neighbours);
+    let mut variant = class_variant(gpu);
+    let (mut best, _) = run(variant)?;
+    let other_form = match variant.form {
+        SweepForm::Fragment => SweepForm::Compute,
+        SweepForm::Compute => SweepForm::Fragment,
+    };
+    let other_sgm = match variant.sgm {
+        SgmKernel::Lines => SgmKernel::Lanes,
+        SgmKernel::Lanes => SgmKernel::Lines,
+    };
+    for change in 0..3 {
+        let candidate = match change {
+            0 => GpuVariant {
+                form: other_form,
+                ..variant
+            },
+            1 => GpuVariant {
+                sgm: other_sgm,
+                ..variant
+            },
+            _ if variant.form == SweepForm::Fragment => GpuVariant {
+                pack: 16,
+                ..variant
+            },
+            _ => continue,
+        };
+        // A variant the device cannot build just loses.
+        if let Ok((ms, _)) = run(candidate)
+            && shortest(&ms) < shortest(&best)
+        {
+            variant = candidate;
+            best = ms;
+        }
+    }
+    let agreed = spread(&best) <= NOISE_RATIO;
+    if let Some(cache) = cache
+        && agreed
+    {
+        store(
+            &cache.with_extension("eidos-variants"),
+            &cache_key(gpu, &config, size),
+            &format!(
+                "{} {} {}",
+                u8::from(variant.form == SweepForm::Compute),
+                u8::from(variant.sgm == SgmKernel::Lines),
+                variant.pack
+            ),
+        );
+    }
+    Ok((variant, agreed))
+}
+
+/// [`REPEATS`] GPU sweeps of the probe's planes, after one that builds the
+/// kernels (a cold compile can be seconds) and touches the buffers: each one's
+/// submit to ready and the vision core's time in it.
+fn gpu_sweeps(
     gpu: &GpuDevice,
     config: PlaneSweepConfig,
     variant: GpuVariant,
     calibration: &CameraCalibration,
     reference: SweepView<'_>,
     neighbours: &[SweepView<'_>],
-) -> Result<(f64, f64), String> {
+) -> Result<(Vec<f64>, Vec<f64>), String> {
     let mut sweep = GpuSweep::with_variant(gpu, config, variant)?;
-    // Twice, the second timed: the first builds the kernels it needs (a cold
-    // pipeline compile can be seconds) and touches its buffers.
-    for _ in 0..2 {
+    let (mut ms, mut core) = (Vec::new(), Vec::new());
+    for run in 0..=REPEATS {
         sweep.submit(calibration, reference, neighbours, None)?;
         sweep.wait()?;
         let mut map = DepthMap::new();
         sweep
             .take(&mut map)
             .ok_or("the probe's GPU sweep gave nothing")??;
+        if run > 0 {
+            let cost = sweep.cost();
+            ms.push(cost.gpu_ms);
+            core.push(cost.cpu_ms);
+        }
     }
-    let cost = sweep.cost();
-    Ok((cost.gpu_ms, cost.cpu_ms))
+    Ok((ms, core))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn measure(
     gpu: &GpuDevice,
     config: &PlaneSweepConfig,
+    variant: GpuVariant,
     calibration: &CameraCalibration,
     grey: &[u8],
     (w, h): (usize, usize),
@@ -291,10 +513,13 @@ fn measure(
     // The CPU path's sweep and fill.
     let mut map = DepthMap::new();
     let mut cpu = PlaneSweep::new(config);
-    let tick = Instant::now();
-    cpu.compute(calibration, reference, &neighbours, &mut map)
-        .map_err(e)?;
-    let cpu_sweep_ms = tick.elapsed().as_secs_f64() * 1e3;
+    let mut cpu_sweeps = Vec::new();
+    for _ in 0..REPEATS {
+        let tick = Instant::now();
+        cpu.compute(calibration, reference, &neighbours, &mut map)
+            .map_err(e)?;
+        cpu_sweeps.push(tick.elapsed().as_secs_f64() * 1e3);
+    }
     let mut filler = PlaneFill::new(PlaneFillConfig::default());
     let tick = Instant::now();
     filler
@@ -308,56 +533,8 @@ fn measure(
         .map_err(e)?;
     let fill_ms = tick.elapsed().as_secs_f64() * 1e3;
 
-    // The variants, greedy: from the device's class, the other form, then
-    // the other aggregation, then the packed atlases, each kept if faster.
-    let mut variant = GpuVariant {
-        form: SweepForm::for_device(gpu),
-        sgm: SgmKernel::for_device(gpu),
-        pack: 4,
-    };
-    let run = |v: GpuVariant| gpu_sweep_once(gpu, config, v, calibration, reference, &neighbours);
-    let (mut gpu_sweep_ms, mut gpu_sweep_core_ms) = run(variant)?;
-    let other_form = match variant.form {
-        SweepForm::Fragment => SweepForm::Compute,
-        SweepForm::Compute => SweepForm::Fragment,
-    };
-    let other_sgm = match variant.sgm {
-        SgmKernel::Lines => SgmKernel::Lanes,
-        SgmKernel::Lanes => SgmKernel::Lines,
-    };
-    for change in 0..3 {
-        let candidate = match change {
-            0 => GpuVariant {
-                form: other_form,
-                ..variant
-            },
-            1 => GpuVariant {
-                sgm: other_sgm,
-                ..variant
-            },
-            _ if variant.form == SweepForm::Fragment => GpuVariant {
-                pack: 16,
-                ..variant
-            },
-            _ => continue,
-        };
-        // A variant the device cannot build just loses.
-        if let Ok((ms, core)) = run(candidate)
-            && ms < gpu_sweep_ms
-        {
-            variant = candidate;
-            gpu_sweep_ms = ms;
-            gpu_sweep_core_ms = core;
-        }
-    }
-
-    // The winner again, the shortest kept: another job on the GPU or the core
-    // during one run must not decide the backend for good.
-    for _ in 0..2 {
-        let (ms, core) = run(variant)?;
-        gpu_sweep_ms = gpu_sweep_ms.min(ms);
-        gpu_sweep_core_ms = gpu_sweep_core_ms.min(core);
-    }
+    let (gpu_ms, core_ms) = gpu_sweeps(gpu, config, variant, calibration, reference, &neighbours)?;
+    let noisy = spread(&cpu_sweeps) > NOISE_RATIO || spread(&gpu_ms) > NOISE_RATIO;
 
     // The update: a scattered depth (a depth per 8-pixel tile, so it visits
     // about as many blocks as a real keyframe) through the walk, the GPU and
@@ -411,13 +588,14 @@ fn measure(
     let cpu_integrate_ms = tick.elapsed().as_secs_f64() * 1e3 * scale;
 
     Ok(ProbeResult {
+        noisy,
         times: ProbeTimes {
-            cpu_sweep_ms,
+            cpu_sweep_ms: shortest(&cpu_sweeps),
             cpu_integrate_ms,
             fill_ms,
-            gpu_sweep_ms,
+            gpu_sweep_ms: shortest(&gpu_ms),
             gpu_update_ms: update_ms * scale,
-            gpu_sweep_core_ms,
+            gpu_sweep_core_ms: shortest(&core_ms),
             gpu_walk_ms: walk_ms * scale,
         },
         variant,
@@ -451,6 +629,26 @@ mod tests {
     }
 
     #[test]
+    fn repeats_far_apart_are_noise() {
+        assert!(spread(&[10.0, 11.0, 12.0]) <= NOISE_RATIO);
+        // Another job on the GPU for one repeat: not stored.
+        assert!(spread(&[11.0, 971.0, 12.0]) > NOISE_RATIO);
+    }
+
+    #[test]
+    fn a_stored_entry_is_of_its_key() {
+        let dir = std::env::temp_dir().join(format!("eidos-probe-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let path = dir.join("entry.txt");
+        store(&path, "key", "1 2 3");
+        let (values, at) = load(&path, "key").expect("stored");
+        assert_eq!(values, "1 2 3");
+        assert!(now_secs() - at < 60);
+        assert!(load(&path, "another driver").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_stored_probe_reads_back() {
         let result = ProbeResult {
             times: times(1.5, 2.5, 3.5),
@@ -459,6 +657,7 @@ mod tests {
                 sgm: SgmKernel::Lines,
                 pack: 4,
             },
+            noisy: false,
         };
         assert_eq!(ProbeResult::from_text(&result.to_text()), Some(result));
         assert_eq!(ProbeResult::from_text("1 2 3"), None);

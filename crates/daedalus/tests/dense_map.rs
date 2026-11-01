@@ -1254,3 +1254,71 @@ fn the_gpu_sweep_builds_the_cpu_volume() {
     assert!(polled.keyframes() >= 1, "no keyframe finished");
     assert_eq!(polled.dropped_keyframes(), 0);
 }
+
+/// `Auto`'s fallback (`gpu` feature, an adapter): from a measurement the GPU
+/// cannot hold, three keyframes send the sweep to the CPU; the keyframes go
+/// on, the status says so, and the volume leaves the GPU at the next freeze.
+#[cfg(feature = "gpu")]
+#[test]
+fn auto_falls_back_to_the_cpu_when_the_gpu_falls_behind() {
+    use eidos_daedalus::gpu::probe::{GpuVariant, ProbeResult, ProbeTimes};
+    let device = match eidos_daedalus::gpu::GpuDevice::open() {
+        Ok(device) => device,
+        Err(error) => {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("skipping: {error}\n"),
+            );
+            return;
+        }
+    };
+    let cal = calibration().calibration();
+    let mut mapper =
+        DenseMapper::new(test_config(), &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+    // The CPU "takes" nothing: no GPU time can satisfy the rule.
+    mapper.set_gpu_probed(
+        &device,
+        ProbeResult {
+            times: ProbeTimes::default(),
+            variant: GpuVariant {
+                form: eidos_daedalus::gpu::SweepForm::for_device(&device),
+                sgm: eidos_daedalus::gpu::SgmKernel::for_device(&device),
+                pack: 4,
+            },
+            noisy: false,
+        },
+    );
+    assert_eq!(mapper.backend().name(), "gpu");
+    assert!(mapper.volume_on_gpu());
+    // Keyframes every `key_every` posed frames, past the third and past a
+    // submap's (20 keyframes, then a freeze).
+    let frames = 640;
+    let mut fell_back_at = None;
+    for index in 0..frames {
+        let f = frame_stepped(index, 0.005);
+        let image = BorrowedLuma::from_frame(&f).expect("grey");
+        // As the node does every tick: `set_gpu` must not bring the GPU back.
+        mapper.set_gpu(Some(&device));
+        mapper
+            .push(
+                &image,
+                index as i64 * FRAME_NS,
+                Some(pose_stepped(index, 0.005)),
+            )
+            .expect("push");
+        if fell_back_at.is_none() && mapper.backend().name() == "cpu_fallback" {
+            fell_back_at = Some(mapper.keyframes());
+        }
+    }
+    mapper.drain(frames as i64 * FRAME_NS).expect("drain");
+    assert_eq!(fell_back_at, Some(3), "the third slow keyframe falls back");
+    assert_eq!(mapper.backend().name(), "cpu_fallback");
+    assert!(mapper.keyframes() > 3, "the keyframes stop at the fallback");
+    assert!(mapper.backend_detail().contains("fallback"));
+    assert!(
+        mapper.submaps() >= 1,
+        "no freeze in {} keyframes: the run is too short",
+        mapper.keyframes()
+    );
+    assert!(!mapper.volume_on_gpu(), "the volume stays on the GPU");
+}

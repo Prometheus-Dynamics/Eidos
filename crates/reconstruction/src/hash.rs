@@ -52,6 +52,13 @@ impl KeyMap {
     }
 
     /// Empties the table and keeps its capacity.
+    /// Room for `len` keys without growing.
+    pub(crate) fn reserve(&mut self, len: usize) {
+        while self.keys.len() < (len * 2).next_power_of_two() {
+            self.grow();
+        }
+    }
+
     pub(crate) fn clear(&mut self) {
         if self.len > 0 {
             self.keys.fill(EMPTY);

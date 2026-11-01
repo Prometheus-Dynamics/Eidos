@@ -182,7 +182,7 @@ fn load_adaptive() -> bool {
 }
 
 /// Blocks whose read-back voxels a push drops (see `voxels_to_drop`).
-const DROP_BLOCKS: usize = 2048;
+const DROP_BLOCKS: usize = 512;
 
 /// Whether a keyframe's sweep and fill run while a mesh job's GPU load is
 /// in flight (`EIDOS_DENSE_LOAD_OVERLAP=0` makes keyframes wait for the
@@ -1661,8 +1661,8 @@ impl DenseMapper {
         let (w, h) = (self.width >> HALVINGS, self.height >> HALVINGS);
         crate::gpu::probe::probe(
             device,
-            // The pipeline cache's directory, once Daedalus says where it is.
-            None,
+            daedalus::gpu::pipeline_cache_path_for(&device.device).as_deref(),
+            crate::gpu::probe::core_share(self.budget_ms()),
             self.sweep.config(),
             &self.half,
             &half,
@@ -1670,6 +1670,26 @@ impl DenseMapper {
             &self.integrator,
             &self.volume,
         )
+    }
+
+    /// [`set_gpu_auto`](Self::set_gpu_auto) with `probe` as its measurement
+    /// (tests: the fallback, from times the GPU cannot hold).
+    #[doc(hidden)]
+    #[cfg(feature = "gpu")]
+    pub fn set_gpu_probed(
+        &mut self,
+        device: &crate::gpu::GpuDevice,
+        probe: crate::gpu::probe::ProbeResult,
+    ) {
+        self.auto_decided = true;
+        self.gpu_probe = Some(probe);
+        self.set_gpu(Some(device));
+    }
+
+    /// The plane sweep's config (what [`crate::gpu::probe::choose_variant`]
+    /// takes for this node).
+    pub fn sweep_config(&self) -> PlaneSweepConfig {
+        *self.sweep.config()
     }
 
     /// Why the node runs where it does, for its status (and stderr, once).
@@ -2236,6 +2256,7 @@ impl DenseMapper {
             }
             self.warm_gpu(report)?;
         }
+        self.volume.reserve_blocks(MAX_BLOCKS as usize);
         if let Some(tsdf) = self.gpu_tsdf.as_mut() {
             let pages = tsdf.reserve_pool(crate::gpu::pool_blocks(MAX_BLOCKS as usize))?;
             crate::gpu::trace(&format_args!("setup: {pages} volume pages"), tick);
@@ -2985,12 +3006,11 @@ impl DenseMapper {
             self.gpu_reads = *load;
             return Ok(LoadStep::Done);
         }
-        // The next piece comes while the tick ends.
-        load.issue(gpu, &mut self.gpu_readback)?;
-        // The piece after it sized by this whole step's cost (the poll, the
-        // writes into the volume and the next piece's packing; see
-        // `LOAD_TARGET_MS`): at most double the last, at most half after a
-        // step over a millisecond.
+        // The next piece's size by this step's cost, the poll and the writes
+        // into the volume (see `LOAD_TARGET_MS`): at most double the last, at
+        // most half after a step over a millisecond. Its packing is the next
+        // step's, on its own tick: about a millisecond whatever the size on
+        // the CM5, so counting it here shrank the pieces to nothing.
         let took = step_start.elapsed().as_secs_f64() * 1e3;
         if took > 0.0 && load_adaptive() {
             let last = if load.piece == 0 {
@@ -3001,7 +3021,7 @@ impl DenseMapper {
             let cap = if took > 1.0 { last / 2 } else { 2 * last };
             load.piece = ((done as f64 * LOAD_TARGET_MS / took) as usize)
                 .min(cap)
-                .clamp(4, crate::gpu::GATHER_MAX_BLOCKS);
+                .clamp(16, crate::gpu::GATHER_MAX_BLOCKS);
         }
         Ok(LoadStep::Waiting)
     }
@@ -3121,6 +3141,7 @@ impl DenseMapper {
                     #[cfg(feature = "gpu")]
                     if let Some(gpu) = self.gpu_tsdf.as_mut() {
                         gpu.clear();
+                        self.volume.reserve_blocks(MAX_BLOCKS as usize);
                     }
                     // After a fallback the volume comes to the CPU now, empty.
                     #[cfg(feature = "gpu")]
@@ -3137,6 +3158,7 @@ impl DenseMapper {
                 }
                 MeshStage::Done => {}
             }
+            stage_trace(&format_args!("mesh stage, now {:?}", job.stage), tick);
             report.mesh_ms += tick.elapsed().as_secs_f64() * 1e3;
             if job.stage == MeshStage::Done {
                 // With the voxels on the GPU the ones read back go again.

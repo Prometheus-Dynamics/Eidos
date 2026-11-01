@@ -76,6 +76,57 @@ fn main() {
         gpu.info.driver,
         gpu.info.driver_info
     );
+    // Once per device, outside any real-time path: the dense node's fastest
+    // bit-identical variant, stored in `--cache DIR` for the node to read.
+    if flag("--mode").as_deref() == Some("dense-variants") {
+        // The engine's pipeline cache directory: the kernels compiled here
+        // stay for the node, and the choice lands beside them.
+        let cache = flag("--cache").map(|dir| {
+            let cache = daedalus::gpu::GpuPipelineCache::open(&gpu.context, dir).expect("cache");
+            cache.install();
+            cache
+        });
+        let cal = eidos_calibration::CameraCalibration {
+            intrinsics: eidos_calibration::CameraIntrinsics {
+                fx: width as f64,
+                fy: width as f64,
+                cx: width as f64 / 2.0,
+                cy: height as f64 / 2.0,
+                skew: 0.0,
+            },
+            distortion: eidos_calibration::DistortionCoefficients::default(),
+            undistort_iters: 8,
+            lens_model: eidos_calibration::LensModel::Pinhole,
+        };
+        let mapper = eidos_daedalus::dense::DenseMapper::new(
+            eidos_daedalus::dense::DenseConfig::default(),
+            &cal,
+            width,
+            height,
+        )
+        .expect("mapper");
+        let t = Instant::now();
+        let (variant, agreed) = eidos_daedalus::gpu::probe::choose_variant(
+            &gpu,
+            cache.as_ref().map(|c| c.path()),
+            &mapper.sweep_config(),
+            (width >> 2, height >> 2),
+        )
+        .expect("variants");
+        if let Some(cache) = &cache {
+            cache.save().expect("save the pipeline cache");
+        }
+        println!(
+            "dense variant {variant:?}: repeats {} in {:.1} s",
+            if agreed {
+                "agree, stored if --cache"
+            } else {
+                "disagree, not stored"
+            },
+            t.elapsed().as_secs_f64()
+        );
+        return;
+    }
     if flag("--mode").as_deref() == Some("audit") {
         let iters: u32 = flag("--alu-iters").map_or(256, |v| v.parse().expect("--alu-iters"));
         audit(&gpu, runs.min(20), iters);

@@ -278,6 +278,22 @@ impl TsdfVolume {
         self.set_voxels_elsewhere(lazy);
     }
 
+    /// Room for `blocks` blocks in the block tables, so allocating one never
+    /// rehashes or moves them (a volume that must not stall: a doubling of
+    /// tens of thousands of blocks is milliseconds on an A76). Voxel pages
+    /// are not made.
+    pub fn reserve_blocks(&mut self, blocks: usize) {
+        self.map.reserve(blocks);
+        let more = blocks.saturating_sub(self.coords.len());
+        self.coords.reserve(more);
+        self.neighbours.reserve(more);
+        self.stamp.reserve(more);
+        self.tsdf.reserve_blocks(blocks);
+        self.weight.reserve_blocks(blocks);
+        self.grey.reserve_blocks(blocks);
+        self.grey_weight.reserve_blocks(blocks);
+    }
+
     /// Keeps the voxels elsewhere (a backend that updates them itself, the
     /// GPU's): blocks are allocated without voxel memory here, a block's
     /// voxels exist here only once written ([`set_block_words`]) and until
