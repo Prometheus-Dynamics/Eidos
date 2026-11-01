@@ -94,6 +94,9 @@ struct Args {
     max_pending: Option<u32>,
     /// Set `end_frame` to the clip's frame count (the stream's end flushes).
     flush: bool,
+    /// `--dmabuf 1`: frames in dmabufs from the system dma-heap (Linux, the
+    /// `gpu` feature), so the GPU frame import has real frames to import.
+    dmabuf: bool,
     /// `--backend gpu`: the node's `backend` config, on an engine with its
     /// GPU on (the `gpu` feature).
     gpu: bool,
@@ -132,6 +135,7 @@ fn parse_args() -> Result<Args, BoxError> {
         max_pending: None,
         gpu: false,
         flush: false,
+        dmabuf: false,
         pipeline_cache: None,
         realtime: false,
     };
@@ -154,6 +158,7 @@ fn parse_args() -> Result<Args, BoxError> {
             "--flush" => {
                 args.flush = value == "1";
             }
+            "--dmabuf" => args.dmabuf = value == "1",
             _ => return Err(format!("unknown flag {flag}").into()),
         }
     }
@@ -245,6 +250,154 @@ fn map_pose(index: u64, pose: Option<Se3Transform>, t_ns: i64) -> MapPose {
 }
 
 /// A grey frame of the clip's pixels, stamped `t_ns`.
+/// Grey frames in dmabufs allocated from `/dev/dma_heap/system`, reused like
+/// a camera's buffer pool (`--dmabuf 1`).
+#[cfg(all(feature = "gpu", target_os = "linux"))]
+#[allow(unsafe_code)]
+mod dmabuf_frames {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::sync::Arc;
+
+    use eidos_core::FrameLease;
+    use styx_core::buffer::{FrameFdPlane, FrameMeta, PlaneLayout};
+    use styx_core::format::{ColorSpace, FourCc, MediaFormat, Resolution};
+
+    /// `DMA_HEAP_IOCTL_ALLOC`: `_IOWR('H', 0, struct dma_heap_allocation_data)`.
+    const DMA_HEAP_IOCTL_ALLOC: libc::c_ulong = 0xC018_4800;
+
+    #[repr(C)]
+    struct Allocation {
+        len: u64,
+        fd: u32,
+        fd_flags: u32,
+        heap_flags: u64,
+    }
+
+    struct Buffer {
+        fd: OwnedFd,
+        map: *mut u8,
+        /// The frame last made over it (free again once no one holds it).
+        frame: Option<Arc<FrameLease>>,
+    }
+
+    pub struct DmabufFrames {
+        buffers: Vec<Buffer>,
+        width: u32,
+        height: u32,
+        len: usize,
+    }
+
+    impl DmabufFrames {
+        /// `count` dmabufs of a `width` x `height` grey frame (with 256 bytes
+        /// of padding past it, which v3dv's import wants).
+        pub fn new(width: u32, height: u32, count: usize) -> Result<Self, String> {
+            let path = c"/dev/dma_heap/system";
+            // SAFETY: a plain open of a NUL-terminated path.
+            let heap = unsafe { libc::open(path.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
+            if heap < 0 {
+                return Err(format!(
+                    "cannot open /dev/dma_heap/system: {}",
+                    std::io::Error::last_os_error()
+                ));
+            }
+            // SAFETY: `heap` is a descriptor just opened, owned here.
+            let heap = unsafe { OwnedFd::from_raw_fd(heap) };
+            let len = (width as usize * height as usize + 256).next_multiple_of(4096);
+            let mut buffers = Vec::new();
+            for _ in 0..count {
+                let mut request = Allocation {
+                    len: len as u64,
+                    fd: 0,
+                    fd_flags: (libc::O_RDWR | libc::O_CLOEXEC) as u32,
+                    heap_flags: 0,
+                };
+                // SAFETY: the ioctl writes `request.fd` and reads the rest.
+                let r =
+                    unsafe { libc::ioctl(heap.as_raw_fd(), DMA_HEAP_IOCTL_ALLOC, &mut request) };
+                if r < 0 {
+                    return Err(format!(
+                        "dma-heap allocation: {}",
+                        std::io::Error::last_os_error()
+                    ));
+                }
+                // SAFETY: the kernel gave us this descriptor.
+                let fd = unsafe { OwnedFd::from_raw_fd(request.fd as i32) };
+                // SAFETY: a shared writable mapping of the whole dmabuf.
+                let map = unsafe {
+                    libc::mmap(
+                        std::ptr::null_mut(),
+                        len,
+                        libc::PROT_READ | libc::PROT_WRITE,
+                        libc::MAP_SHARED,
+                        fd.as_raw_fd(),
+                        0,
+                    )
+                };
+                if map == libc::MAP_FAILED {
+                    return Err(format!("dmabuf mmap: {}", std::io::Error::last_os_error()));
+                }
+                buffers.push(Buffer {
+                    fd,
+                    map: map.cast(),
+                    frame: None,
+                });
+            }
+            Ok(Self {
+                buffers,
+                width,
+                height,
+                len,
+            })
+        }
+
+        /// The frame of `pixels` in a buffer no one holds (a new frame over
+        /// it), or an error when every buffer is held.
+        pub fn frame(&mut self, pixels: &[u8], t_ns: u64) -> Result<Arc<FrameLease>, String> {
+            let len = self.len;
+            let (width, height) = (self.width, self.height);
+            let buffer = self
+                .buffers
+                .iter_mut()
+                .find(|b| b.frame.as_ref().is_none_or(|f| Arc::strong_count(f) == 1))
+                .ok_or("every dmabuf frame is held")?;
+            buffer.frame = None;
+            let fd = buffer.fd.as_raw_fd();
+            styx_core::buffer::dmabuf_begin_cpu_write(fd).map_err(|e| e.to_string())?;
+            // SAFETY: the mapping holds `len` bytes, more than a frame.
+            unsafe {
+                std::ptr::copy_nonoverlapping(pixels.as_ptr(), buffer.map, pixels.len().min(len));
+            }
+            styx_core::buffer::dmabuf_end_cpu_write(fd).map_err(|e| e.to_string())?;
+            let res = Resolution::new(width, height).ok_or("frame size")?;
+            let meta = FrameMeta::new(MediaFormat::new(FourCc::GREY, res, ColorSpace::Srgb), t_ns);
+            let plane = FrameFdPlane {
+                fd: buffer.fd.try_clone().map_err(|e| e.to_string())?,
+                offset: 0,
+                len,
+            };
+            let layout = PlaneLayout {
+                offset: 0,
+                len: width as usize * height as usize,
+                stride: width as usize,
+            };
+            let frame = FrameLease::from_dmabuf(meta, [layout].into_iter().collect(), vec![plane])
+                .map_err(|e| format!("{e:?}"))?;
+            let frame = Arc::new(frame);
+            buffer.frame = Some(frame.clone());
+            Ok(frame)
+        }
+    }
+
+    impl Drop for DmabufFrames {
+        fn drop(&mut self) {
+            for b in &self.buffers {
+                // SAFETY: the mapping made in `new`, of `len` bytes.
+                unsafe { libc::munmap(b.map.cast(), self.len) };
+            }
+        }
+    }
+}
+
 /// The frame of `pixels`, in a frame of `pool` no one holds any more (a
 /// camera's buffer pool: no frame built per tick), or a new one.
 fn grey_frame(
@@ -437,6 +590,22 @@ fn main() -> Result<(), BoxError> {
     // would start streaming once the graph is up.
     let mut clock0 = started;
     let mut frame_pool: Vec<Arc<FrameLease>> = Vec::new();
+    #[cfg(all(feature = "gpu", target_os = "linux"))]
+    let mut dmabufs = if args.dmabuf {
+        match dmabuf_frames::DmabufFrames::new(args.width, args.height, 6) {
+            Ok(pool) => Some(pool),
+            Err(e) => {
+                eprintln!("--dmabuf: {e}; the frames are copied instead");
+                None
+            }
+        }
+    } else {
+        None
+    };
+    #[cfg(not(all(feature = "gpu", target_os = "linux")))]
+    if args.dmabuf {
+        eprintln!("--dmabuf needs Linux and the `gpu` feature; the frames are copied instead");
+    }
     let mut frame_index = 0usize;
     // Ticks after the stream's end (see the module docs).
     let mut tail = 0usize;
@@ -497,6 +666,19 @@ fn main() -> Result<(), BoxError> {
                 }
             }
         }
+        #[cfg(all(feature = "gpu", target_os = "linux"))]
+        let frame = match dmabufs.as_mut().map(|d| d.frame(&pixels, t_ns as u64)) {
+            Some(Ok(frame)) => frame,
+            Some(Err(e)) => return Err(format!("dmabuf frame: {e}").into()),
+            None => grey_frame(
+                &mut frame_pool,
+                &pixels,
+                args.width,
+                args.height,
+                t_ns as u64,
+            ),
+        };
+        #[cfg(not(all(feature = "gpu", target_os = "linux")))]
         let frame = grey_frame(
             &mut frame_pool,
             &pixels,

@@ -147,6 +147,10 @@ styx-core = { workspace = true, features = ["std"] }
 # executor metrics (`MetricsLevel::Detailed`).
 daedalus = { workspace = true, features = ["engine", "plugins", "metrics"], optional = true }
 eidos-daedalus = { workspace = true, optional = true }
+# `gpu` only, bench tooling (no library crate depends on it; already in the
+# lockfile): `dense_map_node_bench --dmabuf 1` allocates its frames from the
+# system dma-heap (`memfd`-free dmabufs) to feed the frame import.
+libc = { version = "0.2", optional = true }
 
 [features]
 default = []
@@ -154,7 +158,7 @@ default = []
 graph = ["dep:daedalus", "dep:eidos-daedalus"]
 # The GPU paths of the graph nodes (`eidos-daedalus/gpu`, wgpu): `gpu_probe`,
 # and `dense_map_replay --backend gpu`.
-gpu = ["graph", "eidos-daedalus/gpu"]
+gpu = ["graph", "eidos-daedalus/gpu", "eidos-daedalus/gpu-dmabuf", "dep:libc"]
 # `aruco_graph_overhead` with Daedalus's counting allocator installed: per
 # tick runtime, node and host allocations.
 alloc-probe = ["graph", "daedalus?/alloc-probe"]

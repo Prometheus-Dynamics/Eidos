@@ -14,6 +14,8 @@
 
 mod audit;
 mod device;
+#[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+mod frame_ref;
 pub(crate) mod invert;
 mod readback;
 mod sweep;
@@ -22,6 +24,8 @@ mod tsdf;
 pub(crate) use audit::mark_warm;
 pub use audit::{copy_report, creates, creates_after_warm, reset as reset_audit};
 pub use device::{GpuClass, GpuDevice};
+#[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+pub(crate) use frame_ref::frame_import;
 pub use invert::GpuInvert;
 pub use readback::{ReadState, Readback};
 pub use sweep::{

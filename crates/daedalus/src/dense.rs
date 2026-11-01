@@ -1416,6 +1416,32 @@ impl DenseMapper {
         self.gpu_ms
     }
 
+    /// Halves the camera frame of keyframe `key` (this tick's frame) into the
+    /// sweep's reference on the GPU, from its dmabuf (`imports`); frames
+    /// without one keep the copy path (see `gpu::frame_ref`).
+    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    pub fn import_frame(
+        &mut self,
+        key: u64,
+        frame: &Arc<FrameLease>,
+        imports: &daedalus::gpu::GpuFrameImports,
+    ) {
+        let Some(gpu) = self.gpu.as_mut() else {
+            return;
+        };
+        let shared = daedalus::transport::SharedFrame::new(frame.clone());
+        let Ok(input) = imports.import(&shared, std::time::Duration::from_millis(1)) else {
+            return;
+        };
+        let (width, height) = (self.width, self.height);
+        if let Err(e) = gpu.import_reference(key, input, width, height) {
+            crate::gpu::trace(
+                &format_args!("frame import: {e}"),
+                std::time::Instant::now(),
+            );
+        }
+    }
+
     /// The GPU setup's time, ms (0 until it ran, and on the CPU).
     pub fn setup_ms(&self) -> f64 {
         self.setup_ms
@@ -1655,6 +1681,10 @@ impl DenseMapper {
     ) -> Result<PushReport, String> {
         let frame = self.frames;
         self.frames += 1;
+        #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+        if let Some(gpu) = self.gpu.as_mut() {
+            gpu.release_frame();
+        }
         if let Some(last) = self.last_t_ns
             && t_ns > last
         {
@@ -2168,6 +2198,31 @@ impl DenseMapper {
                     {
                         if !job.swept {
                             let reference = view_of(&job.key_grey, job.key_pose, hw, hh)?;
+                            #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+                            if gpu.use_imported_reference(job.key)
+                                && std::env::var("EIDOS_GPU_FRAME_IMPORT_CHECK")
+                                    .is_ok_and(|v| v == "1")
+                            {
+                                // A blocking check against the CPU's half
+                                // (the import's test, never in deployment).
+                                match gpu.check_imported_reference(&job.key_grey) {
+                                    Ok((off, n)) => {
+                                        #[allow(clippy::print_stderr)]
+                                        {
+                                            eprintln!(
+                                                "eidos frame import check: keyframe {} {off} of {n} pixels differ",
+                                                job.key
+                                            );
+                                        }
+                                    }
+                                    Err(e) => {
+                                        #[allow(clippy::print_stderr)]
+                                        {
+                                            eprintln!("eidos frame import check: {e}");
+                                        }
+                                    }
+                                }
+                            }
                             gpu.submit(&self.half, reference, &neighbours, coarse)?;
                             job.swept = true;
                         }
@@ -3047,6 +3102,10 @@ pub struct DenseState {
     timings: OutputPool<DenseTiming>,
     statuses: OutputPool<DenseStatus>,
     preview: Vec<u8>,
+    /// The camera frames' dmabuf imports for the GPU frame import (see
+    /// [`DenseMapper::import_frame`]), made on its first use.
+    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    frame_imports: Option<daedalus::gpu::GpuFrameImports>,
 }
 
 /// The epoch's first value: the start time, masked to 63 bits.
@@ -3180,9 +3239,23 @@ pub fn dense_map_tick(
         mapper.set_backend_status(resolve_backend(config.backend, false));
     }
     let posed = pose.estimate.as_ref().map(|e| e.reference_from_camera);
+    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    let arrived = mapper.arrived();
     let report = mapper
         .push(&image, t_ns, posed)
         .map_err(NodeError::Handler)?;
+    // A keyframe accepted on this frame: its reference halved on the GPU
+    // from the camera's own frame, when the frame import is on.
+    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    if mapper.arrived() > arrived
+        && crate::gpu::frame_import()
+        && let Some(gpu) = ctx.and_then(|ctx| ctx.gpu.as_ref())
+    {
+        let imports = state
+            .frame_imports
+            .get_or_insert_with(|| daedalus::gpu::GpuFrameImports::new(gpu, 4));
+        mapper.import_frame(mapper.frames() - 1, &frame, imports);
+    }
     let state_name = if posed.is_some() {
         "running"
     } else {

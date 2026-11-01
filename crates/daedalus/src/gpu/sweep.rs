@@ -1005,6 +1005,22 @@ pub struct GpuSweep {
     start: Option<Start>,
     /// The sweep in flight is the warm-up's blank one.
     dry: bool,
+    /// The keyframe reference made from the camera's frame on the GPU
+    /// (`frame_ref`; `EIDOS_GPU_FRAME_IMPORT=1`), whether this sweep uses
+    /// it, and whether its copy into the reference texture is still to be
+    /// encoded.
+    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    frame_ref: Option<super::frame_ref::FrameRef>,
+    #[cfg_attr(
+        not(all(feature = "gpu-dmabuf", target_os = "linux")),
+        allow(dead_code)
+    )]
+    ref_from_frame: bool,
+    #[cfg_attr(
+        not(all(feature = "gpu-dmabuf", target_os = "linux")),
+        allow(dead_code)
+    )]
+    ref_copy: bool,
     /// The fragment form's box cost (`EIDOS_GPU_BOX=full` for the one-pass
     /// box; the experiment log's round 8).
     box_kernel: BoxKernel,
@@ -1105,6 +1121,10 @@ impl GpuSweep {
             sgm_kernel: SgmKernel::for_device(gpu),
             start: None,
             dry: false,
+            #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+            frame_ref: None,
+            ref_from_frame: false,
+            ref_copy: false,
             pack: {
                 let bits = census_bits(config.census_radius);
                 let fits = bits * (2 * config.cost_radius as u32 + 1) <= 255;
@@ -1658,6 +1678,12 @@ impl GpuSweep {
         }
         let gpu = self.gpu.clone();
         let fragment = self.form == SweepForm::Fragment;
+        // The frame import's kernel and output (fine level, fragment form).
+        #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+        if index == 1 && fragment && super::frame_ref::frame_import() && self.frame_ref.is_none() {
+            self.frame_ref = Some(super::frame_ref::FrameRef::new(&gpu, (dims.w, dims.h))?);
+            return Ok(true);
+        }
         let n = dims.pixels();
         let level = &mut self.levels[index];
         let cost_bytes = if fragment {
@@ -2135,6 +2161,56 @@ impl GpuSweep {
     /// Moves the sweep in flight along after one non-blocking poll: once the
     /// bands have arrived, the fine grid nodes and the second submission;
     /// once the depth has, `Ready`.
+    /// Halves the camera frame `input` (`width` x `height` grey) into the
+    /// reference of keyframe `key` on the GPU (see `frame_ref`); false when
+    /// the import is off or its sizes do not fit (the copy path then).
+    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    pub fn import_reference(
+        &mut self,
+        key: u64,
+        input: daedalus::gpu::GpuFrameInput,
+        width: usize,
+        height: usize,
+    ) -> Result<bool, String> {
+        match self.frame_ref.as_mut() {
+            Some(r) => r.submit(&self.gpu, key, input, width, height),
+            None => Ok(false),
+        }
+    }
+
+    /// Whether the next sweep (keyframe `key`) takes its fine reference from
+    /// the frame imported for it; sets it for that sweep.
+    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    pub fn use_imported_reference(&mut self, key: u64) -> bool {
+        self.ref_from_frame = self.frame_ref.as_ref().is_some_and(|r| r.holds(key));
+        self.ref_from_frame
+    }
+
+    /// The imported reference's pixels against `cpu` (the CPU's half of the
+    /// same frame): the pixels that differ, and of how many.
+    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    pub fn check_imported_reference(&self, cpu: &[u8]) -> Result<(usize, usize), String> {
+        let r = self.frame_ref.as_ref().ok_or("no frame import")?;
+        let gpu = r.read_blocking()?;
+        let n = gpu.len().min(cpu.len());
+        Ok((
+            gpu[..n]
+                .iter()
+                .zip(&cpu[..n])
+                .filter(|(a, b)| a != b)
+                .count(),
+            n,
+        ))
+    }
+
+    /// Releases an imported frame whose halving is done.
+    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    pub fn release_frame(&mut self) {
+        if let Some(r) = self.frame_ref.as_mut() {
+            r.release();
+        }
+    }
+
     pub fn poll(&mut self) -> Result<SweepPoll, String> {
         if self.dry {
             return Ok(SweepPoll::Idle);
@@ -2363,21 +2439,43 @@ impl GpuSweep {
         }
         // The images: in one packed buffer (compute) or as textures (fragment).
         if fragment {
-            for (t, image) in level.frag.grey.iter_mut().zip(
-                images
-                    .iter()
-                    .chain(std::iter::repeat(&images[images.len() - 1]))
-                    .take(3),
-            ) {
+            // The fine level's reference from the camera's frame, made on the
+            // GPU already (`frame_ref`): copied at the encode, not uploaded.
+            #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+            let from_frame = index == 1
+                && self.ref_from_frame
+                && self
+                    .frame_ref
+                    .as_ref()
+                    .is_some_and(|r| r.size() == (dims.w, dims.h));
+            #[cfg(not(all(feature = "gpu-dmabuf", target_os = "linux")))]
+            let from_frame = false;
+            for (slot, (t, image)) in level
+                .frag
+                .grey
+                .iter_mut()
+                .zip(
+                    images
+                        .iter()
+                        .chain(std::iter::repeat(&images[images.len() - 1]))
+                        .take(3),
+                )
+                .enumerate()
+            {
                 let audit_t2 = std::time::Instant::now();
-                t.get(
+                let texture = t.get(
                     &gpu,
                     "eidos.sweep.grey",
                     (dims.w, dims.h),
                     wgpu::TextureFormat::R8Unorm,
-                )?
-                .write(&image[..n])
-                .map_err(|e| format!("GPU grey upload: {e}"))?;
+                )?;
+                if slot == 0 && from_frame {
+                    self.ref_copy = true;
+                    continue;
+                }
+                texture
+                    .write(&image[..n])
+                    .map_err(|e| format!("GPU grey upload: {e}"))?;
                 super::audit::copied(
                     super::audit::CopyKind::WriteTexture,
                     concat!(file!(), ":", line!()),
@@ -2902,6 +3000,13 @@ impl GpuSweep {
                     p.gap(label);
                 }
                 let fl = &level.frag;
+                #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+                if index == 1
+                    && std::mem::take(&mut self.ref_copy)
+                    && let Some(r) = self.frame_ref.as_ref()
+                {
+                    r.encode_copy(encoder, fl.grey[0].tex());
+                }
                 f.census_ref
                     .encode(
                         encoder,

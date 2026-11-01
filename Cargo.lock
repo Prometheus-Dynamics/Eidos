@@ -627,6 +627,7 @@ dependencies = [
  "eidos-temporal",
  "eidos-test-fixtures",
  "image",
+ "libc",
  "rayon",
  "serde_json",
  "sha2",
