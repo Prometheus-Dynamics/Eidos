@@ -565,6 +565,24 @@ impl PlaneSweep {
         }
     }
 
+    /// The unit the sweep is at, for step traces (`"idle"` before `begin`).
+    pub fn unit_name(&self) -> &'static str {
+        match self.run.stage {
+            Stage::Idle => "idle",
+            Stage::Coarse => "coarse",
+            Stage::Reference => "reference",
+            Stage::Rays => "rays",
+            Stage::Prologue => "prologue",
+            Stage::Planes => "planes",
+            Stage::Transpose => "transpose",
+            Stage::Aggregate => "aggregate",
+            Stage::Candidates => "candidates",
+            Stage::Pick => "pick",
+            Stage::Output => "output",
+            Stage::Done => "done",
+        }
+    }
+
     pub fn config(&self) -> &PlaneSweepConfig {
         &self.config
     }

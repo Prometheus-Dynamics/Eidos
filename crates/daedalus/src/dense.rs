@@ -822,6 +822,64 @@ impl ToValue for DenseDepth {
     }
 }
 
+/// One step of a keyframe's work, as recorded by [`enable_step_trace`]: the
+/// keyframe, its stage (`sweep`, `fill` or `integrate`), the unit the step
+/// ran (the stage's own unit, before the step), whether the tick had a
+/// deadline (a real-time tick; the end-of-stream drain has none), the wall
+/// time and the thread's CPU time of the step, milliseconds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct StepRecord {
+    pub frame: u64,
+    pub job: &'static str,
+    pub unit: &'static str,
+    pub realtime: bool,
+    pub wall_ms: f64,
+    pub cpu_ms: f64,
+}
+
+thread_local! {
+    static STEP_TRACE: std::cell::RefCell<Option<Vec<StepRecord>>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Starts recording the keyframe steps run on this thread (opt-in: off
+/// by default, one record per step after this call). Steps that a GPU
+/// path ends early are not recorded.
+pub fn enable_step_trace() {
+    STEP_TRACE.with(|t| *t.borrow_mut() = Some(Vec::new()));
+}
+
+/// The steps recorded on this thread so far, recording stays on.
+pub fn take_step_trace() -> Vec<StepRecord> {
+    STEP_TRACE.with(|t| {
+        t.borrow_mut()
+            .as_mut()
+            .map(std::mem::take)
+            .unwrap_or_default()
+    })
+}
+
+fn step_trace_on() -> bool {
+    STEP_TRACE.with(|t| t.borrow().is_some())
+}
+
+fn record_step(record: StepRecord) {
+    STEP_TRACE.with(|t| {
+        if let Some(steps) = t.borrow_mut().as_mut() {
+            steps.push(record);
+        }
+    });
+}
+
+/// This thread's CPU time, nanoseconds (Linux `schedstat`; 0 where it is
+/// not available).
+fn thread_cpu_ns() -> u64 {
+    std::fs::read_to_string("/proc/thread-self/schedstat")
+        .ok()
+        .and_then(|t| t.split_whitespace().next().and_then(|v| v.parse().ok()))
+        .unwrap_or(0)
+}
+
 // ---------------------------------------------------------------- the core
 
 /// A kept frame: its grey at sweep size and its pose, if it has one.
@@ -2178,6 +2236,14 @@ impl DenseMapper {
             }
             first = false;
             let tick = std::time::Instant::now();
+            let traced = step_trace_on().then(|| {
+                let unit = match job.stage {
+                    JobStage::Sweep => self.sweep.unit_name(),
+                    JobStage::Fill => self.filler.unit_name(),
+                    _ => self.integrator.unit_name(),
+                };
+                (job.stage, unit, thread_cpu_ns())
+            });
             match job.stage {
                 JobStage::Sweep => {
                     let neighbours = job
@@ -2419,6 +2485,20 @@ impl DenseMapper {
                     }
                 }
                 JobStage::Done => return Ok(true),
+            }
+            if let Some((stage, unit, cpu0)) = traced {
+                record_step(StepRecord {
+                    frame: job.key,
+                    job: match stage {
+                        JobStage::Sweep => "sweep",
+                        JobStage::Fill => "fill",
+                        _ => "integrate",
+                    },
+                    unit,
+                    realtime: deadline.is_some(),
+                    wall_ms: tick.elapsed().as_secs_f64() * 1e3,
+                    cpu_ms: thread_cpu_ns().saturating_sub(cpu0) as f64 / 1e6,
+                });
             }
             if job.stage == JobStage::Done {
                 return Ok(true);

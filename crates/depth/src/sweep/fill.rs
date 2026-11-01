@@ -186,6 +186,30 @@ impl PlaneFill {
         }
     }
 
+    /// The unit the fill is at, for step traces (a region's fit by its
+    /// step, a region's flood by `flood`).
+    pub fn unit_name(&self) -> &'static str {
+        if let Some(fit) = &self.run.fit {
+            return match fit.stage {
+                FitStage::Gather => "fit-gather",
+                FitStage::Ransac => "fit-ransac",
+                FitStage::Plane => "fit-plane",
+                FitStage::Fill => "fit-fill",
+                FitStage::Photometric => "fit-photometric",
+            };
+        }
+        match self.run.stage {
+            FillStage::Idle => "idle",
+            FillStage::Prepare => "prepare",
+            FillStage::Rays => "rays",
+            FillStage::Gradient => "gradient",
+            FillStage::Textureless => "textureless",
+            FillStage::Regions if self.run.flooding => "flood",
+            FillStage::Regions => "regions",
+            FillStage::Done => "done",
+        }
+    }
+
     pub fn config(&self) -> &PlaneFillConfig {
         &self.config
     }

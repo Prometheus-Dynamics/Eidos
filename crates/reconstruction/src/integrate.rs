@@ -202,6 +202,17 @@ impl TsdfIntegrator {
         })
     }
 
+    /// The unit the integration is at, for step traces.
+    pub fn unit_name(&self) -> &'static str {
+        match self.run.stage {
+            Stage::Idle => "idle",
+            Stage::Walk => "walk",
+            Stage::Carve => "carve",
+            Stage::Update => "update",
+            Stage::Done => "done",
+        }
+    }
+
     pub fn config(&self) -> &IntegrationConfig {
         &self.config
     }

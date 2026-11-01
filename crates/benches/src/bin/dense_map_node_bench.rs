@@ -83,6 +83,9 @@ struct Args {
     frames: usize,
     out: Option<String>,
     ticks: Option<String>,
+    /// `--step-trace FILE`: one CSV row per keyframe step (the stage, unit,
+    /// wall and thread-CPU milliseconds).
+    step_trace: Option<String>,
     keyframes: Option<String>,
     budget_ms: Option<f64>,
     /// Frame period, nanoseconds (the timestamps).
@@ -126,6 +129,7 @@ fn parse_args() -> Result<Args, BoxError> {
         frames: usize::MAX,
         out: None,
         ticks: None,
+        step_trace: None,
         keyframes: None,
         budget_ms: None,
         frame_ns: 33_333_333,
@@ -148,6 +152,7 @@ fn parse_args() -> Result<Args, BoxError> {
             "--backend" => args.gpu = value == "gpu",
             "--out" => args.out = Some(value),
             "--ticks" => args.ticks = Some(value),
+            "--step-trace" => args.step_trace = Some(value),
             "--keyframes" => args.keyframes = Some(value),
             "--budget-ms" => args.budget_ms = Some(value.parse()?),
             "--frame-ns" => args.frame_ns = value.parse()?,
@@ -479,6 +484,9 @@ fn peak_mb() -> f64 {
 
 fn main() -> Result<(), BoxError> {
     let args = parse_args()?;
+    if args.step_trace.is_some() {
+        eidos_daedalus::dense::enable_step_trace();
+    }
     let (calibration, poses) = load_map(&args.map)?;
     let (width, height) = (args.width as usize, args.height as usize);
     let frame_bytes = width * height;
@@ -834,6 +842,21 @@ fn main() -> Result<(), BoxError> {
     }
     if let Some(path) = &args.keyframes {
         std::fs::write(path, keyframes_csv)?;
+    }
+    if let Some(path) = &args.step_trace {
+        let mut csv = String::from("frame,job,unit,realtime,wall_ms,cpu_ms\n");
+        for step in eidos_daedalus::dense::take_step_trace() {
+            csv.push_str(&format!(
+                "{},{},{},{},{:.4},{:.4}\n",
+                step.frame,
+                step.job,
+                step.unit,
+                u8::from(step.realtime),
+                step.wall_ms,
+                step.cpu_ms
+            ));
+        }
+        std::fs::write(path, csv)?;
     }
     let keyframes = last_timing.as_ref().map_or(0, |t| t.keyframes);
     let (vertices, triangles, submaps) = last_mesh.unwrap_or_default();
