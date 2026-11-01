@@ -582,6 +582,7 @@ impl GpuTsdf {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("eidos.tsdf"),
             });
+        let part_tick = Instant::now();
         self.reserve(volume.block_count())?;
         let (width, height) = (image.width(), image.height());
         // The image, unless `upload_image` sent it already.
@@ -623,6 +624,8 @@ impl GpuTsdf {
             self.order[starts[page]] = block;
             starts[page] += 1;
         }
+        super::trace(&"tsdf submit part: order", part_tick);
+        let part_tick = Instant::now();
         let coords = volume.block_coords();
         self.scratch.clear();
         for &block in &self.order {
@@ -664,6 +667,8 @@ impl GpuTsdf {
         );
         let image_buffer = self.image.as_ref().ok_or("no GPU TSDF image")?;
         let greys = self.greys.as_ref().ok_or("no GPU TSDF image")?;
+        super::trace(&"tsdf submit part: visits", part_tick);
+        let part_tick = Instant::now();
         // The depth bounds pyramid, the levels one after the other.
         self.scratch.clear();
         let mut levels = [[0u32; 4]; 16];
@@ -767,6 +772,8 @@ impl GpuTsdf {
             Some(audit_t4),
         );
 
+        super::trace(&"tsdf submit part: bounds and params", part_tick);
+        let part_tick = Instant::now();
         match self.fragment.as_mut() {
             Some(fragment) => {
                 let params = super::invert::words_bytes(&words);
@@ -940,7 +947,10 @@ impl GpuTsdf {
                 }
             }
         }
+        super::trace(&"tsdf submit part: pages and encode", part_tick);
+        let part_tick = Instant::now();
         let ticket = GpuTicket::submit_on(&gpu.device, &gpu.queue, [encoder.finish()]);
+        super::trace(&"tsdf submit part: submit", part_tick);
         super::timeline(&"tsdf update submit");
         self.ticket = Some((ticket, Instant::now()));
         Ok(())

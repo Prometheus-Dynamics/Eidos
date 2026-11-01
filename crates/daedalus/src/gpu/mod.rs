@@ -84,8 +84,15 @@ pub(crate) fn warm_touch() -> bool {
 pub(crate) fn trace(label: &dyn std::fmt::Display, since: std::time::Instant) {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if *ON.get_or_init(|| std::env::var_os("EIDOS_GPU_TRACE").is_some()) {
+        static MIN: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+        let min = *MIN.get_or_init(|| {
+            std::env::var("EIDOS_GPU_TRACE_MS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1.5)
+        });
         let ms = since.elapsed().as_secs_f64() * 1e3;
-        if ms > 1.5 {
+        if ms > min {
             #[allow(clippy::print_stderr)]
             {
                 eprintln!("eidos gpu trace: {label} {ms:.2} ms");

@@ -1499,6 +1499,16 @@ impl DenseMapper {
             .max(self.gpu_spacing())
     }
 
+    /// Whether the GPU node has a keyframe waiting already (see
+    /// `keyframe_due`; off with `EIDOS_GPU_SPACING=0`).
+    fn gpu_queue_full(&self) -> bool {
+        #[cfg(feature = "gpu")]
+        if self.gpu.is_some() && crate::gpu::gpu_spacing() {
+            return self.pending.len() + self.ready.len() >= 1;
+        }
+        false
+    }
+
     /// On the GPU, the frames its last keyframe took from the sweep's
     /// submission to ready plus the last volume update's GPU time: the node
     /// then accepts keyframes no faster than the GPU finishes them, rather
@@ -1557,6 +1567,12 @@ impl DenseMapper {
             return true;
         };
         if !moved {
+            return false;
+        }
+        // On the GPU, one keyframe waits behind the one in progress at most:
+        // the GPU finishes them at its own pace, and a longer queue is only
+        // latency (and a long flush).
+        if self.gpu_queue_full() {
             return false;
         }
         let (metres, degrees) = view_change(&last_pose, pose);
