@@ -5776,19 +5776,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
     Kernel::implemented(
         "eidos.mask.threshold",
@@ -5796,26 +5794,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/threshold/baseline/window_vector.rs",
         "eidos_mask::row_threshold_runs::counts_threshold_rect_exactly_without_minimum",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
     Kernel::missing(
         "eidos.mask.threshold",
@@ -5836,19 +5831,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_otsu",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_otsu",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_otsu",
@@ -5856,26 +5849,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/threshold/baseline/window_vector.rs",
         "eidos_mask::row_threshold_runs::counts_threshold_rect_exactly_without_minimum",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_otsu",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_otsu",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_otsu",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
     Kernel::missing(
         "eidos.mask.threshold_otsu",
@@ -5896,19 +5886,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_triangle",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_triangle",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_triangle",
@@ -5916,26 +5904,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/threshold/baseline/window_vector.rs",
         "eidos_mask::row_threshold_runs::counts_threshold_rect_exactly_without_minimum",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_triangle",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_triangle",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_triangle",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::luma_vector::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value",
     ),
     Kernel::missing(
         "eidos.mask.threshold_triangle",
@@ -6011,45 +5996,40 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_adaptive_mean_radius8",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_adaptive_mean_radius8",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
     Kernel::missing(
         "eidos.mask.threshold_adaptive_mean_radius8",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_adaptive_mean_radius8",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_adaptive_mean_radius8",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_adaptive_mean_radius8",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
     Kernel::missing(
         "eidos.mask.threshold_adaptive_mean_radius8",
@@ -6070,19 +6050,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_adaptive_gaussian",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_adaptive_gaussian",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_adaptive_gaussian",
@@ -6102,12 +6080,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/threshold/baseline/neon_impl/gaussian_hysteresis.rs",
         "eidos_mask::threshold::baseline::neon_impl::hysteresis_sums::neon_adaptive_gaussian_radius3_row_matches_scalar_prefix",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_adaptive_gaussian",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
     Kernel::missing(
         "eidos.mask.threshold_adaptive_gaussian",
@@ -6128,19 +6105,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_bradley_roth",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_bradley_roth",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_bradley_roth",
@@ -6148,26 +6123,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/threshold/baseline/window_vector.rs",
         "eidos_mask::row_threshold_runs::counts_threshold_rect_exactly_without_minimum",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_bradley_roth",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_bradley_roth",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_bradley_roth",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::threshold::baseline::window_vector::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge",
     ),
     Kernel::missing(
         "eidos.mask.threshold_bradley_roth",
@@ -6188,19 +6160,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_sauvola",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_sauvola",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_sauvola",
@@ -6208,26 +6178,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/threshold/adaptive/mean_sauvola.rs",
         "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_sauvola",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_sauvola",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_sauvola",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
     Kernel::missing(
         "eidos.mask.threshold_sauvola",
@@ -6248,19 +6215,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_niblack",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_niblack",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_niblack",
@@ -6268,26 +6233,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/threshold/baseline/window_vector.rs",
         "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_niblack",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_niblack",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_niblack",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
     Kernel::missing(
         "eidos.mask.threshold_niblack",
@@ -6308,19 +6270,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_integral_sauvola",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_integral_sauvola",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_integral_sauvola",
@@ -6328,26 +6288,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/threshold/adaptive/mean_sauvola.rs",
         "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_integral_sauvola",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_integral_sauvola",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_integral_sauvola",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
     Kernel::missing(
         "eidos.mask.threshold_integral_sauvola",
@@ -6368,19 +6325,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_integral_niblack",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_integral_niblack",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_integral_niblack",
@@ -6388,26 +6343,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/threshold/baseline/window_vector.rs",
         "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_integral_niblack",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_integral_niblack",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/local_stats_rows.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_integral_niblack",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::sauvola_and_niblack_windows_match_the_scalar_rows",
     ),
     Kernel::missing(
         "eidos.mask.threshold_integral_niblack",
@@ -6428,19 +6380,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_mean_sauvola_cascade",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_mean_sauvola_cascade",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
     ),
     Kernel::implemented(
         "eidos.mask.threshold_mean_sauvola_cascade",
@@ -6448,26 +6398,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/threshold/adaptive/mean_sauvola.rs",
         "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_mean_sauvola_cascade",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_mean_sauvola_cascade",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_mean_sauvola_cascade",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows",
     ),
     Kernel::missing(
         "eidos.mask.threshold_mean_sauvola_cascade",
@@ -6524,7 +6471,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_hysteresis",
         Backend::Rvv,
         Status::Gap(
-            "kernel exists (crates/mask/src/threshold/baseline/rvv.rs) but no test checks it against scalar",
+            "hysteresis classification is hand-written x86/NEON rows, scalar elsewhere: write its vector-layer form",
         ),
     ),
     Kernel::missing(
@@ -6546,19 +6493,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.invert",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::tests::ops::basic::invert_rows_match_the_mask_rule_at_every_width_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.invert",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::tests::ops::basic::invert_rows_match_the_mask_rule_at_every_width_and_tail",
     ),
     Kernel::implemented(
         "eidos.mask.invert",
@@ -6566,26 +6511,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
         "eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.invert",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::tests::ops::basic::invert_rows_match_the_mask_rule_at_every_width_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.invert",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::tests::ops::basic::invert_rows_match_the_mask_rule_at_every_width_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.invert",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::tests::ops::basic::invert_rows_match_the_mask_rule_at_every_width_and_tail",
     ),
     Kernel::implemented(
         "eidos.mask.invert",
@@ -6698,7 +6640,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.fill",
         Backend::Rvv,
         Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
+            "fills go through eidos-frame's fill rows (x86/NEON stores, the platform memset elsewhere): a vector-layer fill or a memset check",
         ),
     ),
     Kernel::missing(
@@ -6834,19 +6776,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::implemented(
         "eidos.mask.morphology",
@@ -6854,26 +6794,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
         "eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::missing(
         "eidos.mask.morphology",
@@ -6894,19 +6831,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology_dilate_rect_radius2",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology_dilate_rect_radius2",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::implemented(
         "eidos.mask.morphology_dilate_rect_radius2",
@@ -6914,26 +6849,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
         "eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology_dilate_rect_radius2",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology_dilate_rect_radius2",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology_dilate_rect_radius2",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::missing(
         "eidos.mask.morphology_dilate_rect_radius2",
@@ -6954,19 +6886,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology_erode_rect_radius2",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology_erode_rect_radius2",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::implemented(
         "eidos.mask.morphology_erode_rect_radius2",
@@ -6974,26 +6904,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
         "eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology_erode_rect_radius2",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology_erode_rect_radius2",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.morphology_erode_rect_radius2",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::missing(
         "eidos.mask.morphology_erode_rect_radius2",
@@ -7412,19 +7339,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.skeletonize",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.skeletonize",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail",
     ),
     Kernel::implemented(
         "eidos.mask.skeletonize",
@@ -7432,26 +7357,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/filters/baseline/skeletonize_zhang_suen/thinning.rs",
         "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.skeletonize",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.skeletonize",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.skeletonize",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail",
     ),
     Kernel::missing(
         "eidos.mask.skeletonize",
@@ -7472,19 +7394,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.skeletonize_zhang_suen",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::thinning::delete_marks_match_the_one_lane_rule_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.skeletonize_zhang_suen",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::thinning::delete_marks_match_the_one_lane_rule_at_every_tail",
     ),
     Kernel::implemented(
         "eidos.mask.skeletonize_zhang_suen",
@@ -7492,26 +7412,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/filters/baseline/skeletonize_zhang_suen/thinning.rs",
         "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.skeletonize_zhang_suen",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::thinning::delete_marks_match_the_one_lane_rule_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.skeletonize_zhang_suen",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::thinning::delete_marks_match_the_one_lane_rule_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.skeletonize_zhang_suen",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::skeletonize_zhang_suen::thinning::delete_marks_match_the_one_lane_rule_at_every_tail",
     ),
     Kernel::missing(
         "eidos.mask.skeletonize_zhang_suen",
@@ -7532,19 +7449,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.fill_holes",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::tests::ops::topology::border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.fill_holes",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::tests::ops::topology::border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks",
     ),
     Kernel::implemented(
         "eidos.mask.fill_holes",
@@ -7552,26 +7467,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/filters/baseline/holes_border/mod.rs",
         "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.fill_holes",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::tests::ops::topology::border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.fill_holes",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::tests::ops::topology::border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.fill_holes",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::tests::ops::topology::border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks",
     ),
     Kernel::missing(
         "eidos.mask.fill_holes",
@@ -7678,7 +7590,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.remove_small_noise",
         Backend::Rvv,
         Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
+            "the noise removal is connected-component labelling with no vector-layer step; its x86/NEON cells come from the shared filter rows: give the labelling scan a vector form",
         ),
     ),
     Kernel::missing(
@@ -7749,19 +7661,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.filter_majority",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.filter_majority",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
     Kernel::implemented(
         "eidos.mask.filter_majority",
@@ -7769,26 +7679,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/filters/baseline/distance_transform/mod.rs",
         "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.filter_majority",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.filter_majority",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.filter_majority",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
     Kernel::missing(
         "eidos.mask.filter_majority",
@@ -7809,45 +7716,40 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.gate_by_gradient",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.gate_by_gradient",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::missing(
         "eidos.mask.gate_by_gradient",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.gate_by_gradient",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.gate_by_gradient",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.gate_by_gradient",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::ops::baseline::morphology::separable_bytes::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail",
     ),
     Kernel::missing(
         "eidos.mask.gate_by_gradient",
@@ -8045,19 +7947,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.apply_sparse",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.apply_sparse",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count",
     ),
     Kernel::implemented(
         "eidos.mask.apply_sparse",
@@ -8065,26 +7965,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/filters/baseline/distance_transform/mod.rs",
         "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.apply_sparse",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.apply_sparse",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.apply_sparse",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count",
     ),
     Kernel::missing(
         "eidos.mask.apply_sparse",
@@ -8105,19 +8002,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.prune_sparse",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.prune_sparse",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
     Kernel::implemented(
         "eidos.mask.prune_sparse",
@@ -8125,26 +8020,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/filters/baseline/distance_transform/mod.rs",
         "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.prune_sparse",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.prune_sparse",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.prune_sparse",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::baseline::holes_border::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail",
     ),
     Kernel::missing(
         "eidos.mask.prune_sparse",

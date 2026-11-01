@@ -255,6 +255,7 @@ claims = [
   "mask/src/threshold/**", "mask/src/row_threshold_runs.rs", "mask/src/tile_mean.rs",
   "mask/src/tile_mean/**", "mask/src/luma_vector.rs", "mask/src/derived_luma_vector.rs",
 ]
+rvv_wide_ops.threshold_hysteresis = "hysteresis classification is hand-written x86/NEON rows, scalar elsewhere: write its vector-layer form"
 ops = [
   "threshold", "threshold_otsu", "threshold_triangle", "threshold_adaptive_mean",
   "threshold_adaptive_mean_radius8", "threshold_adaptive_gaussian", "threshold_bradley_roth",
@@ -274,6 +275,7 @@ ops = [
   "morphology_dilate_rect_radius2", "morphology_erode_rect_radius2", "hit_or_miss",
   "reconstruct_morphology",
 ]
+rvv_wide_ops.fill = "fills go through eidos-frame's fill rows (x86/NEON stores, the platform memset elsewhere): a vector-layer fill or a memset check"
 plan_ops.copy = { x86 = "@memcpy", neon = "@memcpy", armv7 = "@memcpy", rvv = "@memcpy" }
 gpu_claims = ["daedalus/src/gpu/invert.rs", "daedalus/src/gpu_invert.rs", "daedalus/src/gpu/shaders/invert.wgsl"]
 gpu_ops = ["invert"]
@@ -291,6 +293,7 @@ ops = [
   "remove_small_noise", "clear_border", "filter_majority", "gate_by_gradient", "downscale",
   "flood_fill_seeded", "flood_fill_luma_tolerance", "apply_sparse", "prune_sparse",
 ]
+rvv_wide_ops.remove_small_noise = "the noise removal is connected-component labelling with no vector-layer step; its x86/NEON cells come from the shared filter rows: give the labelling scan a vector form"
 plan_ops.flood_fill_seeded = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu", gpu = "@flood_gpu" }
 plan_ops.flood_fill_luma_tolerance = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu", gpu = "@flood_gpu" }
 
@@ -897,6 +900,12 @@ neon = ["mask/src/ops/baseline/grayscale_arithmetic/mod.rs::vector_rows_match_th
 rvv = ["mask/src/ops/baseline/grayscale_arithmetic/mod.rs::vector_rows_match_the_frame_rows"]
 x86 = ["mask/src/ops/baseline/grayscale_arithmetic/mod.rs::vector_rows_match_the_frame_rows"]
 
+[op_tests."eidos.mask.apply_sparse"]
+armv7 = ["mask/src/ops/baseline/basic/mod.rs::sparse_apply_rows_match_the_scalar_rule_and_count"]
+neon = ["mask/src/ops/baseline/basic/mod.rs::sparse_apply_rows_match_the_scalar_rule_and_count"]
+rvv = ["mask/src/ops/baseline/basic/mod.rs::sparse_apply_rows_match_the_scalar_rule_and_count"]
+x86 = ["mask/src/ops/baseline/basic/mod.rs::sparse_apply_rows_match_the_scalar_rule_and_count"]
+
 [op_tests."eidos.mask.combine"]
 armv7 = ["mask/src/ops/baseline/combine/mod.rs::combine_rows_match_the_scalar_rule_for_every_op_and_tail"]
 neon = ["mask/src/ops/baseline/combine/mod.rs::combine_rows_match_the_scalar_rule_for_every_op_and_tail"]
@@ -909,15 +918,83 @@ neon = ["mask/src/filters/downscale_kernel/mod.rs::vector_blocks_match_the_frame
 rvv = ["mask/src/filters/downscale_kernel/mod.rs::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value"]
 x86 = ["mask/src/filters/downscale_kernel/mod.rs::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value"]
 
+[op_tests."eidos.mask.fill_holes"]
+armv7 = ["mask/src/tests/ops/topology.rs::border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks"]
+neon = ["mask/src/tests/ops/topology.rs::border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks"]
+rvv = ["mask/src/tests/ops/topology.rs::border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks"]
+x86 = ["mask/src/tests/ops/topology.rs::border_clear_and_hole_fill_match_four_connected_oracles_on_random_masks"]
+
+[op_tests."eidos.mask.filter_majority"]
+armv7 = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail"]
+neon = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail"]
+rvv = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail"]
+x86 = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail"]
+
+[op_tests."eidos.mask.gate_by_gradient"]
+armv7 = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+neon = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+rvv = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+x86 = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+
 [op_tests."eidos.mask.hit_or_miss"]
 armv7 = ["mask/src/ops/baseline/hit_or_miss/mod.rs::interior_rows_match_the_scalar_rule_for_every_kernel_and_tail"]
 neon = ["mask/src/ops/baseline/hit_or_miss/mod.rs::interior_rows_match_the_scalar_rule_for_every_kernel_and_tail"]
 rvv = ["mask/src/ops/baseline/hit_or_miss/mod.rs::interior_rows_match_the_scalar_rule_for_every_kernel_and_tail"]
 x86 = ["mask/src/ops/baseline/hit_or_miss/mod.rs::interior_rows_match_the_scalar_rule_for_every_kernel_and_tail"]
 
+[op_tests."eidos.mask.invert"]
+armv7 = ["mask/src/tests/ops/basic.rs::invert_rows_match_the_mask_rule_at_every_width_and_tail"]
+neon = ["mask/src/tests/ops/basic.rs::invert_rows_match_the_mask_rule_at_every_width_and_tail"]
+rvv = ["mask/src/tests/ops/basic.rs::invert_rows_match_the_mask_rule_at_every_width_and_tail"]
+x86 = ["mask/src/tests/ops/basic.rs::invert_rows_match_the_mask_rule_at_every_width_and_tail"]
+
+[op_tests."eidos.mask.morphology"]
+armv7 = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail", "mask/src/ops/baseline/morphology/separable_bytes.rs::fused_bands_match_one_band_on_tall_frames"]
+neon = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail", "mask/src/ops/baseline/morphology/separable_bytes.rs::fused_bands_match_one_band_on_tall_frames"]
+rvv = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail", "mask/src/ops/baseline/morphology/separable_bytes.rs::fused_bands_match_one_band_on_tall_frames"]
+x86 = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail", "mask/src/ops/baseline/morphology/separable_bytes.rs::fused_bands_match_one_band_on_tall_frames"]
+
+[op_tests."eidos.mask.morphology_dilate_rect_radius2"]
+armv7 = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+neon = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+rvv = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+x86 = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+
+[op_tests."eidos.mask.morphology_erode_rect_radius2"]
+armv7 = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+neon = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+rvv = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+x86 = ["mask/src/ops/baseline/morphology/separable_bytes.rs::fused_rows_match_the_window_oracle_for_every_op_radius_and_tail"]
+
+[op_tests."eidos.mask.prune_sparse"]
+armv7 = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail"]
+neon = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail"]
+rvv = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail"]
+x86 = ["mask/src/filters/baseline/holes_border/mod.rs::radius1_rows_match_the_window_rule_for_every_edge_threshold_and_tail"]
+
+[op_tests."eidos.mask.skeletonize"]
+armv7 = ["mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs::eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail"]
+neon = ["mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs::eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail"]
+rvv = ["mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs::eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail"]
+x86 = ["mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs::eroded_minus_opened_rows_match_the_pixel_rule_at_every_tail"]
+
+[op_tests."eidos.mask.skeletonize_zhang_suen"]
+armv7 = ["mask/src/filters/baseline/skeletonize_zhang_suen/thinning.rs::delete_marks_match_the_one_lane_rule_at_every_tail"]
+neon = ["mask/src/filters/baseline/skeletonize_zhang_suen/thinning.rs::delete_marks_match_the_one_lane_rule_at_every_tail"]
+rvv = ["mask/src/filters/baseline/skeletonize_zhang_suen/thinning.rs::delete_marks_match_the_one_lane_rule_at_every_tail"]
+x86 = ["mask/src/filters/baseline/skeletonize_zhang_suen/thinning.rs::delete_marks_match_the_one_lane_rule_at_every_tail"]
+
+[op_tests."eidos.mask.threshold"]
+armv7 = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
+neon = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
+rvv = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
+x86 = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
+
 [op_tests."eidos.mask.threshold_adaptive_gaussian"]
-armv7 = ["mask/src/threshold/baseline/neon_impl/hysteresis_sums.rs::neon_adaptive_gaussian_radius3_row_matches_scalar_prefix"]
-neon = ["mask/src/threshold/baseline/neon_impl/hysteresis_sums.rs::neon_adaptive_gaussian_radius3_row_matches_scalar_prefix"]
+armv7 = ["mask/src/threshold/baseline/neon_impl/hysteresis_sums.rs::neon_adaptive_gaussian_radius3_row_matches_scalar_prefix", "mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
+neon = ["mask/src/threshold/baseline/neon_impl/hysteresis_sums.rs::neon_adaptive_gaussian_radius3_row_matches_scalar_prefix", "mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
+rvv = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
+x86 = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
 
 [op_tests."eidos.mask.threshold_adaptive_mean"]
 armv7 = ["mask/src/threshold/baseline/neon_impl/hysteresis_sums.rs::neon_adaptive_mean_radius3_row_matches_scalar_prefix", "mask/src/threshold/baseline/armv7.rs::column_sum_updates_match_scalar", "mask/src/threshold/baseline/armv7.rs::interior_bytes_match_scalar_window_rule", "mask/src/threshold/baseline/armv7.rs::pack_matches_scalar_bit_layout"]
@@ -925,8 +1002,62 @@ neon = ["mask/src/threshold/baseline/neon_impl/hysteresis_sums.rs::neon_adaptive
 rvv = ["mask/src/threshold/baseline/rvv.rs::column_sum_updates_match_scalar", "mask/src/threshold/baseline/rvv.rs::interior_bytes_match_scalar_window_rule", "mask/src/threshold/baseline/rvv.rs::pack_words_match_scalar_bit_pack"]
 x86 = ["mask/src/threshold/baseline/x86_impl/tests.rs::x86_adaptive_mean_radius3_row_matches_scalar_prefix"]
 
+[op_tests."eidos.mask.threshold_adaptive_mean_radius8"]
+armv7 = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
+neon = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
+rvv = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
+x86 = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
+
+[op_tests."eidos.mask.threshold_bradley_roth"]
+armv7 = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
+neon = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
+rvv = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
+x86 = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
+
 [op_tests."eidos.mask.threshold_hysteresis"]
 x86 = ["mask/src/threshold/baseline/x86_impl/tests.rs::x86_hysteresis_classify_and_finalize_match_scalar_prefix"]
+
+[op_tests."eidos.mask.threshold_integral_niblack"]
+armv7 = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+neon = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+rvv = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+x86 = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+
+[op_tests."eidos.mask.threshold_integral_sauvola"]
+armv7 = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+neon = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+rvv = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+x86 = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+
+[op_tests."eidos.mask.threshold_mean_sauvola_cascade"]
+armv7 = ["mask/src/threshold/adaptive/vector_tests.rs::cascade_window_matches_the_scalar_rows"]
+neon = ["mask/src/threshold/adaptive/vector_tests.rs::cascade_window_matches_the_scalar_rows"]
+rvv = ["mask/src/threshold/adaptive/vector_tests.rs::cascade_window_matches_the_scalar_rows"]
+x86 = ["mask/src/threshold/adaptive/vector_tests.rs::cascade_window_matches_the_scalar_rows"]
+
+[op_tests."eidos.mask.threshold_niblack"]
+armv7 = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+neon = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+rvv = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+x86 = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+
+[op_tests."eidos.mask.threshold_otsu"]
+armv7 = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
+neon = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
+rvv = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
+x86 = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
+
+[op_tests."eidos.mask.threshold_sauvola"]
+armv7 = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+neon = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+rvv = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+x86 = ["mask/src/threshold/adaptive/vector_tests.rs::sauvola_and_niblack_windows_match_the_scalar_rows"]
+
+[op_tests."eidos.mask.threshold_triangle"]
+armv7 = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
+neon = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
+rvv = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
+x86 = ["mask/src/luma_vector.rs::in_place_rows_match_the_scalar_rule_for_every_tail_and_edge_value", "mask/src/derived_luma_vector.rs::derived_rows_match_the_scalar_luma_for_every_layout_tail_and_level"]
 
 [op_tests."eidos.motion.absolute_difference"]
 armv7 = ["motion/src/lanes/tests.rs::pair_rows_match_scalar_for_every_layout_pair_width_and_edge_threshold"]
