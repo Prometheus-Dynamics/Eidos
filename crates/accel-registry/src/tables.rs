@@ -957,12 +957,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.alpha_premultiply",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha",
     ),
     Kernel::missing(
         "eidos.color.alpha_premultiply",
@@ -1012,12 +1011,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.alpha_unpremultiply",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha",
     ),
     Kernel::missing(
         "eidos.color.alpha_unpremultiply",
@@ -1090,19 +1088,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::FixedFunction,
         Status::Gap("ISP can compute it; no Eidos route to the unit yet (Styx drives it)"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
     Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
@@ -1110,26 +1106,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/ops/baseline/bayer_bilinear/vector.rs",
         "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
     Kernel::missing(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
@@ -1148,19 +1141,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::FixedFunction,
         Status::Gap("ISP can compute it; no Eidos route to the unit yet (Styx drives it)"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
     Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
@@ -1168,26 +1159,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/ops/baseline/bayer_bilinear/vector.rs",
         "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::tests::baseline::bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail",
     ),
     Kernel::missing(
         "eidos.color.bayer_demosaic_to_rgb",
@@ -1335,12 +1323,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.in_place_channel_swap",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
     ),
     Kernel::missing(
         "eidos.color.in_place_channel_swap",
@@ -1359,19 +1346,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::FixedFunction,
         Status::Gap("RGA, ISP can compute it; no Eidos route to the unit yet (Styx drives it)"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.convert_to_luma",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.convert_to_luma",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
     Kernel::implemented(
         "eidos.color.convert_to_luma",
@@ -1379,26 +1364,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.convert_to_luma",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.convert_to_luma",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.convert_to_luma",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
     Kernel::missing(
         "eidos.color.convert_to_luma",
@@ -1419,19 +1401,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_hsv",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_hsv",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
     Kernel::implemented(
         "eidos.color.rgb_to_hsv",
@@ -1439,26 +1419,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/hsv_mask_vector.rs",
         "eidos_color::rows::packed_rows::decoded_hsv_rows::decoded_hsv_static_route_set_is_exactly_the_cross_order_pairs",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_hsv",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_hsv",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_hsv",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_hsv",
@@ -1479,19 +1456,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.hsv_to_rgb",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.hsv_to_rgb",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
     Kernel::implemented(
         "eidos.color.hsv_to_rgb",
@@ -1499,26 +1474,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/hsv_mask_vector.rs",
         "eidos_color::rows::packed_rows::decoded_hsv_rows::decoded_hsv_static_route_set_is_exactly_the_cross_order_pairs",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.hsv_to_rgb",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.hsv_to_rgb",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.hsv_to_rgb",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hsv_vector::vector_hsv_covers_every_24_bit_value",
     ),
     Kernel::missing(
         "eidos.color.hsv_to_rgb",
@@ -2016,12 +1988,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.ycbcr_to_rgb",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
     ),
     Kernel::missing(
         "eidos.color.ycbcr_to_rgb",
@@ -2089,19 +2060,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.threshold_color",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.threshold_color",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
     Kernel::implemented(
         "eidos.color.threshold_color",
@@ -2109,26 +2078,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.threshold_color",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.threshold_color",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.threshold_color",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail",
     ),
     Kernel::missing(
         "eidos.color.threshold_color",
@@ -2149,19 +2115,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.merge_masks",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_mask_or_rows_match_scalar_or_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.merge_masks",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_mask_or_rows_match_scalar_or_at_every_tail",
     ),
     Kernel::implemented(
         "eidos.color.merge_masks",
@@ -2169,26 +2133,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.merge_masks",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_mask_or_rows_match_scalar_or_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.merge_masks",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_mask_or_rows_match_scalar_or_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.merge_masks",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_mask_or_rows_match_scalar_or_at_every_tail",
     ),
     Kernel::missing(
         "eidos.color.merge_masks",
@@ -2356,19 +2317,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.measure_color_stats",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::stats_vector::vector_channel_sums_match_the_scalar_totals_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.measure_color_stats",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::stats_vector::vector_channel_sums_match_the_scalar_totals_for_every_layout_and_tail",
     ),
     Kernel::implemented(
         "eidos.color.measure_color_stats",
@@ -2376,26 +2335,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/stats_vector.rs",
         "eidos_color::rows::packed_rows::stats_vector::vector_channel_sums_fold_before_saturated_lanes_overflow",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.measure_color_stats",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::stats_vector::vector_channel_sums_match_the_scalar_totals_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.measure_color_stats",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::stats_vector::vector_channel_sums_match_the_scalar_totals_for_every_layout_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.measure_color_stats",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::stats_vector::vector_channel_sums_match_the_scalar_totals_for_every_layout_and_tail",
     ),
     Kernel::missing(
         "eidos.color.measure_color_stats",
@@ -3859,12 +3815,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/adjustments/tile_vector.rs",
         "eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.min_max_normalize",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/adjustments/tile_vector.rs",
+        "eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length",
     ),
     Kernel::missing(
         "eidos.filter.min_max_normalize",
@@ -4214,12 +4169,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/adjustments/tile_vector.rs",
         "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.tile_mean_gain_map_correction",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/adjustments/tile_vector.rs",
+        "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
     ),
     Kernel::missing(
         "eidos.filter.tile_mean_gain_map_correction",
@@ -4330,12 +4284,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/adjustments/tile_vector.rs",
         "eidos_filter::adjustments::tile_vector::f32_division_truncates_exactly_over_both_domains",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.tile_mean_stddev_normalize",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/adjustments/tile_vector.rs",
+        "eidos_filter::adjustments::tile_vector::f32_division_truncates_exactly_over_both_domains",
     ),
     Kernel::missing(
         "eidos.filter.tile_mean_stddev_normalize",
@@ -6902,12 +6855,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
         "eidos_mask::ops::baseline::grayscale_arithmetic::vector_rows_match_the_frame_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.apply_luma_arithmetic",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::grayscale_arithmetic::vector_rows_match_the_frame_rows",
     ),
     Kernel::missing(
         "eidos.mask.apply_luma_arithmetic",
@@ -8566,12 +8518,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/find_contours/api/raster_boundary/rows.rs",
         "eidos_contour::find_contours::api::raster_boundary::rows::flags_match_scalar_boundary_test",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.raster_boundary_scan",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/contour/src/find_contours/api/raster_boundary/rows.rs) but no test checks it against scalar",
-        ),
+        "crates/contour/src/find_contours/api/raster_boundary/rows.rs",
+        "eidos_contour::find_contours::api::raster_boundary::rows::flags_match_scalar_boundary_test",
     ),
     Kernel::missing(
         "eidos.contour.raster_boundary_scan",
@@ -9262,12 +9213,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/draw/src/pixels/vector.rs",
         "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame_additive",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/draw/src/pixels/vector.rs",
+        "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame_additive",
@@ -9477,12 +9427,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/draw/src/pixels/vector.rs",
         "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_mask_additive",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/draw/src/pixels/vector.rs",
+        "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
     Kernel::missing(
         "eidos.draw.overlay_mask_additive",
@@ -10837,12 +10786,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/vector.rs",
         "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_grid_direct",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
     Kernel::missing(
         "eidos.sampling.sample_grid_direct",
@@ -10863,19 +10811,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_cell_grid_direct",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::grid::cell_mean::column_sums_match_per_cell_means",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_cell_grid_direct",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::grid::cell_mean::column_sums_match_per_cell_means",
     ),
     Kernel::implemented(
         "eidos.sampling.sample_cell_grid_direct",
@@ -10883,26 +10829,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/grid/cell_mean.rs",
         "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_cell_grid_direct",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::grid::cell_mean::column_sums_match_per_cell_means",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_cell_grid_direct",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::grid::cell_mean::column_sums_match_per_cell_means",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_cell_grid_direct",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::grid::cell_mean::column_sums_match_per_cell_means",
     ),
     Kernel::missing(
         "eidos.sampling.sample_cell_grid_direct",
@@ -10923,19 +10866,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_homography_grid_direct",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::tests::clamp_bilinear_homography_grids_match_the_per_point_route_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_homography_grid_direct",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::tests::clamp_bilinear_homography_grids_match_the_per_point_route_at_every_tail",
     ),
     Kernel::implemented(
         "eidos.sampling.sample_homography_grid_direct",
@@ -10943,26 +10884,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/grid/cell_mean.rs",
         "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_homography_grid_direct",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::tests::clamp_bilinear_homography_grids_match_the_per_point_route_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_homography_grid_direct",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::tests::clamp_bilinear_homography_grids_match_the_per_point_route_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_homography_grid_direct",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::tests::clamp_bilinear_homography_grids_match_the_per_point_route_at_every_tail",
     ),
     Kernel::missing(
         "eidos.sampling.sample_homography_grid_direct",
@@ -11032,19 +10970,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_remap_linear",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::luma_sampling::vector::bilinear_rows_match_the_scalar_row_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_remap_linear",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::luma_sampling::vector::bilinear_rows_match_the_scalar_row_at_every_tail",
     ),
     Kernel::implemented(
         "eidos.sampling.sample_remap_linear",
@@ -11052,26 +10988,23 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/vector.rs",
         "eidos_sampling::luma_sampling::vector::half_pixel_rows_match_scalar_bilinear_samples",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_remap_linear",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::luma_sampling::vector::bilinear_rows_match_the_scalar_row_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_remap_linear",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::luma_sampling::vector::bilinear_rows_match_the_scalar_row_at_every_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_remap_linear",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::luma_sampling::vector::bilinear_rows_match_the_scalar_row_at_every_tail",
     ),
     Kernel::missing(
         "eidos.sampling.sample_remap_linear",
@@ -11571,43 +11504,40 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.plane_sweep",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/depth/src/sweep/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::vector::merge_matches_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.plane_sweep",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/depth/src/sweep/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::vector::merge_matches_scalar",
     ),
     Kernel::missing(
         "eidos.depth.plane_sweep",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.plane_sweep",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/depth/src/sweep/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::vector::merge_matches_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.plane_sweep",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/depth/src/sweep/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::vector::merge_matches_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.plane_sweep",
         Backend::Rvv,
-        Status::Gap("kernel exists (crates/depth/src/sgm.rs) but no test checks it against scalar"),
+        "crates/depth/src/sgm.rs",
+        "eidos_depth::vector::merge_matches_scalar",
     ),
     Kernel::implemented(
         "eidos.depth.plane_sweep",
@@ -11644,43 +11574,40 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.sgm_aggregate",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/depth/src/sweep/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::sgm::vector_bands_match_the_scalar_bands",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.sgm_aggregate",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/depth/src/sweep/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::sgm::vector_bands_match_the_scalar_bands",
     ),
     Kernel::missing(
         "eidos.depth.sgm_aggregate",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.sgm_aggregate",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/depth/src/sweep/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::sgm::vector_bands_match_the_scalar_bands",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.sgm_aggregate",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/depth/src/sweep/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::sgm::vector_bands_match_the_scalar_bands",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.sgm_aggregate",
         Backend::Rvv,
-        Status::Gap("kernel exists (crates/depth/src/sgm.rs) but no test checks it against scalar"),
+        "crates/depth/src/sgm.rs",
+        "eidos_depth::sgm::vector_bands_match_the_scalar_bands",
     ),
     Kernel::implemented(
         "eidos.depth.sgm_aggregate",
@@ -12060,45 +11987,40 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/reconstruction/src/integrate.rs) but no test checks it against scalar",
-        ),
+        "crates/reconstruction/src/integrate.rs",
+        "eidos_reconstruction::integrate::fisheye_block_matches_f64_projection_and_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/reconstruction/src/integrate.rs) but no test checks it against scalar",
-        ),
+        "crates/reconstruction/src/integrate.rs",
+        "eidos_reconstruction::integrate::fisheye_block_matches_f64_projection_and_scalar",
     ),
     Kernel::missing(
         "eidos.reconstruction.tsdf_integrate",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/reconstruction/src/integrate.rs) but no test checks it against scalar",
-        ),
+        "crates/reconstruction/src/integrate.rs",
+        "eidos_reconstruction::integrate::fisheye_block_matches_f64_projection_and_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/reconstruction/src/integrate.rs) but no test checks it against scalar",
-        ),
+        "crates/reconstruction/src/integrate.rs",
+        "eidos_reconstruction::integrate::fisheye_block_matches_f64_projection_and_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/reconstruction/src/integrate.rs) but no test checks it against scalar",
-        ),
+        "crates/reconstruction/src/integrate.rs",
+        "eidos_reconstruction::integrate::fisheye_block_matches_f64_projection_and_scalar",
     ),
     Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
