@@ -32,6 +32,8 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
     | live_map, a600 | 8.07-8.09 ms | 14.76-14.79 ms | 24.13-24.19 ms | 33.1 ms | a1a62140 |
     | Dense node, CPU, per tick, whole recording | 2.39-2.41 ms | | 2.88-2.96 ms | 3.51-3.75 ms | b2f7dca9 (v3d17) |
 
+    The live_map p99 is one frame away from 26.6-26.7 ms: on 600 frames ranks 594 and 595 are 2.6 ms apart. The 14.9 and 26.7 ms published earlier for a1a62140 read the sorted frames at `int(q * n)`, one rank high, and p99 26.4 to 26.7 looked like a regression only on that reading. The CHANGELOG entry now quotes the raw figures. Other CM5 percentiles in the CHANGELOG have not been rechecked for the same reading.
+
     live_map alone is over 8.33 ms on 46% of frames. It has no CM5 run since a1a62140, so fe385046, 491d45d9, c38f5075, eb95955c, e90719a9 and a206ae4c are all untimed on the board.
   - Done when: an interleaved CM5 run of the whole graph at 1280x800 holds a per-frame p99 of at most 8.33 ms on the vision core, and the mapper gate holds.
   - Blocked by: nothing. The next step is a CM5 run of live_map on current dev, then the whole graph.
@@ -88,7 +90,7 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
     - v3d17, 3 starts: picks the GPU, Fragment Lines pack 4, repeating within about 1%. t_cpu 559-566 ms, t_gpu 1354 ms, v_gpu 42.2 ms, against 155-186 ms measured.
     - v3d17 setup is 27.5 s on every start, from running every variant's sweeps.
     - Local 651e1071 splits this: one variant on the setup tick, `choose_variant` off the real-time path, the result stored beside the pipeline cache with the driver in the key, noisy repeats not stored, a CPU pick lasting a week. Written, not yet run on the CM5.
-  - Done when: landed; on the CM5 a warm start skips the measurement and picks the same backend; the fallback test passes. The CM5 only follows it once the application extends its GPU switch to `auto`, after the gate above passes.
+  - Done when: landed; on the CM5 a warm start skips the measurement and picks the same backend; the fallback test passes. The CM5 only follows it once the application extends its GPU switch to `auto`, agreed for after the gate above passes. Today `wants_gpu` (`engine/src/execution/graph.rs:194`) fires on an explicit `backend: gpu` only.
   - Blocked by: landing `$S/wt-gpu`, then the v3d18 slot.
 
 - **Frame import**
@@ -212,7 +214,7 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
 - **Dense chunks: delete the full-mesh port**
   - What: remove the `mesh` output and the frozen geometry it keeps. The chunk ports landed in db931374.
   - Why: dense RSS isn't bounded while frozen geometry stays. Peak RSS on the whole recording is 153-159 MB on the CPU path (v3d17).
-  - Now: `dense.map` still has both. As of the application's dev 21e2f613, which is the last copy fetched here, it reads `dense_mesh` in its API's camera status, both dense graphs, its dense tests, its simulation scenario and its UI catalog.
+  - Now: `dense.map` still has both. The application integrates on `architecture-overhaul`. At afa921a4 it reads `dense_mesh` in its API's `camera_status.rs`, both dense graphs (`apriltag-36h11-map-dense`, `dense-map`), the engine tests `dense_map.rs` and `localization_map.rs`, and the UI's `catalog.ts`, `live.svelte.ts`, `dense.ts` and `tests/dense.test.ts`. Its move to the chunk ports has not started.
   - Done when: `mesh` and the frozen storage are removed, and dense RSS is bounded by the current submap on the long input.
   - Blocked by: the application moving to the chunk ports, tracked in its own TODO.
 
