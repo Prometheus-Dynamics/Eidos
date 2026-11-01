@@ -815,7 +815,7 @@ dependencies = [
 name = "eidos-frame"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=6f9bd4b)",
  "eidos-core",
  "rayon",
  "smallvec",

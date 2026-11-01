@@ -578,3 +578,15 @@ sized by time rather than 64 blocks; let keyframes' sweeps run while a mesh load
   rather than a word at a time; while a piece is in flight the next keyframe's sweep and fill run
   (`EIDOS_DENSE_LOAD_OVERLAP=0` makes them wait as before); its integration waits for the mesh.
 - **Bench:** frames from a pool (no `FrameFixture` built per frame); `vision_core_ms_per_keyframe`.
+- **One keyframe waiting at most** on the GPU (with the spacing): the queue never builds.
+- **The fill in bounded steps** (`PlaneFill`, both backends): a region's flood fill (16384 pixels a
+  unit), its band of border depths (2048 region pixels), its RANSAC rounds (200k inlier tests), its
+  plane, and one neighbour's photometric check a unit, where a whole region was one unit (7-12 ms
+  ticks on x86 and the board, on the CPU path too). The same output: CPU replay, 120 frames,
+  identical mesh (md5) and filled counts per keyframe.
+- **x86 throttled A/B** (RADV, `EIDOS_GPU_THROTTLE=500`, 700 frames real time, live frames; CPU /
+  GPU): keyframes submitted 2 / 9, processed 2 / 7, depth delivered 1 / 2, mesh 1 / 3, depth latency
+  p50 413 / 166 ticks, tick p99 6.62 / 5.12 ms, max 12.97 / 8.18, over 8.33 ms 2 / 0, over 6 ms 14 /
+  4, late frames 0 / 0; vision core per keyframe 625 / 94 ms; setup tick 0.3 / 31.8 ms; GPU
+  creations after the setup 0. (The CPU run varies with its keyframe choice: the run before gave
+  p99 4.38, max 7.98, latency 222.) The offload gate holds on x86; the board decides (v3d13b).
