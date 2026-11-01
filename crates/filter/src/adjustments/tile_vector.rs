@@ -215,6 +215,10 @@ mod tests {
                 ),
                 (
                     "eidos.filter.tile_mean_stddev_normalize",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.tile_mean_stddev_normalize",
                     daedalus_accel::Backend::Neon64,
                 ),
                 (
@@ -248,6 +252,10 @@ mod tests {
                 (
                     "eidos.filter.tile_mean_gain_map_correction",
                     daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.tile_mean_gain_map_correction",
+                    daedalus_accel::Backend::Rvv,
                 ),
                 (
                     "eidos.filter.tile_mean_gain_map_correction",

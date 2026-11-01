@@ -161,6 +161,7 @@ mod tests {
         crate::accel::conform_all(
             &[
                 ("eidos.mask.downscale", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.downscale", daedalus_accel::Backend::Rvv),
                 ("eidos.mask.downscale", daedalus_accel::Backend::Neon64),
                 ("eidos.mask.downscale", daedalus_accel::Backend::X86Avx2),
                 ("eidos.mask.downscale", daedalus_accel::Backend::X86Sse2),

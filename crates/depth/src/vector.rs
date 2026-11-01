@@ -331,6 +331,7 @@ mod tests {
                     "eidos.depth.census_transform",
                     daedalus_accel::Backend::Neon32,
                 ),
+                ("eidos.depth.census_transform", daedalus_accel::Backend::Rvv),
                 (
                     "eidos.depth.census_transform",
                     daedalus_accel::Backend::Neon64,

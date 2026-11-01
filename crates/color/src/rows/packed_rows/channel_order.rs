@@ -745,12 +745,17 @@ mod tests {
         crate::accel::conform_all(
             &[
                 ("eidos.color.channel_swap", daedalus_accel::Backend::Neon32),
+                ("eidos.color.channel_swap", daedalus_accel::Backend::Rvv),
                 ("eidos.color.channel_swap", daedalus_accel::Backend::Neon64),
                 ("eidos.color.channel_swap", daedalus_accel::Backend::X86Avx2),
                 ("eidos.color.channel_swap", daedalus_accel::Backend::X86Sse2),
                 (
                     "eidos.color.in_place_channel_swap",
                     daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.color.in_place_channel_swap",
+                    daedalus_accel::Backend::Rvv,
                 ),
                 (
                     "eidos.color.in_place_channel_swap",

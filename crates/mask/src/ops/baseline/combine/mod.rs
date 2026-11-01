@@ -134,6 +134,7 @@ mod vector_tests {
         crate::accel::conform_all(
             &[
                 ("eidos.mask.combine", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.combine", daedalus_accel::Backend::Rvv),
                 ("eidos.mask.combine", daedalus_accel::Backend::Neon64),
                 ("eidos.mask.combine", daedalus_accel::Backend::X86Avx2),
                 ("eidos.mask.combine", daedalus_accel::Backend::X86Sse2),

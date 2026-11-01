@@ -157,10 +157,12 @@ mod tests {
         crate::accel::conform_all(
             &[
                 ("eidos.color.rgb_to_ycbcr", daedalus_accel::Backend::Neon32),
+                ("eidos.color.rgb_to_ycbcr", daedalus_accel::Backend::Rvv),
                 ("eidos.color.rgb_to_ycbcr", daedalus_accel::Backend::Neon64),
                 ("eidos.color.rgb_to_ycbcr", daedalus_accel::Backend::X86Avx2),
                 ("eidos.color.rgb_to_ycbcr", daedalus_accel::Backend::X86Sse2),
                 ("eidos.color.ycbcr_to_rgb", daedalus_accel::Backend::Neon32),
+                ("eidos.color.ycbcr_to_rgb", daedalus_accel::Backend::Rvv),
                 ("eidos.color.ycbcr_to_rgb", daedalus_accel::Backend::Neon64),
                 ("eidos.color.ycbcr_to_rgb", daedalus_accel::Backend::X86Avx2),
                 ("eidos.color.ycbcr_to_rgb", daedalus_accel::Backend::X86Sse2),

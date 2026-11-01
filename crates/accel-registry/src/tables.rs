@@ -268,12 +268,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/frame/src/vector/armv7.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.vector_layer",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/frame/src/vector/rvv.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/vector/rvv.rs",
+        "eidos_frame::tests::vector::rvv_lanes_match_the_scalar_arrays",
     ),
     Kernel::missing(
         "eidos.frame.vector_layer",
@@ -909,12 +908,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.adjust_color",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
     ),
     Kernel::missing(
         "eidos.color.adjust_color",
@@ -963,12 +961,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.alpha_premultiply",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha",
     ),
     Kernel::missing(
         "eidos.color.alpha_premultiply",
@@ -1018,12 +1015,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.alpha_unpremultiply",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::pixel_vector::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha",
     ),
     Kernel::missing(
         "eidos.color.alpha_unpremultiply",
@@ -1073,12 +1069,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::hsv_mask_vector::hsv_range_rows_match_the_scalar_test_for_every_layout_width_and_range",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.apply_mask",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::hsv_mask_vector::hsv_range_rows_match_the_scalar_test_for_every_layout_width_and_range",
     ),
     Kernel::missing(
         "eidos.color.apply_mask",
@@ -1289,12 +1284,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.channel_swap",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
     ),
     Kernel::missing(
         "eidos.color.channel_swap",
@@ -1343,12 +1337,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.in_place_channel_swap",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
     ),
     Kernel::missing(
         "eidos.color.in_place_channel_swap",
@@ -1971,12 +1964,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_ycbcr",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_ycbcr",
@@ -2025,12 +2017,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.ycbcr_to_rgb",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
-        ),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
     ),
     Kernel::missing(
         "eidos.color.ycbcr_to_rgb",
@@ -3641,12 +3632,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/adjustments/tile_vector.rs",
         "eidos_filter::adjustments::lut_vector::vector_lookup_matches_the_table_for_every_value_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.apply_lut",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/adjustments/tile_vector.rs",
+        "eidos_filter::adjustments::lut_vector::vector_lookup_matches_the_table_for_every_value_and_tail",
     ),
     Kernel::missing(
         "eidos.filter.apply_lut",
@@ -3869,12 +3859,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/adjustments/tile_vector.rs",
         "eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.min_max_normalize",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/adjustments/tile_vector.rs",
+        "eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length",
     ),
     Kernel::missing(
         "eidos.filter.min_max_normalize",
@@ -4224,12 +4213,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/adjustments/tile_vector.rs",
         "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.tile_mean_gain_map_correction",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/adjustments/tile_vector.rs",
+        "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
     ),
     Kernel::missing(
         "eidos.filter.tile_mean_gain_map_correction",
@@ -4340,12 +4328,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/adjustments/tile_vector.rs",
         "eidos_filter::adjustments::tile_vector::f32_division_truncates_exactly_over_both_domains",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.tile_mean_stddev_normalize",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/adjustments/tile_vector.rs",
+        "eidos_filter::adjustments::tile_vector::f32_division_truncates_exactly_over_both_domains",
     ),
     Kernel::missing(
         "eidos.filter.tile_mean_stddev_normalize",
@@ -4554,12 +4541,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/pyramid/vector.rs",
         "eidos_filter::pyramid::tests::every_level_matches_area_oracle_and_reports_reducing_backend",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.build_pyramid",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/filter/src/pyramid/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/pyramid/vector.rs",
+        "eidos_filter::pyramid::tests::every_level_matches_area_oracle_and_reports_reducing_backend",
     ),
     Kernel::missing(
         "eidos.filter.build_pyramid",
@@ -6740,12 +6726,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
         "eidos_mask::ops::baseline::combine::combine_rows_match_the_scalar_rule_for_every_op_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.combine",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::combine::combine_rows_match_the_scalar_rule_for_every_op_and_tail",
     ),
     Kernel::missing(
         "eidos.mask.combine",
@@ -6914,12 +6899,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
         "eidos_mask::ops::baseline::grayscale_arithmetic::vector_rows_match_the_frame_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.apply_luma_arithmetic",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::grayscale_arithmetic::vector_rows_match_the_frame_rows",
     ),
     Kernel::missing(
         "eidos.mask.apply_luma_arithmetic",
@@ -7150,12 +7134,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
         "eidos_mask::ops::baseline::hit_or_miss::interior_rows_match_the_scalar_rule_for_every_kernel_and_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.hit_or_miss",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
+        "eidos_mask::ops::baseline::hit_or_miss::interior_rows_match_the_scalar_rule_for_every_kernel_and_tail",
     ),
     Kernel::missing(
         "eidos.mask.hit_or_miss",
@@ -8005,12 +7988,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/filters/baseline/distance_transform/mod.rs",
         "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.downscale",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/filters/baseline/distance_transform/mod.rs",
+        "eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value",
     ),
     Kernel::missing(
         "eidos.mask.downscale",
@@ -8580,12 +8562,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/find_contours/api/raster_boundary/rows.rs",
         "eidos_contour::find_contours::api::raster_boundary::rows::flags_match_scalar_boundary_test",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.raster_boundary_scan",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/contour/src/find_contours/api/raster_boundary/rows.rs) but no test checks it against scalar",
-        ),
+        "crates/contour/src/find_contours/api/raster_boundary/rows.rs",
+        "eidos_contour::find_contours::api::raster_boundary::rows::flags_match_scalar_boundary_test",
     ),
     Kernel::missing(
         "eidos.contour.raster_boundary_scan",
@@ -9276,12 +9257,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/draw/src/pixels/vector.rs",
         "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame_additive",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/draw/src/pixels/vector.rs",
+        "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame_additive",
@@ -9436,12 +9416,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/draw/src/pixels/vector.rs",
         "eidos_draw::tests::vector::masked_patterns_match_scalar_mask_kernels",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_mask",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/draw/src/pixels/vector.rs",
+        "eidos_draw::tests::vector::masked_patterns_match_scalar_mask_kernels",
     ),
     Kernel::missing(
         "eidos.draw.overlay_mask",
@@ -9492,12 +9471,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/draw/src/pixels/vector.rs",
         "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_mask_additive",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/draw/src/pixels/vector.rs",
+        "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
     Kernel::missing(
         "eidos.draw.overlay_mask_additive",
@@ -9728,12 +9706,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/draw/src/pixels/vector.rs",
         "eidos_draw::tests::vector::heat_and_label_maps_match_scalar_pixel_writes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.draw_label_map",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/draw/src/pixels/vector.rs",
+        "eidos_draw::tests::vector::heat_and_label_maps_match_scalar_pixel_writes",
     ),
     Kernel::missing(
         "eidos.draw.draw_label_map",
@@ -10798,12 +10775,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/vector.rs",
         "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_grid",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
     Kernel::missing(
         "eidos.sampling.sample_grid",
@@ -10854,12 +10830,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/vector.rs",
         "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_grid_direct",
         Backend::Rvv,
-        Status::Gap(
-            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
-        ),
+        "crates/sampling/src/luma_sampling/vector.rs",
+        "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
     Kernel::missing(
         "eidos.sampling.sample_grid_direct",
@@ -11562,10 +11537,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/depth/src/sweep/mod.rs",
         "eidos_depth::vector::census_distances_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.census_transform",
         Backend::Rvv,
-        Status::Gap("kernel exists (crates/depth/src/sgm.rs) but no test checks it against scalar"),
+        "crates/depth/src/sgm.rs",
+        "eidos_depth::vector::census_distances_match_scalar",
     ),
     Kernel::implemented(
         "eidos.depth.census_transform",
@@ -12430,10 +12406,6 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     },
     Exempt {
         path: "crates/frame/src/vector/neon.rs",
-        reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/frame/src/vector/rvv.rs",
         reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
     },
     Exempt {

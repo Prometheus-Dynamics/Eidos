@@ -1187,6 +1187,7 @@ fn clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes() {
                 "eidos.sampling.sample_grid",
                 daedalus_accel::Backend::Neon32,
             ),
+            ("eidos.sampling.sample_grid", daedalus_accel::Backend::Rvv),
             (
                 "eidos.sampling.sample_grid",
                 daedalus_accel::Backend::Neon64,
@@ -1202,6 +1203,10 @@ fn clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes() {
             (
                 "eidos.sampling.sample_grid_direct",
                 daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.sampling.sample_grid_direct",
+                daedalus_accel::Backend::Rvv,
             ),
             (
                 "eidos.sampling.sample_grid_direct",

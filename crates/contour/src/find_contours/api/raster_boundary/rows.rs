@@ -109,6 +109,10 @@ mod tests {
                 ),
                 (
                     "eidos.contour.raster_boundary_scan",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.contour.raster_boundary_scan",
                     daedalus_accel::Backend::Neon64,
                 ),
                 (

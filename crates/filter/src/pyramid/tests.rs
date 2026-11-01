@@ -322,6 +322,7 @@ fn every_level_matches_area_oracle_and_reports_reducing_backend() {
                 "eidos.filter.build_pyramid",
                 daedalus_accel::Backend::Neon32,
             ),
+            ("eidos.filter.build_pyramid", daedalus_accel::Backend::Rvv),
             (
                 "eidos.filter.build_pyramid",
                 daedalus_accel::Backend::Neon64,

@@ -45,6 +45,7 @@ mod tests {
         crate::accel::conform_all(
             &[
                 ("eidos.filter.apply_lut", daedalus_accel::Backend::Neon32),
+                ("eidos.filter.apply_lut", daedalus_accel::Backend::Rvv),
                 ("eidos.filter.apply_lut", daedalus_accel::Backend::Neon64),
                 ("eidos.filter.apply_lut", daedalus_accel::Backend::X86Avx2),
                 ("eidos.filter.apply_lut", daedalus_accel::Backend::X86Sse2),

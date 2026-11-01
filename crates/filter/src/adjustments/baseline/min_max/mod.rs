@@ -100,6 +100,10 @@ mod tests {
                 ),
                 (
                     "eidos.filter.min_max_normalize",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.min_max_normalize",
                     daedalus_accel::Backend::Neon64,
                 ),
                 (

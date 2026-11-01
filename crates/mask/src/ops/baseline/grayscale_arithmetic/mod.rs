@@ -347,6 +347,10 @@ mod vector_tests {
                 ),
                 (
                     "eidos.mask.apply_luma_arithmetic",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.mask.apply_luma_arithmetic",
                     daedalus_accel::Backend::Neon64,
                 ),
                 (

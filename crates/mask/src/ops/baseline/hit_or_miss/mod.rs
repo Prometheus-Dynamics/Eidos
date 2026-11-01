@@ -295,6 +295,7 @@ mod vector_tests {
         crate::accel::conform_all(
             &[
                 ("eidos.mask.hit_or_miss", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.hit_or_miss", daedalus_accel::Backend::Rvv),
                 ("eidos.mask.hit_or_miss", daedalus_accel::Backend::Neon64),
                 ("eidos.mask.hit_or_miss", daedalus_accel::Backend::X86Avx2),
                 ("eidos.mask.hit_or_miss", daedalus_accel::Backend::X86Sse2),

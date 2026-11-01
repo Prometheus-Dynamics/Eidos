@@ -224,6 +224,7 @@ mod tests {
         crate::accel::conform_all(
             &[
                 ("eidos.color.apply_mask", daedalus_accel::Backend::Neon32),
+                ("eidos.color.apply_mask", daedalus_accel::Backend::Rvv),
                 ("eidos.color.apply_mask", daedalus_accel::Backend::Neon64),
                 ("eidos.color.apply_mask", daedalus_accel::Backend::X86Avx2),
                 ("eidos.color.apply_mask", daedalus_accel::Backend::X86Sse2),

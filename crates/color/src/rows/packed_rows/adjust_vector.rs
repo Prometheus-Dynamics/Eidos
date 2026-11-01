@@ -186,6 +186,7 @@ mod tests {
         crate::accel::conform_all(
             &[
                 ("eidos.color.adjust_color", daedalus_accel::Backend::Neon32),
+                ("eidos.color.adjust_color", daedalus_accel::Backend::Rvv),
                 ("eidos.color.adjust_color", daedalus_accel::Backend::Neon64),
                 ("eidos.color.adjust_color", daedalus_accel::Backend::X86Avx2),
                 ("eidos.color.adjust_color", daedalus_accel::Backend::X86Sse2),

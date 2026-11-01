@@ -146,6 +146,7 @@ fn masked_patterns_match_scalar_mask_kernels() {
     crate::accel::conform_all(
         &[
             ("eidos.draw.overlay_mask", daedalus_accel::Backend::Neon32),
+            ("eidos.draw.overlay_mask", daedalus_accel::Backend::Rvv),
             ("eidos.draw.overlay_mask", daedalus_accel::Backend::Neon64),
             ("eidos.draw.overlay_mask", daedalus_accel::Backend::X86Avx2),
             ("eidos.draw.overlay_mask", daedalus_accel::Backend::X86Sse2),
@@ -260,6 +261,10 @@ fn saturating_add_rows_match_scalar_additive_overlay_rows() {
             ),
             (
                 "eidos.draw.overlay_frame_additive",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.draw.overlay_frame_additive",
                 daedalus_accel::Backend::Neon64,
             ),
             (
@@ -273,6 +278,10 @@ fn saturating_add_rows_match_scalar_additive_overlay_rows() {
             (
                 "eidos.draw.overlay_mask_additive",
                 daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.draw.overlay_mask_additive",
+                daedalus_accel::Backend::Rvv,
             ),
             (
                 "eidos.draw.overlay_mask_additive",
@@ -393,6 +402,7 @@ fn heat_and_label_maps_match_scalar_pixel_writes() {
     crate::accel::conform_all(
         &[
             ("eidos.draw.draw_label_map", daedalus_accel::Backend::Neon32),
+            ("eidos.draw.draw_label_map", daedalus_accel::Backend::Rvv),
             ("eidos.draw.draw_label_map", daedalus_accel::Backend::Neon64),
             (
                 "eidos.draw.draw_label_map",

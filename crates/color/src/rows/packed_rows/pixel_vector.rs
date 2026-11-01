@@ -487,6 +487,10 @@ mod tests {
                 ),
                 (
                     "eidos.color.alpha_premultiply",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.color.alpha_premultiply",
                     daedalus_accel::Backend::Neon64,
                 ),
                 (
@@ -546,6 +550,10 @@ mod tests {
                 (
                     "eidos.color.alpha_unpremultiply",
                     daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.color.alpha_unpremultiply",
+                    daedalus_accel::Backend::Rvv,
                 ),
                 (
                     "eidos.color.alpha_unpremultiply",
