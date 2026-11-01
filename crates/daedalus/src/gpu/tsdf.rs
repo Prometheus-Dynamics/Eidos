@@ -47,7 +47,7 @@ pub const PAGE_BLOCKS: usize = ATLAS_COLS * 16;
 
 /// Visits a keyframe's update is warmed for (`GpuTsdf::warm`): the scratch
 /// atlas and the visit buffer start this large.
-const WARM_VISITS: usize = 4096;
+const WARM_VISITS: usize = 8192;
 
 /// Bytes the mesher's read buffer is warmed for: a dense node's load piece
 /// (64 blocks) and a seam entry over.
@@ -440,6 +440,16 @@ impl GpuTsdf {
     /// that many makes no page).
     pub fn holds(&self, blocks: usize) -> bool {
         self.pages.len() * self.page_blocks >= blocks.max(1)
+    }
+
+    /// Makes pages until they hold `blocks` blocks (the setup's pool, sized
+    /// from the map's block budget); how many it made.
+    pub fn reserve_pool(&mut self, blocks: usize) -> Result<usize, String> {
+        let mut made = 0;
+        while self.reserve_ahead(0, blocks)? {
+            made += 1;
+        }
+        Ok(made)
     }
 
     /// Makes one more page when the volume's `blocks` come within `spare`

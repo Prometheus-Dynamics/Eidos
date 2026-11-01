@@ -382,6 +382,38 @@ impl Grown {
     }
 }
 
+/// Writes the first rows of `texture` from tightly packed `bytes` (whole
+/// rows; a grid texture sized for more views than this keyframe has).
+fn write_rows(queue: &wgpu::Queue, texture: &GpuTexture, bytes: &[u8]) -> Result<(), String> {
+    let (width, height) = texture.size();
+    let row = width as usize * texture.texel_bytes();
+    if row == 0 || !bytes.len().is_multiple_of(row) || bytes.len() / row > height as usize {
+        return Err(format!(
+            "{} bytes are not whole rows of the {width}x{height} texture",
+            bytes.len()
+        ));
+    }
+    let rows = (bytes.len() / row) as u32;
+    if rows == 0 {
+        return Ok(());
+    }
+    queue.write_texture(
+        texture.texture().as_image_copy(),
+        bytes,
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(row as u32),
+            rows_per_image: Some(rows),
+        },
+        wgpu::Extent3d {
+            width,
+            height: rows,
+            depth_or_array_layers: 1,
+        },
+    );
+    Ok(())
+}
+
 /// A texture of the fragment form, made again when its size changes.
 #[derive(Default)]
 struct Tex {
@@ -417,6 +449,29 @@ impl Tex {
 
     fn tex(&self) -> &GpuTexture {
         self.texture.as_ref().expect("sized before use")
+    }
+
+    /// [`get`](Self::get), keeping a texture of the same width and format
+    /// that has at least `size`'s rows (a level's grids: one or two views'
+    /// rows in the texture sized for two), so it is made once.
+    fn get_min(
+        &mut self,
+        gpu: &GpuDevice,
+        label: &str,
+        size: (usize, usize),
+        format: wgpu::TextureFormat,
+    ) -> Result<&GpuTexture, String> {
+        if !self.needs_min(size, format) {
+            return Ok(self.tex());
+        }
+        self.get(gpu, label, size, format)
+    }
+
+    /// Whether [`get_min`](Self::get_min) would make a texture.
+    fn needs_min(&self, size: (usize, usize), format: wgpu::TextureFormat) -> bool {
+        self.texture.as_ref().is_none_or(|t| {
+            t.size().0 != size.0 as u32 || (t.size().1 as usize) < size.1 || t.format() != format
+        })
     }
 
     /// Whether [`get`](Self::get) would make a texture.
@@ -1584,6 +1639,11 @@ impl GpuSweep {
                 return Ok(true);
             }
         }
+        // The camera's uniform (its size is fixed: `16 + 4 * 48` floats).
+        if level.camera.is_none() {
+            level.camera = Some(gpu.uniform("eidos.sweep.camera", ((16 + 4 * 48) * 4) as u64));
+            return Ok(true);
+        }
         // Per family: the parameters and the tile bands (and the compute
         // form's grid).
         if level.params.len() < dims.families {
@@ -1623,8 +1683,8 @@ impl GpuSweep {
             }
             let grid = (dims.gx, dims.gy * dims.controls * dims.views);
             for f in 0..dims.families {
-                if fl.grids[f].needs(grid, Rg32Float) {
-                    fl.grids[f].get(&gpu, "eidos.sweep.grids", grid, Rg32Float)?;
+                if fl.grids[f].needs_min(grid, Rg32Float) {
+                    fl.grids[f].get_min(&gpu, "eidos.sweep.grids", grid, Rg32Float)?;
                     return Ok(true);
                 }
                 if fl.bands[f].needs((dims.tiles_x, dims.tiles_y), Rg32Float) {
@@ -1635,6 +1695,25 @@ impl GpuSweep {
                         Rg32Float,
                     )?;
                     return Ok(true);
+                }
+                // The band rects at their most (every tile, every plane
+                // group), so no keyframe grows them.
+                let most = (dims.tiles_x * dims.tiles_y * dims.planes.div_ceil(dims.group))
+                    .next_power_of_two();
+                for slot in [&mut fl.near[f], &mut fl.own[f]] {
+                    if slot.as_ref().is_none_or(|r| r.capacity() < most) {
+                        *slot = Some(
+                            super::audit::create(
+                                &gpu,
+                                "rects",
+                                "sweep rects",
+                                most as u64 * 16,
+                                || FragmentRects::new(&gpu.context, most),
+                            )
+                            .map_err(|e| format!("GPU sweep rects: {e}"))?,
+                        );
+                        return Ok(true);
+                    }
                 }
             }
             let atlas = dims.atlas();
@@ -2401,7 +2480,7 @@ impl GpuSweep {
                     (bytes.len()) as u64,
                     Some(audit_t6),
                 );
-                fl.grids[f].get(
+                fl.grids[f].get_min(
                     &gpu,
                     "eidos.sweep.grids",
                     (dims.gx, dims.gy * dims.controls * dims.views),
@@ -2626,9 +2705,7 @@ impl GpuSweep {
         }
         if self.form == SweepForm::Fragment {
             let audit_t10 = std::time::Instant::now();
-            level.frag.grids[f]
-                .tex()
-                .write(&bytes)
+            write_rows(&self.gpu.queue, level.frag.grids[f].tex(), &bytes)
                 .map_err(|e| format!("GPU grid upload: {e}"))?;
             super::audit::copied(
                 super::audit::Copy::WriteTexture,
@@ -2716,9 +2793,7 @@ impl GpuSweep {
         if done {
             if self.form == SweepForm::Fragment {
                 let audit_t12 = std::time::Instant::now();
-                level.frag.grids[f]
-                    .tex()
-                    .write(bytes)
+                write_rows(&self.gpu.queue, level.frag.grids[f].tex(), bytes)
                     .map_err(|e| format!("GPU grid upload: {e}"))?;
                 super::audit::copied(
                     super::audit::Copy::WriteTexture,

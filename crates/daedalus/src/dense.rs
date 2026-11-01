@@ -145,6 +145,23 @@ const SUBMAP_KEYFRAMES: u32 = 20;
 const MAX_BLOCKS: u32 = 49152;
 const MIN_COMPONENT: u32 = 30;
 const KEYFRAMES_PER_TICK: u32 = 1;
+
+/// Whether a mesh job's GPU load sizes its pieces by their cost on arrival
+/// (`EIDOS_DENSE_LOAD_PIECE=fixed`: 64 blocks a piece, as before; adaptive by
+/// default).
+#[cfg(feature = "gpu")]
+fn load_adaptive() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("EIDOS_DENSE_LOAD_PIECE").map_or(true, |v| v != "fixed"))
+}
+
+/// Whether a keyframe's sweep and fill run while a mesh job's GPU load is
+/// in flight (`EIDOS_DENSE_LOAD_OVERLAP=0` makes keyframes wait for the
+/// whole mesh job, as before; on by default).
+fn load_overlap() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("EIDOS_DENSE_LOAD_OVERLAP").map_or(true, |v| v != "0"))
+}
 const MAX_PENDING: u32 = 16;
 const ADAPTIVE_SPACING: bool = true;
 
@@ -920,7 +937,12 @@ impl GpuLoad {
         let entries = self.offsets.len() - 1;
         let start = self.offsets[self.entry];
         let mut end = self.entry + 1;
-        while end < entries && self.offsets[end + 1] - start <= LOAD_PIECE {
+        let piece = if self.piece == 0 {
+            LOAD_PIECE
+        } else {
+            self.piece
+        };
+        while end < entries && self.offsets[end + 1] - start <= piece {
             end += 1;
         }
         self.end = end;
@@ -951,7 +973,15 @@ struct GpuLoad {
     words: Vec<u32>,
     local: Vec<u16>,
     ids: Vec<u32>,
+    /// The piece size now, bytes (0: [`LOAD_PIECE`]): sized so a piece's
+    /// arrival costs the vision core about [`LOAD_TARGET_MS`].
+    piece: usize,
 }
+
+/// The vision core's time a mesh load's piece should cost on arrival (its
+/// copy out of the readback and into the CPU volume), ms.
+#[cfg(feature = "gpu")]
+const LOAD_TARGET_MS: f64 = 1.0;
 
 /// What a load step did.
 #[cfg_attr(not(feature = "gpu"), allow(dead_code))]
@@ -1118,6 +1148,10 @@ pub struct DenseMapper {
     /// frames came), for the GPU's keyframe spacing.
     last_t_ns: Option<i64>,
     frame_ms: f64,
+    /// The mesh job's last step ended waiting on the GPU (its load).
+    mesh_waiting: bool,
+    /// The GPU setup's time, ms (0 until it ran; see `gpu_setup`).
+    setup_ms: f64,
 }
 
 /// A submap's frame and pose. `anchor` is the submap's local frame: its
@@ -1343,6 +1377,8 @@ impl DenseMapper {
             load_wait_ms: 0.0,
             last_t_ns: None,
             frame_ms: 0.0,
+            mesh_waiting: false,
+            setup_ms: 0.0,
         })
     }
 
@@ -1395,6 +1431,10 @@ impl DenseMapper {
                 // The volume's GPU state on the next call: one set of
                 // pipelines built a tick.
                 self.gpu_tsdf_due = self.volume.block_count() == 0;
+                if crate::gpu::setup_blocking() {
+                    // The setup builds it all on this tick.
+                    self.set_gpu(Some(device));
+                }
             }
             Some(device) => {
                 // The volume moves to the GPU while it is empty: one already
@@ -1654,6 +1694,23 @@ impl DenseMapper {
         loop {
             if self.mesh_job.is_some() {
                 if !self.advance_mesh(deadline, &mut report)? {
+                    // While the GPU packs and copies a piece of the mesh's
+                    // load, the next keyframe's sweep and fill go on (they
+                    // do not touch the volume); its integration waits.
+                    if self.mesh_waiting
+                        && load_overlap()
+                        && deadline.is_some_and(|d| std::time::Instant::now() < d)
+                    {
+                        if self.active.is_none()
+                            && finished < KEYFRAMES_PER_TICK
+                            && let Some(job) = self.ready.pop_front()
+                        {
+                            self.active = Some(Box::new(job));
+                        }
+                        if self.active.is_some() {
+                            self.advance_active(deadline, &mut report)?;
+                        }
+                    }
                     break;
                 }
                 continue;
@@ -1694,6 +1751,9 @@ impl DenseMapper {
             // As many pieces as the tick's budget leaves room for: another
             // only while the time left exceeds the last piece's.
             let mut last = std::time::Duration::ZERO;
+            if self.gpu.is_some() && !self.gpu_warm && crate::gpu::setup_blocking() {
+                self.gpu_setup(&mut report)?;
+            }
             while self.gpu.is_some() && !self.gpu_warm {
                 let now = std::time::Instant::now();
                 if now + last >= deadline {
@@ -1751,10 +1811,32 @@ impl DenseMapper {
         // Done once the sweep and the volume (made on the second tick) have
         // nothing left to build.
         self.gpu_warm = !did && self.gpu.is_some() && !self.gpu_tsdf_due;
-        if self.gpu_warm {
+        if self.gpu_warm && !crate::gpu::setup_blocking() {
             crate::gpu::mark_warm();
         }
         report.sweep_ms += tick.elapsed().as_secs_f64() * 1e3;
+        Ok(())
+    }
+
+    /// The GPU setup (see `gpu::setup_blocking`): the warm-up's pieces all
+    /// at once, then the volume's page pool and nothing left to make later.
+    #[cfg(feature = "gpu")]
+    fn gpu_setup(&mut self, report: &mut PushReport) -> Result<(), String> {
+        let tick = std::time::Instant::now();
+        // Bounded: a piece waiting on the GPU (the blank update) polls.
+        for _ in 0..1_000_000 {
+            if self.gpu_warm {
+                break;
+            }
+            self.warm_gpu(report)?;
+        }
+        if let Some(tsdf) = self.gpu_tsdf.as_mut() {
+            let pages = tsdf.reserve_pool(crate::gpu::pool_blocks(MAX_BLOCKS as usize))?;
+            crate::gpu::trace(&format_args!("setup: {pages} volume pages"), tick);
+        }
+        crate::gpu::trace(&"setup", tick);
+        crate::gpu::mark_warm();
+        self.setup_ms = tick.elapsed().as_secs_f64() * 1e3;
         Ok(())
     }
 
@@ -2122,6 +2204,9 @@ impl DenseMapper {
                     }
                     report.fill_ms += tick.elapsed().as_secs_f64() * 1e3;
                 }
+                // A mesh job's load in flight (see `push`): the volume
+                // must not change until it is read.
+                JobStage::Integrate if self.mesh_job.is_some() => return Ok(false),
                 JobStage::Integrate => {
                     let depth =
                         DepthImage::tight(&job.map.depth, hw, hh).map_err(|e| format!("{e:?}"))?;
@@ -2385,18 +2470,18 @@ impl DenseMapper {
             }
             _ => return Ok(LoadStep::Waiting),
         }
+        let arrived = std::time::Instant::now();
         let bytes = self.gpu_readback.bytes();
         let start = load.offsets[load.entry];
-        let word = |at: usize| {
-            let i = at - start;
-            u32::from_le_bytes(bytes[i..i + 4].try_into().expect("a word"))
-        };
         let blocks = load.reads.blocks.len();
         for e in load.entry..load.end {
-            let from = load.offsets[e];
-            let count = (load.offsets[e + 1] - from) / 4;
+            let (from, to) = (load.offsets[e] - start, load.offsets[e + 1] - start);
             load.words.clear();
-            load.words.extend((0..count).map(|k| word(from + 4 * k)));
+            load.words.extend(
+                bytes[from..to]
+                    .chunks_exact(4)
+                    .map(|w| u32::from_le_bytes([w[0], w[1], w[2], w[3]])),
+            );
             if e < blocks {
                 self.volume
                     .set_block_words(load.reads.blocks[e] as usize, &load.words);
@@ -2410,6 +2495,15 @@ impl DenseMapper {
             }
         }
         self.gpu_readback.take();
+        // The next piece sized by this one's cost on arrival (see
+        // `LOAD_TARGET_MS`), between 16 and 4096 blocks.
+        let took = arrived.elapsed().as_secs_f64() * 1e3;
+        let done_bytes = load.offsets[load.end] - start;
+        if took > 0.0 && load_adaptive() {
+            let block = crate::gpu::BLOCK_BYTES as usize;
+            load.piece = ((done_bytes as f64 * LOAD_TARGET_MS / took) as usize)
+                .clamp(16 * block, 4096 * block);
+        }
         load.entry = load.end;
         if load.entry >= entries {
             let load = self.gpu_load.take().expect("a load");
@@ -2429,6 +2523,7 @@ impl DenseMapper {
         deadline: Option<std::time::Instant>,
         report: &mut PushReport,
     ) -> Result<bool, String> {
+        self.mesh_waiting = false;
         let Some(mut job) = self.mesh_job.take() else {
             return Ok(true);
         };
@@ -2462,6 +2557,7 @@ impl DenseMapper {
                         LoadStep::Waiting if deadline.is_some() => {
                             // The tick ends while the GPU packs and copies.
                             self.mesh_job = Some(job);
+                            self.mesh_waiting = true;
                             return Ok(false);
                         }
                         LoadStep::Waiting => continue,

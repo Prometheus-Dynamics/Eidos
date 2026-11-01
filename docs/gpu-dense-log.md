@@ -525,3 +525,56 @@ sized by time rather than 64 blocks; let keyframes' sweeps run while a mesh load
   allocation spikes, which matter for the tick tail, but cannot make the V3D sweep faster than its
   passes. The GPU can still win on delivered work per second because it runs beside the core, but
   only if the node stops accepting keyframes faster than the GPU finishes them.
+
+### Board (v3d12a, 2026-10-31)
+
+- **V3D peaks** (`gpu_probe --mode audit`): integer ALU 10.18 G ops/s (the estimate above was 4.5x
+  high); fragment bandwidth 10.5 GB/s (rgba8), 12.6 GB/s (rgba32uint).
+- **A76 CPU sweep per stage**, ms per keyframe: coarse 17.1, reference 0.8, prologue 2.4, planes
+  331.8, aggregate 23.4, pick 9.9, output 3.2. **V3D:** coarse 98.9, warp 106.8, distance 319.7,
+  box 52.3, aggregate 521.8 (22x the A76's), pick 38.2; submit to ready 1199 ms; the vision core
+  21.5 ms per keyframe against ~388 on the CPU path.
+- **sums16 loses on V3D:** aggregate 521.8 → 583.3 ms, submit to ready 1199 → 1267 ms, the same
+  mesh. Kept behind its flag, off.
+- **Allocation:** every new allocator block costs ~0.32-0.4 ms per MiB of block (in our own trace:
+  sums 23.4 MiB block 9.1 ms, a plane texture's 32 MiB block 13.0 ms, a page's 32 MiB block 10.5-12.3
+  ms); a resource that fits an existing block 0.005 ms. `new_uninit`, `new_host_mapped` and
+  `new_host_cached` are a dedicated allocation each, the same ~0.32 ms/MiB, under any hints. The
+  Performance hints make `new` sub-allocate (0.005 ms) from 128-256 MiB blocks. `new`'s first use
+  costs ~1.8 ms per 16 MiB over `new_uninit`'s; a texture's first-use clear 1.5 ms per 16 MiB.
+- **Uploads:** `write_buffer` 4 MiB 10.2 ms, 16 MiB 18.0 ms (77.8 under Performance), against
+  `write_mapped` 0.67 and 2.76 ms. Our per-call uploads are small (largest: a family's grids,
+  1.5 MB, 0.8 ms of CPU each).
+- **Readback, 16 MiB:** staging 13.0 ms, host-mapped 10.2, host-cached 12.1 (32 MiB: 30.5 / 21.9 /
+  20.4): ~1.6 GB/s whichever; v3dv's cached memory does not beat mapped here.
+- **Live A/B** (CPU / GPU): submitted 3 / 5, processed 2 / 2, depth delivered 2 / 2, latency 294 /
+  276 ticks, p99 3.13 / 6.85 ms, over 8.33 ms 2 / 5, max 8.6 / 20.6 ms, late frames 0 / 13; flush
+  0.68 / 4.28 s (4.00 s waiting on the GPU, 3354 ms of sweep for 3 queued). The GPU's ticks over
+  8.6 ms are all allocations: the warm-up's level buffers (frames 27-34, 7-20 ms) and volume pages
+  and the scratch growth inside updates (frames 283-284, 12-14 ms).
+- **Verdict:** V3D's ALU cannot beat the A76 at any stage, so the GPU's value on the Raze is the
+  offload (21 ms of vision core per keyframe instead of ~388). The gate becomes an offload gate:
+  the same depth and mesh delivered in the live frames, depth latency ≤ the CPU's, tick p99, max and
+  count over 8.33 ms ≤ the CPU's.
+
+## Round 10: setup, zero creations after it, the mesh load, the spacing
+
+- **Setup** (`EIDOS_GPU_SETUP`, on; `=0` keeps the piece-per-idle-tick warm-up): the node's first
+  GPU tick builds everything: the sweep's pipelines, buffers and textures for both levels (grids
+  sized for two views and kept for one, band rects at their most, the camera uniform), the volume's
+  pages for the map's whole block budget (`MAX_BLOCKS` 49152: 48 pages, `EIDOS_GPU_POOL_BLOCKS`
+  overrides), the update's scratch at 8192 visits, and the blank update. The bench starts its
+  real-time schedule after that tick (`setup_tick_ms`), as a camera starts streaming once the graph
+  is up; `live` begins at the second frame.
+  - **Zero creations after the setup**, tested: `tests/gpu_steady_state.rs` (RADV and lavapipe)
+    asserts no Eidos-side buffer or texture is made after the setup over 240 frames and a drain. The
+    node bench's `audit.gpu_creates_after_warm` is 0 on RADV over 700 frames (was 134). wgpu's own
+    per-encode heap allocations are not counted.
+  - x86 RADV: setup tick 155 ms (82 ms of it the 47 pages).
+- **Spacing** (`gpu_spacing`, on for the GPU backend; `EIDOS_GPU_SPACING=0` off): keyframes no
+  closer than the GPU's own frames per keyframe (sweep submit to ready plus the update).
+- **Mesh load:** pieces sized by their cost on arrival to ~1 ms of the vision core
+  (`EIDOS_DENSE_LOAD_PIECE=fixed` keeps 64 blocks), the copy into the CPU volume a slice conversion
+  rather than a word at a time; while a piece is in flight the next keyframe's sweep and fill run
+  (`EIDOS_DENSE_LOAD_OVERLAP=0` makes them wait as before); its integration waits for the mesh.
+- **Bench:** frames from a pool (no `FrameFixture` built per frame); `vision_core_ms_per_keyframe`.

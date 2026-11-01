@@ -32,8 +32,10 @@
 //! late), so work the node defers to later ticks is measured as a camera
 //! would feed it.
 //!
-//! `live` in the summary covers the live frames: every input frame before
-//! the stream's last one, whose tick (`flush_tick`, broken down by stage and
+//! The first tick is the node's setup (`setup_tick_ms`; on the GPU it builds
+//! the whole GPU state there): the real-time schedule starts after it.
+//! `live` in the summary covers the live frames: every input frame after
+//! the first and before the stream's last one, whose tick (`flush_tick`, broken down by stage and
 //! GPU wait) runs every queued keyframe with `--flush 1`; the tail ticks
 //! after it are not counted (`late_frames_tail`). It gives the tick
 //! percentiles and counts over 4, 6 and 8.33 ms, the keyframes submitted and
@@ -243,11 +245,26 @@ fn map_pose(index: u64, pose: Option<Se3Transform>, t_ns: i64) -> MapPose {
 }
 
 /// A grey frame of the clip's pixels, stamped `t_ns`.
-fn grey_frame(pixels: &[u8], width: u32, height: u32, t_ns: u64) -> Arc<FrameLease> {
-    let mut frame = FrameFixture::new(FixtureSize { width, height })
-        .format(FixtureFormat::Grey)
-        .build()
-        .expect("grey frame");
+/// The frame of `pixels`, in a frame of `pool` no one holds any more (a
+/// camera's buffer pool: no frame built per tick), or a new one.
+fn grey_frame(
+    pool: &mut Vec<Arc<FrameLease>>,
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    t_ns: u64,
+) -> Arc<FrameLease> {
+    let reuse = pool.iter().position(|f| Arc::strong_count(f) == 1);
+    let mut arc = match reuse {
+        Some(at) => pool.swap_remove(at),
+        None => Arc::new(
+            FrameFixture::new(FixtureSize { width, height })
+                .format(FixtureFormat::Grey)
+                .build()
+                .expect("grey frame"),
+        ),
+    };
+    let frame = Arc::get_mut(&mut arc).expect("a frame no one holds");
     {
         let mut planes = frame.planes_mut();
         let mut plane = planes.pop().expect("plane");
@@ -257,7 +274,8 @@ fn grey_frame(pixels: &[u8], width: u32, height: u32, t_ns: u64) -> Arc<FrameLea
         }
     }
     frame.meta_mut().timestamp = t_ns;
-    Arc::new(frame)
+    pool.push(arc.clone());
+    arc
 }
 
 /// What the live frames (before the stream's flush) did and delivered.
@@ -404,6 +422,7 @@ fn main() -> Result<(), BoxError> {
     let (mut sweep_total, mut fill_total, mut integrate_total, mut mesh_total) =
         (0.0f64, 0.0f64, 0.0f64, 0.0f64);
     let mut depth_outputs = 0u64;
+    let mut wait_total = 0.0f64;
     let started = Instant::now();
     let mut late_frames = 0u64;
     let mut late_tail = 0u64;
@@ -413,6 +432,11 @@ fn main() -> Result<(), BoxError> {
     let mut live = LiveCounts::default();
     let mut flush_tick: Option<serde_json::Value> = None;
     let mut last_end = started;
+    // The real-time schedule starts after the first tick (the node's setup:
+    // on the GPU, its whole GPU state; see `setup_tick_ms`), as a camera
+    // would start streaming once the graph is up.
+    let mut clock0 = started;
+    let mut frame_pool: Vec<Arc<FrameLease>> = Vec::new();
     let mut frame_index = 0usize;
     // Ticks after the stream's end (see the module docs).
     let mut tail = 0usize;
@@ -456,8 +480,8 @@ fn main() -> Result<(), BoxError> {
             // Tick `i` at `i * frame_ns` of wall time; a tick that starts
             // more than a frame late (slow input or a slow tick before) counts,
             // in the live frames only (the flush's tail is always late).
-            let due = started
-                + std::time::Duration::from_nanos(frame_index as u64 * args.frame_ns as u64);
+            let due =
+                clock0 + std::time::Duration::from_nanos(frame_index as u64 * args.frame_ns as u64);
             let now = Instant::now();
             if now < due {
                 slept = due - now;
@@ -473,7 +497,13 @@ fn main() -> Result<(), BoxError> {
                 }
             }
         }
-        let frame = grey_frame(&pixels, args.width, args.height, t_ns as u64);
+        let frame = grey_frame(
+            &mut frame_pool,
+            &pixels,
+            args.width,
+            args.height,
+            t_ns as u64,
+        );
         let pose = if tail > 0 {
             None
         } else {
@@ -517,6 +547,7 @@ fn main() -> Result<(), BoxError> {
         fill_total += timing.fill_ms;
         integrate_total += timing.integrate_ms;
         mesh_total += timing.mesh_ms;
+        wait_total += timing.wait_ms;
         // The keyframes the node accepted this tick (its own count).
         while arrived_seen < timing.arrived {
             arrivals.push_back((frame_index as u64, tick));
@@ -545,14 +576,14 @@ fn main() -> Result<(), BoxError> {
         }
         let elapsed = tick.elapsed();
         let tick_ms_now = elapsed.as_secs_f64() * 1e3;
-        let is_live = frame_index < live_end && tail == 0;
+        let is_live = frame_index > 0 && frame_index < live_end && tail == 0;
         if is_live {
             live.ticks.push(tick_ms_now);
             live.depth += depth;
             live.mesh += emitted;
             live.processed += timing.processed;
             live.arrived = timing.arrived;
-            live.wall_s = (tick + elapsed).duration_since(started).as_secs_f64();
+            live.wall_s = (tick + elapsed).duration_since(clock0).as_secs_f64();
         } else if frame_index == live_end && tail == 0 {
             flush_tick = Some(serde_json::json!({
                 "frame": frame_index,
@@ -607,6 +638,11 @@ fn main() -> Result<(), BoxError> {
             });
         }
         last_end = Instant::now();
+        if frame_index == 0 {
+            clock0 = last_end
+                .checked_sub(std::time::Duration::from_nanos(args.frame_ns as u64))
+                .unwrap_or(last_end);
+        }
         tick_ms.push(elapsed.as_secs_f64() * 1e3);
         last_timing = Some(timing);
         frame_index += 1;
@@ -682,6 +718,10 @@ fn main() -> Result<(), BoxError> {
     let audit = serde_json::Value::Null;
     let summary = serde_json::json!({
         "live": live_json,
+        // The vision core's work per keyframe (every tick, the flush's GPU
+        // waits taken out): what the GPU path saves against the CPU's.
+        "vision_core_ms_per_keyframe": (sweep_total + fill_total + integrate_total + mesh_total - wait_total)
+            / (keyframes.max(1) as f64),
         "flush_tick": flush_tick,
         "late_frames_tail": late_tail,
         "audit": audit,
@@ -723,6 +763,9 @@ fn main() -> Result<(), BoxError> {
         "tick_ms_p50": median(&mut tick_sorted.clone()),
         "tick_ms_max": tick_sorted.iter().cloned().fold(0.0, f64::max),
         "first_tick_ms": tick_ms.first().copied().unwrap_or(0.0),
+        // The first tick is the node's setup, before the real-time schedule
+        // (not in `live`).
+        "setup_tick_ms": tick_ms.first().copied().unwrap_or(0.0),
         "realtime": args.realtime,
         "late_frames": late_frames,
         "pipeline_cache": pipeline_cache,

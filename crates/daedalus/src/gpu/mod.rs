@@ -36,6 +36,25 @@ pub(crate) fn warm_dry() -> bool {
     std::env::var("EIDOS_GPU_WARM_DRY").is_ok_and(|v| v == "1")
 }
 
+/// Whether the GPU node builds its whole GPU state on its first tick, before
+/// any keyframe: every pipeline, buffer and texture of the sweep, the volume's
+/// pages for the map's whole block budget and the update's scratch, so no
+/// later tick makes one (`EIDOS_GPU_SETUP=0`: a piece per idle tick instead,
+/// as before; on by default). The first tick is then the setup's, long.
+pub(crate) fn setup_blocking() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("EIDOS_GPU_SETUP").map_or(true, |v| v != "0"))
+}
+
+/// The volume's blocks the setup makes pages for (`EIDOS_GPU_POOL_BLOCKS`,
+/// the map's budget by default).
+pub(crate) fn pool_blocks(budget: usize) -> usize {
+    std::env::var("EIDOS_GPU_POOL_BLOCKS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(budget)
+}
+
 /// Whether the GPU node spaces keyframes by the GPU's own time per keyframe
 /// too (`EIDOS_GPU_SPACING=0` keeps the vision core's cost alone; on by
 /// default).
