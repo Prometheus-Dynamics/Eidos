@@ -482,7 +482,7 @@ struct StageClock {
 }
 
 #[cfg(feature = "std")]
-const STAGES: usize = 10;
+const STAGES: usize = 16;
 
 #[cfg(feature = "std")]
 impl StageClock {
@@ -529,15 +529,16 @@ impl PlaneSweep {
     }
 
     /// The CPU time of each stage of the sweep begun last, milliseconds:
-    /// the coarse sweep, the reference census, the families' set-up, their
+    /// the coarse sweep, the reference census, the rays, the families' set-up, their
     /// planes (warp, census distance and box cost), the transpose, the
     /// semi-global aggregation, the pick and the output.
     #[cfg(feature = "std")]
-    pub fn stage_ms(&self) -> [(&'static str, f64); 8] {
+    pub fn stage_ms(&self) -> [(&'static str, f64); 9] {
         let ms = |s: Stage| self.clock.ns[s as usize] as f64 / 1e6;
         [
             ("coarse", ms(Stage::Coarse)),
             ("reference", ms(Stage::Reference)),
+            ("rays", ms(Stage::Rays)),
             ("prologue", ms(Stage::Prologue)),
             ("planes", ms(Stage::Planes)),
             ("transpose", ms(Stage::Transpose)),

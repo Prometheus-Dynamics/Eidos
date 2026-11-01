@@ -1127,7 +1127,7 @@ fn main() -> Result<(), BoxError> {
     let mut tally = HeapTally::default();
     let (mut sweep_ms, mut integrate_ms, mut snap_ms) = (Vec::new(), Vec::new(), 0.0);
     // The CPU sweep's time per stage, per keyframe (the CPU backend).
-    let mut cpu_stages: Vec<[(&'static str, f64); 8]> = Vec::new();
+    let mut cpu_stages: Vec<[(&'static str, f64); 9]> = Vec::new();
     // Cost evaluations (pixel-plane pairs over the families) and pixels, summed over the keyframes.
     let (mut plane_pairs, mut swept_pixels) = (0usize, 0usize);
     let mut posed_count = 0usize;
@@ -1736,7 +1736,7 @@ fn main() -> Result<(), BoxError> {
         args.planes
     );
     if !cpu_stages.is_empty() {
-        let line: Vec<String> = (0..8)
+        let line: Vec<String> = (0..9)
             .map(|i| {
                 let v: Vec<f64> = cpu_stages.iter().map(|s| s[i].1).collect();
                 format!("{} {:.2}", cpu_stages[0][i].0, median(&v))
