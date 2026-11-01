@@ -148,57 +148,83 @@ mod tests {
 
     #[test]
     fn column_sums_match_per_cell_means() {
-        let grids = [
-            (0.0, 0.0, 4.0, 3.0, 5, 4, 4, 3),
-            (-2.4, -1.6, 3.5, 2.5, 7, 6, 5, 4),
-            (1.5, 0.5, 9.0, 8.0, 8, 5, 10, 9),
-            (-30.0, 2.0, 1.0, 1.0, 90, 3, 1, 257),
-        ];
-        for width in (1..70).step_by(3).chain([128, 129, 320]) {
-            for height in [1, 2, 9] {
-                let frame = frame(width, height, width + height);
-                let rows = luma_source(&frame, LumaPolicy::PreferNative)
-                    .expect("luma")
-                    .rows()
-                    .expect("rows");
-                let source = SampleSize { width, height };
-                for (ox, oy, sx, sy, cells_x, cells_y, cw, ch) in grids {
-                    let grid = GridSampler {
-                        origin: SamplePoint { x: ox, y: oy },
-                        step_x: sx,
-                        step_y: sy,
-                        cells_x,
-                        cells_y,
-                    };
-                    let cell = SampleSize {
-                        width: cw,
-                        height: ch,
-                    };
-                    let mut expected = vec![0u8; cells_x * cells_y];
-                    sample_cell_grid_luma_mean_clamp_native(
-                        rows,
-                        source,
-                        grid,
-                        cell,
-                        &mut expected,
-                    )
-                    .expect("scalar cells");
-                    let mut actual = vec![0xa5; cells_x * cells_y];
-                    sample_cell_grid_mean_clamp_columns(
-                        rows,
-                        source,
-                        grid,
-                        cell,
-                        &mut actual,
-                        &mut Vec::new(),
-                    )
-                    .expect("lane cells");
-                    assert_eq!(
-                        actual, expected,
-                        "width {width} height {height} grid {grid:?}"
-                    );
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.sampling.sample_cell_grid_direct",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.sampling.sample_cell_grid_direct",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.sampling.sample_cell_grid_direct",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.sampling.sample_cell_grid_direct",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.sampling.sample_cell_grid_direct",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let grids = [
+                    (0.0, 0.0, 4.0, 3.0, 5, 4, 4, 3),
+                    (-2.4, -1.6, 3.5, 2.5, 7, 6, 5, 4),
+                    (1.5, 0.5, 9.0, 8.0, 8, 5, 10, 9),
+                    (-30.0, 2.0, 1.0, 1.0, 90, 3, 1, 257),
+                ];
+                for width in (1..70).step_by(3).chain([128, 129, 320]) {
+                    for height in [1, 2, 9] {
+                        let frame = frame(width, height, width + height);
+                        let rows = luma_source(&frame, LumaPolicy::PreferNative)
+                            .expect("luma")
+                            .rows()
+                            .expect("rows");
+                        let source = SampleSize { width, height };
+                        for (ox, oy, sx, sy, cells_x, cells_y, cw, ch) in grids {
+                            let grid = GridSampler {
+                                origin: SamplePoint { x: ox, y: oy },
+                                step_x: sx,
+                                step_y: sy,
+                                cells_x,
+                                cells_y,
+                            };
+                            let cell = SampleSize {
+                                width: cw,
+                                height: ch,
+                            };
+                            let mut expected = vec![0u8; cells_x * cells_y];
+                            sample_cell_grid_luma_mean_clamp_native(
+                                rows,
+                                source,
+                                grid,
+                                cell,
+                                &mut expected,
+                            )
+                            .expect("scalar cells");
+                            let mut actual = vec![0xa5; cells_x * cells_y];
+                            sample_cell_grid_mean_clamp_columns(
+                                rows,
+                                source,
+                                grid,
+                                cell,
+                                &mut actual,
+                                &mut Vec::new(),
+                            )
+                            .expect("lane cells");
+                            assert_eq!(
+                                actual, expected,
+                                "width {width} height {height} grid {grid:?}"
+                            );
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 }

@@ -1362,3 +1362,88 @@ fn time_clamp_bilinear_grid_lanes_against_the_point_route() {
     }
     println!("grid ns: lanes {} points {}", best[0], best[1]);
 }
+
+/// Homography grids, bilinear and clamped, over grids of every lane tail and
+/// odd sources: the lanes (a tight plane) against the per-point route (the
+/// same pixels behind a padded stride).
+#[test]
+fn clamp_bilinear_homography_grids_match_the_per_point_route_at_every_tail() {
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.sampling.sample_homography_grid_direct",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.sampling.sample_homography_grid_direct",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.sampling.sample_homography_grid_direct",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.sampling.sample_homography_grid_direct",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.sampling.sample_homography_grid_direct",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            use eidos_core::CvMetricsLevel;
+            let homographies = [
+                [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+                [[1.0, 0.02, 0.25], [0.01, 1.0, 0.5], [0.0002, 0.0001, 1.0]],
+                [[0.7, -0.3, 4.5], [0.2, 1.3, -2.25], [-0.001, 0.0005, 1.0]],
+            ];
+            let mut sampler = LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
+            for (width, height) in [(1u32, 1u32), (2, 3), (7, 9), (33, 2), (70, 5)] {
+                let tight = noise_luma_frame(width, height, 0);
+                let padded = noise_luma_frame(width, height, 5);
+                let tight = luma_source(&tight, LumaPolicy::PreferNative).expect("luma");
+                let padded = luma_source(&padded, LumaPolicy::PreferNative).expect("padded luma");
+                for cells_x in [1usize, 2, 7, 15, 16, 17, 31, 32, 33, 65] {
+                    for cells_y in [1usize, 3] {
+                        let grid = GridSampler {
+                            origin: SamplePoint { x: -2.3, y: 1.7 },
+                            step_x: 1.37,
+                            step_y: 0.61,
+                            cells_x,
+                            cells_y,
+                        };
+                        for homography in homographies {
+                            let mut expected = vec![0u8; cells_x * cells_y];
+                            sampler
+                                .sample_homography_centers(
+                                    BorderMode::Clamp,
+                                    padded,
+                                    homography,
+                                    grid,
+                                    InterpolationKernel::Bilinear,
+                                    &mut expected,
+                                )
+                                .expect("per-point homography");
+                            let mut actual = vec![0xa5u8; expected.len()];
+                            sampler
+                                .sample_homography_centers(
+                                    BorderMode::Clamp,
+                                    tight,
+                                    homography,
+                                    grid,
+                                    InterpolationKernel::Bilinear,
+                                    &mut actual,
+                                )
+                                .expect("lane homography");
+                            assert_eq!(
+                                actual, expected,
+                                "{width}x{height} cells {cells_x}x{cells_y} {homography:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        },
+    );
+}
