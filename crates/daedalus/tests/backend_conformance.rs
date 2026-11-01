@@ -487,6 +487,32 @@ fn integrate_gpu(
     if let Some(blocks) = page_blocks {
         gpu.set_page_blocks(blocks);
     }
+    integrate_gpu_on(&mut gpu, input, page_blocks)
+}
+
+/// [`integrate_gpu`] on a volume built by the warm-up, as the node runs it:
+/// the reads land in host-cached memory.
+#[cfg(feature = "gpu")]
+fn integrate_gpu_warmed(
+    device: &eidos_daedalus::gpu::GpuDevice,
+    input: &Input,
+    form: eidos_daedalus::gpu::SweepForm,
+) -> Output {
+    let mut gpu = eidos_daedalus::gpu::GpuTsdf::deferred(device, form).expect("GPU TSDF");
+    let mut steps = 0;
+    while gpu.warm(Some((input.width, input.height))).expect("warm") {
+        steps += 1;
+        assert!(steps < 1_000_000, "the warm-up does not end");
+    }
+    integrate_gpu_on(&mut gpu, input, None)
+}
+
+#[cfg(feature = "gpu")]
+fn integrate_gpu_on(
+    gpu: &mut eidos_daedalus::gpu::GpuTsdf,
+    input: &Input,
+    page_blocks: Option<usize>,
+) -> Output {
     let mut pages = 0;
     let out = integrate_with(input, |volume, integrator, image, calibration, pose| {
         integrator
@@ -645,6 +671,29 @@ const CASES: &[Case] = &[
                 gpu.take(&mut map).expect("ready").expect("sweep");
                 Output::Floats(map.depth)
             }),
+            // As the node runs it: built by the warm-up, so the grids go
+            // through their host-mapped staging.
+            ("gpu-fragment-warmed", |device, input| {
+                use eidos_daedalus::gpu::{GpuSweep, SweepForm};
+                let (config, coarse) = dense_sweep();
+                let (reference, neighbours) = views(input);
+                let calibration = input.calibration.as_ref().expect("calibration");
+                let mut gpu = GpuSweep::deferred(device, config, SweepForm::Fragment);
+                let mut steps = 0;
+                while gpu
+                    .warm(calibration, input.width, input.height, Some(coarse))
+                    .expect("warm")
+                {
+                    steps += 1;
+                    assert!(steps < 1_000_000, "the warm-up does not end");
+                }
+                gpu.submit(calibration, reference, &neighbours, Some(coarse))
+                    .expect("submit");
+                gpu.wait().expect("wait");
+                let mut map = DepthMap::new();
+                gpu.take(&mut map).expect("ready").expect("sweep");
+                Output::Floats(map.depth)
+            }),
             // Mali's pick (`SweepForm::for_device`, `SgmKernel::for_device`).
             ("gpu-compute-lines", |device, input| {
                 use eidos_daedalus::gpu::{SgmKernel, SweepForm};
@@ -673,6 +722,9 @@ const CASES: &[Case] = &[
             }),
             ("gpu-compute", |device, input| {
                 integrate_gpu(device, input, eidos_daedalus::gpu::SweepForm::Compute, None)
+            }),
+            ("gpu-fragment-warmed", |device, input| {
+                integrate_gpu_warmed(device, input, eidos_daedalus::gpu::SweepForm::Fragment)
             }),
             ("gpu-fragment-pages", |device, input| {
                 integrate_gpu(
