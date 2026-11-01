@@ -291,36 +291,47 @@ mod tests {
 
     #[test]
     fn merge_matches_scalar() {
-        let mut seed = 0x0bad_5eed_1234_5678u64;
-        for len in [1usize, 7, 16, 37, 64] {
-            let carry0: Vec<i16> = (0..len)
-                .map(|_| {
-                    if noise(&mut seed) & 7 == 0 {
-                        i16::MAX
-                    } else {
-                        i16::from(noise(&mut seed))
+        crate::accel::conform_all(
+            &[
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::Neon32),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::Rvv),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::Neon64),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::X86Avx2),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                let mut seed = 0x0bad_5eed_1234_5678u64;
+                for len in (1usize..=70).chain([127, 128, 129, 1001]) {
+                    let carry0: Vec<i16> = (0..len)
+                        .map(|_| {
+                            if noise(&mut seed) & 7 == 0 {
+                                i16::MAX
+                            } else {
+                                i16::from(noise(&mut seed))
+                            }
+                        })
+                        .collect();
+                    let best0: Vec<i16> = (0..len)
+                        .map(|_| {
+                            if noise(&mut seed) & 3 == 0 {
+                                i16::MAX
+                            } else {
+                                i16::from(noise(&mut seed))
+                            }
+                        })
+                        .collect();
+                    let (mut ca, mut ba) = (carry0.clone(), best0.clone());
+                    for (b, c) in ba.iter_mut().zip(ca.iter_mut()) {
+                        let low = (*c).min(*b);
+                        *c = (*c).max(*b);
+                        *b = low;
                     }
-                })
-                .collect();
-            let best0: Vec<i16> = (0..len)
-                .map(|_| {
-                    if noise(&mut seed) & 3 == 0 {
-                        i16::MAX
-                    } else {
-                        i16::from(noise(&mut seed))
-                    }
-                })
-                .collect();
-            let (mut ca, mut ba) = (carry0.clone(), best0.clone());
-            for (b, c) in ba.iter_mut().zip(ca.iter_mut()) {
-                let low = (*c).min(*b);
-                *c = (*c).max(*b);
-                *b = low;
-            }
-            let (mut cb, mut bb) = (carry0, best0);
-            merge_slot(&mut cb, &mut bb);
-            assert_eq!((ca, ba), (cb, bb), "merge len {len}");
-        }
+                    let (mut cb, mut bb) = (carry0, best0);
+                    merge_slot(&mut cb, &mut bb);
+                    assert_eq!((ca, ba), (cb, bb), "merge len {len}");
+                }
+            },
+        );
     }
 
     #[test]

@@ -903,94 +903,117 @@ mod band_tests {
     /// same sums, byte for byte, over random windows and penalties.
     #[test]
     fn vector_bands_match_the_scalar_bands() {
-        let mut seed = 99u64;
-        for round in 0..24 {
-            let w = 3 + (lcg(&mut seed) % 30) as usize;
-            let h = 2 + (lcg(&mut seed) % 12) as usize;
-            let labels = 1 + (lcg(&mut seed) % 40) as usize;
-            let paths = if round % 2 == 0 {
-                SgmPaths::Four
-            } else {
-                SgmPaths::Eight
-            };
-            let p1 = (lcg(&mut seed) % 256) as i32;
-            let p2 = (lcg(&mut seed) % 2049) as i32;
-            let full = round % 3 == 0;
-            let mut base = vec![0i32; w * h];
-            let mut len = vec![0u16; w * h];
-            let mut off = vec![0usize; w * h];
-            let mut total = 0;
-            for i in 0..w * h {
-                let b = if full {
-                    0
-                } else {
-                    (lcg(&mut seed) % labels as u64) as usize
-                };
-                let n = if full {
-                    labels
-                } else {
-                    (lcg(&mut seed) % (labels - b + 1) as u64) as usize
-                };
-                base[i] = b as i32;
-                len[i] = n as u16;
-                off[i] = total;
-                total += n;
-            }
-            let cost: Vec<u8> = (0..total).map(|_| (lcg(&mut seed) % 256) as u8).collect();
-            let bands = Bands {
-                stride: labels,
-                total,
-                off: &off,
-                base: &base,
-                len: &len,
-            };
-            let (mut scalar_rows, mut lane_rows) = (BandRows::default(), BandRows::default());
-            let (mut scalar, mut lanes) = (Vec::new(), Vec::new());
-            aggregate_band_rows_scalar(
-                &cost,
-                &bands,
-                w,
-                h,
-                paths,
-                p1,
-                p2,
-                &mut scalar_rows,
-                &mut scalar,
-                0,
-                2 * h,
-            );
-            // Two calls, as a sweep steps through the rows.
-            let cut = (lcg(&mut seed) % (2 * h as u64)) as usize;
-            aggregate_band_rows(
-                &cost,
-                &bands,
-                w,
-                h,
-                paths,
-                p1,
-                p2,
-                &mut lane_rows,
-                &mut lanes,
-                0,
-                cut,
-            );
-            aggregate_band_rows(
-                &cost,
-                &bands,
-                w,
-                h,
-                paths,
-                p1,
-                p2,
-                &mut lane_rows,
-                &mut lanes,
-                cut,
-                2 * h,
-            );
-            assert_eq!(
-                scalar, lanes,
-                "round {round}: w {w} h {h} labels {labels} p1 {p1} p2 {p2}"
-            );
-        }
+        crate::accel::conform_all(
+            &[
+                ("eidos.depth.sgm_aggregate", daedalus_accel::Backend::Neon32),
+                ("eidos.depth.sgm_aggregate", daedalus_accel::Backend::Rvv),
+                ("eidos.depth.sgm_aggregate", daedalus_accel::Backend::Neon64),
+                (
+                    "eidos.depth.sgm_aggregate",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.depth.sgm_aggregate",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::Neon32),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::Rvv),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::Neon64),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::X86Avx2),
+                ("eidos.depth.plane_sweep", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                let mut seed = 99u64;
+                for round in 0..24 {
+                    let w = 3 + (lcg(&mut seed) % 30) as usize;
+                    let h = 2 + (lcg(&mut seed) % 12) as usize;
+                    let labels = 1 + (lcg(&mut seed) % 40) as usize;
+                    let paths = if round % 2 == 0 {
+                        SgmPaths::Four
+                    } else {
+                        SgmPaths::Eight
+                    };
+                    let p1 = (lcg(&mut seed) % 256) as i32;
+                    let p2 = (lcg(&mut seed) % 2049) as i32;
+                    let full = round % 3 == 0;
+                    let mut base = vec![0i32; w * h];
+                    let mut len = vec![0u16; w * h];
+                    let mut off = vec![0usize; w * h];
+                    let mut total = 0;
+                    for i in 0..w * h {
+                        let b = if full {
+                            0
+                        } else {
+                            (lcg(&mut seed) % labels as u64) as usize
+                        };
+                        let n = if full {
+                            labels
+                        } else {
+                            (lcg(&mut seed) % (labels - b + 1) as u64) as usize
+                        };
+                        base[i] = b as i32;
+                        len[i] = n as u16;
+                        off[i] = total;
+                        total += n;
+                    }
+                    let cost: Vec<u8> = (0..total).map(|_| (lcg(&mut seed) % 256) as u8).collect();
+                    let bands = Bands {
+                        stride: labels,
+                        total,
+                        off: &off,
+                        base: &base,
+                        len: &len,
+                    };
+                    let (mut scalar_rows, mut lane_rows) =
+                        (BandRows::default(), BandRows::default());
+                    let (mut scalar, mut lanes) = (Vec::new(), Vec::new());
+                    aggregate_band_rows_scalar(
+                        &cost,
+                        &bands,
+                        w,
+                        h,
+                        paths,
+                        p1,
+                        p2,
+                        &mut scalar_rows,
+                        &mut scalar,
+                        0,
+                        2 * h,
+                    );
+                    // Two calls, as a sweep steps through the rows.
+                    let cut = (lcg(&mut seed) % (2 * h as u64)) as usize;
+                    aggregate_band_rows(
+                        &cost,
+                        &bands,
+                        w,
+                        h,
+                        paths,
+                        p1,
+                        p2,
+                        &mut lane_rows,
+                        &mut lanes,
+                        0,
+                        cut,
+                    );
+                    aggregate_band_rows(
+                        &cost,
+                        &bands,
+                        w,
+                        h,
+                        paths,
+                        p1,
+                        p2,
+                        &mut lane_rows,
+                        &mut lanes,
+                        cut,
+                        2 * h,
+                    );
+                    assert_eq!(
+                        scalar, lanes,
+                        "round {round}: w {w} h {h} labels {labels} p1 {p1} p2 {p2}"
+                    );
+                }
+            },
+        );
     }
 }
