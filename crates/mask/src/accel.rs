@@ -13,3 +13,17 @@ pub(crate) fn conform(op: &str, backend: daedalus_accel::Backend, check: impl Fn
         check();
     }
 }
+
+/// [`conform`] for every (op, backend) pair a test covers: `check` runs once,
+/// inside each pair's record.
+#[allow(dead_code)]
+pub(crate) fn conform_all(pairs: &[(&str, daedalus_accel::Backend)], check: impl Fn()) {
+    conform_pairs(pairs, &check);
+}
+
+fn conform_pairs(pairs: &[(&str, daedalus_accel::Backend)], check: &dyn Fn()) {
+    match pairs.split_first() {
+        None => check(),
+        Some((&(op, backend), rest)) => conform(op, backend, || conform_pairs(rest, check)),
+    }
+}

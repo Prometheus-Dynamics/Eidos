@@ -221,33 +221,44 @@ mod tests {
 
     #[test]
     fn hsv_range_rows_match_the_scalar_test_for_every_layout_width_and_range() {
-        for channels in LAYOUTS {
-            let bpp = channels.bytes_per_pixel();
-            for width in [
-                1usize, 2, 3, 5, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100,
-            ] {
-                for (index, range) in ranges().into_iter().enumerate() {
-                    let seed = (width as u32) * 31 + index as u32;
-                    let src = pattern(width * bpp, seed);
-                    let mut dst = vec![0xA5; width + 3];
-                    hsv_range_mask_row(range, channels, width, &src, &mut dst)
-                        .expect("HSV mask row");
-                    for x in 0..width {
-                        let rgba = read_rgba8(&src[x * bpp..(x + 1) * bpp], channels);
-                        let expected = if color_matches(&ColorMaskConfig::HsvRange(range), rgba) {
-                            255
-                        } else {
-                            0
-                        };
-                        assert_eq!(
-                            dst[x], expected,
-                            "{channels:?} width {width} range {index} pixel {x} {rgba:?}"
-                        );
+        crate::accel::conform_all(
+            &[
+                ("eidos.color.apply_mask", daedalus_accel::Backend::Neon32),
+                ("eidos.color.apply_mask", daedalus_accel::Backend::Neon64),
+                ("eidos.color.apply_mask", daedalus_accel::Backend::X86Avx2),
+                ("eidos.color.apply_mask", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                for channels in LAYOUTS {
+                    let bpp = channels.bytes_per_pixel();
+                    for width in [
+                        1usize, 2, 3, 5, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 100,
+                    ] {
+                        for (index, range) in ranges().into_iter().enumerate() {
+                            let seed = (width as u32) * 31 + index as u32;
+                            let src = pattern(width * bpp, seed);
+                            let mut dst = vec![0xA5; width + 3];
+                            hsv_range_mask_row(range, channels, width, &src, &mut dst)
+                                .expect("HSV mask row");
+                            for x in 0..width {
+                                let rgba = read_rgba8(&src[x * bpp..(x + 1) * bpp], channels);
+                                let expected =
+                                    if color_matches(&ColorMaskConfig::HsvRange(range), rgba) {
+                                        255
+                                    } else {
+                                        0
+                                    };
+                                assert_eq!(
+                                    dst[x], expected,
+                                    "{channels:?} width {width} range {index} pixel {x} {rgba:?}"
+                                );
+                            }
+                            assert_eq!(&dst[width..], &[0xA5; 3], "{channels:?} width {width}");
+                        }
                     }
-                    assert_eq!(&dst[width..], &[0xA5; 3], "{channels:?} width {width}");
                 }
-            }
-        }
+            },
+        );
     }
 
     #[test]

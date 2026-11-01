@@ -253,42 +253,52 @@ mod tests {
 
     #[test]
     fn vector_lab_covers_every_24_bit_value() {
-        let src = every_rgb();
-        let width = 1 << 24;
-        let mut dst = vec![0u8; src.len()];
-        map_rgb_row(
-            RgbToLab::new(),
-            PackedChannels::Rgb,
-            PackedChannels::Rgb,
-            width,
-            &src,
-            &mut dst,
-        )
-        .expect("row converts");
-        let (lab_f, xyz, encode) = rgb_to_encoded_lab_fixed_tables();
-        for (pixel, out) in src.chunks_exact(3).zip(dst.chunks_exact(3)) {
-            let rgb = Rgb8 {
-                r: pixel[0],
-                g: pixel[1],
-                b: pixel[2],
-            };
-            let expected = rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode);
-            assert_eq!(out, [expected.r, expected.g, expected.b], "rgb {pixel:?}");
-        }
-        map_rgb_row(
-            LabToRgb::new(),
-            PackedChannels::Rgb,
-            PackedChannels::Rgb,
-            width,
-            &src,
-            &mut dst,
-        )
-        .expect("row converts");
-        let (tables, srgb) = (encoded_lab_tables(), linear_to_srgb_unit_table());
-        for (pixel, out) in src.chunks_exact(3).zip(dst.chunks_exact(3)) {
-            let expected =
-                encoded_lab_to_rgb8_with_tables(pixel[0], pixel[1], pixel[2], tables, srgb);
-            assert_eq!(out, [expected.r, expected.g, expected.b], "lab {pixel:?}");
-        }
+        crate::accel::conform_all(
+            &[
+                ("eidos.color.lab_to_rgb", daedalus_accel::Backend::X86Avx2),
+                ("eidos.color.lab_to_rgb", daedalus_accel::Backend::X86Sse2),
+                ("eidos.color.rgb_to_lab", daedalus_accel::Backend::X86Avx2),
+                ("eidos.color.rgb_to_lab", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                let src = every_rgb();
+                let width = 1 << 24;
+                let mut dst = vec![0u8; src.len()];
+                map_rgb_row(
+                    RgbToLab::new(),
+                    PackedChannels::Rgb,
+                    PackedChannels::Rgb,
+                    width,
+                    &src,
+                    &mut dst,
+                )
+                .expect("row converts");
+                let (lab_f, xyz, encode) = rgb_to_encoded_lab_fixed_tables();
+                for (pixel, out) in src.chunks_exact(3).zip(dst.chunks_exact(3)) {
+                    let rgb = Rgb8 {
+                        r: pixel[0],
+                        g: pixel[1],
+                        b: pixel[2],
+                    };
+                    let expected = rgb_to_encoded_lab_fixed_with_tables(rgb, lab_f, xyz, encode);
+                    assert_eq!(out, [expected.r, expected.g, expected.b], "rgb {pixel:?}");
+                }
+                map_rgb_row(
+                    LabToRgb::new(),
+                    PackedChannels::Rgb,
+                    PackedChannels::Rgb,
+                    width,
+                    &src,
+                    &mut dst,
+                )
+                .expect("row converts");
+                let (tables, srgb) = (encoded_lab_tables(), linear_to_srgb_unit_table());
+                for (pixel, out) in src.chunks_exact(3).zip(dst.chunks_exact(3)) {
+                    let expected =
+                        encoded_lab_to_rgb8_with_tables(pixel[0], pixel[1], pixel[2], tables, srgb);
+                    assert_eq!(out, [expected.r, expected.g, expected.b], "lab {pixel:?}");
+                }
+            },
+        );
     }
 }

@@ -125,36 +125,60 @@ mod tests {
 
     #[test]
     fn selected_stretch_route_matches_frozen_scalar_for_all_ranges_and_values() {
-        let affines =
-            core::array::from_fn::<_, 256, _>(|range| derive_exact_u8_stretch_affine(range as u8));
-        assert_eq!(affines.iter().flatten().count(), 119);
-        let range_192 = affines[192].expect("range 192 exact affine");
-        assert_eq!(range_192.multiplier, 340);
-        assert!((128..=131).contains(&range_192.bias));
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.contrast_stretch",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.contrast_stretch",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.contrast_stretch",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.contrast_stretch",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let affines = core::array::from_fn::<_, 256, _>(|range| {
+                    derive_exact_u8_stretch_affine(range as u8)
+                });
+                assert_eq!(affines.iter().flatten().count(), 119);
+                let range_192 = affines[192].expect("range 192 exact affine");
+                assert_eq!(range_192.multiplier, 340);
+                assert!((128..=131).contains(&range_192.bias));
 
-        let mut table = [0u8; 256];
-        let mut ranges = 0usize;
-        let mut values = 0usize;
-        for low in 0u16..=254 {
-            for high in low + 1..=255 {
-                let low_u8 = low as u8;
-                let high_u8 = high as u8;
-                let range = (high - low) as u8;
-                build_stretch_table(low_u8, high_u8, &mut table);
-                for (input, &fallback) in table.iter().enumerate() {
-                    let expected = (((input as i32 - i32::from(low)) * 255 + i32::from(range) / 2)
-                        / i32::from(range))
-                    .clamp(0, 255) as u8;
-                    let actual = affines[range as usize].map_or(fallback, |affine| {
-                        exact_u8_stretch_affine_value(input as u8, low_u8, range, affine)
-                    });
-                    assert_eq!(actual, expected, "low={low}, high={high}, input={input}");
-                    values += 1;
+                let mut table = [0u8; 256];
+                let mut ranges = 0usize;
+                let mut values = 0usize;
+                for low in 0u16..=254 {
+                    for high in low + 1..=255 {
+                        let low_u8 = low as u8;
+                        let high_u8 = high as u8;
+                        let range = (high - low) as u8;
+                        build_stretch_table(low_u8, high_u8, &mut table);
+                        for (input, &fallback) in table.iter().enumerate() {
+                            let expected = (((input as i32 - i32::from(low)) * 255
+                                + i32::from(range) / 2)
+                                / i32::from(range))
+                            .clamp(0, 255) as u8;
+                            let actual = affines[range as usize].map_or(fallback, |affine| {
+                                exact_u8_stretch_affine_value(input as u8, low_u8, range, affine)
+                            });
+                            assert_eq!(actual, expected, "low={low}, high={high}, input={input}");
+                            values += 1;
+                        }
+                        ranges += 1;
+                    }
                 }
-                ranges += 1;
-            }
-        }
-        assert_eq!(ranges, 32_640);
-        assert_eq!(values, 32_640 * 256);
+                assert_eq!(ranges, 32_640);
+                assert_eq!(values, 32_640 * 256);
+            },
+        );
     }
 }

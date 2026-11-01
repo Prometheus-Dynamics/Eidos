@@ -12,6 +12,8 @@ pub use eidos_core::PixelValue;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+#[cfg(test)]
+mod accel;
 pub mod catalog;
 mod helpers;
 mod interp_weights;

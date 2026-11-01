@@ -339,32 +339,54 @@ mod vector_tests {
     /// threshold and tail.
     #[test]
     fn vector_rows_match_the_frame_rows() {
-        let ops = [
-            GrayscaleArithmeticOp::AbsDiff,
-            GrayscaleArithmeticOp::SaturatingAdd,
-            GrayscaleArithmeticOp::SaturatingSubtract,
-            GrayscaleArithmeticOp::Min,
-            GrayscaleArithmeticOp::Max,
-        ];
-        for op in ops {
-            for threshold in [None, Some(0), Some(1), Some(32), Some(255)] {
-                let config = GrayscaleArithmeticConfig { op, threshold };
-                for width in (0..70).chain([257, 1000]) {
-                    let lhs: Vec<u8> = (0..width).map(|i| (i * 89 + 7) as u8).collect();
-                    let rhs: Vec<u8> = (0..width).map(|i| (i * 61 + 200) as u8).collect();
-                    let mut expected = vec![3u8; width];
-                    eidos_frame::grayscale_arithmetic_native_row(
-                        grayscale_arithmetic_mode(op),
-                        threshold,
-                        &lhs,
-                        &rhs,
-                        &mut expected,
-                    );
-                    let mut actual = vec![3u8; width];
-                    arithmetic_vector_row(config, &lhs, &rhs, &mut actual);
-                    assert_eq!(actual, expected, "{op:?} {threshold:?} width={width}");
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.mask.apply_luma_arithmetic",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.mask.apply_luma_arithmetic",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.mask.apply_luma_arithmetic",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.mask.apply_luma_arithmetic",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let ops = [
+                    GrayscaleArithmeticOp::AbsDiff,
+                    GrayscaleArithmeticOp::SaturatingAdd,
+                    GrayscaleArithmeticOp::SaturatingSubtract,
+                    GrayscaleArithmeticOp::Min,
+                    GrayscaleArithmeticOp::Max,
+                ];
+                for op in ops {
+                    for threshold in [None, Some(0), Some(1), Some(32), Some(255)] {
+                        let config = GrayscaleArithmeticConfig { op, threshold };
+                        for width in (0..70).chain([257, 1000]) {
+                            let lhs: Vec<u8> = (0..width).map(|i| (i * 89 + 7) as u8).collect();
+                            let rhs: Vec<u8> = (0..width).map(|i| (i * 61 + 200) as u8).collect();
+                            let mut expected = vec![3u8; width];
+                            eidos_frame::grayscale_arithmetic_native_row(
+                                grayscale_arithmetic_mode(op),
+                                threshold,
+                                &lhs,
+                                &rhs,
+                                &mut expected,
+                            );
+                            let mut actual = vec![3u8; width];
+                            arithmetic_vector_row(config, &lhs, &rhs, &mut actual);
+                            assert_eq!(actual, expected, "{op:?} {threshold:?} width={width}");
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 }

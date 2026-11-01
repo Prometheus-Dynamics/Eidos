@@ -1181,98 +1181,137 @@ fn clamp_bilinear_point_spans_match_the_point_sampler_at_every_tail() {
 
 #[test]
 fn clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes() {
-    use eidos_core::{CvBackendKind, CvInstrumentedOp, CvMetricsLevel};
-    let frame = noise_luma_frame(37, 23, 0);
-    let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma");
-    let rows = source.rows().expect("rows");
-    let size = SampleSize {
-        width: 37,
-        height: 23,
-    };
-    let grid = GridSampler {
-        origin: SamplePoint { x: -2.3, y: 1.7 },
-        step_x: 1.37,
-        step_y: 0.61,
-        cells_x: 33,
-        cells_y: 41,
-    };
-    let mut expected = vec![0u8; grid.cells_x * grid.cells_y];
-    for y in 0..grid.cells_y {
-        for x in 0..grid.cells_x {
-            expected[y * grid.cells_x + x] = sample_luma_bilinear(
-                BorderMode::Clamp,
-                rows,
-                size.width,
-                size.height,
-                grid.origin.x + (x as f32 + 0.5) * grid.step_x,
-                grid.origin.y + (y as f32 + 0.5) * grid.step_y,
-            )
-            .expect("point");
-        }
-    }
-    let mut sampler = LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
-    let mut actual = vec![0u8; expected.len()];
-    sampler
-        .sample_centers(
-            BorderMode::Clamp,
-            source,
-            grid,
-            InterpolationKernel::Bilinear,
-            &mut actual,
-        )
-        .expect("grid");
-    assert_eq!(actual, expected);
-    let lanes = luma_sampling_lanes_backend();
-    assert_eq!(sampler.metrics().selected_backend, lanes);
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.sampling.sample_grid",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.sampling.sample_grid",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.sampling.sample_grid",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.sampling.sample_grid",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            (
+                "eidos.sampling.sample_grid_direct",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.sampling.sample_grid_direct",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.sampling.sample_grid_direct",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.sampling.sample_grid_direct",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            use eidos_core::{CvBackendKind, CvInstrumentedOp, CvMetricsLevel};
+            let frame = noise_luma_frame(37, 23, 0);
+            let source = luma_source(&frame, LumaPolicy::PreferNative).expect("luma");
+            let rows = source.rows().expect("rows");
+            let size = SampleSize {
+                width: 37,
+                height: 23,
+            };
+            let grid = GridSampler {
+                origin: SamplePoint { x: -2.3, y: 1.7 },
+                step_x: 1.37,
+                step_y: 0.61,
+                cells_x: 33,
+                cells_y: 41,
+            };
+            let mut expected = vec![0u8; grid.cells_x * grid.cells_y];
+            for y in 0..grid.cells_y {
+                for x in 0..grid.cells_x {
+                    expected[y * grid.cells_x + x] = sample_luma_bilinear(
+                        BorderMode::Clamp,
+                        rows,
+                        size.width,
+                        size.height,
+                        grid.origin.x + (x as f32 + 0.5) * grid.step_x,
+                        grid.origin.y + (y as f32 + 0.5) * grid.step_y,
+                    )
+                    .expect("point");
+                }
+            }
+            let mut sampler = LumaGridSampler::new().with_metrics_level(CvMetricsLevel::Summary);
+            let mut actual = vec![0u8; expected.len()];
+            sampler
+                .sample_centers(
+                    BorderMode::Clamp,
+                    source,
+                    grid,
+                    InterpolationKernel::Bilinear,
+                    &mut actual,
+                )
+                .expect("grid");
+            assert_eq!(actual, expected);
+            let lanes = luma_sampling_lanes_backend();
+            assert_eq!(sampler.metrics().selected_backend, lanes);
 
-    let points = sample_grid_cell_centers(grid).expect("points");
-    sampler
-        .sample_points_bilinear(BorderMode::Clamp, source, &points, &mut actual)
-        .expect("points");
-    assert_eq!(actual, expected);
-    assert_eq!(sampler.metrics().selected_backend, lanes);
+            let points = sample_grid_cell_centers(grid).expect("points");
+            sampler
+                .sample_points_bilinear(BorderMode::Clamp, source, &points, &mut actual)
+                .expect("points");
+            assert_eq!(actual, expected);
+            assert_eq!(sampler.metrics().selected_backend, lanes);
 
-    // The homography grid samples the stepper's points on the lanes; the
-    // same pixels behind a padded stride take the per-point route.
-    let homography = [[1.0, 0.02, 0.25], [0.01, 1.0, 0.5], [0.0002, 0.0001, 1.0]];
-    let padded = noise_luma_frame(37, 23, 5);
-    let padded_source = luma_source(&padded, LumaPolicy::PreferNative).expect("padded luma");
-    let mut scalar = vec![0u8; expected.len()];
-    sampler
-        .sample_homography_centers(
-            BorderMode::Clamp,
-            padded_source,
-            homography,
-            grid,
-            InterpolationKernel::Bilinear,
-            &mut scalar,
-        )
-        .expect("padded homography");
-    assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
-    sampler
-        .sample_homography_centers(
-            BorderMode::Clamp,
-            source,
-            homography,
-            grid,
-            InterpolationKernel::Bilinear,
-            &mut actual,
-        )
-        .expect("clamp homography");
-    assert_eq!(actual, scalar);
-    assert_eq!(sampler.metrics().selected_backend, lanes);
-    // Mirror borders keep the scalar route.
-    sampler
-        .sample_homography_centers(
-            BorderMode::Mirror,
-            source,
-            homography,
-            grid,
-            InterpolationKernel::Bilinear,
-            &mut actual,
-        )
-        .expect("mirror homography");
-    assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
+            // The homography grid samples the stepper's points on the lanes; the
+            // same pixels behind a padded stride take the per-point route.
+            let homography = [[1.0, 0.02, 0.25], [0.01, 1.0, 0.5], [0.0002, 0.0001, 1.0]];
+            let padded = noise_luma_frame(37, 23, 5);
+            let padded_source =
+                luma_source(&padded, LumaPolicy::PreferNative).expect("padded luma");
+            let mut scalar = vec![0u8; expected.len()];
+            sampler
+                .sample_homography_centers(
+                    BorderMode::Clamp,
+                    padded_source,
+                    homography,
+                    grid,
+                    InterpolationKernel::Bilinear,
+                    &mut scalar,
+                )
+                .expect("padded homography");
+            assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
+            sampler
+                .sample_homography_centers(
+                    BorderMode::Clamp,
+                    source,
+                    homography,
+                    grid,
+                    InterpolationKernel::Bilinear,
+                    &mut actual,
+                )
+                .expect("clamp homography");
+            assert_eq!(actual, scalar);
+            assert_eq!(sampler.metrics().selected_backend, lanes);
+            // Mirror borders keep the scalar route.
+            sampler
+                .sample_homography_centers(
+                    BorderMode::Mirror,
+                    source,
+                    homography,
+                    grid,
+                    InterpolationKernel::Bilinear,
+                    &mut actual,
+                )
+                .expect("mirror homography");
+            assert_eq!(sampler.metrics().selected_backend, CvBackendKind::Scalar);
+        },
+    );
 }
 
 /// Clamp bilinear grid samples on the lanes (a tight plane) against the

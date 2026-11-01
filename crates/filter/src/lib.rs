@@ -13,6 +13,8 @@ pub use eidos_sampling::BorderMode;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+#[cfg(test)]
+mod accel;
 mod adjustments;
 mod backend;
 mod blur;

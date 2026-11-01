@@ -207,71 +207,115 @@ mod tests {
     /// `divide_trunc` on every numerator either map can produce.
     #[test]
     fn f32_division_truncates_exactly_over_both_domains() {
-        let trunc = |numerator: i32, divisor: f32| (numerator as f32 / divisor) as i32;
-        for numerator in 0..=255 * 65_535 + 500 {
-            assert_eq!(trunc(numerator, 1000.0), numerator / 1000, "{numerator}");
-        }
-        for range in 1..=255i32 {
-            for delta in -255..=255 {
-                let numerator = delta * 255 + range / 2;
-                assert_eq!(trunc(numerator, range as f32), numerator / range);
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.tile_mean_stddev_normalize",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.tile_mean_stddev_normalize",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.tile_mean_stddev_normalize",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.tile_mean_stddev_normalize",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let trunc = |numerator: i32, divisor: f32| (numerator as f32 / divisor) as i32;
+                for numerator in 0..=255 * 65_535 + 500 {
+                    assert_eq!(trunc(numerator, 1000.0), numerator / 1000, "{numerator}");
+                }
+                for range in 1..=255i32 {
+                    for delta in -255..=255 {
+                        let numerator = delta * 255 + range / 2;
+                        assert_eq!(trunc(numerator, range as f32), numerator / range);
+                    }
+                }
+            },
+        );
     }
 
     #[test]
     fn maps_match_their_scalar_forms_on_every_value() {
-        struct Apply<M>(M, Vec<u8>);
-        impl<M: TileMap> U8Kernel for Apply<M> {
-            type Output = Vec<u8>;
-            fn run<V: U8x>(mut self) -> Vec<u8> {
-                for chunk in self.1.chunks_exact_mut(V::LANES) {
-                    self.0.apply(V::load(chunk)).store(chunk);
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.tile_mean_gain_map_correction",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.tile_mean_gain_map_correction",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.tile_mean_gain_map_correction",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.tile_mean_gain_map_correction",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                struct Apply<M>(M, Vec<u8>);
+                impl<M: TileMap> U8Kernel for Apply<M> {
+                    type Output = Vec<u8>;
+                    fn run<V: U8x>(mut self) -> Vec<u8> {
+                        for chunk in self.1.chunks_exact_mut(V::LANES) {
+                            self.0.apply(V::load(chunk)).store(chunk);
+                        }
+                        self.1
+                    }
                 }
-                self.1
-            }
-        }
-        fn run<M: TileMap>(map: M) -> Vec<u8> {
-            let values: Vec<u8> = (0..=255).collect();
-            let vector = dispatch(Apply(map, values.clone())).0;
-            let single = Apply(map, values).run::<Lane1>();
-            assert_eq!(vector, single);
-            vector
-        }
-        for gain in [0, 1, 999, 1000, 1001, 4000, u16::MAX] {
-            let expected: Vec<u8> = (0..=255u32)
-                .map(|v| ((v * u32::from(gain) + 500) / 1000).min(255) as u8)
-                .collect();
-            assert_eq!(run(GainMilli { gain }), expected, "gain {gain}");
-        }
-        for (low, high) in [(0, 1), (0, 255), (20, 200), (254, 255), (100, 101)] {
-            let range = high - low;
-            let expected: Vec<u8> = (0..=255i32)
-                .map(|v| {
-                    let range = i32::from(range);
-                    (((v - i32::from(low)) * 255 + range / 2) / range).clamp(0, 255) as u8
-                })
-                .collect();
-            assert_eq!(run(StretchRange { low, range }), expected, "{low}..{high}");
-        }
-        for (scale, offset) in [(65_536, 0), (786_432, -50_000_000), (-3_000, 9_000_000)] {
-            let map = AffineQ16::new(scale, offset).expect("fits");
-            let expected: Vec<u8> = (0..=255i64)
-                .map(|v| ((v * scale + offset + 32_768) >> 16).clamp(0, 255) as u8)
-                .collect();
-            assert_eq!(run(map), expected, "{scale} {offset}");
-        }
-        assert!(AffineQ16::new(1 << 24, 0).is_none());
-        for (mean, scale, target_mean) in
-            [(127.3, 1.7, 128.0), (3.0, 12.0, 0.0), (250.0, 0.01, 255.0)]
-        {
-            let map = AffineF32 {
-                mean,
-                scale,
-                target_mean,
-            };
-            let expected: Vec<u8> = (0..=255).map(|v| map.scalar(v)).collect();
-            assert_eq!(run(map), expected, "{mean} {scale} {target_mean}");
-        }
+                fn run<M: TileMap>(map: M) -> Vec<u8> {
+                    let values: Vec<u8> = (0..=255).collect();
+                    let vector = dispatch(Apply(map, values.clone())).0;
+                    let single = Apply(map, values).run::<Lane1>();
+                    assert_eq!(vector, single);
+                    vector
+                }
+                for gain in [0, 1, 999, 1000, 1001, 4000, u16::MAX] {
+                    let expected: Vec<u8> = (0..=255u32)
+                        .map(|v| ((v * u32::from(gain) + 500) / 1000).min(255) as u8)
+                        .collect();
+                    assert_eq!(run(GainMilli { gain }), expected, "gain {gain}");
+                }
+                for (low, high) in [(0, 1), (0, 255), (20, 200), (254, 255), (100, 101)] {
+                    let range = high - low;
+                    let expected: Vec<u8> = (0..=255i32)
+                        .map(|v| {
+                            let range = i32::from(range);
+                            (((v - i32::from(low)) * 255 + range / 2) / range).clamp(0, 255) as u8
+                        })
+                        .collect();
+                    assert_eq!(run(StretchRange { low, range }), expected, "{low}..{high}");
+                }
+                for (scale, offset) in [(65_536, 0), (786_432, -50_000_000), (-3_000, 9_000_000)] {
+                    let map = AffineQ16::new(scale, offset).expect("fits");
+                    let expected: Vec<u8> = (0..=255i64)
+                        .map(|v| ((v * scale + offset + 32_768) >> 16).clamp(0, 255) as u8)
+                        .collect();
+                    assert_eq!(run(map), expected, "{scale} {offset}");
+                }
+                assert!(AffineQ16::new(1 << 24, 0).is_none());
+                for (mean, scale, target_mean) in
+                    [(127.3, 1.7, 128.0), (3.0, 12.0, 0.0), (250.0, 0.01, 255.0)]
+                {
+                    let map = AffineF32 {
+                        mean,
+                        scale,
+                        target_mean,
+                    };
+                    let expected: Vec<u8> = (0..=255).map(|v| map.scalar(v)).collect();
+                    assert_eq!(run(map), expected, "{mean} {scale} {target_mean}");
+                }
+            },
+        );
     }
 }

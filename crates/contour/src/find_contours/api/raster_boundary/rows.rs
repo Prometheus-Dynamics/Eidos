@@ -101,45 +101,67 @@ mod tests {
 
     #[test]
     fn flags_match_scalar_boundary_test() {
-        // Dense masks, and sparse ones whose clear registers skip their taps.
-        for (width, sparse) in (0..70)
-            .chain([127, 128, 129, 257])
-            .flat_map(|w| [(w, false), (w, true)])
-        {
-            for height in 1..5 {
-                let mask: Vec<u8> = (0..width * height)
-                    .map(
-                        |index| match (index * 7 + width) % if sparse { 71 } else { 5 } {
-                            0 | 1 => 0,
-                            2 => 1,
-                            _ if sparse => 0,
-                            _ => 255,
-                        },
-                    )
-                    .collect();
-                let rows: Vec<&[u8]> = if width == 0 {
-                    vec![&[][..]; height]
-                } else {
-                    mask.chunks_exact(width).collect()
-                };
-                let mut flags = vec![0xa5; width];
-                for y in 0..height {
-                    let (any, _) = boundary_flags(&rows, width, height, y, &mut flags);
-                    assert_eq!(
-                        any,
-                        flags.iter().any(|&flag| flag != 0),
-                        "{width}x{height} {y}"
-                    );
-                    for (x, &flag) in flags.iter().enumerate() {
-                        let expected = is_boundary_at(&rows, width, height, x, y);
-                        assert_eq!(
-                            flag,
-                            if expected { 0xFF } else { 0 },
-                            "{width}x{height} ({x}, {y})"
-                        );
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.contour.raster_boundary_scan",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.contour.raster_boundary_scan",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.contour.raster_boundary_scan",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.contour.raster_boundary_scan",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                // Dense masks, and sparse ones whose clear registers skip their taps.
+                for (width, sparse) in (0..70)
+                    .chain([127, 128, 129, 257])
+                    .flat_map(|w| [(w, false), (w, true)])
+                {
+                    for height in 1..5 {
+                        let mask: Vec<u8> = (0..width * height)
+                            .map(
+                                |index| match (index * 7 + width) % if sparse { 71 } else { 5 } {
+                                    0 | 1 => 0,
+                                    2 => 1,
+                                    _ if sparse => 0,
+                                    _ => 255,
+                                },
+                            )
+                            .collect();
+                        let rows: Vec<&[u8]> = if width == 0 {
+                            vec![&[][..]; height]
+                        } else {
+                            mask.chunks_exact(width).collect()
+                        };
+                        let mut flags = vec![0xa5; width];
+                        for y in 0..height {
+                            let (any, _) = boundary_flags(&rows, width, height, y, &mut flags);
+                            assert_eq!(
+                                any,
+                                flags.iter().any(|&flag| flag != 0),
+                                "{width}x{height} {y}"
+                            );
+                            for (x, &flag) in flags.iter().enumerate() {
+                                let expected = is_boundary_at(&rows, width, height, x, y);
+                                assert_eq!(
+                                    flag,
+                                    if expected { 0xFF } else { 0 },
+                                    "{width}x{height} ({x}, {y})"
+                                );
+                            }
+                        }
                     }
                 }
-            }
-        }
+            },
+        );
     }
 }

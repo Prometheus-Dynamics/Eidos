@@ -477,9 +477,17 @@ mod tests {
     ))]
     #[test]
     fn neon_speckle_pair_matches_oracle() {
-        exercise_backend(
-            super::super::neon::speckle_3x3_row_pair_interior,
-            super::super::neon::U8_LANES,
+        crate::accel::conform_all(
+            &[
+                ("eidos.frame.speckle_rows", daedalus_accel::Backend::Neon32),
+                ("eidos.frame.speckle_rows", daedalus_accel::Backend::Neon64),
+            ],
+            || {
+                exercise_backend(
+                    super::super::neon::speckle_3x3_row_pair_interior,
+                    super::super::neon::U8_LANES,
+                );
+            },
         );
     }
 }

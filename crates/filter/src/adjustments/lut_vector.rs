@@ -42,16 +42,26 @@ mod tests {
 
     #[test]
     fn vector_lookup_matches_the_table_for_every_value_and_tail() {
-        let table: [u8; 256] = core::array::from_fn(|v| (v as u8).wrapping_mul(167) ^ 0x5A);
-        for len in (0..70).chain([256, 1000]) {
-            let src: Vec<u8> = (0..len).map(|i| (i * 97 + len) as u8).collect();
-            let mut row = src.clone();
-            lookup_row_in_place(&mut row, &table);
-            let expected: Vec<u8> = src.iter().map(|&v| table[v as usize]).collect();
-            assert_eq!(row, expected, "len={len}");
-        }
-        let mut every: Vec<u8> = (0..=255).collect();
-        lookup_row_in_place(&mut every, &table);
-        assert_eq!(every, table);
+        crate::accel::conform_all(
+            &[
+                ("eidos.filter.apply_lut", daedalus_accel::Backend::Neon32),
+                ("eidos.filter.apply_lut", daedalus_accel::Backend::Neon64),
+                ("eidos.filter.apply_lut", daedalus_accel::Backend::X86Avx2),
+                ("eidos.filter.apply_lut", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                let table: [u8; 256] = core::array::from_fn(|v| (v as u8).wrapping_mul(167) ^ 0x5A);
+                for len in (0..70).chain([256, 1000]) {
+                    let src: Vec<u8> = (0..len).map(|i| (i * 97 + len) as u8).collect();
+                    let mut row = src.clone();
+                    lookup_row_in_place(&mut row, &table);
+                    let expected: Vec<u8> = src.iter().map(|&v| table[v as usize]).collect();
+                    assert_eq!(row, expected, "len={len}");
+                }
+                let mut every: Vec<u8> = (0..=255).collect();
+                lookup_row_in_place(&mut every, &table);
+                assert_eq!(every, table);
+            },
+        );
     }
 }

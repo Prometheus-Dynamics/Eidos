@@ -43,7 +43,10 @@ Tests are found the same way, in the family's files and `tests` globs: a test
 compiled only in a backend's build checks that backend; an ungated test whose
 name says it compares against a reference (`COMPARISON`) checks every
 backend the family has a kernel for, since the lanes run the crate's tests in
-each backend build; `named_tests` adds tests elsewhere.
+each backend build; `named_tests` adds tests elsewhere. A cell's test link
+is only what `[op_tests]` pins for that op and backend (the tests that record
+its conform evidence): a family's other tests do not stand in for an op they
+never call, so a sibling op without its own test shows as kernel, no test.
 
 `check` (CI) fails when a kernel file is claimed by no family, a claim
 matches nothing, a family marks a backend impossible while its own files hold
@@ -624,7 +627,13 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
                     continue
                 found = rank_tests(tests_for(test_files, b, has_kernel), b, op, fam, c.sources)
                 named = fam.get("named_tests", {}).get(b, [])
-                c.tests = [f"crates/{n}" for n in named] + [f"crates/{t.path}::{t.name}" for t in found[:3]]
+                # The tests that record this op's evidence (`[op_tests]`): a family's
+                # other tests do not stand in for an op they never call.
+                pinned = manifest.get("op_tests", {}).get(op_id, {}).get(b, [])
+                for spec in pinned:
+                    if not named_test_exists(spec, files):
+                        errors.append(f"{op_id} on {b}: op_tests test {spec} not found")
+                c.tests = [f"crates/{n}" for n in named] + [f"crates/{n}" for n in pinned]
                 c.generic = [f"crates/{t.path}::{t.name}" for t in found
                              if cfgs_hold(t.cfgs, LANES["scalar"][0].with_test()) and COMPARISON.search(t.name)][:1]
                 # Pass needs CI evidence (daedalus_accel::conform records,

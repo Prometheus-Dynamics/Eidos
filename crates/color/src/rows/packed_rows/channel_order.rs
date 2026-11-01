@@ -742,45 +742,71 @@ mod tests {
 
     #[test]
     fn scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit() {
-        const CHANNELS: [PackedChannels; 4] = [
-            PackedChannels::Rgb,
-            PackedChannels::Bgr,
-            PackedChannels::Rgba,
-            PackedChannels::Bgra,
-        ];
+        crate::accel::conform_all(
+            &[
+                ("eidos.color.channel_swap", daedalus_accel::Backend::Neon32),
+                ("eidos.color.channel_swap", daedalus_accel::Backend::Neon64),
+                ("eidos.color.channel_swap", daedalus_accel::Backend::X86Avx2),
+                ("eidos.color.channel_swap", daedalus_accel::Backend::X86Sse2),
+                (
+                    "eidos.color.in_place_channel_swap",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.color.in_place_channel_swap",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.color.in_place_channel_swap",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.color.in_place_channel_swap",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                const CHANNELS: [PackedChannels; 4] = [
+                    PackedChannels::Rgb,
+                    PackedChannels::Bgr,
+                    PackedChannels::Rgba,
+                    PackedChannels::Bgra,
+                ];
 
-        for src_channels in CHANNELS {
-            for dst_channels in CHANNELS {
-                let plan = PackedChannelOrderPlan::new(src_channels, dst_channels);
-                for pixels in (0..=70usize).chain([127, 128, 129, 1920]) {
-                    // One pass makes the requested width the limiting factor;
-                    // another makes both slices end in partial pixels. This
-                    // exercises every remainder of the two-pixel word kernels.
-                    assert_row_matches_oracle(
-                        plan,
-                        src_channels,
-                        dst_channels,
-                        pixels,
-                        pixels + 5,
-                        0,
-                        0,
-                    );
-                    for src_tail in 0..src_channels.bytes_per_pixel() {
-                        for dst_tail in 0..dst_channels.bytes_per_pixel() {
+                for src_channels in CHANNELS {
+                    for dst_channels in CHANNELS {
+                        let plan = PackedChannelOrderPlan::new(src_channels, dst_channels);
+                        for pixels in (0..=70usize).chain([127, 128, 129, 1920]) {
+                            // One pass makes the requested width the limiting factor;
+                            // another makes both slices end in partial pixels. This
+                            // exercises every remainder of the two-pixel word kernels.
                             assert_row_matches_oracle(
                                 plan,
                                 src_channels,
                                 dst_channels,
-                                pixels + 5,
                                 pixels,
-                                src_tail,
-                                dst_tail,
+                                pixels + 5,
+                                0,
+                                0,
                             );
+                            for src_tail in 0..src_channels.bytes_per_pixel() {
+                                for dst_tail in 0..dst_channels.bytes_per_pixel() {
+                                    assert_row_matches_oracle(
+                                        plan,
+                                        src_channels,
+                                        dst_channels,
+                                        pixels + 5,
+                                        pixels,
+                                        src_tail,
+                                        dst_tail,
+                                    );
+                                }
+                            }
                         }
                     }
                 }
-            }
-        }
+            },
+        );
     }
 
     fn assert_row_matches_oracle(

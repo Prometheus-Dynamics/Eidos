@@ -158,6 +158,19 @@ pub(super) fn interp_window_pixels(
     if eidos_frame::arm_core::in_order() {
         return super::inorder::interp_window_pixels(src, stride, origin, size, w, out);
     }
+    interp_window_pixels_default(src, stride, origin, size, w, out)
+}
+
+/// The default NEON kernel of [`interp_window_pixels`], without the in-order choice (tests and
+/// the in-order variants' comparisons call it directly).
+fn interp_window_pixels_default(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    out: &mut [i16],
+) {
     if size < LANES {
         return scalar::interp_window_pixels(src, stride, origin, size, w, out);
     }
@@ -208,6 +221,19 @@ pub(super) fn interp_window_planes(
     if eidos_frame::arm_core::in_order() {
         return super::inorder::interp_window_planes(src, stride, origin, size, w, out);
     }
+    interp_window_planes_default(src, stride, origin, size, w, out)
+}
+
+/// The default NEON kernel of [`interp_window_planes`], without the in-order choice (tests and
+/// the in-order variants' comparisons call it directly).
+fn interp_window_planes_default(
+    src: &[i16],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    out: &mut [i16],
+) {
     if size < LANES {
         return scalar::interp_window_planes(src, stride, origin, size, w, out);
     }
@@ -258,6 +284,20 @@ pub(super) fn difference_window(
     if eidos_frame::arm_core::in_order() {
         return super::inorder::difference_window(src, stride, origin, size, w, values, out);
     }
+    difference_window_default(src, stride, origin, size, w, values, out)
+}
+
+/// The default NEON kernel of [`difference_window`], without the in-order choice (tests and
+/// the in-order variants' comparisons call it directly).
+fn difference_window_default(
+    src: &[u8],
+    stride: usize,
+    origin: usize,
+    size: usize,
+    w: Bilinear,
+    values: &[i16],
+    out: &mut [i16],
+) {
     if size < LANES {
         return scalar::difference_window(src, stride, origin, size, w, values, out);
     }
@@ -303,6 +343,12 @@ pub(super) fn gram(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     if eidos_frame::arm_core::in_order() {
         return super::inorder::gram(a, b);
     }
+    gram_default(a, b)
+}
+
+/// The default NEON kernel of [`gram`], without the in-order choice (tests and
+/// the in-order variants' comparisons call it directly).
+fn gram_default(a: &[i16], b: &[i16]) -> (i64, i64, i64) {
     let n = a.len().min(b.len());
     let full = n - n % LANES;
     // SAFETY: NEON is part of the AArch64 baseline; `full` elements of both
@@ -356,6 +402,12 @@ pub(super) fn dot2(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
     if eidos_frame::arm_core::in_order() {
         return super::inorder::dot2(a, x, y);
     }
+    dot2_default(a, x, y)
+}
+
+/// The default NEON kernel of [`dot2`], without the in-order choice (tests and
+/// the in-order variants' comparisons call it directly).
+fn dot2_default(a: &[i16], x: &[i16], y: &[i16]) -> (i64, i64) {
     let n = a.len().min(x.len()).min(y.len());
     let full = n - n % LANES;
     // SAFETY: NEON is part of the AArch64 baseline; `full` elements of each
@@ -407,6 +459,12 @@ pub(super) fn abs_sum(a: &[i16]) -> i64 {
     if eidos_frame::arm_core::in_order() {
         return super::inorder::abs_sum(a);
     }
+    abs_sum_default(a)
+}
+
+/// The default NEON kernel of [`abs_sum`], without the in-order choice (tests and
+/// the in-order variants' comparisons call it directly).
+fn abs_sum_default(a: &[i16]) -> i64 {
     let full = a.len() - a.len() % LANES;
     // SAFETY: NEON is part of the AArch64 baseline.
     let head = unsafe { abs_sum_neon(&a[..full]) };
@@ -600,57 +658,79 @@ mod tests {
 
     #[test]
     fn window_kernels_match_scalar_exactly() {
-        let mut rng = Lcg(7);
-        for size in (1..=30).chain([41, 64]) {
-            for _ in 0..40 {
-                let w = Bilinear::new(rng.fraction(), rng.fraction());
-                // A window inside a source with a row of slack on each side.
-                let stride = size + 1 + (rng.next() % 5) as usize;
-                let origin = (rng.next() % 4) as usize;
-                let len = origin + size * stride + size + 1 + stride;
-                let pixels: Vec<u8> = (0..len).map(|_| rng.pixel()).collect();
-                let derivs_x: Vec<i16> = (0..len).map(|_| rng.derivative()).collect();
-                let derivs_y: Vec<i16> = (0..len).map(|_| rng.derivative()).collect();
-                let values: Vec<i16> = (0..size * size).map(|_| rng.pixel() as i16 * 32).collect();
+        crate::accel::conform(
+            "eidos.motion.sparse_lucas_kanade",
+            daedalus_accel::Backend::Neon64,
+            || {
+                let mut rng = Lcg(7);
+                for size in (1..=30).chain([41, 64]) {
+                    for _ in 0..40 {
+                        let w = Bilinear::new(rng.fraction(), rng.fraction());
+                        // A window inside a source with a row of slack on each side.
+                        let stride = size + 1 + (rng.next() % 5) as usize;
+                        let origin = (rng.next() % 4) as usize;
+                        let len = origin + size * stride + size + 1 + stride;
+                        let pixels: Vec<u8> = (0..len).map(|_| rng.pixel()).collect();
+                        let derivs_x: Vec<i16> = (0..len).map(|_| rng.derivative()).collect();
+                        let derivs_y: Vec<i16> = (0..len).map(|_| rng.derivative()).collect();
+                        let values: Vec<i16> =
+                            (0..size * size).map(|_| rng.pixel() as i16 * 32).collect();
 
-                let (mut want, mut got) = (vec![0i16; size * size], vec![0i16; size * size]);
-                scalar::interp_window_pixels(&pixels, stride, origin, size, w, &mut want);
-                interp_window_pixels(&pixels, stride, origin, size, w, &mut got);
-                assert_eq!(got, want, "interp_window_pixels size {size}");
+                        let (mut want, mut got) =
+                            (vec![0i16; size * size], vec![0i16; size * size]);
+                        scalar::interp_window_pixels(&pixels, stride, origin, size, w, &mut want);
+                        interp_window_pixels_default(&pixels, stride, origin, size, w, &mut got);
+                        assert_eq!(got, want, "interp_window_pixels size {size}");
 
-                scalar::interp_window_planes(&derivs_x, stride, origin, size, w, &mut want);
-                interp_window_planes(&derivs_x, stride, origin, size, w, &mut got);
-                assert_eq!(got, want, "interp_window_planes size {size}");
+                        scalar::interp_window_planes(&derivs_x, stride, origin, size, w, &mut want);
+                        interp_window_planes_default(&derivs_x, stride, origin, size, w, &mut got);
+                        assert_eq!(got, want, "interp_window_planes size {size}");
 
-                scalar::difference_window(&pixels, stride, origin, size, w, &values, &mut want);
-                difference_window(&pixels, stride, origin, size, w, &values, &mut got);
-                assert_eq!(got, want, "difference_window size {size}");
+                        scalar::difference_window(
+                            &pixels, stride, origin, size, w, &values, &mut want,
+                        );
+                        difference_window_default(
+                            &pixels, stride, origin, size, w, &values, &mut got,
+                        );
+                        assert_eq!(got, want, "difference_window size {size}");
 
-                let (x, y) = (&derivs_x[..size * size], &derivs_y[..size * size]);
-                assert_eq!(gram(x, y), scalar::gram(x, y), "gram size {size}");
-                assert_eq!(
-                    dot2(&values, x, y),
-                    scalar::dot2(&values, x, y),
-                    "dot2 size {size}"
-                );
-                assert_eq!(
-                    abs_sum(&want),
-                    scalar::abs_sum(&want),
-                    "abs_sum size {size}"
-                );
-            }
-        }
+                        let (x, y) = (&derivs_x[..size * size], &derivs_y[..size * size]);
+                        assert_eq!(gram_default(x, y), scalar::gram(x, y), "gram size {size}");
+                        assert_eq!(
+                            dot2_default(&values, x, y),
+                            scalar::dot2(&values, x, y),
+                            "dot2 size {size}"
+                        );
+                        assert_eq!(
+                            abs_sum_default(&want),
+                            scalar::abs_sum(&want),
+                            "abs_sum size {size}"
+                        );
+                    }
+                }
+            },
+        );
     }
 
     #[test]
     fn gram_stays_exact_at_the_flush_bound() {
-        // Every product at the extreme 8160 * 8160, over several flush blocks.
-        for len in [8, 255, 256, 257, 441, 1000] {
-            let a = vec![8160i16; len];
-            let b = vec![-8160i16; len];
-            assert_eq!(gram(&a, &b), scalar::gram(&a, &b), "len {len}");
-            assert_eq!(dot2(&a, &b, &b), scalar::dot2(&a, &b, &b), "len {len}");
-        }
+        crate::accel::conform(
+            "eidos.motion.sparse_lucas_kanade",
+            daedalus_accel::Backend::Neon64,
+            || {
+                // Every product at the extreme 8160 * 8160, over several flush blocks.
+                for len in [8, 255, 256, 257, 441, 1000] {
+                    let a = vec![8160i16; len];
+                    let b = vec![-8160i16; len];
+                    assert_eq!(gram_default(&a, &b), scalar::gram(&a, &b), "len {len}");
+                    assert_eq!(
+                        dot2_default(&a, &b, &b),
+                        scalar::dot2(&a, &b, &b),
+                        "len {len}"
+                    );
+                }
+            },
+        );
     }
 
     #[test]

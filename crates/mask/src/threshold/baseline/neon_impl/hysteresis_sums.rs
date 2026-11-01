@@ -508,7 +508,7 @@ mod tests {
 
     #[test]
     fn neon_adaptive_mean_radius3_row_matches_scalar_prefix() {
-        crate::accel::conform("eidos.mask.threshold_adaptive_mean", daedalus_accel::Backend::Neon64, || {
+    crate::accel::conform_all(&[("eidos.mask.threshold_adaptive_mean", daedalus_accel::Backend::Neon32), ("eidos.mask.threshold_adaptive_mean", daedalus_accel::Backend::Neon64)], || {
         for stride in [1, 2] {
             for width in [0, 1, 2, 6, 7, 8, 15, 16, 17, 31, 32, 33, 65, 1920] {
                 let src = row(width, stride, 37);
@@ -535,10 +535,11 @@ mod tests {
             }
         }
     });
-    }
+}
 
     #[test]
     fn neon_adaptive_gaussian_radius3_row_matches_scalar_prefix() {
+    crate::accel::conform_all(&[("eidos.mask.threshold_adaptive_gaussian", daedalus_accel::Backend::Neon32), ("eidos.mask.threshold_adaptive_gaussian", daedalus_accel::Backend::Neon64)], || {
         for width in [0, 1, 2, 6, 7, 8, 15, 16, 17, 31, 32, 33, 65, 1920] {
             let src = row(width, 1, 43);
             let rows = [
@@ -581,7 +582,8 @@ mod tests {
             }
             assert_eq!(actual, expected, "width {width}");
         }
-    }
+    });
+}
 
     #[test]
     fn neon_hysteresis_classify_and_finalize_match_scalar_prefix() {

@@ -12,6 +12,8 @@ use eidos_frame::{
     FrameFormatClass, FrameRoi, LumaRows, PackedColorRows, read_pixel_value, read_rgb8, read_rgba8,
 };
 
+#[cfg(test)]
+mod accel;
 pub mod catalog;
 mod types;
 pub use types::*;

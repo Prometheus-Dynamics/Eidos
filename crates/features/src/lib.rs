@@ -34,6 +34,8 @@ use eidos_core::EidosError;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+#[cfg(test)]
+mod accel;
 mod brief;
 pub mod catalog;
 mod distance;

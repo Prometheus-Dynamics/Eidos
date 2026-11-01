@@ -75,7 +75,7 @@ csv = "1.4"
 # The shared acceleration inventory (no dependencies, no_std): the registry
 # crate's tables and the conformance evidence in the op crates' tests only.
 # Pinned by rev, a source of its own, so it never moves the `daedalus` lock.
-daedalus-accel = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "6f9bd4b", default-features = false, features = ["std"] }
+daedalus-accel = { git = "https://github.com/Prometheus-Dynamics/Daedalus.git", rev = "335ffbb", default-features = false, features = ["std"] }
 # The Daedalus graph runtime, for the optional integration in `eidos-daedalus`
 # only; no op crate depends on it. Daedalus 3.0.0, with the same spec as
 # Styx's (`branch = "dev"`):

@@ -154,46 +154,60 @@ mod tests {
 
     #[test]
     fn vector_ycbcr_covers_every_rgb_value() {
-        // Every 24-bit color once, as RGB -> YCbCr and YCbCr -> RGB rows.
-        let src: Vec<u8> = (0u32..1 << 24)
-            .flat_map(|v| [(v >> 16) as u8, (v >> 8) as u8, v as u8])
-            .collect();
-        let width = 1 << 24;
-        for (forward, convert) in [
-            (true, rgb_to_ycbcr as fn(Rgb8) -> Rgb8),
-            (false, ycbcr_to_rgb),
-        ] {
-            let mut dst = vec![0u8; src.len()];
-            if forward {
-                map_rgb_row(
-                    RgbToYcbcr,
-                    PackedChannels::Rgb,
-                    PackedChannels::Rgb,
-                    width,
-                    &src,
-                    &mut dst,
-                )
-            } else {
-                map_rgb_row(
-                    YcbcrToRgb,
-                    PackedChannels::Rgb,
-                    PackedChannels::Rgb,
-                    width,
-                    &src,
-                    &mut dst,
-                )
-            }
-            .expect("row converts");
-            assert!(
-                dst == oracle(
-                    convert,
-                    PackedChannels::Rgb,
-                    PackedChannels::Rgb,
-                    width,
-                    &src
-                ),
-                "forward={forward}"
-            );
-        }
+        crate::accel::conform_all(
+            &[
+                ("eidos.color.rgb_to_ycbcr", daedalus_accel::Backend::Neon32),
+                ("eidos.color.rgb_to_ycbcr", daedalus_accel::Backend::Neon64),
+                ("eidos.color.rgb_to_ycbcr", daedalus_accel::Backend::X86Avx2),
+                ("eidos.color.rgb_to_ycbcr", daedalus_accel::Backend::X86Sse2),
+                ("eidos.color.ycbcr_to_rgb", daedalus_accel::Backend::Neon32),
+                ("eidos.color.ycbcr_to_rgb", daedalus_accel::Backend::Neon64),
+                ("eidos.color.ycbcr_to_rgb", daedalus_accel::Backend::X86Avx2),
+                ("eidos.color.ycbcr_to_rgb", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                // Every 24-bit color once, as RGB -> YCbCr and YCbCr -> RGB rows.
+                let src: Vec<u8> = (0u32..1 << 24)
+                    .flat_map(|v| [(v >> 16) as u8, (v >> 8) as u8, v as u8])
+                    .collect();
+                let width = 1 << 24;
+                for (forward, convert) in [
+                    (true, rgb_to_ycbcr as fn(Rgb8) -> Rgb8),
+                    (false, ycbcr_to_rgb),
+                ] {
+                    let mut dst = vec![0u8; src.len()];
+                    if forward {
+                        map_rgb_row(
+                            RgbToYcbcr,
+                            PackedChannels::Rgb,
+                            PackedChannels::Rgb,
+                            width,
+                            &src,
+                            &mut dst,
+                        )
+                    } else {
+                        map_rgb_row(
+                            YcbcrToRgb,
+                            PackedChannels::Rgb,
+                            PackedChannels::Rgb,
+                            width,
+                            &src,
+                            &mut dst,
+                        )
+                    }
+                    .expect("row converts");
+                    assert!(
+                        dst == oracle(
+                            convert,
+                            PackedChannels::Rgb,
+                            PackedChannels::Rgb,
+                            width,
+                            &src
+                        ),
+                        "forward={forward}"
+                    );
+                }
+            },
+        );
     }
 }

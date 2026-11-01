@@ -36,6 +36,8 @@ pub use eidos_core::{
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+#[cfg(test)]
+mod accel;
 mod allocation;
 pub mod arm_core;
 #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]

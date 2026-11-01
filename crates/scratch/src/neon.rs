@@ -204,44 +204,58 @@ mod tests {
         if !ready() {
             return;
         }
-        for width in [
-            0usize, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1920,
-        ] {
-            for seed in [0usize, 1, 7, 23] {
-                let row = masked_row(width, seed);
-                let first = first_set_oracle(width, &row);
-                assert_eq!(
-                    bitset_row_has_any_set(width, &row),
-                    Some(first.is_some()),
-                    "has-any width {width}, seed {seed}"
-                );
-                assert_eq!(
-                    bitset_row_all_set(width, &row),
-                    Some(all_set_oracle(width, &row)),
-                    "all-set width {width}, seed {seed}"
-                );
-                assert_eq!(
-                    bitset_row_first_set(width, &row),
-                    Some(first),
-                    "first-set width {width}, seed {seed}"
-                );
-            }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.scratch.bitset_row_scan",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.scratch.bitset_row_scan",
+                    daedalus_accel::Backend::Neon64,
+                ),
+            ],
+            || {
+                for width in [
+                    0usize, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 63, 64, 65, 127, 128, 129, 1920,
+                ] {
+                    for seed in [0usize, 1, 7, 23] {
+                        let row = masked_row(width, seed);
+                        let first = first_set_oracle(width, &row);
+                        assert_eq!(
+                            bitset_row_has_any_set(width, &row),
+                            Some(first.is_some()),
+                            "has-any width {width}, seed {seed}"
+                        );
+                        assert_eq!(
+                            bitset_row_all_set(width, &row),
+                            Some(all_set_oracle(width, &row)),
+                            "all-set width {width}, seed {seed}"
+                        );
+                        assert_eq!(
+                            bitset_row_first_set(width, &row),
+                            Some(first),
+                            "first-set width {width}, seed {seed}"
+                        );
+                    }
 
-            let zero = vec![0u8; bitset_row_bytes(width).saturating_add(4)];
-            assert_eq!(bitset_row_has_any_set(width, &zero), Some(false));
-            assert_eq!(bitset_row_all_set(width, &zero), Some(false));
-            assert_eq!(bitset_row_first_set(width, &zero), Some(None));
+                    let zero = vec![0u8; bitset_row_bytes(width).saturating_add(4)];
+                    assert_eq!(bitset_row_has_any_set(width, &zero), Some(false));
+                    assert_eq!(bitset_row_all_set(width, &zero), Some(false));
+                    assert_eq!(bitset_row_first_set(width, &zero), Some(None));
 
-            let mut full = vec![u8::MAX; bitset_row_bytes(width).saturating_add(4)];
-            if width & 7 != 0 {
-                full[width / 8] = bitset_tail_mask(width);
-            }
-            assert_eq!(bitset_row_has_any_set(width, &full), Some(width > 0));
-            assert_eq!(bitset_row_all_set(width, &full), Some(width > 0));
-            assert_eq!(
-                bitset_row_first_set(width, &full),
-                Some((width > 0).then_some(0))
-            );
-        }
+                    let mut full = vec![u8::MAX; bitset_row_bytes(width).saturating_add(4)];
+                    if width & 7 != 0 {
+                        full[width / 8] = bitset_tail_mask(width);
+                    }
+                    assert_eq!(bitset_row_has_any_set(width, &full), Some(width > 0));
+                    assert_eq!(bitset_row_all_set(width, &full), Some(width > 0));
+                    assert_eq!(
+                        bitset_row_first_set(width, &full),
+                        Some((width > 0).then_some(0))
+                    );
+                }
+            },
+        );
     }
 }

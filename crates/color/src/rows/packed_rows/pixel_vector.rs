@@ -479,24 +479,46 @@ mod tests {
 
     #[test]
     fn vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha() {
-        let src: Vec<u8> = (0u32..1 << 16)
-            .flat_map(|v| [(v >> 8) as u8, v as u8, (v >> 3) as u8, (v >> 8) as u8])
-            .chain(row_bytes(4 * 69, 3))
-            .collect();
-        let pixels = src.len() / 4;
-        for width in widths().chain([pixels]) {
-            let width = width.min(pixels);
-            let mut row = src.clone();
-            alpha_premultiply_row(width, &mut row);
-            let mut expected = src.clone();
-            for pixel in expected.chunks_exact_mut(4).take(width) {
-                let alpha = u16::from(pixel[3]);
-                for channel in &mut pixel[..3] {
-                    *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.color.alpha_premultiply",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.color.alpha_premultiply",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.color.alpha_premultiply",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.color.alpha_premultiply",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let src: Vec<u8> = (0u32..1 << 16)
+                    .flat_map(|v| [(v >> 8) as u8, v as u8, (v >> 3) as u8, (v >> 8) as u8])
+                    .chain(row_bytes(4 * 69, 3))
+                    .collect();
+                let pixels = src.len() / 4;
+                for width in widths().chain([pixels]) {
+                    let width = width.min(pixels);
+                    let mut row = src.clone();
+                    alpha_premultiply_row(width, &mut row);
+                    let mut expected = src.clone();
+                    for pixel in expected.chunks_exact_mut(4).take(width) {
+                        let alpha = u16::from(pixel[3]);
+                        for channel in &mut pixel[..3] {
+                            *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+                        }
+                    }
+                    assert!(row == expected, "width={width}");
                 }
-            }
-            assert!(row == expected, "width={width}");
-        }
+            },
+        );
     }
 
     #[test]
@@ -519,20 +541,46 @@ mod tests {
 
     #[test]
     fn vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha() {
-        let src: Vec<u8> = (0u32..1 << 16)
-            .flat_map(|v| [(v >> 8) as u8, v as u8, (v >> 3) as u8, (v >> 8) as u8])
-            .chain((0u32..1 << 16).flat_map(|v| [v as u8, (v >> 8) as u8, 255, v as u8]))
-            .chain(row_bytes(4 * 69, 3))
-            .collect();
-        let pixels = src.len() / 4;
-        for width in widths().chain([pixels]) {
-            let width = width.min(pixels);
-            let mut row = src.clone();
-            alpha_unpremultiply_row(width, &mut row);
-            let mut expected = src.clone();
-            eidos_frame::alpha_unpremultiply_packed_row(PackedChannels::Rgba, width, &mut expected);
-            assert!(row == expected, "width={width}");
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.color.alpha_unpremultiply",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.color.alpha_unpremultiply",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.color.alpha_unpremultiply",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.color.alpha_unpremultiply",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let src: Vec<u8> = (0u32..1 << 16)
+                    .flat_map(|v| [(v >> 8) as u8, v as u8, (v >> 3) as u8, (v >> 8) as u8])
+                    .chain((0u32..1 << 16).flat_map(|v| [v as u8, (v >> 8) as u8, 255, v as u8]))
+                    .chain(row_bytes(4 * 69, 3))
+                    .collect();
+                let pixels = src.len() / 4;
+                for width in widths().chain([pixels]) {
+                    let width = width.min(pixels);
+                    let mut row = src.clone();
+                    alpha_unpremultiply_row(width, &mut row);
+                    let mut expected = src.clone();
+                    eidos_frame::alpha_unpremultiply_packed_row(
+                        PackedChannels::Rgba,
+                        width,
+                        &mut expected,
+                    );
+                    assert!(row == expected, "width={width}");
+                }
+            },
+        );
     }
 
     /// Lanes against the scalar table on 1080p rows, interleaved; the

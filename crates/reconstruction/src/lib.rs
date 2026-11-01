@@ -42,6 +42,8 @@
 
 extern crate alloc;
 
+#[cfg(test)]
+mod accel;
 mod blocks;
 mod cleanup;
 mod depth;

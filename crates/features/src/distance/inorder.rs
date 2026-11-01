@@ -255,31 +255,37 @@ mod tests {
 
     #[test]
     fn hamming_matches_scalar() {
-        for &w in &[2usize, 4, 6, 8, 32, 62, 64, 66, 130] {
-            for &rows in &[1usize, 3, 4, 5, 8, 9, 13, 31] {
-                let q = words(w, 11 + w as u64);
-                let mut t = words(w * rows, 77 + rows as u64);
-                // Identical and complementary rows hit the byte-sum extremes.
-                t[..w].copy_from_slice(&q);
-                if rows > 1 {
-                    for (d, s) in t[w..2 * w].iter_mut().zip(&q) {
-                        *d = !*s;
+        crate::accel::conform_in_order(
+            "eidos.features.match",
+            &[daedalus_accel::Ext::Dotprod],
+            || {
+                for &w in &[2usize, 4, 6, 8, 32, 62, 64, 66, 130] {
+                    for &rows in &[1usize, 3, 4, 5, 8, 9, 13, 31] {
+                        let q = words(w, 11 + w as u64);
+                        let mut t = words(w * rows, 77 + rows as u64);
+                        // Identical and complementary rows hit the byte-sum extremes.
+                        t[..w].copy_from_slice(&q);
+                        if rows > 1 {
+                            for (d, s) in t[w..2 * w].iter_mut().zip(&q) {
+                                *d = !*s;
+                            }
+                        }
+                        let expect: Vec<u32> = (0..rows)
+                            .map(|r| hamming_scalar(&q, &t[r * w..(r + 1) * w]))
+                            .collect();
+                        for dot in [false, true] {
+                            if dot && !frame_dotprod() {
+                                continue;
+                            }
+                            let mut out = vec![u32::MAX; rows];
+                            let done = hamming_to_all(&q, &t, &mut out, dot);
+                            assert!(done <= rows && (w == 4 || done == rows));
+                            assert_eq!(out[..done], expect[..done], "w {w} rows {rows} dot {dot}");
+                        }
                     }
                 }
-                let expect: Vec<u32> = (0..rows)
-                    .map(|r| hamming_scalar(&q, &t[r * w..(r + 1) * w]))
-                    .collect();
-                for dot in [false, true] {
-                    if dot && !frame_dotprod() {
-                        continue;
-                    }
-                    let mut out = vec![u32::MAX; rows];
-                    let done = hamming_to_all(&q, &t, &mut out, dot);
-                    assert!(done <= rows && (w == 4 || done == rows));
-                    assert_eq!(out[..done], expect[..done], "w {w} rows {rows} dot {dot}");
-                }
-            }
-        }
+            },
+        );
     }
 
     fn frame_dotprod() -> bool {

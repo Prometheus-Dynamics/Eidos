@@ -491,37 +491,43 @@ mod vector_two_nearest_tests {
     /// random rows, including duplicated rows (ties resolve to the earlier row).
     #[test]
     fn fused_two_nearest_matches_scalar() {
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        let mut next = || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            seed
-        };
-        let mut train = BinaryDescriptors::new(32);
-        let mut rows = Vec::new();
-        for _ in 0..300 {
-            let bytes: Vec<u8> = (0..4).flat_map(|_| next().to_le_bytes()).collect();
-            train.push_bytes(&bytes).unwrap();
-            rows.push(bytes);
-        }
-        // A duplicate of an early row, so the two nearest can tie.
-        train.push_bytes(&rows[3]).unwrap();
-        let mut query = BinaryDescriptors::new(32);
-        for r in 0..40 {
-            let bytes = if r % 4 == 0 {
-                rows[r].clone()
-            } else {
-                (0..4).flat_map(|_| next().to_le_bytes()).collect()
-            };
-            query.push_bytes(&bytes).unwrap();
-        }
-        let mut m = BruteForceMatcher::new(false);
-        let (mut fused, mut scalar) = (KnnMatches::default(), KnnMatches::default());
-        m.knn_match_hamming_routed(&query, &train, 2, &mut fused, vector_route())
-            .unwrap();
-        m.knn_match_hamming_routed(&query, &train, 2, &mut scalar, Route::Scalar)
-            .unwrap();
-        assert_eq!(fused, scalar);
+        crate::accel::conform(
+            "eidos.features.match",
+            daedalus_accel::Backend::X86Sse2,
+            || {
+                let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+                let mut next = || {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    seed
+                };
+                let mut train = BinaryDescriptors::new(32);
+                let mut rows = Vec::new();
+                for _ in 0..300 {
+                    let bytes: Vec<u8> = (0..4).flat_map(|_| next().to_le_bytes()).collect();
+                    train.push_bytes(&bytes).unwrap();
+                    rows.push(bytes);
+                }
+                // A duplicate of an early row, so the two nearest can tie.
+                train.push_bytes(&rows[3]).unwrap();
+                let mut query = BinaryDescriptors::new(32);
+                for r in 0..40 {
+                    let bytes = if r % 4 == 0 {
+                        rows[r].clone()
+                    } else {
+                        (0..4).flat_map(|_| next().to_le_bytes()).collect()
+                    };
+                    query.push_bytes(&bytes).unwrap();
+                }
+                let mut m = BruteForceMatcher::new(false);
+                let (mut fused, mut scalar) = (KnnMatches::default(), KnnMatches::default());
+                m.knn_match_hamming_routed(&query, &train, 2, &mut fused, vector_route())
+                    .unwrap();
+                m.knn_match_hamming_routed(&query, &train, 2, &mut scalar, Route::Scalar)
+                    .unwrap();
+                assert_eq!(fused, scalar);
+            },
+        );
     }
 }

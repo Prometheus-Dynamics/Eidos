@@ -14,6 +14,10 @@
 #                 when the target feature is in the rustflags (stable `cfg`
 #                 cannot see it there), and Eidos's kernels detect NEON at run
 #                 time (EIDOS_ARMV7_NEON=1)
+#   a53 a55       qemu-aarch64 -cpu cortex-a53 / cortex-a55, the in-order
+#                 variants (motion's LK and features' Hamming, filtered to
+#                 their `inorder` tests): the variant records come from the
+#                 arm core the process reads
 #   rvv128 rvv256 rvv512
 #                 qemu-riscv64 -cpu rv64,v=true,vlen=N, std,rvv, built with +v
 #                 (crates with an `rvv` feature)
@@ -38,7 +42,7 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 lanes=("$@")
 if [[ ${#lanes[@]} -eq 0 ]]; then
-    lanes=(x86 aarch64 armv7 rvv128 rvv256 rvv512 gpu render)
+    lanes=(x86 aarch64 armv7 a53 a55 rvv128 rvv256 rvv512 gpu render)
 fi
 accel_rev="$(sed -n 's/^daedalus-accel = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)"
 
@@ -113,6 +117,26 @@ lane_aarch64() {
         run aarch64 "$c" test --target $t --no-default-features --features "$(features_of "$c" std neon simd)"
     done
 }
+
+# The in-order A53/A55 variants (motion's LK, features' Hamming) run only
+# under their own -cpu, filtered to their `inorder` tests: the other tests
+# would route the default kernels through the variants on those cores.
+lane_in_order() {
+    local cpu="$1" lane="$2" t=aarch64-unknown-linux-musl
+    if ! target_installed $t || ! command -v qemu-aarch64-static >/dev/null; then
+        echo "LANE-SKIPPED $lane: $t or qemu-aarch64-static missing" | tee -a "$out/$lane.log"
+        return
+    fi
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
+    export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER="qemu-aarch64-static -cpu $cpu"
+    export ACCEL_TARGET=$t ACCEL_RUNNER="qemu-aarch64 cpu=$cpu"
+    for c in motion features; do
+        run "$lane" "eidos-$c" test --target $t --no-default-features --features "$(features_of "eidos-$c" std neon simd)" -- inorder
+    done
+}
+
+lane_a53() { lane_in_order cortex-a53 a53; }
+lane_a55() { lane_in_order cortex-a55 a55; }
 
 lane_armv7() {
     local t=armv7-unknown-linux-musleabihf
@@ -191,7 +215,7 @@ lane_render() {
 
 for lane in "${lanes[@]}"; do
     case "$lane" in
-        x86 | aarch64 | armv7 | gpu | render) : >"$out/$lane.log"; "lane_$lane" ;;
+        x86 | aarch64 | armv7 | a53 | a55 | gpu | render) : >"$out/$lane.log"; "lane_$lane" ;;
         rvv128 | rvv256 | rvv512) : >"$out/$lane.log"; lane_rvv "${lane#rvv}" ;;
         *) echo "unknown lane $lane" >&2; exit 2 ;;
     esac

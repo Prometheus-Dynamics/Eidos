@@ -143,35 +143,45 @@ fn pattern_spans_match_scalar_span_kernels() {
 
 #[test]
 fn masked_patterns_match_scalar_mask_kernels() {
-    for channels in CHANNELS {
-        let bpp = channels.bytes_per_pixel();
-        for color in colors() {
-            for blend in BLENDS {
-                let Some(vector) = vector_blend(color, blend) else {
-                    continue;
-                };
-                for width in widths() {
-                    let mask = mask_bytes(width, width);
-                    let source = row_bytes(width * bpp + 5, width + 3);
-                    let mut expected = source.clone();
-                    scalar_masked(channels, color, blend, &mask, &mut expected);
-                    let mut actual = source.clone();
-                    masked_pattern_row(
-                        PixelPattern::new(channels, color, vector),
-                        width,
-                        &mask,
-                        &mut actual,
-                    );
-                    assert_eq!(
-                        actual,
-                        expected,
-                        "{channels:?} {color:?} {} width={width}",
-                        blend_name(blend)
-                    );
+    crate::accel::conform_all(
+        &[
+            ("eidos.draw.overlay_mask", daedalus_accel::Backend::Neon32),
+            ("eidos.draw.overlay_mask", daedalus_accel::Backend::Neon64),
+            ("eidos.draw.overlay_mask", daedalus_accel::Backend::X86Avx2),
+            ("eidos.draw.overlay_mask", daedalus_accel::Backend::X86Sse2),
+        ],
+        || {
+            for channels in CHANNELS {
+                let bpp = channels.bytes_per_pixel();
+                for color in colors() {
+                    for blend in BLENDS {
+                        let Some(vector) = vector_blend(color, blend) else {
+                            continue;
+                        };
+                        for width in widths() {
+                            let mask = mask_bytes(width, width);
+                            let source = row_bytes(width * bpp + 5, width + 3);
+                            let mut expected = source.clone();
+                            scalar_masked(channels, color, blend, &mask, &mut expected);
+                            let mut actual = source.clone();
+                            masked_pattern_row(
+                                PixelPattern::new(channels, color, vector),
+                                width,
+                                &mask,
+                                &mut actual,
+                            );
+                            assert_eq!(
+                                actual,
+                                expected,
+                                "{channels:?} {color:?} {} width={width}",
+                                blend_name(blend)
+                            );
+                        }
+                    }
                 }
             }
-        }
-    }
+        },
+    );
 }
 
 fn blend_name(blend: ColorBlend) -> &'static str {
@@ -242,25 +252,63 @@ fn time_span_and_mask_kernels() {
 
 #[test]
 fn saturating_add_rows_match_scalar_additive_overlay_rows() {
-    for channels in [PackedChannels::Rgb, PackedChannels::Bgr] {
-        for width in widths() {
-            let src = row_bytes(width * 3, width + 7);
-            let source = row_bytes(width * 3 + 5, width);
-            let mut expected = source.clone();
-            eidos_frame::overlay_packed_row_with_backend(
-                channels,
-                channels,
-                width,
-                &src,
-                &mut expected,
-                eidos_frame::PackedOverlayBlendMode::Additive,
-            )
-            .expect("scalar overlay");
-            let mut actual = source.clone();
-            saturating_add_row(&src, &mut actual[..width * 3]);
-            assert_eq!(actual, expected, "{channels:?} width={width}");
-        }
-    }
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.draw.overlay_frame_additive",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.draw.overlay_frame_additive",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.draw.overlay_frame_additive",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.draw.overlay_frame_additive",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            (
+                "eidos.draw.overlay_mask_additive",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.draw.overlay_mask_additive",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.draw.overlay_mask_additive",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.draw.overlay_mask_additive",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            for channels in [PackedChannels::Rgb, PackedChannels::Bgr] {
+                for width in widths() {
+                    let src = row_bytes(width * 3, width + 7);
+                    let source = row_bytes(width * 3 + 5, width);
+                    let mut expected = source.clone();
+                    eidos_frame::overlay_packed_row_with_backend(
+                        channels,
+                        channels,
+                        width,
+                        &src,
+                        &mut expected,
+                        eidos_frame::PackedOverlayBlendMode::Additive,
+                    )
+                    .expect("scalar overlay");
+                    let mut actual = source.clone();
+                    saturating_add_row(&src, &mut actual[..width * 3]);
+                    assert_eq!(actual, expected, "{channels:?} width={width}");
+                }
+            }
+        },
+    );
 }
 
 const FORMATS: [(eidos_test_fixtures::FixtureFormat, PackedChannels); 4] = [
@@ -342,99 +390,116 @@ fn visible(frame: &eidos_core::FrameLease) -> Vec<Vec<u8>> {
 
 #[test]
 fn heat_and_label_maps_match_scalar_pixel_writes() {
-    let height = 2usize;
-    for (format, channels) in FORMATS {
-        for width in widths().filter(|&width| width > 0) {
-            for blend in DRAW_BLENDS {
-                let config = crate::DrawConfig {
-                    blend,
-                    ..crate::DrawConfig::default()
-                };
-                for alpha in [0u8, 128, 255] {
-                    for color_map in [
-                        crate::HeatMapColorMap::Grayscale,
-                        crate::HeatMapColorMap::BlueRed,
-                    ] {
-                        let style = crate::HeatMapStyle {
-                            color_map,
-                            alpha,
-                            ..crate::HeatMapStyle::default()
+    crate::accel::conform_all(
+        &[
+            ("eidos.draw.draw_label_map", daedalus_accel::Backend::Neon32),
+            ("eidos.draw.draw_label_map", daedalus_accel::Backend::Neon64),
+            (
+                "eidos.draw.draw_label_map",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.draw.draw_label_map",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            let height = 2usize;
+            for (format, channels) in FORMATS {
+                for width in widths().filter(|&width| width > 0) {
+                    for blend in DRAW_BLENDS {
+                        let config = crate::DrawConfig {
+                            blend,
+                            ..crate::DrawConfig::default()
                         };
-                        let values = row_bytes(width * height, width + 1);
-                        let mut heat = eidos_test_fixtures::FrameFixture::new(
-                            eidos_test_fixtures::FixtureSize {
-                                width: width as u32,
-                                height: height as u32,
-                            },
-                        )
-                        .build()
-                        .expect("heat");
-                        heat.visible_rows_mut(0)
-                            .expect("heat rows")
-                            .for_each_row_mut(|y, mut row| {
-                                row.data()[..width]
-                                    .copy_from_slice(&values[y * width..(y + 1) * width]);
-                            });
-                        let heat = eidos_core::HeatMapFrame::try_from_frame(heat).expect("heat");
-                        let mut frame = filled_frame(format, width, height);
-                        let expected = scalar_colorized(&frame, channels, blend, |y, x| {
-                            Some(
+                        for alpha in [0u8, 128, 255] {
+                            for color_map in [
+                                crate::HeatMapColorMap::Grayscale,
+                                crate::HeatMapColorMap::BlueRed,
+                            ] {
+                                let style = crate::HeatMapStyle {
+                                    color_map,
+                                    alpha,
+                                    ..crate::HeatMapStyle::default()
+                                };
+                                let values = row_bytes(width * height, width + 1);
+                                let mut heat = eidos_test_fixtures::FrameFixture::new(
+                                    eidos_test_fixtures::FixtureSize {
+                                        width: width as u32,
+                                        height: height as u32,
+                                    },
+                                )
+                                .build()
+                                .expect("heat");
+                                heat.visible_rows_mut(0)
+                                    .expect("heat rows")
+                                    .for_each_row_mut(|y, mut row| {
+                                        row.data()[..width]
+                                            .copy_from_slice(&values[y * width..(y + 1) * width]);
+                                    });
+                                let heat =
+                                    eidos_core::HeatMapFrame::try_from_frame(heat).expect("heat");
+                                let mut frame = filled_frame(format, width, height);
+                                let expected = scalar_colorized(&frame, channels, blend, |y, x| {
+                                    Some(
+                                        crate::HeatMapDrawer::new(style, config)
+                                            .color_for_value(values[y * width + x]),
+                                    )
+                                });
                                 crate::HeatMapDrawer::new(style, config)
-                                    .color_for_value(values[y * width + x]),
-                            )
-                        });
-                        crate::HeatMapDrawer::new(style, config)
-                            .apply(crate::HeatMapDrawArgs {
-                                frame: &mut frame,
-                                heatmap: &heat,
-                            })
-                            .expect("heat map");
-                        assert_eq!(
-                            visible(&frame),
-                            expected,
-                            "heat {channels:?} {color_map:?} alpha={alpha} {} width={width}",
-                            blend_name_of(blend)
-                        );
-                    }
+                                    .apply(crate::HeatMapDrawArgs {
+                                        frame: &mut frame,
+                                        heatmap: &heat,
+                                    })
+                                    .expect("heat map");
+                                assert_eq!(
+                                    visible(&frame),
+                                    expected,
+                                    "heat {channels:?} {color_map:?} alpha={alpha} {} width={width}",
+                                    blend_name_of(blend)
+                                );
+                            }
 
-                    let style = crate::LabelMapStyle {
-                        background: None,
-                        alpha,
-                    };
-                    // Zero, small, and full 32-bit labels.
-                    let labels: Vec<u32> = (0..width * height)
-                        .map(|index| match index % 4 {
-                            0 => 0,
-                            1 => index as u32,
-                            2 => u32::MAX - index as u32,
-                            _ => (index as u32).wrapping_mul(0x0101_0101),
-                        })
-                        .collect();
-                    let mut frame = filled_frame(format, width, height);
-                    let expected = scalar_colorized(&frame, channels, blend, |y, x| {
-                        crate::LabelMapDrawer::new(style, config)
-                            .color_for_label(labels[y * width + x])
-                    });
-                    crate::LabelMapDrawer::new(style, config)
-                        .apply(crate::LabelMapDrawArgs {
-                            frame: &mut frame,
-                            labels: crate::LabelMapView {
-                                labels: &labels,
-                                width: width as u32,
-                                height: height as u32,
-                            },
-                        })
-                        .expect("label map");
-                    assert_eq!(
-                        visible(&frame),
-                        expected,
-                        "labels {channels:?} alpha={alpha} {} width={width}",
-                        blend_name_of(blend)
-                    );
+                            let style = crate::LabelMapStyle {
+                                background: None,
+                                alpha,
+                            };
+                            // Zero, small, and full 32-bit labels.
+                            let labels: Vec<u32> = (0..width * height)
+                                .map(|index| match index % 4 {
+                                    0 => 0,
+                                    1 => index as u32,
+                                    2 => u32::MAX - index as u32,
+                                    _ => (index as u32).wrapping_mul(0x0101_0101),
+                                })
+                                .collect();
+                            let mut frame = filled_frame(format, width, height);
+                            let expected = scalar_colorized(&frame, channels, blend, |y, x| {
+                                crate::LabelMapDrawer::new(style, config)
+                                    .color_for_label(labels[y * width + x])
+                            });
+                            crate::LabelMapDrawer::new(style, config)
+                                .apply(crate::LabelMapDrawArgs {
+                                    frame: &mut frame,
+                                    labels: crate::LabelMapView {
+                                        labels: &labels,
+                                        width: width as u32,
+                                        height: height as u32,
+                                    },
+                                })
+                                .expect("label map");
+                            assert_eq!(
+                                visible(&frame),
+                                expected,
+                                "labels {channels:?} alpha={alpha} {} width={width}",
+                                blend_name_of(blend)
+                            );
+                        }
+                    }
                 }
             }
-        }
-    }
+        },
+    );
 }
 
 fn blend_name_of(blend: crate::BlendMode) -> &'static str {

@@ -316,85 +316,110 @@ fn assert_padding(frame: &FrameLease, expected: u8, context: &str) {
 /// that reduced them.
 #[test]
 fn every_level_matches_area_oracle_and_reports_reducing_backend() {
-    use eidos_core::{CvBackendKind, CvInstrumentedOp};
-    use eidos_test_fixtures::FixturePattern;
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.filter.build_pyramid",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.filter.build_pyramid",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.filter.build_pyramid",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.filter.build_pyramid",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            use eidos_core::{CvBackendKind, CvInstrumentedOp};
+            use eidos_test_fixtures::FixturePattern;
 
-    fn reduce(level: &[u8], width: usize, height: usize) -> (Vec<u8>, usize, usize) {
-        let (out_width, out_height) = ((width / 2).max(1), (height / 2).max(1));
-        let at =
-            |x: usize, y: usize| u32::from(level[y.min(height - 1) * width + x.min(width - 1)]);
-        let out = (0..out_width * out_height)
-            .map(|index| {
-                let (x, y) = (2 * (index % out_width), 2 * (index / out_width));
-                ((at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1) + 2) / 4) as u8
-            })
-            .collect();
-        (out, out_width, out_height)
-    }
-
-    for width in (1..=70u32).chain([130, 257, 515]) {
-        for format in FORMATS {
-            if format == FixtureFormat::Nv12 && width % 2 == 1 {
-                continue;
-            }
-            let height = if format == FixtureFormat::Nv12 {
-                6
-            } else {
-                5 + width % 3
-            };
-            let src = FrameFixture::new(FixtureSize { width, height })
-                .format(format)
-                .stride_padding(3)
-                .pattern(FixturePattern::DeterministicNoise {
-                    seed: 0x9E_0000 ^ width,
-                    low: 0,
-                    high: 255,
-                })
-                .build()
-                .expect("pyramid source");
-            let rows = eidos_frame::luma_source(&src, eidos_frame::LumaPolicy::PreferNative)
-                .expect("luma")
-                .rows()
-                .expect("rows");
-            let mut level: Vec<u8> = (0..rows.len())
-                .flat_map(|y| {
-                    let row = rows.row(y).expect("row");
-                    (0..rows.width())
-                        .map(|x| row.value(x).expect("luma"))
-                        .collect::<Vec<_>>()
-                })
-                .collect();
-            let mut op = ImagePyramid::new(ImagePyramidConfig {
-                levels: 5,
-                border: BorderMode::Clamp,
-            });
-            let output = op
-                .apply(FrameToOwnedPyramidArgs { src: &src })
-                .expect("pyramid");
-            let (mut level_width, mut level_height) = (width as usize, height as usize);
-            for (index, frame) in output.levels.iter().enumerate() {
-                if index > 0 {
-                    (level, level_width, level_height) = reduce(&level, level_width, level_height);
-                }
-                assert_eq!(
-                    visible_plane(frame.as_frame()),
-                    level,
-                    "{format:?} {width}x{height} level {index}"
-                );
-            }
-            if width >= 257 {
-                let (_, backend) = crate::lanes::dispatched_lanes();
-                let expected = if super::vector::vector_reduction() {
-                    backend
-                } else {
-                    CvBackendKind::ScalarSpecialized
+            fn reduce(level: &[u8], width: usize, height: usize) -> (Vec<u8>, usize, usize) {
+                let (out_width, out_height) = ((width / 2).max(1), (height / 2).max(1));
+                let at = |x: usize, y: usize| {
+                    u32::from(level[y.min(height - 1) * width + x.min(width - 1)])
                 };
-                assert_eq!(
-                    op.metrics().selected_backend,
-                    expected,
-                    "{format:?} {width}"
-                );
+                let out = (0..out_width * out_height)
+                    .map(|index| {
+                        let (x, y) = (2 * (index % out_width), 2 * (index / out_width));
+                        ((at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1) + 2) / 4) as u8
+                    })
+                    .collect();
+                (out, out_width, out_height)
             }
-        }
-    }
+
+            for width in (1..=70u32).chain([130, 257, 515]) {
+                for format in FORMATS {
+                    if format == FixtureFormat::Nv12 && width % 2 == 1 {
+                        continue;
+                    }
+                    let height = if format == FixtureFormat::Nv12 {
+                        6
+                    } else {
+                        5 + width % 3
+                    };
+                    let src = FrameFixture::new(FixtureSize { width, height })
+                        .format(format)
+                        .stride_padding(3)
+                        .pattern(FixturePattern::DeterministicNoise {
+                            seed: 0x9E_0000 ^ width,
+                            low: 0,
+                            high: 255,
+                        })
+                        .build()
+                        .expect("pyramid source");
+                    let rows =
+                        eidos_frame::luma_source(&src, eidos_frame::LumaPolicy::PreferNative)
+                            .expect("luma")
+                            .rows()
+                            .expect("rows");
+                    let mut level: Vec<u8> = (0..rows.len())
+                        .flat_map(|y| {
+                            let row = rows.row(y).expect("row");
+                            (0..rows.width())
+                                .map(|x| row.value(x).expect("luma"))
+                                .collect::<Vec<_>>()
+                        })
+                        .collect();
+                    let mut op = ImagePyramid::new(ImagePyramidConfig {
+                        levels: 5,
+                        border: BorderMode::Clamp,
+                    });
+                    let output = op
+                        .apply(FrameToOwnedPyramidArgs { src: &src })
+                        .expect("pyramid");
+                    let (mut level_width, mut level_height) = (width as usize, height as usize);
+                    for (index, frame) in output.levels.iter().enumerate() {
+                        if index > 0 {
+                            (level, level_width, level_height) =
+                                reduce(&level, level_width, level_height);
+                        }
+                        assert_eq!(
+                            visible_plane(frame.as_frame()),
+                            level,
+                            "{format:?} {width}x{height} level {index}"
+                        );
+                    }
+                    if width >= 257 {
+                        let (_, backend) = crate::lanes::dispatched_lanes();
+                        let expected = if super::vector::vector_reduction() {
+                            backend
+                        } else {
+                            CvBackendKind::ScalarSpecialized
+                        };
+                        assert_eq!(
+                            op.metrics().selected_backend,
+                            expected,
+                            "{format:?} {width}"
+                        );
+                    }
+                }
+            }
+        },
+    );
 }

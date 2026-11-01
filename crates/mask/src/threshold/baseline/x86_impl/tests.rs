@@ -142,11 +142,11 @@ mod tests {
 
     #[test]
     fn x86_adaptive_mean_radius3_row_matches_scalar_prefix() {
-        crate::accel::conform("eidos.mask.threshold_adaptive_mean", daedalus_accel::Backend::X86Avx2, || {
+
         if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
             return;
         }
-        for stride in [1, 2] {
+    crate::accel::conform_all(&[("eidos.mask.threshold_adaptive_mean", daedalus_accel::Backend::X86Avx2), ("eidos.mask.threshold_adaptive_mean", daedalus_accel::Backend::X86Sse2)], || {        for stride in [1, 2] {
             for width in [0, 1, 2, 6, 7, 8, 15, 16, 17, 31, 32, 33, 65] {
                 let src = row(width, stride, 37);
                 let columns = u16_row(width, 41);
@@ -172,14 +172,15 @@ mod tests {
             }
         }
     });
-    }
+}
 
     #[test]
     fn x86_hysteresis_classify_and_finalize_match_scalar_prefix() {
+
         if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
             return;
         }
-        for width in [0, 1, 2, 7, 8, 15, 16, 17, 31, 32, 33, 65] {
+    crate::accel::conform_all(&[("eidos.mask.threshold_hysteresis", daedalus_accel::Backend::X86Avx2), ("eidos.mask.threshold_hysteresis", daedalus_accel::Backend::X86Sse2)], || {        for width in [0, 1, 2, 7, 8, 15, 16, 17, 31, 32, 33, 65] {
             let data = row(width, 1, 43);
             let mut actual = vec![0x7f; width];
             let mut expected = actual.clone();
@@ -211,5 +212,6 @@ mod tests {
             }
             assert_eq!(actual, expected, "strided classify width {width}");
         }
-    }
+    });
+}
 }

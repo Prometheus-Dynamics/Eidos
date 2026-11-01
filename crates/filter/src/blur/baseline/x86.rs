@@ -446,12 +446,20 @@ mod tests {
         if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
             return;
         }
-        for width in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1920] {
-            let row = data(width);
-            let mut actual = vec![0; width];
-            assert!(box_3tap_horizontal_row_u16(&row, width, &mut actual));
-            assert_eq!(actual, box_horizontal_oracle(&row), "width {width}");
-        }
+        crate::accel::conform_all(
+            &[
+                ("eidos.filter.blur_box", daedalus_accel::Backend::X86Avx2),
+                ("eidos.filter.blur_box", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                for width in [0, 1, 2, 3, 7, 8, 15, 16, 17, 31, 32, 33, 63, 64, 65, 1920] {
+                    let row = data(width);
+                    let mut actual = vec![0; width];
+                    assert!(box_3tap_horizontal_row_u16(&row, width, &mut actual));
+                    assert_eq!(actual, box_horizontal_oracle(&row), "width {width}");
+                }
+            },
+        );
     }
 
     #[test]
@@ -477,18 +485,34 @@ mod tests {
         if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
             return;
         }
-        for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
-            let row0: Vec<u16> = (0..width).map(|x| ((x * 3 + 7) & 0xff) as u16).collect();
-            let row1: Vec<u16> = (0..width).map(|x| ((x * 5 + 11) & 0xff) as u16).collect();
-            let row2: Vec<u16> = (0..width).map(|x| ((x * 13 + 17) & 0xff) as u16).collect();
-            let mut actual = vec![0; width];
-            assert!(
-                gaussian_3tap_vertical_row_u16(&row0, &row1, &row2, &mut actual, width).is_some()
-            );
-            let expected: Vec<u8> = (0..width)
-                .map(|x| ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u8)
-                .collect();
-            assert_eq!(actual, expected, "width {width}");
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.blur_gaussian",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65] {
+                    let row0: Vec<u16> = (0..width).map(|x| ((x * 3 + 7) & 0xff) as u16).collect();
+                    let row1: Vec<u16> = (0..width).map(|x| ((x * 5 + 11) & 0xff) as u16).collect();
+                    let row2: Vec<u16> =
+                        (0..width).map(|x| ((x * 13 + 17) & 0xff) as u16).collect();
+                    let mut actual = vec![0; width];
+                    assert!(
+                        gaussian_3tap_vertical_row_u16(&row0, &row1, &row2, &mut actual, width)
+                            .is_some()
+                    );
+                    let expected: Vec<u8> = (0..width)
+                        .map(|x| ((row0[x] + 2 * row1[x] + row2[x] + 8) >> 4) as u8)
+                        .collect();
+                    assert_eq!(actual, expected, "width {width}");
+                }
+            },
+        );
     }
 }

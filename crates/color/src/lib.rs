@@ -12,6 +12,8 @@ pub use eidos_core::Rgb8;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+#[cfg(test)]
+mod accel;
 pub mod catalog;
 mod ops;
 mod rows;

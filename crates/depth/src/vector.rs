@@ -325,74 +325,100 @@ mod tests {
 
     #[test]
     fn census_distances_match_scalar() {
-        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
-        for &(width, height, tile) in &[
-            (37usize, 19usize, 16usize),
-            (64, 40, 16),
-            (16, 3, 16),
-            (5, 7, 16),
-        ] {
-            for radius in 1..=MAX_CENSUS_RADIUS {
-                let image: Vec<u8> = (0..width * height).map(|_| noise(&mut seed)).collect();
-                let mut padded = Vec::new();
-                pad_into(&image, width, height, radius, &mut padded);
-                let mut reference = Vec::new();
-                let planes = census_bits(radius) as usize;
-                reference.resize(planes * width * height, 0);
-                for (plane, (dy, dx)) in (-(radius as isize)..=radius as isize)
-                    .flat_map(|dy| (-(radius as isize)..=radius as isize).map(move |dx| (dy, dx)))
-                    .filter(|&(dy, dx)| dy != 0 || dx != 0)
-                    .enumerate()
-                {
-                    for y in 0..height {
-                        for x in 0..width {
-                            let c = image[y * width + x];
-                            let n = image[(y as isize + dy).clamp(0, height as isize - 1) as usize
-                                * width
-                                + (x as isize + dx).clamp(0, width as isize - 1) as usize];
-                            reference[(plane * height + y) * width + x] = u8::from(n < c);
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.depth.census_transform",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.depth.census_transform",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.depth.census_transform",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.depth.census_transform",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+                for &(width, height, tile) in &[
+                    (37usize, 19usize, 16usize),
+                    (64, 40, 16),
+                    (16, 3, 16),
+                    (5, 7, 16),
+                ] {
+                    for radius in 1..=MAX_CENSUS_RADIUS {
+                        let image: Vec<u8> =
+                            (0..width * height).map(|_| noise(&mut seed)).collect();
+                        let mut padded = Vec::new();
+                        pad_into(&image, width, height, radius, &mut padded);
+                        let mut reference = Vec::new();
+                        let planes = census_bits(radius) as usize;
+                        reference.resize(planes * width * height, 0);
+                        for (plane, (dy, dx)) in (-(radius as isize)..=radius as isize)
+                            .flat_map(|dy| {
+                                (-(radius as isize)..=radius as isize).map(move |dx| (dy, dx))
+                            })
+                            .filter(|&(dy, dx)| dy != 0 || dx != 0)
+                            .enumerate()
+                        {
+                            for y in 0..height {
+                                for x in 0..width {
+                                    let c = image[y * width + x];
+                                    let n = image[(y as isize + dy).clamp(0, height as isize - 1)
+                                        as usize
+                                        * width
+                                        + (x as isize + dx).clamp(0, width as isize - 1) as usize];
+                                    reference[(plane * height + y) * width + x] = u8::from(n < c);
+                                }
+                            }
                         }
+                        let tiles_x = width.div_ceil(tile);
+                        let tiles_y = height.div_ceil(tile);
+                        let tile_on: Vec<bool> = (0..tiles_x * tiles_y)
+                            .map(|_| noise(&mut seed) & 1 == 1)
+                            .collect();
+                        let mut spans = RowSpans::default();
+                        spans.set_tiles(&tile_on, tiles_x, tile, width, height);
+                        let seen: Vec<bool> = (0..width * height)
+                            .map(|_| noise(&mut seed) & 3 != 0)
+                            .collect();
+                        let bits = planes as u16;
+                        let mut scalar_out = vec![7u16; width * height];
+                        let mut vector_out = vec![7u16; width * height];
+                        census_distances_scalar(
+                            &reference,
+                            &padded,
+                            width,
+                            height,
+                            radius,
+                            &seen,
+                            bits,
+                            &spans,
+                            0..height,
+                            &mut scalar_out,
+                        );
+                        census_distances(
+                            &reference,
+                            &padded,
+                            width,
+                            height,
+                            radius,
+                            &seen,
+                            bits,
+                            &spans,
+                            0..height,
+                            &mut vector_out,
+                        );
+                        assert_eq!(scalar_out, vector_out, "{width}x{height} radius {radius}");
                     }
                 }
-                let tiles_x = width.div_ceil(tile);
-                let tiles_y = height.div_ceil(tile);
-                let tile_on: Vec<bool> = (0..tiles_x * tiles_y)
-                    .map(|_| noise(&mut seed) & 1 == 1)
-                    .collect();
-                let mut spans = RowSpans::default();
-                spans.set_tiles(&tile_on, tiles_x, tile, width, height);
-                let seen: Vec<bool> = (0..width * height)
-                    .map(|_| noise(&mut seed) & 3 != 0)
-                    .collect();
-                let bits = planes as u16;
-                let mut scalar_out = vec![7u16; width * height];
-                let mut vector_out = vec![7u16; width * height];
-                census_distances_scalar(
-                    &reference,
-                    &padded,
-                    width,
-                    height,
-                    radius,
-                    &seen,
-                    bits,
-                    &spans,
-                    0..height,
-                    &mut scalar_out,
-                );
-                census_distances(
-                    &reference,
-                    &padded,
-                    width,
-                    height,
-                    radius,
-                    &seen,
-                    bits,
-                    &spans,
-                    0..height,
-                    &mut vector_out,
-                );
-                assert_eq!(scalar_out, vector_out, "{width}x{height} radius {radius}");
-            }
-        }
+            },
+        );
     }
 }

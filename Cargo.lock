@@ -274,7 +274,7 @@ dependencies = [
 [[package]]
 name = "daedalus-accel"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=6f9bd4b#6f9bd4baab22ba5d9c3ffbc32183a3be65ddbe15"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=335ffbb#335ffbb0467c1a71ca600d9df22694889535f89b"
 
 [[package]]
 name = "daedalus-core"
@@ -646,6 +646,7 @@ dependencies = [
 name = "eidos-color"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel",
  "eidos-contour",
  "eidos-core",
  "eidos-frame",
@@ -723,6 +724,7 @@ dependencies = [
 name = "eidos-depth"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel",
  "eidos-calibration",
  "eidos-core",
  "eidos-frame",
@@ -746,6 +748,7 @@ dependencies = [
 name = "eidos-draw"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel",
  "eidos-aruco",
  "eidos-calibration",
  "eidos-contour",
@@ -789,6 +792,7 @@ version = "1.0.1-dev"
 name = "eidos-features"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel",
  "eidos-core",
  "eidos-frame",
  "wide",
@@ -798,6 +802,7 @@ dependencies = [
 name = "eidos-filter"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel",
  "eidos-core",
  "eidos-frame",
  "eidos-sampling",
@@ -822,6 +827,7 @@ dependencies = [
 name = "eidos-geometry"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel",
  "eidos-calibration",
  "eidos-core",
  "eidos-frame",
@@ -885,6 +891,7 @@ dependencies = [
 name = "eidos-motion"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel",
  "eidos-core",
  "eidos-filter",
  "eidos-frame",
@@ -917,6 +924,7 @@ dependencies = [
 name = "eidos-reconstruction"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel",
  "eidos-calibration",
  "eidos-core",
  "eidos-frame",
@@ -926,6 +934,7 @@ dependencies = [
 name = "eidos-sampling"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel",
  "eidos-core",
  "eidos-frame",
  "eidos-test-fixtures",
@@ -935,6 +944,9 @@ dependencies = [
 [[package]]
 name = "eidos-scratch"
 version = "1.0.1-dev"
+dependencies = [
+ "daedalus-accel",
+]
 
 [[package]]
 name = "eidos-temporal"

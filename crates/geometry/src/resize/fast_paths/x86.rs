@@ -110,31 +110,46 @@ mod tests {
 
     #[test]
     fn packed4_nearest_prefix_rounds_down_without_overrunning_short_tails() {
-        for dst_pixels in 0usize..10 {
-            let src = (0..dst_pixels * 8)
-                .map(|index| index.wrapping_mul(29) as u8)
-                .collect::<Vec<_>>();
-            let mut dst = vec![0xa5; dst_pixels * 4];
-            let written = resize_nearest_half_row_packed4(&src, &mut dst);
-            let expected_written =
-                if eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
-                    dst_pixels & !1
-                } else {
-                    0
-                };
-            assert_eq!(written, expected_written, "dst pixels {dst_pixels}");
-            for x in 0..written {
-                assert_eq!(
-                    &dst[x * 4..x * 4 + 4],
-                    &src[x * 8..x * 8 + 4],
-                    "dst pixels {dst_pixels}, pixel {x}"
-                );
-            }
-            assert_eq!(
-                &dst[written * 4..],
-                vec![0xa5; (dst_pixels - written) * 4],
-                "dst pixels {dst_pixels}"
-            );
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.geometry.resize_nearest",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for dst_pixels in 0usize..10 {
+                    let src = (0..dst_pixels * 8)
+                        .map(|index| index.wrapping_mul(29) as u8)
+                        .collect::<Vec<_>>();
+                    let mut dst = vec![0xa5; dst_pixels * 4];
+                    let written = resize_nearest_half_row_packed4(&src, &mut dst);
+                    let expected_written = if eidos_core::detected_x86_features()
+                        .supports(eidos_core::X86Feature::Sse2)
+                    {
+                        dst_pixels & !1
+                    } else {
+                        0
+                    };
+                    assert_eq!(written, expected_written, "dst pixels {dst_pixels}");
+                    for x in 0..written {
+                        assert_eq!(
+                            &dst[x * 4..x * 4 + 4],
+                            &src[x * 8..x * 8 + 4],
+                            "dst pixels {dst_pixels}, pixel {x}"
+                        );
+                    }
+                    assert_eq!(
+                        &dst[written * 4..],
+                        vec![0xa5; (dst_pixels - written) * 4],
+                        "dst pixels {dst_pixels}"
+                    );
+                }
+            },
+        );
     }
 }

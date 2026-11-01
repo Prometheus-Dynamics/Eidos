@@ -44,6 +44,8 @@ pub(crate) const DRAW_FORMATS: [eidos_core::FourCc; 8] = [
     eidos_core::FourCc::GREY,
 ];
 
+#[cfg(test)]
+mod accel;
 mod adapters;
 pub mod catalog;
 mod overlays;

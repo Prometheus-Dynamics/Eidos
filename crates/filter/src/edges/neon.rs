@@ -420,28 +420,53 @@ mod tests {
         if !eidos_frame::neon_ready() {
             return;
         }
-        for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 1920] {
-            let s0: Vec<u16> = (0..width).map(|x| ((x * 3 + 5) & 0xff) as u16).collect();
-            let s1: Vec<u16> = (0..width).map(|x| ((x * 7 + 9) & 0xff) as u16).collect();
-            let s2: Vec<u16> = (0..width).map(|x| ((x * 11 + 13) & 0xff) as u16).collect();
-            let l0: Vec<u16> = (0..width).map(|x| ((x * 17 + 3) & 0xff) as u16).collect();
-            let l1: Vec<u16> = (0..width).map(|x| ((x * 19 + 7) & 0xff) as u16).collect();
-            let l2: Vec<u16> = (0..width).map(|x| ((x * 23 + 11) & 0xff) as u16).collect();
-            let l3: Vec<u16> = (0..width).map(|x| ((x * 29 + 15) & 0xff) as u16).collect();
-            let l4: Vec<u16> = (0..width).map(|x| ((x * 31 + 21) & 0xff) as u16).collect();
-            let mut actual = vec![0; width];
-            assert_eq!(
-                dog_combine_1_2_clamp_row(&s0, &s1, &s2, &l0, &l1, &l2, &l3, &l4, &mut actual),
-                width
-            );
-            let expected: Vec<u8> = (0..width)
-                .map(|x| {
-                    let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
-                    let large = (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) >> 8;
-                    small.abs_diff(large) as u8
-                })
-                .collect();
-            assert_eq!(actual, expected, "width {width}");
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.difference_of_gaussians",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.difference_of_gaussians",
+                    daedalus_accel::Backend::Neon64,
+                ),
+            ],
+            || {
+                for width in [0, 1, 2, 7, 8, 9, 15, 16, 17, 31, 32, 33, 65, 1920] {
+                    let s0: Vec<u16> = (0..width).map(|x| ((x * 3 + 5) & 0xff) as u16).collect();
+                    let s1: Vec<u16> = (0..width).map(|x| ((x * 7 + 9) & 0xff) as u16).collect();
+                    let s2: Vec<u16> = (0..width).map(|x| ((x * 11 + 13) & 0xff) as u16).collect();
+                    let l0: Vec<u16> = (0..width).map(|x| ((x * 17 + 3) & 0xff) as u16).collect();
+                    let l1: Vec<u16> = (0..width).map(|x| ((x * 19 + 7) & 0xff) as u16).collect();
+                    let l2: Vec<u16> = (0..width).map(|x| ((x * 23 + 11) & 0xff) as u16).collect();
+                    let l3: Vec<u16> = (0..width).map(|x| ((x * 29 + 15) & 0xff) as u16).collect();
+                    let l4: Vec<u16> = (0..width).map(|x| ((x * 31 + 21) & 0xff) as u16).collect();
+                    let mut actual = vec![0; width];
+                    assert_eq!(
+                        dog_combine_1_2_clamp_row(
+                            &s0,
+                            &s1,
+                            &s2,
+                            &l0,
+                            &l1,
+                            &l2,
+                            &l3,
+                            &l4,
+                            &mut actual
+                        ),
+                        width
+                    );
+                    let expected: Vec<u8> = (0..width)
+                        .map(|x| {
+                            let small = (s0[x] + 2 * s1[x] + s2[x] + 8) >> 4;
+                            let large =
+                                (l0[x] + 4 * l1[x] + 6 * l2[x] + 4 * l3[x] + l4[x] + 128) >> 8;
+                            small.abs_diff(large) as u8
+                        })
+                        .collect();
+                    assert_eq!(actual, expected, "width {width}");
+                }
+            },
+        );
     }
 }

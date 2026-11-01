@@ -426,60 +426,64 @@ mod tests {
 
     #[test]
     fn window_kernels_match_scalar_exactly() {
-        let mut rng = Lcg(9);
-        for size in (1..=30).chain([41, 64]) {
-            for _ in 0..30 {
-                let w = Bilinear::new(
-                    (rng.next() % 1000) as f32 / 1000.0,
-                    (rng.next() % 1000) as f32 / 1000.0,
-                );
-                let stride = size + 1 + (rng.next() % 5) as usize;
-                let origin = (rng.next() % 4) as usize;
-                let len = origin + size * stride + size + 1 + stride;
-                let pix = |r: &mut Lcg| match r.next() % 8 {
-                    0 => 0u8,
-                    1 => 255,
-                    _ => (r.next() % 256) as u8,
-                };
-                let pixels: Vec<u8> = (0..len).map(|_| pix(&mut rng)).collect();
-                let deriv = |r: &mut Lcg| ((r.next() % 16321) as i32 - 8160) as i16;
-                let dx: Vec<i16> = (0..len).map(|_| deriv(&mut rng)).collect();
-                let dy: Vec<i16> = (0..len).map(|_| deriv(&mut rng)).collect();
-                let values: Vec<i16> = (0..size * size)
-                    .map(|_| pix(&mut rng) as i16 * 32)
-                    .collect();
-                let (mut want, mut got) = (vec![0i16; size * size], vec![0i16; size * size]);
-                scalar::interp_window_pixels(&pixels, stride, origin, size, w, &mut want);
-                interp_window_pixels(&pixels, stride, origin, size, w, &mut got);
-                assert_eq!(got, want, "interp_window_pixels size {size}");
-                scalar::interp_window_planes(&dx, stride, origin, size, w, &mut want);
-                interp_window_planes(&dx, stride, origin, size, w, &mut got);
-                assert_eq!(got, want, "interp_window_planes size {size}");
-                scalar::difference_window(&pixels, stride, origin, size, w, &values, &mut want);
-                difference_window(&pixels, stride, origin, size, w, &values, &mut got);
-                assert_eq!(got, want, "difference_window size {size}");
-                let (x, y) = (&dx[..size * size], &dy[..size * size]);
-                assert_eq!(gram(x, y), scalar::gram(x, y), "gram size {size}");
-                assert_eq!(
-                    dot2(&values, x, y),
-                    scalar::dot2(&values, x, y),
-                    "dot2 {size}"
-                );
-                assert_eq!(abs_sum(&want), scalar::abs_sum(&want), "abs_sum {size}");
+        crate::accel::conform_in_order("eidos.motion.sparse_lucas_kanade", &[], || {
+            let mut rng = Lcg(9);
+            for size in (1..=30).chain([41, 64]) {
+                for _ in 0..30 {
+                    let w = Bilinear::new(
+                        (rng.next() % 1000) as f32 / 1000.0,
+                        (rng.next() % 1000) as f32 / 1000.0,
+                    );
+                    let stride = size + 1 + (rng.next() % 5) as usize;
+                    let origin = (rng.next() % 4) as usize;
+                    let len = origin + size * stride + size + 1 + stride;
+                    let pix = |r: &mut Lcg| match r.next() % 8 {
+                        0 => 0u8,
+                        1 => 255,
+                        _ => (r.next() % 256) as u8,
+                    };
+                    let pixels: Vec<u8> = (0..len).map(|_| pix(&mut rng)).collect();
+                    let deriv = |r: &mut Lcg| ((r.next() % 16321) as i32 - 8160) as i16;
+                    let dx: Vec<i16> = (0..len).map(|_| deriv(&mut rng)).collect();
+                    let dy: Vec<i16> = (0..len).map(|_| deriv(&mut rng)).collect();
+                    let values: Vec<i16> = (0..size * size)
+                        .map(|_| pix(&mut rng) as i16 * 32)
+                        .collect();
+                    let (mut want, mut got) = (vec![0i16; size * size], vec![0i16; size * size]);
+                    scalar::interp_window_pixels(&pixels, stride, origin, size, w, &mut want);
+                    interp_window_pixels(&pixels, stride, origin, size, w, &mut got);
+                    assert_eq!(got, want, "interp_window_pixels size {size}");
+                    scalar::interp_window_planes(&dx, stride, origin, size, w, &mut want);
+                    interp_window_planes(&dx, stride, origin, size, w, &mut got);
+                    assert_eq!(got, want, "interp_window_planes size {size}");
+                    scalar::difference_window(&pixels, stride, origin, size, w, &values, &mut want);
+                    difference_window(&pixels, stride, origin, size, w, &values, &mut got);
+                    assert_eq!(got, want, "difference_window size {size}");
+                    let (x, y) = (&dx[..size * size], &dy[..size * size]);
+                    assert_eq!(gram(x, y), scalar::gram(x, y), "gram size {size}");
+                    assert_eq!(
+                        dot2(&values, x, y),
+                        scalar::dot2(&values, x, y),
+                        "dot2 {size}"
+                    );
+                    assert_eq!(abs_sum(&want), scalar::abs_sum(&want), "abs_sum {size}");
+                }
             }
-        }
+        });
     }
 
     #[test]
     fn dots_stay_exact_at_the_flush_bound() {
-        // Every product at the extreme 8160 * 8160, over several flush blocks
-        // and odd chunk counts.
-        for len in [8, 16, 24, 255, 256, 257, 264, 441, 520, 1000] {
-            let a = vec![8160i16; len];
-            let b = vec![-8160i16; len];
-            assert_eq!(gram(&a, &b), scalar::gram(&a, &b), "len {len}");
-            assert_eq!(dot2(&a, &b, &b), scalar::dot2(&a, &b, &b), "len {len}");
-            assert_eq!(abs_sum(&b), scalar::abs_sum(&b), "len {len}");
-        }
+        crate::accel::conform_in_order("eidos.motion.sparse_lucas_kanade", &[], || {
+            // Every product at the extreme 8160 * 8160, over several flush blocks
+            // and odd chunk counts.
+            for len in [8, 16, 24, 255, 256, 257, 264, 441, 520, 1000] {
+                let a = vec![8160i16; len];
+                let b = vec![-8160i16; len];
+                assert_eq!(gram(&a, &b), scalar::gram(&a, &b), "len {len}");
+                assert_eq!(dot2(&a, &b, &b), scalar::dot2(&a, &b, &b), "len {len}");
+                assert_eq!(abs_sum(&b), scalar::abs_sum(&b), "len {len}");
+            }
+        });
     }
 }

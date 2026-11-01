@@ -158,22 +158,32 @@ mod tests {
 
     #[test]
     fn vector_blocks_match_the_frame_row_for_every_tail_and_edge_value() {
-        for count in (0..70).chain([257, 1000]) {
-            let row = |seed: usize| -> Vec<u8> {
-                (0..2 * count)
-                    .map(|i| match (i + seed) % 9 {
-                        0 => 0,
-                        1 | 2 => 255,
-                        _ => (i * 37 + seed * 11) as u8,
-                    })
-                    .collect()
-            };
-            let (row0, row1) = (row(0), row(5));
-            let mut expected = vec![0u8; count];
-            eidos_frame::downscale_2x2_u8_row_with_backend(&row0, &row1, &mut expected);
-            let mut actual = vec![7u8; count];
-            downscale_2x2_vector_row(&row0, &row1, &mut actual);
-            assert_eq!(actual, expected, "count={count}");
-        }
+        crate::accel::conform_all(
+            &[
+                ("eidos.mask.downscale", daedalus_accel::Backend::Neon32),
+                ("eidos.mask.downscale", daedalus_accel::Backend::Neon64),
+                ("eidos.mask.downscale", daedalus_accel::Backend::X86Avx2),
+                ("eidos.mask.downscale", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                for count in (0..70).chain([257, 1000]) {
+                    let row = |seed: usize| -> Vec<u8> {
+                        (0..2 * count)
+                            .map(|i| match (i + seed) % 9 {
+                                0 => 0,
+                                1 | 2 => 255,
+                                _ => (i * 37 + seed * 11) as u8,
+                            })
+                            .collect()
+                    };
+                    let (row0, row1) = (row(0), row(5));
+                    let mut expected = vec![0u8; count];
+                    eidos_frame::downscale_2x2_u8_row_with_backend(&row0, &row1, &mut expected);
+                    let mut actual = vec![7u8; count];
+                    downscale_2x2_vector_row(&row0, &row1, &mut actual);
+                    assert_eq!(actual, expected, "count={count}");
+                }
+            },
+        );
     }
 }

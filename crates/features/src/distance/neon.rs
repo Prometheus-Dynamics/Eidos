@@ -21,6 +21,12 @@ pub(crate) fn hamming_to_all(query: &[u64], train: &[u64], out: &mut [u32]) -> u
             eidos_frame::arm_core::in_order_dotprod(),
         );
     }
+    hamming_default(query, train, out)
+}
+
+/// The default NEON Hamming kernel, without the in-order choice (the tests
+/// call it directly).
+fn hamming_default(query: &[u64], train: &[u64], out: &mut [u32]) -> usize {
     if !query.len().is_multiple_of(2) {
         return 0;
     }
@@ -209,4 +215,54 @@ unsafe fn top2_words4_neon(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
         row += 1;
     }
     top
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::distance::hamming_scalar;
+
+    fn words(n: usize, seed: u64) -> Vec<u64> {
+        let mut s = seed;
+        (0..n)
+            .map(|_| {
+                s ^= s << 13;
+                s ^= s >> 7;
+                s ^= s << 17;
+                s
+            })
+            .collect()
+    }
+
+    /// The default kernels (`hamming4_neon` for 32-byte rows, `hamming_neon`
+    /// otherwise) against the scalar count, on every row count and tail.
+    #[test]
+    fn hamming_default_matches_scalar() {
+        crate::accel::conform(
+            "eidos.features.match",
+            daedalus_accel::Backend::Neon64,
+            || {
+                for &w in &[2usize, 4, 6, 8, 32, 62, 64, 66, 130] {
+                    for &rows in &[1usize, 3, 4, 5, 8, 9, 13, 31] {
+                        let q = words(w, 11 + w as u64);
+                        let mut t = words(w * rows, 77 + rows as u64);
+                        // Identical and complementary rows hit the byte-sum extremes.
+                        t[..w].copy_from_slice(&q);
+                        if rows > 1 {
+                            for (d, s) in t[w..2 * w].iter_mut().zip(&q) {
+                                *d = !*s;
+                            }
+                        }
+                        let expect: Vec<u32> = (0..rows)
+                            .map(|r| hamming_scalar(&q, &t[r * w..(r + 1) * w]))
+                            .collect();
+                        let mut out = vec![u32::MAX; rows];
+                        let done = hamming_default(&q, &t, &mut out);
+                        assert!(done <= rows && (w == 4 || done == rows));
+                        assert_eq!(out[..done], expect[..done], "w {w} rows {rows}");
+                    }
+                }
+            },
+        );
+    }
 }

@@ -183,23 +183,33 @@ mod tests {
 
     #[test]
     fn affine_rows_match_the_scalar_form_for_every_byte_and_tail() {
-        let table = table(8.0, 1.05);
-        let form = AffineBytes::fit(&table, 1.05).expect("fits");
-        for alpha in [false, true] {
-            for len in (0..=130).chain([1920 * 3, 1920 * 4]) {
-                let src: Vec<u8> = (0..len).map(|i| (i * 37 + i / 256) as u8).collect();
-                let mut row = src.clone();
-                let (done, _) = affine_bytes_row(form, alpha, &mut row);
-                assert_eq!(done % 4, 0);
-                for (i, (&out, &value)) in row.iter().zip(&src).enumerate() {
-                    let expected = if i >= done || (alpha && i % 4 == 3) {
-                        value
-                    } else {
-                        table[usize::from(value)]
-                    };
-                    assert_eq!(out, expected, "alpha {alpha} len {len} byte {i}");
+        crate::accel::conform_all(
+            &[
+                ("eidos.color.adjust_color", daedalus_accel::Backend::Neon32),
+                ("eidos.color.adjust_color", daedalus_accel::Backend::Neon64),
+                ("eidos.color.adjust_color", daedalus_accel::Backend::X86Avx2),
+                ("eidos.color.adjust_color", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                let table = table(8.0, 1.05);
+                let form = AffineBytes::fit(&table, 1.05).expect("fits");
+                for alpha in [false, true] {
+                    for len in (0..=130).chain([1920 * 3, 1920 * 4]) {
+                        let src: Vec<u8> = (0..len).map(|i| (i * 37 + i / 256) as u8).collect();
+                        let mut row = src.clone();
+                        let (done, _) = affine_bytes_row(form, alpha, &mut row);
+                        assert_eq!(done % 4, 0);
+                        for (i, (&out, &value)) in row.iter().zip(&src).enumerate() {
+                            let expected = if i >= done || (alpha && i % 4 == 3) {
+                                value
+                            } else {
+                                table[usize::from(value)]
+                            };
+                            assert_eq!(out, expected, "alpha {alpha} len {len} byte {i}");
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 }
