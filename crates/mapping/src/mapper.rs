@@ -1526,7 +1526,8 @@ fn prune_tracks(tracks: &mut Vec<Track>, frame: usize) {
 /// One triangulated map point.
 struct MapPoint {
     /// The point's id in the map's output: stable, unlike its slot in
-    /// `MapState::points`, which `compact_points` closes up.
+    /// `MapState::points`, which a later point may take once it is freed
+    /// (see `free_dead_points`).
     id: u32,
     /// The point's budget cell once it has left the tracks and the window
     /// (see `budget_points`); `NO_CELL` until then.
@@ -2474,9 +2475,15 @@ struct MapState {
     /// not settled into one yet, by slot.
     cells: HashMap<u64, BudgetCell>,
     unsettled: Vec<u32>,
-    /// Slots of evicted or culled points no track holds, since the table was
-    /// last closed up (see `compact_points`).
+    /// Slots of evicted or culled points no track holds, since the dead
+    /// slots were last freed (see `free_dead_points`).
     dead: usize,
+    /// Freed slots, which new points take before the table grows (a freed
+    /// slot holds an invalid point with id `FREE_ID`).
+    free: Vec<u32>,
+    /// Slots whose point has turned invalid and is not freed yet: what
+    /// `free_dead_points` looks at, so it does not walk the table.
+    dying: Vec<u32>,
     /// Each region's cell level, set by the first point that settles in it
     /// (see `budget_points`).
     regions: HashMap<u64, u8>,
@@ -2720,6 +2727,8 @@ impl LiveMapper {
                 cells: HashMap::new(),
                 unsettled: Vec::new(),
                 dead: 0,
+                free: Vec::new(),
+                dying: Vec::new(),
                 regions: HashMap::new(),
                 in_use: Vec::new(),
                 poses: FrameVec::default(),
@@ -4672,6 +4681,7 @@ impl LiveMapper {
             ref mut dirty_points,
             ref mut dirty_tags,
             ref mut reported,
+            ref mut dying,
             ref mut reference,
             ref mut reference_from_map,
             ref mut alignment,
@@ -4899,6 +4909,9 @@ impl LiveMapper {
         dirty_points.dedup();
         for &id in dirty_points.iter() {
             let point = &points[id];
+            if !point.valid && point.id != FREE_ID {
+                dying.push(id as u32);
+            }
             if point.shown() {
                 let xyz = point_to_reference(&to_ref, point.p);
                 let xyz = [xyz.x as f32, xyz.y as f32, xyz.z as f32];
@@ -5077,7 +5090,7 @@ impl LiveMapper {
     /// stores, so it costs about as much as their length.
     pub fn sizes(&self) -> MapSizes {
         MapSizes {
-            points: self.map.points.len(),
+            points: self.map.points.len() - self.map.free.len(),
             points_valid: self.map.points.iter().filter(|p| p.valid).count(),
             poses: self.map.poses.len(),
             covariances: self.map.cov_of.len(),
@@ -5202,7 +5215,8 @@ impl LiveMapper {
             }
         }
         let mut points = Vec::new();
-        for (id, p) in map.points.iter().enumerate() {
+        for id in by_id(&map.points) {
+            let p = &map.points[id];
             let Some(row) = row_of[id] else { continue };
             if !p.valid {
                 continue;
@@ -5284,7 +5298,7 @@ impl LiveMapper {
             })
             .collect();
         let mut points = PointBuffer::default();
-        for p in self.map.points.iter() {
+        for p in by_id(&self.map.points).map(|i| &self.map.points[i]) {
             if p.shown() {
                 let xyz = point_to_reference(&to_ref, p.p);
                 points.ids.push(p.id);
@@ -5350,10 +5364,8 @@ impl LiveMapper {
         self.map.stream.clear();
         run_map_jobs(&mut self.map, &mut self.front, &ctx, None).expect("map work finishes");
         let snap = self.snapshot();
-        let points = self
-            .map
-            .points
-            .iter()
+        let points = by_id(&self.map.points)
+            .map(|i| &self.map.points[i])
             .filter(|p| p.shown())
             .map(|p| PointRecord {
                 id: p.id as usize,
@@ -5371,7 +5383,12 @@ impl LiveMapper {
             map_runs: self.map.map_runs,
             online_runs: self.map.online_runs,
             points_tracked: self.map.points.iter().filter(|p| p.valid).count(),
-            points_culled: self.map.points.iter().filter(|p| !p.valid).count(),
+            points_culled: self
+                .map
+                .points
+                .iter()
+                .filter(|p| !p.valid && p.id != FREE_ID)
+                .count(),
             points,
             trajectory: std::mem::take(&mut self.map.stream),
             tags: snap.tags,
@@ -5772,6 +5789,7 @@ fn commit_job(
         ref mut points,
         ref mut next_point_id,
         ref mut unsettled,
+        ref mut free,
         ref mut poses,
         ref mut keyframes,
         ref mut map_desc,
@@ -5966,7 +5984,7 @@ fn commit_job(
         let confident = wide_view(point, &a, &b);
         let (x, y) = (p1.u as usize, p1.v as usize);
         let focal = 0.5 * (calibration.intrinsics.fx + calibration.intrinsics.fy);
-        points.push(MapPoint {
+        let point = MapPoint {
             id: *next_point_id,
             cell: NO_CELL,
             observations: 0,
@@ -5985,11 +6003,22 @@ fn commit_job(
             prior: false,
             promoted: false,
             doubted: false,
-        });
+        };
+        // A freed slot first (see `free_dead_points`), else a new one.
+        let slot = match free.pop() {
+            Some(slot) => {
+                points[slot as usize] = point;
+                slot as usize
+            }
+            None => {
+                points.push(point);
+                points.len() - 1
+            }
+        };
         *next_point_id += 1;
-        unsettled.push((points.len() - 1) as u32);
-        t.point = Some(points.len() - 1);
-        dirty_points.push(points.len() - 1);
+        unsettled.push(slot as u32);
+        t.point = Some(slot);
+        dirty_points.push(slot);
         pending_desc.push(KeyPoint {
             x: p1.u as f32,
             y: p1.v as f32,
@@ -5997,7 +6026,7 @@ fn commit_job(
             angle: -1.0,
             response: 0.0,
             octave: 0,
-            class_id: (points.len() - 1) as i32,
+            class_id: slot as i32,
         });
     }
     if !pending_desc.is_empty() {
@@ -6435,9 +6464,9 @@ const CELL_BASE_M: f64 = 0.01;
 const CELL_POINTS: usize = 2;
 const CELL_MAX: usize = 16;
 const CELL_OPEN_FRAMES: usize = 300;
-/// Dropped slots (evicted or culled points no track holds) that make
-/// `budget_points` close up the point table: at least this many, and at
-/// least an eighth of the table.
+/// Dead slots (evicted or culled points no track holds) that make
+/// `budget_points` free them: at least this many, and at least an eighth of
+/// the table.
 const COMPACT_MIN: usize = 512;
 
 /// A region's side: its cells share one level (see `budget_points`).
@@ -6489,8 +6518,8 @@ fn budget_cell(p: Point3, level: u8) -> u64 {
 /// one not shown, then the oldest). So the first visit keeps its density and a
 /// region seen again and again keeps a fixed number of points. A loaded map's
 /// points are never evicted. An evicted point that was shown is removed from
-/// the consumer's map; once enough slots are dead the table is closed up
-/// (`compact_points`).
+/// the consumer's map; once enough slots are dead they are freed
+/// (`free_dead_points`).
 fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Result<(), BoxError> {
     let Some(&pose) = map.poses.get(&frame) else {
         return Ok(());
@@ -6502,6 +6531,7 @@ fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Resu
         ref mut regions,
         ref mut unsettled,
         ref mut dead,
+        ref mut dying,
         ref mut in_use,
         ref ba_points,
         ref mut reported,
@@ -6569,6 +6599,7 @@ fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Resu
             if q.valid {
                 *dead += 1;
             }
+            dying.push(m as u32);
             q.valid = false;
             q.confident = false;
             q.promoted = false;
@@ -6579,8 +6610,12 @@ fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Resu
             }
         }
     }
-    if *dead >= COMPACT_MIN.max(n / 8) {
-        compact_points(map, front)?;
+    // The table's length without the slots freed before: the dead slots are
+    // freed once they are a share of it.
+    if *dead >= COMPACT_MIN.max((n - map.free.len()) / 8) {
+        let t_free = Instant::now();
+        free_dead_points(map);
+        front.stages.add(frame, "point free", t_free);
     }
     front.stages.add(frame, "point budget", t_budget);
     Ok(())
@@ -6633,70 +6668,75 @@ fn bound_history(map: &mut MapState, front: &FrontEnd, frame: usize) {
     cov_of.retire(before, |f| keyframes.binary_search(&f).is_ok());
 }
 
-/// Closes up the point table: drops the invalid points no track holds and
-/// moves every slot index (tracks, descriptors, cells, the delta's
-/// bookkeeping) to the new slots. Ids stay. Runs after a window apply, when
-/// no adjustment is in flight.
-fn compact_points(map: &mut MapState, front: &mut FrontEnd) -> Result<(), BoxError> {
+/// The slots of the points that hold one, in id order (creation order: freed
+/// slots are taken again, so slot order is not).
+fn by_id(points: &[MapPoint]) -> impl Iterator<Item = usize> {
+    let mut order: Vec<usize> = (0..points.len())
+        .filter(|&i| points[i].id != FREE_ID)
+        .collect();
+    order.sort_unstable_by_key(|&i| points[i].id);
+    order.into_iter()
+}
+
+/// `MapPoint::id` of a freed slot.
+const FREE_ID: u32 = u32::MAX;
+
+/// Frees the dead slots: the invalid points no track holds give up their
+/// descriptor rows (the rows keep their order), and their slots go to the
+/// free list for new points. Nothing moves, so no slot index changes and ids
+/// stay; the work is the dying slots and a pass over the descriptor rows.
+/// Runs after a window apply, when no adjustment is in flight.
+fn free_dead_points(map: &mut MapState) {
     let MapState {
         ref mut points,
-        ref mut cells,
-        ref mut unsettled,
+        ref mut free,
         ref mut dead,
+        ref mut dying,
         ref in_use,
+        ref dirty_points,
         ref mut desc_point,
         ref mut map_desc,
-        ref mut reported,
-        ref mut dirty_points,
         ref mut ba_points,
         ..
     } = *map;
-    // In place, so the table never exists twice (on a small board the
-    // copy's peak would outlive it as heap the allocator keeps).
-    let n = points.len();
-    let mut new_index = vec![usize::MAX; n];
-    let mut next = 0;
-    for (i, p) in points.iter().enumerate() {
-        if in_use[i] || p.valid {
-            new_index[i] = next;
-            next += 1;
+    // Every point that turned invalid is in `dying` (or still in this
+    // frame's `dirty_points`): those no track holds are freed.
+    let freed_before = free.len();
+    let mut waiting = Vec::new();
+    for slot in dying
+        .drain(..)
+        .chain(dirty_points.iter().map(|&p| p as u32))
+    {
+        let p = &mut points[slot as usize];
+        if p.valid || p.id == FREE_ID {
+            continue;
         }
+        if in_use[slot as usize] {
+            waiting.push(slot);
+            continue;
+        }
+        p.id = FREE_ID;
+        p.cell = NO_CELL;
+        free.push(slot);
     }
-    map_desc.retain_rows(|r| new_index[desc_point[r]] != usize::MAX);
-    desc_point.retain_mut(|p| {
-        *p = new_index[*p];
-        *p != usize::MAX
-    });
-    let mut i = 0;
-    points.retain(|_| {
-        i += 1;
-        new_index[i - 1] != usize::MAX
-    });
-    let mut i = 0;
-    reported.retain(|_| {
-        i += 1;
-        new_index[i - 1] != usize::MAX
-    });
-    dirty_points.retain_mut(|p| {
-        *p = new_index[*p];
-        *p != usize::MAX
-    });
+    waiting.sort_unstable();
+    waiting.dedup();
+    *dying = waiting;
+    // The rows of the slots freed now, looked up in a flag per slot (the
+    // table itself is too large to touch row by row).
+    let freed_now = &free[freed_before..];
+    if !freed_now.is_empty() {
+        let mut gone = vec![false; points.len()];
+        for &slot in freed_now {
+            gone[slot as usize] = true;
+        }
+        map_desc.retain_rows(|r| !gone[desc_point[r]]);
+        desc_point.retain(|&p| !gone[p]);
+    }
+    // New points take the lowest freed slots first.
+    free.sort_unstable_by(|a, b| b.cmp(a));
     ba_points.clear();
-    for t in front.tracks.iter_mut() {
-        t.point = t.point.map(|p| new_index[p]);
-    }
-    for cell in cells.values_mut() {
-        cell.members.retain_mut(|m| {
-            *m = new_index[*m as usize] as u32;
-            *m != u32::MAX
-        });
-    }
-    unsettled.retain_mut(|m| {
-        *m = new_index[*m as usize] as u32;
-        *m != u32::MAX
-    });
     *dead = 0;
-    Ok(())
 }
 
 /// `fit` with its targets' indices moved from the tag ids `from` to the ids
@@ -7713,16 +7753,23 @@ mod pyramid_tests {
             (101..=107).filter(|&id| id != 100).collect::<Vec<u32>>()
         );
         assert_eq!(m.map.dead, 7);
-        // Closing up the table keeps ids, descriptors and the track's slot.
-        compact_points(&mut m.map, &mut m.front).expect("compact");
+        // Freeing the dead slots moves nothing: ids, the kept descriptor rows
+        // and the track's slot stay, and the dead slots are free, lowest first.
+        m.map.in_use = vec![false; m.map.points.len()];
+        m.map.in_use[0] = true;
+        free_dead_points(&mut m.map);
         let ids: Vec<u32> = m.map.points.iter().map(|p| p.id).collect();
-        assert_eq!(ids, vec![100, 200, 108, 109]);
-        assert_eq!(m.map.desc_point, vec![0, 1, 2, 3]);
+        let f = FREE_ID;
+        assert_eq!(ids, vec![100, f, f, 200, f, f, f, f, f, 108, 109]);
+        assert_eq!(m.map.desc_point, vec![0, 3, 9, 10]);
         let mut row = [0u8; 32];
         m.map.map_desc.row_bytes(2, &mut row);
         assert_eq!(row, [9u8; 32]);
         assert_eq!(m.front.tracks[0].point, Some(0));
         assert_eq!(m.map.unsettled, vec![0]);
+        assert_eq!(m.map.dead, 0);
+        assert_eq!(m.map.free.last(), Some(&1));
+        assert_eq!(by_id(&m.map.points).collect::<Vec<_>>(), [0, 9, 10, 3]);
         let in_cells: usize = m.map.cells.values().map(|c| c.members.len()).sum();
         assert_eq!(in_cells, 3);
     }

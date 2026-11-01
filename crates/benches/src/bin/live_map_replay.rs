@@ -1166,10 +1166,17 @@ impl StageHistory {
             let mut sorted: Vec<f64> = ms.iter().map(|m| m.1).collect();
             sorted.sort_by(f64::total_cmp);
             let total: f64 = sorted.iter().sum();
+            // The worst tick: a stage's times summed per frame.
+            let mut per_tick: BTreeMap<usize, f64> = BTreeMap::new();
+            for &(frame, t) in ms {
+                *per_tick.entry(frame).or_insert(0.0) += t;
+            }
+            let worst = per_tick.values().copied().fold(0.0, f64::max);
             eprintln!(
-                "  {name:<14} mean/frame {:7.2} ms   p50 when run {:7.2} ms   runs {}",
+                "  {name:<14} mean/frame {:7.2} ms   p50 when run {:7.2} ms   max per tick {:7.2} ms   runs {}",
                 total / frames as f64,
                 sorted[sorted.len() / 2],
+                worst,
                 ms.len()
             );
         }
