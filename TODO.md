@@ -1,130 +1,278 @@
 # TODO
 
-## Next release (1.0.0)
+Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest board runs.
 
-The release covers the feature freeze of 2026-10-27, plus the hardware and GPU additions of 2026-10-30. Nothing else is added for this release.
-Items for later releases go under [Backlog](#backlog).
+- **Releases:** the user alone decides when and what blocks one. Nothing here is a release plan. Versions stay on the dev scheme (`1.0.1-dev`).
+- **Boards:** board work gets tested on boards before anything ships, unless the user says otherwise. **Written, untested on board** means the code exists and has passed only under qemu or on another machine.
+- **Timings** are from the CM5 (one A76 core, 1280x800, 8.33 ms a frame at 120 fps) unless stated. x86 figures are labelled.
+- **`$S`** is the session directory, `/mnt/nvme-wd/eidos-session`. It is not in the repository. The mapper gate is `$S/seeds/gate10.py`.
+- **CM5 runs** go through the coordinator's slots, so the CM5 is not a blocker. Other boards are marked **[board: name]**.
 
-Board-gated items are marked **[board: name]**. Raze #1 (CM5) is available through the HeliOS coordinator, so CM5 timing is not a blocker.
+## Only on local commits, not on dev
 
-### 1. Freeze-list items still open
+| Where | State | What it holds | What is left to land it |
+|---|---|---|---|
+| `$S/wt-gpu`, 651e1071 | 8 commits on ba008cf8; Daedalus dev 03f55c5 | GPU rounds 10d to 10f, frame import always on for dmabuf frames, `ComputeBackend::Auto` and its probe, the fallback test | The land check passed on this commit, on the old base. Rebase on dev and run it again. |
+| `$S/wt-rvvtests2`, 63d19f35 | 13 commits on ba008cf8, plus uncommitted changes | Conform tests for the 106 RVV ops that had a kernel and no test, RVV passes on 118 ops, `dense.map` step budget so its tests stop depending on host speed (af02a505), a re-rendered matrix | Commit, rebase, targeted CI. The uncommitted part is `crates/frame/src/tests/vector.rs`, a skeletonize line, the CHANGELOG and the matrix. |
+| `$S/wt-lone`, on ec721356 | Uncommitted | A lone tag under 30 px on fewer than 4 map points is held, not committed | Commit and push. Targeted CI passed (`$S/ram2/ci_lone.log`) and the 20-seed gate passed against ec721356 (LO1 against FP1, identical). |
+| `$S/ram2/keyframe_budget.patch` | Patch, measured | Tagless keyframe budget for the K230D | Not landing as it stands. Keeping every tag-seeing keyframe retires only 5% of them on the long input. |
 
-- **CM5: tags + live_map + dense at 120 fps on one core**
-  - Why: the product runs 1280x800 at 120 fps on one A76 core, every frame.
-  - Where it stands on the CM5, live_map on a600, dev a1a62140:
+## Open
 
-    | | Before (front end) | Now |
-    |---|---|---|
-    | p50 | 10.4 ms | 8.1 ms |
-    | p90 | 22.9 ms | 14.9 ms |
-    | p99 | 32.6 ms | 26.7 ms |
+### Speed on the CM5
 
-    The budget is 8.33 ms. The tail comes from window BA (4.1 ms when it runs), corner searches and the shared dense fill.
-  - Done when: an interleaved CM5 run of the shipped graph at 1280x800 (tags + live_map, dense on its configured backend) holds a per-frame p99 of at most 8.33 ms on the vision core, and the mapper gate (seeds/gate10.py) holds.
-  - Blocked by: nothing; speed work continues.
-- **Mapper robustness to tag-placement timing**
-  - Why: sub-0.1 px corner changes swing the mapper's output, which is chaotic across noise seeds.
-  - Done when: the 20-seed spread (seeds/gate10.py, baseline KJ) on all, off400, off1200, t300 and synth narrows without a worse median, and the CHANGELOG records the before and after numbers.
-  - Blocked by: nothing; not started. The gate itself was recalibrated on 2026-10-31.
-- **Dense keyframe rate at 3 to 4 times the current rate**
-  - Why: on the CM5 at the 2 ms budget, CPU dense completes 3 keyframes in 700 real-time frames.
-  - Where it stands: the GPU path reached 6 keyframes in round 5 (2x), at a mean of 1.05 ms of vision core per frame against 2.10 ms for CPU.
-  - Done when: `dense_map_node_bench --realtime 1` on the CM5 at the shipped config shows at least 3x the CPU path's keyframes, with the dense quality gate holding.
-  - Blocked by: GPU dense rounds 3 to 6 (section 2).
+- **Tags + live_map + dense at 120 fps on one core**
+  - What: the whole vision graph on one A76 core, every frame.
+  - Why: the product runs 1280x800 at 120 fps with all of it on one core.
+  - Now, each part measured alone. No run of the whole graph exists on the current dev.
 
-### 2. Hardware support and GPU
+    | Part | p50 | p90 | p99 | Max | Measured at |
+    |---|---|---|---|---|---|
+    | Tags, tracked (2.4 GHz, 600 frames) | 0.43 ms | | 0.93 ms | | Tag comparison, 7d7ca24f recording |
+    | live_map, a600 | 8.07-8.09 ms | 14.76-14.79 ms | 24.13-24.19 ms | 33.1 ms | a1a62140 |
+    | Dense node, CPU, per tick, whole recording | 2.39-2.41 ms | | 2.88-2.96 ms | 3.51-3.75 ms | b2f7dca9 (v3d17) |
 
-- **GPU dense on V3D: the Raze switch gate**
-  - Why: the Raze defaults to CPU dense until GPU dense wins at real time.
-  - Where it stands:
-    - On dev: M0 46d61906, M1 644dd76f, M2 db24e7be, rounds 1 and 2 7a4d1258.
-    - Not on dev: rounds 3 to 6, local only.
-    - GPU sweep per keyframe: 4.28 s, now 1.16 s.
-    - Best board A/B, round 5: keyframes 6 against 3, late frames 43 against 40, tick p99 7.0 against 3.0 ms.
-    - Round 6 regressed: its warm-up starved keyframes.
-  - Done when: the warm-GPU real-time A/B on the CM5 has late frames ≤ CPU, tick p99 ≤ CPU and keyframes ≥ CPU. HeliOS then switches the Raze default, with its pipeline cache at /var/lib/helios/gpu-cache.
-  - Blocked by: nothing. In progress: the round-6 warm-up fix (bounded), a per-stage V3D profile and redesign, every attempt logged in docs/gpu-dense-log.md, and a throttled-GPU x86 test on every round **[board: CM5]**.
-- **Full backend coverage on the shared acceleration registry (daedalus-accel)**
-  - Why: user rule for 1.0.0. If an op can have an RVV kernel or a GPU path, it has one.
-  - Today: NEON spans about 228 files, RVV about 21, and the GPU 7 shaders (dense only).
-  - Done when: `accel-matrix render --release` passes, with every cell pass or impossible with a reason. A cell counts as pass only on CI evidence: qemu RVV at VLEN 128, 256 and 512; qemu-arm Cortex-A7; qemu-aarch64; native x86; lavapipe for the GPU. The marker scan also has to be clean.
-  - Blocked by: nothing. In progress: the Eidos inventory and registration (`eidos-accel-registry`), then filling the gaps crate by crate.
-- **RVV kernels: the remaining gaps**
-  - Known gaps: the radius-5 compact row, `farthest_point_pair`, LK, and the features kernels (FAST, ORB, response, distance, pyramid). The registry matrix will list the full set.
-  - Done when: each kernel is bit-exact against scalar under qemu at VLEN 128, 256 and 512, with V on and off, and the tracked signature is unchanged.
-  - Blocked by: nothing for the kernels. Timing needs **[board: K230D]**.
-- **armv7 NEON: LK and features**
-  - Where it stands: every aarch64 NEON kernel outside crates/motion and crates/features runs on armv7 (20def903 through adb8c6e8). The tracked signature is unchanged under qemu-arm. $S/armv7-work/REMAINING.md lists the 6 files left.
-  - Done when: those 6 files have armv7 kernels that pass under qemu-arm with NEON on and off, and per-frame timing is measured on Flame.
-  - Blocked by: nothing for the kernels. Timing needs **[board: Flame]**.
+    live_map alone is over 8.33 ms on 46% of frames. It has no CM5 run since a1a62140, so fe385046, 491d45d9, c38f5075, eb95955c, e90719a9 and a206ae4c are all untimed on the board.
+  - Done when: an interleaved CM5 run of the whole graph at 1280x800 holds a per-frame p99 of at most 8.33 ms on the vision core, and the mapper gate holds.
+  - Blocked by: nothing. The next step is a CM5 run of live_map on current dev, then the whole graph.
+
+- **Faster dense planes stage (CPU)**
+  - What: the sweep's plane stage, with byte-identical output.
+  - Why: it is the largest part of a CPU keyframe, and CPU dense is what limits the keyframe rate.
+  - Now: planes are 68-69% of the real-time step time on the whole recording, about 2.43 s of 3.5 s, then TSDF update 14-15% and aggregate 4% (`$S/gpu/boardrun/cpusteps`). A 150-frame callgrind profile is in `$S/cpufill`. No code yet.
+  - Done when: fewer instructions on the planes stage (`perf stat -e instructions:u`), the depth output byte-identical, and a CM5 run showing the lower vision core per keyframe.
+  - Blocked by: nothing.
+
+- **Dense keyframe rate at 3 to 4 times the CPU rate**
+  - What: more keyframes reach depth and mesh in the same recording, at 96-plane quality for 48-plane cost.
+  - Why: depth has to be much faster and more frequent (user, 2026-10-24).
+  - Now, whole recording of 2040 frames in real time: CPU 6 keyframes processed, GPU 7, so 1.17x. That is 0.35 and 0.41 keyframes a second. The CPU spends 704-708 ms of vision core per keyframe. The probe puts the GPU's ceiling at 0.74 keyframes a second (1354 ms a keyframe).
+  - Correction: the earlier "6 against 3, 2x" counted keyframes accepted, not delivered. Depth outputs can't be the measure either: `DenseConfig::depth_hz` caps them at 0.5 a second.
+  - Done when: on the whole recording, keyframes processed and mesh delivered reach at least 3x the CPU's 6 (18), with the dense quality gate holding.
+  - Blocked by: nothing. The two levers are the planes stage above and the V3D sweep, which is 1204 ms of the GPU's 1354 ms.
+
+- **Point budget: worst tick**
+  - What: the bound on the map point budget's per-tick cost.
+  - Why: a slow tick costs the frame budget.
+  - Now, x86 under load 70-88: max 3.6 ms, p99 0.23 ms, 48 of 7,215 ticks over the 0.3 ms target. Most of the tail looks like preemption, which is not proven. Not timed on the CM5.
+  - Done when: a quiet x86 run and a CM5 run give the `max per tick` of `point budget` and `point free`, and any real over-budget step is split.
+  - Blocked by: nothing.
+
+### GPU backend
+
+- **GPU dense on V3D: the offload gate**
+  - What: GPU dense as an offload on the CM5. V3D loses every sweep stage to one A76 core, so the gain is vision core freed, not speed.
+  - Why: 170-186 ms of vision core a keyframe instead of about 700 ms.
+  - On dev: M0 to M2 and rounds 1 to 10b (46d61906 to ba008cf8). Local only: rounds 10d to 10f.
+  - Now, v3d17 (b2f7dca9, real frames, warm pipeline cache):
+
+    | | Whole recording, CPU (2 runs) | Whole recording, GPU (2 runs) | 700 frames, CPU (2) | 700 frames, GPU (2) |
+    |---|---|---|---|---|
+    | Keyframes processed | 6 | 7 | 2 | 2 |
+    | Mesh delivered | 5-6 | 6 | 2 | **1** |
+    | Depth latency p50, ticks | 346-384 | 377-408 | 312-320 | 267-268 |
+    | Tick p99 | 2.88-2.96 ms | 2.92-3.01 ms | 2.80 ms | 2.62-2.69 ms |
+    | Tick max | 3.51-3.75 ms | **4.45-6.36 ms** | 3.33-3.44 ms | 3.10-4.66 ms |
+    | Ticks over 4 ms | 0 | **3** | 0 | 0-1 |
+    | Ticks over 8.33 ms | 0 | 0 | 0 | 0 |
+    | Vision core per keyframe | 704-708 ms | 183-186 ms | 587-636 ms | 160-165 ms |
+
+    Still failing, narrowly: tick max, ticks over 4 ms and latency on the whole recording, and mesh on 700 frames. The over-4 ms ticks are integrate at 4.0-4.2 ms, one fill at 4.45 ms and one mesh step at 5.88 ms. The same units take 0.4-0.6 ms on the CPU path, so the GPU path adds the cost. Round 10f targets them (block tables reserved at setup, mesh packing on its own tick, voxel drop 512 blocks a push). It has only run on x86.
+  - Done when, on real frames: keyframes processed and mesh delivered at or above the CPU, depth latency at or below it, tick p99, max, over 8.33 ms and over 4 ms at or below it, and the vision core saved reported. The application then turns it on for the CM5.
+  - Blocked by: landing `$S/wt-gpu`, then one CM5 slot for v3d18. The binaries are built in `$S/gpu/board`.
+
+- **Automatic backend (`ComputeBackend::Auto`)**
+  - What: the default backend chosen by measuring the real kernels once per device, with explicit `cpu` and `gpu` overrides and a runtime fallback (`BackendStatus::CpuFallback`).
+  - Why: user rule of 2026-11-01. One best path, no hand-set default.
+  - Now: dev still defaults to `Cpu` (`crates/daedalus/src/backend.rs`). Auto is local only.
+    - v3d17, 3 starts: picks the GPU, Fragment Lines pack 4, repeating within about 1%. t_cpu 559-566 ms, t_gpu 1354 ms, v_gpu 42.2 ms, against 155-186 ms measured.
+    - v3d17 setup is 27.5 s on every start, from running every variant's sweeps.
+    - Local 651e1071 splits this: one variant on the setup tick, `choose_variant` off the real-time path, the result stored beside the pipeline cache with the driver in the key, noisy repeats not stored, a CPU pick lasting a week. Written, not yet run on the CM5.
+  - Done when: landed; on the CM5 a warm start skips the measurement and picks the same backend; the fallback test passes. The CM5 only follows it once the application extends its GPU switch to `auto`, after the gate above passes.
+  - Blocked by: landing `$S/wt-gpu`, then the v3d18 slot.
+
+- **Frame import**
+  - What: a keyframe's camera frame imported from its dmabuf and halved on the GPU.
+  - Why: no CPU copy of the frame for a keyframe.
+  - Now: on dev behind `EIDOS_GPU_FRAME_IMPORT=1`, off (22bd9033). Local 7c2d0417 and later turn it on for every dmabuf frame. Bit-exact with the CPU's half; v3d16, 700 frames, on against off: vision core 150.6-155.3 / 153.8-154.2 ms, p99 2.64-2.74 / 2.65-2.68 ms, so no measurable cost.
+  - Done when: landed, with `EIDOS_GPU_FRAME_IMPORT_CHECK` replaced by a test hook.
+  - Blocked by: landing `$S/wt-gpu`.
+
+- **GPU flags and dead variants**
+  - What: dev reads 22 `EIDOS_*` variables in the dense path. 5 stay (`TRACE`, `TRACE_MS`, `AUDIT`, `TIMELINE`, `THROTTLE`).
+  - Why: no modes and no junk (user, 2026-11-01). Valid per-hardware paths stay; scaffolding and dead variants go, with their numbers logged first.
+  - Now: all 22 are still there, on dev and in the local commits.
+    - To remove: `SETUP`, `SPLIT_SUBMIT`, `SPACING`, `SPACING_TIME`, `WARM_DRY`, `WARM_DRY_TSDF`, `WARM_TOUCH`, `POOL_BLOCKS`, `DENSE_LOAD_PIECE`, `DENSE_LOAD_OVERLAP`, `BOX`, `SUMS16`, `PACK`, `FRAME_IMPORT`.
+    - `MAPPED_UPLOADS` and `MAPPED_READS` go as flags, with the queue and staging path kept as the fallback where mapping isn't possible.
+    - Delete with their numbers: sums16 (V3D aggregate 522 → 583 ms, no gain on RADV) and the full box (77 ms against 52 ms separable). Lines or lanes, pack 4 or 16, and fragment or compute stay, chosen by the probe.
+  - Done when: those flags and variants are gone, `docs/gpu-dense-log.md` keeps their numbers and last commit, and output is unchanged.
+  - Blocked by: landing `$S/wt-gpu`.
+
 - **GPU paths for the other data-parallel ops**
-  - Why: the same user rule as full backend coverage. Per-pixel and per-element ops are never impossible on the GPU.
-  - Done when: each such op has a GPU path that passes conformance on lavapipe and V3D. The choice between CPU and GPU stays the consumer's, through config.
-  - Blocked by: the registry matrix's gap list.
-- **GPU backend on Mali (Rockchip)**
-  - Done when: conformance and the dense gate pass on Mali, and per-camera CPU and GPU figures are reported for each module.
+  - What: a GPU path for every per-pixel or per-element op.
+  - Why: full backend coverage (user, 2026-10-30). These are never impossible on the GPU.
+  - Now: 5 ops pass on the GPU (census, plane sweep, SGM aggregate, invert, TSDF integrate), 7 shaders. 209 cells are gaps, 195 of them per-pixel or per-element.
+  - Done when: each has a GPU path passing conformance on lavapipe and V3D.
+  - Blocked by: nothing.
+
+- **GPU backend on Mali**
+  - What: the GPU backend on Rockchip's Mali. A Mali device class picks the compute sweep and line aggregation.
+  - Why: the Rockchip modules are targets.
+  - Now: written, untested on board. No figures.
+  - Done when: conformance and the dense gate pass on Mali, with CPU and GPU figures per module.
+  - Blocked by: **[board: Rockchip]**, see [What the user needs to provide](#what-the-user-needs-to-provide).
+
+### Backend coverage
+
+- **Full backend coverage on the registry (daedalus-accel)**
+  - What: every cell of the matrix passes or is impossible with a reason. A cell passes only on CI evidence.
+  - Why: user rule of 2026-10-30. "Impossible" only where the hardware physically lacks the feature.
+  - Now, of 2537 cells:
+
+    | | Pass | Impossible | Gap | Untested |
+    |---|---|---|---|---|
+    | dev render, 6bb60080 | 184 | 191 | 2061 | 101 |
+    | Local render, `$S/wt-rvvtests2` | 622 | 191 | 1623 | 101 |
+
+    By backend, local: AVX2 124, SSE2 123, NEON64 125, NEON32 121, RVV 118, GPU 5. The dev render's RVV count of 4 is stale: it ran without the RVV lanes, and dd3b0b66 already had 29. All 214 `scalar` cells and all 214 `wired` cells are gaps (no call sites listed), so `--release` can't pass until those columns have evidence.
+  - Done when: `accel-matrix render --release` passes and the marker scan is clean.
+  - Blocked by: nothing. First land `$S/wt-rvvtests2`.
+
+- **RVV kernels: what is left**
+  - What: RVV kernels for the ops without one.
+  - Why: the K230D has VLEN 128 RVV.
+  - Now: 67 ops have no RVV kernel in the local render. They include FAST, ORB, BRIEF, good features, feature pyramid, matching, corner subpix, sparse LK, stereo, CLAHE, the cubic and Lanczos resampling, the colour-space conversions, connected components and distance transforms. Not visible in the matrix: `threshold_adaptive_mean` passes on another radius, but the radius-5 compact row has no RVV path, and the 28-pair `farthest_point_pair` has none either (the Douglas-Peucker scan does). Everything on RVV is written, untested on board.
+  - Done when: each kernel is bit-exact against scalar under qemu at VLEN 128, 256 and 512, with V on and off, the tracked signature is unchanged, and K230D timing exists.
+  - Blocked by: nothing for kernels. Timing needs **[board: K230D]**.
+
+- **armv7 NEON: LK and features**
+  - What: armv7 kernels for the 6 dedicated files that build only on aarch64: `crates/features/src/{distance,fast,orb,pyramid,response}/neon.rs` and `crates/motion/src/flow/lucas_kanade/neon.rs`. Their list of missing shim intrinsics is in `$S/armv7-work/REMAINING.md`.
+  - Why: the Flame's RV1106G2 is a Cortex-A7, and LK and features are its tracking path.
+  - Now: NEON32 passes 40 ops on dev, none of them features or LK. The other kernels are on dev (20def903 through adb8c6e8). Written, untested on board.
+  - Done when: the 6 files pass under qemu-arm with NEON on and off, and per-frame timing is measured on the Flame.
+  - Blocked by: nothing for kernels. Timing needs **[board: Flame]**.
+
+- **In-order A53 and A55 NEON variants**
+  - What: LK window kernels, the Hamming distances and related variants for the in-order cores (69f5ce21, 7bfcb2d7, ce2b488a).
+  - Why: kernels tuned on the A76 don't carry over to in-order cores.
+  - Now: on dev; written, untested on board. They pass under qemu (`a53` and `a55` lanes), and llvm-mca predicts every variant faster on its target core (`$S/a55-mca.txt`). That is a prediction, not a measurement.
+  - Done when: measured on an A53 and an A55, keeping what wins.
   - Blocked by: **[board: Rockchip]**.
-- **Single-tag pose ambiguity after relocalisation**
-  - Why: after relocalisation in the synthetic turnaway, a lone tag's pose sometimes takes the wrong branch of its two-fold ambiguity, with rotation errors up to 6.7°. CM5 max error is 80.5 cm.
-  - Done when: branch flips against ground truth are counted before and after, the error falls, and the mapper gate plus the relocalisation checks hold.
-  - Blocked by: nothing; in progress.
-- **Map point budget**
-  - Why: map points grow about 4 per frame (about 0.6 KB per frame) and never retire.
-  - Done when: a spatial cell budget (evict the least-observed point that no live track uses) keeps the point count flat on the 36,756-frame revisit input, and the mapper gate and relocalisation checks hold.
-  - Blocked by: nothing. The front end has landed (2c01c3ed).
-- **Trajectory hand-off with corrections**
-  - Why: the mapper keeps every frame's pose and covariance, about 0.4 KB per frame. HeliOS has agreed the shape.
-  - Done when:
-    - a new keyed port carries per-frame poses and `{epoch, from_seq, to_seq, transform, revision}` corrections;
-    - the snapshot carries no trajectory;
-    - covariance history is bounded to the window;
-    - the old port stays until HeliOS switches.
-  - Blocked by: the map point budget, because they touch the same files.
-- **K230D RAM fit**
-  - Why: Eidos has about 55 MiB of a 128 MB system. Tags + live_map start near 33 MB and grow about 1.3 KB per frame.
-  - Done when: a session of at least 20 minutes on the K230D stays under budget, with a flat RSS slope on revisits.
-  - Blocked by: the map point budget and the trajectory hand-off **[board: K230D]**.
-- **Dense chunks: delete the full-mesh port**
-  - Why: the chunk ports landed in db931374, but the `mesh` port still keeps the frozen geometry.
-  - Done when: `mesh` and the frozen storage are removed, and dense RSS is bounded by the current submap on the long input.
-  - Blocked by: HeliOS switching to the chunk ports, a HeliOS TODO. HeliOS still reads `dense_mesh` in the UI's live 3D view, helios-api camera_status and the engine's dense tests.
+
 - **Rockchip tiers (RK3576, RK3588S, RK3562, RK3566)**
-  - Done when: per-frame timing and RAM figures exist for each module on the CI dev board. Use `aruco_video_staged --summary-json` and the model in docs/performance-model.md.
+  - What: per-frame timing and RAM per module, with `aruco_video_staged --summary-json` and the model in `docs/performance-model.md`.
+  - Why: the module choice needs measured figures.
+  - Now: no measurements. The model's figures for these cores are estimates.
+  - Done when: figures exist for each module.
   - Blocked by: **[board: Rockchip]**.
 
-### 3. Release mechanics
+### Mapping
 
-- **Version**
-  - Why: the release is Eidos 1.0.0 (user decision 2026-10-30). Dev reads 1.0.1-dev today.
-  - Done when: `version` reads 1.0.0 in the workspace and every crate at release, with no `version=` on the Daedalus or Styx git deps.
-  - Blocked by: sections 1 and 2.
-- **CHANGELOG**
-  - Done when: the Unreleased section becomes `[1.0.0]` with the date, and every entry carries its measured numbers.
-  - Blocked by: sections 1 and 2.
-- **Gates**
-  - Done when:
-    - full CI is green on the release commit;
-    - seeds/gate10.py is recorded against the release baseline;
-    - the tracked aruco signature is 3541/3501/150;
-    - the dense quality gate holds;
-    - `accel-matrix render --release` passes;
-    - the CM5 per-frame timing of the release is recorded.
-  - Blocked by: sections 1 and 2.
+- **Mapper robustness to tag-placement timing**
+  - What: a narrower spread across noise seeds.
+  - Why: sub-0.1 px corner changes swing the mapper's output.
+  - Now, 20 seeds at ec721356 (FP1), median and second-worst:
+
+    | Run | Posed | Error, cm |
+    |---|---|---|
+    | all | 1979, 1979 | 1.782, 1.828 |
+    | off400 | 1769, 1769 | 2.847, 3.15 |
+    | off1200 | 1582, 1581 | 2.101, 2.308 |
+    | t300 | 1250, 1250 | 6.787, 12.34 |
+    | synth | 1564, 1560 | 0.682, 0.761 |
+
+    Not started. Small-tag point sampling is waiting on this.
+  - Done when: the second-worst narrows on these runs without a worse median, and the CHANGELOG records before and after.
+  - Blocked by: nothing.
+
+- **Lone-tag pose ambiguity**
+  - What: a lone tag's pose taking the wrong branch of its two-fold ambiguity.
+  - Why: a wrong branch sends the pose 50 cm or more off.
+  - Now:
+    - On dev: fe385046 fuses a lone small tag with the last pose after a relocalisation. Over 6 seeds, flips 2, 3, 0, 0, 0, 0 → 0 and max 71.9 → 22.4 cm on seed 0.
+    - Local, `$S/wt-lone`: the hold, over 30 turnaway seeds. Wrong-branch commits 78 of 20,216 → 1 of 19,965, worst position 211.2 → 59.6 cm, worst rotation 30.7° → 9.1°; the room is identical.
+    - Left: a one-point pose on a lone tag over 30 px can still be committed. Without the far-point rule, seed 27 keeps 74.8 cm on a 53 px tag over frames 3312-3315.
+    - All on x86. fe385046 is not timed on the CM5.
+  - Done when: the hold is landed, one-point commits are counted before and after a fix, the error falls, and the gate and relocalisation checks hold.
+  - Blocked by: nothing.
+
+- **K230D RAM fit**
+  - What: tags and live_map inside the K230D's memory.
+  - Why: about 55 MiB is available to Eidos on a 128 MB system.
+  - Now, x86 only, 36,756-frame long input, written, untested on board:
+    - RSS through the node at 1k/12k/24k/36k frames: 41.5/50.1/56.8/64.6 MiB (e90719a9), about 0.7 KB a frame. This is before a206ae4c and over the 55 MiB budget.
+    - Mapper's own part at 36k frames: 40.8 MiB (c38f5075).
+    - Points at 36k frames: 11,711, with 0.137 new points a frame after the first 12k (a206ae4c).
+    - Not landed: the tagless keyframe budget.
+  - Done when: a session of at least 20 minutes on the K230D stays under budget with a flat RSS slope on revisits.
+  - Blocked by: **[board: K230D]** for the curve (`live_map_node_bench --rss-every 1000`). Reducing it further isn't blocked.
+
+### Interfaces
+
+- **Dense chunks: delete the full-mesh port**
+  - What: remove the `mesh` output and the frozen geometry it keeps. The chunk ports landed in db931374.
+  - Why: dense RSS isn't bounded while frozen geometry stays. Peak RSS on the whole recording is 153-159 MB on the CPU path (v3d17).
+  - Now: `dense.map` still has both. As of the application's dev 21e2f613, which is the last copy fetched here, it reads `dense_mesh` in its API's camera status, both dense graphs, its dense tests, its simulation scenario and its UI catalog.
+  - Done when: `mesh` and the frozen storage are removed, and dense RSS is bounded by the current submap on the long input.
+  - Blocked by: the application moving to the chunk ports, tracked in its own TODO.
+
 - **API dedup and review**
-  - Why: the GPU, RVV and armv7 additions and the new ports must not duplicate APIs.
-  - Done when: the 2026-10-29 public-API audit is rerun with no new duplicates, and HeliOS compiles against the release commit.
-  - Blocked by: sections 1 and 2.
-- **Merge and tag**
-  - Done when: dev is merged to main and tagged `v1.0.0`, once the whole feature push is done.
-  - Blocked by: everything above.
+  - What: rerun the 2026-10-29 public-API audit (`$S/api-audit.md`) and merge duplicates.
+  - Why: frozen-list items 7 and 9. The GPU, RVV and armv7 additions and the new ports came after it.
+  - Now: not rerun since 2026-10-29.
+  - Done when: the audit shows no new duplicates and the application compiles against the result.
+  - Blocked by: nothing.
 
-## Done since the list was written (2026-10-30 to 31)
+## What the user needs to provide
+
+Each of these needs the board on the network with root SSH. The code is already written unless the item above says otherwise.
+
+| Board | Needed for |
+|---|---|
+| K230D (C908 1.6 GHz, VLEN 128, 128 MB) | RVV timing, the RAM curve |
+| Flame (RV1106G2, Cortex-A7) | armv7 per-frame timing |
+| RK3576, RK3588S, RK3562 and RK3566 modules, with a Vulkan driver for Mali | Mali conformance and the dense gate, tier figures, A53 and A55 variants |
+
+## Checks for a release
+
+These only say what gets run when the user calls a release.
+
+- Full CI green on the commit.
+- `$S/seeds/gate10.py` recorded against the baseline at that commit, and the relocalisation checks.
+- The tracked aruco signature, 3541/3501/150. Not re-run for this audit; the latest record is in the RVV CHANGELOG entry, under qemu.
+- The dense quality gate.
+- `accel-matrix render --release`.
+- CM5 per-frame timing of the commit, and the board runs above.
+- Every CHANGELOG entry carries its measured numbers.
+
+## Done
+
+### 2026-11-01
+
+- **Map point budget:** 491d45d9, eb95955c (free list, no table close-up), a206ae4c (points over 8 m dropped). Long input, x86, points at 36k frames: 125,200 → 11,711, with the gate passing. Timing is an open item above.
+- **Trajectory hand-off with corrections:** c38f5075 (new `trajectory` port, per-frame history bounded), e90719a9 (the snapshot no longer carries a trajectory). Long input, x86: node RSS at 36k frames 118.7 → 64.6 MiB. The gate was identical on every run.
+- **CPU dense steps split:** 3f0d6285, 62e6ba36, with `--step-trace` in ea2bf154 and 589b6025, and 59ac6bd2. CM5 whole recording, tick max 8.47-8.52 ms (v3d14) → 3.51-3.75 ms (v3d17), 0 ticks over 4 ms. The step-trace runs (`cpusteps`) had one outlier: a 2.96 ms aggregate step in a 5.17 ms tick. Otherwise the largest step is 1.69 ms. Depth and mesh are byte-identical, so no more CPU splits are planned.
+- **GPU dense rounds 3 to 10b:** through ac956cfa and ba008cf8. Open work is above.
+- **GPU bench metrics corrected:** 1397e39f. `late_frames` had counted the flush tail, and the CPU has 0 late in real frames. The gate now uses keyframes processed and mesh delivered in live frames. `depth_hz_cap` in the output is in local 7c2d0417.
+- **Conformance on the shared registry:** 202f8889, 14ccc12f, 6bb60080. A cell passes only when a conform test ran on that backend and matched scalar.
+- **RVV vector-layer backend and crate features:** 43d7a794 through fafc490f, 359bcb4f through 9fec2875, including ca19a1bd (all 32 vector registers clobbered). 29 ops pass under qemu at dd3b0b66.
+- **Tag detection comparison:** CM5, 2.4 GHz, 1 thread, 600 frames; p50 / p99 ms and detections. No repository commit; results in `$S/compare/RESULT.md`.
+
+  | Detector | p50 | p99 | Detections | Eidos full p50 is faster by |
+  |---|---|---|---|---|
+  | Eidos full search | 0.795 | 1.001 | 953 | |
+  | Eidos tracked | 0.433 | 0.926 | | |
+  | OpenCV 5.0.0, default | 47.085 | 74.891 | 862 | 59.1x |
+  | AprilTag 3.4.5, decimate 2 | 27.151 | 31.241 | 805 | 34.2x |
+  | AprilTag 3.4.5, decimate 1 | 82.559 | 95.726 | 886 | 103.9x |
+
+### 2026-10-30 to 31
 
 - **live_map map-guided front end:** 2c01c3ed, together with window anchoring and the tag-distance scale check. In-place LK levels are dc29dcdf. On the CM5, live_map p50 went from 10.4 to 7.9 ms and the mean from 13.6 to 10.8 ms. The gate passed, the relocalisation checks are unchanged, and turnaway has no tagless frame over 50 cm.
 - **Window BA:** five commits.
   - 2eeda75b and 441d64b4: same output. On the CM5, BA when it runs went from 9.2 to 6.3 ms.
-  - a1a62140: keeps Jacobians. On the CM5, BA when it runs went from 6.27 to 4.13 ms and frame p90 from 16.0 to 14.9 ms. It passed the calibrated 20-seed gate.
-  - The incremental-window design was measured and dropped, because a warm start saves nothing (see $S/ba2/DESIGN.md).
+  - a1a62140: keeps Jacobians. On the CM5, BA when it runs went from about 6.3 to about 4.1 ms. It passed the calibrated 20-seed gate.
+  - The incremental-window design was measured and dropped, because a warm start saves nothing (see `$S/ba2/DESIGN.md`).
 - **Tail work:** five commits, all with the same output. On the CM5, a600 p90 went from 16.7 to 16.0 ms and the room's worst frame from 119 to 99 ms.
   - 3ca9760d: cell replenish.
   - 782bc4db: full detection.
@@ -134,17 +282,30 @@ Board-gated items are marked **[board: name]**. Raze #1 (CM5) is available throu
 - **GPU backend M1:** 644dd76f, the sweep on the GPU. Depth is within one plane step on 100.000% of valid pixels and the mesh p99 is 0.001 cm.
 - **GPU backend M2:** db24e7be, the TSDF on the GPU, held to the same gate.
 - **GPU dense rounds 1 and 2:** 7a4d1258.
-- **armv7 NEON backend:** 20def903 through adb8c6e8. The remainder (LK and features) is listed above.
+- **armv7 NEON backend:** 20def903 through adb8c6e8. The remainder is listed above.
 - **RVV first rounds:** 6181d252, bd147f21, b0e937bd, 683642fd and 66279003.
 - **detect_luma frame copy:** e64e28c1. The tracked path never copied; the cost was the bench's buffered reader.
-- **CM5 tag speed sweep and model:** 6a4dc810, docs/performance-model.md. The one-command JSON benchmark is 7d33367d.
-- **Dense chunk ports:** db931374. The extra emit cost is folded into the GPU dense A/B runs.
-- **Mapper gate:** replaced by the calibrated 20-seed rule (seeds/gate10.py, Holm-corrected medians, second-worst + 3.5 MAD tail; an identical build false-fails 3.6% of the time). User decision, 2026-10-31.
+- **CM5 tag speed sweep and model:** 6a4dc810, `docs/performance-model.md`. The one-command JSON benchmark is 7d33367d.
+- **Dense chunk ports:** db931374.
+- **Mapper gate:** replaced by the calibrated 20-seed rule (`$S/seeds/gate10.py`, Holm-corrected medians, second-worst + 3.5 MAD tail; an identical build false-fails 3.6% of the time). User decision, 2026-10-31.
+
+### Frozen-list items closed earlier
+
+- **Far tags:** 5ccac48b. Decoding cells under 4 px stays parked behind mapper robustness.
+- **Map save and load, relocalization at the start:** a1fa3976.
+- **Verified relocalization after track loss:** 2cfe86a9, with 4b5d5dc2 backing off feature relocalization while lost.
+- **Borrowed row view:** 66b9fc15.
+- **Knob cleanup:** 52a9aa34, 6f0fb3db, 3f597f76, fb63ed59 and 51d8f785. The API review is open above.
 
 ## Backlog
 
-- Triangulation tail: about 10% of first-pass points reproject 11 to 22 px off on later passes. This is an accuracy item.
-- Descriptor linking at track birth: t300 improved from 6.8 to 5.2 cm median, but it failed on jumps in `all` and off1200. Revisit it under the 20-seed gate.
-- Map optimize tolerance 1e-9 (TT9): 22% faster on x86. It lost a room relocalisation on 2 of 5 seeds under the old gate; re-judge it under the 20-seed gate.
-- Dense allocation band of 0.08: 15% fewer blocks, and 3.5% of vertices move beyond 2 cm.
-- Packing the sweep's census planes: about 2.4 MiB.
+Figures here are from when each was tried and have not been re-measured.
+
+- **Dense depth outliers:** on the HQ film export, mesh-against-keyframe residual median 76-123 mm but p90 0.4-2.7 m. Consider confidence or consistency filtering in the live path.
+- **Map tilt bias** as the camera backs away from a lone tag.
+- **`wired_at` call sites** for the registry, which also fills the `wired` column.
+- **Triangulation tail:** about 10% of first-pass points reproject 11 to 22 px off on later passes.
+- **Descriptor linking at track birth:** t300 improved from 6.8 to 5.2 cm median, but it failed on jumps in `all` and off1200. Revisit it under the 20-seed gate.
+- **Map optimize tolerance 1e-9 (TT9):** 22% faster on x86. It lost a room relocalisation on 2 of 5 seeds under the old gate; re-judge it under the 20-seed gate.
+- **Dense allocation band of 0.08:** 15% fewer blocks, and 3.5% of vertices move beyond 2 cm.
+- **Packing the sweep's census planes:** about 2.4 MiB.
