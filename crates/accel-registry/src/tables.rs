@@ -310,7 +310,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.luma_threshold_rows",
         Backend::Neon64,
         "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
-        "eidos_frame::row_kernels::median5_backend::median5_plan_requires_a_complete_vector_and_prefers_architecture_backends",
+        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
     ),
     Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
@@ -363,7 +363,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.luma_difference_rows",
         Backend::Neon64,
         "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
-        "eidos_frame::row_kernels::median5_backend::median5_plan_requires_a_complete_vector_and_prefers_architecture_backends",
+        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
     ),
     Kernel::implemented(
         "eidos.frame.luma_difference_rows",
@@ -416,7 +416,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.packed_pixel_io_rows",
         Backend::Neon64,
         "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
-        "eidos_frame::row_kernels::median5_backend::median5_plan_requires_a_complete_vector_and_prefers_architecture_backends",
+        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
     ),
     Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
@@ -469,7 +469,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.color_downscale_rows",
         Backend::Neon64,
         "crates/frame/src/pixels/neon_impl/morphology_downscale.rs",
-        "eidos_frame::row_kernels::median5_backend::median5_plan_requires_a_complete_vector_and_prefers_architecture_backends",
+        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
     ),
     Kernel::implemented(
         "eidos.frame.color_downscale_rows",
@@ -522,7 +522,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.packed_luma_alpha_rows",
         Backend::Neon64,
         "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
-        "eidos_frame::row_kernels::median5_backend::median5_plan_requires_a_complete_vector_and_prefers_architecture_backends",
+        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
     ),
     Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
@@ -681,7 +681,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.window_stats_rows",
         Backend::Neon64,
         "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
-        "eidos_frame::row_kernels::median5_backend::median5_plan_requires_a_complete_vector_and_prefers_architecture_backends",
+        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
     ),
     Kernel::implemented(
         "eidos.frame.window_stats_rows",
@@ -734,7 +734,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.source_stats",
         Backend::Neon64,
         "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
-        "eidos_frame::row_kernels::median5_backend::median5_plan_requires_a_complete_vector_and_prefers_architecture_backends",
+        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
     ),
     Kernel::implemented(
         "eidos.frame.source_stats",
@@ -11511,6 +11511,21 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
+    Kernel::implemented(
+        "eidos.frame.luma_difference_rows",
+        Backend::Neon64,
+        "crates/frame/src/pixels/neon_sad.rs",
+        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
+    )
+    .with_variant("a53"),
+    Kernel::implemented(
+        "eidos.frame.luma_difference_rows",
+        Backend::Neon64,
+        "crates/frame/src/pixels/neon_sad.rs",
+        "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
+    )
+    .with_variant("a55")
+    .with_extensions(&[Ext::Dotprod]),
     Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
         Backend::Neon64,

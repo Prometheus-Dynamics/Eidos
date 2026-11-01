@@ -100,6 +100,23 @@ x86_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows"
 neon_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
 armv7_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
 
+[[family.variants]]
+# In-order Cortex-A53/A55 row sums of absolute differences (uabd + uadalp), picked by MIDR (eidos_frame::arm_core).
+backend = "neon"
+ops = ["luma_difference_rows"]
+variant = "a53"
+source = "frame/src/pixels/neon_sad.rs"
+test = "frame/src/pixels/neon_sad.rs::native_sums_match_the_scalar_oracle"
+
+[[family.variants]]
+# The same with udot against ones (Cortex-A55).
+backend = "neon"
+ops = ["luma_difference_rows"]
+variant = "a55"
+extensions = ["Dotprod"]
+source = "frame/src/pixels/neon_sad.rs"
+test = "frame/src/pixels/neon_sad.rs::native_sums_match_the_scalar_oracle"
+
 [[family]]
 id = "scratch.bitset"
 extensions.x86 = ["bmi1 tzcnt"]

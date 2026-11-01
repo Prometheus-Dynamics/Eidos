@@ -11,6 +11,8 @@ use eidos_core::{EidosError, PixelValue, Rgb8, Rgba8, VisibleRows};
     any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
 ))]
 mod neon;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon_sad;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
