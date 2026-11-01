@@ -125,6 +125,8 @@ fn dispatch_reports_the_backend_that_ran() {
         assert_eq!(backend, CvBackendKind::Neon);
     } else if armv7_neon() {
         assert_eq!(backend, CvBackendKind::NeonArmv7);
+    } else if rvv_lanes() {
+        assert_eq!(backend, CvBackendKind::Rvv);
     } else if cfg!(feature = "simd") {
         assert_eq!(backend, CvBackendKind::PortableSimd);
     } else {
@@ -140,6 +142,18 @@ fn armv7_neon() -> bool {
         crate::armv7::available()
     }
     #[cfg(not(all(feature = "neon", target_arch = "arm", target_os = "linux")))]
+    {
+        false
+    }
+}
+
+/// Whether this build and core run the RVV lanes.
+fn rvv_lanes() -> bool {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        crate::rvv::available()
+    }
+    #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
     {
         false
     }

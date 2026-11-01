@@ -10,6 +10,7 @@
 //! | AVX2 with FMA, then SSE2 (runtime detected) | `x86` feature | `__m256i` / `__m128i` |
 //! | NEON | `neon` feature on aarch64 | `uint8x16_t` |
 //! | NEON (runtime detected) | `neon` feature on 32-bit ARM Linux | two `d` registers (`f64` pairs), asm per primitive |
+//! | RVV 1.0 (runtime detected) | `rvv` feature on riscv64 | 32 bytes in memory, asm per primitive |
 //! | `wide` | `simd` feature | `wide::u8x16` |
 //! | portable arrays | always | `[u8; 16]`, auto-vectorized by the compiler |
 //!
@@ -22,27 +23,27 @@
 //! Where a backend has no native form it runs the trait's portable default,
 //! and each native form below was kept only where it measured faster:
 //!
-//! | Primitive | AVX2 | SSE2 | NEON | `wide` |
-//! | --- | --- | --- | --- | --- |
-//! | `unzip` / `zip`, `load2` / `store2` | pack + permute / unpack + permute | pack / unpack | `uzp` / `zip`, `ld2` / `st2` | pack / unpack |
-//! | `load3` / `store3` | `pshufb` | unpack cascade | `ld3` / `st3` | unpack cascade (store: x86 only) |
-//! | `load4` | `pshufb` + transpose | two `unzip` rounds | two `uzp` rounds | two `unzip` rounds |
-//! | `store4` | portable | portable | `st4` | two `zip` rounds |
-//! | `pair_sums` | `pmaddubsw` + permute | mask, shift, add | `uaddlp` | mask, shift, add |
-//! | `any` / `first_set_lane` | `vptest` / movemask | movemask | `umaxv` / `shrn` mask | movemask |
-//! | `lookup16` / `lookup256` | `pshufb` | portable | `tbl` | `swizzle` / portable |
-//! | `I16x::shr_logical` | `vpsrlw` | `psrlw` | `ushr` | `u16x8` shift |
-//! | `F32x::mul_add` | `vfmadd` (needs FMA) | exact scalar per lane | `fmla` | exact scalar per lane |
-//! | `F32x::round_half_away` | portable | portable | `fcvtas` | portable |
-//! | `I32x::gather_u32` / `gather_u16` | `vpgatherdd` | portable | portable | portable |
-//! | `I32x::gather_u8` | portable | portable | portable | portable |
-//! | `reverse_triples` | `pshufb` + half permutes | portable | `tbl` (three registers) | portable |
-//! | `zip_quads` / `unzip_quads` | `punpck*dq` / `shufps`, + permute | `punpck*dq` / `shufps` | `zip` / `uzp` `.4s` | portable |
-//! | `concat_shift` | `palignr` + half permute | byte shifts + `por` | `ext` | portable |
-//! | `transpose` | half permutes + in-half unpacks | `zip` rounds | `zip` rounds | `zip` rounds |
-//! | `transpose_tile` | half-row loads + in-half unpacks | `transpose` | `transpose` | `transpose` |
-//! | `transpose_quads` | `punpck*dq` / `punpck*qdq` + half permutes | `zip_quads` rounds | `zip_quads` rounds | `zip_quads` rounds |
-//! | `I32x::load_bytes` / `store_bytes` | unaligned load / store | unaligned load / store | `ld1` / `st1` | portable |
+//! | Primitive | AVX2 | SSE2 | NEON | `wide` | RVV |
+//! | --- | --- | --- | --- | --- | --- |
+//! | `unzip` / `zip`, `load2` / `store2` | pack + permute / unpack + permute | pack / unpack | `uzp` / `zip`, `ld2` / `st2` | pack / unpack | `vlseg2` + `vslideup` / widening add, `vlseg2` / `vsseg2` |
+//! | `load3` / `store3` | `pshufb` | unpack cascade | `ld3` / `st3` | unpack cascade (store: x86 only) | `vlseg3` / `vsseg3` |
+//! | `load4` | `pshufb` + transpose | two `unzip` rounds | two `uzp` rounds | two `unzip` rounds | `vlseg4` |
+//! | `store4` | portable | portable | `st4` | two `zip` rounds | `vsseg4` |
+//! | `pair_sums` | `pmaddubsw` + permute | mask, shift, add | `uaddlp` | mask, shift, add | `vlseg2` + `vwaddu` |
+//! | `any` / `first_set_lane` | `vptest` / movemask | movemask | `umaxv` / `shrn` mask | movemask | `vmsne` + `vfirst` |
+//! | `lookup16` / `lookup256` | `pshufb` | portable | `tbl` | `swizzle` / portable | `vrgather` / `vluxei8` |
+//! | `I16x::shr_logical` | `vpsrlw` | `psrlw` | `ushr` | `u16x8` shift | `vsrl` |
+//! | `F32x::mul_add` | `vfmadd` (needs FMA) | exact scalar per lane | `fmla` | exact scalar per lane | `vfmadd` |
+//! | `F32x::round_half_away` | portable | portable | `fcvtas` | portable | `vfcvt` with `frm` = RMM |
+//! | `I32x::gather_u32` / `gather_u16` | `vpgatherdd` | portable | portable | portable | `vluxei32` |
+//! | `I32x::gather_u8` | portable | portable | portable | portable | `vluxei32` |
+//! | `reverse_triples` | `pshufb` + half permutes | portable | `tbl` (three registers) | portable | `vlseg3` + `vrgather` + `vsseg3` |
+//! | `zip_quads` / `unzip_quads` | `punpck*dq` / `shufps`, + permute | `punpck*dq` / `shufps` | `zip` / `uzp` `.4s` | portable | widening add / `vlseg2e32` + `vslideup` |
+//! | `concat_shift` | `palignr` + half permute | byte shifts + `por` | `ext` | portable | `vslidedown` + `vslideup` |
+//! | `transpose` | half permutes + in-half unpacks | `zip` rounds | `zip` rounds | `zip` rounds | strided loads (`vlse8`) |
+//! | `transpose_tile` | half-row loads + in-half unpacks | `transpose` | `transpose` | `transpose` | strided loads (`vlse8`) |
+//! | `transpose_quads` | `punpck*dq` / `punpck*qdq` + half permutes | `zip_quads` rounds | `zip_quads` rounds | `zip_quads` rounds | strided loads (`vlse32`) |
+//! | `I32x::load_bytes` / `store_bytes` | unaligned load / store | unaligned load / store | `ld1` / `st1` | portable | `vle8` / `vse8` |
 //!
 //! The portable `store4` merge compiles to unpacks that matched or beat
 //! both two rounds of `zip` and AVX2 `pshufb`, except under `wide` on
@@ -75,6 +76,8 @@ mod array;
 mod neon;
 #[cfg(all(feature = "simd", not(all(feature = "neon", target_arch = "aarch64"))))]
 mod portable;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
@@ -1069,6 +1072,10 @@ pub fn dispatch<K: U8Kernel>(kernel: K) -> (K::Output, CvBackendKind) {
     if crate::armv7::available() {
         return (armv7::run(kernel), CvBackendKind::NeonArmv7);
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::rvv::available() {
+        return (rvv::run(kernel), CvBackendKind::Rvv);
+    }
     #[cfg(all(feature = "simd", not(all(feature = "neon", target_arch = "aarch64"))))]
     return (
         kernel.run::<portable::WideU8>(),
@@ -1194,6 +1201,10 @@ pub(crate) fn for_each_backend<K: U8Kernel>(
     #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
     if crate::armv7::available() {
         results.push((CvBackendKind::NeonArmv7, armv7::run(make())));
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if crate::rvv::available() {
+        results.push((CvBackendKind::Rvv, rvv::run(make())));
     }
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     results.extend(x86::run_each(make));
