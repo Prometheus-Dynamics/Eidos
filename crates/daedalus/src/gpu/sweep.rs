@@ -382,6 +382,52 @@ impl Grown {
     }
 }
 
+/// A grid row's pitch in its host-mapped staging: `width` Rg32Float texels,
+/// 256-byte aligned (a buffer-to-texture copy's row alignment).
+fn grid_pitch(width: usize) -> usize {
+    (width * 8).next_multiple_of(256)
+}
+
+/// Uploads family `f`'s grid (tightly packed rows): written in place into its
+/// host-mapped staging for the next encode to copy into the texture, or
+/// through the queue (`write_rows`) without one.
+fn put_grid(
+    queue: &wgpu::Queue,
+    fl: &mut FragmentLevel,
+    f: usize,
+    bytes: &[u8],
+) -> Result<(), String> {
+    let texture = fl.grids[f].tex();
+    let width = texture.size().0 as usize;
+    let row = width * 8;
+    match fl.grid_up.get(f).and_then(Option::as_ref) {
+        Some(up) if row > 0 && bytes.len().is_multiple_of(row) => {
+            let tick = std::time::Instant::now();
+            let pitch = grid_pitch(width);
+            let rows = bytes.len() / row;
+            if rows as u64 * pitch as u64 > up.size() || rows > texture.size().1 as usize {
+                return Err(format!("{rows} grid rows overflow the staging"));
+            }
+            for (r, line) in bytes.chunks_exact(row).enumerate() {
+                up.write_mapped((r * pitch) as u64, line)
+                    .map_err(|e| e.to_string())?;
+            }
+            fl.grid_rows[f] = rows as u32;
+            super::audit::copied(
+                super::audit::CopyKind::WriteMapped,
+                "sweep grids, mapped",
+                bytes.len() as u64,
+                Some(tick),
+            );
+            Ok(())
+        }
+        _ => {
+            fl.grid_rows[f] = 0;
+            write_rows(queue, texture, bytes)
+        }
+    }
+}
+
 /// Writes the first rows of `texture` from tightly packed `bytes` (whole
 /// rows; a grid texture sized for more views than this keyframe has).
 fn write_rows(queue: &wgpu::Queue, texture: &GpuTexture, bytes: &[u8]) -> Result<(), String> {
@@ -622,6 +668,11 @@ struct FragmentLevel {
     bands: Vec<Tex>,
     near: Vec<Option<FragmentRects>>,
     own: Vec<Option<FragmentRects>>,
+    /// Per family: the grid's host-mapped staging (rows 256-byte aligned,
+    /// written in place; see [`super::mapped_uploads`]) and the rows written
+    /// there that the next encode copies into the grid texture (0: none).
+    grid_up: Vec<Option<GpuStorage>>,
+    grid_rows: Vec<u32>,
 }
 
 /// The fragment form's box cost; both give the same values.
@@ -1679,6 +1730,8 @@ impl GpuSweep {
                 fl.bands.push(Tex::default());
                 fl.near.push(None);
                 fl.own.push(None);
+                fl.grid_up.push(None);
+                fl.grid_rows.push(0);
                 return Ok(true);
             }
             let grid = (dims.gx, dims.gy * dims.controls * dims.views);
@@ -1686,6 +1739,30 @@ impl GpuSweep {
                 if fl.grids[f].needs_min(grid, Rg32Float) {
                     fl.grids[f].get_min(&gpu, "eidos.sweep.grids", grid, Rg32Float)?;
                     return Ok(true);
+                }
+                let staging = (grid_pitch(grid.0) * grid.1) as u64;
+                if super::mapped_uploads()
+                    && fl.grid_up[f].as_ref().is_none_or(|s| s.size() < staging)
+                {
+                    fl.grid_up[f] = super::audit::create(
+                        &gpu,
+                        "storage (host-mapped)",
+                        "eidos.sweep.grids.up",
+                        staging,
+                        || {
+                            GpuStorage::new_host_mapped(
+                                &gpu.context,
+                                staging,
+                                Some("eidos.sweep.grids.up"),
+                            )
+                        },
+                    )
+                    .ok();
+                    // Without host-mapped memory the grids go through the
+                    // queue (`write_rows`).
+                    if fl.grid_up[f].is_some() {
+                        return Ok(true);
+                    }
                 }
                 if fl.bands[f].needs((dims.tiles_x, dims.tiles_y), Rg32Float) {
                     fl.bands[f].get(
@@ -2704,15 +2781,8 @@ impl GpuSweep {
             }
         }
         if self.form == SweepForm::Fragment {
-            let audit_t10 = std::time::Instant::now();
-            write_rows(&self.gpu.queue, level.frag.grids[f].tex(), &bytes)
+            put_grid(&self.gpu.queue, &mut level.frag, f, &bytes)
                 .map_err(|e| format!("GPU grid upload: {e}"))?;
-            super::audit::copied(
-                super::audit::CopyKind::WriteTexture,
-                concat!(file!(), ":", line!()),
-                (bytes.len()) as u64,
-                Some(audit_t10),
-            );
         } else {
             let buffer = level.grids[f].storage()?.buffer().clone();
             let audit_t11 = std::time::Instant::now();
@@ -2792,15 +2862,8 @@ impl GpuSweep {
         let done = n >= total;
         if done {
             if self.form == SweepForm::Fragment {
-                let audit_t12 = std::time::Instant::now();
-                write_rows(&self.gpu.queue, level.frag.grids[f].tex(), bytes)
+                put_grid(&self.gpu.queue, &mut level.frag, f, bytes)
                     .map_err(|e| format!("GPU grid upload: {e}"))?;
-                super::audit::copied(
-                    super::audit::CopyKind::WriteTexture,
-                    concat!(file!(), ":", line!()),
-                    (bytes.len()) as u64,
-                    Some(audit_t12),
-                );
             } else {
                 let buffer = level.grids[f].storage()?.buffer().clone();
                 let audit_t13 = std::time::Instant::now();
@@ -2923,6 +2986,30 @@ impl GpuSweep {
                         p.gap(name("warp"));
                     }
                     let fl = &level.frag;
+                    // The grid written in place, into its texture first.
+                    if fl.grid_rows[f] > 0
+                        && let Some(up) = fl.grid_up[f].as_ref()
+                    {
+                        let texture = fl.grids[f].tex();
+                        encoder.copy_buffer_to_texture(
+                            wgpu::TexelCopyBufferInfo {
+                                buffer: up.buffer(),
+                                layout: wgpu::TexelCopyBufferLayout {
+                                    offset: 0,
+                                    bytes_per_row: Some(
+                                        grid_pitch(texture.size().0 as usize) as u32
+                                    ),
+                                    rows_per_image: Some(fl.grid_rows[f]),
+                                },
+                            },
+                            texture.texture().as_image_copy(),
+                            wgpu::Extent3d {
+                                width: texture.size().0,
+                                height: fl.grid_rows[f],
+                                depth_or_array_layers: 1,
+                            },
+                        );
+                    }
                     let fparams = &fl.params[f];
                     let bands = fl.bands[f].tex();
                     let warp: Vec<&GpuTexture> = fl.warp.iter().map(Tex::tex).collect();
