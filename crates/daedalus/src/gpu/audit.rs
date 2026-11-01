@@ -129,6 +129,8 @@ pub(crate) enum CopyKind {
     /// `queue.write_buffer`: a CPU copy into wgpu's staging, then a GPU
     /// copy into the buffer at the next submission.
     WriteBuffer,
+    /// `write_mapped` into a host-mapped buffer: one CPU copy, in place.
+    WriteMapped,
     /// `queue.write_texture` (`GpuTexture::write`): the same, into a texture.
     WriteTexture,
     /// A GPU copy (buffer or texture to buffer) queued by the node.

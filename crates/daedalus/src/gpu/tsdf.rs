@@ -185,11 +185,11 @@ impl GpuTsdf {
         }
         let n = width * height;
         if self.image.is_none() {
-            grow(&gpu, &mut self.image, "eidos.tsdf.image", 2 * n * 4)?;
+            grow_upload(&gpu, &mut self.image, "eidos.tsdf.image", 2 * n * 4)?;
             return Ok(true);
         }
         if self.greys.is_none() {
-            grow(
+            grow_upload(
                 &gpu,
                 &mut self.greys,
                 "eidos.tsdf.greys",
@@ -198,7 +198,7 @@ impl GpuTsdf {
             return Ok(true);
         }
         if self.visits.is_none() {
-            grow(
+            grow_upload(
                 &gpu,
                 &mut self.visits,
                 "eidos.tsdf.visits",
@@ -502,17 +502,9 @@ impl GpuTsdf {
                 }
             }
         }
-        let image_buffer = grow(&gpu, &mut self.image, "eidos.tsdf.image", 2 * n * 4)?;
-        let audit_t0 = std::time::Instant::now();
-        image_buffer
-            .write(0, &self.scratch)
-            .map_err(|e| format!("GPU image upload: {e}"))?;
-        super::audit::copied(
-            super::audit::CopyKind::WriteBuffer,
-            concat!(file!(), ":", line!()),
-            (self.scratch.len()) as u64,
-            Some(audit_t0),
-        );
+        let image_buffer = grow_upload(&gpu, &mut self.image, "eidos.tsdf.image", 2 * n * 4)?;
+        upload_to(image_buffer, &self.scratch).map_err(|e| format!("GPU image upload: {e}"))?;
+
         self.scratch.clear();
         if image.has_grey() {
             for y in 0..height {
@@ -522,22 +514,14 @@ impl GpuTsdf {
             }
         }
         self.scratch.resize(n.next_multiple_of(4), 0);
-        let greys = grow(
+        let greys = grow_upload(
             &gpu,
             &mut self.greys,
             "eidos.tsdf.greys",
             self.scratch.len(),
         )?;
-        let audit_t1 = std::time::Instant::now();
-        greys
-            .write(0, &self.scratch)
-            .map_err(|e| format!("GPU grey upload: {e}"))?;
-        super::audit::copied(
-            super::audit::CopyKind::WriteBuffer,
-            concat!(file!(), ":", line!()),
-            (self.scratch.len()) as u64,
-            Some(audit_t1),
-        );
+        upload_to(greys, &self.scratch).map_err(|e| format!("GPU grey upload: {e}"))?;
+
         self.uploaded = Some((width, height, image.has_grey(), image.has_weight()));
         Ok(())
     }
@@ -656,22 +640,14 @@ impl GpuTsdf {
                 self.scratch.extend_from_slice(&w.to_le_bytes());
             }
         }
-        let visits = grow(
+        let visits = grow_upload(
             &gpu,
             &mut self.visits,
             "eidos.tsdf.visits",
             self.scratch.len(),
         )?;
-        let audit_t2 = std::time::Instant::now();
-        visits
-            .write(0, &self.scratch)
-            .map_err(|e| format!("GPU visit upload: {e}"))?;
-        super::audit::copied(
-            super::audit::CopyKind::WriteBuffer,
-            concat!(file!(), ":", line!()),
-            (self.scratch.len()) as u64,
-            Some(audit_t2),
-        );
+        upload_to(visits, &self.scratch).map_err(|e| format!("GPU visit upload: {e}"))?;
+
         let image_buffer = self.image.as_ref().ok_or("no GPU TSDF image")?;
         let greys = self.greys.as_ref().ok_or("no GPU TSDF image")?;
         super::trace(&"tsdf submit part: visits", part_tick);
@@ -688,22 +664,13 @@ impl GpuTsdf {
             }
             first += tiles.len() as u32;
         }
-        let bounds = grow(
+        let bounds = grow_upload(
             &gpu,
             &mut self.bounds,
             "eidos.tsdf.bounds",
             self.scratch.len(),
         )?;
-        let audit_t3 = std::time::Instant::now();
-        bounds
-            .write(0, &self.scratch)
-            .map_err(|e| format!("GPU bounds upload: {e}"))?;
-        super::audit::copied(
-            super::audit::CopyKind::WriteBuffer,
-            concat!(file!(), ":", line!()),
-            (self.scratch.len()) as u64,
-            Some(audit_t3),
-        );
+        upload_to(bounds, &self.scratch).map_err(|e| format!("GPU bounds upload: {e}"))?;
 
         // The parameters.
         let (i, d) = (calibration.intrinsics, calibration.distortion);
@@ -1086,16 +1053,9 @@ impl GpuTsdf {
             at = end;
         }
         let len = out_word * 4;
-        let list = grow(&gpu, &mut self.list, "eidos.tsdf.list", self.scratch.len())?;
-        let audit_t10 = std::time::Instant::now();
-        list.write(0, &self.scratch)
-            .map_err(|e| format!("GPU list upload: {e}"))?;
-        super::audit::copied(
-            super::audit::CopyKind::WriteBuffer,
-            concat!(file!(), ":", line!()),
-            (self.scratch.len()) as u64,
-            Some(audit_t10),
-        );
+        let list = grow_upload(&gpu, &mut self.list, "eidos.tsdf.list", self.scratch.len())?;
+        upload_to(list, &self.scratch).map_err(|e| format!("GPU list upload: {e}"))?;
+
         let list = self.list.as_ref().expect("made above");
         let out = grow(&gpu, &mut self.gathered, "eidos.tsdf.gathered", len)?;
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
@@ -1199,6 +1159,59 @@ impl GpuTsdf {
 }
 
 /// A storage buffer of at least `bytes`, grown (not kept) as needed.
+/// [`grow`] for a buffer the CPU writes and the GPU reads: host-mapped where
+/// the device allows it (written in place, no staging copy and no queue
+/// copy; see [`super::mapped_uploads`]), a device buffer otherwise. Grown
+/// to the largest size asked for.
+fn grow_upload<'a>(
+    gpu: &GpuDevice,
+    slot: &'a mut Option<GpuStorage>,
+    label: &str,
+    bytes: usize,
+) -> Result<&'a GpuStorage, String> {
+    let need = (bytes as u64).max(16).next_multiple_of(16);
+    if super::mapped_uploads()
+        && slot
+            .as_ref()
+            .is_none_or(|s| !s.is_host_mapped() || s.size() < need)
+    {
+        let made = super::audit::create(gpu, "storage (host-mapped)", label, need, || {
+            GpuStorage::new_host_mapped(&gpu.context, need, Some(label))
+        });
+        if let Ok(storage) = made {
+            *slot = Some(storage);
+            return Ok(slot.as_ref().expect("made above"));
+        }
+        // No host-mapped memory here (not Vulkan): a device buffer.
+    }
+    grow(gpu, slot, label, bytes)
+}
+
+/// Writes `bytes` at the start of `storage`: in place when it is host-mapped
+/// (the caller keeps GPU work off it: the update before this one is done),
+/// through the queue otherwise (padded to whole words).
+fn upload_to(storage: &GpuStorage, bytes: &[u8]) -> Result<(), String> {
+    let tick = Instant::now();
+    if storage.is_host_mapped() {
+        storage.write_mapped(0, bytes).map_err(|e| e.to_string())?;
+        super::audit::copied(
+            super::audit::CopyKind::WriteMapped,
+            "tsdf upload, mapped",
+            bytes.len() as u64,
+            Some(tick),
+        );
+    } else {
+        storage.write(0, bytes).map_err(|e| e.to_string())?;
+        super::audit::copied(
+            super::audit::CopyKind::WriteBuffer,
+            "tsdf upload, queue",
+            bytes.len() as u64,
+            Some(tick),
+        );
+    }
+    Ok(())
+}
+
 fn grow<'a>(
     gpu: &GpuDevice,
     slot: &'a mut Option<GpuStorage>,

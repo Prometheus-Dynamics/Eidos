@@ -55,6 +55,15 @@ pub(crate) fn pool_blocks(budget: usize) -> usize {
         .unwrap_or(budget)
 }
 
+/// Whether the volume update's per-keyframe inputs (the depth image, greys,
+/// visits, bounds, the mesher's read lists) are host-mapped buffers written in
+/// place (`EIDOS_GPU_MAPPED_UPLOADS=0`: device buffers written through the
+/// queue; mapped by default where the device has host-mapped memory).
+pub(crate) fn mapped_uploads() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("EIDOS_GPU_MAPPED_UPLOADS").map_or(true, |v| v != "0"))
+}
+
 /// Whether a volume update is encoded on one step and given to the queue on
 /// the next (`EIDOS_GPU_SPLIT_SUBMIT=0`: both in one step; split by default).
 pub(crate) fn split_submit() -> bool {
