@@ -67,12 +67,14 @@ extension_gain = 2
 crate = "frame"
 summary = "eidos_frame::vector: U8x/I16x/I32x/F32x lane types that every vector-layer kernel is written over"
 claims = ["frame/src/vector/**"]
+tests = ["frame/src/tests/vector.rs"]
 ops = ["vector_layer"]
 x86_ops = ["vector_layer"]
 neon_ops = ["vector_layer"]
 armv7_ops = ["vector_layer"]
-# An RVV form of the lane traits would give every vector-layer family below
-# an RVV path at once; it is the single largest RVV item.
+# The RVV lanes (frame/src/vector/rvv.rs) give every vector-layer family
+# below an RVV path.
+rvv_ops = ["vector_layer"]
 plan.gpu = "a WGSL form of the lane traits (bytes packed four to a u32, vec4<u32> registers) so vector-layer kernels compile to shaders"
 
 [[family]]

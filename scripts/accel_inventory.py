@@ -28,14 +28,16 @@ A file is a kernel file of a backend when it compiles in that build and not
 in its baseline, or holds code that does (a `cfg` true in the build and
 false in its baseline, the backend's intrinsics, or `vsetvli` assembly).
 Kernels generic over `eidos_frame::vector`'s lane types run on the layer's
-AVX2/SSE2, aarch64 NEON and armv7 NEON forms, so they count for those three;
-the layer has no RVV or GPU form. GPU kernels are the WGSL shaders and the
+AVX2/SSE2, aarch64 NEON, armv7 NEON and RVV forms, so they count for those
+four; the layer has no GPU form. GPU kernels are the WGSL shaders and the
 host code that compiles only with `gpu`.
 
 Which op of a family a backend serves comes from the route telemetry ledger
 (docs/backend-coverage.csv: x86 and neon) where the op is observed there,
-from the manifest's `<backend>_ops` lists otherwise, and for armv7 from the
-neon cell plus armv7 kernel files in the family.
+from the manifest's `<backend>_ops` lists otherwise, for armv7 from the
+neon cell plus armv7 kernel files in the family, and for rvv from the
+`rvv_ops` list plus, for the other ops, the neon cell and a vector-layer file
+in the family (the layer's RVV lanes run what its NEON lanes run).
 
 Tests are found the same way, in the family's files and `tests` globs: a test
 compiled only in a backend's build checks that backend; an ungated test whose
@@ -79,7 +81,7 @@ OUT_CANDIDATES = ROOT / "docs/accel/eidos-candidates.csv"
 REPO = "eidos"
 
 BACKENDS = ("scalar", "x86", "neon", "armv7", "rvv", "gpu")
-VECTOR_BACKENDS = ("x86", "neon", "armv7")
+VECTOR_BACKENDS = ("x86", "neon", "armv7", "rvv")
 # Crates whose sources are tools, not library kernels.
 SKIP_CRATES = {"benches", "nostd-smoke", "macros", "test-fixtures", "accel-registry"}
 
@@ -577,7 +579,13 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
             impl: dict[str, bool] = {}
             for b in BACKENDS[1:]:
                 listed = fam.get(f"{b}_ops")
-                if listed is not None:
+                if b == "rvv":
+                    dedicated = listed is not None and op in listed
+                    if dedicated and not evidence[b]:
+                        errors.append(f"{op_id}: listed in {b}_ops but the family has no {b} kernel file")
+                    vector = impl.get("neon", False) and any(sf.vector_layer for sf in evidence[b])
+                    impl[b] = (dedicated and bool(evidence[b])) or vector
+                elif listed is not None:
                     impl[b] = op in listed and bool(evidence[b])
                     if op in listed and not evidence[b]:
                         errors.append(f"{op_id}: listed in {b}_ops but the family has no {b} kernel file")
