@@ -587,6 +587,10 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
                     if dedicated and not evidence[b]:
                         errors.append(f"{op_id}: listed in {b}_ops but the family has no {b} kernel file")
                     vector = impl.get("neon", False) and any(sf.vector_layer for sf in evidence[b])
+                    # `rvv_wide_ops`: ops whose vector form in an rvv build is
+                    # `wide` (eidos_frame::row_kernels::simd), not the RVV lanes.
+                    if op in fam.get("rvv_wide_ops", {}):
+                        vector = False
                     impl[b] = (dedicated and bool(evidence[b])) or vector
                 elif listed is not None:
                     impl[b] = op in listed and bool(evidence[b])
@@ -602,7 +606,11 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
                     impl[b] = bool(evidence[b])
             for b in BACKENDS:
                 reason = fam.get("impossible_ops", {}).get(op, {}).get(b) or impossible.get(b)
-                planned = fam.get("plan_ops", {}).get(op, {}).get(b) or (
+                if b == "rvv" and op in fam.get("rvv_wide_ops", {}) and not impl[b]:
+                    planned = fam["rvv_wide_ops"][op]
+                else:
+                    planned = None
+                planned = planned or fam.get("plan_ops", {}).get(op, {}).get(b) or (
                     plan.get(b) if b not in plan_skip.get(op, []) else None
                 )
                 c = Cell(op_id, crate, fam["id"], b, "")
