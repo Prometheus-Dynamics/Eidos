@@ -3,9 +3,12 @@
 //! whose detections, rejected markers and refined corners feed the mapper.
 //!
 //! ```text
-//! live_map_node_bench RAW WIDTH HEIGHT --tag-size M [--calib-frames N]
-//!     [--frames N] [--out JSONL]
+//! live_map_node_bench RAW[,RAW...] WIDTH HEIGHT --tag-size M [--calib-frames N]
+//!     [--frames N] [--out JSONL] [--rss-every N]
 //! ```
+//!
+//! Several clips play one after another. `--rss-every N` prints the process's
+//! VmRSS and VmHWM every N frames (the memory curve of a long run).
 //!
 //! The camera is fitted from the first `--calib-frames` frames exactly as
 //! `live_map_replay` fits it, and handed to the node as its `calibration`
@@ -48,6 +51,7 @@ struct Args {
     calib_frames: usize,
     frames: usize,
     out: Option<String>,
+    rss_every: usize,
 }
 
 fn parse_args() -> Result<Args, BoxError> {
@@ -63,6 +67,7 @@ fn parse_args() -> Result<Args, BoxError> {
         calib_frames: 600,
         frames: usize::MAX,
         out: None,
+        rss_every: 0,
     };
     while let Some(flag) = argv.next() {
         let value = argv.next().ok_or("flag needs a value")?;
@@ -71,6 +76,7 @@ fn parse_args() -> Result<Args, BoxError> {
             "--calib-frames" => args.calib_frames = value.parse()?,
             "--frames" => args.frames = value.parse()?,
             "--out" => args.out = Some(value),
+            "--rss-every" => args.rss_every = value.parse()?,
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
@@ -80,9 +86,11 @@ fn parse_args() -> Result<Args, BoxError> {
     Ok(args)
 }
 
-/// Reads the clip's frames in order, as bytes of `width x height`.
+/// Reads the clips' frames in order, as bytes of `width x height`.
 struct Clip {
-    reader: BufReader<File>,
+    paths: Vec<String>,
+    next_path: usize,
+    reader: Option<BufReader<File>>,
     pixels: Vec<u8>,
 }
 
@@ -90,14 +98,46 @@ impl Clip {
     fn open(args: &Args) -> Result<Self, BoxError> {
         let size = (args.width * args.height) as usize;
         Ok(Self {
-            reader: BufReader::with_capacity(size * 2, File::open(&args.raw)?),
+            paths: args.raw.split(',').map(str::to_owned).collect(),
+            next_path: 0,
+            reader: None,
             pixels: vec![0u8; size],
         })
     }
 
     fn next(&mut self) -> bool {
-        self.reader.read_exact(&mut self.pixels).is_ok()
+        loop {
+            if let Some(reader) = self.reader.as_mut()
+                && reader.read_exact(&mut self.pixels).is_ok()
+            {
+                return true;
+            }
+            let Some(path) = self.paths.get(self.next_path) else {
+                return false;
+            };
+            self.next_path += 1;
+            match File::open(path) {
+                Ok(file) => {
+                    self.reader = Some(BufReader::with_capacity(self.pixels.len() * 2, file))
+                }
+                Err(_) => return false,
+            }
+        }
     }
+}
+
+/// VmRSS and VmHWM of the process in kB (0 where /proc is not there).
+fn rss_kb() -> (u64, u64) {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap_or_default();
+    let field = |key: &str| {
+        status
+            .lines()
+            .find(|l| l.starts_with(key))
+            .and_then(|l| l.split_whitespace().nth(1))
+            .and_then(|v| v.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    (field("VmRSS:"), field("VmHWM:"))
 }
 
 /// A grey frame of the clip's pixels, stamped `t_ns`.
@@ -284,6 +324,10 @@ fn main() -> Result<(), BoxError> {
             )?;
         }
         frame_index += 1;
+        if args.rss_every > 0 && frame_index.is_multiple_of(args.rss_every) {
+            let (rss, hwm) = rss_kb();
+            eprintln!("memory frame {frame_index} rss_kb {rss} hwm_kb {hwm}");
+        }
     }
     if let Some(out) = out.as_mut() {
         out.flush()?;

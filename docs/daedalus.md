@@ -933,7 +933,7 @@ rate-limited snapshot of the whole map, and the tick's timing.
 | `save` | `bool` (optional) | a rising edge saves the map as it stands after that tick (see below) |
 | `pose` | `eidos:map_pose` | the frame's `state` and `reason`; `valid` and `pose` when posed |
 | `delta` | `eidos:map_delta` | this tick's point changes, removed ids, keyframes, trajectory and tag records (`id`, `pose`, `placed`, `placement_covariance`), loop corrections |
-| `snapshot` | `eidos:map_snapshot` | the whole map, at most `snapshot_hz` times a second on the frame timestamps (absent between) |
+| `snapshot` | `eidos:map_snapshot` | the whole map (points, tags, keyframes and their poses; the trajectory is the `trajectory` port), at most `snapshot_hz` times a second on the frame timestamps (absent between) |
 | `timing` | `eidos:map_timing` | `frame_ms`, `map_ms` and the per-stage milliseconds of the tick |
 | `delta_log` | `eidos:map_delta_log` | the deltas since the last snapshot, merged into one, every tick (see below) |
 | `saved_map` | `eidos:bytes` | the map file of a save request, on the tick of the request (absent otherwise, and while the self-calibration runs) |
@@ -997,9 +997,9 @@ rigid correction of every frame. Each output repeats the last 240 ticks, so a
 consumer that reads only the latest value applies it with
 `eidos_mapping::StreamedTrajectory` (which skips the poses it has and the
 corrections at or below the last revision it applied). A new `epoch` (the
-mapper rebuilt, a map loaded) is a new trajectory. The snapshot's `trajectory`
-is that whole trajectory rebuilt by the node, kept until the consumers read this
-port.
+mapper rebuilt, a map loaded) is a new trajectory. Consumers read the
+trajectory from this port: the snapshot carries only the keyframes' poses
+(`keyframe_poses`).
 
 `delta_log` is for a consumer that reads only the latest value of each port,
 so that it can miss ticks: the log holds every change since the snapshot it can

@@ -57,9 +57,8 @@
 //!   the frames newly posed in the map and the corrections of earlier frames,
 //!   over the last `TRAJECTORY_LOG_TICKS` ticks (see [`MapTrajectory`]). The
 //!   mapper holds only its recent frames' and keyframes' poses; a consumer that
-//!   wants the whole trajectory keeps it from this stream. The snapshot's
-//!   `trajectory` is that whole trajectory, rebuilt by the node, until the
-//!   consumers have moved to this port.
+//!   wants the whole trajectory keeps it from this stream (the snapshot
+//!   carries the keyframes' poses only).
 //!
 //! The node is stateful and not `shareable`: the mapper owns its map.
 
@@ -318,16 +317,12 @@ pub struct MapDeltaLog {
     pub changes: MapDelta,
 }
 
-/// The whole map at one moment (`eidos:map_snapshot`).
-///
-/// `trajectory` is every posed frame, as before the mapper bounded its pose
-/// history: the node rebuilds it from the trajectory stream (see
-/// [`MapTrajectory`]). It stays until the consumers read `trajectory`
-/// instead; the node's copy grows with the run (about 170 bytes a frame).
+/// The whole map at one moment (`eidos:map_snapshot`). It carries the
+/// keyframes' poses; the whole trajectory is the `trajectory` output's
+/// stream (see [`MapTrajectory`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MapSnapshot {
     pub snapshot: mapping::MapSnapshot,
-    pub trajectory: Vec<mapping::PosedFrame>,
 }
 
 /// The trajectory stream (`eidos:map_trajectory`): the frames newly posed in
@@ -1036,8 +1031,8 @@ impl DaedalusTypeExpr for MapSnapshot {
             ("tag_size_m", float()),
             ("aligned", bool_type()),
             ("estimated", bool_type()),
-            ("trajectory", list(posed_frame_type())),
             ("keyframes", list(int())),
+            ("keyframe_poses", list(posed_frame_type())),
             ("points", points_type()),
             ("tags", list(tag_type())),
         ])
@@ -1054,12 +1049,12 @@ impl ToValue for MapSnapshot {
             entry("aligned", Value::Bool(s.alignment.aligned)),
             entry("estimated", Value::Bool(s.calibration.estimated)),
             entry(
-                "trajectory",
-                Value::List(self.trajectory.iter().map(posed_frame_value).collect()),
-            ),
-            entry(
                 "keyframes",
                 Value::List(s.keyframes.iter().map(|f| Value::Int(*f as i64)).collect()),
+            ),
+            entry(
+                "keyframe_poses",
+                Value::List(s.keyframe_poses.iter().map(posed_frame_value).collect()),
             ),
             entry("points", points_value(&s.points)),
             entry("tags", Value::List(s.tags.iter().map(tag_value).collect())),
@@ -1319,21 +1314,18 @@ pub struct MappingState {
     log: mapping::DeltaLog,
     log_scratch: mapping::MapDelta,
     logs: OutputPool<MapDeltaLog>,
-    /// The trajectory: its epoch (one per mapper built), the last ticks'
-    /// changes for the `trajectory` output, and the whole trajectory the
-    /// snapshot's `trajectory` carries.
+    /// The trajectory: its epoch (one per mapper built) and the last ticks'
+    /// changes for the `trajectory` output.
     epoch: u64,
     trajectory_ticks: std::collections::VecDeque<(u64, mapping::TrajectoryDelta)>,
-    trajectory: mapping::StreamedTrajectory,
     trajectories: OutputPool<MapTrajectory>,
 }
 
 /// The `trajectory` output: this tick's changes (`delta`, of sequence
 /// `seq`) and those of the ticks before it, up to `TRAJECTORY_LOG_TICKS`.
 fn trajectory_output(
-    (ticks, whole, pool, epoch): (
+    (ticks, pool, epoch): (
         &mut std::collections::VecDeque<(u64, mapping::TrajectoryDelta)>,
-        &mut mapping::StreamedTrajectory,
         &mut OutputPool<MapTrajectory>,
         u64,
     ),
@@ -1341,7 +1333,6 @@ fn trajectory_output(
     seq: u64,
     delta: &mapping::TrajectoryDelta,
 ) -> Result<Arc<MapTrajectory>, NodeError> {
-    whole.apply(delta);
     // The oldest tick's buffers are reused for this one.
     let mut tick = if ticks.len() >= TRAJECTORY_LOG_TICKS {
         ticks.pop_front().map(|(_, d)| d).unwrap_or_default()
@@ -1731,7 +1722,6 @@ pub fn mapping_live_map(
     if matches!(state.phase, Phase::Idle) {
         // A new mapper starts a new trajectory.
         state.epoch += 1;
-        state.trajectory.clear();
         state.trajectory_ticks.clear();
         state.phase = match (&key.map, key.calibration) {
             (Some(map), _) => Phase::Mapping {
@@ -1781,7 +1771,6 @@ pub fn mapping_live_map(
                 _ => None,
             };
             state.epoch += 1;
-            state.trajectory.clear();
             state.trajectory_ticks.clear();
             state.phase = Phase::Mapping {
                 mapper: Box::new(mapping::LiveMapper::new(
@@ -1913,7 +1902,6 @@ pub fn mapping_live_map(
     let trajectory = trajectory_output(
         (
             &mut state.trajectory_ticks,
-            &mut state.trajectory,
             &mut state.trajectories,
             state.epoch,
         ),
@@ -1956,17 +1944,6 @@ pub fn mapping_live_map(
         state.last_snapshot_ns = Some(t_ns);
         Some(Arc::new(MapSnapshot {
             snapshot: mapper.snapshot(),
-            trajectory: state
-                .trajectory
-                .poses()
-                .iter()
-                .map(|p| mapping::PosedFrame {
-                    frame: p.frame,
-                    pose: p.pose,
-                    sigma: p.sigma,
-                    keyframe: p.keyframe,
-                })
-                .collect(),
         }))
     } else {
         None

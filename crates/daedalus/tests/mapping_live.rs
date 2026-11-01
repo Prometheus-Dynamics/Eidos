@@ -554,11 +554,11 @@ fn a_known_layout_aligns_the_map() {
 }
 
 /// The trajectory port read every third tick only (a consumer that keeps
-/// the latest value): its logs of the last ticks rebuild the whole
-/// trajectory, the one the snapshot carries, through a layout alignment that
-/// moves every frame.
+/// the latest value): its logs of the last ticks rebuild the same whole
+/// trajectory as reading every tick, through a layout alignment that moves
+/// every frame, and its keyframes are the snapshot's keyframe poses.
 #[test]
-fn the_trajectory_port_rebuilds_the_snapshot_trajectory() {
+fn the_trajectory_port_rebuilds_the_whole_trajectory() {
     let first = run(40, None);
     let placed = first
         .iter()
@@ -588,31 +588,36 @@ fn the_trajectory_port_rebuilds_the_snapshot_trajectory() {
     every.dictionary = config().dictionary;
     let runs = run_with(40, Some(layout), every);
     let mut consumer = eidos_mapping::StreamedTrajectory::default();
+    let mut every_tick = eidos_mapping::StreamedTrajectory::default();
     let mut epoch = None;
     let mut corrections = 0;
     for (k, (_, _, snapshot, _, trajectory)) in runs.iter().enumerate() {
         if *epoch.get_or_insert(trajectory.epoch) != trajectory.epoch {
             consumer.clear();
+            every_tick.clear();
             epoch = Some(trajectory.epoch);
         }
         corrections = corrections.max(trajectory.changes.corrections.len());
+        every_tick.apply(&trajectory.changes);
         if k % 3 == 2 || k + 1 == runs.len() {
             consumer.apply(&trajectory.changes);
         }
         if k + 1 == runs.len() {
             let snapshot = snapshot.as_ref().expect("a snapshot every tick");
-            assert!(!snapshot.trajectory.is_empty());
-            let rebuilt: Vec<eidos_mapping::PosedFrame> = consumer
-                .poses()
-                .iter()
-                .map(|p| eidos_mapping::PosedFrame {
-                    frame: p.frame,
-                    pose: p.pose,
-                    sigma: p.sigma,
-                    keyframe: p.keyframe,
-                })
-                .collect();
-            assert_eq!(rebuilt, snapshot.trajectory);
+            // Reading every third tick misses nothing.
+            assert_eq!(consumer, every_tick);
+            assert!(consumer.poses().len() > snapshot.snapshot.keyframe_poses.len());
+            // The rebuilt keyframes are the snapshot's keyframe poses.
+            for k in &snapshot.snapshot.keyframe_poses {
+                let p = consumer
+                    .poses()
+                    .iter()
+                    .find(|p| p.frame == k.frame)
+                    .expect("a streamed keyframe");
+                let (a, b) = (p.pose.translation, k.pose.translation);
+                let d = ((a.x - b.x).powi(2) + (a.y - b.y).powi(2) + (a.z - b.z).powi(2)).sqrt();
+                assert!(d < 1e-9, "keyframe {} {d} m off", k.frame);
+            }
         }
     }
     assert!(corrections > 0, "nothing was corrected");
