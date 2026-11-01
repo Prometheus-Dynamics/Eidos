@@ -1288,65 +1288,91 @@ mod projection_tests {
 
     #[test]
     fn fisheye_block_matches_f64_projection_and_scalar() {
-        let calibration = fisheye();
-        let f = FisheyeF32::new(&calibration);
-        let mut seed = 0x51f1_5eed_0000_0001u64;
-        let mut next = move || {
-            seed ^= seed << 13;
-            seed ^= seed >> 7;
-            seed ^= seed << 17;
-            (seed >> 11) as f64 / (1u64 << 53) as f64
-        };
-        for round in 0..20 {
-            let mut centres = [[0.0f64; 3]; BLOCK_VOXELS];
-            for c in centres.iter_mut() {
-                // Points in front, some near the optical axis, some far off it
-                // (wide fisheye angles), a few behind or on the plane.
-                let z = if round % 5 == 0 {
-                    next() * 0.2 - 0.05
-                } else {
-                    0.1 + next() * 6.0
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.reconstruction.tsdf_integrate",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.reconstruction.tsdf_integrate",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.reconstruction.tsdf_integrate",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.reconstruction.tsdf_integrate",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.reconstruction.tsdf_integrate",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let calibration = fisheye();
+                let f = FisheyeF32::new(&calibration);
+                let mut seed = 0x51f1_5eed_0000_0001u64;
+                let mut next = move || {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    (seed >> 11) as f64 / (1u64 << 53) as f64
                 };
-                let spread = if round % 3 == 0 { 3.0 } else { 0.8 };
-                *c = [
-                    (next() * 2.0 - 1.0) * spread * z,
-                    (next() * 2.0 - 1.0) * spread * z,
-                    z,
-                ];
-            }
-            let mut out = [None; BLOCK_VOXELS];
-            f.project_block(&centres, &mut out);
-            for (c, pixel) in centres.iter().zip(&out) {
-                let [px, py, pz] = [c[0] as f32, c[1] as f32, c[2] as f32];
-                let expected = (pz > 1e-9).then(|| {
-                    let [u, v] = f.uv(px, py, pz);
-                    (u, v)
-                });
-                match (expected, pixel) {
-                    (Some((u, v)), Some(p)) if u.is_finite() && v.is_finite() => {
-                        assert_eq!((f64::from(u), f64::from(v)), (p.u, p.v));
-                        // Within a thousandth of a pixel of the f64 projection.
-                        let exact = eidos_calibration::project_camera_point_checked(
-                            Point3 {
-                                x: c[0],
-                                y: c[1],
-                                z: c[2],
-                            },
-                            &calibration,
-                        )
-                        .expect("in front");
-                        assert!(
-                            (exact.u - p.u).abs() < 2e-3 && (exact.v - p.v).abs() < 2e-3,
-                            "pixel {:?} vs exact {:?}",
-                            p,
-                            exact
-                        );
+                for round in 0..20 {
+                    let mut centres = [[0.0f64; 3]; BLOCK_VOXELS];
+                    for c in centres.iter_mut() {
+                        // Points in front, some near the optical axis, some far off it
+                        // (wide fisheye angles), a few behind or on the plane.
+                        let z = if round % 5 == 0 {
+                            next() * 0.2 - 0.05
+                        } else {
+                            0.1 + next() * 6.0
+                        };
+                        let spread = if round % 3 == 0 { 3.0 } else { 0.8 };
+                        *c = [
+                            (next() * 2.0 - 1.0) * spread * z,
+                            (next() * 2.0 - 1.0) * spread * z,
+                            z,
+                        ];
                     }
-                    (_, None) => {}
-                    other => panic!("mismatch {other:?}"),
+                    let mut out = [None; BLOCK_VOXELS];
+                    f.project_block(&centres, &mut out);
+                    for (c, pixel) in centres.iter().zip(&out) {
+                        let [px, py, pz] = [c[0] as f32, c[1] as f32, c[2] as f32];
+                        let expected = (pz > 1e-9).then(|| {
+                            let [u, v] = f.uv(px, py, pz);
+                            (u, v)
+                        });
+                        match (expected, pixel) {
+                            (Some((u, v)), Some(p)) if u.is_finite() && v.is_finite() => {
+                                assert_eq!((f64::from(u), f64::from(v)), (p.u, p.v));
+                                // Within a thousandth of a pixel of the f64 projection.
+                                let exact = eidos_calibration::project_camera_point_checked(
+                                    Point3 {
+                                        x: c[0],
+                                        y: c[1],
+                                        z: c[2],
+                                    },
+                                    &calibration,
+                                )
+                                .expect("in front");
+                                assert!(
+                                    (exact.u - p.u).abs() < 2e-3 && (exact.v - p.v).abs() < 2e-3,
+                                    "pixel {:?} vs exact {:?}",
+                                    p,
+                                    exact
+                                );
+                            }
+                            (_, None) => {}
+                            other => panic!("mismatch {other:?}"),
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 }
 
