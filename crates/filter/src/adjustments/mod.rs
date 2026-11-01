@@ -166,14 +166,16 @@ fn for_each_span(
     )
 }
 
-/// Whether the exact stretch runs on the vector layer: x86 and NEON builds.
-/// On `wide` alone it measured about 20% slower than the scalar loop, which
-/// LLVM auto-vectorizes, so that build and the default one keep the loop.
+/// Whether the exact stretch runs on the vector layer: x86, NEON and RVV
+/// builds. On `wide` alone it measured about 20% slower than the scalar loop,
+/// which LLVM auto-vectorizes, so that build and the default one keep the
+/// loop.
 pub(crate) const STRETCH_ON_VECTOR_LAYER: bool = cfg!(any(
     all(
         feature = "x86",
         any(target_arch = "x86", target_arch = "x86_64")
     ),
+    all(feature = "rvv", target_arch = "riscv64"),
     all(
         feature = "neon",
         any(
