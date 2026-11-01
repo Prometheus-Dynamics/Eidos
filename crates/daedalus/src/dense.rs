@@ -56,7 +56,10 @@
 //! without one it waits twice the spacing. So a keyframe is queued only when
 //! the budget can finish it, and the queue (`MAX_PENDING`) is a safety net that
 //! should not drop. `timing` reports the budget, the spacing, the measured cost,
-//! and the keyframe rate. With `budget_ms` 0 the mapper runs whole keyframes:
+//! and the keyframe rate. `budget_steps` replaces the time with a count of
+//! steps per tick (the cost and spacing then count steps too), so a run does
+//! the same work on any machine: tests and replays use it, deployments the
+//! time. With `budget_ms` 0 (and no step budget) the mapper runs whole keyframes:
 //! a keyframe's sweep, fill and integration, and the emit, run in one tick (the
 //! tick blocks for a whole keyframe, about 0.5 s on x86 and more on the CM5), and
 //! every `key_every`-th posed frame is a keyframe, dropped from the queue when
@@ -188,6 +191,34 @@ fn load_overlap() -> bool {
 const MAX_PENDING: u32 = 16;
 const ADAPTIVE_SPACING: bool = true;
 
+/// Where a tick's work stops: at a wall-clock instant (`budget_ms`) or at a
+/// step count (`budget_steps`, the same on every machine).
+#[derive(Clone, Copy, Debug)]
+enum Deadline {
+    Wall(std::time::Instant),
+    Steps(u64),
+}
+
+impl Deadline {
+    /// Whether the tick is over, `steps` run so far.
+    fn passed(self, steps: u64) -> bool {
+        match self {
+            Self::Wall(at) => std::time::Instant::now() >= at,
+            Self::Steps(end) => steps >= end,
+        }
+    }
+
+    /// Whether the tick would be over at `then` (the wall clock), or after
+    /// another step.
+    #[cfg(feature = "gpu")]
+    fn passed_after(self, steps: u64, then: std::time::Instant) -> bool {
+        match self {
+            Self::Wall(at) => then >= at,
+            Self::Steps(end) => steps >= end,
+        }
+    }
+}
+
 /// Settings of `dense.map`. The defaults are the quality settings of the
 /// bench run `--sweep-dirs up --fill-planes --max-depth 8` (quarter-size
 /// sweep, coarse-to-fine band 3 over a 1/16-size coarse pass, submaps of 20
@@ -303,6 +334,17 @@ pub struct DenseConfig {
     #[port(
         default = 0,
         min = 0,
+        max = 1000000,
+        description = "Steps of keyframe work and mesh steps per tick, in place of budget_ms (0: the time budget). The same work every run on any machine; the keyframe cost and spacing count steps. For tests and replays that must not depend on the host's speed.",
+        label = "Per-tick step budget",
+        unit = "steps",
+        group = "Pacing",
+        advanced = true
+    )]
+    pub budget_steps: u32,
+    #[port(
+        default = 0,
+        min = 0,
         max = 100000000,
         description = "Frame count at which the stream ends (0: never): its keyframes still waiting then take past-only neighbours, and a mesh is emitted.",
         label = "Stream end frame",
@@ -334,6 +376,7 @@ impl Default for DenseConfig {
             mesh_hz: 1.0,
             depth_hz: 0.5,
             budget_ms: 2.0,
+            budget_steps: 0,
             end_frame: 0,
             backend: ComputeBackend::Cpu,
         }
@@ -390,8 +433,12 @@ pub struct DenseTiming {
     pub fill_ms: f64,
     pub integrate_ms: f64,
     pub mesh_ms: f64,
-    /// The per-tick budget in effect, milliseconds (0: whole keyframes).
+    /// The per-tick budget in effect, milliseconds (0: whole keyframes, or
+    /// a step budget).
     pub budget_ms: f64,
+    /// The per-tick step budget in effect (0: none); with one, `cost_ms`
+    /// counts steps.
+    pub budget_steps: u64,
     /// Frames the spacing rule asks between keyframes now (`key_every` until
     /// the first keyframe is measured, or without a budget).
     pub spacing: u64,
@@ -738,6 +785,7 @@ impl DaedalusTypeExpr for DenseTiming {
             ("integrate_ms", float()),
             ("mesh_ms", float()),
             ("budget_ms", float()),
+            ("budget_steps", int()),
             ("spacing", int()),
             ("cost_ms", float()),
             ("arrived", int()),
@@ -778,6 +826,7 @@ impl ToValue for DenseTiming {
             entry("integrate_ms", Value::Float(self.integrate_ms)),
             entry("mesh_ms", Value::Float(self.mesh_ms)),
             entry("budget_ms", Value::Float(self.budget_ms)),
+            entry("budget_steps", Value::Int(self.budget_steps as i64)),
             entry("spacing", Value::Int(self.spacing as i64)),
             entry("cost_ms", Value::Float(self.cost_ms)),
             entry("arrived", Value::Int(self.arrived as i64)),
@@ -1162,6 +1211,10 @@ pub struct DenseMapper {
     cost_ms: Option<f64>,
     work_ms: f64,
     work_at_key_ms: f64,
+    /// Steps run so far (keyframe and mesh steps, GPU warm-up pieces), and at
+    /// the last keyframe finished: the work count of a step budget.
+    steps: u64,
+    steps_at_key: u64,
     /// Frames fed so far, keyframes made, keyframes dropped.
     frames: u64,
     keyframes: u64,
@@ -1415,6 +1468,8 @@ impl DenseMapper {
             cost_ms: None,
             work_ms: 0.0,
             work_at_key_ms: 0.0,
+            steps: 0,
+            steps_at_key: 0,
             frames: 0,
             keyframes: 0,
             dropped_keyframes: 0,
@@ -1591,22 +1646,46 @@ impl DenseMapper {
         self.frames
     }
 
-    /// The per-tick budget in milliseconds (0: whole keyframes).
+    /// The per-tick budget in milliseconds (0: whole keyframes, or a step
+    /// budget).
     pub fn budget_ms(&self) -> f64 {
-        self.config.budget_ms
+        if self.config.budget_steps > 0 {
+            0.0
+        } else {
+            self.config.budget_ms
+        }
+    }
+
+    /// The per-tick budget in steps (0: a time budget or whole keyframes).
+    pub fn budget_steps(&self) -> u32 {
+        self.config.budget_steps
+    }
+
+    /// Whether a tick's work is bounded (by time or by steps).
+    fn budgeted(&self) -> bool {
+        self.budget_steps() > 0 || self.budget_ms() > 0.0
+    }
+
+    /// The budget in its own unit: steps, else milliseconds.
+    fn budget_units(&self) -> f64 {
+        if self.budget_steps() > 0 {
+            f64::from(self.budget_steps())
+        } else {
+            self.budget_ms()
+        }
     }
 
     /// Whether keyframes are spaced by the measured cost (an adaptive
     /// spacing with a budget).
     fn adaptive(&self) -> bool {
-        ADAPTIVE_SPACING && self.budget_ms() > 0.0
+        ADAPTIVE_SPACING && self.budgeted()
     }
 
     /// Frames the spacing rule asks between keyframes, given a measured cost
     /// (`key_every` at least).
-    fn spacing_for(&self, cost_ms: f64) -> u64 {
+    fn spacing_for(&self, cost: f64) -> u64 {
         let every = u64::from(self.config.key_every);
-        ((cost_ms / self.budget_ms()).ceil() as u64)
+        ((cost / self.budget_units()).ceil() as u64)
             .max(every)
             .max(self.gpu_spacing())
     }
@@ -1649,7 +1728,8 @@ impl DenseMapper {
         }
     }
 
-    /// The measured cost of a keyframe, ms (0 until one is finished).
+    /// The measured cost of a keyframe (0 until one is finished): ms, or
+    /// steps with a step budget.
     pub fn cost_ms(&self) -> f64 {
         self.cost_ms.unwrap_or(0.0)
     }
@@ -1820,9 +1900,16 @@ impl DenseMapper {
         let mut counted = 0.0;
         // The stream's last frame runs every keyframe still waiting, whatever
         // the budget: no later frame comes to share the core with.
-        let budget = self.budget_ms();
-        let deadline = (budget > 0.0 && !end_of_stream)
-            .then(|| std::time::Instant::now() + std::time::Duration::from_secs_f64(budget / 1e3));
+        let deadline = (self.budgeted() && !end_of_stream).then(|| {
+            if self.budget_steps() > 0 {
+                Deadline::Steps(self.steps + u64::from(self.budget_steps()))
+            } else {
+                Deadline::Wall(
+                    std::time::Instant::now()
+                        + std::time::Duration::from_secs_f64(self.budget_ms() / 1e3),
+                )
+            }
+        });
         let mut finished = 0;
         loop {
             if self.mesh_job.is_some() {
@@ -1832,7 +1919,7 @@ impl DenseMapper {
                     // do not touch the volume); its integration waits.
                     if self.mesh_waiting
                         && load_overlap()
-                        && deadline.is_some_and(|d| std::time::Instant::now() < d)
+                        && deadline.is_some_and(|d| !d.passed(self.steps))
                     {
                         if self.active.is_none()
                             && finished < KEYFRAMES_PER_TICK
@@ -1879,20 +1966,22 @@ impl DenseMapper {
         // left (before the first keyframe, mostly).
         #[cfg(feature = "gpu")]
         if let Some(deadline) = deadline
-            && std::time::Instant::now() < deadline
+            && !deadline.passed(self.steps)
         {
             // As many pieces as the tick's budget leaves room for: another
-            // only while the time left exceeds the last piece's.
+            // only while the time left exceeds the last piece's (a step each
+            // with a step budget).
             let mut last = std::time::Duration::ZERO;
             if self.gpu.is_some() && !self.gpu_warm && crate::gpu::setup_blocking() {
                 self.gpu_setup(&mut report)?;
             }
             while self.gpu.is_some() && !self.gpu_warm {
                 let now = std::time::Instant::now();
-                if now + last >= deadline {
+                if deadline.passed_after(self.steps, now + last) {
                     break;
                 }
                 self.warm_gpu(&mut report)?;
+                self.steps += 1;
                 last = now.elapsed();
             }
             // A volume page ahead of the blocks, made on spare time rather
@@ -2106,7 +2195,7 @@ impl DenseMapper {
         while self.pending.len() + self.ready.len() + usize::from(self.active.is_some())
             > MAX_PENDING as usize
         {
-            if self.budget_ms() > 0.0 && self.ready.len() > 1 {
+            if self.budgeted() && self.ready.len() > 1 {
                 let mut previous = self.last_key_pose;
                 let mut best: Option<(f64, usize)> = None;
                 for (i, job) in self.ready.iter().enumerate() {
@@ -2214,7 +2303,7 @@ impl DenseMapper {
     /// Returns whether the keyframe is done.
     fn advance_active(
         &mut self,
-        deadline: Option<std::time::Instant>,
+        deadline: Option<Deadline>,
         report: &mut PushReport,
     ) -> Result<bool, String> {
         let units = if deadline.is_some() { 1 } else { usize::MAX };
@@ -2230,11 +2319,12 @@ impl DenseMapper {
         loop {
             if !first
                 && let Some(deadline) = deadline
-                && std::time::Instant::now() >= deadline
+                && deadline.passed(self.steps)
             {
                 return Ok(false);
             }
             first = false;
+            self.steps += 1;
             let tick = std::time::Instant::now();
             let traced = step_trace_on().then(|| {
                 let unit = match job.stage {
@@ -2543,8 +2633,13 @@ impl DenseMapper {
         self.dirty = true;
         self.last_key_pose = Some(job.key_pose);
         // The keyframe's cost: the work since the last one finished.
-        let sample = self.work_ms - self.work_at_key_ms;
+        let sample = if self.budget_steps() > 0 {
+            (self.steps - self.steps_at_key) as f64
+        } else {
+            self.work_ms - self.work_at_key_ms
+        };
         self.work_at_key_ms = self.work_ms;
+        self.steps_at_key = self.steps;
         self.cost_ms = Some(match self.cost_ms {
             None => sample,
             Some(cost) => cost + COST_ALPHA * (sample - cost),
@@ -2715,7 +2810,7 @@ impl DenseMapper {
     /// Returns whether the job is done.
     fn advance_mesh(
         &mut self,
-        deadline: Option<std::time::Instant>,
+        deadline: Option<Deadline>,
         report: &mut PushReport,
     ) -> Result<bool, String> {
         self.mesh_waiting = false;
@@ -2732,12 +2827,13 @@ impl DenseMapper {
         loop {
             if !first
                 && let Some(deadline) = deadline
-                && std::time::Instant::now() >= deadline
+                && deadline.passed(self.steps)
             {
                 self.mesh_job = Some(job);
                 return Ok(false);
             }
             first = false;
+            self.steps += 1;
             let tick = std::time::Instant::now();
             match job.stage {
                 MeshStage::Load => {
@@ -3427,6 +3523,7 @@ pub fn dense_map_tick(
             dropped_no_neighbour: mapper.dropped_no_neighbour(),
             pending: mapper.pending(),
             budget_ms: mapper.budget_ms(),
+            budget_steps: u64::from(mapper.budget_steps()),
             spacing: mapper.spacing(),
             cost_ms: mapper.cost_ms(),
             arrived: mapper.arrived(),
@@ -3485,6 +3582,7 @@ struct TimingCounts {
     dropped_no_neighbour: u64,
     pending: u64,
     budget_ms: f64,
+    budget_steps: u64,
     spacing: u64,
     cost_ms: f64,
     arrived: u64,
@@ -3525,6 +3623,7 @@ fn timing_output(
                 timing.dropped_no_neighbour = c.dropped_no_neighbour;
                 timing.pending = c.pending;
                 timing.budget_ms = c.budget_ms;
+                timing.budget_steps = c.budget_steps;
                 timing.spacing = c.spacing;
                 timing.cost_ms = c.cost_ms;
                 timing.arrived = c.arrived;

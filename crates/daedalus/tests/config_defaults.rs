@@ -574,6 +574,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         &[
             ("backend", r#"{"type":"String","value":"cpu"}"#),
             ("budget_ms", r#"{"type":"Float","value":2.0}"#),
+            ("budget_steps", r#"{"type":"Int","value":0}"#),
             ("depth_hz", r#"{"type":"Float","value":0.5}"#),
             ("end_frame", r#"{"type":"Int","value":0}"#),
             ("key_every", r#"{"type":"Int","value":6}"#),

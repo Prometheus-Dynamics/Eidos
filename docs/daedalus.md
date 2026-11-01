@@ -792,7 +792,8 @@ pipeline of `dense_map_replay`. Inputs: `frame` (GREY), `pose`
 - `timing` (`eidos:dense_timing`, every tick): `state`, `processed`,
   `keyframes`, `dropped_keyframes`, `pending`, `arrived` (keyframes accepted),
   `keyframe_rate` (keyframes finished per frame fed), `budget_ms` (the tick's
-  budget in effect), `spacing` (frames the spacing rule asks between
+  budget in effect), `budget_steps` (the step budget in effect; with one,
+  `cost_ms` counts steps), `spacing` (frames the spacing rule asks between
   keyframes), `cost_ms` (measured work per keyframe, EWMA), `sweep_ms`,
   `fill_ms`, `integrate_ms`, `mesh_ms`, `dropped_blocks`, `submaps`, `blocks`,
   `volume_bytes`.
@@ -845,7 +846,9 @@ removing the full mesh does not touch it.
 
 Config: `key_every`, `voxel_m`, `min_depth_m`, `max_depth_m`, `planes` (96),
 `sweep_up` (the floor family), `sweep_opposite` (off: the ceiling family, a
-third more sweep work), `mesh_hz`, `depth_hz`, `budget_ms`, `end_frame`.
+third more sweep work), `mesh_hz`, `depth_hz`, `budget_ms`, `budget_steps`
+(0: the time budget; else that many steps a tick, the same work on any
+machine, for tests and replays), `end_frame`.
 Defaults are the bench's quality run (96 planes, the floor family alone; 48
 planes and the ceiling family before), with the budget below. The other
 settings are fixed constants of the node (`dense.rs`): the neighbour window

@@ -37,8 +37,12 @@ const FAR_M: f64 = 3.0;
 const STEP_M: f64 = 0.02;
 /// Frames per run: enough for the first keyframe's window to fill.
 const FRAMES: usize = 60;
-/// Frames the no-config graph may take to produce a mesh and a preview.
+/// Frames the step-budget graph may take to produce a mesh and a preview.
 const GRAPH_FRAMES: usize = 400;
+/// The step budget of the graph runs that check outputs: the defaults'
+/// pacing (a keyframe over several ticks) with the same work on any machine,
+/// so a slow or loaded host (qemu, CI) gets the same outputs as a fast one.
+const GRAPH_STEPS: u32 = 8;
 /// Frame timestamps, nanoseconds apart.
 const FRAME_NS: i64 = 100_000_000;
 
@@ -186,11 +190,25 @@ fn test_config() -> DenseConfig {
 }
 
 /// The no-config graph: frame, pose and calibration in, the three outputs
-/// out, on the defaults. Frames before the first keyframe's window fills
-/// report `running` and no mesh; once it does, a mesh and a depth preview
-/// come out.
+/// out, on the defaults. Every tick reports `running` and the frame. When the
+/// outputs come depends on the time budget, so on how fast the host is: the
+/// outputs are checked by the step-budget run below.
 #[test]
 fn the_node_runs_in_a_graph_with_no_config_set() {
+    node_graph_run(None);
+}
+
+/// The graph on the defaults but for a step budget: once the first
+/// keyframe's window fills, a mesh and a depth preview come out, on any host.
+#[test]
+fn the_node_graph_emits_a_mesh_and_a_preview_on_a_step_budget() {
+    node_graph_run(Some(GRAPH_STEPS));
+}
+
+/// The node graph with no config set (`steps` None, `FRAMES` ticks, outputs
+/// not checked), or with only `budget_steps` set (until a mesh and a preview
+/// came, at most `GRAPH_FRAMES` ticks).
+fn node_graph_run(steps: Option<u32>) {
     let registry = common::registry();
     let node = |port: &str| PortHandle::new("node", port);
     let mut builder = registry
@@ -211,15 +229,18 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
             .try_connect(&node(output), output)
             .expect("connect output");
     }
+    if let Some(steps) = steps {
+        builder = builder.const_input(&node("budget_steps"), Some(Value::Int(i64::from(steps))));
+    }
     let mut host = common::compile(&registry, builder.build());
     let mut meshes = 0;
     let mut depths = 0;
-    // On the default budget a keyframe takes several ticks, so the first mesh
-    // comes some frames after the window fills: run until both outputs came.
-    // Under qemu a keyframe takes seconds, so only the host checks the outputs.
-    let check_outputs = !cfg!(target_arch = "aarch64");
+    // A keyframe takes several ticks, so the first mesh comes some frames
+    // after the window fills: run until both outputs came.
+    let check_outputs = steps.is_some();
+    let frames = if check_outputs { GRAPH_FRAMES } else { FRAMES };
     let mut index = 0;
-    while index < GRAPH_FRAMES && (meshes == 0 || depths == 0 || !check_outputs) {
+    while index < frames && (meshes == 0 || depths == 0 || !check_outputs) {
         host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
         host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
         host.push_payload(
@@ -322,13 +343,13 @@ fn the_node_matches_the_mapper_it_wraps() {
 
 /// Adaptive spacing: a budget too small for a keyframe spaces the keyframes
 /// out (the cost, measured, is the spacing's numerator), and nothing is queued
-/// only to be dropped.
+/// only to be dropped. Step budgets, so the counts are the same on any host.
 #[test]
 fn adaptive_spacing_fits_the_keyframes_to_the_budget() {
     let cal = calibration().calibration();
-    let run = |budget_ms: f64| {
+    let run = |budget_steps: u32| {
         let config = DenseConfig {
-            budget_ms,
+            budget_steps,
             ..test_config()
         };
         let mut mapper =
@@ -345,21 +366,21 @@ fn adaptive_spacing_fits_the_keyframes_to_the_budget() {
     };
     // A starved budget: the spacing grows past the key_every rule, and the
     // keyframes accepted are few enough that none is dropped.
-    let starved = run(0.001);
+    let starved = run(1);
     assert!(starved.cost_ms() > 0.0, "no keyframe was measured");
     assert!(starved.spacing() > u64::from(test_config().key_every));
     assert_eq!(starved.dropped_keyframes(), 0);
-    // Fewer than the fixed rule (every 6th of 60 frames). Timing decides the
-    // exact count, and emulated runs are slower.
+    // Fewer than the fixed rule (every 6th of 60 frames).
     assert!(starved.arrived() < 10, "{} arrivals", starved.arrived());
     // A generous budget keeps the key_every spacing (and keyframes come).
-    let generous = run(1000.0);
+    let generous = run(1_000_000);
     assert_eq!(generous.spacing(), u64::from(test_config().key_every));
     assert!(generous.arrived() >= 2, "{} arrivals", generous.arrived());
     assert_eq!(generous.dropped_keyframes(), 0);
     // With no budget at all the keyframes are the fixed rule.
-    let none = run(0.0);
+    let none = run(0);
     assert_eq!(none.budget_ms(), 0.0);
+    assert_eq!(none.budget_steps(), 0);
     assert_eq!(none.spacing(), u64::from(test_config().key_every));
 }
 
@@ -409,18 +430,20 @@ fn the_end_of_the_stream_is_flushed_with_past_neighbours() {
 /// Returns the last timing and the mesh count.
 fn full_size_run(position: impl Fn(usize) -> f64, frames: usize) -> (DenseTiming, usize) {
     const FRAME_NS_7FPS: u64 = 143_000_000;
-    // One shot per keyframe (budget 0) at 7 fps: see `full_size_run_with`.
-    full_size_run_with(position, frames, FRAME_NS_7FPS, 0.0)
+    // One shot per keyframe (no budget) at 7 fps: see `full_size_run_with`.
+    full_size_run_with(position, frames, FRAME_NS_7FPS, 0)
 }
 
-/// The full-size run with frames `frame_ns` apart and a per-tick `budget_ms`.
+/// The full-size run with frames `frame_ns` apart and a per-tick step budget
+/// (`budget_steps`; 0: whole keyframes). Never a time budget: the outputs
+/// must not depend on the host's speed.
 fn full_size_run_with(
     position: impl Fn(usize) -> f64,
     frames: usize,
     frame_ns: u64,
-    budget_ms: f64,
+    budget_steps: u32,
 ) -> (DenseTiming, usize) {
-    full_size_run_refit(position, frames, frame_ns, budget_ms, 0, false)
+    full_size_run_refit(position, frames, frame_ns, budget_steps, 0, false)
 }
 
 /// As `full_size_run_with`, and with a calibration refit (fx + 0.01 px) every
@@ -429,7 +452,7 @@ fn full_size_run_refit(
     position: impl Fn(usize) -> f64,
     frames: usize,
     frame_ns: u64,
-    budget_ms: f64,
+    budget_steps: u32,
     refit_every: usize,
     stop_when_done: bool,
 ) -> (DenseTiming, usize) {
@@ -499,7 +522,8 @@ fn full_size_run_refit(
     let config = DenseConfig {
         max_depth_m: 4.0,
         planes: 24,
-        budget_ms,
+        budget_ms: 0.0,
+        budget_steps,
         ..DenseConfig::default()
     };
     let mut state = DenseState::default();
@@ -524,8 +548,8 @@ fn full_size_run_refit(
         meshes += usize::from(mesh.is_some());
         let done = t.keyframes > 0 && meshes > 0;
         timing = Some(t);
-        // With a budget a keyframe takes many ticks (more in a debug build):
-        // stop once one is processed and a mesh is out, within the frame cap.
+        // With a budget a keyframe takes many ticks: stop once one is
+        // processed and a mesh is out, within the frame cap.
         if stop_when_done && done {
             break;
         }
@@ -537,7 +561,7 @@ fn full_size_run_refit(
 /// comes out, and nothing is dropped for lack of a neighbour.
 #[test]
 #[cfg_attr(
-    target_arch = "aarch64",
+    any(target_arch = "aarch64", target_arch = "riscv64"),
     ignore = "full-size frames are too heavy under qemu; the host lane runs it"
 )]
 fn the_node_processes_keyframes_at_full_size_and_low_frame_rate() {
@@ -551,7 +575,7 @@ fn the_node_processes_keyframes_at_full_size_and_low_frame_rate() {
 /// nothing piles up, and nothing is processed.
 #[test]
 #[cfg_attr(
-    target_arch = "aarch64",
+    any(target_arch = "aarch64", target_arch = "riscv64"),
     ignore = "full-size frames are too heavy under qemu; the host lane runs it"
 )]
 fn a_parked_camera_queues_no_keyframes() {
@@ -570,7 +594,7 @@ fn a_parked_camera_queues_no_keyframes() {
 /// processes them: after the motion resumes a mesh comes out.
 #[test]
 #[cfg_attr(
-    target_arch = "aarch64",
+    any(target_arch = "aarch64", target_arch = "riscv64"),
     ignore = "full-size frames are too heavy under qemu; the host lane runs it"
 )]
 fn keyframes_flow_again_when_a_parked_camera_moves() {
@@ -594,14 +618,14 @@ fn keyframes_flow_again_when_a_parked_camera_moves() {
 /// does not depend on the speed of the build).
 #[test]
 #[cfg_attr(
-    target_arch = "aarch64",
+    any(target_arch = "aarch64", target_arch = "riscv64"),
     ignore = "full-size frames are too heavy under qemu; the host lane runs it"
 )]
 fn a_slow_camera_at_120_fps_still_gets_its_neighbours() {
     const FRAME_NS_120FPS: u64 = 8_333_333;
     let slow = |i: usize| i as f64 * 0.002;
-    // The default budget: keyframes are started and none lacks a neighbour.
-    let (timing, _) = full_size_run_with(slow, 200, FRAME_NS_120FPS, 2.0);
+    // A budget (in steps): keyframes are started and none lacks a neighbour.
+    let (timing, _) = full_size_run_with(slow, 200, FRAME_NS_120FPS, GRAPH_STEPS);
     // The first keyframe has no neighbour yet (the camera has moved 9 cm when
     // its window fills): it is dropped and counted, the later ones get theirs.
     assert!(timing.arrived > 0, "{timing:?}");
@@ -610,7 +634,7 @@ fn a_slow_camera_at_120_fps_still_gets_its_neighbours() {
         "{timing:?}"
     );
     // Whole keyframes: they are processed and a mesh comes out.
-    let (timing, meshes) = full_size_run_with(slow, 400, FRAME_NS_120FPS, 0.0);
+    let (timing, meshes) = full_size_run_with(slow, 400, FRAME_NS_120FPS, 0);
     assert!(timing.keyframes > 0, "no keyframe processed: {timing:?}");
     assert!(meshes > 0, "no mesh: {timing:?}");
     assert!(
@@ -620,17 +644,24 @@ fn a_slow_camera_at_120_fps_still_gets_its_neighbours() {
 }
 
 /// A self-calibrating host refits the camera every 20 frames (8.33 ms stamps,
-/// default budget): the mapper must keep its volume and its keyframe in
-/// progress across the refits, so keyframes are processed and a mesh comes out.
+/// a step budget, so a keyframe spans ticks and refits on any host): the
+/// mapper must keep its volume and its keyframe in progress across the
+/// refits, so keyframes are processed and a mesh comes out.
 #[test]
 #[cfg_attr(
-    target_arch = "aarch64",
+    any(target_arch = "aarch64", target_arch = "riscv64"),
     ignore = "full-size frames are too heavy under qemu; the host lane runs it"
 )]
 fn keyframes_finish_across_calibration_refits() {
     const FRAME_NS_120FPS: u64 = 8_333_333;
-    let (timing, meshes) =
-        full_size_run_refit(|i| i as f64 * 0.002, 1500, FRAME_NS_120FPS, 2.0, 20, true);
+    let (timing, meshes) = full_size_run_refit(
+        |i| i as f64 * 0.002,
+        1500,
+        FRAME_NS_120FPS,
+        GRAPH_STEPS,
+        20,
+        true,
+    );
     assert!(timing.keyframes > 0, "no keyframe processed: {timing:?}");
     assert!(meshes > 0, "no mesh: {timing:?}");
 }
@@ -1015,12 +1046,25 @@ fn the_submap_chunks_add_up_to_the_mesh_in_a_graph() {
     );
 }
 
-/// The chunk ports with no config set: a real graph on the defaults. Once the
-/// first submap's chunk comes out, its transform is there with revision 0, the
-/// batches and the status share one epoch, and the mesh comes with the current
-/// chunk.
+/// The chunk ports with no config set: a real graph on the defaults. Every
+/// status shares one epoch, and any batch carries it. When the chunks come
+/// depends on the time budget: the step-budget run below checks them.
 #[test]
 fn the_chunk_ports_run_in_a_graph_with_no_config_set() {
+    chunk_graph_run(None);
+}
+
+/// The chunk graph on the defaults but for a step budget: once the first
+/// submap's chunk comes out, its transform is there with revision 0, the
+/// batches and the status share one epoch, and the mesh comes with the
+/// current chunk, on any host.
+#[test]
+fn the_chunk_ports_emit_chunks_transforms_and_a_mesh_on_a_step_budget() {
+    chunk_graph_run(Some(GRAPH_STEPS));
+}
+
+/// The chunk graph, as [`node_graph_run`].
+fn chunk_graph_run(steps: Option<u32>) {
     let registry = common::registry();
     let node = |port: &str| PortHandle::new("node", port);
     let mut builder = registry
@@ -1041,13 +1085,16 @@ fn the_chunk_ports_run_in_a_graph_with_no_config_set() {
             .try_connect(&node(output), output)
             .expect("connect output");
     }
+    if let Some(steps) = steps {
+        builder = builder.const_input(&node("budget_steps"), Some(Value::Int(i64::from(steps))));
+    }
     let mut host = common::compile(&registry, builder.build());
-    let check_outputs = !cfg!(target_arch = "aarch64");
+    let check_outputs = steps.is_some();
+    let frames = if check_outputs { GRAPH_FRAMES } else { FRAMES };
     let (mut batches, mut transforms, mut meshes) = (0, 0, 0);
     let mut epoch = None;
     let mut index = 0;
-    while index < GRAPH_FRAMES && (batches == 0 || transforms == 0 || meshes == 0 || !check_outputs)
-    {
+    while index < frames && (batches == 0 || transforms == 0 || meshes == 0 || !check_outputs) {
         host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
         host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
         host.push_payload(
