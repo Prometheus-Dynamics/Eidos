@@ -152,3 +152,131 @@ unsafe fn column_response_neon(
     }
     x
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::response::{column_response_scalar, cov_row_scalar};
+
+    fn bytes(n: usize, seed: u64) -> Vec<u8> {
+        let mut state = seed | 1;
+        (0..n)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as u8
+            })
+            .collect()
+    }
+
+    /// Doubles with fractions, so the narrowing to `f32` rounds.
+    fn doubles(n: usize, seed: u64) -> Vec<f64> {
+        let mut state = seed | 1;
+        (0..n)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state % 4_000_000) as f64 / 7.0
+            })
+            .collect()
+    }
+
+    /// The NEON derivative kernel writes `1..done`, the scalar pass finishes
+    /// the row, and the row equals the scalar row (column 0 is scalar, as in
+    /// `cov_row`). Covers odd widths and tails.
+    #[test]
+    fn neon_good_features_matches_scalar_cov_row() {
+        crate::accel::conform(
+            "eidos.features.good_features",
+            daedalus_accel::Backend::Neon64,
+            || {
+                let mut covered = 0;
+                for width in [3usize, 4, 9, 13, 17, 33, 35, 41, 67] {
+                    for (seed, scale) in [(1u64, 1.0f32 / 12.0), (2, 0.25), (3, 1.0 / 3.0)] {
+                        let data: [Vec<u8>; 3] = core::array::from_fn(|i| {
+                            bytes(width, seed * 101 + width as u64 + i as u64)
+                        });
+                        let refs = [&data[0][..], &data[1][..], &data[2][..]];
+                        let mut want: [Vec<f32>; 3] = core::array::from_fn(|_| vec![0f32; width]);
+                        cov_row_scalar(refs, scale, 0..width, want.each_mut().map(|v| &mut v[..]));
+                        let mut got: [Vec<f32>; 3] = core::array::from_fn(|_| vec![0f32; width]);
+                        cov_row_scalar(refs, scale, 0..1, got.each_mut().map(|v| &mut v[..]));
+                        let done = cov_row(refs, scale, got.each_mut().map(|v| &mut v[..]));
+                        assert!(done <= width, "width {width}");
+                        covered += done.saturating_sub(1);
+                        let tail = done.max(1)..width;
+                        cov_row_scalar(refs, scale, tail, got.each_mut().map(|v| &mut v[..]));
+                        assert_eq!(got, want, "width {width} seed {seed} done {done}");
+                    }
+                }
+                assert!(covered > 0, "the NEON kernel covered no columns");
+            },
+        );
+    }
+
+    /// The NEON column-sum kernel (4 lanes) with the scalar tail equals the
+    /// scalar column responses and sums, for both measures.
+    #[test]
+    fn neon_good_features_matches_scalar_column_response() {
+        crate::accel::conform(
+            "eidos.features.good_features",
+            daedalus_accel::Backend::Neon64,
+            || {
+                let mut covered = 0;
+                for n in [4usize, 7, 8, 9, 12, 17, 33, 41] {
+                    for measure in [
+                        CornerMeasure::MinEigenValue,
+                        CornerMeasure::Harris { k: 0.04 },
+                    ] {
+                        for seed in 1..4u64 {
+                            let base: [Vec<f64>; 3] =
+                                core::array::from_fn(|i| doubles(n, seed + i as u64));
+                            let add: [Vec<f64>; 3] =
+                                core::array::from_fn(|i| doubles(n, 10 + seed + i as u64));
+                            let rem: [Vec<f64>; 3] =
+                                core::array::from_fn(|i| doubles(n, 20 + seed + i as u64));
+                            let (a, r) = (
+                                add.each_ref().map(|v| &v[..]),
+                                rem.each_ref().map(|v| &v[..]),
+                            );
+                            let mut want_sums = base.clone();
+                            let mut want = vec![0f32; n];
+                            column_response_scalar(
+                                want_sums.each_mut().map(|v| &mut v[..]),
+                                a,
+                                r,
+                                measure,
+                                &mut want,
+                                0,
+                            );
+                            let mut got_sums = base.clone();
+                            let mut got = vec![0f32; n];
+                            let done = column_response(
+                                got_sums.each_mut().map(|v| &mut v[..]),
+                                a,
+                                r,
+                                measure,
+                                &mut got,
+                            );
+                            assert!(done <= n, "n {n}");
+                            covered += done;
+                            column_response_scalar(
+                                got_sums.each_mut().map(|v| &mut v[..]),
+                                a,
+                                r,
+                                measure,
+                                &mut got,
+                                done,
+                            );
+                            assert_eq!(got, want, "n {n} seed {seed} done {done}");
+                            assert_eq!(got_sums, want_sums, "sums n {n} seed {seed}");
+                        }
+                    }
+                }
+                assert!(covered > 0, "the NEON kernel covered no columns");
+            },
+        );
+    }
+}

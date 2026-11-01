@@ -371,3 +371,87 @@ unsafe fn row_candidates_sse2<const P: usize>(
     }
     x
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fast::tests::kernel_matches_scalar_before_its_tail;
+
+    fn avx2_row(
+        rows: &[&[u8]; 7],
+        width: usize,
+        threshold: u8,
+        kind: FastType,
+        out: &mut Vec<u32>,
+    ) -> usize {
+        // SAFETY: the callers check AVX2 first.
+        unsafe {
+            match kind {
+                FastType::Type9_16 => {
+                    row_candidates_avx2::<16>(rows, width, threshold, kind, out, None)
+                }
+                FastType::Type7_12 => {
+                    row_candidates_avx2::<12>(rows, width, threshold, kind, out, None)
+                }
+                FastType::Type5_8 => {
+                    row_candidates_avx2::<8>(rows, width, threshold, kind, out, None)
+                }
+            }
+        }
+    }
+
+    fn sse2_row(
+        rows: &[&[u8]; 7],
+        width: usize,
+        threshold: u8,
+        kind: FastType,
+        out: &mut Vec<u32>,
+    ) -> usize {
+        // SAFETY: the callers check SSE2 first.
+        unsafe {
+            match kind {
+                FastType::Type9_16 => {
+                    row_candidates_sse2::<16>(rows, width, threshold, kind, out, 3)
+                }
+                FastType::Type7_12 => {
+                    row_candidates_sse2::<12>(rows, width, threshold, kind, out, 3)
+                }
+                FastType::Type5_8 => row_candidates_sse2::<8>(rows, width, threshold, kind, out, 3),
+            }
+        }
+    }
+
+    /// The AVX2 row kernel (32 lanes, then the tail it leaves) matches the
+    /// scalar corners on widths that are not multiples of 32.
+    #[test]
+    fn avx2_fast_matches_scalar_corners_before_tail() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2) {
+            return;
+        }
+        crate::accel::conform(
+            "eidos.features.fast",
+            daedalus_accel::Backend::X86Avx2,
+            || {
+                let covered = kernel_matches_scalar_before_its_tail(&avx2_row);
+                assert!(covered > 0, "the AVX2 kernel covered no columns");
+            },
+        );
+    }
+
+    /// The SSE2 row kernel (16 lanes), run from column 3, matches the
+    /// scalar corners on widths that are not multiples of 16.
+    #[test]
+    fn sse2_fast_matches_scalar_corners_before_tail() {
+        if !eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2) {
+            return;
+        }
+        crate::accel::conform(
+            "eidos.features.fast",
+            daedalus_accel::Backend::X86Sse2,
+            || {
+                let covered = kernel_matches_scalar_before_its_tail(&sse2_row);
+                assert!(covered > 0, "the SSE2 kernel covered no columns");
+            },
+        );
+    }
+}

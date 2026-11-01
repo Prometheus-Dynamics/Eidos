@@ -710,4 +710,66 @@ mod tests {
             }
         }
     }
+
+    // Shared by the x86 and NEON row-kernel tests.
+    /// Random pixels (`kind` 0), 0 and 255 only (1, where the biased
+    /// differences reach their extremes), or a narrow band (2).
+    pub(crate) fn image(width: usize, height: usize, kind: u32, seed: u64) -> Vec<u8> {
+        let mut state = seed | 1;
+        (0..width * height)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                match kind {
+                    0 => state as u8,
+                    1 => {
+                        if state & 1 == 0 {
+                            0
+                        } else {
+                            255
+                        }
+                    }
+                    _ => (state % 48) as u8 + 100,
+                }
+            })
+            .collect()
+    }
+
+    /// Runs `kernel` from column 3 over the centre rows of random images
+    /// and checks its corners in `3..x` (`x` the first column it left)
+    /// against the scalar corners in the same range. Returns the columns
+    /// the kernel covered.
+    #[allow(clippy::type_complexity)]
+    pub(crate) fn kernel_matches_scalar_before_its_tail(
+        kernel: &dyn Fn(&[&[u8]; 7], usize, u8, FastType, &mut Vec<u32>) -> usize,
+    ) -> usize {
+        let mut covered = 0;
+        for kind in [FastType::Type9_16, FastType::Type7_12, FastType::Type5_8] {
+            for width in [35usize, 37, 45, 53, 67, 83, 101, 131] {
+                let height = 9;
+                for image_kind in 0..3 {
+                    let seed = width as u64 * 7 + image_kind as u64;
+                    let pixels = image(width, height, image_kind, seed);
+                    let image = BorrowedLuma::tight_grey(&pixels, width, height).expect("image");
+                    for threshold in [1u8, 5, 20, 48, 128] {
+                        for y in 3..height - 3 {
+                            let rows = window_rows(image, y);
+                            let mut got = Vec::new();
+                            let x = kernel(&rows, width, threshold, kind, &mut got);
+                            let mut want = Vec::new();
+                            row_candidates_scalar(&rows, width, 3, threshold, kind, &mut want);
+                            want.retain(|&c| (c as usize) < x);
+                            assert_eq!(
+                                got, want,
+                                "{kind:?} width {width} image {image_kind} threshold {threshold} row {y} tail {x}"
+                            );
+                            covered += x - 3;
+                        }
+                    }
+                }
+            }
+        }
+        covered
+    }
 }

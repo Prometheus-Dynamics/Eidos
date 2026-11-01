@@ -9,7 +9,7 @@ eidos,eidos.color.adjust_color,neon64,pass,,aarch64-unknown-linux-musl qemu-aarc
 eidos,eidos.color.adjust_color,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.color.adjust_color,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.adjust_color,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.color.adjust_color,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.color.adjust_color,rvv,gap,kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar,
 eidos,eidos.color.adjust_color,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.color.adjust_color,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.color.adjust_color,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -23,7 +23,7 @@ eidos,eidos.color.alpha_premultiply,neon64,pass,,aarch64-unknown-linux-musl qemu
 eidos,eidos.color.alpha_premultiply,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.color.alpha_premultiply,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.alpha_premultiply,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.color.alpha_premultiply,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.color.alpha_premultiply,rvv,gap,kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar,
 eidos,eidos.color.alpha_premultiply,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.color.alpha_premultiply,fixed_function,gap,RGA can compute it; no Eidos route to the unit yet (Styx drives it),
 eidos,eidos.color.alpha_premultiply,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -37,7 +37,7 @@ eidos,eidos.color.alpha_unpremultiply,neon64,pass,,aarch64-unknown-linux-musl qe
 eidos,eidos.color.alpha_unpremultiply,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.color.alpha_unpremultiply,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.alpha_unpremultiply,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.color.alpha_unpremultiply,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.color.alpha_unpremultiply,rvv,gap,kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar,
 eidos,eidos.color.alpha_unpremultiply,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.color.alpha_unpremultiply,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.color.alpha_unpremultiply,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -51,7 +51,7 @@ eidos,eidos.color.apply_mask,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch6
 eidos,eidos.color.apply_mask,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.color.apply_mask,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.apply_mask,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.color.apply_mask,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.color.apply_mask,rvv,gap,kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar,
 eidos,eidos.color.apply_mask,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.color.apply_mask,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.color.apply_mask,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -107,7 +107,7 @@ eidos,eidos.color.channel_swap,neon64,pass,,aarch64-unknown-linux-musl qemu-aarc
 eidos,eidos.color.channel_swap,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.color.channel_swap,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.channel_swap,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.color.channel_swap,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.color.channel_swap,rvv,gap,kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar,
 eidos,eidos.color.channel_swap,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.color.channel_swap,fixed_function,gap,RGA can compute it; no Eidos route to the unit yet (Styx drives it),
 eidos,eidos.color.channel_swap,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -177,7 +177,7 @@ eidos,eidos.color.in_place_channel_swap,neon64,pass,,aarch64-unknown-linux-musl 
 eidos,eidos.color.in_place_channel_swap,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.color.in_place_channel_swap,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.in_place_channel_swap,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.color.in_place_channel_swap,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.color.in_place_channel_swap,rvv,gap,kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar,
 eidos,eidos.color.in_place_channel_swap,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.color.in_place_channel_swap,fixed_function,gap,RGA can compute it; no Eidos route to the unit yet (Styx drives it),
 eidos,eidos.color.in_place_channel_swap,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -345,7 +345,7 @@ eidos,eidos.color.rgb_to_ycbcr,neon64,pass,,aarch64-unknown-linux-musl qemu-aarc
 eidos,eidos.color.rgb_to_ycbcr,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.color.rgb_to_ycbcr,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.rgb_to_ycbcr,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.color.rgb_to_ycbcr,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.color.rgb_to_ycbcr,rvv,gap,kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar,
 eidos,eidos.color.rgb_to_ycbcr,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.color.rgb_to_ycbcr,fixed_function,gap,"RGA, V3D TFU can compute it; no Eidos route to the unit yet (Styx drives it)",
 eidos,eidos.color.rgb_to_ycbcr,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -387,7 +387,7 @@ eidos,eidos.color.ycbcr_to_rgb,neon64,pass,,aarch64-unknown-linux-musl qemu-aarc
 eidos,eidos.color.ycbcr_to_rgb,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.color.ycbcr_to_rgb,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.ycbcr_to_rgb,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.color.ycbcr_to_rgb,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.color.ycbcr_to_rgb,rvv,gap,kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar,
 eidos,eidos.color.ycbcr_to_rgb,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.color.ycbcr_to_rgb,fixed_function,gap,"RGA, V3D TFU can compute it; no Eidos route to the unit yet (Styx drives it)",
 eidos,eidos.color.ycbcr_to_rgb,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -481,7 +481,7 @@ eidos,eidos.contour.raster_boundary_scan,x86_sse2,pass,,x86_64-unknown-linux-gnu
 eidos,eidos.contour.raster_boundary_scan,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.contour.raster_boundary_scan,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.contour.raster_boundary_scan,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.contour.raster_boundary_scan,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.contour.raster_boundary_scan,rvv,gap,kernel exists (crates/contour/src/find_contours/api/raster_boundary/rows.rs) but no test checks it against scalar,
 eidos,eidos.contour.raster_boundary_scan,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.contour.raster_boundary_scan,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.contour.raster_boundary_scan,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -526,7 +526,7 @@ eidos,eidos.depth.census_transform,neon64,pass,,aarch64-unknown-linux-musl qemu-
 eidos,eidos.depth.census_transform,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.depth.census_transform,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.depth.census_transform,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.depth.census_transform,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.depth.census_transform,rvv,gap,kernel exists (crates/depth/src/sgm.rs) but no test checks it against scalar,
 eidos,eidos.depth.census_transform,rvv+zba,gap,could use zba; no kernel,
 eidos,eidos.depth.census_transform,rvv+zbb,gap,could use zbb; no kernel,
 eidos,eidos.depth.census_transform,gpu,pass,,"fragment: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan)); compute: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan)); fragment-lines: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
@@ -699,7 +699,7 @@ eidos,eidos.draw.draw_label_map,x86_sse2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.draw_label_map,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.draw_label_map,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.draw.draw_label_map,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.draw.draw_label_map,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.draw.draw_label_map,rvv,gap,kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar,
 eidos,eidos.draw.draw_label_map,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.draw.draw_label_map,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.draw.draw_label_map,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -739,7 +739,7 @@ eidos,eidos.draw.overlay_frame_additive,x86_sse2,pass,,x86_64-unknown-linux-gnu 
 eidos,eidos.draw.overlay_frame_additive,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.overlay_frame_additive,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.draw.overlay_frame_additive,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.draw.overlay_frame_additive,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.draw.overlay_frame_additive,rvv,gap,kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar,
 eidos,eidos.draw.overlay_frame_additive,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.draw.overlay_frame_additive,fixed_function,gap,RGA blend can compute it; no Eidos route to the unit yet (Styx drives it),
 eidos,eidos.draw.overlay_frame_additive,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -769,7 +769,7 @@ eidos,eidos.draw.overlay_mask,x86_sse2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.overlay_mask,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.overlay_mask,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.draw.overlay_mask,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.draw.overlay_mask,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.draw.overlay_mask,rvv,gap,kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar,
 eidos,eidos.draw.overlay_mask,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.draw.overlay_mask,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.draw.overlay_mask,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -779,7 +779,7 @@ eidos,eidos.draw.overlay_mask_additive,x86_sse2,pass,,x86_64-unknown-linux-gnu n
 eidos,eidos.draw.overlay_mask_additive,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.overlay_mask_additive,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.draw.overlay_mask_additive,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.draw.overlay_mask_additive,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.draw.overlay_mask_additive,rvv,gap,kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar,
 eidos,eidos.draw.overlay_mask_additive,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.draw.overlay_mask_additive,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.draw.overlay_mask_additive,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -805,11 +805,11 @@ eidos,eidos.draw.overlay_mask_source_over,fixed_function,impossible,"no fixed-fu
 eidos,eidos.draw.overlay_mask_source_over,wired,gap,no call sites listed: the kernel may be proven but unused,
 eidos,eidos.features.brief,scalar,gap,kernel exists (crates/features/src/fast/simd.rs) but no test checks it against scalar,
 eidos,eidos.features.brief,portable_simd,gap,no portable-SIMD kernel,
-eidos,eidos.features.brief,x86_sse2,gap,kernel exists (crates/features/src/orb/x86.rs) but no test checks it against scalar,
-eidos,eidos.features.brief,x86_avx2,gap,kernel exists (crates/features/src/orb/x86.rs) but no test checks it against scalar,
+eidos,eidos.features.brief,x86_sse2,untested,no CI run of eidos_features::orb::x86::avx2_brief_matches_scalar_words,
+eidos,eidos.features.brief,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.features.brief,x86_avx2+avx512bw,gap,could use avx512bw; no kernel,
 eidos,eidos.features.brief,x86_avx2+bmi2,gap,could use bmi2; no kernel,
-eidos,eidos.features.brief,neon64,gap,kernel exists (crates/features/src/orb/neon.rs) but no test checks it against scalar,
+eidos,eidos.features.brief,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.features.brief,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.brief,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.brief,neon32,gap,no kernel on this backend yet,
@@ -835,11 +835,11 @@ eidos,eidos.features.corner_subpix,fixed_function,impossible,"no fixed-function 
 eidos,eidos.features.corner_subpix,wired,gap,no call sites listed: the kernel may be proven but unused,
 eidos,eidos.features.fast,scalar,gap,kernel exists (crates/features/src/fast/simd.rs) but no test checks it against scalar,
 eidos,eidos.features.fast,portable_simd,gap,no portable-SIMD kernel,
-eidos,eidos.features.fast,x86_sse2,gap,kernel exists (crates/features/src/fast/x86.rs) but no test checks it against scalar,
-eidos,eidos.features.fast,x86_avx2,gap,kernel exists (crates/features/src/fast/x86.rs) but no test checks it against scalar,
+eidos,eidos.features.fast,x86_sse2,pass,,x86_64-unknown-linux-gnu native
+eidos,eidos.features.fast,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.features.fast,x86_avx2+avx512bw,gap,could use avx512bw; no kernel,
 eidos,eidos.features.fast,x86_avx2+bmi2,gap,could use bmi2; no kernel,
-eidos,eidos.features.fast,neon64,gap,kernel exists (crates/features/src/fast/neon.rs) but no test checks it against scalar,
+eidos,eidos.features.fast,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.features.fast,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.fast,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.fast,neon32,gap,no kernel on this backend yet,
@@ -850,11 +850,11 @@ eidos,eidos.features.fast,fixed_function,impossible,"no fixed-function unit on t
 eidos,eidos.features.fast,wired,gap,no call sites listed: the kernel may be proven but unused,
 eidos,eidos.features.feature_pyramid,scalar,gap,kernel exists (crates/features/src/pyramid/simd.rs) but no test checks it against scalar,
 eidos,eidos.features.feature_pyramid,portable_simd,gap,no portable-SIMD kernel,
-eidos,eidos.features.feature_pyramid,x86_sse2,gap,kernel exists (crates/features/src/pyramid/x86.rs) but no test checks it against scalar,
-eidos,eidos.features.feature_pyramid,x86_avx2,gap,kernel exists (crates/features/src/pyramid/x86.rs) but no test checks it against scalar,
+eidos,eidos.features.feature_pyramid,x86_sse2,pass,,x86_64-unknown-linux-gnu native
+eidos,eidos.features.feature_pyramid,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.features.feature_pyramid,x86_avx2+avx512bw,gap,could use avx512bw; no kernel,
 eidos,eidos.features.feature_pyramid,x86_avx2+bmi2,gap,could use bmi2; no kernel,
-eidos,eidos.features.feature_pyramid,neon64,gap,kernel exists (crates/features/src/pyramid/neon.rs) but no test checks it against scalar,
+eidos,eidos.features.feature_pyramid,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.features.feature_pyramid,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.feature_pyramid,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.feature_pyramid,neon32,gap,no kernel on this backend yet,
@@ -865,11 +865,11 @@ eidos,eidos.features.feature_pyramid,fixed_function,impossible,"no fixed-functio
 eidos,eidos.features.feature_pyramid,wired,gap,no call sites listed: the kernel may be proven but unused,
 eidos,eidos.features.good_features,scalar,gap,kernel exists (crates/features/src/response/simd.rs) but no test checks it against scalar,
 eidos,eidos.features.good_features,portable_simd,gap,no portable-SIMD kernel,
-eidos,eidos.features.good_features,x86_sse2,gap,kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar,
-eidos,eidos.features.good_features,x86_avx2,gap,kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar,
+eidos,eidos.features.good_features,x86_sse2,pass,,x86_64-unknown-linux-gnu native
+eidos,eidos.features.good_features,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.features.good_features,x86_avx2+avx512bw,gap,could use avx512bw; no kernel,
 eidos,eidos.features.good_features,x86_avx2+bmi2,gap,could use bmi2; no kernel,
-eidos,eidos.features.good_features,neon64,gap,kernel exists (crates/features/src/response/neon.rs) but no test checks it against scalar,
+eidos,eidos.features.good_features,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.features.good_features,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.good_features,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.good_features,neon32,gap,no kernel on this backend yet,
@@ -884,8 +884,10 @@ eidos,eidos.features.match,x86_sse2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.features.match,x86_avx2,gap,no X86Avx2 form of the x86 kernel,
 eidos,eidos.features.match,x86_avx2+avx512f,gap,could use avx512f; no kernel,
 eidos,eidos.features.match,x86_avx2+popcnt,gap,could use popcnt; no kernel,
-eidos,eidos.features.match,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64; a53: aarch64-unknown-linux-musl qemu-aarch64 cpu=cortex-a53
-eidos,eidos.features.match,neon64+dotprod,pass,,a55: aarch64-unknown-linux-musl qemu-aarch64 cpu=cortex-a55
+eidos,eidos.features.match,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
+eidos,eidos.features.match,neon64[a53],pass,,a53: aarch64-unknown-linux-musl qemu-aarch64 cpu=cortex-a53
+eidos,eidos.features.match,neon64+dotprod,gap,could use dotprod; no kernel,
+eidos,eidos.features.match,neon64+dotprod[a55],pass,,a55: aarch64-unknown-linux-musl qemu-aarch64 cpu=cortex-a55
 eidos,eidos.features.match,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.match,rvv,gap,no kernel on this backend yet,
 eidos,eidos.features.match,rvv+zbb,gap,could use zbb; no kernel,
@@ -894,11 +896,11 @@ eidos,eidos.features.match,fixed_function,impossible,"no fixed-function unit on 
 eidos,eidos.features.match,wired,gap,no call sites listed: the kernel may be proven but unused,
 eidos,eidos.features.orb,scalar,gap,kernel exists (crates/features/src/fast/simd.rs) but no test checks it against scalar,
 eidos,eidos.features.orb,portable_simd,gap,no portable-SIMD kernel,
-eidos,eidos.features.orb,x86_sse2,gap,kernel exists (crates/features/src/orb/x86.rs) but no test checks it against scalar,
-eidos,eidos.features.orb,x86_avx2,gap,kernel exists (crates/features/src/orb/x86.rs) but no test checks it against scalar,
+eidos,eidos.features.orb,x86_sse2,untested,no CI run of eidos_features::orb::x86::avx2_orb_matches_scalar_harris_sums,
+eidos,eidos.features.orb,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.features.orb,x86_avx2+avx512bw,gap,could use avx512bw; no kernel,
 eidos,eidos.features.orb,x86_avx2+bmi2,gap,could use bmi2; no kernel,
-eidos,eidos.features.orb,neon64,gap,kernel exists (crates/features/src/orb/neon.rs) but no test checks it against scalar,
+eidos,eidos.features.orb,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.features.orb,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.orb,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.orb,neon32,gap,no kernel on this backend yet,
@@ -913,7 +915,7 @@ eidos,eidos.filter.apply_lut,x86_sse2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.apply_lut,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.apply_lut,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.filter.apply_lut,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.filter.apply_lut,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.filter.apply_lut,rvv,gap,kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar,
 eidos,eidos.filter.apply_lut,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.filter.apply_lut,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.filter.apply_lut,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -979,7 +981,7 @@ eidos,eidos.filter.build_pyramid,x86_sse2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.build_pyramid,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.build_pyramid,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.filter.build_pyramid,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.filter.build_pyramid,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.filter.build_pyramid,rvv,gap,kernel exists (crates/filter/src/pyramid/vector.rs) but no test checks it against scalar,
 eidos,eidos.filter.build_pyramid,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.filter.build_pyramid,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.filter.build_pyramid,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -1217,7 +1219,7 @@ eidos,eidos.filter.min_max_normalize,x86_sse2,pass,,x86_64-unknown-linux-gnu nat
 eidos,eidos.filter.min_max_normalize,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.min_max_normalize,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.filter.min_max_normalize,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.filter.min_max_normalize,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.filter.min_max_normalize,rvv,gap,kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar,
 eidos,eidos.filter.min_max_normalize,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.filter.min_max_normalize,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.filter.min_max_normalize,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -1277,7 +1279,7 @@ eidos,eidos.filter.tile_mean_gain_map_correction,x86_sse2,pass,,x86_64-unknown-l
 eidos,eidos.filter.tile_mean_gain_map_correction,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.tile_mean_gain_map_correction,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.filter.tile_mean_gain_map_correction,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.filter.tile_mean_gain_map_correction,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.filter.tile_mean_gain_map_correction,rvv,gap,kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar,
 eidos,eidos.filter.tile_mean_gain_map_correction,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.filter.tile_mean_gain_map_correction,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.filter.tile_mean_gain_map_correction,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -1297,7 +1299,7 @@ eidos,eidos.filter.tile_mean_stddev_normalize,x86_sse2,pass,,x86_64-unknown-linu
 eidos,eidos.filter.tile_mean_stddev_normalize,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.tile_mean_stddev_normalize,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.filter.tile_mean_stddev_normalize,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.filter.tile_mean_stddev_normalize,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.filter.tile_mean_stddev_normalize,rvv,gap,kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar,
 eidos,eidos.filter.tile_mean_stddev_normalize,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.filter.tile_mean_stddev_normalize,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.filter.tile_mean_stddev_normalize,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -1335,8 +1337,9 @@ eidos,eidos.frame.luma_difference_rows,scalar,gap,kernel exists (crates/frame/sr
 eidos,eidos.frame.luma_difference_rows,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.frame.luma_difference_rows,x86_sse2,gap,kernel exists (crates/frame/src/pixels/x86_impl/luma_difference_mask.rs) but no test checks it against scalar,
 eidos,eidos.frame.luma_difference_rows,x86_avx2,gap,kernel exists (crates/frame/src/pixels/x86_impl/luma_difference_mask.rs) but no test checks it against scalar,
-eidos,eidos.frame.luma_difference_rows,neon64,untested,no CI run of eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle,a53: 
-eidos,eidos.frame.luma_difference_rows,neon64+dotprod,untested,a55: no CI run of eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle,a55: 
+eidos,eidos.frame.luma_difference_rows,neon64,untested,no CI run of eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle,
+eidos,eidos.frame.luma_difference_rows,neon64[a53],pass,,a53: aarch64-unknown-linux-musl qemu-aarch64
+eidos,eidos.frame.luma_difference_rows,neon64+dotprod[a55],pass,,a55: aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.frame.luma_difference_rows,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar,
 eidos,eidos.frame.luma_difference_rows,rvv,gap,kernel exists (crates/frame/src/window_stats.rs) but no test checks it against scalar,
 eidos,eidos.frame.luma_difference_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
@@ -1404,12 +1407,12 @@ eidos,eidos.frame.speckle_rows,fixed_function,impossible,"no fixed-function unit
 eidos,eidos.frame.speckle_rows,wired,gap,no call sites listed: the kernel may be proven but unused,
 eidos,eidos.frame.vector_layer,scalar,gap,kernel exists (crates/frame/src/vector/array.rs) but no test checks it against scalar,
 eidos,eidos.frame.vector_layer,portable_simd,gap,no portable-SIMD kernel,
-eidos,eidos.frame.vector_layer,x86_sse2,gap,kernel exists (crates/frame/src/vector/x86.rs) but no test checks it against scalar,
-eidos,eidos.frame.vector_layer,x86_avx2,gap,kernel exists (crates/frame/src/vector/x86.rs) but no test checks it against scalar,
+eidos,eidos.frame.vector_layer,x86_sse2,pass,,x86_64-unknown-linux-gnu native
+eidos,eidos.frame.vector_layer,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.frame.vector_layer,x86_avx2+avx512bw,gap,could use avx512bw; no kernel,
-eidos,eidos.frame.vector_layer,neon64,gap,kernel exists (crates/frame/src/vector/neon.rs) but no test checks it against scalar,
+eidos,eidos.frame.vector_layer,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.frame.vector_layer,neon64+sve2,gap,could use sve2; no kernel,
-eidos,eidos.frame.vector_layer,neon32,gap,kernel exists (crates/frame/src/vector/armv7.rs) but no test checks it against scalar,
+eidos,eidos.frame.vector_layer,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.frame.vector_layer,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.frame.vector_layer,gpu,gap,"a WGSL form of the lane traits (bytes packed four to a u32, vec4<u32> registers) so vector-layer kernels compile to shaders",
 eidos,eidos.frame.vector_layer,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
@@ -1742,7 +1745,7 @@ eidos,eidos.mask.apply_luma_arithmetic,x86_sse2,pass,,x86_64-unknown-linux-gnu n
 eidos,eidos.mask.apply_luma_arithmetic,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.apply_luma_arithmetic,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.mask.apply_luma_arithmetic,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.mask.apply_luma_arithmetic,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.mask.apply_luma_arithmetic,rvv,gap,kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar,
 eidos,eidos.mask.apply_luma_arithmetic,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.apply_luma_arithmetic,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.mask.apply_luma_arithmetic,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -1772,7 +1775,7 @@ eidos,eidos.mask.combine,x86_sse2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.combine,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.combine,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.mask.combine,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.mask.combine,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.mask.combine,rvv,gap,kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar,
 eidos,eidos.mask.combine,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.combine,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.mask.combine,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -1902,7 +1905,7 @@ eidos,eidos.mask.downscale,x86_sse2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.downscale,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.downscale,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.mask.downscale,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.mask.downscale,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.mask.downscale,rvv,gap,kernel exists (crates/mask/src/filters/baseline/distance_transform/mod.rs) but no test checks it against scalar,
 eidos,eidos.mask.downscale,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.downscale,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.mask.downscale,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -1972,7 +1975,7 @@ eidos,eidos.mask.hit_or_miss,x86_sse2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.hit_or_miss,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.hit_or_miss,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.mask.hit_or_miss,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.mask.hit_or_miss,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.mask.hit_or_miss,rvv,gap,kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar,
 eidos,eidos.mask.hit_or_miss,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.hit_or_miss,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.mask.hit_or_miss,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -2379,7 +2382,9 @@ eidos,eidos.motion.sparse_lucas_kanade,portable_simd,gap,no portable-SIMD kernel
 eidos,eidos.motion.sparse_lucas_kanade,x86_sse2,gap,kernel exists (crates/motion/src/flow/lucas_kanade/x86.rs) but no test checks it against scalar,
 eidos,eidos.motion.sparse_lucas_kanade,x86_avx2,gap,no X86Avx2 form of the x86 kernel,
 eidos,eidos.motion.sparse_lucas_kanade,x86_avx2+avx512bw,gap,could use avx512bw; no kernel,
-eidos,eidos.motion.sparse_lucas_kanade,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64; a53: aarch64-unknown-linux-musl qemu-aarch64 cpu=cortex-a53; a55: aarch64-unknown-linux-musl qemu-aarch64 cpu=cortex-a55
+eidos,eidos.motion.sparse_lucas_kanade,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
+eidos,eidos.motion.sparse_lucas_kanade,neon64[a53],pass,,a53: aarch64-unknown-linux-musl qemu-aarch64 cpu=cortex-a53
+eidos,eidos.motion.sparse_lucas_kanade,neon64[a55],pass,,a55: aarch64-unknown-linux-musl qemu-aarch64 cpu=cortex-a55
 eidos,eidos.motion.sparse_lucas_kanade,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.motion.sparse_lucas_kanade,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.motion.sparse_lucas_kanade,neon32,gap,no kernel on this backend yet,
@@ -2475,7 +2480,7 @@ eidos,eidos.sampling.sample_grid,x86_sse2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.sampling.sample_grid,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.sampling.sample_grid,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.sampling.sample_grid,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.sampling.sample_grid,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.sampling.sample_grid,rvv,gap,kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar,
 eidos,eidos.sampling.sample_grid,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.sampling.sample_grid,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.sampling.sample_grid,wired,gap,no call sites listed: the kernel may be proven but unused,
@@ -2485,7 +2490,7 @@ eidos,eidos.sampling.sample_grid_direct,x86_sse2,pass,,x86_64-unknown-linux-gnu 
 eidos,eidos.sampling.sample_grid_direct,x86_avx2,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.sampling.sample_grid_direct,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.sampling.sample_grid_direct,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.sampling.sample_grid_direct,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.sampling.sample_grid_direct,rvv,gap,kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar,
 eidos,eidos.sampling.sample_grid_direct,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.sampling.sample_grid_direct,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.sampling.sample_grid_direct,wired,gap,no call sites listed: the kernel may be proven but unused,

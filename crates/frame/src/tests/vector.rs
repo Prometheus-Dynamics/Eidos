@@ -1893,3 +1893,76 @@ fn rvv_lanes_match_the_scalar_arrays() {
         run_all();
     }
 }
+
+/// Every comparison above, in the order the RVV lanes run them: the vector
+/// layer's check on the backend the test's process runs.
+fn vector_layer_checks() -> [fn(); 26] {
+    [
+        every_backend_matches_the_scalar_reference_for_every_operation,
+        dispatch_reports_the_backend_that_ran,
+        every_backend_matches_the_scalar_reference_through_the_integer_tower,
+        every_backend_splits_and_merges_packed_channels,
+        every_backend_matches_the_scalar_reference_for_masks_and_select,
+        every_backend_reverses_lanes,
+        every_backend_loads_and_stores_widened_lanes_in_order,
+        every_backend_matches_the_scalar_reference_for_f32_lanes,
+        every_backend_matches_the_scalar_reference_for_byte_primitives,
+        every_backend_matches_the_scalar_reference_for_16_bit_multiplies,
+        every_backend_reverses_four_byte_groups,
+        every_backend_looks_every_byte_up_in_a_256_entry_table,
+        every_backend_splits_merges_and_pairs_bytes_exactly,
+        every_backend_shifts_16_bit_lanes_logically,
+        every_backend_finds_the_first_non_zero_lane,
+        every_backend_loads_and_stores_widened_floats_in_order,
+        every_backend_fuses_mul_add_and_rounds_half_away_exactly,
+        every_backend_gathers_from_tables_of_every_length,
+        every_backend_gathers_tap_pairs_inside_the_data,
+        every_backend_casts_bytes_to_32_bit_lanes_and_back,
+        every_backend_reverses_three_byte_pixels,
+        every_backend_zips_and_unzips_four_byte_groups,
+        every_backend_transposes_byte_and_quad_tiles,
+        every_backend_transposes_tiles_between_buffers,
+        every_backend_casts_words_to_and_from_bytes,
+        every_backend_shifts_register_pairs_by_whole_lanes,
+    ]
+}
+
+fn run_vector_layer_checks() {
+    for check in vector_layer_checks() {
+        check();
+    }
+}
+
+/// Conformance evidence for the x86 lanes (SSE2 and AVX2, each recorded when
+/// the CPU runs it), the NEON lanes (aarch64 and armv7) and the vector layer.
+#[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
+#[test]
+fn x86_lanes_match_the_scalar_arrays() {
+    crate::accel::conform_all(
+        &[
+            ("eidos.frame.vector_layer", daedalus_accel::Backend::X86Sse2),
+            ("eidos.frame.vector_layer", daedalus_accel::Backend::X86Avx2),
+        ],
+        run_vector_layer_checks,
+    );
+}
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+#[test]
+fn neon_lanes_match_the_scalar_arrays() {
+    crate::accel::conform(
+        "eidos.frame.vector_layer",
+        daedalus_accel::Backend::Neon64,
+        run_vector_layer_checks,
+    );
+}
+
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+#[test]
+fn armv7_lanes_match_the_scalar_arrays() {
+    crate::accel::conform(
+        "eidos.frame.vector_layer",
+        daedalus_accel::Backend::Neon32,
+        run_vector_layer_checks,
+    );
+}

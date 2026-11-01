@@ -294,3 +294,201 @@ unsafe fn column_response_sse2(
     }
     x
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::response::{column_response_scalar, cov_row_scalar};
+
+    /// Three random rows of `width` pixels (`seed` picks the bytes).
+    fn rows(width: usize, seed: u64) -> [Vec<u8>; 3] {
+        let mut state = seed | 1;
+        core::array::from_fn(|_| {
+            (0..width)
+                .map(|_| {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    state as u8
+                })
+                .collect()
+        })
+    }
+
+    /// Doubles with fractions, so the narrowing to `f32` rounds.
+    fn doubles(n: usize, seed: u64) -> Vec<f64> {
+        let mut state = seed | 1;
+        (0..n)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state % 4_000_000) as f64 / 7.0
+            })
+            .collect()
+    }
+
+    /// The derivative kernel writes `1..done`; the scalar tail finishes the
+    /// row, and the whole row equals the scalar row.
+    #[allow(clippy::type_complexity)]
+    fn cov_row_matches_scalar(kernel: &dyn Fn([&[u8]; 3], f32, [&mut [f32]; 3]) -> usize) -> usize {
+        let mut covered = 0;
+        for width in [3usize, 4, 9, 13, 17, 33, 35, 41, 67] {
+            for (seed, scale) in [(1u64, 1.0f32 / 12.0), (2, 0.25), (3, 1.0 / 3.0)] {
+                let data = rows(width, seed * 101 + width as u64);
+                let refs = [&data[0][..], &data[1][..], &data[2][..]];
+                let mut want: [Vec<f32>; 3] = core::array::from_fn(|_| vec![0f32; width]);
+                cov_row_scalar(refs, scale, 0..width, want.each_mut().map(|v| &mut v[..]));
+                // As `cov_row`: column 0 is scalar, the kernel writes from 1.
+                let mut got: [Vec<f32>; 3] = core::array::from_fn(|_| vec![0f32; width]);
+                cov_row_scalar(refs, scale, 0..1, got.each_mut().map(|v| &mut v[..]));
+                let done = kernel(refs, scale, got.each_mut().map(|v| &mut v[..]));
+                assert!(done <= width, "width {width}");
+                covered += done.saturating_sub(1);
+                let tail = done.max(1)..width;
+                cov_row_scalar(refs, scale, tail, got.each_mut().map(|v| &mut v[..]));
+                assert_eq!(got, want, "width {width} seed {seed} done {done}");
+            }
+        }
+        covered
+    }
+
+    #[allow(clippy::type_complexity)]
+    fn column_response_matches_scalar(
+        kernel: &dyn Fn(
+            [&mut [f64]; 3],
+            [&[f64]; 3],
+            [&[f64]; 3],
+            CornerMeasure,
+            &mut [f32],
+        ) -> usize,
+    ) -> usize {
+        let mut covered = 0;
+        for n in [4usize, 7, 8, 9, 12, 17, 33, 41] {
+            for measure in [
+                CornerMeasure::MinEigenValue,
+                CornerMeasure::Harris { k: 0.04 },
+            ] {
+                for seed in 1..4u64 {
+                    let base: [Vec<f64>; 3] = core::array::from_fn(|i| doubles(n, seed + i as u64));
+                    let add: [Vec<f64>; 3] =
+                        core::array::from_fn(|i| doubles(n, 10 + seed + i as u64));
+                    let rem: [Vec<f64>; 3] =
+                        core::array::from_fn(|i| doubles(n, 20 + seed + i as u64));
+                    let (a, r) = (
+                        add.each_ref().map(|v| &v[..]),
+                        rem.each_ref().map(|v| &v[..]),
+                    );
+                    let mut want_sums = base.clone();
+                    let mut want = vec![0f32; n];
+                    let sums = want_sums.each_mut().map(|v| &mut v[..]);
+                    column_response_scalar(sums, a, r, measure, &mut want, 0);
+                    let mut got_sums = base.clone();
+                    let mut got = vec![0f32; n];
+                    let done = kernel(
+                        got_sums.each_mut().map(|v| &mut v[..]),
+                        a,
+                        r,
+                        measure,
+                        &mut got,
+                    );
+                    assert!(done <= n, "n {n}");
+                    covered += done;
+                    let sums = got_sums.each_mut().map(|v| &mut v[..]);
+                    column_response_scalar(sums, a, r, measure, &mut got, done);
+                    assert_eq!(got, want, "n {n} seed {seed} done {done}");
+                    assert_eq!(got_sums, want_sums, "sums n {n} seed {seed}");
+                }
+            }
+        }
+        covered
+    }
+
+    fn avx2_cov_row(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -> usize {
+        // SAFETY: the test checks AVX2 first.
+        unsafe { cov_row_avx2(rows, scale, outputs) }
+    }
+
+    fn sse2_cov_row(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -> usize {
+        // SAFETY: the test checks SSE2 first.
+        unsafe { cov_row_sse2(rows, scale, outputs, 1) }
+    }
+
+    fn avx2_column(
+        sums: [&mut [f64]; 3],
+        added: [&[f64]; 3],
+        removed: [&[f64]; 3],
+        measure: CornerMeasure,
+        dst: &mut [f32],
+    ) -> usize {
+        // SAFETY: the test checks AVX2 first.
+        unsafe { column_response_avx2(sums, added, removed, measure, dst) }
+    }
+
+    fn sse2_column(
+        sums: [&mut [f64]; 3],
+        added: [&[f64]; 3],
+        removed: [&[f64]; 3],
+        measure: CornerMeasure,
+        dst: &mut [f32],
+    ) -> usize {
+        // SAFETY: the test checks SSE2 first.
+        unsafe { column_response_sse2(sums, added, removed, measure, dst) }
+    }
+
+    fn has_avx2() -> bool {
+        eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2)
+    }
+
+    fn has_sse2() -> bool {
+        eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Sse2)
+    }
+
+    #[test]
+    fn avx2_good_features_matches_scalar_cov_row() {
+        if !has_avx2() {
+            return;
+        }
+        crate::accel::conform(
+            "eidos.features.good_features",
+            daedalus_accel::Backend::X86Avx2,
+            || assert!(cov_row_matches_scalar(&avx2_cov_row) > 0),
+        );
+    }
+
+    #[test]
+    fn sse2_good_features_matches_scalar_cov_row() {
+        if !has_sse2() {
+            return;
+        }
+        crate::accel::conform(
+            "eidos.features.good_features",
+            daedalus_accel::Backend::X86Sse2,
+            || assert!(cov_row_matches_scalar(&sse2_cov_row) > 0),
+        );
+    }
+
+    #[test]
+    fn avx2_good_features_matches_scalar_column_response() {
+        if !has_avx2() {
+            return;
+        }
+        crate::accel::conform(
+            "eidos.features.good_features",
+            daedalus_accel::Backend::X86Avx2,
+            || assert!(column_response_matches_scalar(&avx2_column) > 0),
+        );
+    }
+
+    #[test]
+    fn sse2_good_features_matches_scalar_column_response() {
+        if !has_sse2() {
+            return;
+        }
+        crate::accel::conform(
+            "eidos.features.good_features",
+            daedalus_accel::Backend::X86Sse2,
+            || assert!(column_response_matches_scalar(&sse2_column) > 0),
+        );
+    }
+}

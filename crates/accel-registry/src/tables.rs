@@ -235,38 +235,34 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.vector_layer",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/vector/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/vector/x86.rs",
+        "eidos_frame::tests::vector::x86_lanes_match_the_scalar_arrays",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.vector_layer",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/frame/src/vector/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/vector/x86.rs",
+        "eidos_frame::tests::vector::x86_lanes_match_the_scalar_arrays",
     ),
     Kernel::missing(
         "eidos.frame.vector_layer",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.vector_layer",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/frame/src/vector/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/vector/neon.rs",
+        "eidos_frame::tests::vector::neon_lanes_match_the_scalar_arrays",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.vector_layer",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/frame/src/vector/armv7.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/vector/armv7.rs",
+        "eidos_frame::tests::vector::armv7_lanes_match_the_scalar_arrays",
     ),
     Kernel::implemented(
         "eidos.frame.vector_layer",
@@ -961,11 +957,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.color.alpha_premultiply",
         Backend::Rvv,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
-        "eidos_color::rows::packed_rows::pixel_vector::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha",
+        Status::Gap(
+            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.color.alpha_premultiply",
@@ -1015,11 +1012,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::pixel_vector::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.color.alpha_unpremultiply",
         Backend::Rvv,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
-        "eidos_color::rows::packed_rows::pixel_vector::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha",
+        Status::Gap(
+            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.color.alpha_unpremultiply",
@@ -1337,11 +1335,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.color.in_place_channel_swap",
         Backend::Rvv,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
-        "eidos_color::rows::packed_rows::channel_order::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit",
+        Status::Gap(
+            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.color.in_place_channel_swap",
@@ -2017,11 +2016,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/color/src/rows/packed_rows/channel_order.rs",
         "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.color.ycbcr_to_rgb",
         Backend::Rvv,
-        "crates/color/src/rows/packed_rows/channel_order.rs",
-        "eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value",
+        Status::Gap(
+            "kernel exists (crates/color/src/rows/packed_rows/channel_order.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.color.ycbcr_to_rgb",
@@ -3859,11 +3859,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/adjustments/tile_vector.rs",
         "eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.filter.min_max_normalize",
         Backend::Rvv,
-        "crates/filter/src/adjustments/tile_vector.rs",
-        "eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length",
+        Status::Gap(
+            "kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.filter.min_max_normalize",
@@ -4213,11 +4214,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/adjustments/tile_vector.rs",
         "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.filter.tile_mean_gain_map_correction",
         Backend::Rvv,
-        "crates/filter/src/adjustments/tile_vector.rs",
-        "eidos_filter::adjustments::tile_vector::maps_match_their_scalar_forms_on_every_value",
+        Status::Gap(
+            "kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.filter.tile_mean_gain_map_correction",
@@ -4328,11 +4330,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/adjustments/tile_vector.rs",
         "eidos_filter::adjustments::tile_vector::f32_division_truncates_exactly_over_both_domains",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.filter.tile_mean_stddev_normalize",
         Backend::Rvv,
-        "crates/filter/src/adjustments/tile_vector.rs",
-        "eidos_filter::adjustments::tile_vector::f32_division_truncates_exactly_over_both_domains",
+        Status::Gap(
+            "kernel exists (crates/filter/src/adjustments/tile_vector.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.filter.tile_mean_stddev_normalize",
@@ -6899,11 +6902,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
         "eidos_mask::ops::baseline::grayscale_arithmetic::vector_rows_match_the_frame_rows",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.mask.apply_luma_arithmetic",
         Backend::Rvv,
-        "crates/mask/src/ops/baseline/morphology/separable_bytes.rs",
-        "eidos_mask::ops::baseline::grayscale_arithmetic::vector_rows_match_the_frame_rows",
+        Status::Gap(
+            "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.mask.apply_luma_arithmetic",
@@ -8562,11 +8566,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/find_contours/api/raster_boundary/rows.rs",
         "eidos_contour::find_contours::api::raster_boundary::rows::flags_match_scalar_boundary_test",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.contour.raster_boundary_scan",
         Backend::Rvv,
-        "crates/contour/src/find_contours/api/raster_boundary/rows.rs",
-        "eidos_contour::find_contours::api::raster_boundary::rows::flags_match_scalar_boundary_test",
+        Status::Gap(
+            "kernel exists (crates/contour/src/find_contours/api/raster_boundary/rows.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.contour.raster_boundary_scan",
@@ -9257,11 +9262,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/draw/src/pixels/vector.rs",
         "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.draw.overlay_frame_additive",
         Backend::Rvv,
-        "crates/draw/src/pixels/vector.rs",
-        "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
+        Status::Gap(
+            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame_additive",
@@ -9471,11 +9477,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/draw/src/pixels/vector.rs",
         "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.draw.overlay_mask_additive",
         Backend::Rvv,
-        "crates/draw/src/pixels/vector.rs",
-        "eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows",
+        Status::Gap(
+            "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.draw.overlay_mask_additive",
@@ -10830,11 +10837,12 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/vector.rs",
         "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
     ),
-    Kernel::implemented(
+    Kernel::missing(
         "eidos.sampling.sample_grid_direct",
         Backend::Rvv,
-        "crates/sampling/src/luma_sampling/vector.rs",
-        "eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes",
+        Status::Gap(
+            "kernel exists (crates/sampling/src/luma_sampling/vector.rs) but no test checks it against scalar",
+        ),
     ),
     Kernel::missing(
         "eidos.sampling.sample_grid_direct",
@@ -11133,31 +11141,28 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.fast",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/features/src/fast/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/fast/x86.rs",
+        "eidos_features::fast::x86::avx2_fast_matches_scalar_corners_before_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.fast",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/features/src/fast/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/fast/x86.rs",
+        "eidos_features::fast::x86::avx2_fast_matches_scalar_corners_before_tail",
     ),
     Kernel::missing(
         "eidos.features.fast",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.fast",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/features/src/fast/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/fast/neon.rs",
+        "eidos_features::fast::neon::neon_fast_matches_scalar_corners_before_tail",
     ),
     Kernel::missing(
         "eidos.features.fast",
@@ -11188,31 +11193,28 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.good_features",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/response/x86.rs",
+        "eidos_features::response::x86::avx2_good_features_matches_scalar_cov_row",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.good_features",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/response/x86.rs",
+        "eidos_features::response::x86::avx2_good_features_matches_scalar_cov_row",
     ),
     Kernel::missing(
         "eidos.features.good_features",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.good_features",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/features/src/response/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/response/neon.rs",
+        "eidos_features::response::neon::neon_good_features_matches_scalar_cov_row",
     ),
     Kernel::missing(
         "eidos.features.good_features",
@@ -11243,31 +11245,28 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.orb",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/features/src/orb/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/orb/x86.rs",
+        "eidos_features::orb::x86::avx2_orb_matches_scalar_harris_sums",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.orb",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/features/src/orb/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/orb/x86.rs",
+        "eidos_features::orb::x86::avx2_orb_matches_scalar_harris_sums",
     ),
     Kernel::missing(
         "eidos.features.orb",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.orb",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/features/src/orb/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/orb/neon.rs",
+        "eidos_features::orb::neon::neon_orb_matches_scalar_harris_sums",
     ),
     Kernel::missing(
         "eidos.features.orb",
@@ -11298,31 +11297,28 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.brief",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/features/src/orb/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/orb/x86.rs",
+        "eidos_features::orb::x86::avx2_brief_matches_scalar_words",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.brief",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/features/src/orb/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/orb/x86.rs",
+        "eidos_features::orb::x86::avx2_brief_matches_scalar_words",
     ),
     Kernel::missing(
         "eidos.features.brief",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.brief",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/features/src/orb/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/orb/neon.rs",
+        "eidos_features::orb::neon::neon_brief_matches_scalar_words",
     ),
     Kernel::missing(
         "eidos.features.brief",
@@ -11353,31 +11349,28 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.feature_pyramid",
         Backend::X86Avx2,
-        Status::Gap(
-            "kernel exists (crates/features/src/pyramid/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/pyramid/x86.rs",
+        "eidos_features::pyramid::x86::avx2_feature_pyramid_matches_scalar_blur_row",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.feature_pyramid",
         Backend::X86Sse2,
-        Status::Gap(
-            "kernel exists (crates/features/src/pyramid/x86.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/pyramid/x86.rs",
+        "eidos_features::pyramid::x86::avx2_feature_pyramid_matches_scalar_blur_row",
     ),
     Kernel::missing(
         "eidos.features.feature_pyramid",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.feature_pyramid",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/features/src/pyramid/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/features/src/pyramid/neon.rs",
+        "eidos_features::pyramid::neon::neon_feature_pyramid_matches_scalar_blur_row",
     ),
     Kernel::missing(
         "eidos.features.feature_pyramid",
@@ -12239,14 +12232,14 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/pixels/neon_sad.rs",
         "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
     )
-    .with_variant("a53"),
+    .with_core("a53"),
     Kernel::implemented(
         "eidos.frame.luma_difference_rows",
         Backend::Neon64,
         "crates/frame/src/pixels/neon_sad.rs",
         "eidos_frame::pixels::neon_sad::native_sums_match_the_scalar_oracle",
     )
-    .with_variant("a55")
+    .with_core("a55")
     .with_extensions(&[Ext::Dotprod]),
     Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
@@ -12254,28 +12247,28 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/flow/lucas_kanade/inorder.rs",
         "eidos_motion::flow::lucas_kanade::inorder::window_kernels_match_scalar_exactly",
     )
-    .with_variant("a53"),
+    .with_core("a53"),
     Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
         Backend::Neon64,
         "crates/motion/src/flow/lucas_kanade/inorder.rs",
         "eidos_motion::flow::lucas_kanade::inorder::window_kernels_match_scalar_exactly",
     )
-    .with_variant("a55"),
+    .with_core("a55"),
     Kernel::implemented(
         "eidos.features.match",
         Backend::Neon64,
         "crates/features/src/distance/inorder.rs",
         "eidos_features::distance::inorder::hamming_matches_scalar",
     )
-    .with_variant("a53"),
+    .with_core("a53"),
     Kernel::implemented(
         "eidos.features.match",
         Backend::Neon64,
         "crates/features/src/distance/inorder.rs",
         "eidos_features::distance::inorder::hamming_matches_scalar",
     )
-    .with_variant("a55")
+    .with_core("a55")
     .with_extensions(&[Ext::Dotprod]),
 ];
 
@@ -12315,38 +12308,6 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/tsdf_gather_atlas.wgsl",
         reason: "dispatch or helper code of reconstruction.tsdf; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/features/src/fast/neon.rs",
-        reason: "dispatch or helper code of features.detect; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/features/src/fast/x86.rs",
-        reason: "dispatch or helper code of features.detect; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/features/src/orb/neon.rs",
-        reason: "dispatch or helper code of features.detect; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/features/src/orb/x86.rs",
-        reason: "dispatch or helper code of features.detect; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/features/src/pyramid/neon.rs",
-        reason: "dispatch or helper code of features.detect; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/features/src/pyramid/x86.rs",
-        reason: "dispatch or helper code of features.detect; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/features/src/response/neon.rs",
-        reason: "dispatch or helper code of features.detect; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/features/src/response/x86.rs",
-        reason: "dispatch or helper code of features.detect; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/frame/src/arm_core.rs",
@@ -12399,18 +12360,6 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/frame/src/row_kernels/x86.rs",
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/frame/src/vector/armv7.rs",
-        reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/frame/src/vector/neon.rs",
-        reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/frame/src/vector/x86.rs",
-        reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/geometry/src/resize/fast_paths/neon.rs",

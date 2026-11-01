@@ -789,6 +789,9 @@ TABLES = REGISTRY_DIR / "src/tables.rs"
 # of these is a kernel's source or an exemption.
 MARKERS = ("core::arch::", "std::arch::", "#[target_feature", "asm!(", "multiversion!",
            "create_compute_pipeline", "create_render_pipeline", "FragmentPass::new(", "@compute")
+# CPU cores whose variants have their own matrix column (`Kernel::with_core`).
+CORE_VARIANTS = ("a53", "a55")
+
 # GPU variants the conformance harness checks, per op.
 GPU_VARIANTS = {
     "eidos.depth.plane_sweep": ("fragment", "compute", "fragment-lines"),
@@ -927,7 +930,8 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
                 op = f"{REPO}.{fam['crate']}.{opname}"
                 k = (f"Kernel::implemented({rust_str(op)}, Backend::{REGISTRY_BACKEND[v['backend']]}, "
                      f"{rust_str('crates/' + spec)}, {rust_str(test_path('crates/' + v['test']))})"
-                     f".with_variant({rust_str(v['variant'])})")
+                     + (f".with_core({rust_str(v['variant'])})" if v["variant"] in CORE_VARIANTS
+                        else f".with_variant({rust_str(v['variant'])})"))
                 if v.get("extensions"):
                     k += ".with_extensions(&[" + ", ".join("Ext::" + e for e in v["extensions"]) + "])"
                 kernels.append(f"    {k},")

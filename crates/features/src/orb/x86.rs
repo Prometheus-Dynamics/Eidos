@@ -268,3 +268,167 @@ fn ic_moments_avx2(
     };
     (fold(m01), fold(m10))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pyramid::Pyramid;
+    use crate::route::Route;
+    use crate::types::BinaryDescriptors;
+    use crate::{KeyPoint, orb::Sampler};
+    use eidos_frame::BorrowedLuma;
+
+    const BORDER: usize = 32;
+
+    fn has_avx2() -> bool {
+        eidos_core::detected_x86_features().supports(eidos_core::X86Feature::Avx2)
+    }
+
+    /// Random pixels, one level, padded by `BORDER`, smoothed.
+    fn padded_level(width: usize, height: usize, seed: u64) -> Pyramid {
+        let mut state = seed | 1;
+        let pixels: Vec<u8> = (0..width * height)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as u8
+            })
+            .collect();
+        let image = BorrowedLuma::tight_grey(&pixels, width, height).expect("image");
+        let mut pyramid = Pyramid::default();
+        pyramid.build(image, 1, 1.0, BORDER, Route::Scalar);
+        pyramid.smooth(Route::Scalar);
+        pyramid
+    }
+
+    /// The AVX2 Harris sums equal the scalar sums wherever the kernel reads
+    /// in bounds (including the padding), and it reads there at all.
+    #[test]
+    fn avx2_orb_matches_scalar_harris_sums() {
+        if !has_avx2() {
+            return;
+        }
+        crate::accel::conform(
+            "eidos.features.orb",
+            daedalus_accel::Backend::X86Avx2,
+            || {
+                let mut reached = 0;
+                for (width, height) in [(37usize, 21usize), (45, 33), (67, 17)] {
+                    for seed in 1..4u64 {
+                        let pyramid = padded_level(width, height, seed * 13 + width as u64);
+                        let view = pyramid.padded(0);
+                        for y0 in 0..height as isize {
+                            for x0 in 0..width as isize {
+                                if let Some(got) = harris_sums(view, x0, y0) {
+                                    let want = super::super::harris_sums(view, x0, y0);
+                                    assert_eq!(got, want, "{width}x{height} at ({x0}, {y0})");
+                                    reached += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                assert!(reached > 0, "the AVX2 Harris kernel never ran in bounds");
+            },
+        );
+    }
+
+    /// The AVX2 intensity moments equal the scalar moments for every patch
+    /// half-width the kernel takes (up to 15), on and beside the image.
+    #[test]
+    fn avx2_orb_matches_scalar_ic_moments() {
+        if !has_avx2() {
+            return;
+        }
+        crate::accel::conform(
+            "eidos.features.orb",
+            daedalus_accel::Backend::X86Avx2,
+            || {
+                let mut reached = 0;
+                for half in [1usize, 2, 3, 5, 7, 9, 12, 15] {
+                    let umax = super::super::circle_rows(half);
+                    for (width, height) in [(41usize, 27usize), (33, 35)] {
+                        let pyramid = padded_level(width, height, 97 + half as u64);
+                        let view = pyramid.padded(0);
+                        for y in -(half as isize)..(height + half) as isize {
+                            for x in -(half as isize)..(width + half) as isize {
+                                if let Some(got) = ic_moments(view, x, y, &umax, half) {
+                                    let want = super::super::ic_moments(view, x, y, &umax, half);
+                                    assert_eq!(got, want, "half {half} at ({x}, {y})");
+                                    reached += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                assert!(reached > 0, "the AVX2 moments kernel never ran in bounds");
+            },
+        );
+    }
+
+    /// The AVX2 descriptor kernel writes the four words of the scalar
+    /// descriptor (`Sampler::describe` on `Route::Scalar`) for upright (BRIEF)
+    /// and rotated (ORB) tests, on several patch sizes.
+    #[test]
+    fn avx2_brief_matches_scalar_words() {
+        if !has_avx2() {
+            return;
+        }
+        crate::accel::conform(
+            "eidos.features.brief",
+            daedalus_accel::Backend::X86Avx2,
+            || {
+                let pyramid = padded_level(96, 80, 5);
+                let view = pyramid.smoothed_padded(0);
+                let mut described = 0;
+                for patch in [31u32, 15, 9] {
+                    for steered in [false, true] {
+                        let mut sampler = Sampler::new(patch);
+                        let reach = sampler.reach(steered);
+                        let mut k = 0usize;
+                        for x in (20..70).step_by(7) {
+                            for y in (16..60).step_by(9) {
+                                k += 1;
+                                let angle = (k * 37 % 360) as f32;
+                                let keypoint = KeyPoint {
+                                    angle,
+                                    ..KeyPoint::new(x as f32, y as f32, 7.0)
+                                };
+                                let mut scalar = BinaryDescriptors::new(32);
+                                sampler.describe(
+                                    &pyramid,
+                                    &[keypoint],
+                                    &mut scalar,
+                                    steered,
+                                    Route::Scalar,
+                                );
+                                let (a, b) = if steered {
+                                    let rad = angle * (core::f64::consts::PI / 180.0) as f32;
+                                    (f64::from(rad).cos() as f32, f64::from(rad).sin() as f32)
+                                } else {
+                                    (1.0, 0.0)
+                                };
+                                let mut words = [0u64; 4];
+                                let (cx, cy) = (x as isize, y as isize);
+                                let took =
+                                    describe(view, cx, cy, a, b, &sampler.sides, reach, &mut words);
+                                assert!(
+                                    took,
+                                    "the AVX2 descriptor kernel declined patch {patch} at ({x}, {y})"
+                                );
+                                assert_eq!(
+                                    &words[..],
+                                    scalar.row(0),
+                                    "patch {patch} steered {steered} at ({x}, {y})"
+                                );
+                                described += 1;
+                            }
+                        }
+                    }
+                }
+                assert!(described > 0);
+            },
+        );
+    }
+}

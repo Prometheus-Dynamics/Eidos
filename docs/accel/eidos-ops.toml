@@ -529,13 +529,11 @@ x86 = ["color/src/rows/packed_rows/adjust_vector.rs::affine_rows_match_the_scala
 [op_tests."eidos.color.alpha_premultiply"]
 armv7 = ["color/src/rows/packed_rows/pixel_vector.rs::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha"]
 neon = ["color/src/rows/packed_rows/pixel_vector.rs::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha"]
-rvv = ["color/src/rows/packed_rows/pixel_vector.rs::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha"]
 x86 = ["color/src/rows/packed_rows/pixel_vector.rs::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha"]
 
 [op_tests."eidos.color.alpha_unpremultiply"]
 armv7 = ["color/src/rows/packed_rows/pixel_vector.rs::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha"]
 neon = ["color/src/rows/packed_rows/pixel_vector.rs::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha"]
-rvv = ["color/src/rows/packed_rows/pixel_vector.rs::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha"]
 x86 = ["color/src/rows/packed_rows/pixel_vector.rs::vector_unpremultiply_matches_the_scalar_table_for_every_color_and_alpha"]
 
 [op_tests."eidos.color.apply_mask"]
@@ -553,7 +551,6 @@ x86 = ["color/src/rows/packed_rows/channel_order.rs::scalar_channel_order_rows_m
 [op_tests."eidos.color.in_place_channel_swap"]
 armv7 = ["color/src/rows/packed_rows/channel_order.rs::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit"]
 neon = ["color/src/rows/packed_rows/channel_order.rs::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit"]
-rvv = ["color/src/rows/packed_rows/channel_order.rs::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit"]
 x86 = ["color/src/rows/packed_rows/channel_order.rs::scalar_channel_order_rows_match_oracle_at_every_block_tail_and_slice_limit"]
 
 [op_tests."eidos.color.lab_to_rgb"]
@@ -571,7 +568,6 @@ x86 = ["color/src/rows/packed_rows/ycbcr_vector.rs::vector_ycbcr_covers_every_rg
 [op_tests."eidos.color.ycbcr_to_rgb"]
 armv7 = ["color/src/rows/packed_rows/ycbcr_vector.rs::vector_ycbcr_covers_every_rgb_value"]
 neon = ["color/src/rows/packed_rows/ycbcr_vector.rs::vector_ycbcr_covers_every_rgb_value"]
-rvv = ["color/src/rows/packed_rows/ycbcr_vector.rs::vector_ycbcr_covers_every_rgb_value"]
 x86 = ["color/src/rows/packed_rows/ycbcr_vector.rs::vector_ycbcr_covers_every_rgb_value"]
 
 [op_tests."eidos.contour.approximate_douglas_peucker"]
@@ -588,7 +584,6 @@ rvv = ["contour/src/analysis/baseline/geometry_metrics/rvv.rs::path_length_match
 [op_tests."eidos.contour.raster_boundary_scan"]
 armv7 = ["contour/src/find_contours/api/raster_boundary/rows.rs::flags_match_scalar_boundary_test"]
 neon = ["contour/src/find_contours/api/raster_boundary/rows.rs::flags_match_scalar_boundary_test"]
-rvv = ["contour/src/find_contours/api/raster_boundary/rows.rs::flags_match_scalar_boundary_test"]
 x86 = ["contour/src/find_contours/api/raster_boundary/rows.rs::flags_match_scalar_boundary_test"]
 
 [op_tests."eidos.depth.census_transform"]
@@ -606,7 +601,6 @@ x86 = ["draw/src/tests/vector.rs::heat_and_label_maps_match_scalar_pixel_writes"
 [op_tests."eidos.draw.overlay_frame_additive"]
 armv7 = ["draw/src/tests/vector.rs::saturating_add_rows_match_scalar_additive_overlay_rows"]
 neon = ["draw/src/tests/vector.rs::saturating_add_rows_match_scalar_additive_overlay_rows"]
-rvv = ["draw/src/tests/vector.rs::saturating_add_rows_match_scalar_additive_overlay_rows"]
 x86 = ["draw/src/tests/vector.rs::saturating_add_rows_match_scalar_additive_overlay_rows"]
 
 [op_tests."eidos.draw.overlay_mask"]
@@ -618,12 +612,31 @@ x86 = ["draw/src/tests/vector.rs::masked_patterns_match_scalar_mask_kernels"]
 [op_tests."eidos.draw.overlay_mask_additive"]
 armv7 = ["draw/src/tests/vector.rs::saturating_add_rows_match_scalar_additive_overlay_rows"]
 neon = ["draw/src/tests/vector.rs::saturating_add_rows_match_scalar_additive_overlay_rows"]
-rvv = ["draw/src/tests/vector.rs::saturating_add_rows_match_scalar_additive_overlay_rows"]
 x86 = ["draw/src/tests/vector.rs::saturating_add_rows_match_scalar_additive_overlay_rows"]
+
+[op_tests."eidos.features.brief"]
+neon = ["features/src/orb/neon.rs::neon_brief_matches_scalar_words"]
+x86 = ["features/src/orb/x86.rs::avx2_brief_matches_scalar_words"]
+
+[op_tests."eidos.features.fast"]
+neon = ["features/src/fast/neon.rs::neon_fast_matches_scalar_corners_before_tail"]
+x86 = ["features/src/fast/x86.rs::avx2_fast_matches_scalar_corners_before_tail", "features/src/fast/x86.rs::sse2_fast_matches_scalar_corners_before_tail"]
+
+[op_tests."eidos.features.feature_pyramid"]
+neon = ["features/src/pyramid/neon.rs::neon_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/neon.rs::neon_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/neon.rs::neon_feature_pyramid_matches_scalar_resize_levels"]
+x86 = ["features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/x86.rs::sse2_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/x86.rs::sse2_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_resize_levels"]
+
+[op_tests."eidos.features.good_features"]
+neon = ["features/src/response/neon.rs::neon_good_features_matches_scalar_cov_row", "features/src/response/neon.rs::neon_good_features_matches_scalar_column_response"]
+x86 = ["features/src/response/x86.rs::avx2_good_features_matches_scalar_cov_row", "features/src/response/x86.rs::sse2_good_features_matches_scalar_cov_row", "features/src/response/x86.rs::avx2_good_features_matches_scalar_column_response", "features/src/response/x86.rs::sse2_good_features_matches_scalar_column_response"]
 
 [op_tests."eidos.features.match"]
 neon = ["features/src/distance/neon.rs::hamming_default_matches_scalar"]
 x86 = ["features/src/matcher.rs::fused_two_nearest_matches_scalar"]
+
+[op_tests."eidos.features.orb"]
+neon = ["features/src/orb/neon.rs::neon_orb_matches_scalar_harris_sums", "features/src/orb/neon.rs::neon_orb_matches_scalar_ic_moments", "features/src/orb/neon.rs::neon_orb_matches_scalar_rotated_offsets"]
+x86 = ["features/src/orb/x86.rs::avx2_orb_matches_scalar_harris_sums", "features/src/orb/x86.rs::avx2_orb_matches_scalar_ic_moments"]
 
 [op_tests."eidos.filter.apply_lut"]
 armv7 = ["filter/src/adjustments/lut_vector.rs::vector_lookup_matches_the_table_for_every_value_and_tail"]
@@ -660,27 +673,30 @@ x86 = ["filter/src/edges/x86.rs::x86_dog_combine_row_matches_scalar_tail_widths"
 [op_tests."eidos.filter.min_max_normalize"]
 armv7 = ["filter/src/adjustments/baseline/min_max/mod.rs::vector_min_max_matches_the_scalar_scan_at_every_length"]
 neon = ["filter/src/adjustments/baseline/min_max/mod.rs::vector_min_max_matches_the_scalar_scan_at_every_length"]
-rvv = ["filter/src/adjustments/baseline/min_max/mod.rs::vector_min_max_matches_the_scalar_scan_at_every_length"]
 x86 = ["filter/src/adjustments/baseline/min_max/mod.rs::vector_min_max_matches_the_scalar_scan_at_every_length"]
 
 [op_tests."eidos.filter.tile_mean_gain_map_correction"]
 armv7 = ["filter/src/adjustments/tile_vector.rs::maps_match_their_scalar_forms_on_every_value"]
 neon = ["filter/src/adjustments/tile_vector.rs::maps_match_their_scalar_forms_on_every_value"]
-rvv = ["filter/src/adjustments/tile_vector.rs::maps_match_their_scalar_forms_on_every_value"]
 x86 = ["filter/src/adjustments/tile_vector.rs::maps_match_their_scalar_forms_on_every_value"]
 
 [op_tests."eidos.filter.tile_mean_stddev_normalize"]
 armv7 = ["filter/src/adjustments/tile_vector.rs::f32_division_truncates_exactly_over_both_domains"]
 neon = ["filter/src/adjustments/tile_vector.rs::f32_division_truncates_exactly_over_both_domains"]
-rvv = ["filter/src/adjustments/tile_vector.rs::f32_division_truncates_exactly_over_both_domains"]
 x86 = ["filter/src/adjustments/tile_vector.rs::f32_division_truncates_exactly_over_both_domains"]
 
-[op_tests."eidos.frame.vector_layer"]
-rvv = ["frame/src/tests/vector.rs::rvv_lanes_match_the_scalar_arrays"]
+[op_tests."eidos.frame.luma_difference_rows"]
+neon = ["frame/src/pixels/neon_sad.rs::native_sums_match_the_scalar_oracle"]
 
 [op_tests."eidos.frame.speckle_rows"]
 armv7 = ["frame/src/row_kernels/speckle.rs::neon_speckle_pair_matches_oracle"]
 neon = ["frame/src/row_kernels/speckle.rs::neon_speckle_pair_matches_oracle"]
+
+[op_tests."eidos.frame.vector_layer"]
+armv7 = ["frame/src/tests/vector.rs::armv7_lanes_match_the_scalar_arrays"]
+neon = ["frame/src/tests/vector.rs::neon_lanes_match_the_scalar_arrays"]
+rvv = ["frame/src/tests/vector.rs::rvv_lanes_match_the_scalar_arrays"]
+x86 = ["frame/src/tests/vector.rs::x86_lanes_match_the_scalar_arrays"]
 
 [op_tests."eidos.geometry.remap_linear"]
 armv7 = ["geometry/src/warp/fast_paths/neon.rs::neon_linear_fixed_luma_row_matches_scalar_tail_widths"]
@@ -703,7 +719,6 @@ x86 = ["geometry/src/warp/fast_paths/x86.rs::x86_linear_fixed_luma_row_matches_s
 [op_tests."eidos.mask.apply_luma_arithmetic"]
 armv7 = ["mask/src/ops/baseline/grayscale_arithmetic/mod.rs::vector_rows_match_the_frame_rows"]
 neon = ["mask/src/ops/baseline/grayscale_arithmetic/mod.rs::vector_rows_match_the_frame_rows"]
-rvv = ["mask/src/ops/baseline/grayscale_arithmetic/mod.rs::vector_rows_match_the_frame_rows"]
 x86 = ["mask/src/ops/baseline/grayscale_arithmetic/mod.rs::vector_rows_match_the_frame_rows"]
 
 [op_tests."eidos.mask.combine"]
@@ -749,13 +764,9 @@ x86 = ["sampling/src/tests/mod.rs::clamp_bilinear_grids_match_per_point_samples_
 [op_tests."eidos.sampling.sample_grid_direct"]
 armv7 = ["sampling/src/tests/mod.rs::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes"]
 neon = ["sampling/src/tests/mod.rs::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes"]
-rvv = ["sampling/src/tests/mod.rs::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes"]
 x86 = ["sampling/src/tests/mod.rs::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes"]
 
 [op_tests."eidos.scratch.bitset_row_scan"]
 armv7 = ["scratch/src/neon.rs::neon_bitset_row_queries_match_scalar_oracles_for_tail_widths"]
 neon = ["scratch/src/neon.rs::neon_bitset_row_queries_match_scalar_oracles_for_tail_widths"]
 
-
-[op_tests."eidos.frame.luma_difference_rows"]
-neon = ["frame/src/pixels/neon_sad.rs::native_sums_match_the_scalar_oracle"]

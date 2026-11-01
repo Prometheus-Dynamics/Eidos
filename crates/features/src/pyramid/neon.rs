@@ -261,3 +261,134 @@ fn resize_row_neon(
     }
     x
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pyramid::{Pyramid, blur_column_scalar, blur_row_scalar};
+    use crate::route::Route;
+    use eidos_frame::BorrowedLuma;
+
+    fn bytes(n: usize, seed: u64) -> Vec<u8> {
+        let mut state = seed | 1;
+        (0..n)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state as u8
+            })
+            .collect()
+    }
+
+    /// Multiples of a quarter in `[-40, 330)`: ties to round, and values
+    /// past both ends of `u8` to saturate.
+    fn floats(n: usize, seed: u64) -> Vec<f32> {
+        bytes(n * 2, seed)
+            .chunks_exact(2)
+            .map(|p| f32::from(u16::from_le_bytes([p[0], p[1]]) % 1480) * 0.25 - 40.0)
+            .collect()
+    }
+
+    /// The row kernel writes `..done`; the scalar pass finishes the row, and
+    /// the whole row equals the scalar row. Returns the columns written.
+    #[test]
+    fn neon_feature_pyramid_matches_scalar_blur_row() {
+        crate::accel::conform(
+            "eidos.features.feature_pyramid",
+            daedalus_accel::Backend::Neon64,
+            || {
+                let mut covered = 0;
+                for n in [7usize, 9, 16, 17, 31, 33, 65, 70, 130] {
+                    for seed in 1..4u64 {
+                        let src = bytes(n + 6, seed * 7 + n as u64);
+                        let mut want = vec![0f32; n];
+                        blur_row_scalar(&src, &mut want, 0);
+                        let mut got = vec![-1f32; n];
+                        let done = blur_row(&src, &mut got);
+                        assert!(done <= n, "n {n}");
+                        covered += done;
+                        blur_row_scalar(&src, &mut got, done);
+                        assert_eq!(got, want, "n {n} seed {seed} done {done}");
+                    }
+                }
+                assert!(covered > 0, "the NEON row kernel covered no columns");
+            },
+        );
+    }
+
+    #[test]
+    fn neon_feature_pyramid_matches_scalar_blur_column() {
+        crate::accel::conform(
+            "eidos.features.feature_pyramid",
+            daedalus_accel::Backend::Neon64,
+            || {
+                let mut covered = 0;
+                for n in [7usize, 9, 16, 17, 31, 33, 65, 70, 130] {
+                    for seed in 1..4u64 {
+                        let data: Vec<Vec<f32>> = (0..7)
+                            .map(|i| floats(n, seed * 11 + i as u64 + n as u64))
+                            .collect();
+                        let rows: [&[f32]; 7] = core::array::from_fn(|i| &data[i][..]);
+                        let mut want = vec![0u8; n];
+                        blur_column_scalar(&rows, &mut want, 0);
+                        let mut got = vec![0u8; n];
+                        let done = blur_column(&rows, &mut got);
+                        assert!(done <= n, "n {n}");
+                        covered += done;
+                        blur_column_scalar(&rows, &mut got, done);
+                        assert_eq!(got, want, "n {n} seed {seed} done {done}");
+                    }
+                }
+                assert!(covered > 0, "the NEON column kernel covered no columns");
+            },
+        );
+    }
+
+    /// The NEON resize passes (`resize_column`, and `resize_row` over the
+    /// planned blocks) inside `Pyramid::build`: every level's pixels equal
+    /// the scalar build's, at odd widths whose blocks stop early.
+    #[test]
+    fn neon_feature_pyramid_matches_scalar_resize_levels() {
+        crate::accel::conform(
+            "eidos.features.feature_pyramid",
+            daedalus_accel::Backend::Neon64,
+            || {
+                for (w, h) in [
+                    (7usize, 9usize),
+                    (9, 11),
+                    (17, 13),
+                    (31, 12),
+                    (33, 20),
+                    (65, 17),
+                    (97, 23),
+                ] {
+                    let pixels = bytes(w * h, (w * 31 + h) as u64);
+                    let image = BorrowedLuma::tight_grey(&pixels, w, h).expect("image");
+                    for scale in [1.2f32, 1.5, 2.0] {
+                        let mut want = Pyramid::default();
+                        want.build(image, 4, scale, 5, Route::Scalar);
+                        let mut got = Pyramid::default();
+                        got.build(image, 4, scale, 5, Route::Neon);
+                        for level in 0..4 {
+                            let info = want.levels[level];
+                            if info.width == 0 || info.height == 0 {
+                                continue;
+                            }
+                            let (a, b) = (got.padded(level), want.padded(level));
+                            for y in -5..info.height as isize + 5 {
+                                for x in -5..info.width as isize + 5 {
+                                    assert_eq!(
+                                        a.at(x, y),
+                                        b.at(x, y),
+                                        "{w}x{h} scale {scale} level {level} ({x}, {y})"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+        );
+    }
+}

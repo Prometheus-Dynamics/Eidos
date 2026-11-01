@@ -232,3 +232,190 @@ fn rotated_offsets_neon(
         second[t] = round(px * b + py * a) * row + round(px * a - py * b);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::pyramid::Pyramid;
+    use crate::route::Route;
+    use crate::types::BinaryDescriptors;
+    use crate::{KeyPoint, orb::Sampler};
+    use eidos_frame::BorrowedLuma;
+
+    const BORDER: usize = 32;
+
+    fn random(n: usize, seed: u64) -> Vec<u64> {
+        let mut state = seed | 1;
+        (0..n)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state
+            })
+            .collect()
+    }
+
+    /// Random pixels, one level, padded by `BORDER`, smoothed.
+    fn padded_level(width: usize, height: usize, seed: u64) -> Pyramid {
+        let pixels: Vec<u8> = random(width * height, seed)
+            .iter()
+            .map(|&v| v as u8)
+            .collect();
+        let image = BorrowedLuma::tight_grey(&pixels, width, height).expect("image");
+        let mut pyramid = Pyramid::default();
+        pyramid.build(image, 1, 1.0, BORDER, Route::Scalar);
+        pyramid.smooth(Route::Scalar);
+        pyramid
+    }
+
+    #[test]
+    fn neon_orb_matches_scalar_harris_sums() {
+        crate::accel::conform(
+            "eidos.features.orb",
+            daedalus_accel::Backend::Neon64,
+            || {
+                let mut reached = 0;
+                for (width, height) in [(37usize, 21usize), (45, 33), (67, 17)] {
+                    for seed in 1..4u64 {
+                        let pyramid = padded_level(width, height, seed * 13 + width as u64);
+                        let view = pyramid.padded(0);
+                        for y0 in 0..height as isize {
+                            for x0 in 0..width as isize {
+                                if let Some(got) = harris_sums(view, x0, y0) {
+                                    let want = super::super::harris_sums(view, x0, y0);
+                                    assert_eq!(got, want, "{width}x{height} at ({x0}, {y0})");
+                                    reached += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                assert!(reached > 0, "the NEON Harris kernel never ran in bounds");
+            },
+        );
+    }
+
+    #[test]
+    fn neon_orb_matches_scalar_ic_moments() {
+        crate::accel::conform(
+            "eidos.features.orb",
+            daedalus_accel::Backend::Neon64,
+            || {
+                let mut reached = 0;
+                for half in [1usize, 2, 3, 5, 7, 9, 12, 15] {
+                    let umax = super::super::circle_rows(half);
+                    for (width, height) in [(41usize, 27usize), (33, 35)] {
+                        let pyramid = padded_level(width, height, 97 + half as u64);
+                        let view = pyramid.padded(0);
+                        for y in -(half as isize)..(height + half) as isize {
+                            for x in -(half as isize)..(width + half) as isize {
+                                if let Some(got) = ic_moments(view, x, y, &umax, half) {
+                                    let want = super::super::ic_moments(view, x, y, &umax, half);
+                                    assert_eq!(got, want, "half {half} at ({x}, {y})");
+                                    reached += 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                assert!(reached > 0, "the NEON moments kernel never ran in bounds");
+            },
+        );
+    }
+
+    /// The rotated offsets (four tests a step, rounding half to even) equal
+    /// the scalar offsets, on lengths with and without a tail.
+    #[test]
+    fn neon_orb_matches_scalar_rotated_offsets() {
+        crate::accel::conform(
+            "eidos.features.orb",
+            daedalus_accel::Backend::Neon64,
+            || {
+                let row = 97i32;
+                for n in [3usize, 4, 17, 255, 256] {
+                    for deg in [0.0f32, 37.0, 180.0, 291.5] {
+                        let angle = deg * (core::f64::consts::PI / 180.0) as f32;
+                        let (a, b) = (f64::from(angle).cos() as f32, f64::from(angle).sin() as f32);
+                        let sides: [Vec<f32>; 4] = core::array::from_fn(|i| {
+                            random(n, n as u64 * 4 + i as u64)
+                                .iter()
+                                .map(|&v| (v % 3300) as f32 / 100.0 - 16.5)
+                                .collect()
+                        });
+                        let (mut first, mut second) = (vec![i32::MIN; n], vec![i32::MIN; n]);
+                        rotated_offsets(&sides, a, b, row, &mut first, &mut second);
+                        for t in 0..n {
+                            let round = |v: f32| crate::image::round_even(v) as i32;
+                            let (px, py) = (sides[0][t], sides[1][t]);
+                            assert_eq!(
+                                first[t],
+                                round(px * b + py * a) * row + round(px * a - py * b),
+                                "first {t} of {n}"
+                            );
+                            let (px, py) = (sides[2][t], sides[3][t]);
+                            assert_eq!(
+                                second[t],
+                                round(px * b + py * a) * row + round(px * a - py * b),
+                                "second {t} of {n}"
+                            );
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    /// The NEON descriptor path (rotated offsets and the bit tests) writes
+    /// the scalar descriptor words, upright (BRIEF) and rotated (ORB), on
+    /// several patch sizes.
+    #[test]
+    fn neon_brief_matches_scalar_words() {
+        crate::accel::conform(
+            "eidos.features.brief",
+            daedalus_accel::Backend::Neon64,
+            || {
+                let pyramid = padded_level(96, 80, 5);
+                let mut described = 0;
+                for patch in [31u32, 15, 9] {
+                    for steered in [false, true] {
+                        let mut sampler = Sampler::new(patch);
+                        let mut k = 0usize;
+                        for x in (20..70).step_by(7) {
+                            for y in (16..60).step_by(9) {
+                                k += 1;
+                                let keypoint = KeyPoint {
+                                    angle: (k * 37 % 360) as f32,
+                                    ..KeyPoint::new(x as f32, y as f32, 7.0)
+                                };
+                                let mut scalar = BinaryDescriptors::new(32);
+                                sampler.describe(
+                                    &pyramid,
+                                    &[keypoint],
+                                    &mut scalar,
+                                    steered,
+                                    Route::Scalar,
+                                );
+                                let mut neon = BinaryDescriptors::new(32);
+                                sampler.describe(
+                                    &pyramid,
+                                    &[keypoint],
+                                    &mut neon,
+                                    steered,
+                                    Route::Neon,
+                                );
+                                assert_eq!(
+                                    neon.row(0),
+                                    scalar.row(0),
+                                    "patch {patch} steered {steered} at ({x}, {y})"
+                                );
+                                described += 1;
+                            }
+                        }
+                    }
+                }
+                assert!(described > 0);
+            },
+        );
+    }
+}
