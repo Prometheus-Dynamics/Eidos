@@ -1114,6 +1114,10 @@ pub struct DenseMapper {
     /// Milliseconds the mesh load blocked on its readback since the last
     /// push's report.
     load_wait_ms: f64,
+    /// The last frame's time and the frame period seen (ms, 0 until two
+    /// frames came), for the GPU's keyframe spacing.
+    last_t_ns: Option<i64>,
+    frame_ms: f64,
 }
 
 /// A submap's frame and pose. `anchor` is the submap's local frame: its
@@ -1337,6 +1341,8 @@ impl DenseMapper {
             gpu_readback: crate::gpu::Readback::new(),
             gpu_ms: 0.0,
             load_wait_ms: 0.0,
+            last_t_ns: None,
+            frame_ms: 0.0,
         })
     }
 
@@ -1448,7 +1454,27 @@ impl DenseMapper {
     /// (`key_every` at least).
     fn spacing_for(&self, cost_ms: f64) -> u64 {
         let every = u64::from(self.config.key_every);
-        ((cost_ms / self.budget_ms()).ceil() as u64).max(every)
+        ((cost_ms / self.budget_ms()).ceil() as u64)
+            .max(every)
+            .max(self.gpu_spacing())
+    }
+
+    /// On the GPU, the frames its last keyframe took from the sweep's
+    /// submission to ready plus the last volume update's GPU time: the node
+    /// then accepts keyframes no faster than the GPU finishes them, rather
+    /// than by the vision core's small share of the work (0 on the CPU, before
+    /// a GPU keyframe is measured, or with `EIDOS_GPU_SPACING=0`).
+    fn gpu_spacing(&self) -> u64 {
+        #[cfg(feature = "gpu")]
+        if self.gpu.is_some()
+            && self.gpu_ms > 0.0
+            && self.frame_ms > 0.0
+            && crate::gpu::gpu_spacing()
+        {
+            let update = self.gpu_tsdf.as_ref().map_or(0.0, |t| t.gpu_ms());
+            return ((self.gpu_ms + update) / self.frame_ms).ceil() as u64;
+        }
+        0
     }
 
     /// The spacing now (`spacing_for` of the measured cost); `key_every`
@@ -1544,6 +1570,12 @@ impl DenseMapper {
     ) -> Result<PushReport, String> {
         let frame = self.frames;
         self.frames += 1;
+        if let Some(last) = self.last_t_ns
+            && t_ns > last
+        {
+            self.frame_ms = (t_ns - last) as f64 / 1e6;
+        }
+        self.last_t_ns = Some(t_ns);
         let mut buffer = self.spare.pop().unwrap_or_default();
         halve(
             grey.data(),

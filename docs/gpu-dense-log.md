@@ -31,6 +31,8 @@ shows on the desktop before the board.
 | 3+4 | 3 / 6 | 40 / 56 | 3.37 / 5.63 | 1.16 | kernel costs cut; two 43 ms first-use ticks |
 | 5 | 3 / 6 | 40 / 43 | 3.70, 3.02 / 8.36, 6.99 | — | memory hints and piecewise reads fixed the 43 ms ticks |
 | 6 | 3 / 1 | 40 / 45 | 3.6, 3.2 / 7.0, 5.9 | — | regression: the warm-up's blank sweep restarted forever; fixed in 6b |
+| 7 | — / — | — / 51 | — / 10.4 | — | first-use costs located; the touch changed little |
+| 9 | 3 / 6 | 40 / 46 | 3.66 / 7.24 | 1.198 | separable box kept; pack 16 1.56x slower on V3D, off |
 
 ## M1 + M2: the sweep and the TSDF on the GPU
 
@@ -331,7 +333,15 @@ packing, the aggregation.
   - `gpu/throttle_ab.sh` uses 500 (about a V3D distance pass).
   - On the throttled run the GPU node completes 9 keyframes in 700 frames; tick p99 6.7 ms. Its
     late frames come from the warm-up's first ticks (shader compiles).
-- **CM5:** pending.
+- **CM5** (v3d10, 700 frames real time, warm cache; late frames by the old count, see the audit):
+  - pack off: keyframes 3 / 6 (CPU / GPU), late frames 40 / 46, tick p99 3.66 / 7.24 ms;
+  - pack 16: 6 keyframes, 55 late frames, tick p99 6.77 ms;
+  - profile, ms per keyframe: separable box 52.0 against the one-pass box's 76.7 (sweep 1198 against
+    1224); pack 16 distance 782.5 against 319.7 and aggregate 617 against 521 (sweep 1866, 1.56x
+    slower). Likely V3D's tile buffer and bandwidth: a 16-byte texel per cell quadruples the bytes
+    each fragment writes.
+  - Verdict: separable box kept as the default; pack 16 stays behind its flag, off on V3D; pages
+    neutral (still ~11 ms a page, see the audit), kept.
 
 ## Round 10: packed i16 sums in the line aggregation
 
@@ -343,5 +353,175 @@ packing, the aggregation.
 - **x86:** the same depth and a byte-identical mesh (300 frames); conformance cell
   `gpu-fragment-lines-sums16`. Aggregate 29.1 → 30.6 ms with lines on RADV, where the kernel is
   bound by latency, not traffic.
-- **CM5:** pending; the aggregation is the largest V3D stage (~490 ms) and nearly fixed across
-  radii.
+- **CM5:** not run (the addendum missed the v3d10 slot); on the next slot with the audit binaries.
+
+## Audit (round 11): allocations, copies, the bench metric, the V3D sweep
+
+Instrumented with `EIDOS_GPU_AUDIT=1` (every buffer and texture the GPU dense code makes, its wall
+time and the allocator blocks it adds; every upload and readback per site), `EIDOS_GPU_TIMELINE=1`
+(wall time of every submission, poll result and wait), the CPU sweep's time per stage
+(`PlaneSweep::stage_ms`) and `gpu_probe --mode audit` (allocation, readback, upload, fragment
+bandwidth and ALU per device). x86 runs: core 10, RADV (RX 6800 XT) and lavapipe; the throttled runs
+use `EIDOS_GPU_THROTTLE=500`. Raw data in the session's `gpu/audit/`.
+
+### A. Where the ~11 ms allocations go
+
+Paths (Daedalus 335ffbb, wgpu 30.0.1, gpu-allocator 0.28.0):
+- `GpuDevice::persistent` (`crates/daedalus/src/gpu/device.rs:97`) is `GpuStorage::new`, a plain
+  `create_buffer` with `mapped_at_creation: false` (Daedalus `shader/gpu_storage.rs:81`). The sweep's
+  `Grown::get` (`gpu/sweep.rs:356`) grows with `ensure_size`, another fresh `create_buffer`
+  (`gpu_storage.rs:160`); `Tex::get` (`gpu/sweep.rs:392`) is `GpuTexture::new`. wgpu clears each of
+  them lazily, on the first submission that uses them.
+- wgpu-hal allocates every buffer and texture through gpu-allocator, `GpuAllocatorManaged`
+  (wgpu-hal `vulkan/device.rs:1035`, `:1195`). With the `MemoryUsage` hints (Daedalus's default on
+  integrated GPUs) its device blocks start at 8 MiB and double per block up to 64 MiB (wgpu-hal
+  `lib.rs:451`, gpu-allocator `lib.rs:424`). A resource larger than the current block size gets a
+  block of its own, sized to the resource (`vulkan/mod.rs:485`); a smaller one that does not fit
+  makes a new block of the current block size. Either way there is one `vkAllocateMemory` (and, on
+  V3D, where every memory type is host-visible, a `vkMapMemory` of the whole block).
+- The readback staging buffers are a per-`GpuStorage` ring (`gpu_storage.rs:40`): the first read
+  of each storage makes one. The pipeline cache adds no allocation per tick.
+
+Measured (`gpu_probe --mode audit`, median of 5):
+
+| | RADV create | RADV first use | lavapipe create | lavapipe first use |
+|---|---|---|---|---|
+| `new` 16 MiB | 0.018 ms | 0.095 ms | 0.035 ms | 19.7 ms (zero-fill) |
+| `new` 32 MiB | 0.016 ms | 0.184 ms | 0.030 ms | 33.2 ms |
+| `new_uninit` 16 MiB | 0.016 ms | 0.097 ms | 0.017 ms | 4.8 ms |
+| texture rgba8 16 MiB | 0.040 ms | 0.094 ms | 0.030 ms | 11.0 ms (clear) |
+
+On the desktop the cost is the first use's zero-fill, size-proportional (lavapipe: ~1.2 ms per
+MiB). Daedalus measured V3D: `vkAllocateMemory` ~0.35 ms per MiB of block (16 MiB ~6 ms) plus the
+first-use clear (2.3 ms per 16 MiB). So the "fixed" 11 ms is one new allocator block of 16-64 MiB
+(the block, not the resource, sets the size, which is why a 4 MiB page and a 24.6 MB buffer cost the
+same) plus its clear. The board entry below measures it in our own trace (`create` and `first use`
+lines, with the allocator's blocks before and after each creation).
+
+### B. Steady state allocations
+
+The node bench's `audit` block counts every Eidos-side creation, and those after the warm-up
+(`gpu::creates_after_warm`). RADV, 700 frames real time: 202 creations, **134 after the warm-up**:
+- volume pages: 26 pages of 5 resources each (the 4 MiB atlas, the update and copy rects, the slot
+  visits, a uniform), made ahead on spare ticks (`dense.rs:1680` `reserve_ahead`,
+  `gpu/tsdf.rs:363` `new_page`);
+- the TSDF scratch atlas grown to 32 MiB inside an update (`gpu/tsdf.rs:793`);
+- the sweep's per-family grid textures (`gpu/sweep.rs:2406`, 16-1652 KB, re-made when the grid's
+  rows change), camera uniforms (`gpu/sweep.rs:2292`), and rects lists grown by powers of two
+  (`gpu/sweep.rs:2549`).
+None is in the 2 ms budget's way on RADV (all under 0.02 ms); on V3D each new block is several ms.
+
+### C. Copies
+
+Per keyframe on RADV (11 keyframes, 700 frames; bytes from the audit's per-site sums):
+
+| copy | sites | per keyframe | x86 CPU ms (whole run) |
+|---|---|---|---|
+| readback: GPU copy to staging, map, copy out | mesh loads (`dense.rs:918` `GpuLoad::issue` → `gpu/tsdf.rs` `read_entries`), depth (`gpu/sweep.rs`), TSDF gather | 16.0 MB (176 MB in all, 667 reads) | 25.1 start + copy out |
+| GPU copy, cost texture to buffer | `gpu/sweep.rs:2918`, a family's cost atlas for the line aggregation | 12.5 MB | 0.05 (GPU time) |
+| `write_texture` | greys (`sweep.rs:2220`), bands (`:2524`), grids (`:2628`, `:2718`: 1.6 MB a family) | 3.4 MB | 9.3 |
+| `write_buffer` | rays (`sweep.rs:1342`, once), params, TSDF image (`tsdf.rs:498`, 512 KB), greys (`:523`), visits, bounds, slots and rects (`tsdf.rs:847-865`), lists (`tsdf.rs:1040`) | 1.2 MB | 12.4 |
+
+Per frame there is no GPU copy: the node halves each frame on the CPU and keeps the halves; a
+keyframe uploads its reference and neighbours (3 x 256 KB). The heavy traffic is the **mesh load**
+(the GPU volume's updated blocks read back into the CPU volume for meshing, 16 MB per keyframe)
+and the **cost atlas copy** (fragment form: texture to buffer for the compute aggregation). On a UMA
+board both are pure overhead.
+
+Zero-copy plan, against Daedalus 335ffbb:
+- **Readbacks the CPU parses** (mesh loads, depth, gather): `GpuStorage::new_host_cached`, written
+  by the GPU and read with `read_mapped`: no staging copy, no map. RADV: 16 MiB 2.4 ms against 5.7
+  (staging) and 738 ms from uncached host memory (`new_host_mapped`), so never host-mapped for
+  reads. lavapipe: 2.9 against 8.6 ms.
+- **Small per-keyframe uploads** (params, camera, grids, visits, rects, the TSDF image and
+  greys): `new_host_mapped` + `write_mapped` (RADV 16 MiB 1.7 against 6.0 ms; lavapipe 2.8
+  against 15.7 ms). Ring them per in-flight keyframe so the CPU never writes a range the GPU reads.
+- **Buffers the GPU fully writes first** (sums, path values, costs, the gather): `new_uninit`.
+- **The cost atlas copy:** render the cost into a storage buffer the aggregation reads, or read the
+  texture in the aggregation; either removes 12.5 MB per keyframe.
+- **Frames** (`GpuFrameImports::import`): little to win here. The sweep reads half-size greys of a
+  window of frames, not the camera's frame; importing each frame would need a GPU halving pass and
+  a GPU ring of half-size frames, and holding leases across a keyframe's window would starve the
+  camera's pool. The CPU halves every frame anyway (it keeps them for keyframe selection and the
+  volume's greys). Design: import the keyframe's own frame only, halve it on the GPU into the
+  reference slot, keep the copy path for neighbours and for frames without a dmabuf. The bench's
+  raw file has no dmabuf; it could feed one through `/dev/udmabuf` on a memfd (present on this box,
+  group kvm), not yet done.
+
+### D. The bench metric
+
+`late_frames` counted every tick that started over a frame late, including the 40 flush-tail ticks
+after the stream's last (flush) tick. Now (`dense_map_node_bench`):
+- `live` covers the live frames (every input frame before the last): tick p50/p99/max, ticks over
+  4, 6 and 8.33 ms, late frames, keyframes submitted and processed, depth and mesh outputs
+  delivered and per second of wall time, depth latency in ticks (p50/p99/max), the queues at the
+  end; `tick_ms_p99` is the live frames' (`tick_ms_p99_all` keeps the old one);
+- `flush_tick` breaks the last tick down (sweep, fill, integrate, mesh, GPU wait, what was queued);
+- the ticks CSV adds `start_late_ms`, `outside_ms`, `queued_sweeps`, `queued_integrations`,
+  `mesh_pending`, `wait_ms`, `depth`.
+- `outside_ms` is ~3 ms per tick on x86 (p50 3.0-3.5, p99 3.7-8.1): the bench's `grey_frame`
+  builds a new `FrameFixture` per frame. That is the bench's cost, not the node's, but it shares
+  the core; the next step reuses a pool of frames.
+
+x86, 700 frames real time, live frames only:
+
+| | CPU | GPU RADV | CPU (thr. run) | GPU RADV throttled 500 |
+|---|---|---|---|---|
+| keyframes submitted / processed | 6 / 4 | 11 / 4 | 5 / 3 | 14 / 4 |
+| depth delivered (per s) | 2 (0.34) | 2 (0.34) | 2 (0.34) | 2 (0.34) |
+| depth latency p50 / max, ticks | 178 / 181 | 224 / 299 | 218 / 262 | 269 / 404 |
+| ticks over 4 / 6 / 8.33 ms | 7 / 2 / 1 | 10 / 1 / 0 | 9 / 1 / 0 | 5 / 0 / 0 |
+| tick p99, ms | 3.95 | 4.15 | 4.31 | 3.70 |
+| late frames | 0 | 0 | 9 | 0 |
+| flush tick: ms (waiting on the GPU), keyframes run | 310 (0), 2 | 467 (133), 7 | 441 (0), 2 | 3540 (2974), 10 |
+
+(The throttled pair ran while a CI build loaded the other cores.)
+
+**The deferral HeliOS spotted is the spacing rule.** `DenseMapper::spacing_for`
+(`dense.rs:1449`) spaces keyframes by the measured CPU work per keyframe over the budget. On the
+GPU that work is ~10 ms, so the node accepts a keyframe every 6 posed frames while the GPU finishes
+one per 1.4 s on V3D: the queue grows (up to 9 sweeps on the throttled run), latency grows, and the
+flush tick does the rest. Fix: on the GPU, space by the GPU's own submit-to-ready time plus the
+update's as well (`gpu_spacing`, `EIDOS_GPU_SPACING=0` turns it off), so the node accepts only
+what the GPU can deliver. Throttled RADV: submitted 14 → 11, processed 4, latency p50 269 → 264
+ticks, flush 3540 → 2936 ms. Not the bottleneck on x86, because:
+
+**What actually holds the GPU path's delivered work is the mesh load.** Live ticks with work, 700
+frames (sweep / fill / integrate / mesh): GPU throttled 148 / 25 / 25 / **366** ticks; CPU 378 / 19
+/ 128 / 58. The GPU node spends 366 ticks (305 ms) reading the GPU volume's updated blocks back
+into the CPU volume for the mesher, 64 blocks a tick, and a mesh job holds keyframes back until it
+is done. On V3D each piece is also a staging copy and a map. Fixes, in order: read the volume from
+a host-cached buffer (`new_host_cached`, `read_mapped`: no copy, RADV 2.4 ms per 16 MiB) in pieces
+sized by time rather than 64 blocks; let keyframes' sweeps run while a mesh load is in progress
+(the load only needs the volume not to change, and the sweep does not touch it).
+
+### E. Why a V3D sweep takes 1.2 s
+
+- **Timeline** (RADV throttled, replay, per keyframe): 7 submissions within the first 44 ms, then
+  288-300 ms from the last submission to ready, with the GPU profile summing to 355 ms. The GPU is
+  busy from the first submission to ready; there are no idle gaps waiting on the CPU or the tick
+  cadence. On V3D the round-9 profile sums to 1198 ms against ~1.2 s submit to ready: the same
+  picture, so the 1.2 s is GPU execution, not stalls, copies or sync. The TSDF update shares the
+  queue (164-240 ms), serially.
+- **Per pass bound:** the board entry runs `gpu_probe --mode audit` (fragment read+write bandwidth
+  for rgba8 and rgba32uint, an integer ALU loop) to set V3D's measured peaks against each pass's
+  bytes and operations. Estimates until then: V3D 7.1 has 12 QPUs at ~960 MHz, 4 physical lanes
+  each, so ~46 G 32-bit integer ops/s for the whole GPU, and LPDDR4X shared with the CPU. One A76
+  core with NEON does 32 byte-lane operations per cycle (two 128-bit pipes) at 2.4 GHz, ~77 G
+  byte ops/s, and the census and its Hamming distances are byte work (`CNT`). So on the census
+  passes one A76 core has more usable throughput than the whole V3D in 32-bit lanes.
+- **CPU sweep per stage** (x86, 120 frames, ms per keyframe, median): coarse 8.7, reference 0.4,
+  prologue 1.9, planes (warp, census distance, box) 116.4, aggregate 15.9, pick 5.8, output 1.6
+  (sweep 166). V3D: warp+distance+box 479, aggregate 521, coarse 99, pick 38. The A76 numbers come
+  from the board entry; with the A76 at ~3x the x86 per core, V3D's cost passes are ~1.4x an A76
+  core and its aggregation ~10x.
+- **Cadence:** V3D needs ~1.4 s of GPU per keyframe (sweep 1.2 + update 0.16-0.24), so at most
+  ~0.7 keyframes/s (one per ~170 frames at 120 fps). The CPU path does 407 + 122 ms of CPU per
+  keyframe at 2 ms per 8.33 ms tick: ~2.2 s, 0.45 keyframes/s (observed 3 in 700 frames). For 1
+  keyframe/s the GPU's total must be under 1 s: the aggregation 521 → ~150 ms alone does it. For 2
+  keyframes/s (0.5 s), aggregate + distance (841 ms) must fall to ~150 ms, a 5.6x cut.
+- **Verdict (pending the board's peaks):** the sweep's gap to the CPU is GPU execution, not stalls
+  or copies. Zero copies and no stalls remove the mesh-load and cost-atlas traffic and the
+  allocation spikes, which matter for the tick tail, but cannot make the V3D sweep faster than its
+  passes. The GPU can still win on delivered work per second because it runs beside the core, but
+  only if the node stops accepting keyframes faster than the GPU finishes them.

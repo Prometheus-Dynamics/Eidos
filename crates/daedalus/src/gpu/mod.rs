@@ -36,6 +36,14 @@ pub(crate) fn warm_dry() -> bool {
     std::env::var("EIDOS_GPU_WARM_DRY").is_ok_and(|v| v == "1")
 }
 
+/// Whether the GPU node spaces keyframes by the GPU's own time per keyframe
+/// too (`EIDOS_GPU_SPACING=0` keeps the vision core's cost alone; on by
+/// default).
+pub(crate) fn gpu_spacing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("EIDOS_GPU_SPACING").map_or(true, |v| v != "0"))
+}
+
 /// Experiment flag (round 11): whether the warm-up runs its blank update
 /// (a small patch of a full-size image through the walk, the upload and
 /// the submit), so the first real update's first-use costs land on an
