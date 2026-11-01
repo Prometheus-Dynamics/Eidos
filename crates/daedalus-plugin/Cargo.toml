@@ -27,6 +27,7 @@ default = []
 rayon = ["eidos-daedalus/rayon"]
 simd = ["eidos-daedalus/simd"]
 neon = ["eidos-daedalus/neon"]
+rvv = ["simd", "eidos-daedalus/rvv"]
 x86 = ["eidos-daedalus/x86"]
 stage-timing = ["eidos-daedalus/stage-timing"]
 

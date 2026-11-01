@@ -27,6 +27,7 @@ metrics = ["eidos-core/metrics"]
 rayon = ["std", "eidos-frame/rayon"]
 simd = ["eidos-frame/simd"]
 neon = ["eidos-frame/neon"]
+rvv = ["simd", "eidos-frame/rvv"]
 x86 = ["eidos-frame/x86"]
 
 [lints.rust]

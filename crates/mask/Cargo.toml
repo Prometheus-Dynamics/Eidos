@@ -36,7 +36,7 @@ stage-timing = ["threshold-substage-timing"]
 rayon = ["std", "dep:rayon", "eidos-frame/rayon"]
 simd = ["eidos-frame/simd"]
 neon = ["eidos-frame/neon", "eidos-scratch/neon"]
-rvv = ["eidos-frame/rvv"]
+rvv = ["simd", "eidos-frame/rvv"]
 x86 = ["eidos-frame/x86", "eidos-scratch/x86"]
 
 [lints.rust]

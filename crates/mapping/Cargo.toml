@@ -33,6 +33,13 @@ neon = [
     "eidos-features/neon",
     "eidos-motion/neon",
 ]
+rvv = [
+    "simd",
+    "eidos-aruco/rvv",
+    "eidos-detectors/rvv",
+    "eidos-features/rvv",
+    "eidos-motion/rvv",
+]
 x86 = [
     "eidos-aruco/x86",
     "eidos-detectors/x86",

@@ -104,6 +104,23 @@ neon = [
     "eidos-reconstruction/neon",
     "eidos-sampling/neon",
 ]
+rvv = [
+    "simd",
+    "eidos-aruco/rvv",
+    "eidos-color/rvv",
+    "eidos-contour/rvv",
+    "eidos-detectors/rvv",
+    "eidos-draw/rvv",
+    "eidos-features/rvv",
+    "eidos-filter/rvv",
+    "eidos-frame/rvv",
+    "eidos-geometry/rvv",
+    "eidos-mask/rvv",
+    "eidos-depth/rvv",
+    "eidos-motion/rvv",
+    "eidos-reconstruction/rvv",
+    "eidos-sampling/rvv",
+]
 x86 = [
     "eidos-aruco/x86",
     "eidos-color/x86",

@@ -25,6 +25,7 @@ std = ["eidos-calibration/std", "eidos-core/std", "eidos-frame?/std"]
 simd = ["dep:eidos-frame", "eidos-frame/simd"]
 x86 = ["dep:eidos-frame", "eidos-frame/x86"]
 neon = ["dep:eidos-frame", "eidos-frame/neon"]
+rvv = ["simd", "dep:eidos-frame", "eidos-frame/rvv"]
 
 [lints.rust]
 # `deny`, not the workspace's `forbid`: the allocation-counting test installs

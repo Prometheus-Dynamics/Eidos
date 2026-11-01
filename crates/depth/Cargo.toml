@@ -26,6 +26,7 @@ std = ["eidos-calibration/std", "eidos-core/std", "eidos-frame/std"]
 simd = ["eidos-frame/simd"]
 x86 = ["eidos-frame/x86"]
 neon = ["eidos-frame/neon"]
+rvv = ["simd", "eidos-frame/rvv"]
 
 # The workspace lints, with `unsafe_code` at deny rather than forbid: the
 # steady-state allocation test installs a counting global allocator.

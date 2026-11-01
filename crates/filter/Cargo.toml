@@ -27,6 +27,7 @@ metrics = ["eidos-core/metrics"]
 rayon = ["std", "dep:rayon", "eidos-frame/rayon"]
 simd = ["eidos-frame/simd", "eidos-sampling/simd"]
 neon = ["eidos-frame/neon", "eidos-sampling/neon", "eidos-scratch/neon"]
+rvv = ["simd", "eidos-frame/rvv", "eidos-sampling/rvv"]
 x86 = ["eidos-frame/x86", "eidos-sampling/x86", "eidos-scratch/x86"]
 
 [lints.rust]
