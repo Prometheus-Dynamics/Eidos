@@ -267,26 +267,63 @@ mod tests {
 
     #[test]
     fn vector_blend_rows_match_the_scalar_rules_for_every_tail_and_edge_value() {
-        for width in (0..70).chain([257, 1000]) {
-            for seed in 0..3usize {
-                let row = |k: usize| -> Vec<u8> {
-                    (0..width)
-                        .map(|x| match seed {
-                            0 => (x * (31 + 17 * k) + k * 7 + width) as u8,
-                            1 => [0u8, 255][(x + k) % 2],
-                            _ => [0u8, 255, 1, 254, 128][(x * (k + 1)) % 5],
-                        })
-                        .collect()
-                };
-                let (a, b, c) = (row(0), row(1), row(2));
-                for mode in MODES {
-                    let mut dst = vec![0xA5; width];
-                    blend_gaussian_3x3_row([&a, &b, &c], &mut dst, mode);
-                    let expected: Vec<u8> =
-                        (0..width).map(|x| scalar([&a, &b, &c], x, mode)).collect();
-                    assert_eq!(dst, expected, "width={width} seed={seed}");
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.high_boost_sharpen",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.high_boost_sharpen",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.high_boost_sharpen",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.high_boost_sharpen",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.high_boost_sharpen",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                ("eidos.filter.unsharp_mask", daedalus_accel::Backend::Neon32),
+                ("eidos.filter.unsharp_mask", daedalus_accel::Backend::Rvv),
+                ("eidos.filter.unsharp_mask", daedalus_accel::Backend::Neon64),
+                (
+                    "eidos.filter.unsharp_mask",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.unsharp_mask",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for width in (0..70).chain([257, 1000]) {
+                    for seed in 0..3usize {
+                        let row = |k: usize| -> Vec<u8> {
+                            (0..width)
+                                .map(|x| match seed {
+                                    0 => (x * (31 + 17 * k) + k * 7 + width) as u8,
+                                    1 => [0u8, 255][(x + k) % 2],
+                                    _ => [0u8, 255, 1, 254, 128][(x * (k + 1)) % 5],
+                                })
+                                .collect()
+                        };
+                        let (a, b, c) = (row(0), row(1), row(2));
+                        for mode in MODES {
+                            let mut dst = vec![0xA5; width];
+                            blend_gaussian_3x3_row([&a, &b, &c], &mut dst, mode);
+                            let expected: Vec<u8> =
+                                (0..width).map(|x| scalar([&a, &b, &c], x, mode)).collect();
+                            assert_eq!(dst, expected, "width={width} seed={seed}");
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 }

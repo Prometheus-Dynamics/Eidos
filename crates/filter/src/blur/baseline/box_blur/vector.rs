@@ -447,13 +447,24 @@ mod tests {
 
     #[test]
     fn ring_rows_match_the_scalar_rows_at_every_width_and_extreme() {
-        ring_rows_match::<5>(
-            super::super::horizontal_box_5tap_clamp_row,
-            super::super::box_5tap_vertical_row,
-        );
-        ring_rows_match::<7>(
-            super::super::horizontal_box_7tap_clamp_row,
-            super::super::box_7tap_output_row,
+        crate::accel::conform_all(
+            &[
+                ("eidos.filter.blur_box", daedalus_accel::Backend::Neon32),
+                ("eidos.filter.blur_box", daedalus_accel::Backend::Rvv),
+                ("eidos.filter.blur_box", daedalus_accel::Backend::Neon64),
+                ("eidos.filter.blur_box", daedalus_accel::Backend::X86Avx2),
+                ("eidos.filter.blur_box", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                ring_rows_match::<5>(
+                    super::super::horizontal_box_5tap_clamp_row,
+                    super::super::box_5tap_vertical_row,
+                );
+                ring_rows_match::<7>(
+                    super::super::horizontal_box_7tap_clamp_row,
+                    super::super::box_7tap_output_row,
+                );
+            },
         );
     }
     #[test]

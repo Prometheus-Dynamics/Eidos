@@ -160,118 +160,170 @@ mod tests {
 
     #[test]
     fn yuyv_interiors_match_the_scalar_f32_sum_for_every_tail() {
-        let kernels: [(usize, usize, usize, Vec<f32>, f32, f32); 3] = [
-            (
-                3,
-                3,
-                1,
-                vec![0.1, 0.2, 0.1, 0.2, 0.4, 0.2, 0.1, 0.2, 0.1],
-                1.0,
-                0.0,
-            ),
-            (3, 3, 1, vec![1.0 / 9.0; 9], 1.0, -3.5),
-            (3, 1, 2, vec![-1.5, 2.25, 0.5], 0.75, 127.5),
-        ];
-        for (width_k, height_k, anchor_x, kernel, scale, offset) in kernels {
-            let config = F32KernelConfig {
-                kernel,
-                width: width_k,
-                height: height_k,
-                anchor_x,
-                anchor_y: 0,
-                scale,
-                offset,
-                border: BorderMode::Clamp,
-            };
-            for width in (0..70).chain([257, 1000]) {
-                // Luma per row, interleaved with chroma bytes into YUYV rows.
-                let luma: Vec<Vec<u8>> = (0..height_k)
-                    .map(|k| {
-                        (0..width)
-                            .map(|x| match (x + k) % 7 {
-                                0 => 0,
-                                1 => 255,
-                                _ => (x * 37 + k * 11 + width) as u8,
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.convolve_luma_f32",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.convolve_luma_f32",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.convolve_luma_f32",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.convolve_luma_f32",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.convolve_luma_f32",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let kernels: [(usize, usize, usize, Vec<f32>, f32, f32); 3] = [
+                    (
+                        3,
+                        3,
+                        1,
+                        vec![0.1, 0.2, 0.1, 0.2, 0.4, 0.2, 0.1, 0.2, 0.1],
+                        1.0,
+                        0.0,
+                    ),
+                    (3, 3, 1, vec![1.0 / 9.0; 9], 1.0, -3.5),
+                    (3, 1, 2, vec![-1.5, 2.25, 0.5], 0.75, 127.5),
+                ];
+                for (width_k, height_k, anchor_x, kernel, scale, offset) in kernels {
+                    let config = F32KernelConfig {
+                        kernel,
+                        width: width_k,
+                        height: height_k,
+                        anchor_x,
+                        anchor_y: 0,
+                        scale,
+                        offset,
+                        border: BorderMode::Clamp,
+                    };
+                    for width in (0..70).chain([257, 1000]) {
+                        // Luma per row, interleaved with chroma bytes into YUYV rows.
+                        let luma: Vec<Vec<u8>> = (0..height_k)
+                            .map(|k| {
+                                (0..width)
+                                    .map(|x| match (x + k) % 7 {
+                                        0 => 0,
+                                        1 => 255,
+                                        _ => (x * 37 + k * 11 + width) as u8,
+                                    })
+                                    .collect()
                             })
-                            .collect()
-                    })
-                    .collect();
-                let yuyv: Vec<Vec<u8>> = luma
-                    .iter()
-                    .map(|row| {
-                        (0..2 * width)
-                            .map(|i| {
-                                if i % 2 == 0 {
-                                    row[i / 2]
-                                } else {
-                                    (i * 29) as u8
-                                }
+                            .collect();
+                        let yuyv: Vec<Vec<u8>> = luma
+                            .iter()
+                            .map(|row| {
+                                (0..2 * width)
+                                    .map(|i| {
+                                        if i % 2 == 0 {
+                                            row[i / 2]
+                                        } else {
+                                            (i * 29) as u8
+                                        }
+                                    })
+                                    .collect()
                             })
-                            .collect()
-                    })
-                    .collect();
-                let views: Vec<&[u8]> = yuyv.iter().map(Vec::as_slice).collect();
-                let mut dst = vec![0xA5; width];
-                let interior = convolve_f32_interior_yuyv(&config, &views, &mut dst);
-                for x in interior {
-                    assert_eq!(dst[x], scalar(&config, &luma, x), "width={width} x={x}");
+                            .collect();
+                        let views: Vec<&[u8]> = yuyv.iter().map(Vec::as_slice).collect();
+                        let mut dst = vec![0xA5; width];
+                        let interior = convolve_f32_interior_yuyv(&config, &views, &mut dst);
+                        for x in interior {
+                            assert_eq!(dst[x], scalar(&config, &luma, x), "width={width} x={x}");
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 
     #[test]
     fn vector_interiors_match_the_scalar_f32_sum_for_every_tail() {
-        let kernels: [(usize, usize, usize, Vec<f32>, f32, f32); 4] = [
-            (
-                3,
-                3,
-                1,
-                vec![0.1, 0.2, 0.1, 0.2, 0.4, 0.2, 0.1, 0.2, 0.1],
-                1.0,
-                0.0,
-            ),
-            (3, 1, 2, vec![-1.5, 2.25, 0.5], 0.75, 127.5),
-            (
-                5,
-                2,
-                0,
-                (0..10).map(|i| (i as f32 - 4.5) * 0.37).collect(),
-                1.3,
-                -0.5,
-            ),
-            (1, 1, 0, vec![1.0], 1.0, 0.5),
-        ];
-        for (width_k, height_k, anchor_x, kernel, scale, offset) in kernels {
-            let config = F32KernelConfig {
-                kernel,
-                width: width_k,
-                height: height_k,
-                anchor_x,
-                anchor_y: 0,
-                scale,
-                offset,
-                border: BorderMode::Clamp,
-            };
-            for width in (0..70).chain([257, 1000]) {
-                let rows: Vec<Vec<u8>> = (0..height_k)
-                    .map(|k| {
-                        (0..width)
-                            .map(|x| match (x + k) % 7 {
-                                0 => 0,
-                                1 => 255,
-                                _ => (x * 37 + k * 11 + width) as u8,
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.convolve_luma_f32",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.convolve_luma_f32",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.convolve_luma_f32",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.convolve_luma_f32",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.convolve_luma_f32",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let kernels: [(usize, usize, usize, Vec<f32>, f32, f32); 4] = [
+                    (
+                        3,
+                        3,
+                        1,
+                        vec![0.1, 0.2, 0.1, 0.2, 0.4, 0.2, 0.1, 0.2, 0.1],
+                        1.0,
+                        0.0,
+                    ),
+                    (3, 1, 2, vec![-1.5, 2.25, 0.5], 0.75, 127.5),
+                    (
+                        5,
+                        2,
+                        0,
+                        (0..10).map(|i| (i as f32 - 4.5) * 0.37).collect(),
+                        1.3,
+                        -0.5,
+                    ),
+                    (1, 1, 0, vec![1.0], 1.0, 0.5),
+                ];
+                for (width_k, height_k, anchor_x, kernel, scale, offset) in kernels {
+                    let config = F32KernelConfig {
+                        kernel,
+                        width: width_k,
+                        height: height_k,
+                        anchor_x,
+                        anchor_y: 0,
+                        scale,
+                        offset,
+                        border: BorderMode::Clamp,
+                    };
+                    for width in (0..70).chain([257, 1000]) {
+                        let rows: Vec<Vec<u8>> = (0..height_k)
+                            .map(|k| {
+                                (0..width)
+                                    .map(|x| match (x + k) % 7 {
+                                        0 => 0,
+                                        1 => 255,
+                                        _ => (x * 37 + k * 11 + width) as u8,
+                                    })
+                                    .collect()
                             })
-                            .collect()
-                    })
-                    .collect();
-                let views: Vec<&[u8]> = rows.iter().map(Vec::as_slice).collect();
-                let mut dst = vec![0xA5; width];
-                let interior = convolve_f32_interior(&config, &views, &mut dst);
-                for x in interior {
-                    assert_eq!(dst[x], scalar(&config, &rows, x), "width={width} x={x}");
+                            .collect();
+                        let views: Vec<&[u8]> = rows.iter().map(Vec::as_slice).collect();
+                        let mut dst = vec![0xA5; width];
+                        let interior = convolve_f32_interior(&config, &views, &mut dst);
+                        for x in interior {
+                            assert_eq!(dst[x], scalar(&config, &rows, x), "width={width} x={x}");
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 }

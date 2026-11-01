@@ -248,46 +248,57 @@ mod tests {
     /// chunk tail, on noise and on the byte extremes.
     #[test]
     fn median_rows_and_frames_match_the_sorting_oracle() {
-        let widths = (1..=70).chain([511, 512, 513, 514, 1023, 1025, 1030, 1920]);
-        for width in widths {
-            for height in [1, 2, 3, 5] {
-                for pattern in 0..4u32 {
-                    let src: Vec<u8> = (0..width * height)
-                        .map(|i| match pattern {
-                            0 => ((i as u32).wrapping_mul(2_654_435_761) >> 13) as u8,
-                            1 => 0,
-                            2 => 255,
-                            _ => {
-                                if (i * 7 + i / width) % 3 == 0 {
-                                    255
-                                } else {
-                                    0
-                                }
+        crate::accel::conform_all(
+            &[
+                ("eidos.filter.blur_median", daedalus_accel::Backend::Neon32),
+                ("eidos.filter.blur_median", daedalus_accel::Backend::Rvv),
+                ("eidos.filter.blur_median", daedalus_accel::Backend::Neon64),
+                ("eidos.filter.blur_median", daedalus_accel::Backend::X86Avx2),
+                ("eidos.filter.blur_median", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                let widths = (1..=70).chain([511, 512, 513, 514, 1023, 1025, 1030, 1920]);
+                for width in widths {
+                    for height in [1, 2, 3, 5] {
+                        for pattern in 0..4u32 {
+                            let src: Vec<u8> = (0..width * height)
+                                .map(|i| match pattern {
+                                    0 => ((i as u32).wrapping_mul(2_654_435_761) >> 13) as u8,
+                                    1 => 0,
+                                    2 => 255,
+                                    _ => {
+                                        if (i * 7 + i / width) % 3 == 0 {
+                                            255
+                                        } else {
+                                            0
+                                        }
+                                    }
+                                })
+                                .collect();
+                            let expected = oracle(&src, width, height);
+                            let mut frame = vec![0xA5; width * height];
+                            median_3x3_frame_vector(&src, &mut frame, width);
+                            assert_eq!(frame, expected, "frame {width}x{height} pattern {pattern}");
+                            let mut rows = vec![0xA5; width * height + 3];
+                            for y in 0..height {
+                                let row = |yy: usize| &src[yy * width..][..width];
+                                median_3x3_row_vector(
+                                    [
+                                        row(y.saturating_sub(1)),
+                                        row(y),
+                                        row((y + 1).min(height - 1)),
+                                    ],
+                                    width,
+                                    &mut rows[y * width..],
+                                );
                             }
-                        })
-                        .collect();
-                    let expected = oracle(&src, width, height);
-                    let mut frame = vec![0xA5; width * height];
-                    median_3x3_frame_vector(&src, &mut frame, width);
-                    assert_eq!(frame, expected, "frame {width}x{height} pattern {pattern}");
-                    let mut rows = vec![0xA5; width * height + 3];
-                    for y in 0..height {
-                        let row = |yy: usize| &src[yy * width..][..width];
-                        median_3x3_row_vector(
-                            [
-                                row(y.saturating_sub(1)),
-                                row(y),
-                                row((y + 1).min(height - 1)),
-                            ],
-                            width,
-                            &mut rows[y * width..],
-                        );
+                            assert_eq!(&rows[..width * height], expected, "rows {width}x{height}");
+                            assert_eq!(&rows[width * height..], [0xA5; 3]);
+                        }
                     }
-                    assert_eq!(&rows[..width * height], expected, "rows {width}x{height}");
-                    assert_eq!(&rows[width * height..], [0xA5; 3]);
                 }
-            }
-        }
+            },
+        );
     }
 
     /// Lanes against the frame rows on a 1080p frame, interleaved; minimums

@@ -75,79 +75,132 @@ fn sizes(format: FixtureFormat) -> impl Iterator<Item = (usize, usize)> {
 
 #[test]
 fn row_ring_normalize_matches_the_window_formula_for_every_layout() {
-    for format in [
-        FixtureFormat::R8,
-        FixtureFormat::Nv12,
-        FixtureFormat::Yuyv,
-        FixtureFormat::Rgb3,
-        FixtureFormat::Bgra,
-    ] {
-        for (width, height) in sizes(format) {
-            let size = FixtureSize {
-                width: width as u32,
-                height: height as u32,
-            };
-            for radius in [0, 1, 3, 8] {
-                for (index, (mean, stddev, min)) in PARAMS.into_iter().enumerate() {
-                    let mut src = FrameFixture::new(size).format(format).build().expect("src");
-                    fill(&mut src, radius + index);
-                    let mut dst = LumaFrame::from_frame_unchecked(
-                        FrameFixture::new(size).build().expect("dst"),
-                    );
-                    RowRingMeanStddevNormalize::new(RowRingMeanStddevNormalizeConfig {
-                        radius,
-                        target_mean: mean,
-                        target_stddev: stddev,
-                        min_stddev: min,
-                    })
-                    .apply(FrameToFrameArgs {
-                        src: &src,
-                        dst: &mut dst,
-                    })
-                    .expect("row ring");
-                    assert_eq!(
-                        luma_of(dst.as_frame()),
-                        reference(&luma_of(&src), radius, mean, stddev, min),
-                        "{format:?} {width}x{height} r{radius} {mean}/{stddev}/{min}"
-                    );
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.filter.row_ring_mean_stddev_normalize",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.filter.row_ring_mean_stddev_normalize",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.filter.row_ring_mean_stddev_normalize",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.filter.row_ring_mean_stddev_normalize",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.filter.row_ring_mean_stddev_normalize",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            for format in [
+                FixtureFormat::R8,
+                FixtureFormat::Nv12,
+                FixtureFormat::Yuyv,
+                FixtureFormat::Rgb3,
+                FixtureFormat::Bgra,
+            ] {
+                for (width, height) in sizes(format) {
+                    let size = FixtureSize {
+                        width: width as u32,
+                        height: height as u32,
+                    };
+                    for radius in [0, 1, 3, 8] {
+                        for (index, (mean, stddev, min)) in PARAMS.into_iter().enumerate() {
+                            let mut src =
+                                FrameFixture::new(size).format(format).build().expect("src");
+                            fill(&mut src, radius + index);
+                            let mut dst = LumaFrame::from_frame_unchecked(
+                                FrameFixture::new(size).build().expect("dst"),
+                            );
+                            RowRingMeanStddevNormalize::new(RowRingMeanStddevNormalizeConfig {
+                                radius,
+                                target_mean: mean,
+                                target_stddev: stddev,
+                                min_stddev: min,
+                            })
+                            .apply(FrameToFrameArgs {
+                                src: &src,
+                                dst: &mut dst,
+                            })
+                            .expect("row ring");
+                            assert_eq!(
+                                luma_of(dst.as_frame()),
+                                reference(&luma_of(&src), radius, mean, stddev, min),
+                                "{format:?} {width}x{height} r{radius} {mean}/{stddev}/{min}"
+                            );
+                        }
+                    }
                 }
             }
-        }
-    }
+        },
+    );
 }
 
 #[test]
 fn integral_normalize_matches_the_window_formula() {
-    for (width, height) in sizes(FixtureFormat::R8) {
-        let size = FixtureSize {
-            width: width as u32,
-            height: height as u32,
-        };
-        for radius in [0, 1, 3, 8] {
-            for (index, (mean, stddev, min)) in PARAMS.into_iter().enumerate() {
-                let mut frame = FrameFixture::new(size)
-                    .stride_padding(3)
-                    .build()
-                    .expect("frame");
-                fill(&mut frame, radius + index);
-                let expected = reference(&luma_of(&frame), radius, mean, stddev, min);
-                let mut frame = LumaFrame::from_frame_unchecked(frame);
-                IntegralMeanStddevNormalize::new(IntegralMeanStddevNormalizeConfig {
-                    radius,
-                    target_mean: mean,
-                    target_stddev: stddev,
-                    min_stddev: min,
-                })
-                .apply(LumaInPlaceArgs { frame: &mut frame })
-                .expect("integral");
-                assert_eq!(
-                    luma_of(frame.as_frame()),
-                    expected,
-                    "{width}x{height} r{radius} {mean}/{stddev}/{min}"
-                );
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.filter.integral_mean_stddev_normalize",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.filter.integral_mean_stddev_normalize",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.filter.integral_mean_stddev_normalize",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.filter.integral_mean_stddev_normalize",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.filter.integral_mean_stddev_normalize",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            for (width, height) in sizes(FixtureFormat::R8) {
+                let size = FixtureSize {
+                    width: width as u32,
+                    height: height as u32,
+                };
+                for radius in [0, 1, 3, 8] {
+                    for (index, (mean, stddev, min)) in PARAMS.into_iter().enumerate() {
+                        let mut frame = FrameFixture::new(size)
+                            .stride_padding(3)
+                            .build()
+                            .expect("frame");
+                        fill(&mut frame, radius + index);
+                        let expected = reference(&luma_of(&frame), radius, mean, stddev, min);
+                        let mut frame = LumaFrame::from_frame_unchecked(frame);
+                        IntegralMeanStddevNormalize::new(IntegralMeanStddevNormalizeConfig {
+                            radius,
+                            target_mean: mean,
+                            target_stddev: stddev,
+                            min_stddev: min,
+                        })
+                        .apply(LumaInPlaceArgs { frame: &mut frame })
+                        .expect("integral");
+                        assert_eq!(
+                            luma_of(frame.as_frame()),
+                            expected,
+                            "{width}x{height} r{radius} {mean}/{stddev}/{min}"
+                        );
+                    }
+                }
             }
-        }
-    }
+        },
+    );
 }
 
 #[test]

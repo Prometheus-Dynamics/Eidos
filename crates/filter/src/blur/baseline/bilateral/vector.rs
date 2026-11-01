@@ -259,89 +259,116 @@ mod tests {
     /// tail width.
     #[test]
     fn interior_row_matches_scalar_rows_for_every_support_and_width() {
-        let configs = [(1.5, 16.0), (0.6, 3.0), (50.0, 2000.0)];
-        for (spatial_sigma, range_sigma) in configs {
-            for spatial_support in [
-                BilateralSpatialSupport::Disc,
-                BilateralSpatialSupport::Square,
-            ] {
-                let config = BilateralConfig {
-                    radius: 1,
-                    spatial_sigma,
-                    range_sigma,
-                    border: BorderMode::Clamp,
-                    spatial_support,
-                };
-                let fixed = weights_for(config);
-                let table = |start: usize| -> &[u32; 256] {
-                    fixed[start..start + 256].try_into().expect("table")
-                };
-                let weights = if spatial_support == BilateralSpatialSupport::Disc {
-                    Bilateral3x3Weights {
-                        corner: None,
-                        side: table(0),
-                        center: fixed[256],
-                    }
-                } else {
-                    Bilateral3x3Weights {
-                        corner: Some(table(0)),
-                        side: table(256),
-                        center: fixed[512],
-                    }
-                };
-                for width in (0..=70usize).chain([131, 260]) {
-                    for pattern in 0..3usize {
-                        let rows: Vec<Vec<u8>> = (0..3)
-                            .map(|r| {
-                                (0..width)
-                                    .map(|x| match pattern {
-                                        0 => {
-                                            ((x * 97 + r * 131 + width).wrapping_mul(2_654_435_761)
-                                                >> 11)
-                                                as u8
-                                        }
-                                        1 => {
-                                            if (x + r) % 2 == 0 {
-                                                255
-                                            } else {
-                                                0
-                                            }
-                                        }
-                                        _ => 250 + ((x + r) % 6) as u8,
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.filter_bilateral",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.filter_bilateral",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.filter_bilateral",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.filter_bilateral",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.filter_bilateral",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let configs = [(1.5, 16.0), (0.6, 3.0), (50.0, 2000.0)];
+                for (spatial_sigma, range_sigma) in configs {
+                    for spatial_support in [
+                        BilateralSpatialSupport::Disc,
+                        BilateralSpatialSupport::Square,
+                    ] {
+                        let config = BilateralConfig {
+                            radius: 1,
+                            spatial_sigma,
+                            range_sigma,
+                            border: BorderMode::Clamp,
+                            spatial_support,
+                        };
+                        let fixed = weights_for(config);
+                        let table = |start: usize| -> &[u32; 256] {
+                            fixed[start..start + 256].try_into().expect("table")
+                        };
+                        let weights = if spatial_support == BilateralSpatialSupport::Disc {
+                            Bilateral3x3Weights {
+                                corner: None,
+                                side: table(0),
+                                center: fixed[256],
+                            }
+                        } else {
+                            Bilateral3x3Weights {
+                                corner: Some(table(0)),
+                                side: table(256),
+                                center: fixed[512],
+                            }
+                        };
+                        for width in (0..=70usize).chain([131, 260]) {
+                            for pattern in 0..3usize {
+                                let rows: Vec<Vec<u8>> = (0..3)
+                                    .map(|r| {
+                                        (0..width)
+                                            .map(|x| match pattern {
+                                                0 => {
+                                                    ((x * 97 + r * 131 + width)
+                                                        .wrapping_mul(2_654_435_761)
+                                                        >> 11)
+                                                        as u8
+                                                }
+                                                1 => {
+                                                    if (x + r) % 2 == 0 {
+                                                        255
+                                                    } else {
+                                                        0
+                                                    }
+                                                }
+                                                _ => 250 + ((x + r) % 6) as u8,
+                                            })
+                                            .collect()
                                     })
-                                    .collect()
-                            })
-                            .collect();
-                        let [a, b, c] = [&rows[0][..], &rows[1][..], &rows[2][..]];
-                        let mut expected = vec![0xA5u8; width];
-                        match weights.corner {
-                            None => ScalarBilateral3x3::disc_interior_row(
-                                a,
-                                b,
-                                c,
-                                &mut expected,
-                                weights.side,
-                                weights.center,
-                            ),
-                            Some(corner) => ScalarBilateral3x3::square_interior_row(
-                                a,
-                                b,
-                                c,
-                                &mut expected,
-                                corner,
-                                weights.side,
-                                weights.center,
-                            ),
+                                    .collect();
+                                let [a, b, c] = [&rows[0][..], &rows[1][..], &rows[2][..]];
+                                let mut expected = vec![0xA5u8; width];
+                                match weights.corner {
+                                    None => ScalarBilateral3x3::disc_interior_row(
+                                        a,
+                                        b,
+                                        c,
+                                        &mut expected,
+                                        weights.side,
+                                        weights.center,
+                                    ),
+                                    Some(corner) => ScalarBilateral3x3::square_interior_row(
+                                        a,
+                                        b,
+                                        c,
+                                        &mut expected,
+                                        corner,
+                                        weights.side,
+                                        weights.center,
+                                    ),
+                                }
+                                let mut actual = vec![0xA5u8; width];
+                                bilateral_3x3_interior_row_vector([a, b, c], &mut actual, weights);
+                                assert_eq!(
+                                    actual, expected,
+                                    "{spatial_support:?} sigma {spatial_sigma}/{range_sigma} width {width} pattern {pattern}"
+                                );
+                            }
                         }
-                        let mut actual = vec![0xA5u8; width];
-                        bilateral_3x3_interior_row_vector([a, b, c], &mut actual, weights);
-                        assert_eq!(
-                            actual, expected,
-                            "{spatial_support:?} sigma {spatial_sigma}/{range_sigma} width {width} pattern {pattern}"
-                        );
                     }
                 }
-            }
-        }
+            },
+        );
     }
 }

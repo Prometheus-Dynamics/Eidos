@@ -41,55 +41,88 @@ fn run_gradient(
 /// derived layouts match the orientation of their materialized luma.
 #[test]
 fn gradient_output_matches_oracles_for_every_layout_and_width() {
-    for config in [
-        EdgeConfig::sobel(),
-        EdgeConfig::prewitt(),
-        EdgeConfig::scharr(),
-    ] {
-        for width in gradient_widths() {
-            for format in LAYOUTS {
-                if format == FixtureFormat::Nv12 && width % 2 == 1 {
-                    continue;
-                }
-                let height = if format == FixtureFormat::Nv12 {
-                    2 + width % 4
-                } else {
-                    1 + width % 4
-                };
-                let src = FrameFixture::new(FixtureSize {
-                    width: width as u32,
-                    height: height as u32,
-                })
-                .format(format)
-                .stride_padding(7)
-                .pattern(FixturePattern::DeterministicNoise {
-                    seed: 0x6AD0_0000 ^ (width * 31 + format as usize * 7) as u32,
-                    low: 0,
-                    high: 255,
-                })
-                .build()
-                .expect("gradient source");
-                let luma = materialized_luma_bytes(&src);
-                let (magnitude, orientation, backend) = run_gradient(&src, config, width, height);
-                let context = format!("{:?} {format:?} {width}x{height}", config.kernel);
-                assert_eq!(
-                    magnitude,
-                    edge_kernel_oracle(&luma, width, height, config.kernel),
-                    "{context}"
-                );
-                let reference = luma_src(width as u32, height as u32, 0, &luma);
-                let (_, native_orientation, _) = run_gradient(&reference, config, width, height);
-                assert_eq!(orientation, native_orientation, "{context}");
-                if crate::edges::vector_layer_gradients() {
-                    assert_eq!(
-                        backend,
-                        expected_lane_rows_backend(width, 1, width.saturating_sub(1)),
-                        "{context}"
-                    );
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.filter.compute_gradient",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.filter.compute_gradient",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.filter.compute_gradient",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.filter.compute_gradient",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.filter.compute_gradient",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            ("eidos.filter.canny", daedalus_accel::Backend::Neon32),
+            ("eidos.filter.canny", daedalus_accel::Backend::Rvv),
+            ("eidos.filter.canny", daedalus_accel::Backend::Neon64),
+            ("eidos.filter.canny", daedalus_accel::Backend::X86Avx2),
+            ("eidos.filter.canny", daedalus_accel::Backend::X86Sse2),
+        ],
+        || {
+            for config in [
+                EdgeConfig::sobel(),
+                EdgeConfig::prewitt(),
+                EdgeConfig::scharr(),
+            ] {
+                for width in gradient_widths() {
+                    for format in LAYOUTS {
+                        if format == FixtureFormat::Nv12 && width % 2 == 1 {
+                            continue;
+                        }
+                        let height = if format == FixtureFormat::Nv12 {
+                            2 + width % 4
+                        } else {
+                            1 + width % 4
+                        };
+                        let src = FrameFixture::new(FixtureSize {
+                            width: width as u32,
+                            height: height as u32,
+                        })
+                        .format(format)
+                        .stride_padding(7)
+                        .pattern(FixturePattern::DeterministicNoise {
+                            seed: 0x6AD0_0000 ^ (width * 31 + format as usize * 7) as u32,
+                            low: 0,
+                            high: 255,
+                        })
+                        .build()
+                        .expect("gradient source");
+                        let luma = materialized_luma_bytes(&src);
+                        let (magnitude, orientation, backend) =
+                            run_gradient(&src, config, width, height);
+                        let context = format!("{:?} {format:?} {width}x{height}", config.kernel);
+                        assert_eq!(
+                            magnitude,
+                            edge_kernel_oracle(&luma, width, height, config.kernel),
+                            "{context}"
+                        );
+                        let reference = luma_src(width as u32, height as u32, 0, &luma);
+                        let (_, native_orientation, _) =
+                            run_gradient(&reference, config, width, height);
+                        assert_eq!(orientation, native_orientation, "{context}");
+                        if crate::edges::vector_layer_gradients() {
+                            assert_eq!(
+                                backend,
+                                expected_lane_rows_backend(width, 1, width.saturating_sub(1)),
+                                "{context}"
+                            );
+                        }
+                    }
                 }
             }
-        }
-    }
+        },
+    );
 }
 
 /// Every magnitude extreme: flat, full-range steps and alternating columns.

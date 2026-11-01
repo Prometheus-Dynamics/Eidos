@@ -250,6 +250,46 @@ mod tests {
         crate::accel::conform_all(
             &[
                 (
+                    "eidos.filter.tile_mean_stddev_fixed_point_normalize",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.tile_mean_stddev_fixed_point_normalize",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.tile_mean_stddev_fixed_point_normalize",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.tile_mean_stddev_fixed_point_normalize",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.tile_mean_stddev_fixed_point_normalize",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.filter.tile_percentile_contrast_stretch",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.tile_percentile_contrast_stretch",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.tile_percentile_contrast_stretch",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.tile_percentile_contrast_stretch",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.tile_percentile_contrast_stretch",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
                     "eidos.filter.tile_mean_gain_map_correction",
                     daedalus_accel::Backend::Neon32,
                 ),

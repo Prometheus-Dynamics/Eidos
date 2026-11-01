@@ -148,40 +148,67 @@ mod tests {
     /// zeros and NaN, against the scalar pass at every tail width.
     #[test]
     fn output_row_matches_scalar_pass_at_boundaries_and_tails() {
-        let specials = [
-            (0.0, 0.0),
-            (0.0, 0.5),
-            (0.0, 0.499_999_97),
-            (0.0, -0.4),
-            (0.0, -0.0),
-            (0.0, 254.5),
-            (0.0, 255.499_98),
-            (0.0, 255.5),
-            (0.0, 300.0),
-            (1.0, 0.5),
-            (0.5, 0.25),
-            (f32::NAN, 1.0),
-            (0.999_999_94, 127.5),
-            (0.1, -30.0),
-        ];
-        for width in (0..=70usize).chain([131, 257]) {
-            let src: Vec<u8> = (0..width).map(|x| (x * 83 + width) as u8).collect();
-            let (a, b): (Vec<f32>, Vec<f32>) = (0..width)
-                .map(|x| {
-                    if x % 3 == 0 {
-                        specials[(x / 3 + width) % specials.len()]
-                    } else {
-                        let seed = (x.wrapping_mul(2_654_435_761).wrapping_add(width)) as u32;
-                        ((seed % 1000) as f32 / 999.0, (seed >> 10) as f32 % 256.0)
-                    }
-                })
-                .unzip();
-            let expected: Vec<u8> = (0..width)
-                .map(|x| guided_output_pixel(src[x], a[x], b[x]))
-                .collect();
-            let mut actual = vec![0xA5; width];
-            guided_output_row(&src, &a, &b, &mut actual);
-            assert_eq!(actual, expected, "width {width}");
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.filter_fast_guided",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.filter.filter_fast_guided",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.filter.filter_fast_guided",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.filter_fast_guided",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.filter_fast_guided",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                let specials = [
+                    (0.0, 0.0),
+                    (0.0, 0.5),
+                    (0.0, 0.499_999_97),
+                    (0.0, -0.4),
+                    (0.0, -0.0),
+                    (0.0, 254.5),
+                    (0.0, 255.499_98),
+                    (0.0, 255.5),
+                    (0.0, 300.0),
+                    (1.0, 0.5),
+                    (0.5, 0.25),
+                    (f32::NAN, 1.0),
+                    (0.999_999_94, 127.5),
+                    (0.1, -30.0),
+                ];
+                for width in (0..=70usize).chain([131, 257]) {
+                    let src: Vec<u8> = (0..width).map(|x| (x * 83 + width) as u8).collect();
+                    let (a, b): (Vec<f32>, Vec<f32>) = (0..width)
+                        .map(|x| {
+                            if x % 3 == 0 {
+                                specials[(x / 3 + width) % specials.len()]
+                            } else {
+                                let seed =
+                                    (x.wrapping_mul(2_654_435_761).wrapping_add(width)) as u32;
+                                ((seed % 1000) as f32 / 999.0, (seed >> 10) as f32 % 256.0)
+                            }
+                        })
+                        .unzip();
+                    let expected: Vec<u8> = (0..width)
+                        .map(|x| guided_output_pixel(src[x], a[x], b[x]))
+                        .collect();
+                    let mut actual = vec![0xA5; width];
+                    guided_output_row(&src, &a, &b, &mut actual);
+                    assert_eq!(actual, expected, "width {width}");
+                }
+            },
+        );
     }
 }

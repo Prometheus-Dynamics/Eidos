@@ -141,52 +141,106 @@ mod tests {
 
     #[test]
     fn native_interiors_match_the_scalar_rows_for_every_tail_and_kernel() {
-        for (kernel, divisor, offset) in kernels() {
-            for width in (0..70).chain([257, 1000]) {
-                let (a, b, c) = (luma(width, 0), luma(width, 1), luma(width, 2));
-                let mut dst = vec![0xA5; width];
-                conv3x3_interior::<NativeTaps>(&kernel, divisor, offset, [&a, &b, &c], &mut dst);
-                for x in 1..width.saturating_sub(1) {
-                    let expected =
-                        convolve_3x3_luma_slices_interior(&a, &b, &c, x, &kernel, divisor, offset);
-                    assert_eq!(dst[x], expected, "width={width} x={x} d={divisor}");
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.convolve_luma",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.filter.convolve_luma", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.filter.convolve_luma",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.convolve_luma",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.convolve_luma",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for (kernel, divisor, offset) in kernels() {
+                    for width in (0..70).chain([257, 1000]) {
+                        let (a, b, c) = (luma(width, 0), luma(width, 1), luma(width, 2));
+                        let mut dst = vec![0xA5; width];
+                        conv3x3_interior::<NativeTaps>(
+                            &kernel,
+                            divisor,
+                            offset,
+                            [&a, &b, &c],
+                            &mut dst,
+                        );
+                        for x in 1..width.saturating_sub(1) {
+                            let expected = convolve_3x3_luma_slices_interior(
+                                &a, &b, &c, x, &kernel, divisor, offset,
+                            );
+                            assert_eq!(dst[x], expected, "width={width} x={x} d={divisor}");
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 
     #[test]
     fn yuyv_interiors_match_the_scalar_rows_for_every_tail_and_kernel() {
-        for (kernel, divisor, offset) in kernels() {
-            for width in (0..70).chain([257, 1000]) {
-                let yuyv = |row: usize| -> Vec<u8> {
-                    let y = luma(width, row);
-                    (0..2 * width)
-                        .map(|i| {
-                            if i % 2 == 0 {
-                                y[i / 2]
-                            } else {
-                                (i * 13 + row) as u8
-                            }
-                        })
-                        .collect()
-                };
-                let (raw_a, raw_b, raw_c) = (yuyv(0), yuyv(1), yuyv(2));
-                let (a, b, c) = (luma(width, 0), luma(width, 1), luma(width, 2));
-                let mut dst = vec![0xA5; width];
-                conv3x3_interior::<YuyvTaps>(
-                    &kernel,
-                    divisor,
-                    offset,
-                    [&raw_a, &raw_b, &raw_c],
-                    &mut dst,
-                );
-                for x in 1..width.saturating_sub(1) {
-                    let expected =
-                        convolve_3x3_luma_slices_interior(&a, &b, &c, x, &kernel, divisor, offset);
-                    assert_eq!(dst[x], expected, "width={width} x={x} d={divisor}");
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.filter.convolve_luma",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.filter.convolve_luma", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.filter.convolve_luma",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.filter.convolve_luma",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.filter.convolve_luma",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for (kernel, divisor, offset) in kernels() {
+                    for width in (0..70).chain([257, 1000]) {
+                        let yuyv = |row: usize| -> Vec<u8> {
+                            let y = luma(width, row);
+                            (0..2 * width)
+                                .map(|i| {
+                                    if i % 2 == 0 {
+                                        y[i / 2]
+                                    } else {
+                                        (i * 13 + row) as u8
+                                    }
+                                })
+                                .collect()
+                        };
+                        let (raw_a, raw_b, raw_c) = (yuyv(0), yuyv(1), yuyv(2));
+                        let (a, b, c) = (luma(width, 0), luma(width, 1), luma(width, 2));
+                        let mut dst = vec![0xA5; width];
+                        conv3x3_interior::<YuyvTaps>(
+                            &kernel,
+                            divisor,
+                            offset,
+                            [&raw_a, &raw_b, &raw_c],
+                            &mut dst,
+                        );
+                        for x in 1..width.saturating_sub(1) {
+                            let expected = convolve_3x3_luma_slices_interior(
+                                &a, &b, &c, x, &kernel, divisor, offset,
+                            );
+                            assert_eq!(dst[x], expected, "width={width} x={x} d={divisor}");
+                        }
+                    }
                 }
-            }
-        }
+            },
+        );
     }
 }
