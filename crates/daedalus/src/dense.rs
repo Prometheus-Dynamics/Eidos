@@ -357,8 +357,8 @@ pub struct DenseConfig {
     )]
     pub end_frame: u32,
     #[port(
-        default = "cpu",
-        description = "Where the plane sweep runs: cpu, or gpu (the engine's GPU; the CPU when the build or the engine has none, which timing.backend says).",
+        default = "auto",
+        description = "Where the plane sweep runs: auto (measured on the device: the GPU if it holds the CPU's keyframe rate at less of the vision core), cpu, or gpu (the engine's GPU; the CPU when the build or the engine has none). timing.backend says which runs, status.backend_detail why.",
         label = "Compute backend",
         group = "Backend",
         advanced = false
@@ -381,7 +381,7 @@ impl Default for DenseConfig {
             budget_ms: 2.0,
             budget_steps: 0,
             end_frame: 0,
-            backend: ComputeBackend::Cpu,
+            backend: ComputeBackend::Auto,
         }
     }
 }
@@ -548,6 +548,9 @@ pub struct DenseStatus {
     /// full-mesh port needs them), the volume's last piece and the last
     /// emit's piece. The TSDF volume is in `timing` (`volume_bytes`).
     pub bytes: u64,
+    /// Why the node runs on its backend, under `auto`: the measurement's
+    /// inputs and choice, or the fallback's reason (empty otherwise).
+    pub backend_detail: &'static str,
 }
 
 // ---------------------------------------------------------------- type keys
@@ -712,6 +715,7 @@ impl DaedalusTypeExpr for DenseStatus {
             ("keyframes", int()),
             ("submaps", int()),
             ("bytes", int()),
+            ("backend_detail", string_type()),
         ])
     }
 }
@@ -725,6 +729,10 @@ impl ToValue for DenseStatus {
             entry("keyframes", Value::Int(self.keyframes as i64)),
             entry("submaps", Value::Int(self.submaps as i64)),
             entry("bytes", Value::Int(self.bytes as i64)),
+            entry(
+                "backend_detail",
+                Value::String(Cow::Borrowed(self.backend_detail)),
+            ),
         ])
     }
 }
@@ -1027,10 +1035,14 @@ struct MeshJob {
 
 /// Volume blocks rebuilt per mesh step (with a budget).
 const MESH_BLOCKS: usize = 8;
-/// Bytes of the GPU volume reads a mesh job's load reads back and writes
-/// into the CPU volume per tick: 64 blocks.
+/// Entries (blocks or seams) of the GPU volume a mesh job's load reads back
+/// and writes into the CPU volume in its first piece; later pieces are sized
+/// by their cost.
 #[cfg(feature = "gpu")]
-const LOAD_PIECE: usize = 64 * crate::gpu::BLOCK_BYTES as usize;
+const LOAD_PIECE: usize = 64;
+/// A piece's bytes at most (the packed reads' host-cached buffer).
+#[cfg(feature = "gpu")]
+const LOAD_MAX_BYTES: usize = crate::gpu::GATHER_MAX_BLOCKS * crate::gpu::BLOCK_BYTES as usize;
 
 /// The warm-up's blank update: a scratch volume and integrator, a blank
 /// depth image, and its step.
@@ -1061,7 +1073,7 @@ fn extraction_config() -> ExtractionConfig {
 #[cfg(feature = "gpu")]
 impl GpuLoad {
     /// Starts reading the next piece: whole entries from `entry`, at least
-    /// one, up to [`LOAD_PIECE`] bytes.
+    /// one, up to [`LOAD_PIECE`] entries.
     fn issue(
         &mut self,
         gpu: &mut crate::gpu::GpuTsdf,
@@ -1075,7 +1087,12 @@ impl GpuLoad {
         } else {
             self.piece
         };
-        while end < entries && self.offsets[end + 1] - start <= piece {
+        // In entries, not bytes: a seam's few voxels make a whole block's
+        // pages in the CPU volume, as a whole block does.
+        while end < entries
+            && end - self.entry < piece
+            && self.offsets[end + 1] - start <= LOAD_MAX_BYTES
+        {
             end += 1;
         }
         self.end = end;
@@ -1106,7 +1123,7 @@ struct GpuLoad {
     words: Vec<u32>,
     local: Vec<u16>,
     ids: Vec<u32>,
-    /// The piece size now, bytes (0: [`LOAD_PIECE`]): sized so a piece's
+    /// The piece size now, entries (0: [`LOAD_PIECE`]): sized so a piece's
     /// arrival costs the vision core about [`LOAD_TARGET_MS`].
     piece: usize,
 }
@@ -1262,6 +1279,18 @@ pub struct DenseMapper {
     /// to be made on the next tick.
     #[cfg(feature = "gpu")]
     gpu_failed: bool,
+    /// [`ComputeBackend::Auto`]: the probe's result once measured, the slow
+    /// keyframes in a row against it, the volume to leave the GPU at the next
+    /// freeze, and the inputs for the status.
+    #[cfg(feature = "gpu")]
+    gpu_probe: Option<crate::gpu::probe::ProbeResult>,
+    #[cfg(feature = "gpu")]
+    auto_decided: bool,
+    #[cfg(feature = "gpu")]
+    gpu_slow: u32,
+    #[cfg(feature = "gpu")]
+    gpu_fallback: bool,
+    backend_detail: &'static str,
     #[cfg(feature = "gpu")]
     gpu_tsdf_due: bool,
     /// The GPU state is all built (no more warm-up pieces).
@@ -1504,6 +1533,15 @@ impl DenseMapper {
             #[cfg(feature = "gpu")]
             gpu_failed: false,
             #[cfg(feature = "gpu")]
+            gpu_probe: None,
+            #[cfg(feature = "gpu")]
+            auto_decided: false,
+            #[cfg(feature = "gpu")]
+            gpu_slow: 0,
+            #[cfg(feature = "gpu")]
+            gpu_fallback: false,
+            backend_detail: "",
+            #[cfg(feature = "gpu")]
             gpu_tsdf_due: false,
             #[cfg(feature = "gpu")]
             gpu_warm: false,
@@ -1539,7 +1577,7 @@ impl DenseMapper {
     /// Halves the camera frame of keyframe `key` (this tick's frame) into the
     /// sweep's reference on the GPU, from its dmabuf (`imports`); frames
     /// without one keep the copy path (see `gpu::frame_ref`).
-    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    #[cfg(all(feature = "gpu", target_os = "linux"))]
     pub fn import_frame(
         &mut self,
         key: u64,
@@ -1550,7 +1588,9 @@ impl DenseMapper {
             return;
         };
         let shared = daedalus::transport::SharedFrame::new(frame.clone());
-        let Ok(input) = imports.import(&shared, std::time::Duration::from_millis(1)) else {
+        // Never waits: a frame still being written, or not in a dmabuf, takes
+        // the copy path.
+        let Ok(input) = imports.import(&shared, std::time::Duration::ZERO) else {
             return;
         };
         let (width, height) = (self.width, self.height);
@@ -1565,6 +1605,130 @@ impl DenseMapper {
     /// The GPU setup's time, ms (0 until it ran, and on the CPU).
     pub fn setup_ms(&self) -> f64 {
         self.setup_ms
+    }
+
+    /// [`ComputeBackend::Auto`] on `device`: decided once, by the probe on
+    /// the frame `grey` (the whole frame's luma; see `gpu::probe`), then as
+    /// [`set_gpu`](Self::set_gpu) on every tick while the GPU holds up.
+    #[cfg(feature = "gpu")]
+    pub fn set_gpu_auto(&mut self, device: &crate::gpu::GpuDevice, grey: &BorrowedLuma<'_>) {
+        if !self.auto_decided {
+            self.auto_decided = true;
+            let share = crate::gpu::probe::core_share(self.budget_ms());
+            let chosen = if device.is_software() {
+                self.note_backend(format!("software adapter {}", device.info.name));
+                false
+            } else {
+                match self.run_probe(device, grey) {
+                    Ok(probe) => {
+                        let gpu = probe.times.prefers_gpu(share);
+                        self.note_backend(probe.describe(share));
+                        self.gpu_probe = Some(probe);
+                        gpu
+                    }
+                    Err(e) => {
+                        self.note_backend(format!("probe failed: {e}"));
+                        false
+                    }
+                }
+            };
+            if !chosen {
+                self.gpu_failed = true;
+                self.backend = BackendStatus::CpuMeasured;
+            }
+        }
+        if !self.gpu_failed {
+            self.set_gpu(Some(device));
+        }
+    }
+
+    #[cfg(feature = "gpu")]
+    fn run_probe(
+        &mut self,
+        device: &crate::gpu::GpuDevice,
+        grey: &BorrowedLuma<'_>,
+    ) -> Result<crate::gpu::probe::ProbeResult, String> {
+        let (mut half, mut scratch) = (Vec::new(), Vec::new());
+        halve(
+            grey.data(),
+            self.width,
+            self.height,
+            grey.stride(),
+            HALVINGS as usize,
+            &mut half,
+            &mut scratch,
+        )?;
+        let (w, h) = (self.width >> HALVINGS, self.height >> HALVINGS);
+        crate::gpu::probe::probe(
+            device,
+            // The pipeline cache's directory, once Daedalus says where it is.
+            None,
+            self.sweep.config(),
+            &self.half,
+            &half,
+            (w, h),
+            &self.integrator,
+            &self.volume,
+        )
+    }
+
+    /// Why the node runs where it does, for its status (and stderr, once).
+    #[cfg(feature = "gpu")]
+    fn note_backend(&mut self, detail: String) {
+        #[allow(clippy::print_stderr)]
+        {
+            eprintln!("eidos dense backend: {detail}");
+        }
+        // Once per mapper: the status output stays allocation-free.
+        self.backend_detail = Box::leak(detail.into_boxed_str());
+    }
+
+    /// Whether the sweep runs on the GPU now.
+    #[cfg(all(feature = "gpu", target_os = "linux"))]
+    fn gpu_sweeps(&self) -> bool {
+        self.gpu.is_some()
+    }
+
+    /// Why the node runs where it does (empty unless it measured).
+    pub fn backend_detail(&self) -> &'static str {
+        self.backend_detail
+    }
+
+    /// [`ComputeBackend::Auto`], after a keyframe finished on the GPU: three
+    /// in a row at which the GPU's measured time no longer satisfies the rule
+    /// the probe chose it by send the sweep to the CPU at once, and the volume
+    /// at the next freeze (moving a filled volume would stall for its whole
+    /// read).
+    #[cfg(feature = "gpu")]
+    fn check_auto(&mut self) {
+        let Some(mut times) = self.gpu_probe.as_ref().map(|p| p.times) else {
+            return;
+        };
+        if self.gpu.is_none() || self.gpu_ms <= 0.0 {
+            return;
+        }
+        times.gpu_sweep_ms = self.gpu_ms;
+        if let Some(tsdf) = self.gpu_tsdf.as_ref() {
+            times.gpu_update_ms = tsdf.gpu_ms();
+        }
+        let share = crate::gpu::probe::core_share(self.budget_ms());
+        if times.prefers_gpu(share) {
+            self.gpu_slow = 0;
+            return;
+        }
+        self.gpu_slow += 1;
+        if self.gpu_slow >= 3 {
+            self.note_backend(format!(
+                "fallback: sweep {:.1} ms + update {:.1} ms on the GPU no longer hold the rule; t_cpu {:.1} ms",
+                times.gpu_sweep_ms,
+                times.gpu_update_ms,
+                times.t_cpu()
+            ));
+            self.gpu = None;
+            self.gpu_failed = true;
+            self.gpu_fallback = true;
+            self.backend = BackendStatus::CpuFallback;
+        }
     }
 
     /// Records where the sweep was asked to run and could not (the CPU
@@ -1596,11 +1760,18 @@ impl DenseMapper {
                 }
                 // Its pipelines and buffers are built a piece an idle tick
                 // (`warm_gpu`), or at the first keyframe's submit.
-                self.gpu = Some(Box::new(crate::gpu::GpuSweep::deferred(
-                    device,
-                    *self.sweep.config(),
-                    crate::gpu::SweepForm::for_device(device),
-                )));
+                self.gpu = Some(Box::new(match self.gpu_probe.as_ref() {
+                    Some(probe) => crate::gpu::GpuSweep::deferred_variant(
+                        device,
+                        *self.sweep.config(),
+                        probe.variant,
+                    ),
+                    None => crate::gpu::GpuSweep::deferred(
+                        device,
+                        *self.sweep.config(),
+                        crate::gpu::SweepForm::for_device(device),
+                    ),
+                }));
                 self.backend = BackendStatus::Gpu;
                 // The volume's GPU state on the next call: one set of
                 // pipelines built a tick.
@@ -1614,12 +1785,13 @@ impl DenseMapper {
                 // The volume moves to the GPU while it is empty: one already
                 // holding blocks stays on the CPU.
                 if std::mem::take(&mut self.gpu_tsdf_due) && self.volume.block_count() == 0 {
-                    self.gpu_tsdf = crate::gpu::GpuTsdf::deferred(
-                        device,
-                        crate::gpu::SweepForm::for_device(device),
-                    )
-                    .ok()
-                    .map(Box::new);
+                    let form = self.gpu_probe.as_ref().map_or_else(
+                        || crate::gpu::SweepForm::for_device(device),
+                        |probe| probe.variant.form,
+                    );
+                    self.gpu_tsdf = crate::gpu::GpuTsdf::deferred(device, form)
+                        .ok()
+                        .map(Box::new);
                     // No CPU copy of the voxels: the mesher reads the blocks
                     // it needs back from the GPU, and drops them after.
                     self.volume.set_voxels_elsewhere(self.gpu_tsdf.is_some());
@@ -1831,7 +2003,7 @@ impl DenseMapper {
             self.voxels_to_drop = !self.volume.drop_voxels_step(DROP_BLOCKS);
             stage_trace(&"mesh drop voxels (step)", tick);
         }
-        #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+        #[cfg(all(feature = "gpu", target_os = "linux"))]
         if let Some(gpu) = self.gpu.as_mut() {
             gpu.release_frame();
         }
@@ -2370,7 +2542,7 @@ impl DenseMapper {
                     {
                         if !job.swept {
                             let reference = view_of(&job.key_grey, job.key_pose, hw, hh)?;
-                            #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+                            #[cfg(all(feature = "gpu", target_os = "linux"))]
                             if gpu.use_imported_reference(job.key)
                                 && std::env::var("EIDOS_GPU_FRAME_IMPORT_CHECK")
                                     .is_ok_and(|v| v == "1")
@@ -2626,6 +2798,8 @@ impl DenseMapper {
     /// is full (the freeze is a job of its own, run before the next keyframe).
     fn finish(&mut self, job: Job, t_ns: i64) {
         self.keyframes += 1;
+        #[cfg(feature = "gpu")]
+        self.check_auto();
         if self.keyframes_in_submap == 0 {
             // A new volume: its anchor is this keyframe's pose, and its id is
             // the next one (frozen submaps are numbered in order).
@@ -2697,7 +2871,7 @@ impl DenseMapper {
 
     /// One step of a mesh job's load: the voxels the extraction reads
     /// (the blocks it rebuilds whole, their other neighbours' seams) packed
-    /// on the GPU, then read back a piece of about [`LOAD_PIECE`] bytes a
+    /// on the GPU, then read back a piece of about [`LOAD_PIECE`] entries a
     /// tick (whole entries) and written into the CPU volume as each arrives.
     #[cfg(feature = "gpu")]
     fn load_step(&mut self, wait: bool) -> Result<LoadStep, String> {
@@ -2797,7 +2971,14 @@ impl DenseMapper {
             }
         }
         self.gpu_readback.take();
-        let done_bytes = load.offsets[load.end] - start;
+        let done = load.end - load.entry;
+        stage_trace(
+            &format_args!(
+                "mesh load step: {done} entries, {} bytes",
+                load.offsets[load.end] - start
+            ),
+            step_start,
+        );
         load.entry = load.end;
         if load.entry >= entries {
             let load = self.gpu_load.take().expect("a load");
@@ -2807,23 +2988,20 @@ impl DenseMapper {
         // The next piece comes while the tick ends.
         load.issue(gpu, &mut self.gpu_readback)?;
         // The piece after it sized by this whole step's cost (the poll, the
-        // copy into the volume and the next piece's packing, which scale
-        // with the piece; see `LOAD_TARGET_MS`), at most double the last,
-        // between 16 blocks and `GATHER_MAX_BLOCKS`.
+        // writes into the volume and the next piece's packing; see
+        // `LOAD_TARGET_MS`): at most double the last, at most half after a
+        // step over a millisecond.
         let took = step_start.elapsed().as_secs_f64() * 1e3;
         if took > 0.0 && load_adaptive() {
-            let block = crate::gpu::BLOCK_BYTES as usize;
             let last = if load.piece == 0 {
                 LOAD_PIECE
             } else {
                 load.piece
             };
-            // A step over a millisecond halves the piece at least: the
-            // volume grows, and the cost per byte with it, late in a run.
             let cap = if took > 1.0 { last / 2 } else { 2 * last };
-            load.piece = ((done_bytes as f64 * LOAD_TARGET_MS / took) as usize)
+            load.piece = ((done as f64 * LOAD_TARGET_MS / took) as usize)
                 .min(cap)
-                .clamp(16 * block, crate::gpu::GATHER_MAX_BLOCKS * block);
+                .clamp(4, crate::gpu::GATHER_MAX_BLOCKS);
         }
         Ok(LoadStep::Waiting)
     }
@@ -2943,6 +3121,13 @@ impl DenseMapper {
                     #[cfg(feature = "gpu")]
                     if let Some(gpu) = self.gpu_tsdf.as_mut() {
                         gpu.clear();
+                    }
+                    // After a fallback the volume comes to the CPU now, empty.
+                    #[cfg(feature = "gpu")]
+                    if self.gpu_fallback {
+                        self.gpu_fallback = false;
+                        self.gpu_tsdf = None;
+                        self.volume.set_voxels_elsewhere(false);
                     }
                     self.extractor = MeshExtractor::new();
                     self.keyframes_in_submap = 0;
@@ -3305,7 +3490,7 @@ pub struct DenseState {
     preview: Vec<u8>,
     /// The camera frames' dmabuf imports for the GPU frame import (see
     /// [`DenseMapper::import_frame`]), made on its first use.
-    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    #[cfg(all(feature = "gpu", target_os = "linux"))]
     frame_imports: Option<daedalus::gpu::GpuFrameImports>,
 }
 
@@ -3422,7 +3607,7 @@ pub fn dense_map_tick(
     // The sweep's backend: the config's, on the engine's GPU when it has one.
     #[cfg(feature = "gpu")]
     {
-        let device = (config.backend == ComputeBackend::Gpu)
+        let device = (config.backend != ComputeBackend::Cpu)
             .then(|| {
                 ctx.and_then(|ctx| ctx.gpu.as_ref())
                     .and_then(crate::gpu::GpuDevice::from_context)
@@ -3430,6 +3615,9 @@ pub fn dense_map_tick(
             .flatten();
         let status = resolve_backend(config.backend, device.is_some());
         match device {
+            Some(device) if config.backend == ComputeBackend::Auto => {
+                mapper.set_gpu_auto(&device, &image);
+            }
             Some(device) => mapper.set_gpu(Some(&device)),
             None => mapper.set_backend_status(status),
         }
@@ -3440,16 +3628,16 @@ pub fn dense_map_tick(
         mapper.set_backend_status(resolve_backend(config.backend, false));
     }
     let posed = pose.estimate.as_ref().map(|e| e.reference_from_camera);
-    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    #[cfg(all(feature = "gpu", target_os = "linux"))]
     let arrived = mapper.arrived();
     let report = mapper
         .push(&image, t_ns, posed)
         .map_err(NodeError::Handler)?;
     // A keyframe accepted on this frame: its reference halved on the GPU
     // from the camera's own frame, when the frame import is on.
-    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    #[cfg(all(feature = "gpu", target_os = "linux"))]
     if mapper.arrived() > arrived
-        && crate::gpu::frame_import()
+        && mapper.gpu_sweeps()
         && let Some(gpu) = ctx.and_then(|ctx| ctx.gpu.as_ref())
     {
         let imports = state
@@ -3532,6 +3720,7 @@ pub fn dense_map_tick(
         mapper.keyframes(),
         mapper.submaps(),
         mapper.geometry_bytes(),
+        mapper.backend_detail(),
     );
     let (submaps, blocks, volume_bytes) = mapper.volume_stats();
     let timing = timing_output(
@@ -3576,7 +3765,7 @@ fn status_output(
     state: &mut DenseState,
     frame: u64,
     t_ns: i64,
-    counts: Option<(u64, u64, u64)>,
+    counts: Option<(u64, u64, u64, &'static str)>,
 ) -> Result<Arc<DenseStatus>, NodeError> {
     let epoch = state.epoch.unwrap_or(0);
     state.statuses.fill(
@@ -3588,7 +3777,8 @@ fn status_output(
                 epoch,
                 ..DenseStatus::default()
             };
-            if let Some((keyframes, submaps, bytes)) = counts {
+            if let Some((keyframes, submaps, bytes, detail)) = counts {
+                status.backend_detail = detail;
                 status.keyframes = keyframes;
                 status.submaps = submaps;
                 status.bytes = bytes;

@@ -274,6 +274,9 @@ impl GpuTsdf {
                 bytes,
                 || GpuStorage::new_host_cached(&gpu.context, bytes, Some("eidos.tsdf.gathered")),
             ) {
+                // Every page of the mapping faulted in now, not in a tick.
+                let mut pages = vec![0u8; GATHER_MAX];
+                let _ = storage.read_mapped(0, &mut pages);
                 self.gathered_cached = Some(std::sync::Arc::new(storage));
             }
             return Ok(true);

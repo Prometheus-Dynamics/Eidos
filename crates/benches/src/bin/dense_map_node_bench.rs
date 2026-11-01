@@ -98,6 +98,8 @@ struct Args {
     max_pending: Option<u32>,
     /// Set `end_frame` to the clip's frame count (the stream's end flushes).
     flush: bool,
+    /// `--backend auto`: the node measures, on the engine's GPU.
+    auto: bool,
     /// `--dmabuf 1`: frames in dmabufs from the system dma-heap (Linux, the
     /// `gpu` feature), so the GPU frame import has real frames to import.
     dmabuf: bool,
@@ -140,6 +142,7 @@ fn parse_args() -> Result<Args, BoxError> {
         max_pending: None,
         gpu: false,
         flush: false,
+        auto: false,
         dmabuf: false,
         pipeline_cache: None,
         realtime: false,
@@ -150,7 +153,10 @@ fn parse_args() -> Result<Args, BoxError> {
             "--frames" => args.frames = value.parse()?,
             "--pipeline-cache" => args.pipeline_cache = Some(value),
             "--realtime" => args.realtime = value == "1",
-            "--backend" => args.gpu = value == "gpu",
+            "--backend" => {
+                args.gpu = value == "gpu" || value == "auto";
+                args.auto = value == "auto";
+            }
             "--out" => args.out = Some(value),
             "--ticks" => args.ticks = Some(value),
             "--step-trace" => args.step_trace = Some(value),
@@ -550,7 +556,8 @@ fn main() -> Result<(), BoxError> {
         // Read only with the `gpu` feature (the non-gpu build returns below).
         #[allow(unused_assignments)]
         {
-            builder = builder.const_input(&node("backend"), Some(Value::String("gpu".into())));
+            let backend = if args.auto { "auto" } else { "gpu" };
+            builder = builder.const_input(&node("backend"), Some(Value::String(backend.into())));
         }
         #[cfg(feature = "gpu")]
         {

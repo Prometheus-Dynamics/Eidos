@@ -633,3 +633,20 @@ sized by time rather than 64 blocks; let keyframes' sweeps run while a mesh load
   - x86: `dense_map_node_bench --dmabuf 1` feeds frames from `/dev/dma_heap/system`;
     `EIDOS_GPU_FRAME_IMPORT_CHECK=1` compares each imported reference with the CPU's half: 0 of
     64000 pixels differ on RADV (4 keyframes) and lavapipe; no creation after the setup.
+
+### Board (v3d15, v3d16)
+
+- **Gate reading corrected:** depth outputs are capped by `depth_hz` (0.5 by default), so the gate judges keyframes processed and mesh delivered in the live frames; the bench's `live.depth_hz_cap` says so next to the count.
+- **v3d15, whole recording** (CPU / GPU): keyframes processed 6 / 7, mesh 5-6 / 6, latency p50 377-401 / 348-376 ticks, p99 2.88-2.91 / 3.02-3.30 ms, max 3.84-3.98 / 7.33-7.97, over 4 ms 0 / 7-11, vision core per keyframe 670-683 / 171-175 ms. At the CPU's spacing (one queued): 7 keyframes, latency p50 478: worse, the GPU's spacing stays.
+- **v3d16, whole recording, input read ahead** (CPU / GPU): keyframes 5 / 7, mesh 5 / 6, latency p50 403-445 / 359-373, p99 2.82-2.89 / 3.13-3.24, max 3.42-3.81 / 5.15-7.71, over 4 ms 0 / 4-9, over 8.33 ms 0 / 0, vision core 696-728 / 172-178 ms, flush 0.9-1.1 / 3.7-4.1 s. 700 frames: p99 2.71 / 2.61-2.66, max 2.94-3.91 / 3.22-3.26, over 4 ms 0 / 0. The emit ticks went with the voxel drop spread over pushes (a step 1.03-1.35 ms); what is left on the whole run is mesh-load steps of 2-7 ms late in it.
+- **Mesh-load spikes:** pieces were sized in bytes, but a seam's few voxels make a whole block's four pages in the CPU volume, so past the blocks a piece of the same bytes is far more work. Pieces are now in entries (blocks or seams), with the whole step's time setting the next size; the host-cached buffer's pages are faulted in at warm-up. Each step prints `mesh load step: N entries, B bytes` in the trace.
+- **Frame import settled (v3d16, 700 frames, no check):** `i_on` against `i_off`: vision core 150.6-155.3 / 153.8-154.2 ms, p99 2.64-2.74 / 2.65-2.68, max 3.11-3.78 / 3.00-3.48; dmabuf frames against raw 152.7-154.9 ms. The earlier 268 ms was the blocking check. The import is now on for every frame in a dmabuf (no flag, never waits on the frame's fence); other frames take the copy path. `gpu` includes Daedalus's `gpu-dmabuf`.
+
+## Auto: measured, not tabled
+
+`ComputeBackend::Auto` is the default (`Cpu`, `Gpu` stay as overrides). No `gpu` feature, no engine device or a software adapter: the CPU. Otherwise `gpu::probe` measures, once per device: a 24-plane sweep of the first frame at sweep size on both backends (the planes a pixel searches in a coarse-to-fine sweep), the fill, and an update on a scattered depth scaled to 4000 visits, walk and GPU and CPU. The rule: `t_cpu` = sweep + fill + integrate on the CPU; `t_gpu` = sweep + update on the GPU; `v_gpu` = the GPU path's vision core; share = budget / 8.33 ms; the GPU if `v_gpu < t_cpu` and `min(1/t_gpu, share/v_gpu) >= 0.9 * share/t_cpu`. Mesh costs are left out (about the same on both paths). The inputs print once and are in `status.backend_detail`. It does not see the tick tail: a consumer needing that proven leaves the engine's GPU off until its A/B passes.
+
+- **Variants:** greedy from the device class: the other form, the other aggregation, 16 planes a cell, each kept if its submit-to-ready is shorter (wall time of a blocking wait, not timestamps, so a device without timestamp queries is measured the same way).
+- **Stored** next to the pipeline cache, keyed by adapter, driver and a hash of the kernels; until Daedalus says where that is, it measures every start.
+- **Fallback:** three keyframes in a row whose measured GPU times no longer satisfy the rule send the sweep to the CPU at once (`BackendStatus::CpuFallback`) and the volume at the next freeze.
+- x86 (RADV, a loaded box): t_cpu 425 ms, t_gpu 140, v_gpu 59: the GPU, Fragment Lanes pack 16; lavapipe: the CPU (software adapter). The prediction against the board is next (`--backend auto`).

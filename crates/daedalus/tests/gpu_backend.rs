@@ -230,7 +230,9 @@ fn assert_configured_device(graph: &HostGraph<HandlerRegistry>, id: &str, backen
             assert_eq!(node.device, NodeDevice::Cpu);
             assert_eq!(reason, "config backend = gpu, no GPU backend: CPU fallback");
         }
-        (ComputeBackend::Cpu, _) => assert_eq!(node.device, NodeDevice::Cpu),
+        (ComputeBackend::Cpu | ComputeBackend::Auto, _) => {
+            assert_eq!(node.device, NodeDevice::Cpu);
+        }
     }
 }
 
@@ -252,5 +254,23 @@ fn assert_no_device_transfers(graph: &HostGraph<HandlerRegistry>) {
             .as_ref()
             .map_or((0, 0), |t| t.device_transfers());
         assert_eq!((up, down), (0, 0), "edge {} transfers: {plan}", edge.index);
+    }
+}
+
+/// `Auto` is quiet and takes the CPU without a device; with one the node
+/// measures (`gpu::probe`), so it resolves to the GPU only with the feature.
+#[test]
+fn auto_is_the_default_and_needs_a_device() {
+    use eidos_daedalus::backend::resolve_backend;
+    assert_eq!(ComputeBackend::default(), ComputeBackend::Auto);
+    assert_eq!(
+        resolve_backend(ComputeBackend::Auto, false),
+        BackendStatus::Cpu
+    );
+    let with_device = resolve_backend(ComputeBackend::Auto, true);
+    if cfg!(feature = "gpu") {
+        assert_eq!(with_device, BackendStatus::Gpu);
+    } else {
+        assert_eq!(with_device, BackendStatus::Cpu);
     }
 }

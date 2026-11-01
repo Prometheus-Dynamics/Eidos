@@ -95,6 +95,17 @@ impl SweepForm {
     }
 }
 
+/// A hash of the kernels' sources (a stored probe is of these kernels).
+pub(crate) fn kernels_hash() -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for source in [SWEEP, GREY_BUFFER, SWEEP_FRAG] {
+        for &byte in source.as_bytes() {
+            hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    hash
+}
+
 /// The compute kernels.
 struct Kernels {
     census_ref: wgpu::ComputePipeline,
@@ -1009,17 +1020,11 @@ pub struct GpuSweep {
     /// (`frame_ref`; `EIDOS_GPU_FRAME_IMPORT=1`), whether this sweep uses
     /// it, and whether its copy into the reference texture is still to be
     /// encoded.
-    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     frame_ref: Option<super::frame_ref::FrameRef>,
-    #[cfg_attr(
-        not(all(feature = "gpu-dmabuf", target_os = "linux")),
-        allow(dead_code)
-    )]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     ref_from_frame: bool,
-    #[cfg_attr(
-        not(all(feature = "gpu-dmabuf", target_os = "linux")),
-        allow(dead_code)
-    )]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     ref_copy: bool,
     /// The fragment form's box cost (`EIDOS_GPU_BOX=full` for the one-pass
     /// box; the experiment log's round 8).
@@ -1109,6 +1114,35 @@ impl GpuSweep {
         Ok(sweep)
     }
 
+    /// [`new`](Self::new) of a variant the probe tries.
+    pub(crate) fn with_variant(
+        gpu: &GpuDevice,
+        config: PlaneSweepConfig,
+        variant: super::probe::GpuVariant,
+    ) -> Result<Self, String> {
+        let mut sweep = Self::new_packed(gpu, config, variant.form, variant.pack)?;
+        sweep.set_sgm_kernel(variant.sgm);
+        Ok(sweep)
+    }
+
+    /// [`deferred`](Self::deferred) of the variant the probe picked.
+    pub(crate) fn deferred_variant(
+        gpu: &GpuDevice,
+        config: PlaneSweepConfig,
+        variant: super::probe::GpuVariant,
+    ) -> Self {
+        let mut sweep = Self::deferred(gpu, config, variant.form);
+        let bits = census_bits(config.census_radius);
+        if variant.pack == 16
+            && variant.form == SweepForm::Fragment
+            && bits * (2 * config.cost_radius as u32 + 1) <= 255
+        {
+            sweep.pack = 16;
+        }
+        sweep.set_sgm_kernel(variant.sgm);
+        sweep
+    }
+
     /// The sweep, its GPU state (pipelines, the line aggregation's for the
     /// sweep's plane counts, the rays and the level buffers) built by
     /// [`warm`](Self::warm) a piece a call, or at the first submit.
@@ -1121,7 +1155,7 @@ impl GpuSweep {
             sgm_kernel: SgmKernel::for_device(gpu),
             start: None,
             dry: false,
-            #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+            #[cfg(target_os = "linux")]
             frame_ref: None,
             ref_from_frame: false,
             ref_copy: false,
@@ -1679,8 +1713,8 @@ impl GpuSweep {
         let gpu = self.gpu.clone();
         let fragment = self.form == SweepForm::Fragment;
         // The frame import's kernel and output (fine level, fragment form).
-        #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
-        if index == 1 && fragment && super::frame_ref::frame_import() && self.frame_ref.is_none() {
+        #[cfg(target_os = "linux")]
+        if index == 1 && fragment && self.frame_ref.is_none() {
             self.frame_ref = Some(super::frame_ref::FrameRef::new(&gpu, (dims.w, dims.h))?);
             return Ok(true);
         }
@@ -2164,7 +2198,7 @@ impl GpuSweep {
     /// Halves the camera frame `input` (`width` x `height` grey) into the
     /// reference of keyframe `key` on the GPU (see `frame_ref`); false when
     /// the import is off or its sizes do not fit (the copy path then).
-    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     pub fn import_reference(
         &mut self,
         key: u64,
@@ -2180,7 +2214,7 @@ impl GpuSweep {
 
     /// Whether the next sweep (keyframe `key`) takes its fine reference from
     /// the frame imported for it; sets it for that sweep.
-    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     pub fn use_imported_reference(&mut self, key: u64) -> bool {
         self.ref_from_frame = self.frame_ref.as_ref().is_some_and(|r| r.holds(key));
         self.ref_from_frame
@@ -2188,7 +2222,7 @@ impl GpuSweep {
 
     /// The imported reference's pixels against `cpu` (the CPU's half of the
     /// same frame): the pixels that differ, and of how many.
-    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     pub fn check_imported_reference(&self, cpu: &[u8]) -> Result<(usize, usize), String> {
         let r = self.frame_ref.as_ref().ok_or("no frame import")?;
         let gpu = r.read_blocking()?;
@@ -2204,7 +2238,7 @@ impl GpuSweep {
     }
 
     /// Releases an imported frame whose halving is done.
-    #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+    #[cfg(target_os = "linux")]
     pub fn release_frame(&mut self) {
         if let Some(r) = self.frame_ref.as_mut() {
             r.release();
@@ -2441,14 +2475,14 @@ impl GpuSweep {
         if fragment {
             // The fine level's reference from the camera's frame, made on the
             // GPU already (`frame_ref`): copied at the encode, not uploaded.
-            #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+            #[cfg(target_os = "linux")]
             let from_frame = index == 1
                 && self.ref_from_frame
                 && self
                     .frame_ref
                     .as_ref()
                     .is_some_and(|r| r.size() == (dims.w, dims.h));
-            #[cfg(not(all(feature = "gpu-dmabuf", target_os = "linux")))]
+            #[cfg(not(target_os = "linux"))]
             let from_frame = false;
             for (slot, (t, image)) in level
                 .frag
@@ -3000,7 +3034,7 @@ impl GpuSweep {
                     p.gap(label);
                 }
                 let fl = &level.frag;
-                #[cfg(all(feature = "gpu-dmabuf", target_os = "linux"))]
+                #[cfg(target_os = "linux")]
                 if index == 1
                     && std::mem::take(&mut self.ref_copy)
                     && let Some(r) = self.frame_ref.as_ref()

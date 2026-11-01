@@ -52,11 +52,7 @@ default = []
 # GPU variants of the heavy nodes (`dense.map.gpu`, `gpu.invert`), each with
 # its CPU node as the fallback: Daedalus's wgpu backend (Vulkan, Metal,
 # DX12), opt-in like `neon` and `x86`. The default build has no wgpu.
-gpu = ["daedalus/gpu-wgpu"]
-# The GPU dense node's frame import on Linux (`EIDOS_GPU_FRAME_IMPORT=1`, off
-# by default): a keyframe's reference halved on the GPU from the camera
-# frame's dmabuf (Daedalus's `GpuFrameImports`).
-gpu-dmabuf = ["gpu", "daedalus/gpu-dmabuf"]
+gpu = ["daedalus/gpu-wgpu", "daedalus/gpu-dmabuf"]
 # Load-test support for the `cdylib` export (`eidos-daedalus-plugin`): the
 # host side of Daedalus's native plugin loader.
 dylib = ["daedalus/dylib-plugins"]

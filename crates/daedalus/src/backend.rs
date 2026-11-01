@@ -1,14 +1,22 @@
-//! The compute backend a node runs on, chosen by the graph's author.
+//! The compute backend a node runs on.
 //!
-//! GPU work is an explicit backend, as NEON, x86 and RVV are: the GPU
-//! kernels are compiled only with a GPU cargo feature (`gpu`: wgpu, so
-//! Vulkan, Metal or DX12), and a node that has them takes a
-//! [`ComputeBackend`] in its config. The default is [`ComputeBackend::Cpu`].
-//! Nothing chooses for the consumer: no planner cost model, no heuristics.
+//! The GPU kernels are compiled only with a GPU cargo feature (`gpu`: wgpu, so
+//! Vulkan, Metal or DX12), as NEON, x86 and RVV are, and a node that has them
+//! takes a [`ComputeBackend`] in its config. The default is
+//! [`ComputeBackend::Auto`]: the node measures. Without the feature, without a
+//! device on the engine (its `EngineConfig::gpu` is off, or the machine has no
+//! adapter) or on a software adapter it runs the CPU path; otherwise it runs
+//! its real kernels on both backends once per device ([`crate::gpu::probe`])
+//! and takes the GPU if that holds the CPU's keyframe rate at less of the
+//! vision core, and falls back to the CPU if the GPU later stops doing so
+//! ([`BackendStatus::CpuFallback`]). The measurement does not see the tick
+//! tail: a consumer that needs the tail proven keeps the engine's GPU off, or
+//! sets [`ComputeBackend::Cpu`], until its own A/B passes. A node with no probe
+//! (`gpu.invert`) takes the CPU under `Auto`.
 //!
-//! A node asked for [`ComputeBackend::Gpu`] runs its CPU path when the build
-//! has no GPU backend or the engine has no GPU device (its `EngineConfig::gpu`
-//! is off, or the machine has no adapter), and says so in its status
+//! [`ComputeBackend::Cpu`] and [`ComputeBackend::Gpu`] are explicit overrides.
+//! A node asked for `Gpu` runs its CPU path when the build has no GPU backend
+//! or the engine has no GPU device, and says so in its status
 //! ([`BackendStatus`]); it never fails over it. The GPU path runs on the
 //! engine's own wgpu device, shared by every GPU node of the graph.
 //!
@@ -35,9 +43,11 @@ use serde::{Deserialize, Serialize};
 )]
 #[daedalus(type_key = "eidos:compute_backend")]
 pub enum ComputeBackend {
-    /// The CPU path (scalar, or the vector backends the build has). The
-    /// default.
+    /// Measured on the device (see the module docs). The default.
     #[default]
+    #[serde(rename = "auto")]
+    Auto,
+    /// The CPU path (scalar, or the vector backends the build has).
     #[serde(rename = "cpu")]
     Cpu,
     /// The GPU path of the build's GPU backend, the CPU path without one.
@@ -58,16 +68,26 @@ pub enum BackendStatus {
     /// The CPU although the GPU was asked for: the engine has no wgpu device
     /// (its GPU is off, or there is no adapter).
     CpuNoAdapter,
+    /// The CPU under [`ComputeBackend::Auto`]: the measurement chose it, or
+    /// the adapter is a software one.
+    CpuMeasured,
+    /// The CPU under [`ComputeBackend::Auto`] after the GPU fell behind what
+    /// its measurement promised: the sweep at once, the volume from the next
+    /// submap on.
+    CpuFallback,
 }
 
 impl BackendStatus {
-    /// `cpu`, `gpu`, `cpu_no_gpu_build` or `cpu_no_adapter`.
+    /// `cpu`, `gpu`, `cpu_no_gpu_build`, `cpu_no_adapter`, `cpu_measured` or
+    /// `cpu_fallback`.
     pub fn name(self) -> &'static str {
         match self {
             Self::Cpu => "cpu",
             Self::Gpu => "gpu",
             Self::CpuNoGpuBuild => "cpu_no_gpu_build",
             Self::CpuNoAdapter => "cpu_no_adapter",
+            Self::CpuMeasured => "cpu_measured",
+            Self::CpuFallback => "cpu_fallback",
         }
     }
 
@@ -93,6 +113,10 @@ pub fn gpu_backend_name() -> &'static str {
 pub fn resolve_backend(backend: ComputeBackend, has_device: bool) -> BackendStatus {
     match backend {
         ComputeBackend::Cpu => BackendStatus::Cpu,
+        // Quietly: nothing asked for the GPU. The node measures when it has
+        // a device.
+        ComputeBackend::Auto if has_device && cfg!(feature = "gpu") => BackendStatus::Gpu,
+        ComputeBackend::Auto => BackendStatus::Cpu,
         ComputeBackend::Gpu if !cfg!(feature = "gpu") => {
             warn_once(
                 "eidos: GPU backend asked for, but this build has none (feature `gpu`): running on the CPU",

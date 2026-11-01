@@ -1,5 +1,5 @@
-//! A keyframe's reference grey made on the GPU from the camera's own frame
-//! (`EIDOS_GPU_FRAME_IMPORT=1`; off by default): the frame's dmabuf imported
+//! A keyframe's reference grey made on the GPU from the camera's own frame,
+//! whenever the frame is in a dmabuf: the frame's dmabuf imported
 //! as a storage buffer (Daedalus's `GpuFrameImports`), halved twice on the
 //! GPU into the sweep's size with the CPU's rounding (`downsample_half`:
 //! `(a + b + c + d + 2) >> 2`, twice), then copied into the sweep's reference
@@ -16,12 +16,6 @@ use std::sync::Arc;
 use daedalus::gpu::{GpuFrameInput, GpuStorage, GpuTicket, wgpu};
 
 use super::GpuDevice;
-
-/// Whether `EIDOS_GPU_FRAME_IMPORT=1` is set.
-pub(crate) fn frame_import() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("EIDOS_GPU_FRAME_IMPORT").is_ok_and(|v| v == "1"))
-}
 
 const HALVE2: &str = r"
 struct Params {

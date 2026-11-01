@@ -158,7 +158,7 @@ default = []
 graph = ["dep:daedalus", "dep:eidos-daedalus"]
 # The GPU paths of the graph nodes (`eidos-daedalus/gpu`, wgpu): `gpu_probe`,
 # and `dense_map_replay --backend gpu`.
-gpu = ["graph", "eidos-daedalus/gpu", "eidos-daedalus/gpu-dmabuf", "dep:libc"]
+gpu = ["graph", "eidos-daedalus/gpu", "dep:libc"]
 # `aruco_graph_overhead` with Daedalus's counting allocator installed: per
 # tick runtime, node and host allocations.
 alloc-probe = ["graph", "daedalus?/alloc-probe"]
