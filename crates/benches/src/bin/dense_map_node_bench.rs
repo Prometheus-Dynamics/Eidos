@@ -546,7 +546,11 @@ fn main() -> Result<(), BoxError> {
     #[allow(unused_mut)]
     let mut engine = EngineConfig::default();
     if args.gpu {
-        builder = builder.const_input(&node("backend"), Some(Value::String("gpu".into())));
+        // Read only with the `gpu` feature (the non-gpu build returns below).
+        #[allow(unused_assignments)]
+        {
+            builder = builder.const_input(&node("backend"), Some(Value::String("gpu".into())));
+        }
         #[cfg(feature = "gpu")]
         {
             engine.gpu = daedalus::engine::GpuBackend::Device;
