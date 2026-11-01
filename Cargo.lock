@@ -45,12 +45,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
-name = "base64"
-version = "0.23.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
-
-[[package]]
 name = "bit-set"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -274,12 +268,17 @@ dependencies = [
 [[package]]
 name = "daedalus-accel"
 version = "3.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
+
+[[package]]
+name = "daedalus-accel"
+version = "3.0.1-dev"
 source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8#03cb4a8880a8a80214a81f197a823348ec391550"
 
 [[package]]
 name = "daedalus-core"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
  "crossbeam-queue",
  "portable-atomic",
@@ -292,9 +291,9 @@ dependencies = [
 [[package]]
 name = "daedalus-data"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
- "base64",
+ "daedalus-kernels",
  "hashbrown 0.17.1",
  "parking_lot",
  "portable-atomic",
@@ -308,7 +307,7 @@ dependencies = [
 [[package]]
 name = "daedalus-engine"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
  "daedalus-core",
  "daedalus-data",
@@ -329,10 +328,10 @@ dependencies = [
 [[package]]
 name = "daedalus-ffi-core"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
- "base64",
  "daedalus-data",
+ "daedalus-kernels",
  "daedalus-transport",
  "serde",
  "serde_json",
@@ -342,7 +341,7 @@ dependencies = [
 [[package]]
 name = "daedalus-ffi-host"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
  "daedalus-data",
  "daedalus-ffi-core",
@@ -359,13 +358,14 @@ dependencies = [
 [[package]]
 name = "daedalus-gpu"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
+ "ash",
  "bitflags 2.13.2",
  "bytemuck",
+ "daedalus-kernels",
  "daedalus-transport",
  "daedalus-wgsl-infer",
- "half",
  "libc",
  "parking_lot",
  "pollster",
@@ -375,9 +375,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "daedalus-kernels"
+version = "3.0.1-dev"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
+dependencies = [
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev)",
+]
+
+[[package]]
 name = "daedalus-macros"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
  "daedalus-wgsl-infer",
  "proc-macro-crate",
@@ -389,7 +397,7 @@ dependencies = [
 [[package]]
 name = "daedalus-nodes"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
  "daedalus-core",
  "daedalus-data",
@@ -404,7 +412,7 @@ dependencies = [
 [[package]]
 name = "daedalus-planner"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
  "daedalus-core",
  "daedalus-data",
@@ -424,7 +432,7 @@ dependencies = [
 [[package]]
 name = "daedalus-registry"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
  "daedalus-core",
  "daedalus-data",
@@ -438,7 +446,7 @@ dependencies = [
 [[package]]
 name = "daedalus-rs"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
  "daedalus-core",
  "daedalus-data",
@@ -459,7 +467,7 @@ dependencies = [
 [[package]]
 name = "daedalus-runtime"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
  "crossbeam-queue",
  "daedalus-core",
@@ -484,7 +492,7 @@ dependencies = [
 [[package]]
 name = "daedalus-transport"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 dependencies = [
  "daedalus-core",
  "hashbrown 0.17.1",
@@ -498,7 +506,7 @@ dependencies = [
 [[package]]
 name = "daedalus-wgsl-infer"
 version = "3.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#34c04c7c3de8e36a24eb2d2c63a07bbee711479e"
+source = "git+https://github.com/Prometheus-Dynamics/Daedalus.git?branch=dev#602b14b2e8509bb3048d1169291952b2b6b9fa20"
 
 [[package]]
 name = "digest"
@@ -576,7 +584,7 @@ dependencies = [
 name = "eidos-accel-registry"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
 ]
 
 [[package]]
@@ -647,7 +655,7 @@ dependencies = [
 name = "eidos-color"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-contour",
  "eidos-core",
  "eidos-frame",
@@ -660,7 +668,7 @@ dependencies = [
 name = "eidos-contour"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-core",
  "eidos-frame",
  "eidos-geometry",
@@ -684,7 +692,7 @@ dependencies = [
 name = "eidos-daedalus"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "daedalus-rs",
  "eidos-aruco",
  "eidos-calibration",
@@ -725,7 +733,7 @@ dependencies = [
 name = "eidos-depth"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-calibration",
  "eidos-core",
  "eidos-frame",
@@ -749,7 +757,7 @@ dependencies = [
 name = "eidos-draw"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-aruco",
  "eidos-calibration",
  "eidos-contour",
@@ -793,7 +801,7 @@ version = "1.0.1-dev"
 name = "eidos-features"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-core",
  "eidos-frame",
  "wide",
@@ -803,7 +811,7 @@ dependencies = [
 name = "eidos-filter"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-core",
  "eidos-frame",
  "eidos-sampling",
@@ -816,7 +824,7 @@ dependencies = [
 name = "eidos-frame"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=6f9bd4b)",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-core",
  "rayon",
  "smallvec",
@@ -828,7 +836,7 @@ dependencies = [
 name = "eidos-geometry"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-calibration",
  "eidos-core",
  "eidos-frame",
@@ -878,7 +886,7 @@ dependencies = [
 name = "eidos-mask"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-core",
  "eidos-frame",
  "eidos-geometry",
@@ -892,7 +900,7 @@ dependencies = [
 name = "eidos-motion"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-core",
  "eidos-filter",
  "eidos-frame",
@@ -925,7 +933,7 @@ dependencies = [
 name = "eidos-reconstruction"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-calibration",
  "eidos-core",
  "eidos-frame",
@@ -935,7 +943,7 @@ dependencies = [
 name = "eidos-sampling"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-core",
  "eidos-frame",
  "eidos-test-fixtures",
@@ -946,7 +954,7 @@ dependencies = [
 name = "eidos-scratch"
 version = "1.0.1-dev"
 dependencies = [
- "daedalus-accel",
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
 ]
 
 [[package]]
