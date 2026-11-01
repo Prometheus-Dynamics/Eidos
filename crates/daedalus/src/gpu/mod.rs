@@ -55,6 +55,13 @@ pub(crate) fn pool_blocks(budget: usize) -> usize {
         .unwrap_or(budget)
 }
 
+/// Whether a volume update is encoded on one step and given to the queue on
+/// the next (`EIDOS_GPU_SPLIT_SUBMIT=0`: both in one step; split by default).
+pub(crate) fn split_submit() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("EIDOS_GPU_SPLIT_SUBMIT").map_or(true, |v| v != "0"))
+}
+
 /// Whether the GPU node spaces keyframes by the GPU's own time per keyframe
 /// too (`EIDOS_GPU_SPACING=0` keeps the vision core's cost alone; on by
 /// default).

@@ -161,7 +161,7 @@ enum Stage {
 /// Visited blocks per voxel-update unit.
 const UPDATE_BLOCKS: usize = 8;
 /// Volume blocks per carving unit.
-const CARVE_BLOCKS: usize = 256;
+const CARVE_BLOCKS: usize = 128;
 /// Image columns of the block walk per unit (of a row).
 const WALK_COLS: usize = 32;
 

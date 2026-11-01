@@ -2281,6 +2281,11 @@ impl DenseMapper {
                             gpu.submit(&self.volume, &plan, &depth, &self.half)?;
                             job.submitted = true;
                             report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
+                            if deadline.is_some() && gpu.has_encoded() {
+                                // The queue's submission is the next tick's
+                                // first step (`GpuTsdf::poll`).
+                                return Ok(false);
+                            }
                             continue;
                         }
                         let done = job.submitted
@@ -2421,6 +2426,7 @@ impl DenseMapper {
     /// tick (whole entries) and written into the CPU volume as each arrives.
     #[cfg(feature = "gpu")]
     fn load_step(&mut self, wait: bool) -> Result<LoadStep, String> {
+        let step_start = std::time::Instant::now();
         let Some(gpu) = self.gpu_tsdf.as_mut() else {
             return Ok(LoadStep::Done);
         };
@@ -2486,7 +2492,6 @@ impl DenseMapper {
             }
             _ => return Ok(LoadStep::Waiting),
         }
-        let arrived = std::time::Instant::now();
         let bytes = self.gpu_readback.bytes();
         let start = load.offsets[load.entry];
         let blocks = load.reads.blocks.len();
@@ -2511,9 +2516,10 @@ impl DenseMapper {
             }
         }
         self.gpu_readback.take();
-        // The next piece sized by this one's cost on arrival (see
-        // `LOAD_TARGET_MS`), between 16 and 4096 blocks.
-        let took = arrived.elapsed().as_secs_f64() * 1e3;
+        // The next piece sized by this step's cost (its poll, the copy out of
+        // the readback and into the volume; see `LOAD_TARGET_MS`), between 16
+        // and 4096 blocks. The next piece's packing is issued after.
+        let took = step_start.elapsed().as_secs_f64() * 1e3;
         let done_bytes = load.offsets[load.end] - start;
         if took > 0.0 && load_adaptive() {
             let block = crate::gpu::BLOCK_BYTES as usize;

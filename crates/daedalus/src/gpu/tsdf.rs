@@ -108,6 +108,9 @@ pub struct GpuTsdf {
     gather_warmed: bool,
     bounds: Option<GpuStorage>,
     ticket: Option<(GpuTicket, Instant)>,
+    /// An update encoded and not yet given to the queue (see
+    /// [`GpuTsdf::submit`]): the next poll submits it.
+    encoded: Option<wgpu::CommandBuffer>,
     gpu_ms: f64,
     scratch: Vec<u8>,
     order: Vec<u32>,
@@ -146,6 +149,7 @@ impl GpuTsdf {
             gather_warmed: false,
             bounds: None,
             ticket: None,
+            encoded: None,
             gpu_ms: 0.0,
             scratch: Vec::new(),
             order: Vec::new(),
@@ -569,6 +573,9 @@ impl GpuTsdf {
         image: &DepthImage<'_>,
         calibration: &CameraCalibration,
     ) -> Result<(), String> {
+        if let Some(commands) = self.encoded.take() {
+            self.queue_submit(commands);
+        }
         if let Some((ticket, _)) = &self.ticket {
             // The warm-up's update, if still on its way (short).
             ticket.wait();
@@ -949,16 +956,39 @@ impl GpuTsdf {
         }
         super::trace(&"tsdf submit part: pages and encode", part_tick);
         let part_tick = Instant::now();
-        let ticket = GpuTicket::submit_on(&gpu.device, &gpu.queue, [encoder.finish()]);
+        let commands = encoder.finish();
+        if super::split_submit() {
+            // The queue's submission (2-2.5 ms on v3dv) on the next poll.
+            self.encoded = Some(commands);
+        } else {
+            self.queue_submit(commands);
+        }
         super::trace(&"tsdf submit part: submit", part_tick);
+        Ok(())
+    }
+
+    /// Gives an encoded update to the queue.
+    fn queue_submit(&mut self, commands: wgpu::CommandBuffer) {
+        let tick = Instant::now();
+        let ticket = GpuTicket::submit_on(&self.gpu.device, &self.gpu.queue, [commands]);
+        super::trace(&"tsdf queue submit", tick);
         super::timeline(&"tsdf update submit");
         self.ticket = Some((ticket, Instant::now()));
-        Ok(())
+    }
+
+    /// Whether an update is encoded and waiting for its queue submission
+    /// (the next [`poll`](Self::poll) submits it).
+    pub fn has_encoded(&self) -> bool {
+        self.encoded.is_some()
     }
 
     /// True once the update in flight is done (one non-blocking poll); also
     /// with none in flight.
     pub fn poll(&mut self) -> bool {
+        if let Some(commands) = self.encoded.take() {
+            self.queue_submit(commands);
+            return false;
+        }
         match &self.ticket {
             None => true,
             Some((ticket, start)) => {
@@ -977,6 +1007,9 @@ impl GpuTsdf {
     /// Blocks until the update in flight is done (benches, tests, the
     /// whole-keyframe mode).
     pub fn wait(&mut self) {
+        if let Some(commands) = self.encoded.take() {
+            self.queue_submit(commands);
+        }
         if let Some((ticket, _)) = &self.ticket {
             ticket.wait();
         }
