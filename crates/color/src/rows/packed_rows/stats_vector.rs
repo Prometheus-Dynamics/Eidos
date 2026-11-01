@@ -227,30 +227,82 @@ mod tests {
 
     #[test]
     fn vector_channel_sums_match_the_scalar_totals_for_every_layout_and_tail() {
-        for channels in LAYOUTS {
-            for width in (0..70).chain([257, 1000]) {
-                let row: Vec<u8> = (0..width * channels.bytes_per_pixel() + 5)
-                    .map(|index| match index % 11 {
-                        0 => 0,
-                        5 => 255,
-                        _ => (index * 97 + 13 + width) as u8,
-                    })
-                    .collect();
-                assert_eq!(
-                    channel_sums_row(channels, width, &row).0,
-                    oracle(channels, width, &row),
-                    "{channels:?} width={width}"
-                );
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.color.measure_color_stats",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.color.measure_color_stats",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.color.measure_color_stats",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.color.measure_color_stats",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.color.measure_color_stats",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for channels in LAYOUTS {
+                    for width in (0..70).chain([257, 1000]) {
+                        let row: Vec<u8> = (0..width * channels.bytes_per_pixel() + 5)
+                            .map(|index| match index % 11 {
+                                0 => 0,
+                                5 => 255,
+                                _ => (index * 97 + 13 + width) as u8,
+                            })
+                            .collect();
+                        assert_eq!(
+                            channel_sums_row(channels, width, &row).0,
+                            oracle(channels, width, &row),
+                            "{channels:?} width={width}"
+                        );
+                    }
+                }
+            },
+        );
     }
 
     #[test]
     fn vector_channel_sums_fold_before_saturated_lanes_overflow() {
-        // Enough all-255 pixels that one lane sees several folds.
-        let width = BLOCKS_PER_FOLD * 32 * 2 + 17;
-        let row = vec![u8::MAX; width * 4];
-        let (sums, _) = channel_sums_row(PackedChannels::Rgba, width, &row);
-        assert_eq!(sums, oracle(PackedChannels::Rgba, width, &row));
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.color.measure_color_stats",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                (
+                    "eidos.color.measure_color_stats",
+                    daedalus_accel::Backend::Rvv,
+                ),
+                (
+                    "eidos.color.measure_color_stats",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.color.measure_color_stats",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.color.measure_color_stats",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                // Enough all-255 pixels that one lane sees several folds.
+                let width = BLOCKS_PER_FOLD * 32 * 2 + 17;
+                let row = vec![u8::MAX; width * 4];
+                let (sums, _) = channel_sums_row(PackedChannels::Rgba, width, &row);
+                assert_eq!(sums, oracle(PackedChannels::Rgba, width, &row));
+            },
+        );
     }
 }

@@ -757,3 +757,156 @@ fn bayer_demosaic_matches_oracle_at_every_width_for_both_algorithms() {
         }
     }
 }
+
+/// The Bayer oracle of `algorithm`: plain bilinear, or with the interior
+/// green sites smoothed over their four diagonals (`(sum + 2) / 5`).
+fn bayer_oracle_for(
+    src: &[u8],
+    width: usize,
+    height: usize,
+    pattern: FixtureFormat,
+    layout: FixtureFormat,
+    algorithm: BayerDemosaicAlgorithm,
+) -> Vec<u8> {
+    let mut out = bayer_bilinear_oracle(src, width, height, pattern, layout);
+    if algorithm != BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3 {
+        return out;
+    }
+    let bpp = if matches!(layout, FixtureFormat::Rgb3 | FixtureFormat::Bgr3) {
+        3
+    } else {
+        4
+    };
+    for y in 1..height.saturating_sub(1) {
+        for x in 1..width.saturating_sub(1) {
+            if !matches!(bayer_oracle_color(pattern, x, y), BayerOracleColor::Green) {
+                continue;
+            }
+            let at = |xx: usize, yy: usize| u32::from(src[yy * width + xx]);
+            let sum = at(x, y)
+                + at(x - 1, y - 1)
+                + at(x + 1, y - 1)
+                + at(x - 1, y + 1)
+                + at(x + 1, y + 1);
+            out[(y * width + x) * bpp + 1] = ((sum + 2) / 5) as u8;
+        }
+    }
+    out
+}
+
+/// Both demosaic algorithms against the oracle over row widths of every
+/// lane tail (the interior vector rows run from column 1), odd and even
+/// heights, every pattern and output layout.
+#[test]
+fn bayer_demosaic_rows_match_the_oracle_at_every_width_and_tail() {
+    crate::accel::conform_all(
+        &[
+            (
+                "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+            (
+                "eidos.color.bayer_demosaic_to_rgb",
+                daedalus_accel::Backend::Neon32,
+            ),
+            (
+                "eidos.color.bayer_demosaic_to_rgb",
+                daedalus_accel::Backend::Rvv,
+            ),
+            (
+                "eidos.color.bayer_demosaic_to_rgb",
+                daedalus_accel::Backend::Neon64,
+            ),
+            (
+                "eidos.color.bayer_demosaic_to_rgb",
+                daedalus_accel::Backend::X86Avx2,
+            ),
+            (
+                "eidos.color.bayer_demosaic_to_rgb",
+                daedalus_accel::Backend::X86Sse2,
+            ),
+        ],
+        || {
+            let patterns = [
+                FixtureFormat::BayerRggb,
+                FixtureFormat::BayerBggr,
+                FixtureFormat::BayerGbrg,
+                FixtureFormat::BayerGrbg,
+            ];
+            let layouts = [
+                FixtureFormat::Rgb3,
+                FixtureFormat::Bgr3,
+                FixtureFormat::Rgba,
+                FixtureFormat::Bgra,
+            ];
+            let algorithms = [
+                BayerDemosaicAlgorithm::Bilinear3x3,
+                BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3,
+            ];
+            for width in (2usize..=70).chain([127, 128, 129, 130, 257]) {
+                for height in [2usize, 3, 5] {
+                    let source: Vec<u8> = (0..width * height)
+                        .map(|i| ((i * 37 + i / 3 * 11 + width * 7 + 17) & 0xff) as u8)
+                        .collect();
+                    for pattern in patterns {
+                        let mut bayer = FrameFixture::new(FixtureSize {
+                            width: width as u32,
+                            height: height as u32,
+                        })
+                        .format(pattern)
+                        .pattern(FixturePattern::Zero)
+                        .build()
+                        .expect("bayer");
+                        bayer
+                            .planes_mut()
+                            .pop()
+                            .expect("plane")
+                            .data()
+                            .copy_from_slice(&source);
+                        for layout in layouts {
+                            for algorithm in algorithms {
+                                let mut rgb = FrameFixture::new(FixtureSize {
+                                    width: width as u32,
+                                    height: height as u32,
+                                })
+                                .format(layout)
+                                .build()
+                                .expect("rgb");
+                                BayerDemosaicToRgb::new_with_algorithm(algorithm)
+                                    .apply(ColorConvertArgs {
+                                        src: &bayer,
+                                        dst: &mut rgb,
+                                    })
+                                    .expect("demosaic");
+                                let expected = bayer_oracle_for(
+                                    &source, width, height, pattern, layout, algorithm,
+                                );
+                                assert_eq!(
+                                    rgb.planes().pop().expect("rgb").data(),
+                                    expected.as_slice(),
+                                    "{width}x{height} {pattern:?} {layout:?} {algorithm:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        },
+    );
+}

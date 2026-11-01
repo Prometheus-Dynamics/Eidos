@@ -398,34 +398,76 @@ mod tests {
 
     #[test]
     fn vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail() {
-        for channels in LAYOUTS {
-            let bpp = channels.bytes_per_pixel();
-            for width in widths() {
-                let src = row_bytes(width * bpp, width);
-                let mut rounded = vec![0xAA; width + 3];
-                rounded_luma_row(channels, width, &src, &mut rounded);
-                for (min, max) in [(64, 192), (0, 255), (0, 0), (255, 255), (100, 100), (9, 3)] {
-                    let mut mask = vec![0xAA; width + 3];
-                    luma_range_mask_row(channels, min, max, width, &src, &mut mask);
-                    for (x, pixel) in src.chunks_exact(bpp).take(width).enumerate() {
-                        let rgb = rgb_at(channels, pixel);
-                        let luma = eidos_frame::rgb8_luma(rgb);
-                        let expected = if (min..=max).contains(&luma) { 255 } else { 0 };
-                        assert_eq!(mask[x], expected, "{channels:?} width={width} x={x}");
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.color.convert_to_luma",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.color.convert_to_luma", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.color.convert_to_luma",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.color.convert_to_luma",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.color.convert_to_luma",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+                (
+                    "eidos.color.threshold_color",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.color.threshold_color", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.color.threshold_color",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.color.threshold_color",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.color.threshold_color",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for channels in LAYOUTS {
+                    let bpp = channels.bytes_per_pixel();
+                    for width in widths() {
+                        let src = row_bytes(width * bpp, width);
+                        let mut rounded = vec![0xAA; width + 3];
+                        rounded_luma_row(channels, width, &src, &mut rounded);
+                        for (min, max) in
+                            [(64, 192), (0, 255), (0, 0), (255, 255), (100, 100), (9, 3)]
+                        {
+                            let mut mask = vec![0xAA; width + 3];
+                            luma_range_mask_row(channels, min, max, width, &src, &mut mask);
+                            for (x, pixel) in src.chunks_exact(bpp).take(width).enumerate() {
+                                let rgb = rgb_at(channels, pixel);
+                                let luma = eidos_frame::rgb8_luma(rgb);
+                                let expected = if (min..=max).contains(&luma) { 255 } else { 0 };
+                                assert_eq!(mask[x], expected, "{channels:?} width={width} x={x}");
+                            }
+                            assert_eq!(&mask[width..], &[0xAA; 3]);
+                        }
+                        for (x, pixel) in src.chunks_exact(bpp).take(width).enumerate() {
+                            let rgb = rgb_at(channels, pixel);
+                            assert_eq!(
+                                rounded[x],
+                                eidos_frame::packed_luma_rgb_rounded(rgb.r, rgb.g, rgb.b),
+                                "{channels:?} width={width} x={x}"
+                            );
+                        }
+                        assert_eq!(&rounded[width..], &[0xAA; 3]);
                     }
-                    assert_eq!(&mask[width..], &[0xAA; 3]);
                 }
-                for (x, pixel) in src.chunks_exact(bpp).take(width).enumerate() {
-                    let rgb = rgb_at(channels, pixel);
-                    assert_eq!(
-                        rounded[x],
-                        eidos_frame::packed_luma_rgb_rounded(rgb.r, rgb.g, rgb.b),
-                        "{channels:?} width={width} x={x}"
-                    );
-                }
-                assert_eq!(&rounded[width..], &[0xAA; 3]);
-            }
-        }
+            },
+        );
     }
 
     #[test]
@@ -527,20 +569,31 @@ mod tests {
 
     #[test]
     fn vector_mask_or_rows_match_scalar_or_at_every_tail() {
-        for width in widths() {
-            let (first, second, third) = (
-                row_bytes(width, 1),
-                row_bytes(width, 5),
-                row_bytes(width, 9),
-            );
-            let mut merged = vec![0xAA; width];
-            or_masks_row(&first[..width], &second[..width], &mut merged);
-            or_mask_into_row(&third[..width], &mut merged);
-            let expected: Vec<u8> = (0..width)
-                .map(|x| first[x] | second[x] | third[x])
-                .collect();
-            assert_eq!(merged, expected, "width={width}");
-        }
+        crate::accel::conform_all(
+            &[
+                ("eidos.color.merge_masks", daedalus_accel::Backend::Neon32),
+                ("eidos.color.merge_masks", daedalus_accel::Backend::Rvv),
+                ("eidos.color.merge_masks", daedalus_accel::Backend::Neon64),
+                ("eidos.color.merge_masks", daedalus_accel::Backend::X86Avx2),
+                ("eidos.color.merge_masks", daedalus_accel::Backend::X86Sse2),
+            ],
+            || {
+                for width in widths() {
+                    let (first, second, third) = (
+                        row_bytes(width, 1),
+                        row_bytes(width, 5),
+                        row_bytes(width, 9),
+                    );
+                    let mut merged = vec![0xAA; width];
+                    or_masks_row(&first[..width], &second[..width], &mut merged);
+                    or_mask_into_row(&third[..width], &mut merged);
+                    let expected: Vec<u8> = (0..width)
+                        .map(|x| first[x] | second[x] | third[x])
+                        .collect();
+                    assert_eq!(merged, expected, "width={width}");
+                }
+            },
+        );
     }
 
     #[test]
@@ -642,16 +695,47 @@ mod tests {
 
     #[test]
     fn vector_yuyv_luma_mask_matches_the_strided_scalar_row_at_every_tail() {
-        for width in widths() {
-            let src = row_bytes(width * 2, width);
-            for (min, max) in [(64, 192), (0, 255), (0, 0), (255, 255), (100, 100), (9, 3)] {
-                let mut mask = vec![0xAA; width + 3];
-                yuyv_luma_range_mask_row(min, max, width, &src, &mut mask);
-                let mut expected = vec![0xAA; width + 3];
-                eidos_frame::range_mask_strided_u8_row(min, max, 2, width, &src, &mut expected)
-                    .expect("scalar row");
-                assert_eq!(mask, expected, "width={width} range={min}..={max}");
-            }
-        }
+        crate::accel::conform_all(
+            &[
+                (
+                    "eidos.color.threshold_color",
+                    daedalus_accel::Backend::Neon32,
+                ),
+                ("eidos.color.threshold_color", daedalus_accel::Backend::Rvv),
+                (
+                    "eidos.color.threshold_color",
+                    daedalus_accel::Backend::Neon64,
+                ),
+                (
+                    "eidos.color.threshold_color",
+                    daedalus_accel::Backend::X86Avx2,
+                ),
+                (
+                    "eidos.color.threshold_color",
+                    daedalus_accel::Backend::X86Sse2,
+                ),
+            ],
+            || {
+                for width in widths() {
+                    let src = row_bytes(width * 2, width);
+                    for (min, max) in [(64, 192), (0, 255), (0, 0), (255, 255), (100, 100), (9, 3)]
+                    {
+                        let mut mask = vec![0xAA; width + 3];
+                        yuyv_luma_range_mask_row(min, max, width, &src, &mut mask);
+                        let mut expected = vec![0xAA; width + 3];
+                        eidos_frame::range_mask_strided_u8_row(
+                            min,
+                            max,
+                            2,
+                            width,
+                            &src,
+                            &mut expected,
+                        )
+                        .expect("scalar row");
+                        assert_eq!(mask, expected, "width={width} range={min}..={max}");
+                    }
+                }
+            },
+        );
     }
 }
