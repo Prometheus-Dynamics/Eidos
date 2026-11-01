@@ -183,6 +183,9 @@ fn round_to_u8_matches_round_then_clamp() {
         values.push(boundary);
     }
     values.extend((0..200_000).map(|i| i as f32 * 0.001_37 - 10.0));
+    // `round_to_u8` takes no NaN (the neighbour walk below 0.0 wraps to one),
+    // and `F32x::max` leaves NaN unspecified: `wide` on riscv64 keeps it.
+    values.retain(|value| !value.is_nan());
     values.resize(values.len().div_ceil(64) * 64, 0.0);
     let mut actual = vec![0i32; values.len()];
     dispatch(Round(&values, &mut actual));
