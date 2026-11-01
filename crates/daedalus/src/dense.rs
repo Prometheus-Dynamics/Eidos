@@ -1548,6 +1548,7 @@ impl DenseMapper {
             && self.gpu_ms > 0.0
             && self.frame_ms > 0.0
             && crate::gpu::gpu_spacing()
+            && crate::gpu::gpu_spacing_time()
         {
             let update = self.gpu_tsdf.as_ref().map_or(0.0, |t| t.gpu_ms());
             return ((self.gpu_ms + update) / self.frame_ms).ceil() as u64;
