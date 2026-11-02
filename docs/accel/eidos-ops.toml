@@ -642,6 +642,11 @@ id = "depth.sweep"
 extensions.neon = ["dotprod: udot against ones over the census CNT popcounts (lost on qemu: 7.0 instr/pair against 6.1, see the comment above)", "5x5 cost box sums with dotprod, and fp16 half-precision costs, if the depth gate allows"]
 extensions.x86 = ["avx512 VPOPCNTDQ/BITALG: census Hamming", "popcnt", "avx512bw: cost sums"]
 extensions.rvv = ["zbb cpop: census Hamming on 64-bit words (no Zvbb on the C908)", "zba: plane and pixel address arithmetic"]
+# Physically impossible extension cells (sgm_aggregate; list in $S/arm/impossible-ext.txt):
+# - dotprod: the extension adds only multiply-accumulate dot products; SGM path aggregation is
+#   add/min/compare with no products. Its i16 lanes already run on neon64.
+# - fp16: half precision represents integers exactly only up to 2048; aggregated costs exceed it, so no
+#   exact fp16 form exists. fp16 lanes are also no wider than the i16 lanes the neon64 path already uses.
 extension_gain = 1
 v3d_today = ["census_transform", "plane_sweep", "sgm_aggregate"]
 crate = "depth"
