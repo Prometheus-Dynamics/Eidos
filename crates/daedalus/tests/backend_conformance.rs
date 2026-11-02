@@ -30,7 +30,8 @@ use eidos_depth::{
 };
 use eidos_frame::BorrowedLuma;
 use eidos_reconstruction::{
-    BLOCK_VOXELS, DepthImage, IntegrationConfig, TsdfConfig, TsdfIntegrator, TsdfVolume,
+    BLOCK_VOXELS, DepthImage, IntegrationConfig, RaycastConfig, Raycaster, RenderedView,
+    TsdfConfig, TsdfIntegrator, TsdfVolume,
 };
 
 /// How close a backend's output must be to the reference.
@@ -1083,6 +1084,84 @@ fn semidense_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Outp
     semidense_output(&map, &deviation, &reports)
 }
 
+/// The scene's volume (its three views integrated on the CPU) rendered from
+/// a pose between the views and turned slightly, at the input's size:
+/// depth, then normals, then grey.
+fn raycast_with(
+    input: &Input,
+    render: impl FnOnce(&TsdfVolume, &CameraCalibration, &Se3Transform, &mut RenderedView),
+) -> Output {
+    let (volume_config, config) = integration();
+    let mut volume = TsdfVolume::new(volume_config).expect("volume");
+    let mut integrator = TsdfIntegrator::new(config).expect("integrator");
+    let calibration = input.calibration.expect("calibration");
+    let images = std::iter::once(&input.grey).chain(&input.others);
+    for (pose, grey) in input.poses.iter().zip(images) {
+        let depth = scene_depth(input, pose.translation.x);
+        let weight = vec![1.0f32; depth.len()];
+        let image = DepthImage::tight(&depth, input.width, input.height)
+            .and_then(|d| d.with_weight(&weight))
+            .and_then(|d| d.with_grey(grey, input.width))
+            .expect("depth image");
+        integrator
+            .integrate(&mut volume, &image, &calibration, pose)
+            .expect("integrate");
+    }
+    let (c, s) = (0.03f64.cos(), 0.03f64.sin());
+    let pose = Se3Transform {
+        rotation: RotationMatrix3 {
+            m: [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]],
+        },
+        translation: Translation3 {
+            x: 0.05,
+            y: -0.02,
+            z: 0.1,
+        },
+    };
+    let mut view = RenderedView::default();
+    render(&volume, &calibration, &pose, &mut view);
+    assert!(view.hits() * 2 > view.depth.len(), "{} hits", view.hits());
+    let mut out = view.depth.clone();
+    out.extend(view.normals.iter().flatten());
+    out.extend_from_slice(&view.grey);
+    Output::Floats(out)
+}
+
+fn raycast_cpu(input: &Input) -> Output {
+    raycast_with(input, |volume, calibration, pose, view| {
+        Raycaster::new()
+            .render(
+                volume,
+                calibration,
+                pose,
+                input.width,
+                input.height,
+                &RaycastConfig::default(),
+                view,
+            )
+            .expect("render");
+    })
+}
+
+#[cfg(feature = "gpu")]
+fn raycast_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    raycast_with(input, |volume, calibration, pose, view| {
+        eidos_daedalus::gpu::GpuRaycaster::new(device)
+            .expect("kernel")
+            .render(
+                device,
+                volume,
+                calibration,
+                pose,
+                input.width,
+                input.height,
+                &RaycastConfig::default(),
+                view,
+            )
+            .expect("render");
+    })
+}
+
 /// One plane step of the dense sweep in inverse depth.
 const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 
@@ -1172,6 +1251,21 @@ const CASES: &[Case] = &[
         cpu: semidense_cpu,
         #[cfg(feature = "gpu")]
         gpu: &[("gpu", semidense_gpu)],
+    },
+    Case {
+        op: "reconstruction.raycast",
+        // An f32 march against the CPU's f64: hits within a rounding; a ray
+        // grazing a block corner or an unobserved voxel goes the other way.
+        tolerance: Tolerance::MostlyEqual {
+            fraction: 0.995,
+            close: 2.0e-3,
+            max_abs: 256.0,
+        },
+        inputs: sweep_inputs,
+        reference: raycast_cpu,
+        cpu: raycast_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", raycast_gpu)],
     },
     Case {
         op: "gpu.invert",
@@ -1352,6 +1446,7 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "depth.temporal_filter" => &["eidos.depth.depth_temporal_filter"],
         "depth.fill_planes" => &["eidos.depth.fill_planes"],
         "depth.semidense" => &["eidos.depth.semidense_depth"],
+        "reconstruction.raycast" => &["eidos.reconstruction.tsdf_raycast"],
         "depth.downsample_half" | "depth.remap_bilinear" => &["eidos.depth.depth_downsample_remap"],
         "depth.plane_sweep" => &[
             "eidos.depth.plane_sweep",

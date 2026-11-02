@@ -628,7 +628,7 @@ eidos.reconstruction.tsdf_raycast,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3
 eidos.reconstruction.tsdf_raycast,extension,x86,sse4.2 crc32,3,desktop and server x86 (runtime-detected),block hashing
 eidos.reconstruction.tsdf_raycast,extension,x86,avx512,3,desktop and server x86 (runtime-detected),block voxel projection
 eidos.reconstruction.tsdf_raycast,extension,rvv,zba,3,K230D (C908),voxel address arithmetic
-eidos.reconstruction.tsdf_raycast,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.reconstruction.tsdf_raycast,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.calibration.pnp_normal_equations,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.calibration.pnp_robust_cost,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.estimation.schur_eliminate,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass

@@ -22,6 +22,7 @@ mod image;
 pub(crate) mod invert;
 mod kernel;
 pub mod probe;
+mod raycast;
 mod readback;
 mod semidense;
 mod sweep;
@@ -35,6 +36,7 @@ pub use device::{GpuClass, GpuDevice};
 pub use fill::{FILL_MAX_VIEWS, GpuPlaneFill};
 pub use image::GpuDepthImage;
 pub use invert::GpuInvert;
+pub use raycast::GpuRaycaster;
 pub use readback::{ReadState, Readback};
 pub use semidense::{GpuSemiDense, SEMIDENSE_MAX_PIXELS};
 pub use sweep::{

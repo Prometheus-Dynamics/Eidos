@@ -2599,7 +2599,7 @@ eidos,eidos.reconstruction.tsdf_raycast,neon64+fp16,gap,could use fp16; no kerne
 eidos,eidos.reconstruction.tsdf_raycast,neon32,gap,no kernel on this backend yet,
 eidos,eidos.reconstruction.tsdf_raycast,rvv,gap,no kernel on this backend yet,
 eidos,eidos.reconstruction.tsdf_raycast,rvv+zba,gap,could use zba; no kernel,
-eidos,eidos.reconstruction.tsdf_raycast,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.reconstruction.tsdf_raycast,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.reconstruction.tsdf_raycast,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.reconstruction.tsdf_raycast,wired,pass,,1 call site(s)
 eidos,eidos.sampling.extract_patch,scalar,pass,,x86_64-unknown-linux-gnu native
