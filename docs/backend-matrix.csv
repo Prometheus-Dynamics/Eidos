@@ -589,7 +589,7 @@ eidos,eidos.depth.depth_consistency,x86_avx2,gap,no kernel on this backend yet,
 eidos,eidos.depth.depth_consistency,neon64,gap,no kernel on this backend yet,
 eidos,eidos.depth.depth_consistency,neon32,gap,no kernel on this backend yet,
 eidos,eidos.depth.depth_consistency,rvv,gap,no kernel on this backend yet,
-eidos,eidos.depth.depth_consistency,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.depth.depth_consistency,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.depth_consistency,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.depth.depth_consistency,wired,pass,,1 call site(s)
 eidos,eidos.depth.depth_downsample_remap,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -609,7 +609,7 @@ eidos,eidos.depth.depth_temporal_filter,x86_avx2,gap,no kernel on this backend y
 eidos,eidos.depth.depth_temporal_filter,neon64,gap,no kernel on this backend yet,
 eidos,eidos.depth.depth_temporal_filter,neon32,gap,no kernel on this backend yet,
 eidos,eidos.depth.depth_temporal_filter,rvv,gap,no kernel on this backend yet,
-eidos,eidos.depth.depth_temporal_filter,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.depth.depth_temporal_filter,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.depth_temporal_filter,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.depth.depth_temporal_filter,wired,pass,,1 call site(s)
 eidos,eidos.depth.fill_planes,scalar,pass,,x86_64-unknown-linux-gnu native

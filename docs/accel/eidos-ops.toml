@@ -678,6 +678,9 @@ claims = [
 ]
 tests = ["depth/src/tests/**"]
 ops = ["depth_consistency", "depth_temporal_filter", "semidense_depth", "stereo_block_matching", "stereo_sgbm", "depth_downsample_remap"]
+gpu_claims = ["daedalus/src/gpu/consistency.rs", "daedalus/src/gpu/shaders/consistency.wgsl", "daedalus/src/gpu/temporal.rs", "daedalus/src/gpu/shaders/temporal.wgsl"]
+gpu_ops = ["depth_consistency", "depth_temporal_filter"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- reconstruction
 wired_ops.depth_consistency = [["crates/depth/src/consistency.rs", "project_camera_point_checked("]]
@@ -720,7 +723,8 @@ crate = "daedalus"
 summary = "GPU device, readback and the dense node's GPU dispatch (host side of the kernels above)"
 claims = [
   "daedalus/src/gpu/mod.rs", "daedalus/src/gpu/device.rs", "daedalus/src/gpu/readback.rs",
-  "daedalus/src/gpu/audit.rs", "daedalus/src/gpu/probe.rs",
+  "daedalus/src/gpu/audit.rs", "daedalus/src/gpu/probe.rs", "daedalus/src/gpu/kernel.rs",
+  "daedalus/src/gpu/shaders/camera.wgsl",
   "daedalus/src/lib.rs", "daedalus/src/backend.rs", "daedalus/src/dense.rs",
 ]
 infrastructure = true

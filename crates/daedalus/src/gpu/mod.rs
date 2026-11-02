@@ -13,23 +13,28 @@
 //! except in the whole-keyframe mode that has no budget.
 
 mod audit;
+mod consistency;
 mod device;
 #[cfg(target_os = "linux")]
 mod frame_ref;
 pub(crate) mod invert;
+mod kernel;
 pub mod probe;
 mod readback;
 mod sweep;
+mod temporal;
 mod tsdf;
 
 pub(crate) use audit::mark_warm;
 pub use audit::{copy_report, creates, creates_after_warm, reset as reset_audit};
+pub use consistency::{CONSISTENCY_MAX_OTHERS, GpuConsistency};
 pub use device::{GpuClass, GpuDevice};
 pub use invert::GpuInvert;
 pub use readback::{ReadState, Readback};
 pub use sweep::{
     BoxKernel, GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, SweepForm, SweepPoll,
 };
+pub use temporal::GpuDepthFilter;
 pub use tsdf::{BLOCK_BYTES, GATHER_MAX_BLOCKS, GpuTsdf, PAGE_BLOCKS};
 
 /// Experiment flag (`docs/gpu-dense-log.md`, round 6b): whether the

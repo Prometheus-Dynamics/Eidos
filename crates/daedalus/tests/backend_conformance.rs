@@ -24,7 +24,8 @@ use eidos_calibration::{
     Se3Transform, Translation3,
 };
 use eidos_depth::{
-    CoarseToFine, DepthMap, FamilyCombine, PlaneSweep, PlaneSweepConfig, SgmPaths, SweepView,
+    CoarseToFine, ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap,
+    FamilyCombine, PlaneSweep, PlaneSweepConfig, PosedDepth, SgmPaths, SweepView,
 };
 use eidos_frame::BorrowedLuma;
 use eidos_reconstruction::{
@@ -44,6 +45,15 @@ enum Tolerance {
     /// inverse depth (a missing depth counts as off).
     #[allow(dead_code)]
     DepthWithin { inverse_step: f64, fraction: f64 },
+    /// At least `fraction` of the elements within `close` of the
+    /// reference's (0: equal; a float path's comparisons at a limit flip a
+    /// few elements), and none further than `max_abs` off.
+    #[allow(dead_code)]
+    MostlyEqual {
+        fraction: f64,
+        close: f64,
+        max_abs: f64,
+    },
 }
 
 /// An op's output, as the tolerance compares it.
@@ -88,6 +98,33 @@ fn check(tolerance: Tolerance, reference: &Output, got: &Output) -> Result<Strin
             Err(detail)
         };
     }
+    if let Tolerance::MostlyEqual {
+        fraction,
+        close,
+        max_abs,
+    } = tolerance
+    {
+        let equal = a
+            .iter()
+            .zip(&b)
+            .filter(|(x, y)| (*x - *y).abs() <= close)
+            .count();
+        let worst = a
+            .iter()
+            .zip(&b)
+            .map(|(x, y)| (x - y).abs())
+            .fold(0.0, f64::max);
+        let got = equal as f64 / a.len().max(1) as f64;
+        let detail = format!(
+            "{equal} of {} within {close} ({got:.5}), max abs difference {worst}",
+            a.len()
+        );
+        return if got >= fraction && worst <= max_abs {
+            Ok(detail)
+        } else {
+            Err(detail)
+        };
+    }
     let worst = a
         .iter()
         .zip(&b)
@@ -96,7 +133,9 @@ fn check(tolerance: Tolerance, reference: &Output, got: &Output) -> Result<Strin
     let limit = match tolerance {
         Tolerance::Exact => 0.0,
         Tolerance::MaxAbs(limit) => limit,
-        Tolerance::DepthWithin { .. } => unreachable!("handled above"),
+        Tolerance::DepthWithin { .. } | Tolerance::MostlyEqual { .. } => {
+            unreachable!("handled above")
+        }
     };
     if worst > limit {
         let over: Vec<usize> = a
@@ -572,11 +611,198 @@ fn integrate_gpu_on(
     out
 }
 
+/// The consistency check's inputs: the scene's depth from each view of a
+/// sweep input, with a speckle of wrong depths so some pixels disagree.
+fn consistency_maps(input: &Input) -> Vec<DepthMap> {
+    let (w, h) = (input.width, input.height);
+    input
+        .poses
+        .iter()
+        .enumerate()
+        .map(|(v, pose)| {
+            let mut map = DepthMap::new();
+            map.reset(w, h);
+            let depth = scene_depth(input, pose.translation.x);
+            for (i, d) in depth.into_iter().enumerate() {
+                let hash =
+                    (i as u32 ^ (v as u32).wrapping_mul(0x9E37_79B1)).wrapping_mul(0x85EB_CA77);
+                map.depth[i] = if hash >> 28 == 0 { d * 1.3 } else { d };
+                map.confidence[i] = 0.5;
+                map.views[i] = 2;
+            }
+            map
+        })
+        .collect()
+}
+
+/// The check's output: per pixel the agreeing maps, then the kept depths.
+fn consistency_output(agreeing: Vec<u8>, map: &DepthMap) -> Output {
+    let mut out: Vec<f32> = agreeing.into_iter().map(f32::from).collect();
+    out.extend_from_slice(&map.depth);
+    Output::Floats(out)
+}
+
+fn consistency_cpu(input: &Input) -> Output {
+    let maps = consistency_maps(input);
+    let (first, rest) = maps.split_first().expect("maps");
+    let mut map = first.clone();
+    let others: Vec<PosedDepth<'_>> = rest
+        .iter()
+        .zip(&input.poses[1..])
+        .map(|(m, &p)| PosedDepth {
+            map: m,
+            reference_from_camera: p,
+        })
+        .collect();
+    let mut agreeing = Vec::new();
+    ConsistencyFilter::new(ConsistencyConfig::default())
+        .apply(
+            input.calibration.as_ref().expect("calibration"),
+            &mut map,
+            input.poses[0],
+            &others,
+            &mut agreeing,
+        )
+        .expect("consistency");
+    consistency_output(agreeing, &map)
+}
+
+#[cfg(feature = "gpu")]
+fn consistency_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let maps = consistency_maps(input);
+    let (first, rest) = maps.split_first().expect("maps");
+    let mut map = first.clone();
+    let others: Vec<PosedDepth<'_>> = rest
+        .iter()
+        .zip(&input.poses[1..])
+        .map(|(m, &p)| PosedDepth {
+            map: m,
+            reference_from_camera: p,
+        })
+        .collect();
+    let mut agreeing = Vec::new();
+    eidos_daedalus::gpu::GpuConsistency::new(device, ConsistencyConfig::default())
+        .expect("kernel")
+        .apply(
+            device,
+            input.calibration.as_ref().expect("calibration"),
+            &mut map,
+            input.poses[0],
+            &others,
+            &mut agreeing,
+        )
+        .expect("consistency");
+    consistency_output(agreeing, &map)
+}
+
+/// The temporal filter's keyframes: the scene from a camera sliding along x
+/// (16 keyframes, enough to converge), each depth with a 1/16 hash speckle
+/// at 1.3 times the depth (outliers the inlier ratio must reject).
+fn temporal_frames(input: &Input) -> Vec<(Se3Transform, DepthMap)> {
+    let (w, h) = (input.width, input.height);
+    (0..16)
+        .map(|k| {
+            let x = 0.004 * k as f64;
+            let mut pose = input.poses[0];
+            pose.translation.x = x;
+            let mut map = DepthMap::new();
+            map.reset(w, h);
+            for (i, d) in scene_depth(input, x).into_iter().enumerate() {
+                let hash =
+                    (i as u32 ^ (k as u32).wrapping_mul(0x9E37_79B1)).wrapping_mul(0x85EB_CA77);
+                map.depth[i] = if hash >> 28 == 0 { d * 1.3 } else { d };
+            }
+            (pose, map)
+        })
+        .collect()
+}
+
+/// The filter's output: converged depth, confidence and views per pixel.
+fn temporal_output(map: &DepthMap) -> Output {
+    let mut out = map.depth.clone();
+    out.extend_from_slice(&map.confidence);
+    out.extend(map.views.iter().map(|&v| f32::from(v)));
+    Output::Floats(out)
+}
+
+/// The filter's settings in the dense mapper's form (the sweep's step).
+fn temporal_config() -> DepthFilterConfig {
+    DepthFilterConfig {
+        inverse_step: SWEEP_STEP,
+        ..DepthFilterConfig::default()
+    }
+}
+
+fn temporal_cpu(input: &Input) -> Output {
+    let calibration = input.calibration.as_ref().expect("calibration");
+    let mut filter = DepthFilter::new(temporal_config());
+    for (pose, map) in temporal_frames(input) {
+        filter.update(calibration, pose, &map).expect("update");
+    }
+    let mut out = DepthMap::new();
+    filter.converged(&mut out);
+    // The case holds converged seeds, not two empty maps (a pixel converges
+    // in 16 keyframes only without a speckle: (15/16)^16, about 36%).
+    assert!(
+        out.valid_count() * 4 > out.depth.len(),
+        "{} of {} converged",
+        out.valid_count(),
+        out.depth.len()
+    );
+    temporal_output(&out)
+}
+
+#[cfg(feature = "gpu")]
+fn temporal_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let calibration = input.calibration.as_ref().expect("calibration");
+    let mut filter =
+        eidos_daedalus::gpu::GpuDepthFilter::new(device, temporal_config()).expect("kernel");
+    for (pose, map) in temporal_frames(input) {
+        filter
+            .update(device, calibration, pose, &map)
+            .expect("update");
+    }
+    let mut out = DepthMap::new();
+    filter.converged(device, &mut out).expect("converged");
+    temporal_output(&out)
+}
+
 /// One plane step of the dense sweep in inverse depth.
 const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 
 /// The ops with more than one backend.
 const CASES: &[Case] = &[
+    Case {
+        op: "depth.consistency",
+        // f32 projection against the CPU's f64: a pixel at a limit flips
+        // (its count by one, its depth kept or not).
+        tolerance: Tolerance::MostlyEqual {
+            fraction: 0.995,
+            close: 0.0,
+            max_abs: 4.0,
+        },
+        inputs: sweep_inputs,
+        reference: consistency_cpu,
+        cpu: consistency_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", consistency_gpu)],
+    },
+    Case {
+        op: "depth.temporal_filter",
+        // f32 updates against the CPU's f64: depths and ratios agree to
+        // f32 rounding; a seed at the convergence or carry limit falls the
+        // other way (a whole depth, ratio and count apart).
+        tolerance: Tolerance::MostlyEqual {
+            fraction: 0.995,
+            close: 1.0e-3,
+            max_abs: 16.0,
+        },
+        inputs: sweep_inputs,
+        reference: temporal_cpu,
+        cpu: temporal_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", temporal_gpu)],
+    },
     Case {
         op: "gpu.invert",
         tolerance: Tolerance::Exact,
@@ -752,6 +978,8 @@ const CASES: &[Case] = &[
 fn inventory_ops(case_op: &str) -> &'static [&'static str] {
     match case_op {
         "gpu.invert" => &["eidos.mask.invert"],
+        "depth.consistency" => &["eidos.depth.depth_consistency"],
+        "depth.temporal_filter" => &["eidos.depth.depth_temporal_filter"],
         "depth.plane_sweep" => &[
             "eidos.depth.plane_sweep",
             "eidos.depth.census_transform",
