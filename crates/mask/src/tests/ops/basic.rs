@@ -499,82 +499,84 @@ fn invert_copy_and_fill_preserve_padding_on_degenerate_rows() {
 
 #[test]
 fn mask_copy_fill_and_sparse_apply_support_roi_workflows() {
-    let src = FrameFixture::new(FixtureSize {
-        width: 5,
-        height: 3,
-    })
-    .pattern(FixturePattern::HorizontalGradient)
-    .build_mask()
-    .expect("src");
-    let mut dst = FrameFixture::new(FixtureSize {
-        width: 5,
-        height: 3,
-    })
-    .pattern(FixturePattern::Solid(0))
-    .stride_padding(3)
-    .build_mask()
-    .expect("dst");
-
-    MaskCopy::new()
-        .apply(MaskCopyArgs {
-            src: &src,
-            dst: &mut dst,
-            roi: Some(FrameRoi {
-                x: 1,
-                y: 1,
-                width: 3,
-                height: 1,
-            }),
+    crate::accel::conform_scalar(&["eidos.mask.copy", "eidos.mask.fill"], || {
+        let src = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 3,
         })
-        .expect("copy roi");
-    let rows = dst.as_frame().visible_rows(0).expect("rows");
-    assert_eq!(rows.row(1).unwrap().data(), &[0, 1, 2, 3, 0]);
-
-    MaskFill::new()
-        .apply(MaskFillArgs {
-            mask: &mut dst,
-            value: 255,
-            roi: Some(FrameRoi {
-                x: 2,
-                y: 0,
-                width: 2,
-                height: 2,
-            }),
+        .pattern(FixturePattern::HorizontalGradient)
+        .build_mask()
+        .expect("src");
+        let mut dst = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 3,
         })
-        .expect("fill roi");
-    let rows = dst.as_frame().visible_rows(0).expect("rows");
-    assert_eq!(rows.row(0).unwrap().data(), &[0, 0, 255, 255, 0]);
-    assert_eq!(rows.row(1).unwrap().data(), &[0, 1, 255, 255, 0]);
-    let plane = dst.as_frame().planes().pop().expect("dst plane");
-    for y in 0..3 {
-        let padding = &plane.data()[y * 8 + 5..y * 8 + 8];
-        assert_eq!(padding, &[0xA5, 0xA5, 0xA5]);
-    }
+        .pattern(FixturePattern::Solid(0))
+        .stride_padding(3)
+        .build_mask()
+        .expect("dst");
 
-    let mut applied = FrameFixture::new(FixtureSize {
-        width: 5,
-        height: 3,
-    })
-    .build_mask()
-    .expect("applied");
-    let changed = MaskSparseApply::new()
-        .apply(MaskSparseApplyArgs {
-            src: &dst,
-            dst: &mut applied,
-            value: 255,
+        MaskCopy::new()
+            .apply(MaskCopyArgs {
+                src: &src,
+                dst: &mut dst,
+                roi: Some(FrameRoi {
+                    x: 1,
+                    y: 1,
+                    width: 3,
+                    height: 1,
+                }),
+            })
+            .expect("copy roi");
+        let rows = dst.as_frame().visible_rows(0).expect("rows");
+        assert_eq!(rows.row(1).unwrap().data(), &[0, 1, 2, 3, 0]);
+
+        MaskFill::new()
+            .apply(MaskFillArgs {
+                mask: &mut dst,
+                value: 255,
+                roi: Some(FrameRoi {
+                    x: 2,
+                    y: 0,
+                    width: 2,
+                    height: 2,
+                }),
+            })
+            .expect("fill roi");
+        let rows = dst.as_frame().visible_rows(0).expect("rows");
+        assert_eq!(rows.row(0).unwrap().data(), &[0, 0, 255, 255, 0]);
+        assert_eq!(rows.row(1).unwrap().data(), &[0, 1, 255, 255, 0]);
+        let plane = dst.as_frame().planes().pop().expect("dst plane");
+        for y in 0..3 {
+            let padding = &plane.data()[y * 8 + 5..y * 8 + 8];
+            assert_eq!(padding, &[0xA5, 0xA5, 0xA5]);
+        }
+
+        let mut applied = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 3,
         })
-        .expect("sparse apply");
-    assert_eq!(changed, 5);
-    assert_eq!(
-        applied
-            .as_frame()
-            .visible_rows(0)
-            .unwrap()
-            .row(0)
-            .unwrap()
-            .data(),
-        &[0, 0, 255, 255, 0]
-    );
+        .build_mask()
+        .expect("applied");
+        let changed = MaskSparseApply::new()
+            .apply(MaskSparseApplyArgs {
+                src: &dst,
+                dst: &mut applied,
+                value: 255,
+            })
+            .expect("sparse apply");
+        assert_eq!(changed, 5);
+        assert_eq!(
+            applied
+                .as_frame()
+                .visible_rows(0)
+                .unwrap()
+                .row(0)
+                .unwrap()
+                .data(),
+            &[0, 0, 255, 255, 0]
+        );
+    });
 }
 
 #[test]

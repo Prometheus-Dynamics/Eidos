@@ -208,39 +208,41 @@ fn orb_repeats_under_rotation_and_scale() {
 /// BRIEF is ORB's descriptor with angle 0 on the full-size level.
 #[test]
 fn brief_is_unrotated_orb() {
-    let (w, h) = (320, 240);
-    let img = scene(w, h, 1);
-    let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
-    let mut keypoints = Vec::new();
-    FastDetector::new(FastConfig {
-        threshold: 20,
-        ..FastConfig::default()
-    })
-    .detect(image, &mut keypoints)
-    .unwrap();
-    let mut brief_points = keypoints.clone();
-    let mut brief = BinaryDescriptors::default();
-    Brief::new(BriefConfig::default())
-        .compute(image, &mut brief_points, &mut brief)
+    crate::accel::conform_scalar(&["eidos.features.brief"], || {
+        let (w, h) = (320, 240);
+        let img = scene(w, h, 1);
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+        let mut keypoints = Vec::new();
+        FastDetector::new(FastConfig {
+            threshold: 20,
+            ..FastConfig::default()
+        })
+        .detect(image, &mut keypoints)
         .unwrap();
-    for k in &mut keypoints {
-        k.angle = 0.0;
-    }
-    let mut orb_points = keypoints;
-    let mut orb = BinaryDescriptors::default();
-    Orb::new(OrbConfig {
-        edge_threshold: 16,
-        ..OrbConfig::default()
-    })
-    .compute(image, &mut orb_points, &mut orb)
-    .unwrap();
-    let position = |k: &KeyPoint| (k.x, k.y);
-    assert!(
-        brief_points
-            .iter()
-            .map(position)
-            .eq(orb_points.iter().map(position))
-    );
-    assert!(brief.len() > 100);
-    assert_eq!(brief, orb);
+        let mut brief_points = keypoints.clone();
+        let mut brief = BinaryDescriptors::default();
+        Brief::new(BriefConfig::default())
+            .compute(image, &mut brief_points, &mut brief)
+            .unwrap();
+        for k in &mut keypoints {
+            k.angle = 0.0;
+        }
+        let mut orb_points = keypoints;
+        let mut orb = BinaryDescriptors::default();
+        Orb::new(OrbConfig {
+            edge_threshold: 16,
+            ..OrbConfig::default()
+        })
+        .compute(image, &mut orb_points, &mut orb)
+        .unwrap();
+        let position = |k: &KeyPoint| (k.x, k.y);
+        assert!(
+            brief_points
+                .iter()
+                .map(position)
+                .eq(orb_points.iter().map(position))
+        );
+        assert!(brief.len() > 100);
+        assert_eq!(brief, orb);
+    });
 }

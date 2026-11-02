@@ -37,25 +37,37 @@ fn assert_within(actual: [u8; 3], expected: [u8; 3], tolerance: u8, what: &str) 
 
 #[test]
 fn hls_and_xyz_match_opencv_exactly_and_luv_within_a_level() {
-    for (index, input) in INPUTS.iter().enumerate() {
-        let p = rgb(*input);
-        let what = format!("input {input:?}");
-        assert_eq!(triple(rgb_to_encoded_hls(p)), RGB2HLS[index], "HLS {what}");
-        assert_eq!(
-            triple(encoded_hls_to_rgb(p.r, p.g, p.b)),
-            HLS2RGB[index],
-            "HLS->RGB {what}"
-        );
-        assert_eq!(triple(rgb_to_xyz8(p)), RGB2XYZ[index], "XYZ {what}");
-        assert_eq!(triple(xyz8_to_rgb(p)), XYZ2RGB[index], "XYZ->RGB {what}");
-        assert_within(triple(rgb_to_encoded_luv(p)), RGB2LUV[index], 1, &what);
-        assert_within(
-            triple(encoded_luv_to_rgb(p.r, p.g, p.b)),
-            LUV2RGB[index],
-            1,
-            &format!("Luv->RGB {what}"),
-        );
-    }
+    crate::accel::conform_scalar(
+        &[
+            "eidos.color.rgb_to_hls",
+            "eidos.color.hls_to_rgb",
+            "eidos.color.rgb_to_luv",
+            "eidos.color.luv_to_rgb",
+            "eidos.color.rgb_to_xyz",
+            "eidos.color.xyz_to_rgb",
+        ],
+        || {
+            for (index, input) in INPUTS.iter().enumerate() {
+                let p = rgb(*input);
+                let what = format!("input {input:?}");
+                assert_eq!(triple(rgb_to_encoded_hls(p)), RGB2HLS[index], "HLS {what}");
+                assert_eq!(
+                    triple(encoded_hls_to_rgb(p.r, p.g, p.b)),
+                    HLS2RGB[index],
+                    "HLS->RGB {what}"
+                );
+                assert_eq!(triple(rgb_to_xyz8(p)), RGB2XYZ[index], "XYZ {what}");
+                assert_eq!(triple(xyz8_to_rgb(p)), XYZ2RGB[index], "XYZ->RGB {what}");
+                assert_within(triple(rgb_to_encoded_luv(p)), RGB2LUV[index], 1, &what);
+                assert_within(
+                    triple(encoded_luv_to_rgb(p.r, p.g, p.b)),
+                    LUV2RGB[index],
+                    1,
+                    &format!("Luv->RGB {what}"),
+                );
+            }
+        },
+    );
 }
 
 /// Every 15th level per channel (and the top one).
@@ -476,84 +488,86 @@ fn plane_shape(fourcc: FourCc, width: u32, height: u32, plane: usize) -> (usize,
 
 #[test]
 fn every_matrix_range_and_layout_matches_the_reference() {
-    let configs = [YuvMatrix::Bt601, YuvMatrix::Bt709]
-        .into_iter()
-        .flat_map(|matrix| {
-            [YuvRange::Limited, YuvRange::Full]
-                .into_iter()
-                .map(move |range| YuvToRgbConfig { matrix, range })
-        });
-    for config in configs {
-        for fourcc in [FourCc::NV12, FourCc::NV21, FourCc::YUYV, FourCc::UYVY] {
-            let semi_planar = matches!(fourcc, FourCc::NV12 | FourCc::NV21);
-            // 4:2:0 frames have even sizes; an odd 4:2:2 width leaves a lone
-            // last column.
-            let (width, height) = if semi_planar { (8u32, 6u32) } else { (7, 5) };
-            let (w, h) = (width as usize, height as usize);
-            let (row_bytes, rows) = plane_shape(fourcc, width, height, 0);
-            let first = bytes(row_bytes * rows, 37, 11);
-            let (chroma_bytes, chroma) = if semi_planar {
-                let (row, rows) = plane_shape(fourcc, width, height, 1);
-                (row, bytes(row * rows, 53, 70))
-            } else {
-                (0, Vec::new())
-            };
-            let src = if semi_planar {
-                yuv_frame(fourcc, width, height, &[&first, &chroma])
-            } else {
-                yuv_frame(fourcc, width, height, &[&first])
-            };
-            // A sample past the row's end reads as neutral.
-            let at = |data: &[u8], row: usize, len: usize, offset: usize, fallback: u8| {
-                if offset < len {
-                    data[row * len + offset]
+    crate::accel::conform_scalar(&["eidos.color.yuv_to_rgb"], || {
+        let configs = [YuvMatrix::Bt601, YuvMatrix::Bt709]
+            .into_iter()
+            .flat_map(|matrix| {
+                [YuvRange::Limited, YuvRange::Full]
+                    .into_iter()
+                    .map(move |range| YuvToRgbConfig { matrix, range })
+            });
+        for config in configs {
+            for fourcc in [FourCc::NV12, FourCc::NV21, FourCc::YUYV, FourCc::UYVY] {
+                let semi_planar = matches!(fourcc, FourCc::NV12 | FourCc::NV21);
+                // 4:2:0 frames have even sizes; an odd 4:2:2 width leaves a lone
+                // last column.
+                let (width, height) = if semi_planar { (8u32, 6u32) } else { (7, 5) };
+                let (w, h) = (width as usize, height as usize);
+                let (row_bytes, rows) = plane_shape(fourcc, width, height, 0);
+                let first = bytes(row_bytes * rows, 37, 11);
+                let (chroma_bytes, chroma) = if semi_planar {
+                    let (row, rows) = plane_shape(fourcc, width, height, 1);
+                    (row, bytes(row * rows, 53, 70))
                 } else {
-                    fallback
-                }
-            };
-            for dst_format in [FixtureFormat::Rgb3, FixtureFormat::Bgra] {
-                let out = yuv_to_rgb(&src, dst_format, config);
-                for y in 0..h {
-                    for x in 0..w {
-                        let (luma, u, v) = if semi_planar {
-                            let pair = (x / 2) * 2;
-                            let (a, b) = (
-                                at(&chroma, y / 2, chroma_bytes, pair, 128),
-                                at(&chroma, y / 2, chroma_bytes, pair + 1, 128),
+                    (0, Vec::new())
+                };
+                let src = if semi_planar {
+                    yuv_frame(fourcc, width, height, &[&first, &chroma])
+                } else {
+                    yuv_frame(fourcc, width, height, &[&first])
+                };
+                // A sample past the row's end reads as neutral.
+                let at = |data: &[u8], row: usize, len: usize, offset: usize, fallback: u8| {
+                    if offset < len {
+                        data[row * len + offset]
+                    } else {
+                        fallback
+                    }
+                };
+                for dst_format in [FixtureFormat::Rgb3, FixtureFormat::Bgra] {
+                    let out = yuv_to_rgb(&src, dst_format, config);
+                    for y in 0..h {
+                        for x in 0..w {
+                            let (luma, u, v) = if semi_planar {
+                                let pair = (x / 2) * 2;
+                                let (a, b) = (
+                                    at(&chroma, y / 2, chroma_bytes, pair, 128),
+                                    at(&chroma, y / 2, chroma_bytes, pair + 1, 128),
+                                );
+                                let (u, v) = if fourcc == FourCc::NV12 {
+                                    (a, b)
+                                } else {
+                                    (b, a)
+                                };
+                                (first[y * row_bytes + x], u, v)
+                            } else {
+                                let base = (x / 2) * 4;
+                                let [y0, u, y1, v] = if fourcc == FourCc::YUYV {
+                                    [0, 1, 2, 3]
+                                } else {
+                                    [1, 0, 3, 2]
+                                };
+                                let luma = if x % 2 == 0 { y0 } else { y1 };
+                                (
+                                    at(&first, y, row_bytes, base + luma, 0),
+                                    at(&first, y, row_bytes, base + u, 128),
+                                    at(&first, y, row_bytes, base + v, 128),
+                                )
+                            };
+                            let actual = out[y * w + x];
+                            assert_within(
+                                [actual[0], actual[1], actual[2]],
+                                yuv_reference(luma, u, v, config),
+                                1,
+                                &format!("{config:?} {fourcc:?}->{dst_format:?} ({x},{y})"),
                             );
-                            let (u, v) = if fourcc == FourCc::NV12 {
-                                (a, b)
-                            } else {
-                                (b, a)
-                            };
-                            (first[y * row_bytes + x], u, v)
-                        } else {
-                            let base = (x / 2) * 4;
-                            let [y0, u, y1, v] = if fourcc == FourCc::YUYV {
-                                [0, 1, 2, 3]
-                            } else {
-                                [1, 0, 3, 2]
-                            };
-                            let luma = if x % 2 == 0 { y0 } else { y1 };
-                            (
-                                at(&first, y, row_bytes, base + luma, 0),
-                                at(&first, y, row_bytes, base + u, 128),
-                                at(&first, y, row_bytes, base + v, 128),
-                            )
-                        };
-                        let actual = out[y * w + x];
-                        assert_within(
-                            [actual[0], actual[1], actual[2]],
-                            yuv_reference(luma, u, v, config),
-                            1,
-                            &format!("{config:?} {fourcc:?}->{dst_format:?} ({x},{y})"),
-                        );
-                        assert_eq!(actual[3], 255);
+                            assert_eq!(actual[3], 255);
+                        }
                     }
                 }
             }
         }
-    }
+    });
 }
 
 #[test]

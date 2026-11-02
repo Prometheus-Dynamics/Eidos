@@ -186,35 +186,45 @@ fn distance_transform_uses_zero_scratch_for_constant_masks() {
 
 #[test]
 fn distance_transform_metrics_match_full_mask_oracles() {
-    let source = [
-        0, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255,
-        0, 255, 255, 255, 255, 255, 255, 0, 255, 255,
-    ];
-    let src = mask_frame(6, 5, 2, &source);
-    let mut distance = DistanceTransform::new();
+    crate::accel::conform_scalar(
+        &[
+            "eidos.mask.distance_transform",
+            "eidos.mask.distance_transform_chessboard",
+            "eidos.mask.distance_transform_cityblock",
+            "eidos.mask.distance_transform_l2",
+        ],
+        || {
+            let source = [
+                0, 255, 255, 0, 255, 255, 255, 255, 0, 255, 255, 255, 0, 255, 255, 255, 255, 255,
+                255, 255, 0, 255, 255, 255, 255, 255, 255, 0, 255, 255,
+            ];
+            let src = mask_frame(6, 5, 2, &source);
+            let mut distance = DistanceTransform::new();
 
-    for metric in [
-        DistanceMetric::L1,
-        DistanceMetric::Chessboard,
-        DistanceMetric::L2,
-    ] {
-        let mut dst = mask_frame(6, 5, 3, &[0; 30]);
-        distance
-            .apply_metric(
-                metric,
-                DistanceTransformArgs {
-                    src: &src,
-                    dst: &mut dst,
-                },
-            )
-            .expect("distance transform");
+            for metric in [
+                DistanceMetric::L1,
+                DistanceMetric::Chessboard,
+                DistanceMetric::L2,
+            ] {
+                let mut dst = mask_frame(6, 5, 3, &[0; 30]);
+                distance
+                    .apply_metric(
+                        metric,
+                        DistanceTransformArgs {
+                            src: &src,
+                            dst: &mut dst,
+                        },
+                    )
+                    .expect("distance transform");
 
-        assert_eq!(
-            visible_mask_bytes(&dst, 6, 5),
-            distance_transform_oracle(&source, 6, 5, metric),
-            "metric {metric:?}"
-        );
-    }
+                assert_eq!(
+                    visible_mask_bytes(&dst, 6, 5),
+                    distance_transform_oracle(&source, 6, 5, metric),
+                    "metric {metric:?}"
+                );
+            }
+        },
+    );
 }
 
 #[test]
@@ -261,35 +271,38 @@ fn distance_transform_l2_rounds_exact_euclidean_distances() {
 
 #[test]
 fn signed_distance_transform_l2_bias128_encodes_inside_and_outside() {
-    let source = [
-        0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 0, 0, 0, 0, 0, 0,
-    ];
-    let src = mask_frame(5, 5, 0, &source);
-    let mut dst = mask_frame(5, 5, 2, &[0xA5; 25]);
+    crate::accel::conform_scalar(&["eidos.mask.distance_transform_signed_l2_bias128"], || {
+        let source = [
+            0, 0, 0, 0, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 0, 0, 255, 255, 255, 0, 0, 0, 0,
+            0, 0,
+        ];
+        let src = mask_frame(5, 5, 0, &source);
+        let mut dst = mask_frame(5, 5, 2, &[0xA5; 25]);
 
-    let mut distance = DistanceTransform::new();
-    distance
-        .apply_metric(
-            DistanceMetric::SignedL2Bias128,
-            DistanceTransformArgs {
-                src: &src,
-                dst: &mut dst,
-            },
-        )
-        .expect("signed l2");
+        let mut distance = DistanceTransform::new();
+        distance
+            .apply_metric(
+                DistanceMetric::SignedL2Bias128,
+                DistanceTransformArgs {
+                    src: &src,
+                    dst: &mut dst,
+                },
+            )
+            .expect("signed l2");
 
-    assert!(distance.signed_inverted.is_some());
-    assert!(distance.signed_inside.is_some());
-    assert_eq!(distance.retained_temp_capacity_bytes(), 50);
-    assert_eq!(
-        visible_mask_bytes(&dst, 5, 5),
-        signed_l2_bias128_oracle(&source, 5, 5)
-    );
-    let plane = dst.as_frame().planes().pop().expect("dst plane");
-    for y in 0..5 {
-        let padding = y * 7 + 5;
-        assert_eq!(&plane.data()[padding..padding + 2], &[0xA5, 0xA5]);
-    }
+        assert!(distance.signed_inverted.is_some());
+        assert!(distance.signed_inside.is_some());
+        assert_eq!(distance.retained_temp_capacity_bytes(), 50);
+        assert_eq!(
+            visible_mask_bytes(&dst, 5, 5),
+            signed_l2_bias128_oracle(&source, 5, 5)
+        );
+        let plane = dst.as_frame().planes().pop().expect("dst plane");
+        for y in 0..5 {
+            let padding = y * 7 + 5;
+            assert_eq!(&plane.data()[padding..padding + 2], &[0xA5, 0xA5]);
+        }
+    });
 }
 
 #[test]

@@ -360,41 +360,43 @@ pub(super) fn sample_packed_color_handles_one_column_padded_sources() {
 
 #[test]
 pub(super) fn packed_patch_extraction_covers_rgb_bgr_rgba_and_bgra_formats() {
-    for (format, expected) in [
-        (FixtureFormat::Rgb3, PixelValue::rgb(0, 1, 2)),
-        (FixtureFormat::Bgr3, PixelValue::rgb(2, 1, 0)),
-        (FixtureFormat::Rgba, PixelValue::rgba(0, 1, 2, 3)),
-        (FixtureFormat::Bgra, PixelValue::rgba(2, 1, 0, 3)),
-    ] {
-        let frame = FrameFixture::new(FixtureSize {
-            width: 2,
-            height: 2,
-        })
-        .format(format)
-        .pattern(FixturePattern::HorizontalGradient)
-        .build()
-        .expect("frame");
-        let rows = packed_color_source(&frame)
-            .expect("packed")
-            .rows()
-            .expect("rows");
-        let patch = extract_color_patch(
-            BorderMode::Clamp,
-            rows,
-            SampleSize {
+    crate::accel::conform_scalar(&["eidos.sampling.extract_patch"], || {
+        for (format, expected) in [
+            (FixtureFormat::Rgb3, PixelValue::rgb(0, 1, 2)),
+            (FixtureFormat::Bgr3, PixelValue::rgb(2, 1, 0)),
+            (FixtureFormat::Rgba, PixelValue::rgba(0, 1, 2, 3)),
+            (FixtureFormat::Bgra, PixelValue::rgba(2, 1, 0, 3)),
+        ] {
+            let frame = FrameFixture::new(FixtureSize {
                 width: 2,
                 height: 2,
-            },
-            PatchOrigin { x: 0, y: 0 },
-            SampleSize {
-                width: 1,
-                height: 1,
-            },
-        )
-        .unwrap();
+            })
+            .format(format)
+            .pattern(FixturePattern::HorizontalGradient)
+            .build()
+            .expect("frame");
+            let rows = packed_color_source(&frame)
+                .expect("packed")
+                .rows()
+                .expect("rows");
+            let patch = extract_color_patch(
+                BorderMode::Clamp,
+                rows,
+                SampleSize {
+                    width: 2,
+                    height: 2,
+                },
+                PatchOrigin { x: 0, y: 0 },
+                SampleSize {
+                    width: 1,
+                    height: 1,
+                },
+            )
+            .unwrap();
 
-        assert_eq!(patch.pixels, vec![expected]);
-    }
+            assert_eq!(patch.pixels, vec![expected]);
+        }
+    });
 }
 
 #[test]

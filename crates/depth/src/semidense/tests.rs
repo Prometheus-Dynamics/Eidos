@@ -132,16 +132,18 @@ fn track(calibration: &CameraCalibration, plane: f64, step: f64, frames: usize) 
 
 #[test]
 fn converges_to_the_depth_of_a_textured_plane() {
-    let calibration = camera(false);
-    let filter = track(&calibration, 2.0, 0.02, 12);
-    let (converged, share, median) = depth_errors(&filter, 2.0);
-    assert!(
-        converged > filter.active_count() / 2,
-        "converged {converged} of {} active",
-        filter.active_count()
-    );
-    assert!(share > 0.97, "share within 3% {share}");
-    assert!(median < 0.01, "median relative error {median}");
+    crate::accel::conform_scalar(&["eidos.depth.semidense_depth"], || {
+        let calibration = camera(false);
+        let filter = track(&calibration, 2.0, 0.02, 12);
+        let (converged, share, median) = depth_errors(&filter, 2.0);
+        assert!(
+            converged > filter.active_count() / 2,
+            "converged {converged} of {} active",
+            filter.active_count()
+        );
+        assert!(share > 0.97, "share within 3% {share}");
+        assert!(median < 0.01, "median relative error {median}");
+    });
 }
 
 #[test]

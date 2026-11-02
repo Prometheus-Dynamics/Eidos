@@ -140,27 +140,29 @@ fn neon_frame_rows_match_scalar_oracles_across_fixture_shapes() {
 
 #[test]
 fn downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths() {
-    for width in [1usize, 2, 7, 15, 16, 17, 31, 32, 33] {
-        let row0: Vec<u8> = (0..width * 2)
-            .map(|index| ((index * 17 + 9) & 0xff) as u8)
-            .collect();
-        let row1: Vec<u8> = (0..width * 2)
-            .map(|index| ((index * 31 + 13) & 0xff) as u8)
-            .collect();
-        let mut dst = vec![0u8; width];
-        downscale_2x2_u8_row(&row0, &row1, &mut dst);
-        let expected: Vec<u8> = (0..width)
-            .map(|x| {
-                let offset = x * 2;
-                let sum = u16::from(row0[offset])
-                    + u16::from(row0[offset + 1])
-                    + u16::from(row1[offset])
-                    + u16::from(row1[offset + 1]);
-                (sum >> 2) as u8
-            })
-            .collect();
-        assert_eq!(dst, expected, "width {width}");
-    }
+    crate::accel::conform_scalar(&["eidos.frame.color_downscale_rows"], || {
+        for width in [1usize, 2, 7, 15, 16, 17, 31, 32, 33] {
+            let row0: Vec<u8> = (0..width * 2)
+                .map(|index| ((index * 17 + 9) & 0xff) as u8)
+                .collect();
+            let row1: Vec<u8> = (0..width * 2)
+                .map(|index| ((index * 31 + 13) & 0xff) as u8)
+                .collect();
+            let mut dst = vec![0u8; width];
+            downscale_2x2_u8_row(&row0, &row1, &mut dst);
+            let expected: Vec<u8> = (0..width)
+                .map(|x| {
+                    let offset = x * 2;
+                    let sum = u16::from(row0[offset])
+                        + u16::from(row0[offset + 1])
+                        + u16::from(row1[offset])
+                        + u16::from(row1[offset + 1]);
+                    (sum >> 2) as u8
+                })
+                .collect();
+            assert_eq!(dst, expected, "width {width}");
+        }
+    });
 }
 
 #[test]

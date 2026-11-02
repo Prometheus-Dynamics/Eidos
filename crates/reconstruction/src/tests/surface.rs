@@ -102,59 +102,61 @@ fn random_volume(rng: &mut Rng, config: TsdfConfig) -> TsdfVolume {
 
 #[test]
 fn block_kernels_match_the_previous_revision_on_random_volumes() {
-    let mut rng = Rng(11);
-    let mut mesher = MeshExtractor::new();
-    let mut clouder = CloudExtractor::new();
-    let mut mesh = TriangleMesh::default();
-    let mut cloud = PointCloud::default();
-    for round in 0..14 {
-        let config = TsdfConfig {
-            store_grey: round % 3 != 0,
-            ..TsdfConfig::with_voxel_size(0.05)
-        };
-        let volume = random_volume(&mut rng, config);
-        let min_weight = [0.0, 0.5, 2.0][round % 3];
+    crate::accel::conform_scalar(&["eidos.reconstruction.marching_cubes"], || {
+        let mut rng = Rng(11);
+        let mut mesher = MeshExtractor::new();
+        let mut clouder = CloudExtractor::new();
+        let mut mesh = TriangleMesh::default();
+        let mut cloud = PointCloud::default();
+        for round in 0..14 {
+            let config = TsdfConfig {
+                store_grey: round % 3 != 0,
+                ..TsdfConfig::with_voxel_size(0.05)
+            };
+            let volume = random_volume(&mut rng, config);
+            let min_weight = [0.0, 0.5, 2.0][round % 3];
 
-        mesher.extract(&volume, &ExtractionConfig { min_weight }, &mut mesh);
-        let mut reference = old::TriangleMesh::default();
-        old::MeshExtractor::new().extract(
-            &volume,
-            &old::ExtractionConfig { min_weight },
-            &mut reference,
-        );
-        assert_eq!(
-            mesh.vertex_count(),
-            reference.vertex_count(),
-            "round {round}"
-        );
-        assert_eq!(
-            mesh.triangle_count(),
-            reference.triangle_count(),
-            "round {round}"
-        );
-        assert_eq!(
-            canonical(&mesh.positions, &mesh.normals, &mesh.grey, &mesh.triangles),
-            canonical(
-                &reference.positions,
-                &reference.normals,
-                &reference.grey,
-                &reference.triangles
-            ),
-            "round {round}"
-        );
+            mesher.extract(&volume, &ExtractionConfig { min_weight }, &mut mesh);
+            let mut reference = old::TriangleMesh::default();
+            old::MeshExtractor::new().extract(
+                &volume,
+                &old::ExtractionConfig { min_weight },
+                &mut reference,
+            );
+            assert_eq!(
+                mesh.vertex_count(),
+                reference.vertex_count(),
+                "round {round}"
+            );
+            assert_eq!(
+                mesh.triangle_count(),
+                reference.triangle_count(),
+                "round {round}"
+            );
+            assert_eq!(
+                canonical(&mesh.positions, &mesh.normals, &mesh.grey, &mesh.triangles),
+                canonical(
+                    &reference.positions,
+                    &reference.normals,
+                    &reference.grey,
+                    &reference.triangles
+                ),
+                "round {round}"
+            );
 
-        clouder.extract(&volume, &CloudConfig { min_weight }, &mut cloud);
-        let mut reference_cloud = old::PointCloud::default();
-        old::extract_surface_points(
-            &volume,
-            &old::CloudConfig { min_weight },
-            &mut reference_cloud,
-        );
-        // The cloud keeps the previous order, so it must match exactly.
-        assert_eq!(cloud.positions, reference_cloud.positions, "round {round}");
-        assert_eq!(cloud.normals, reference_cloud.normals, "round {round}");
-        assert_eq!(cloud.grey, reference_cloud.grey, "round {round}");
-    }
+            clouder.extract(&volume, &CloudConfig { min_weight }, &mut cloud);
+            let mut reference_cloud = old::PointCloud::default();
+            old::extract_surface_points(
+                &volume,
+                &old::CloudConfig { min_weight },
+                &mut reference_cloud,
+            );
+            // The cloud keeps the previous order, so it must match exactly.
+            assert_eq!(cloud.positions, reference_cloud.positions, "round {round}");
+            assert_eq!(cloud.normals, reference_cloud.normals, "round {round}");
+            assert_eq!(cloud.grey, reference_cloud.grey, "round {round}");
+        }
+    });
 }
 
 #[test]

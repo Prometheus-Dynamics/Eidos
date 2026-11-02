@@ -108,26 +108,28 @@ fn median_3x3_u8_clamp_row_matches_scalar_oracle_for_tail_widths() {
 
 #[test]
 fn median_5x5_u8_clamp_row_matches_oracle_for_borders_blocks_and_tails() {
-    for width in [
-        0usize, 1, 2, 3, 4, 5, 15, 16, 17, 18, 19, 20, 21, 31, 32, 33, 34, 35, 36, 37, 47, 48, 49,
-        64, 65,
-    ] {
-        let rows: [Vec<u8>; 5] = std::array::from_fn(|y| {
-            (0..width + 3)
-                .map(|x| ((x * 37 + y * 71 + x * y * 11 + 19) & 0xff) as u8)
-                .collect()
-        });
-        let row_refs = std::array::from_fn(|y| rows[y].as_slice());
-        let mut dst = vec![0xA5; width + 5];
-        crate::row_kernels::median_5x5_u8_clamp_row(row_refs, width, &mut dst);
+    crate::accel::conform_scalar(&["eidos.frame.median_rows"], || {
+        for width in [
+            0usize, 1, 2, 3, 4, 5, 15, 16, 17, 18, 19, 20, 21, 31, 32, 33, 34, 35, 36, 37, 47, 48,
+            49, 64, 65,
+        ] {
+            let rows: [Vec<u8>; 5] = std::array::from_fn(|y| {
+                (0..width + 3)
+                    .map(|x| ((x * 37 + y * 71 + x * y * 11 + 19) & 0xff) as u8)
+                    .collect()
+            });
+            let row_refs = std::array::from_fn(|y| rows[y].as_slice());
+            let mut dst = vec![0xA5; width + 5];
+            crate::row_kernels::median_5x5_u8_clamp_row(row_refs, width, &mut dst);
 
-        assert_eq!(
-            &dst[..width],
-            fixed_median_row_oracle(&rows, width, 2),
-            "5x5 width {width}"
-        );
-        assert_eq!(&dst[width..], &[0xA5; 5], "5x5 guard width {width}");
-    }
+            assert_eq!(
+                &dst[..width],
+                fixed_median_row_oracle(&rows, width, 2),
+                "5x5 width {width}"
+            );
+            assert_eq!(&dst[width..], &[0xA5; 5], "5x5 guard width {width}");
+        }
+    });
 }
 
 #[test]
@@ -182,41 +184,43 @@ fn fixed_median_row_oracle<const ROWS: usize>(
 
 #[test]
 fn fill_rows_match_expected_values_for_tail_widths() {
-    let color = Rgba8 {
-        r: 0x11,
-        g: 0x22,
-        b: 0x33,
-        a: 0x44,
-    };
-    for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33] {
-        let mut row = vec![0xA5; width];
-        fill_u8_row(width, &mut row, 0x5A);
-        assert_eq!(row, vec![0x5A; width], "u8 width {width}");
+    crate::accel::conform_scalar(&["eidos.frame.packed_pixel_io_rows"], || {
+        let color = Rgba8 {
+            r: 0x11,
+            g: 0x22,
+            b: 0x33,
+            a: 0x44,
+        };
+        for width in [0usize, 1, 2, 3, 4, 5, 15, 16, 17, 31, 32, 33] {
+            let mut row = vec![0xA5; width];
+            fill_u8_row(width, &mut row, 0x5A);
+            assert_eq!(row, vec![0x5A; width], "u8 width {width}");
 
-        let mut rgba = vec![0xA5; width * 4];
-        fill_rgba8_row(PackedChannels::Rgba, width, &mut rgba, color);
-        assert_eq!(
-            rgba,
-            [0x11, 0x22, 0x33, 0x44].repeat(width),
-            "rgba width {width}"
-        );
+            let mut rgba = vec![0xA5; width * 4];
+            fill_rgba8_row(PackedChannels::Rgba, width, &mut rgba, color);
+            assert_eq!(
+                rgba,
+                [0x11, 0x22, 0x33, 0x44].repeat(width),
+                "rgba width {width}"
+            );
 
-        let mut raw4 = vec![0xA5; width * 4];
-        fill_packed4_pattern_row(width, &mut raw4, [0xDE, 0xAD, 0xBE, 0xEF]);
-        assert_eq!(
-            raw4,
-            [0xDE, 0xAD, 0xBE, 0xEF].repeat(width),
-            "packed4 width {width}"
-        );
+            let mut raw4 = vec![0xA5; width * 4];
+            fill_packed4_pattern_row(width, &mut raw4, [0xDE, 0xAD, 0xBE, 0xEF]);
+            assert_eq!(
+                raw4,
+                [0xDE, 0xAD, 0xBE, 0xEF].repeat(width),
+                "packed4 width {width}"
+            );
 
-        let mut bgra = vec![0xA5; width * 4];
-        fill_rgba8_row(PackedChannels::Bgra, width, &mut bgra, color);
-        assert_eq!(
-            bgra,
-            [0x33, 0x22, 0x11, 0x44].repeat(width),
-            "bgra width {width}"
-        );
-    }
+            let mut bgra = vec![0xA5; width * 4];
+            fill_rgba8_row(PackedChannels::Bgra, width, &mut bgra, color);
+            assert_eq!(
+                bgra,
+                [0x33, 0x22, 0x11, 0x44].repeat(width),
+                "bgra width {width}"
+            );
+        }
+    });
 }
 
 #[test]

@@ -9,64 +9,66 @@ mod conversions;
 
 #[test]
 fn bayer_to_luma_and_demosaic_are_owned_by_color() {
-    let mut bayer = FrameFixture::new(FixtureSize {
-        width: 2,
-        height: 2,
-    })
-    .format(FixtureFormat::BayerRggb)
-    .pattern(FixturePattern::Zero)
-    .build()
-    .expect("bayer");
-    bayer
-        .planes_mut()
-        .pop()
-        .expect("plane")
-        .data()
-        .copy_from_slice(&[200, 80, 90, 30]);
-    let mut luma = LumaFrame::try_from_frame(
-        FrameFixture::new(FixtureSize {
+    crate::accel::conform_scalar(&["eidos.color.bayer_to_luma"], || {
+        let mut bayer = FrameFixture::new(FixtureSize {
             width: 2,
             height: 2,
         })
+        .format(FixtureFormat::BayerRggb)
+        .pattern(FixturePattern::Zero)
         .build()
-        .expect("luma"),
-    )
-    .expect("luma wrapper");
-    let mut rgb = FrameFixture::new(FixtureSize {
-        width: 2,
-        height: 2,
-    })
-    .format(FixtureFormat::Rgb3)
-    .build()
-    .expect("rgb");
-
-    BayerToLuma::new()
-        .apply(ColorToLumaArgs {
-            src: &bayer,
-            dst: &mut luma,
+        .expect("bayer");
+        bayer
+            .planes_mut()
+            .pop()
+            .expect("plane")
+            .data()
+            .copy_from_slice(&[200, 80, 90, 30]);
+        let mut luma = LumaFrame::try_from_frame(
+            FrameFixture::new(FixtureSize {
+                width: 2,
+                height: 2,
+            })
+            .build()
+            .expect("luma"),
+        )
+        .expect("luma wrapper");
+        let mut rgb = FrameFixture::new(FixtureSize {
+            width: 2,
+            height: 2,
         })
-        .expect("bayer luma");
-    let mut demosaic = BayerDemosaicToRgb::new();
-    assert_eq!(
-        demosaic.algorithm(),
-        BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3
-    );
-    demosaic
-        .apply(ColorConvertArgs {
-            src: &bayer,
-            dst: &mut rgb,
-        })
-        .expect("demosaic");
+        .format(FixtureFormat::Rgb3)
+        .build()
+        .expect("rgb");
 
-    assert_eq!(BayerColorPolicy::current().len(), 2);
-    assert_eq!(
-        luma.as_frame().planes().pop().expect("luma").data(),
-        &[200, 80, 90, 30]
-    );
-    assert_eq!(
-        &rgb.planes().pop().expect("rgb").data()[0..3],
-        &[200, 85, 30]
-    );
+        BayerToLuma::new()
+            .apply(ColorToLumaArgs {
+                src: &bayer,
+                dst: &mut luma,
+            })
+            .expect("bayer luma");
+        let mut demosaic = BayerDemosaicToRgb::new();
+        assert_eq!(
+            demosaic.algorithm(),
+            BayerDemosaicAlgorithm::GreenSmoothedBilinear3x3
+        );
+        demosaic
+            .apply(ColorConvertArgs {
+                src: &bayer,
+                dst: &mut rgb,
+            })
+            .expect("demosaic");
+
+        assert_eq!(BayerColorPolicy::current().len(), 2);
+        assert_eq!(
+            luma.as_frame().planes().pop().expect("luma").data(),
+            &[200, 80, 90, 30]
+        );
+        assert_eq!(
+            &rgb.planes().pop().expect("rgb").data()[0..3],
+            &[200, 85, 30]
+        );
+    });
 }
 
 #[test]

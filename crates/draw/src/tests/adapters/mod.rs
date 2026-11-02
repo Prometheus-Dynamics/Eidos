@@ -130,93 +130,97 @@ fn detection_drawer_does_not_mutate_detection_structs() {
 #[cfg(feature = "aruco")]
 #[test]
 fn detection_drawer_draws_full_quad_edges_without_filling_center() {
-    let mut frame = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 4,
-    })
-    .format(FixtureFormat::Rgb3)
-    .build()
-    .expect("frame");
-    let detections = ArucoDetections {
-        items: vec![ArucoDetection2d {
-            id: 9,
-            rotation: 0,
-            hamming_distance: 0,
-            quad: eidos_aruco::ArucoQuad {
-                corners: [
-                    PointI { x: 0, y: 0 },
-                    PointI { x: 3, y: 0 },
-                    PointI { x: 3, y: 3 },
-                    PointI { x: 0, y: 3 },
-                ],
-            },
-        }],
-    };
-
-    DetectionDrawer::new(Rgba8::BLUE, DrawConfig::default())
-        .apply(DetectionDrawArgs {
-            frame: &mut frame,
-            detections: &detections,
+    crate::accel::conform_scalar(&["eidos.draw.draw_detections"], || {
+        let mut frame = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 4,
         })
-        .expect("detections");
+        .format(FixtureFormat::Rgb3)
+        .build()
+        .expect("frame");
+        let detections = ArucoDetections {
+            items: vec![ArucoDetection2d {
+                id: 9,
+                rotation: 0,
+                hamming_distance: 0,
+                quad: eidos_aruco::ArucoQuad {
+                    corners: [
+                        PointI { x: 0, y: 0 },
+                        PointI { x: 3, y: 0 },
+                        PointI { x: 3, y: 3 },
+                        PointI { x: 0, y: 3 },
+                    ],
+                },
+            }],
+        };
 
-    let plane = frame.planes().pop().expect("plane");
-    for y in 0..4 {
-        for x in 0..4 {
-            let offset = ((y * 4 + x) * 3) as usize;
-            let pixel = &plane.data()[offset..offset + 3];
-            if x == 0 || x == 3 || y == 0 || y == 3 {
-                assert_eq!(pixel, &[0, 0, 255], "edge pixel ({x}, {y})");
-            } else {
-                assert_eq!(pixel, &[0, 0, 0], "center pixel ({x}, {y})");
+        DetectionDrawer::new(Rgba8::BLUE, DrawConfig::default())
+            .apply(DetectionDrawArgs {
+                frame: &mut frame,
+                detections: &detections,
+            })
+            .expect("detections");
+
+        let plane = frame.planes().pop().expect("plane");
+        for y in 0..4 {
+            for x in 0..4 {
+                let offset = ((y * 4 + x) * 3) as usize;
+                let pixel = &plane.data()[offset..offset + 3];
+                if x == 0 || x == 3 || y == 0 || y == 3 {
+                    assert_eq!(pixel, &[0, 0, 255], "edge pixel ({x}, {y})");
+                } else {
+                    assert_eq!(pixel, &[0, 0, 0], "center pixel ({x}, {y})");
+                }
             }
         }
-    }
+    });
 }
 
 #[test]
 fn component_label_drawer_draws_bounds_and_returns_labels() {
-    let mut frame = FrameFixture::new(FixtureSize {
-        width: 5,
-        height: 4,
-    })
-    .format(FixtureFormat::Rgb3)
-    .build()
-    .expect("frame");
-    let components = Components {
-        items: vec![Component {
-            label: 7,
-            area: 6,
-            min_x: 1,
-            min_y: 1,
-            max_x: 3,
-            max_y: 3,
-        }],
-    };
+    crate::accel::conform_scalar(&["eidos.draw.draw_component_labels"], || {
+        let mut frame = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 4,
+        })
+        .format(FixtureFormat::Rgb3)
+        .build()
+        .expect("frame");
+        let components = Components {
+            items: vec![Component {
+                label: 7,
+                area: 6,
+                min_x: 1,
+                min_y: 1,
+                max_x: 3,
+                max_y: 3,
+            }],
+        };
 
-    let labels = ComponentLabelDrawer::new(
-        ComponentLabelStyle {
-            bounds_color: Rgba8::RED,
-            ..ComponentLabelStyle::default()
-        },
-        DrawConfig::default(),
-    )
-    .apply(ComponentLabelDrawArgs {
-        frame: &mut frame,
-        components: &components,
-    })
-    .expect("components");
+        let labels = ComponentLabelDrawer::new(
+            ComponentLabelStyle {
+                bounds_color: Rgba8::RED,
+                ..ComponentLabelStyle::default()
+            },
+            DrawConfig::default(),
+        )
+        .apply(ComponentLabelDrawArgs {
+            frame: &mut frame,
+            components: &components,
+        })
+        .expect("components");
 
-    assert_eq!(labels.len(), 1);
-    assert_eq!(labels[0].text, "#7 6px");
-    assert_eq!(labels[0].position, PointI { x: 1, y: 1 });
-    assert_eq!(labels[0].anchor, TextAnchor::BottomLeft);
+        assert_eq!(labels.len(), 1);
+        assert_eq!(labels[0].text, "#7 6px");
+        assert_eq!(labels[0].position, PointI { x: 1, y: 1 });
+        assert_eq!(labels[0].anchor, TextAnchor::BottomLeft);
 
-    let plane = frame.planes().pop().expect("plane");
-    assert_eq!(&plane.data()[18..21], &[255, 0, 0]);
-    assert_eq!(&plane.data()[24..27], &[255, 0, 0]);
-    assert_eq!(&plane.data()[48..51], &[255, 0, 0]);
-    assert_eq!(&plane.data()[36..39], &[0, 0, 0]);
+        let plane = frame.planes().pop().expect("plane");
+        assert_eq!(&plane.data()[18..21], &[255, 0, 0]);
+        assert_eq!(&plane.data()[24..27], &[255, 0, 0]);
+        assert_eq!(&plane.data()[48..51], &[255, 0, 0]);
+        assert_eq!(&plane.data()[36..39], &[0, 0, 0]);
+    });
 }
 
 #[test]
@@ -491,39 +495,41 @@ fn flow_vector_drawer_can_show_rejected_observations() {
 
 #[test]
 fn flow_vector_drawer_draws_tracked_vectors() {
-    let mut frame = FrameFixture::new(FixtureSize {
-        width: 5,
-        height: 3,
-    })
-    .format(FixtureFormat::Rgb3)
-    .build()
-    .expect("frame");
-    let observations = [SparseFlowObservation {
-        flow: FlowVector {
-            start: MotionPoint { x: 0.0, y: 1.0 },
-            end: MotionPoint { x: 4.0, y: 1.0 },
-            dx: 4.0,
-            dy: 0.0,
-        },
-        status: SparseFlowStatus::Tracked,
-        error: 0.0,
-    }];
+    crate::accel::conform_scalar(&["eidos.draw.draw_flow_vectors"], || {
+        let mut frame = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 3,
+        })
+        .format(FixtureFormat::Rgb3)
+        .build()
+        .expect("frame");
+        let observations = [SparseFlowObservation {
+            flow: FlowVector {
+                start: MotionPoint { x: 0.0, y: 1.0 },
+                end: MotionPoint { x: 4.0, y: 1.0 },
+                dx: 4.0,
+                dy: 0.0,
+            },
+            status: SparseFlowStatus::Tracked,
+            error: 0.0,
+        }];
 
-    FlowVectorDrawer::new(
-        FlowVectorStyle {
-            head_len: 0,
-            ..FlowVectorStyle::default()
-        },
-        DrawConfig::default(),
-    )
-    .apply(FlowVectorDrawArgs {
-        frame: &mut frame,
-        observations: &observations,
-    })
-    .expect("flow");
+        FlowVectorDrawer::new(
+            FlowVectorStyle {
+                head_len: 0,
+                ..FlowVectorStyle::default()
+            },
+            DrawConfig::default(),
+        )
+        .apply(FlowVectorDrawArgs {
+            frame: &mut frame,
+            observations: &observations,
+        })
+        .expect("flow");
 
-    let plane = frame.planes().pop().expect("plane");
-    assert_eq!(&plane.data()[15..18], &[0, 255, 0]);
-    assert_eq!(&plane.data()[27..30], &[0, 255, 0]);
-    assert_eq!(&plane.data()[0..3], &[0, 0, 0]);
+        let plane = frame.planes().pop().expect("plane");
+        assert_eq!(&plane.data()[15..18], &[0, 255, 0]);
+        assert_eq!(&plane.data()[27..30], &[0, 255, 0]);
+        assert_eq!(&plane.data()[0..3], &[0, 0, 0]);
+    });
 }

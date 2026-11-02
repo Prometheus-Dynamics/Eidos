@@ -229,42 +229,44 @@ fn view_of(image: &[u8]) -> SweepView<'_> {
 
 #[test]
 fn fill_recovers_a_textureless_plane() {
-    let (image, mut map, camera) = flat_patch(128);
-    let view = view_of(&image);
-    // The neighbour: the same frame, which agrees through the plane.
-    let mut fill = PlaneFill::new(PlaneFillConfig::default());
-    let report = fill
-        .fill(&camera, view, &[view], (0.5, 8.0), &mut map)
-        .unwrap();
-    assert_eq!(report.regions, 1, "{report:?}");
-    assert_eq!(report.planes, 1, "{report:?}");
-    assert!(report.filled > 6000, "{report:?}");
-    // Every filled depth is the plane's, to the fit's precision.
-    let n = {
-        let v = [0.0, 0.3, 1.0];
-        let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
-        v.map(|x| x / norm)
-    };
-    for y in 80..160 {
-        for x in 100..220 {
-            let i = y * 320 + x;
-            if map.depth[i] == 0.0 {
-                continue;
+    crate::accel::conform_scalar(&["eidos.depth.fill_planes"], || {
+        let (image, mut map, camera) = flat_patch(128);
+        let view = view_of(&image);
+        // The neighbour: the same frame, which agrees through the plane.
+        let mut fill = PlaneFill::new(PlaneFillConfig::default());
+        let report = fill
+            .fill(&camera, view, &[view], (0.5, 8.0), &mut map)
+            .unwrap();
+        assert_eq!(report.regions, 1, "{report:?}");
+        assert_eq!(report.planes, 1, "{report:?}");
+        assert!(report.filled > 6000, "{report:?}");
+        // Every filled depth is the plane's, to the fit's precision.
+        let n = {
+            let v = [0.0, 0.3, 1.0];
+            let norm = v.iter().map(|x| x * x).sum::<f64>().sqrt();
+            v.map(|x| x / norm)
+        };
+        for y in 80..160 {
+            for x in 100..220 {
+                let i = y * 320 + x;
+                if map.depth[i] == 0.0 {
+                    continue;
+                }
+                let r = unproject(x, y, &camera);
+                let truth = 3.0 / (n[0] * r[0] + n[1] * r[1] + n[2]);
+                let rel = (f64::from(map.depth[i]) - truth).abs() / truth;
+                assert!(rel < 0.01, "pixel {x},{y}: {} vs {truth}", map.depth[i]);
             }
-            let r = unproject(x, y, &camera);
-            let truth = 3.0 / (n[0] * r[0] + n[1] * r[1] + n[2]);
-            let rel = (f64::from(map.depth[i]) - truth).abs() / truth;
-            assert!(rel < 0.01, "pixel {x},{y}: {} vs {truth}", map.depth[i]);
         }
-    }
-    // The projection of the filled depth must land on the plane's own pixel.
-    let p = Point3 {
-        x: unproject(160, 120, &camera)[0] * f64::from(map.depth[120 * 320 + 160]),
-        y: unproject(160, 120, &camera)[1] * f64::from(map.depth[120 * 320 + 160]),
-        z: f64::from(map.depth[120 * 320 + 160]),
-    };
-    let back = project_camera_point_checked(p, &camera).unwrap();
-    assert!((back.u - 160.0).abs() < 0.5 && (back.v - 120.0).abs() < 0.5);
+        // The projection of the filled depth must land on the plane's own pixel.
+        let p = Point3 {
+            x: unproject(160, 120, &camera)[0] * f64::from(map.depth[120 * 320 + 160]),
+            y: unproject(160, 120, &camera)[1] * f64::from(map.depth[120 * 320 + 160]),
+            z: f64::from(map.depth[120 * 320 + 160]),
+        };
+        let back = project_camera_point_checked(p, &camera).unwrap();
+        assert!((back.u - 160.0).abs() < 0.5 && (back.v - 120.0).abs() < 0.5);
+    });
 }
 
 #[test]

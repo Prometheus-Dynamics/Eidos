@@ -18,36 +18,38 @@ fn kind_named(name: &str) -> FastType {
 /// `FastFeatureDetector` (`data/fast_digests.txt`, from the reference script).
 #[test]
 fn fast_matches_opencv_digests() {
-    let data = include_str!("data/fast_digests.txt");
-    let mut checked = 0;
-    for line in data.lines().filter(|line| !line.is_empty()) {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        let (w, h, seed): (usize, usize, u32) = (
-            f[0].parse().unwrap(),
-            f[1].parse().unwrap(),
-            f[2].parse().unwrap(),
-        );
-        let config = FastConfig {
-            threshold: f[3].parse().unwrap(),
-            nonmax_suppression: f[4] == "1",
-            kind: kind_named(f[5]),
-        };
-        let count: usize = f[6].parse().unwrap();
-        let digest = u64::from_str_radix(f[7], 16).unwrap();
-        let img = scene(w, h, seed);
-        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
-        for route in Route::all() {
-            let mut out = Vec::new();
-            let mut scratch = Default::default();
-            detect_fast(image, config, &mut scratch, route, &mut out);
-            let got = fnv(out
-                .iter()
-                .flat_map(|k| [k.x as i64, k.y as i64, k.response as i64]));
-            assert_eq!((out.len(), got), (count, digest), "{line} ({route:?})");
+    crate::accel::conform_scalar(&["eidos.features.fast"], || {
+        let data = include_str!("data/fast_digests.txt");
+        let mut checked = 0;
+        for line in data.lines().filter(|line| !line.is_empty()) {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let (w, h, seed): (usize, usize, u32) = (
+                f[0].parse().unwrap(),
+                f[1].parse().unwrap(),
+                f[2].parse().unwrap(),
+            );
+            let config = FastConfig {
+                threshold: f[3].parse().unwrap(),
+                nonmax_suppression: f[4] == "1",
+                kind: kind_named(f[5]),
+            };
+            let count: usize = f[6].parse().unwrap();
+            let digest = u64::from_str_radix(f[7], 16).unwrap();
+            let img = scene(w, h, seed);
+            let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+            for route in Route::all() {
+                let mut out = Vec::new();
+                let mut scratch = Default::default();
+                detect_fast(image, config, &mut scratch, route, &mut out);
+                let got = fnv(out
+                    .iter()
+                    .flat_map(|k| [k.x as i64, k.y as i64, k.response as i64]));
+                assert_eq!((out.len(), got), (count, digest), "{line} ({route:?})");
+            }
+            checked += 1;
         }
-        checked += 1;
-    }
-    assert_eq!(checked, 48);
+        assert_eq!(checked, 48);
+    });
 }
 
 #[test]

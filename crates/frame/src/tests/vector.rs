@@ -77,25 +77,27 @@ fn operands(len: usize) -> (Vec<u8>, Vec<u8>) {
 
 #[test]
 fn every_backend_matches_the_scalar_reference_for_every_operation() {
-    for len in [0, 1, 15, 16, 17, 31, 32, 33, 63, 100, 65_536] {
-        let (lhs, rhs) = operands(len);
-        let expected: Vec<Vec<u8>> = (0..OPS)
-            .map(|op| {
-                lhs.iter()
-                    .zip(&rhs)
-                    .map(|(&a, &b)| reference(a, b)[op])
-                    .collect()
-            })
-            .collect();
-        for (backend, results) in for_each_backend(|| Job {
-            lhs: lhs.clone(),
-            rhs: rhs.clone(),
-        }) {
-            for (op, (got, want)) in results.iter().zip(&expected).enumerate() {
-                assert_eq!(got, want, "backend {backend:?}, op {op}, len {len}");
+    crate::accel::conform_scalar(&["eidos.frame.vector_layer"], || {
+        for len in [0, 1, 15, 16, 17, 31, 32, 33, 63, 100, 65_536] {
+            let (lhs, rhs) = operands(len);
+            let expected: Vec<Vec<u8>> = (0..OPS)
+                .map(|op| {
+                    lhs.iter()
+                        .zip(&rhs)
+                        .map(|(&a, &b)| reference(a, b)[op])
+                        .collect()
+                })
+                .collect();
+            for (backend, results) in for_each_backend(|| Job {
+                lhs: lhs.clone(),
+                rhs: rhs.clone(),
+            }) {
+                for (op, (got, want)) in results.iter().zip(&expected).enumerate() {
+                    assert_eq!(got, want, "backend {backend:?}, op {op}, len {len}");
+                }
             }
         }
-    }
+    });
 }
 
 #[test]

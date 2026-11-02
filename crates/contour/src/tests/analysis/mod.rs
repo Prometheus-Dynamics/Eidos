@@ -24,24 +24,32 @@ fn analysis_reports_area_perimeter_and_shape() {
 
 #[test]
 fn analysis_matches_independent_concave_polygon_oracle() {
-    let contour = Contour {
-        points: vec![
-            PointI { x: -1, y: 0 },
-            PointI { x: 4, y: 0 },
-            PointI { x: 4, y: 3 },
-            PointI { x: 2, y: 1 },
-            PointI { x: -1, y: 3 },
+    crate::accel::conform_scalar(
+        &[
+            "eidos.contour.contour_area_and_hull",
+            "eidos.contour.contour_perimeter",
         ],
-    };
+        || {
+            let contour = Contour {
+                points: vec![
+                    PointI { x: -1, y: 0 },
+                    PointI { x: 4, y: 0 },
+                    PointI { x: 4, y: 3 },
+                    PointI { x: 2, y: 1 },
+                    PointI { x: -1, y: 3 },
+                ],
+            };
 
-    let analysis = analyze_contour(&contour);
-    let expected = contour_analysis_oracle(&contour.points);
+            let analysis = analyze_contour(&contour);
+            let expected = contour_analysis_oracle(&contour.points);
 
-    assert_eq!(analysis.bounds, expected.bounds);
-    assert_eq!(analysis.point_count, expected.point_count);
-    assert!((analysis.area - expected.area).abs() < 0.0001);
-    assert!((analysis.perimeter - expected.perimeter).abs() < 0.0001);
-    assert_eq!(analysis.shape, expected.shape);
+            assert_eq!(analysis.bounds, expected.bounds);
+            assert_eq!(analysis.point_count, expected.point_count);
+            assert!((analysis.area - expected.area).abs() < 0.0001);
+            assert!((analysis.perimeter - expected.perimeter).abs() < 0.0001);
+            assert_eq!(analysis.shape, expected.shape);
+        },
+    );
 }
 
 #[test]
@@ -313,119 +321,121 @@ fn douglas_peucker_quad_approximation_rejects_non_quad_shapes() {
 
 #[test]
 fn douglas_peucker_perimeter_fraction_matches_opencv_approx_poly_dp_cases() {
-    let cases: &[(&str, &[PointI], &[PointI])] = &[
-        (
-            "exact rectangle",
-            &[
-                PointI { x: 0, y: 0 },
-                PointI { x: 10, y: 0 },
-                PointI { x: 10, y: 8 },
-                PointI { x: 0, y: 8 },
-            ],
-            &[
-                PointI { x: 0, y: 0 },
-                PointI { x: 10, y: 0 },
-                PointI { x: 10, y: 8 },
-                PointI { x: 0, y: 8 },
-            ],
-        ),
-        (
-            "rotated quad",
-            &[
-                PointI { x: 5, y: 0 },
-                PointI { x: 12, y: 4 },
-                PointI { x: 8, y: 12 },
-                PointI { x: 0, y: 8 },
-            ],
-            &[
-                PointI { x: 5, y: 0 },
-                PointI { x: 12, y: 4 },
-                PointI { x: 8, y: 12 },
-                PointI { x: 0, y: 8 },
-            ],
-        ),
-        (
-            "noisy quad",
-            &[
-                PointI { x: 0, y: 0 },
-                PointI { x: 3, y: 0 },
-                PointI { x: 6, y: 0 },
-                PointI { x: 10, y: 1 },
-                PointI { x: 10, y: 4 },
-                PointI { x: 10, y: 8 },
-                PointI { x: 6, y: 8 },
-                PointI { x: 3, y: 8 },
-                PointI { x: 0, y: 7 },
-                PointI { x: 0, y: 3 },
-            ],
-            &[
-                PointI { x: 0, y: 0 },
-                PointI { x: 10, y: 1 },
-                PointI { x: 10, y: 8 },
-                PointI { x: 0, y: 7 },
-            ],
-        ),
-        (
-            "zigzag edge",
-            &[
-                PointI { x: 0, y: 0 },
-                PointI { x: 2, y: 1 },
-                PointI { x: 4, y: 0 },
-                PointI { x: 6, y: 1 },
-                PointI { x: 8, y: 0 },
-                PointI { x: 10, y: 0 },
-                PointI { x: 10, y: 8 },
-                PointI { x: 0, y: 8 },
-            ],
-            &[
-                PointI { x: 0, y: 0 },
-                PointI { x: 10, y: 0 },
-                PointI { x: 10, y: 8 },
-                PointI { x: 0, y: 8 },
-            ],
-        ),
-        (
-            "concave",
-            &[
-                PointI { x: 0, y: 0 },
-                PointI { x: 10, y: 0 },
-                PointI { x: 6, y: 4 },
-                PointI { x: 10, y: 8 },
-                PointI { x: 0, y: 8 },
-            ],
-            &[
-                PointI { x: 0, y: 0 },
-                PointI { x: 10, y: 0 },
-                PointI { x: 6, y: 4 },
-                PointI { x: 10, y: 8 },
-                PointI { x: 0, y: 8 },
-            ],
-        ),
-        (
-            "tiny",
-            &[
-                PointI { x: 0, y: 0 },
-                PointI { x: 1, y: 0 },
-                PointI { x: 1, y: 1 },
-                PointI { x: 0, y: 1 },
-            ],
-            &[PointI { x: 0, y: 0 }, PointI { x: 1, y: 1 }],
-        ),
-    ];
-    let config = DouglasPeuckerConfig {
-        epsilon: 0.0,
-        closed: true,
-        epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
-            fraction: 0.05,
-            min: 1.0,
-        },
-    };
-    let mut output = Vec::new();
+    crate::accel::conform_scalar(&["eidos.contour.approximate_douglas_peucker"], || {
+        let cases: &[(&str, &[PointI], &[PointI])] = &[
+            (
+                "exact rectangle",
+                &[
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 10, y: 0 },
+                    PointI { x: 10, y: 8 },
+                    PointI { x: 0, y: 8 },
+                ],
+                &[
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 10, y: 0 },
+                    PointI { x: 10, y: 8 },
+                    PointI { x: 0, y: 8 },
+                ],
+            ),
+            (
+                "rotated quad",
+                &[
+                    PointI { x: 5, y: 0 },
+                    PointI { x: 12, y: 4 },
+                    PointI { x: 8, y: 12 },
+                    PointI { x: 0, y: 8 },
+                ],
+                &[
+                    PointI { x: 5, y: 0 },
+                    PointI { x: 12, y: 4 },
+                    PointI { x: 8, y: 12 },
+                    PointI { x: 0, y: 8 },
+                ],
+            ),
+            (
+                "noisy quad",
+                &[
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 3, y: 0 },
+                    PointI { x: 6, y: 0 },
+                    PointI { x: 10, y: 1 },
+                    PointI { x: 10, y: 4 },
+                    PointI { x: 10, y: 8 },
+                    PointI { x: 6, y: 8 },
+                    PointI { x: 3, y: 8 },
+                    PointI { x: 0, y: 7 },
+                    PointI { x: 0, y: 3 },
+                ],
+                &[
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 10, y: 1 },
+                    PointI { x: 10, y: 8 },
+                    PointI { x: 0, y: 7 },
+                ],
+            ),
+            (
+                "zigzag edge",
+                &[
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 2, y: 1 },
+                    PointI { x: 4, y: 0 },
+                    PointI { x: 6, y: 1 },
+                    PointI { x: 8, y: 0 },
+                    PointI { x: 10, y: 0 },
+                    PointI { x: 10, y: 8 },
+                    PointI { x: 0, y: 8 },
+                ],
+                &[
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 10, y: 0 },
+                    PointI { x: 10, y: 8 },
+                    PointI { x: 0, y: 8 },
+                ],
+            ),
+            (
+                "concave",
+                &[
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 10, y: 0 },
+                    PointI { x: 6, y: 4 },
+                    PointI { x: 10, y: 8 },
+                    PointI { x: 0, y: 8 },
+                ],
+                &[
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 10, y: 0 },
+                    PointI { x: 6, y: 4 },
+                    PointI { x: 10, y: 8 },
+                    PointI { x: 0, y: 8 },
+                ],
+            ),
+            (
+                "tiny",
+                &[
+                    PointI { x: 0, y: 0 },
+                    PointI { x: 1, y: 0 },
+                    PointI { x: 1, y: 1 },
+                    PointI { x: 0, y: 1 },
+                ],
+                &[PointI { x: 0, y: 0 }, PointI { x: 1, y: 1 }],
+            ),
+        ];
+        let config = DouglasPeuckerConfig {
+            epsilon: 0.0,
+            closed: true,
+            epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+                fraction: 0.05,
+                min: 1.0,
+            },
+        };
+        let mut output = Vec::new();
 
-    for (name, input, expected) in cases {
-        approximate_contour_douglas_peucker_into(input, config, &mut output);
-        assert_eq!(&output, expected, "{name}");
-    }
+        for (name, input, expected) in cases {
+            approximate_contour_douglas_peucker_into(input, config, &mut output);
+            assert_eq!(&output, expected, "{name}");
+        }
+    });
 }
 
 #[test]

@@ -2,18 +2,20 @@ use super::*;
 
 #[test]
 fn sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths() {
-    let prev: Vec<u8> = (0..45)
-        .map(|index| ((index * 31 + 13) & 0xff) as u8)
-        .collect();
-    let current: Vec<u8> = (0..45)
-        .map(|index| ((index * 7 + 101) & 0xff) as u8)
-        .collect();
-    let expected = prev
-        .iter()
-        .zip(current.iter())
-        .map(|(prev, current)| u64::from(current.abs_diff(*prev)))
-        .sum::<u64>();
-    assert_eq!(sum_abs_diff_native_row(&prev, &current), expected);
+    crate::accel::conform_scalar(&["eidos.frame.source_stats"], || {
+        let prev: Vec<u8> = (0..45)
+            .map(|index| ((index * 31 + 13) & 0xff) as u8)
+            .collect();
+        let current: Vec<u8> = (0..45)
+            .map(|index| ((index * 7 + 101) & 0xff) as u8)
+            .collect();
+        let expected = prev
+            .iter()
+            .zip(current.iter())
+            .map(|(prev, current)| u64::from(current.abs_diff(*prev)))
+            .sum::<u64>();
+        assert_eq!(sum_abs_diff_native_row(&prev, &current), expected);
+    });
 }
 
 #[test]

@@ -68,72 +68,78 @@ fn differing_bits(a: &[u8; 32], b: &[u8; 32]) -> u32 {
 /// rounds a pixel the other way. Every route gives the same output.
 #[test]
 fn orb_matches_opencv() {
-    for reference in references() {
-        let (w, h, seed) = reference.size;
-        let img = scene(w, h, seed);
-        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
-        let mut outputs = Vec::new();
-        for route in Route::all() {
-            let mut keypoints = Vec::new();
-            let mut descriptors = BinaryDescriptors::default();
-            Orb::new(reference.config)
-                .run(
-                    image,
-                    eidos_core::FourCc::R8,
-                    &mut keypoints,
-                    Some(&mut descriptors),
-                    route,
-                )
-                .unwrap();
-            outputs.push((keypoints, descriptors));
-        }
-        for other in &outputs[1..] {
+    crate::accel::conform_scalar(&["eidos.features.orb"], || {
+        for reference in references() {
+            let (w, h, seed) = reference.size;
+            let img = scene(w, h, seed);
+            let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+            let mut outputs = Vec::new();
+            for route in Route::all() {
+                let mut keypoints = Vec::new();
+                let mut descriptors = BinaryDescriptors::default();
+                Orb::new(reference.config)
+                    .run(
+                        image,
+                        eidos_core::FourCc::R8,
+                        &mut keypoints,
+                        Some(&mut descriptors),
+                        route,
+                    )
+                    .unwrap();
+                outputs.push((keypoints, descriptors));
+            }
+            for other in &outputs[1..] {
+                assert_eq!(
+                    other.0, outputs[0].0,
+                    "{:?}: route keypoints differ",
+                    reference.config
+                );
+                assert_eq!(
+                    other.1, outputs[0].1,
+                    "{:?}: route descriptors differ",
+                    reference.config
+                );
+            }
+            let (keypoints, descriptors) = &outputs[0];
             assert_eq!(
-                other.0, outputs[0].0,
-                "{:?}: route keypoints differ",
+                keypoints.len(),
+                reference.keypoints.len(),
+                "{:?}",
                 reference.config
             );
-            assert_eq!(
-                other.1, outputs[0].1,
-                "{:?}: route descriptors differ",
-                reference.config
-            );
-        }
-        let (keypoints, descriptors) = &outputs[0];
-        assert_eq!(
-            keypoints.len(),
-            reference.keypoints.len(),
-            "{:?}",
-            reference.config
-        );
-        let mut identical = 0;
-        let mut flipped = 0;
-        for (expected, want) in reference.keypoints.iter().zip(&reference.descriptors) {
-            let index = keypoints
-                .iter()
-                .position(|k| k.octave == expected.octave && k.x == expected.x && k.y == expected.y)
-                .unwrap_or_else(|| panic!("{:?}: no keypoint at {expected:?}", reference.config));
-            let got = keypoints[index];
-            assert_eq!(got.size, expected.size);
-            assert_eq!(got.response, expected.response, "{expected:?}");
+            let mut identical = 0;
+            let mut flipped = 0;
+            for (expected, want) in reference.keypoints.iter().zip(&reference.descriptors) {
+                let index = keypoints
+                    .iter()
+                    .position(|k| {
+                        k.octave == expected.octave && k.x == expected.x && k.y == expected.y
+                    })
+                    .unwrap_or_else(|| {
+                        panic!("{:?}: no keypoint at {expected:?}", reference.config)
+                    });
+                let got = keypoints[index];
+                assert_eq!(got.size, expected.size);
+                assert_eq!(got.response, expected.response, "{expected:?}");
+                assert!(
+                    (got.angle - expected.angle).abs() < 1e-3,
+                    "{got:?} vs {expected:?}"
+                );
+                let mut bytes = [0u8; 32];
+                descriptors.row_bytes(index, &mut bytes);
+                let bits = differing_bits(&bytes, want);
+                flipped += bits;
+                identical += usize::from(bits == 0);
+            }
+            let n = reference.keypoints.len();
             assert!(
-                (got.angle - expected.angle).abs() < 1e-3,
-                "{got:?} vs {expected:?}"
+                identical * 100 >= n * 97,
+                "{:?}: {identical} of {n} descriptors identical",
+                reference.config
             );
-            let mut bytes = [0u8; 32];
-            descriptors.row_bytes(index, &mut bytes);
-            let bits = differing_bits(&bytes, want);
-            flipped += bits;
-            identical += usize::from(bits == 0);
+            assert!(flipped as usize * 1000 <= n * 256, "{flipped} bits differ");
         }
-        let n = reference.keypoints.len();
-        assert!(
-            identical * 100 >= n * 97,
-            "{:?}: {identical} of {n} descriptors identical",
-            reference.config
-        );
-        assert!(flipped as usize * 1000 <= n * 256, "{flipped} bits differ");
-    }
+    });
 }
 
 /// `ORB::compute` with given keypoints at 36 angles and three octaves
@@ -224,15 +230,17 @@ fn orb_and_brief_handle_tiny_frames_and_stray_keypoints() {
 /// `cv2.resize`).
 #[test]
 fn pyramid_resize_matches_opencv_linear_exact() {
-    let img = scene(161, 97, 4);
-    let image = BorrowedLuma::tight_grey(&img, 161, 97).unwrap();
-    for line in include_str!("data/resize_exact.txt").lines() {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        let (w, h): (usize, usize) = (f[0].parse().unwrap(), f[1].parse().unwrap());
-        let out = crate::pyramid::resize_exact(image, w, h);
-        let digest = super::scene::fnv(out.iter().map(|&b| i64::from(b)));
-        assert_eq!(format!("{digest:016x}"), f[2], "{w}x{h}");
-    }
+    crate::accel::conform_scalar(&["eidos.features.feature_pyramid"], || {
+        let img = scene(161, 97, 4);
+        let image = BorrowedLuma::tight_grey(&img, 161, 97).unwrap();
+        for line in include_str!("data/resize_exact.txt").lines() {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let (w, h): (usize, usize) = (f[0].parse().unwrap(), f[1].parse().unwrap());
+            let out = crate::pyramid::resize_exact(image, w, h);
+            let digest = super::scene::fnv(out.iter().map(|&b| i64::from(b)));
+            assert_eq!(format!("{digest:016x}"), f[2], "{w}x{h}");
+        }
+    });
 }
 
 /// The descriptors smooth only the pixels around the keypoints, so a reused

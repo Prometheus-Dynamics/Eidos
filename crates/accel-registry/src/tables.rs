@@ -222,10 +222,11 @@ pub(crate) static OPS: &[Op] = &[
 ];
 
 pub(crate) static KERNELS: &[Kernel] = &[
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.vector_layer",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/frame/src/vector/array.rs",
+        "eidos_frame::tests::vector::every_backend_matches_the_scalar_reference_for_every_operation",
     ),
     Kernel::missing(
         "eidos.frame.vector_layer",
@@ -276,10 +277,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "a WGSL form of the lane traits (bytes packed four to a u32, vec4<u32> registers) so vector-layer kernels compile to shaders",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/frame/src/pixels/fallback/mask_morphology.rs",
+        "eidos_frame::tests::luma_motion::threshold_luma_native_row_matches_scalar_oracle_for_tail_widths",
     ),
     Kernel::missing(
         "eidos.frame.luma_threshold_rows",
@@ -333,10 +335,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_difference_rows",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/frame/src/pixels/fallback/mask_morphology.rs",
+        "eidos_frame::tests::luma_motion::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs",
     ),
     Kernel::missing(
         "eidos.frame.luma_difference_rows",
@@ -389,10 +392,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/frame/src/pixels/fallback/mask_morphology.rs",
+        "eidos_frame::tests::row_core::fill_rows_match_expected_values_for_tail_widths",
     ),
     Kernel::missing(
         "eidos.frame.packed_pixel_io_rows",
@@ -446,10 +450,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.color_downscale_rows",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/frame/src/pixels/fallback/mask_morphology.rs",
+        "eidos_frame::tests::neon_frame::downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths",
     ),
     Kernel::missing(
         "eidos.frame.color_downscale_rows",
@@ -503,10 +508,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/frame/src/pixels/fallback/mask_morphology.rs",
+        "eidos_frame::tests::luma_motion::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs",
     ),
     Kernel::missing(
         "eidos.frame.packed_luma_alpha_rows",
@@ -560,10 +566,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.median_rows",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/frame/src/pixels/fallback/mask_morphology.rs",
+        "eidos_frame::tests::row_core::median_5x5_u8_clamp_row_matches_oracle_for_borders_blocks_and_tails",
     ),
     Kernel::missing(
         "eidos.frame.median_rows",
@@ -617,10 +624,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.speckle_rows",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/frame/src/pixels/fallback/mask_morphology.rs",
+        "eidos_filter::tests::denoise::speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases",
     ),
     Kernel::missing(
         "eidos.frame.speckle_rows",
@@ -725,10 +733,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.source_stats",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/frame/src/pixels/fallback/mask_morphology.rs",
+        "eidos_frame::tests::sum_morph::sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths",
     ),
     Kernel::missing(
         "eidos.frame.source_stats",
@@ -782,10 +791,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.scratch.bitset_row_scan",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/scratch/src/scratch/mod.rs",
+        "eidos_scratch::tests::bitset_frame_row_occupancy_handles_vector_tail_widths",
     ),
     Kernel::missing(
         "eidos.scratch.bitset_row_scan",
@@ -1151,10 +1161,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.bayer_to_luma",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/color/src/ops/baseline/bayer_bilinear/row_writers/mod.rs",
+        "eidos_color::tests::baseline::bayer_to_luma_and_demosaic_are_owned_by_color",
     ),
     Kernel::missing(
         "eidos.color.bayer_to_luma",
@@ -1459,10 +1470,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_hls",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/color/src/rows/packed_rows/mod.rs",
+        "eidos_color::tests::opencv_spaces::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_hls",
@@ -1506,10 +1518,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.hls_to_rgb",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/color/src/rows/packed_rows/mod.rs",
+        "eidos_color::tests::opencv_spaces::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level",
     ),
     Kernel::missing(
         "eidos.color.hls_to_rgb",
@@ -1653,10 +1666,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_luv",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/color/src/rows/packed_rows/mod.rs",
+        "eidos_color::tests::opencv_spaces::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_luv",
@@ -1700,10 +1714,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.luv_to_rgb",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/color/src/rows/packed_rows/mod.rs",
+        "eidos_color::tests::opencv_spaces::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level",
     ),
     Kernel::missing(
         "eidos.color.luv_to_rgb",
@@ -1747,10 +1762,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_xyz",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/color/src/rows/packed_rows/mod.rs",
+        "eidos_color::tests::opencv_spaces::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_xyz",
@@ -1794,10 +1810,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.xyz_to_rgb",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/color/src/rows/packed_rows/mod.rs",
+        "eidos_color::tests::opencv_spaces::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level",
     ),
     Kernel::missing(
         "eidos.color.xyz_to_rgb",
@@ -1945,10 +1962,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.yuv_to_rgb",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/color/src/ops/yuv/mod.rs",
+        "eidos_color::tests::opencv_spaces::every_matrix_range_and_layout_matches_the_reference",
     ),
     Kernel::missing(
         "eidos.color.yuv_to_rgb",
@@ -2098,10 +2116,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.histogram_color",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/color/src/ops/histogram/mod.rs",
+        "eidos_color::tests::adjust::histogram::color_histogram_stats_and_percentiles_match_full_frame_oracles",
     ),
     Kernel::missing(
         "eidos.color.histogram_color",
@@ -2145,10 +2164,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.joint_histogram",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/color/src/ops/histogram/mod.rs",
+        "eidos_color::tests::adjust::histogram::joint_histogram_preserves_logical_rgb_semantics_for_every_packed_layout",
     ),
     Kernel::missing(
         "eidos.color.joint_histogram",
@@ -2192,10 +2212,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.measure_color_percentiles",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/color/src/rows/packed_rows/mod.rs",
+        "eidos_color::tests::adjust::histogram::color_histogram_stats_and_percentiles_match_full_frame_oracles",
     ),
     Kernel::missing(
         "eidos.color.measure_color_percentiles",
@@ -2455,10 +2476,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.blur_median_radius2",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/filter/src/blur/baseline/local_filters/mod.rs",
+        "eidos_filter::tests::denoise::median_blur_radius_two_matches_clamp_oracle",
     ),
     Kernel::missing(
         "eidos.filter.blur_median_radius2",
@@ -2513,10 +2535,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.denoise_speckles",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/filter/src/blur/baseline/local_filters/mod.rs",
+        "eidos_filter::tests::denoise::speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases",
     ),
     Kernel::missing(
         "eidos.filter.denoise_speckles",
@@ -4130,10 +4153,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.clahe",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/filter/src/clahe/kernel.rs",
+        "eidos_filter::tests::clahe::clahe_matches_oracle_across_bench_fixture_patterns",
     ),
     Kernel::missing(
         "eidos.filter.clahe",
@@ -4177,10 +4201,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.clahe_64bin",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/filter/src/clahe/kernel.rs",
+        "eidos_filter::tests::clahe::clahe_64bin_equalizes_quantized_luma_tiles_in_place",
     ),
     Kernel::missing(
         "eidos.filter.clahe_64bin",
@@ -4440,10 +4465,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.resize_cubic",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/resize/roi/mod.rs",
+        "eidos_geometry::tests::transform::kernel_interp::kernel_resize_matches_reference_for_whole_frames_and_rois",
     ),
     Kernel::missing(
         "eidos.geometry.resize_cubic",
@@ -4487,10 +4513,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.resize_lanczos3",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/resize/roi/mod.rs",
+        "eidos_geometry::tests::transform::kernel_interp::kernel_resize_matches_reference_for_whole_frames_and_rois",
     ),
     Kernel::missing(
         "eidos.geometry.resize_lanczos3",
@@ -4534,10 +4561,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/warp/remap_sampling/mod.rs",
+        "eidos_geometry::tests::transform::remap_apply::remap_linear_matches_coordinate_oracle_with_constant_border",
     ),
     Kernel::missing(
         "eidos.geometry.remap",
@@ -4635,10 +4663,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_cubic",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/warp/remap_sampling/mod.rs",
+        "eidos_geometry::tests::transform::kernel_interp::kernel_remap_and_windows_match_reference",
     ),
     Kernel::missing(
         "eidos.geometry.remap_cubic",
@@ -4682,10 +4711,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_lanczos3",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/warp/remap_sampling/mod.rs",
+        "eidos_geometry::tests::transform::kernel_interp::kernel_remap_and_windows_match_reference",
     ),
     Kernel::missing(
         "eidos.geometry.remap_lanczos3",
@@ -4891,10 +4921,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.remap_prepared_translation_nearest",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/warp/remap_sampling/mod.rs",
+        "eidos_geometry::tests::transform::remap_plan::prepared_remap_plan_supports_zero_storage_translation_and_affine_maps",
     ),
     Kernel::missing(
         "eidos.geometry.remap_prepared_translation_nearest",
@@ -4992,10 +5023,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_affine_cubic",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/warp/fast_paths/fixed_affine.rs",
+        "eidos_geometry::tests::transform::kernel_interp::kernel_warp_affine_and_perspective_match_reference",
     ),
     Kernel::missing(
         "eidos.geometry.warp_affine_cubic",
@@ -5039,10 +5071,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_affine_lanczos3",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/warp/fast_paths/fixed_affine.rs",
+        "eidos_geometry::tests::transform::kernel_interp::kernel_warp_affine_and_perspective_match_reference",
     ),
     Kernel::missing(
         "eidos.geometry.warp_affine_lanczos3",
@@ -5086,10 +5119,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_affine_identity_copy",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/warp/fast_paths/fixed_affine.rs",
+        "eidos_geometry::tests::transform::affine::warp_affine_identity_nearest_clamp_copies_every_layout_and_keeps_padding",
     ),
     Kernel::missing(
         "eidos.geometry.warp_affine_identity_copy",
@@ -5143,10 +5177,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_affine_translation_nearest",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/warp/fast_paths/fixed_affine.rs",
+        "eidos_geometry::tests::transform::affine::warp_affine_integer_translation_clamps_with_direct_row_copy",
     ),
     Kernel::missing(
         "eidos.geometry.warp_affine_translation_nearest",
@@ -5243,10 +5278,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_perspective_cubic",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/warp/fast_paths/fixed_perspective.rs",
+        "eidos_geometry::tests::transform::kernel_interp::kernel_warp_affine_and_perspective_match_reference",
     ),
     Kernel::missing(
         "eidos.geometry.warp_perspective_cubic",
@@ -5290,10 +5326,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.warp_perspective_lanczos3",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/warp/fast_paths/fixed_perspective.rs",
+        "eidos_geometry::tests::transform::kernel_interp::kernel_warp_affine_and_perspective_match_reference",
     ),
     Kernel::missing(
         "eidos.geometry.warp_perspective_lanczos3",
@@ -5443,10 +5480,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.geometry.crop",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/geometry/src/transform/crop/mod.rs",
+        "eidos_geometry::tests::transform::resize_crop::rotate_flip_and_crop_luma_match_full_frame_oracles",
     ),
     Kernel::missing(
         "eidos.geometry.crop",
@@ -5662,10 +5700,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_adaptive_mean",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/threshold/adaptive/adaptive_mean.rs",
+        "eidos_mask::tests::threshold_adaptive::row_kernel_reference::public_adaptive_thresholds_match_the_reference_on_full_small_grid",
     ),
     Kernel::missing(
         "eidos.mask.threshold_adaptive_mean",
@@ -6199,10 +6238,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_hysteresis",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/threshold/baseline/hysteresis/queue.rs",
+        "eidos_mask::tests::threshold_adaptive::hysteresis::hysteresis_threshold_matches_oracle_across_bench_fixture_patterns",
     ),
     Kernel::missing(
         "eidos.mask.threshold_hysteresis",
@@ -6363,10 +6403,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.fill",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/ops/morphology/mod.rs",
+        "eidos_mask::tests::ops::basic::mask_copy_fill_and_sparse_apply_support_roi_workflows",
     ),
     Kernel::missing(
         "eidos.mask.fill",
@@ -6420,10 +6461,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.copy",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/ops/morphology/mod.rs",
+        "eidos_mask::tests::ops::basic::mask_copy_fill_and_sparse_apply_support_roi_workflows",
     ),
     Kernel::missing(
         "eidos.mask.copy",
@@ -6747,10 +6789,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.reconstruct_morphology",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/ops/morphology/mod.rs",
+        "eidos_mask::tests::ops::topology::morphological_reconstruction_identical_marker_mask_uses_zero_scratch_copy",
     ),
     Kernel::missing(
         "eidos.mask.reconstruct_morphology",
@@ -6794,10 +6837,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.distance_transform",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/filters/baseline/distance_transform/helpers.rs",
+        "eidos_mask::tests::ops::distance::distance_transform_metrics_match_full_mask_oracles",
     ),
     Kernel::missing(
         "eidos.mask.distance_transform",
@@ -6841,10 +6885,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.distance_transform_chessboard",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/filters/baseline/distance_transform/helpers.rs",
+        "eidos_mask::tests::ops::distance::distance_transform_metrics_match_full_mask_oracles",
     ),
     Kernel::missing(
         "eidos.mask.distance_transform_chessboard",
@@ -6888,10 +6933,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.distance_transform_cityblock",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/filters/baseline/distance_transform/helpers.rs",
+        "eidos_mask::tests::ops::distance::distance_transform_metrics_match_full_mask_oracles",
     ),
     Kernel::missing(
         "eidos.mask.distance_transform_cityblock",
@@ -6935,10 +6981,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.distance_transform_l2",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/filters/baseline/distance_transform/helpers.rs",
+        "eidos_mask::tests::ops::distance::distance_transform_metrics_match_full_mask_oracles",
     ),
     Kernel::missing(
         "eidos.mask.distance_transform_l2",
@@ -6982,10 +7029,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.distance_transform_signed_l2_bias128",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/filters/baseline/distance_transform/helpers.rs",
+        "eidos_mask::tests::ops::distance::signed_distance_transform_l2_bias128_encodes_inside_and_outside",
     ),
     Kernel::missing(
         "eidos.mask.distance_transform_signed_l2_bias128",
@@ -7029,10 +7077,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.prepare_watershed",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/filters/watershed/mod.rs",
+        "eidos_mask::tests::ops::cleanup_watershed::watershed_prep_matches_l2_threshold_oracle_for_mixed_masks",
     ),
     Kernel::missing(
         "eidos.mask.prepare_watershed",
@@ -7238,10 +7287,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.remove_small_holes",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/filters/baseline/flood_fill/mod.rs",
+        "eidos_mask::tests::ops::cleanup_watershed::cleanup_area_thresholds_match_full_mask_component_oracles",
     ),
     Kernel::missing(
         "eidos.mask.remove_small_holes",
@@ -7285,10 +7335,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.remove_small_noise",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/filters/baseline/flood_fill/mod.rs",
+        "eidos_mask::tests::ops::cleanup_watershed::cleanup_area_thresholds_match_full_mask_component_oracles",
     ),
     Kernel::missing(
         "eidos.mask.remove_small_noise",
@@ -7342,10 +7393,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.clear_border",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/filters/border_clear/mod.rs",
+        "eidos_mask::tests::ops::topology::border_clear_matches_full_mask_four_connected_oracle",
     ),
     Kernel::missing(
         "eidos.mask.clear_border",
@@ -7550,10 +7602,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.flood_fill_seeded",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/filters/baseline/flood_fill/mod.rs",
+        "eidos_mask::tests::ops::flood_downscale::seeded_flood_fill_matches_full_mask_four_connected_oracle",
     ),
     Kernel::missing(
         "eidos.mask.flood_fill_seeded",
@@ -7609,10 +7662,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "hint, serial frontier: label propagation from the seeds (GPU connected components, iterated to a fixed point)",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.flood_fill_luma_tolerance",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/filters/baseline/flood_fill/mod.rs",
+        "eidos_mask::tests::ops::flood_downscale::tolerance_luma_flood_fill_uses_frame_luma_policy",
     ),
     Kernel::missing(
         "eidos.mask.flood_fill_luma_tolerance",
@@ -7776,10 +7830,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.connected_components",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/components/api.rs",
+        "eidos_mask::tests::components::connected_components_match_independent_label_oracle_for_connectivity_modes",
     ),
     Kernel::missing(
         "eidos.mask.connected_components",
@@ -7831,10 +7886,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/components/run_online/compact_bands.rs",
+        "eidos_mask::tests::components::run_length_banded_without_label_image_matches_full_stats",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_run_length",
@@ -7886,10 +7942,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length_release_workspace",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/components/run_online/compact_bands.rs",
+        "eidos_mask::tests::components::roi_features::connected_components_can_handoff_stats_and_release_workspace",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_run_length_release_workspace",
@@ -7941,10 +7998,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_block2x2_run_length",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/components/run_online/compact_bands.rs",
+        "eidos_mask::tests::components::run_length_banded_without_label_image_matches_full_stats",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_block2x2_run_length",
@@ -7988,10 +8046,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_quad_like_candidates",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/mask/src/components/api.rs",
+        "eidos_mask::tests::components::roi_features::connected_components_can_handoff_stats_and_release_workspace",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_quad_like_candidates",
@@ -8097,10 +8156,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.suzuki_abe_external_border_following",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/contour/src/find_contours/suzuki_abe/mod.rs",
+        "eidos_contour::tests::find_contours::external::suzuki_abe_external_border_following_reports_multiple_external_components",
     ),
     Kernel::missing(
         "eidos.contour.suzuki_abe_external_border_following",
@@ -8156,10 +8216,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.suzuki_abe_ccomp_border_following",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/contour/src/find_contours/suzuki_abe/mod.rs",
+        "eidos_contour::tests::find_contours::ccomp::suzuki_abe_ccomp_border_following_reports_hole_hierarchy",
     ),
     Kernel::missing(
         "eidos.contour.suzuki_abe_ccomp_border_following",
@@ -8215,10 +8276,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.suzuki_abe_ccomp_border_following_release_scratch",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/contour/src/find_contours/suzuki_abe/mod.rs",
+        "eidos_contour::tests::find_contours::ccomp::suzuki_abe_ccomp_border_following_reuses_scratch_with_stale_empty_rows",
     ),
     Kernel::missing(
         "eidos.contour.suzuki_abe_ccomp_border_following_release_scratch",
@@ -8274,10 +8336,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.link_runs_external_boundaries",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/contour/src/find_contours/api/link_runs.rs",
+        "eidos_contour::tests::find_contours::basic::link_runs_external_boundaries_match_component_bounds_with_lower_scratch",
     ),
     Kernel::missing(
         "eidos.contour.link_runs_external_boundaries",
@@ -8333,10 +8396,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.link_runs_ccomp_boundaries",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/contour/src/find_contours/api/link_runs.rs",
+        "eidos_contour::tests::find_contours::basic::link_runs_external_boundaries_match_component_bounds_with_lower_scratch",
     ),
     Kernel::missing(
         "eidos.contour.link_runs_ccomp_boundaries",
@@ -8392,10 +8456,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.connected_component_boundaries",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/contour/src/find_contours/api/connected_components/mod.rs",
+        "eidos_contour::tests::find_contours::external::connected_component_boundary_reports_exact_non_rectangular_boundary_points",
     ),
     Kernel::missing(
         "eidos.contour.connected_component_boundaries",
@@ -8451,10 +8516,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.connected_component_external_boundaries",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/contour/src/find_contours/api/connected_components/mod.rs",
+        "eidos_contour::tests::find_contours::basic::link_runs_external_boundaries_match_component_bounds_with_lower_scratch",
     ),
     Kernel::missing(
         "eidos.contour.connected_component_external_boundaries",
@@ -8510,10 +8576,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "hint, serial chain: parallel contour extraction (boundary runs per row band, linked by a merge pass, or label propagation then per-label boundary marking)",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.approximate_douglas_peucker",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/contour/src/analysis/fitting/mod.rs",
+        "eidos_contour::tests::analysis::douglas_peucker_perimeter_fraction_matches_opencv_approx_poly_dp_cases",
     ),
     Kernel::missing(
         "eidos.contour.approximate_douglas_peucker",
@@ -8561,10 +8628,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.contour_perimeter",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/contour/src/analysis/fitting/mod.rs",
+        "eidos_contour::tests::analysis::analysis_matches_independent_concave_polygon_oracle",
     ),
     Kernel::missing(
         "eidos.contour.contour_perimeter",
@@ -8612,10 +8680,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.contour_area_and_hull",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/contour/src/analysis/fitting/mod.rs",
+        "eidos_contour::tests::analysis::analysis_matches_independent_concave_polygon_oracle",
     ),
     Kernel::missing(
         "eidos.contour.contour_area_and_hull",
@@ -8663,10 +8732,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/draw/src/overlays/frame_mask/mod.rs",
+        "eidos_draw::tests::overlays::frame_overlay_blend_modes_match_expected_mixed_layouts",
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame",
@@ -8770,10 +8840,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame_replace",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/draw/src/overlays/frame_mask/mod.rs",
+        "eidos_draw::tests::overlays::frame_overlay_blend_modes_match_expected_mixed_layouts",
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame_replace",
@@ -8815,10 +8886,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame_source_over",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/draw/src/overlays/frame_mask/mod.rs",
+        "eidos_draw::tests::overlays::frame_overlay_blend_modes_match_expected_mixed_layouts",
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame_source_over",
@@ -9354,10 +9426,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.draw_component_labels",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/draw/src/primitives/api/mod.rs",
+        "eidos_draw::tests::adapters::component_label_drawer_draws_bounds_and_returns_labels",
     ),
     Kernel::missing(
         "eidos.draw.draw_component_labels",
@@ -9401,10 +9474,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.draw_detections",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/draw/src/primitives/api/mod.rs",
+        "eidos_draw::tests::adapters::detection_drawer_draws_full_quad_edges_without_filling_center",
     ),
     Kernel::missing(
         "eidos.draw.draw_detections",
@@ -9448,10 +9522,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.draw_flow_vectors",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/draw/src/primitives/api/mod.rs",
+        "eidos_draw::tests::adapters::flow_vector_drawer_draws_tracked_vectors",
     ),
     Kernel::missing(
         "eidos.draw.draw_flow_vectors",
@@ -9872,10 +9947,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.heat_map_fade",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/motion/src/difference/heatmap/mod.rs",
+        "eidos_motion::tests::difference::absolute_roi_threshold_and_heatmap_trail_primitives_work",
     ),
     Kernel::missing(
         "eidos.motion.heat_map_fade",
@@ -9930,10 +10006,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.trail_motion",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/motion/src/difference/trail/mod.rs",
+        "eidos_motion::tests::difference::motion_trail_accepts_every_nonzero_mask_byte_and_preserves_both_paddings",
     ),
     Kernel::missing(
         "eidos.motion.trail_motion",
@@ -9988,10 +10065,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.extract_regions",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/motion/src/background/running_average/mod.rs",
+        "eidos_motion::tests::summary::motion_regions_match_full_mask_four_connected_oracle",
     ),
     Kernel::missing(
         "eidos.motion.extract_regions",
@@ -10035,10 +10113,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/motion/src/flow/lucas_kanade/scalar.rs",
+        "eidos_motion::tests::flow::tracking::lucas_kanade_recovers_a_sub_pixel_translation",
     ),
     Kernel::missing(
         "eidos.motion.sparse_lucas_kanade",
@@ -10085,10 +10164,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.dense_block_matching",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/motion/src/flow/block_matching/mod.rs",
+        "eidos_motion::tests::flow::tracking::block_matching_recovers_an_integer_translation",
     ),
     Kernel::missing(
         "eidos.motion.dense_block_matching",
@@ -10348,10 +10428,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.sample_remap",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/sampling/src/dense_remap/mod.rs",
+        "eidos_sampling::tests::copied_remap_and_patch_rows_match_per_sample_luma",
     ),
     Kernel::missing(
         "eidos.sampling.sample_remap",
@@ -10449,10 +10530,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.extract_patch",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/sampling/src/luma_sampling/mod.rs",
+        "eidos_sampling::tests::color_patches::packed_patch_extraction_covers_rgb_bgr_rgba_and_bgra_formats",
     ),
     Kernel::missing(
         "eidos.sampling.extract_patch",
@@ -10496,10 +10578,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.fast",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/features/src/fast/simd.rs",
+        "eidos_features::tests::fast::fast_matches_opencv_digests",
     ),
     Kernel::missing(
         "eidos.features.fast",
@@ -10546,10 +10629,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.good_features",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/features/src/response/simd.rs",
+        "eidos_features::tests::corners::good_features_match_opencv",
     ),
     Kernel::missing(
         "eidos.features.good_features",
@@ -10596,10 +10680,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.orb",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/features/src/fast/simd.rs",
+        "eidos_features::tests::orb::orb_matches_opencv",
     ),
     Kernel::missing(
         "eidos.features.orb",
@@ -10646,10 +10731,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.brief",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/features/src/fast/simd.rs",
+        "eidos_features::tests::repeatability::brief_is_unrotated_orb",
     ),
     Kernel::missing(
         "eidos.features.brief",
@@ -10696,10 +10782,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.feature_pyramid",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/features/src/pyramid/simd.rs",
+        "eidos_features::tests::orb::pyramid_resize_matches_opencv_linear_exact",
     ),
     Kernel::missing(
         "eidos.features.feature_pyramid",
@@ -10746,10 +10833,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.corner_subpix",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/features/src/fast/simd.rs",
+        "eidos_features::tests::corners::corner_subpix_matches_opencv",
     ),
     Kernel::missing(
         "eidos.features.corner_subpix",
@@ -10793,10 +10881,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.match",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/features/src/distance/simd.rs",
+        "eidos_features::tests::matching::matching_matches_opencv",
     ),
     Kernel::missing(
         "eidos.features.match",
@@ -10842,10 +10931,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.census_transform",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/depth/src/sweep/fill.rs",
+        "eidos_depth::census::span_box_sums_match_the_clamped_window",
     ),
     Kernel::missing(
         "eidos.depth.census_transform",
@@ -11048,10 +11138,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     )
     .with_variant("fragment-lines"),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.fill_planes",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/depth/src/sweep/fill.rs",
+        "eidos_depth::tests::sweep_directions::fill_recovers_a_textureless_plane",
     ),
     Kernel::missing(
         "eidos.depth.fill_planes",
@@ -11095,10 +11186,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.depth_consistency",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/depth/src/consistency.rs",
+        "eidos_depth::tests::consistency::consistent_depths_survive_and_wrong_ones_go",
     ),
     Kernel::missing(
         "eidos.depth.depth_consistency",
@@ -11142,10 +11234,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.depth_temporal_filter",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/depth/src/temporal.rs",
+        "eidos_depth::temporal::converges_on_a_steady_depth_and_ignores_one_outlier",
     ),
     Kernel::missing(
         "eidos.depth.depth_temporal_filter",
@@ -11189,10 +11282,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.semidense_depth",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/depth/src/semidense/mod.rs",
+        "eidos_depth::semidense::tests::converges_to_the_depth_of_a_textured_plane",
     ),
     Kernel::missing(
         "eidos.depth.semidense_depth",
@@ -11236,10 +11330,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.stereo_block_matching",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/depth/src/stereo/sgbm.rs",
+        "eidos_depth::tests::stereo::bm_depth_of_a_rendered_pair",
     ),
     Kernel::missing(
         "eidos.depth.stereo_block_matching",
@@ -11283,10 +11378,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.stereo_sgbm",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/depth/src/stereo/sgbm.rs",
+        "eidos_depth::tests::stereo::sgbm_depth_of_a_rendered_pair",
     ),
     Kernel::missing(
         "eidos.depth.stereo_sgbm",
@@ -11330,10 +11426,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.depth_downsample_remap",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/depth/src/semidense/mod.rs",
+        "eidos_depth::tests::stereo::rectified_fisheye_pair_gives_depth",
     ),
     Kernel::missing(
         "eidos.depth.depth_downsample_remap",
@@ -11453,10 +11550,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     )
     .with_variant("compute-pages"),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.reconstruction.marching_cubes",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/reconstruction/src/volume.rs",
+        "eidos_reconstruction::tests::surface::block_kernels_match_the_previous_revision_on_random_volumes",
     ),
     Kernel::missing(
         "eidos.reconstruction.marching_cubes",
@@ -11500,10 +11598,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.reconstruction.tsdf_raycast",
         Backend::Scalar,
-        Status::Gap("no conform test of this op ([op_tests]) builds in the scalar lane"),
+        "crates/reconstruction/src/raycast.rs",
+        "eidos_reconstruction::tests/shapes.rs::raycasting_from_a_new_pose_matches_the_scene",
     ),
     Kernel::missing(
         "eidos.reconstruction.tsdf_raycast",

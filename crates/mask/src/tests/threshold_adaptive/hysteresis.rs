@@ -199,104 +199,107 @@ fn hysteresis_threshold_has_expected_outputs_for_degenerate_shapes() {
 
 #[test]
 fn hysteresis_threshold_matches_oracle_across_bench_fixture_patterns() {
-    let width = 17usize;
-    let height = 9usize;
-    let size = FixtureSize {
-        width: width as u32,
-        height: height as u32,
-    };
-    let patterns = [
-        (
-            "gradient",
-            FixturePattern::SubpixelGradient {
-                origin: 17,
-                x_step: 3,
-                y_step: 5,
-            },
-        ),
-        (
-            "random",
-            FixturePattern::DeterministicNoise {
-                seed: 0xE1D0_2026,
-                low: 0,
-                high: 255,
-            },
-        ),
-        (
-            "sparse",
-            FixturePattern::SingleRect {
-                rect: RectI {
-                    x: 4,
-                    y: 2,
-                    width: 3,
-                    height: 2,
+    crate::accel::conform_scalar(&["eidos.mask.threshold_hysteresis"], || {
+        let width = 17usize;
+        let height = 9usize;
+        let size = FixtureSize {
+            width: width as u32,
+            height: height as u32,
+        };
+        let patterns = [
+            (
+                "gradient",
+                FixturePattern::SubpixelGradient {
+                    origin: 17,
+                    x_step: 3,
+                    y_step: 5,
                 },
-                value: 255,
-                background: 0,
-            },
-        ),
-        (
-            "dense",
-            FixturePattern::Checkerboard {
-                tile: 3,
-                low: 16,
-                high: 240,
-            },
-        ),
-        (
-            "equal_rows",
-            FixturePattern::SubpixelGradient {
-                origin: 31,
-                x_step: 0,
-                y_step: 7,
-            },
-        ),
-        ("flat", FixturePattern::Solid(127)),
-        (
-            "camera_frame",
-            FixturePattern::BlurSpot {
-                center: PointF { x: 7.14, y: 3.42 },
-                radius: 7.65,
-                high: 224,
-                low: 24,
-            },
-        ),
-    ];
+            ),
+            (
+                "random",
+                FixturePattern::DeterministicNoise {
+                    seed: 0xE1D0_2026,
+                    low: 0,
+                    high: 255,
+                },
+            ),
+            (
+                "sparse",
+                FixturePattern::SingleRect {
+                    rect: RectI {
+                        x: 4,
+                        y: 2,
+                        width: 3,
+                        height: 2,
+                    },
+                    value: 255,
+                    background: 0,
+                },
+            ),
+            (
+                "dense",
+                FixturePattern::Checkerboard {
+                    tile: 3,
+                    low: 16,
+                    high: 240,
+                },
+            ),
+            (
+                "equal_rows",
+                FixturePattern::SubpixelGradient {
+                    origin: 31,
+                    x_step: 0,
+                    y_step: 7,
+                },
+            ),
+            ("flat", FixturePattern::Solid(127)),
+            (
+                "camera_frame",
+                FixturePattern::BlurSpot {
+                    center: PointF { x: 7.14, y: 3.42 },
+                    radius: 7.65,
+                    high: 224,
+                    low: 24,
+                },
+            ),
+        ];
 
-    for (name, pattern) in patterns {
-        let frame = FrameFixture::new(size)
-            .format(FixtureFormat::R8)
-            .stride_padding(3)
-            .pattern(pattern)
-            .build()
-            .expect("frame");
-        let expected = hysteresis_threshold_oracle(
-            &visible_frame_bytes(&frame, width, height),
-            width,
-            height,
-            64,
-            128,
-        );
-        let mut mask = FrameFixture::new(size)
-            .stride_padding(2)
-            .build_mask()
-            .expect("mask");
-
-        HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 })
-            .apply(ThresholdArgs {
-                src: &frame,
-                dst: &mut mask,
-            })
-            .expect("hysteresis threshold");
-
-        assert_eq!(visible_mask_bytes(&mask, width, height), expected, "{name}");
-        let plane = mask.as_frame().planes().pop().expect("mask plane");
-        for y in 0..height {
-            let row_padding = &plane.data()[y * plane.stride() + width..(y + 1) * plane.stride()];
-            assert!(
-                row_padding.iter().all(|value| *value == 0xA5),
-                "{name} padding changed"
+        for (name, pattern) in patterns {
+            let frame = FrameFixture::new(size)
+                .format(FixtureFormat::R8)
+                .stride_padding(3)
+                .pattern(pattern)
+                .build()
+                .expect("frame");
+            let expected = hysteresis_threshold_oracle(
+                &visible_frame_bytes(&frame, width, height),
+                width,
+                height,
+                64,
+                128,
             );
+            let mut mask = FrameFixture::new(size)
+                .stride_padding(2)
+                .build_mask()
+                .expect("mask");
+
+            HysteresisThreshold::new(HysteresisThresholdConfig { low: 64, high: 128 })
+                .apply(ThresholdArgs {
+                    src: &frame,
+                    dst: &mut mask,
+                })
+                .expect("hysteresis threshold");
+
+            assert_eq!(visible_mask_bytes(&mask, width, height), expected, "{name}");
+            let plane = mask.as_frame().planes().pop().expect("mask plane");
+            for y in 0..height {
+                let row_padding =
+                    &plane.data()[y * plane.stride() + width..(y + 1) * plane.stride()];
+                assert!(
+                    row_padding.iter().all(|value| *value == 0xA5),
+                    "{name} padding changed"
+                );
+            }
         }
-    }
+    });
 }

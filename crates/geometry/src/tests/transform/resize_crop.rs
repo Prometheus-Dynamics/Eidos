@@ -1929,68 +1929,70 @@ fn flip_parallel_rows_match_full_frame_oracle_and_preserve_padding() {
 
 #[test]
 fn rotate_flip_and_crop_luma_match_full_frame_oracles() {
-    let source = [1, 2, 3, 4, 10, 20, 30, 40, 100, 110, 120, 130];
-    let src = luma_frame(4, 3, 3, &source);
+    crate::accel::conform_scalar(&["eidos.geometry.crop"], || {
+        let source = [1, 2, 3, 4, 10, 20, 30, 40, 100, 110, 120, 130];
+        let src = luma_frame(4, 3, 3, &source);
 
-    for (rotation, dst_width, dst_height) in [
-        (Rotation::Rotate90, 3, 4),
-        (Rotation::Rotate180, 4, 3),
-        (Rotation::Rotate270, 3, 4),
-    ] {
-        let mut dst = luma_frame(
-            dst_width as u32,
-            dst_height as u32,
-            2,
-            &vec![0; dst_width * dst_height],
-        );
-        FrameRotator::new()
-            .apply(RotateArgs {
+        for (rotation, dst_width, dst_height) in [
+            (Rotation::Rotate90, 3, 4),
+            (Rotation::Rotate180, 4, 3),
+            (Rotation::Rotate270, 3, 4),
+        ] {
+            let mut dst = luma_frame(
+                dst_width as u32,
+                dst_height as u32,
+                2,
+                &vec![0; dst_width * dst_height],
+            );
+            FrameRotator::new()
+                .apply(RotateArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    rotation,
+                })
+                .expect("rotate");
+            assert_eq!(
+                visible_luma_bytes(&dst, dst_width, dst_height),
+                rotate_luma_oracle(&source, 4, 3, rotation),
+                "rotation {rotation:?}"
+            );
+        }
+
+        for axis in [FlipAxis::Horizontal, FlipAxis::Vertical, FlipAxis::Both] {
+            let mut dst = luma_frame(4, 3, 2, &[0; 12]);
+            FrameFlipper::new()
+                .apply(FlipArgs {
+                    src: &src,
+                    dst: &mut dst,
+                    axis,
+                })
+                .expect("flip");
+            assert_eq!(
+                visible_luma_bytes(&dst, 4, 3),
+                flip_luma_oracle(&source, 4, 3, axis),
+                "axis {axis:?}"
+            );
+        }
+
+        let mut crop = luma_frame(2, 2, 4, &[0; 4]);
+        let rect = RectI {
+            x: 1,
+            y: 1,
+            width: 2,
+            height: 2,
+        };
+        FrameCropper::new()
+            .apply(CropArgs {
                 src: &src,
-                dst: &mut dst,
-                rotation,
+                dst: &mut crop,
+                rect,
             })
-            .expect("rotate");
+            .expect("crop");
         assert_eq!(
-            visible_luma_bytes(&dst, dst_width, dst_height),
-            rotate_luma_oracle(&source, 4, 3, rotation),
-            "rotation {rotation:?}"
+            visible_luma_bytes(&crop, 2, 2),
+            crop_luma_oracle(&source, 4, rect)
         );
-    }
-
-    for axis in [FlipAxis::Horizontal, FlipAxis::Vertical, FlipAxis::Both] {
-        let mut dst = luma_frame(4, 3, 2, &[0; 12]);
-        FrameFlipper::new()
-            .apply(FlipArgs {
-                src: &src,
-                dst: &mut dst,
-                axis,
-            })
-            .expect("flip");
-        assert_eq!(
-            visible_luma_bytes(&dst, 4, 3),
-            flip_luma_oracle(&source, 4, 3, axis),
-            "axis {axis:?}"
-        );
-    }
-
-    let mut crop = luma_frame(2, 2, 4, &[0; 4]);
-    let rect = RectI {
-        x: 1,
-        y: 1,
-        width: 2,
-        height: 2,
-    };
-    FrameCropper::new()
-        .apply(CropArgs {
-            src: &src,
-            dst: &mut crop,
-            rect,
-        })
-        .expect("crop");
-    assert_eq!(
-        visible_luma_bytes(&crop, 2, 2),
-        crop_luma_oracle(&source, 4, rect)
-    );
+    });
 }
 
 #[test]

@@ -558,237 +558,241 @@ fn frame_difference_large_tight_planes_keep_rayon_selection_for_every_mode() {
 
 #[test]
 fn absolute_roi_threshold_and_heatmap_trail_primitives_work() {
-    let prev = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 2,
-    })
-    .pattern(FixturePattern::Solid(10))
-    .build()
-    .expect("prev");
-    let mut current = FrameFixture::new(FixtureSize {
-        width: 4,
-        height: 2,
-    })
-    .pattern(FixturePattern::Solid(10))
-    .build()
-    .expect("current");
-    current
-        .visible_rows_mut(0)
-        .expect("rows")
-        .for_each_row_mut(|y, mut row| {
-            if y == 0 {
-                row.data()[1] = 60;
-                row.data()[2] = 80;
-            }
-            if y == 1 {
-                row.data()[2] = 40;
-            }
-        });
-
-    let mut diff = heatmap(4, 2, 1);
-    AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
-        .apply(AbsoluteDifferenceArgs {
-            prev: &prev,
-            current: &current,
-            dst: &mut diff,
+    crate::accel::conform_scalar(&["eidos.motion.heat_map_fade"], || {
+        let prev = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 2,
         })
-        .expect("absolute difference");
-    let plane = diff.as_frame().planes().pop().expect("diff plane");
-    assert_eq!(&plane.data()[0..4], &[0, 50, 70, 0]);
+        .pattern(FixturePattern::Solid(10))
+        .build()
+        .expect("prev");
+        let mut current = FrameFixture::new(FixtureSize {
+            width: 4,
+            height: 2,
+        })
+        .pattern(FixturePattern::Solid(10))
+        .build()
+        .expect("current");
+        current
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                if y == 0 {
+                    row.data()[1] = 60;
+                    row.data()[2] = 80;
+                }
+                if y == 1 {
+                    row.data()[2] = 40;
+                }
+            });
 
-    let mut roi_diff = heatmap(4, 2, 1);
-    let mut roi_absolute = AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
+        let mut diff = heatmap(4, 2, 1);
+        AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
+            .apply(AbsoluteDifferenceArgs {
+                prev: &prev,
+                current: &current,
+                dst: &mut diff,
+            })
+            .expect("absolute difference");
+        let plane = diff.as_frame().planes().pop().expect("diff plane");
+        assert_eq!(&plane.data()[0..4], &[0, 50, 70, 0]);
+
+        let mut roi_diff = heatmap(4, 2, 1);
+        let mut roi_absolute = AbsoluteDifference::new(eidos_frame::LumaPolicy::PreferNative)
+            .with_metrics_level(CvMetricsLevel::Summary);
+        roi_absolute
+            .apply_roi(AbsoluteDifferenceRoiArgs {
+                prev: &prev,
+                current: &current,
+                dst: &mut roi_diff,
+                roi: eidos_frame::FrameRoi {
+                    x: 2,
+                    y: 0,
+                    width: 2,
+                    height: 2,
+                },
+            })
+            .expect("roi absolute difference");
+        let plane = roi_diff.as_frame().planes().pop().expect("roi diff plane");
+        assert_eq!(&plane.data()[0..4], &[0, 0, 70, 0]);
+        assert_eq!(plane.data()[4], 0xA5);
+        assert_eq!(&plane.data()[5..9], &[0, 0, 30, 0]);
+        assert_eq!(
+            roi_absolute.metrics().selected_backend,
+            super::vector_backend()
+        );
+        assert_eq!(
+            roi_absolute.metrics().selected_parallelism,
+            CvParallelismKind::Serial
+        );
+
+        let mut roi_mask = motion_mask(4, 2, 0);
+        let mut roi_difference = FrameDifference::new(FrameDifferenceConfig {
+            threshold: 20,
+            ..FrameDifferenceConfig::default()
+        })
         .with_metrics_level(CvMetricsLevel::Summary);
-    roi_absolute
-        .apply_roi(AbsoluteDifferenceRoiArgs {
-            prev: &prev,
-            current: &current,
-            dst: &mut roi_diff,
-            roi: eidos_frame::FrameRoi {
-                x: 2,
-                y: 0,
-                width: 2,
-                height: 2,
-            },
-        })
-        .expect("roi absolute difference");
-    let plane = roi_diff.as_frame().planes().pop().expect("roi diff plane");
-    assert_eq!(&plane.data()[0..4], &[0, 0, 70, 0]);
-    assert_eq!(plane.data()[4], 0xA5);
-    assert_eq!(&plane.data()[5..9], &[0, 0, 30, 0]);
-    assert_eq!(
-        roi_absolute.metrics().selected_backend,
-        super::vector_backend()
-    );
-    assert_eq!(
-        roi_absolute.metrics().selected_parallelism,
-        CvParallelismKind::Serial
-    );
+        roi_difference
+            .apply_roi(FrameDifferenceRoiArgs {
+                prev: &prev,
+                current: &current,
+                dst: &mut roi_mask,
+                roi: eidos_frame::FrameRoi {
+                    x: 2,
+                    y: 0,
+                    width: 2,
+                    height: 2,
+                },
+            })
+            .expect("roi difference");
+        let plane = roi_mask.as_frame().planes().pop().expect("roi plane");
+        assert_eq!(&plane.data()[0..8], &[0, 0, 255, 0, 0, 0, 255, 0]);
+        // ROI rows run the same vector kernel as whole rows.
+        assert_eq!(
+            roi_difference.metrics().selected_backend,
+            super::vector_backend()
+        );
 
-    let mut roi_mask = motion_mask(4, 2, 0);
-    let mut roi_difference = FrameDifference::new(FrameDifferenceConfig {
-        threshold: 20,
-        ..FrameDifferenceConfig::default()
-    })
-    .with_metrics_level(CvMetricsLevel::Summary);
-    roi_difference
-        .apply_roi(FrameDifferenceRoiArgs {
-            prev: &prev,
-            current: &current,
-            dst: &mut roi_mask,
-            roi: eidos_frame::FrameRoi {
-                x: 2,
-                y: 0,
-                width: 2,
-                height: 2,
-            },
+        let mut hysteresis = motion_mask(4, 2, 0);
+        let mut threshold = ThresholdDifference::new(ThresholdDifferenceConfig {
+            low: 25,
+            high: 60,
+            ..ThresholdDifferenceConfig::default()
         })
-        .expect("roi difference");
-    let plane = roi_mask.as_frame().planes().pop().expect("roi plane");
-    assert_eq!(&plane.data()[0..8], &[0, 0, 255, 0, 0, 0, 255, 0]);
-    // ROI rows run the same vector kernel as whole rows.
-    assert_eq!(
-        roi_difference.metrics().selected_backend,
-        super::vector_backend()
-    );
+        .with_metrics_level(CvMetricsLevel::Summary);
+        threshold
+            .apply(FrameDifferenceArgs {
+                prev: &prev,
+                current: &current,
+                dst: &mut hysteresis,
+            })
+            .expect("hysteresis");
+        let scratch_capacity = threshold.scratch_capacity_bytes();
+        threshold
+            .apply(FrameDifferenceArgs {
+                prev: &prev,
+                current: &current,
+                dst: &mut hysteresis,
+            })
+            .expect("hysteresis reuse");
+        assert_eq!(threshold.scratch_capacity_bytes(), scratch_capacity);
+        assert_eq!(threshold.metrics().selected_path, CvPathKind::Native);
+        assert_eq!(
+            threshold.metrics().selected_backend,
+            super::vector_backend()
+        );
+        assert_eq!(
+            threshold.metrics().selected_parallelism,
+            CvParallelismKind::Serial
+        );
+        assert_eq!(threshold.metrics().worker_threads, 1);
+        assert_eq!(
+            threshold.metrics().counters.scratch_high_water_bytes,
+            scratch_capacity
+        );
+        let plane = hysteresis
+            .as_frame()
+            .planes()
+            .pop()
+            .expect("hysteresis plane");
+        assert_eq!(&plane.data()[0..8], &[0, 255, 255, 0, 0, 0, 255, 0]);
 
-    let mut hysteresis = motion_mask(4, 2, 0);
-    let mut threshold = ThresholdDifference::new(ThresholdDifferenceConfig {
-        low: 25,
-        high: 60,
-        ..ThresholdDifferenceConfig::default()
-    })
-    .with_metrics_level(CvMetricsLevel::Summary);
-    threshold
-        .apply(FrameDifferenceArgs {
-            prev: &prev,
-            current: &current,
-            dst: &mut hysteresis,
+        let mut trail = heatmap(4, 2, 0);
+        MotionTrail::new(MotionTrailConfig {
+            active_increment: 10,
+            inactive_decay: 1,
         })
-        .expect("hysteresis");
-    let scratch_capacity = threshold.scratch_capacity_bytes();
-    threshold
-        .apply(FrameDifferenceArgs {
-            prev: &prev,
-            current: &current,
-            dst: &mut hysteresis,
-        })
-        .expect("hysteresis reuse");
-    assert_eq!(threshold.scratch_capacity_bytes(), scratch_capacity);
-    assert_eq!(threshold.metrics().selected_path, CvPathKind::Native);
-    assert_eq!(
-        threshold.metrics().selected_backend,
-        super::vector_backend()
-    );
-    assert_eq!(
-        threshold.metrics().selected_parallelism,
-        CvParallelismKind::Serial
-    );
-    assert_eq!(threshold.metrics().worker_threads, 1);
-    assert_eq!(
-        threshold.metrics().counters.scratch_high_water_bytes,
-        scratch_capacity
-    );
-    let plane = hysteresis
-        .as_frame()
-        .planes()
-        .pop()
-        .expect("hysteresis plane");
-    assert_eq!(&plane.data()[0..8], &[0, 255, 255, 0, 0, 0, 255, 0]);
-
-    let mut trail = heatmap(4, 2, 0);
-    MotionTrail::new(MotionTrailConfig {
-        active_increment: 10,
-        inactive_decay: 1,
-    })
-    .apply(MotionTrailArgs {
-        mask: &hysteresis,
-        heatmap: &mut trail,
-    })
-    .expect("trail");
-    HeatMapFade::new(HeatMapFadeConfig { decay: 4 })
-        .apply(HeatMapFadeArgs {
+        .apply(MotionTrailArgs {
+            mask: &hysteresis,
             heatmap: &mut trail,
         })
-        .expect("fade");
-    let plane = trail.as_frame().planes().pop().expect("trail plane");
-    assert_eq!(&plane.data()[0..8], &[0, 6, 6, 0, 0, 0, 6, 0]);
+        .expect("trail");
+        HeatMapFade::new(HeatMapFadeConfig { decay: 4 })
+            .apply(HeatMapFadeArgs {
+                heatmap: &mut trail,
+            })
+            .expect("fade");
+        let plane = trail.as_frame().planes().pop().expect("trail plane");
+        assert_eq!(&plane.data()[0..8], &[0, 6, 6, 0, 0, 0, 6, 0]);
+    });
 }
 
 #[test]
 fn motion_trail_accepts_every_nonzero_mask_byte_and_preserves_both_paddings() {
-    let width = 17usize;
-    let height = 3usize;
-    let mut mask = motion_mask(width as u32, height as u32, 5);
-    mask.as_frame_mut()
-        .visible_rows_mut(0)
-        .expect("mask rows")
-        .for_each_row_mut(|y, mut row| {
-            const MASK_VALUES: [u8; 8] = [0, 1, 2, 17, 127, 128, 254, 255];
-            for (x, value) in row.data().iter_mut().enumerate() {
-                *value = MASK_VALUES[(x * 5 + y * 3) % MASK_VALUES.len()];
-            }
-        });
-    let mask_before = mask
-        .as_frame()
-        .planes()
-        .pop()
-        .expect("mask plane")
-        .data()
-        .to_vec();
-
-    let mut heatmap = heatmap(width as u32, height as u32, 7);
-    heatmap
-        .as_frame_mut()
-        .visible_rows_mut(0)
-        .expect("heatmap rows")
-        .for_each_row_mut(|y, mut row| {
-            for (x, value) in row.data().iter_mut().enumerate() {
-                *value = ((x * 37 + y * 53 + 3) & 0xff) as u8;
-            }
-        });
-
-    let mask_rows = mask.as_frame().visible_rows(0).expect("mask rows");
-    let heat_rows = heatmap.as_frame().visible_rows(0).expect("heatmap rows");
-    let mut expected = Vec::with_capacity(width * height);
-    for y in 0..height {
-        for (&active, &value) in mask_rows
-            .row(y)
-            .expect("mask row")
-            .data()
-            .iter()
-            .zip(heat_rows.row(y).expect("heatmap row").data())
-        {
-            expected.push(if active == 0 {
-                value.saturating_sub(4)
-            } else {
-                value.saturating_add(32)
+    crate::accel::conform_scalar(&["eidos.motion.trail_motion"], || {
+        let width = 17usize;
+        let height = 3usize;
+        let mut mask = motion_mask(width as u32, height as u32, 5);
+        mask.as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("mask rows")
+            .for_each_row_mut(|y, mut row| {
+                const MASK_VALUES: [u8; 8] = [0, 1, 2, 17, 127, 128, 254, 255];
+                for (x, value) in row.data().iter_mut().enumerate() {
+                    *value = MASK_VALUES[(x * 5 + y * 3) % MASK_VALUES.len()];
+                }
             });
+        let mask_before = mask
+            .as_frame()
+            .planes()
+            .pop()
+            .expect("mask plane")
+            .data()
+            .to_vec();
+
+        let mut heatmap = heatmap(width as u32, height as u32, 7);
+        heatmap
+            .as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("heatmap rows")
+            .for_each_row_mut(|y, mut row| {
+                for (x, value) in row.data().iter_mut().enumerate() {
+                    *value = ((x * 37 + y * 53 + 3) & 0xff) as u8;
+                }
+            });
+
+        let mask_rows = mask.as_frame().visible_rows(0).expect("mask rows");
+        let heat_rows = heatmap.as_frame().visible_rows(0).expect("heatmap rows");
+        let mut expected = Vec::with_capacity(width * height);
+        for y in 0..height {
+            for (&active, &value) in mask_rows
+                .row(y)
+                .expect("mask row")
+                .data()
+                .iter()
+                .zip(heat_rows.row(y).expect("heatmap row").data())
+            {
+                expected.push(if active == 0 {
+                    value.saturating_sub(4)
+                } else {
+                    value.saturating_add(32)
+                });
+            }
         }
-    }
 
-    MotionTrail::new(MotionTrailConfig {
-        active_increment: 32,
-        inactive_decay: 4,
-    })
-    .apply(MotionTrailArgs {
-        mask: &mask,
-        heatmap: &mut heatmap,
-    })
-    .expect("trail");
+        MotionTrail::new(MotionTrailConfig {
+            active_increment: 32,
+            inactive_decay: 4,
+        })
+        .apply(MotionTrailArgs {
+            mask: &mask,
+            heatmap: &mut heatmap,
+        })
+        .expect("trail");
 
-    let plane = heatmap.as_frame().planes().pop().expect("heatmap plane");
-    let stride = width + 7;
-    let mut actual = Vec::with_capacity(expected.len());
-    for row in plane.data().chunks_exact(stride) {
-        actual.extend_from_slice(&row[..width]);
-        assert!(row[width..].iter().all(|value| *value == 0xA5));
-    }
-    assert_eq!(actual, expected);
-    assert_eq!(
-        mask.as_frame().planes().pop().expect("mask plane").data(),
-        mask_before
-    );
+        let plane = heatmap.as_frame().planes().pop().expect("heatmap plane");
+        let stride = width + 7;
+        let mut actual = Vec::with_capacity(expected.len());
+        for row in plane.data().chunks_exact(stride) {
+            actual.extend_from_slice(&row[..width]);
+            assert!(row[width..].iter().all(|value| *value == 0xA5));
+        }
+        assert_eq!(actual, expected);
+        assert_eq!(
+            mask.as_frame().planes().pop().expect("mask plane").data(),
+            mask_before
+        );
+    });
 }
 
 #[cfg(feature = "rayon")]

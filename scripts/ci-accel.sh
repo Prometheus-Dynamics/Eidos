@@ -7,7 +7,8 @@
 #   scripts/ci-accel.sh OUT_DIR [LANE...]
 #
 # Lanes (default: all):
-#   scalar        host x86_64, the crate's std feature only (the portable
+#   scalar        host x86_64, the crate's std (and aruco, a functional
+#                 feature of eidos-draw) features only (the portable
 #                 build: every kernel route falls back to scalar), with
 #                 ACCEL_SCALAR_LANE set so each conform test records its ops
 #                 on the scalar backend
@@ -104,7 +105,7 @@ run() {
 lane_scalar() {
     export ACCEL_TARGET=x86_64-unknown-linux-gnu ACCEL_RUNNER=native
     for c in "${crates[@]}"; do
-        ACCEL_SCALAR_LANE=1 run scalar "$c" test --no-default-features --features "$(features_of "$c" std)"
+        ACCEL_SCALAR_LANE=1 run scalar "$c" test --no-default-features --features "$(features_of "$c" std aruco)"
     done
 }
 

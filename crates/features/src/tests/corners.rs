@@ -126,27 +126,29 @@ fn gftt_configs() -> Vec<GfttReference> {
 /// `goodFeaturesToTrackWithQuality` (`data/gftt.txt`).
 #[test]
 fn good_features_match_opencv() {
-    let img = scene(320, 240, 1);
-    let image = BorrowedLuma::tight_grey(&img, 320, 240).unwrap();
-    for (config, expected) in gftt_configs() {
-        for route in Route::all() {
-            let mut out = Vec::new();
-            GoodFeatures::new(config)
-                .detect_routed(image, eidos_core::FourCc::R8, &mut out, route)
-                .unwrap();
-            let got: Vec<(u32, u32)> = out.iter().map(|k| (k.x as u32, k.y as u32)).collect();
-            let want: Vec<(u32, u32)> = expected.iter().map(|&(x, y, _)| (x, y)).collect();
-            assert_eq!(got, want, "{config:?} ({route:?})");
-            for (k, &(_, _, q)) in out.iter().zip(&expected) {
-                assert!(
-                    ulps(k.response, q) <= 64 || (k.response - q).abs() < 1e-9,
-                    "{config:?}"
-                );
-                assert_eq!(k.size, config.block_size as f32);
-                assert_eq!(k.angle, -1.0);
+    crate::accel::conform_scalar(&["eidos.features.good_features"], || {
+        let img = scene(320, 240, 1);
+        let image = BorrowedLuma::tight_grey(&img, 320, 240).unwrap();
+        for (config, expected) in gftt_configs() {
+            for route in Route::all() {
+                let mut out = Vec::new();
+                GoodFeatures::new(config)
+                    .detect_routed(image, eidos_core::FourCc::R8, &mut out, route)
+                    .unwrap();
+                let got: Vec<(u32, u32)> = out.iter().map(|k| (k.x as u32, k.y as u32)).collect();
+                let want: Vec<(u32, u32)> = expected.iter().map(|&(x, y, _)| (x, y)).collect();
+                assert_eq!(got, want, "{config:?} ({route:?})");
+                for (k, &(_, _, q)) in out.iter().zip(&expected) {
+                    assert!(
+                        ulps(k.response, q) <= 64 || (k.response - q).abs() < 1e-9,
+                        "{config:?}"
+                    );
+                    assert_eq!(k.size, config.block_size as f32);
+                    assert_eq!(k.angle, -1.0);
+                }
             }
         }
-    }
+    });
 }
 
 /// Two crossing edges (a bright quadrant) give one corner at the crossing.
@@ -265,53 +267,56 @@ fn bounded_region_corners_match_the_whole_rectangles() {
 /// `getRectSubPix` patches.
 #[test]
 fn corner_subpix_matches_opencv() {
-    let img = scene(320, 240, 1);
-    let image = BorrowedLuma::tight_grey(&img, 320, 240).unwrap();
-    let mut lines = include_str!("data/subpix.txt").lines().peekable();
-    let mut windows = 0;
-    while let Some(line) = lines.next() {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        if f[0] == "window" {
-            let config = CornerSubPixConfig {
-                half_window: (f[1].parse().unwrap(), f[2].parse().unwrap()),
-                zero_zone: (f[3] != "-1").then(|| (f[3].parse().unwrap(), f[4].parse().unwrap())),
-                max_iterations: Some(40),
-                epsilon: Some(0.001),
-            };
-            let n: usize = f[5].parse().unwrap();
-            let mut points = Vec::new();
-            let mut expected = Vec::new();
-            for _ in 0..n {
-                let g: Vec<&str> = lines.next().unwrap().split_whitespace().collect();
-                points.push(KeyPoint::new(
-                    g[0].parse().unwrap(),
-                    g[1].parse().unwrap(),
-                    3.0,
-                ));
-                expected.push((hex_f32(g[2]), hex_f32(g[3])));
-            }
-            CornerSubPix::new(config)
-                .refine(image, &mut points)
-                .unwrap();
-            for (p, (x, y)) in points.iter().zip(expected) {
-                assert!(
-                    (p.x - x).abs() < 2e-3 && (p.y - y).abs() < 2e-3,
-                    "{config:?}: ({}, {}) vs ({x}, {y})",
-                    p.x,
-                    p.y
-                );
-            }
-            windows += 1;
-        } else if f[0] == "rect" {
-            let centre = (hex_f32(f[1]), hex_f32(f[2]));
-            let mut patch = alloc::vec![0.0f32; 9 * 7];
-            crate::subpix::rect_sub_pix(image, centre, 9, 7, &mut patch);
-            for (got, want) in patch.iter().zip(f[3..].iter().map(|v| hex_f32(v))) {
-                assert!(ulps(*got, want) <= 2, "{centre:?}: {got} vs {want}");
+    crate::accel::conform_scalar(&["eidos.features.corner_subpix"], || {
+        let img = scene(320, 240, 1);
+        let image = BorrowedLuma::tight_grey(&img, 320, 240).unwrap();
+        let mut lines = include_str!("data/subpix.txt").lines().peekable();
+        let mut windows = 0;
+        while let Some(line) = lines.next() {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            if f[0] == "window" {
+                let config = CornerSubPixConfig {
+                    half_window: (f[1].parse().unwrap(), f[2].parse().unwrap()),
+                    zero_zone: (f[3] != "-1")
+                        .then(|| (f[3].parse().unwrap(), f[4].parse().unwrap())),
+                    max_iterations: Some(40),
+                    epsilon: Some(0.001),
+                };
+                let n: usize = f[5].parse().unwrap();
+                let mut points = Vec::new();
+                let mut expected = Vec::new();
+                for _ in 0..n {
+                    let g: Vec<&str> = lines.next().unwrap().split_whitespace().collect();
+                    points.push(KeyPoint::new(
+                        g[0].parse().unwrap(),
+                        g[1].parse().unwrap(),
+                        3.0,
+                    ));
+                    expected.push((hex_f32(g[2]), hex_f32(g[3])));
+                }
+                CornerSubPix::new(config)
+                    .refine(image, &mut points)
+                    .unwrap();
+                for (p, (x, y)) in points.iter().zip(expected) {
+                    assert!(
+                        (p.x - x).abs() < 2e-3 && (p.y - y).abs() < 2e-3,
+                        "{config:?}: ({}, {}) vs ({x}, {y})",
+                        p.x,
+                        p.y
+                    );
+                }
+                windows += 1;
+            } else if f[0] == "rect" {
+                let centre = (hex_f32(f[1]), hex_f32(f[2]));
+                let mut patch = alloc::vec![0.0f32; 9 * 7];
+                crate::subpix::rect_sub_pix(image, centre, 9, 7, &mut patch);
+                for (got, want) in patch.iter().zip(f[3..].iter().map(|v| hex_f32(v))) {
+                    assert!(ulps(*got, want) <= 2, "{centre:?}: {got} vs {want}");
+                }
             }
         }
-    }
-    assert_eq!(windows, 2);
+        assert_eq!(windows, 2);
+    });
 }
 
 /// An X-junction (two dark and two bright quadrants) is point-symmetric

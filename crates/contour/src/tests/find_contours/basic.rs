@@ -202,70 +202,77 @@ fn contour_finder_handles_one_column_vertical_run_on_padded_mask() {
 
 #[test]
 fn link_runs_external_boundaries_match_component_bounds_with_lower_scratch() {
-    let mut mask = FrameFixture::new(FixtureSize {
-        width: 1024,
-        height: 512,
-    })
-    .build_mask()
-    .expect("mask");
-    mask.as_frame_mut()
-        .visible_rows_mut(0)
-        .expect("rows")
-        .for_each_row_mut(|y, mut row| {
-            if (80..=260).contains(&y) {
-                row.data()[100..=260].fill(255);
-            }
-            if (320..=430).contains(&y) {
-                row.data()[700..=890].fill(255);
-            }
-        });
+    crate::accel::conform_scalar(
+        &[
+            "eidos.contour.connected_component_external_boundaries",
+            "eidos.contour.link_runs_external_boundaries",
+            "eidos.contour.link_runs_ccomp_boundaries",
+        ],
+        || {
+            let mut mask = FrameFixture::new(FixtureSize {
+                width: 1024,
+                height: 512,
+            })
+            .build_mask()
+            .expect("mask");
+            mask.as_frame_mut()
+                .visible_rows_mut(0)
+                .expect("rows")
+                .for_each_row_mut(|y, mut row| {
+                    if (80..=260).contains(&y) {
+                        row.data()[100..=260].fill(255);
+                    }
+                    if (320..=430).contains(&y) {
+                        row.data()[700..=890].fill(255);
+                    }
+                });
 
-    let mut connected = ContourFinder::new(ContourFinderConfig {
-        external_only: true,
-        algorithm: ContourTraceAlgorithm::ConnectedComponentBoundary,
-        ..ContourFinderConfig::default()
-    });
-    let connected_contours = connected
-        .apply(ContourFinderArgs { mask: &mask })
-        .expect("connected contours")
-        .clone();
+            let mut connected = ContourFinder::new(ContourFinderConfig {
+                external_only: true,
+                algorithm: ContourTraceAlgorithm::ConnectedComponentBoundary,
+                ..ContourFinderConfig::default()
+            });
+            let connected_contours = connected
+                .apply(ContourFinderArgs { mask: &mask })
+                .expect("connected contours")
+                .clone();
 
-    let mut link_runs = ContourFinder::new(ContourFinderConfig {
-        external_only: true,
-        algorithm: ContourTraceAlgorithm::LinkRunsExternalBoundary,
-        ..ContourFinderConfig::default()
-    });
-    let link_contours = link_runs
-        .apply(ContourFinderArgs { mask: &mask })
-        .expect("link-runs contours")
-        .clone();
+            let mut link_runs = ContourFinder::new(ContourFinderConfig {
+                external_only: true,
+                algorithm: ContourTraceAlgorithm::LinkRunsExternalBoundary,
+                ..ContourFinderConfig::default()
+            });
+            let link_contours = link_runs
+                .apply(ContourFinderArgs { mask: &mask })
+                .expect("link-runs contours")
+                .clone();
 
-    let mut connected_bounds = ContourMeasurer::new()
-        .apply(&connected_contours)
-        .items
-        .iter()
-        .map(|item| item.bounds)
-        .collect::<Vec<_>>();
-    let mut link_bounds = ContourMeasurer::new()
-        .apply(&link_contours)
-        .items
-        .iter()
-        .map(|item| item.bounds)
-        .collect::<Vec<_>>();
-    connected_bounds.sort_by_key(|rect| (rect.x, rect.y, rect.width, rect.height));
-    link_bounds.sort_by_key(|rect| (rect.x, rect.y, rect.width, rect.height));
+            let mut connected_bounds = ContourMeasurer::new()
+                .apply(&connected_contours)
+                .items
+                .iter()
+                .map(|item| item.bounds)
+                .collect::<Vec<_>>();
+            let mut link_bounds = ContourMeasurer::new()
+                .apply(&link_contours)
+                .items
+                .iter()
+                .map(|item| item.bounds)
+                .collect::<Vec<_>>();
+            connected_bounds.sort_by_key(|rect| (rect.x, rect.y, rect.width, rect.height));
+            link_bounds.sort_by_key(|rect| (rect.x, rect.y, rect.width, rect.height));
 
-    assert_eq!(link_bounds, connected_bounds);
-    assert!(
-        link_runs.hierarchy().iter().all(|entry| {
-            !entry.is_hole && entry.parent.is_none() && entry.first_child.is_none()
-        })
-    );
-    assert!(
-        link_runs.scratch_capacity_bytes() < connected.scratch_capacity_bytes(),
-        "link-runs scratch {} should be lower than connected-component scratch {}",
-        link_runs.scratch_capacity_bytes(),
-        connected.scratch_capacity_bytes()
+            assert_eq!(link_bounds, connected_bounds);
+            assert!(link_runs.hierarchy().iter().all(|entry| {
+                !entry.is_hole && entry.parent.is_none() && entry.first_child.is_none()
+            }));
+            assert!(
+                link_runs.scratch_capacity_bytes() < connected.scratch_capacity_bytes(),
+                "link-runs scratch {} should be lower than connected-component scratch {}",
+                link_runs.scratch_capacity_bytes(),
+                connected.scratch_capacity_bytes()
+            );
+        },
     );
 }
 

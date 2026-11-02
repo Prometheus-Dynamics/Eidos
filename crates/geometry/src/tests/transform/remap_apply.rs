@@ -95,35 +95,37 @@ fn remapper_window_updates_only_requested_destination_region() {
 
 #[test]
 fn remap_linear_matches_coordinate_oracle_with_constant_border() {
-    let source = [5, 20, 35, 50, 65, 80, 95, 110, 125, 140, 155, 170];
-    let src = luma_frame(4, 3, 2, &source);
-    let mut dst = luma_frame(3, 3, 4, &[0; 9]);
-    let map = [
-        PointF { x: -0.25, y: 0.0 },
-        PointF { x: 0.5, y: 0.5 },
-        PointF { x: 3.2, y: 1.0 },
-        PointF { x: 1.25, y: 1.75 },
-        PointF { x: 2.0, y: 2.0 },
-        PointF { x: 1.5, y: -0.5 },
-        PointF { x: 0.0, y: 2.25 },
-        PointF { x: 2.7, y: 1.4 },
-        PointF { x: 4.0, y: 3.0 },
-    ];
+    crate::accel::conform_scalar(&["eidos.geometry.remap"], || {
+        let source = [5, 20, 35, 50, 65, 80, 95, 110, 125, 140, 155, 170];
+        let src = luma_frame(4, 3, 2, &source);
+        let mut dst = luma_frame(3, 3, 4, &[0; 9]);
+        let map = [
+            PointF { x: -0.25, y: 0.0 },
+            PointF { x: 0.5, y: 0.5 },
+            PointF { x: 3.2, y: 1.0 },
+            PointF { x: 1.25, y: 1.75 },
+            PointF { x: 2.0, y: 2.0 },
+            PointF { x: 1.5, y: -0.5 },
+            PointF { x: 0.0, y: 2.25 },
+            PointF { x: 2.7, y: 1.4 },
+            PointF { x: 4.0, y: 3.0 },
+        ];
 
-    Remapper::new()
-        .apply(RemapArgs {
-            src: &src,
-            dst: &mut dst,
-            map: &map,
-            interpolation: Interpolation::Linear,
-            border: BorderMode::Constant(9),
-        })
-        .expect("remap");
+        Remapper::new()
+            .apply(RemapArgs {
+                src: &src,
+                dst: &mut dst,
+                map: &map,
+                interpolation: Interpolation::Linear,
+                border: BorderMode::Constant(9),
+            })
+            .expect("remap");
 
-    assert_eq!(
-        visible_luma_bytes(&dst, 3, 3),
-        remap_linear_constant_oracle(&source, 4, 3, &map, 9)
-    );
+        assert_eq!(
+            visible_luma_bytes(&dst, 3, 3),
+            remap_linear_constant_oracle(&source, 4, 3, &map, 9)
+        );
+    });
 }
 
 #[test]

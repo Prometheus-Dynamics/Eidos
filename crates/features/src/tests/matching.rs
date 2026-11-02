@@ -99,76 +99,80 @@ fn knn_pairs(knn: &KnnMatches) -> Vec<Vec<(u32, f32)>> {
 /// distances agree to a few ulps (OpenCV sums in another order).
 #[test]
 fn matching_matches_opencv() {
-    let train_rows = binary(120, 32, 11, None, 0);
-    let reversed: Vec<Vec<u8>> = train_rows.iter().rev().cloned().collect();
-    let query_rows = binary(90, 32, 12, Some(&reversed), 40);
-    let (train, query) = (pack(&train_rows), pack(&query_rows));
-    let mask = |rows: Vec<Vec<u8>>| -> Vec<Vec<u8>> {
-        rows.into_iter()
-            .map(|r| r.into_iter().map(|b| b & 0x11).collect())
-            .collect()
-    };
-    let tie_query = pack(&mask(binary(30, 8, 21, None, 0)));
-    let tie_train = pack(&mask(binary(40, 8, 22, None, 0)));
-    let (fq, ft) = (floats(50, 37, 31), floats(70, 37, 32));
-    let mut lines = 0;
-    for route in Route::all() {
-        for line in include_str!("data/matching.txt").lines() {
-            let f: Vec<&str> = line.split_whitespace().collect();
-            let (q, t) = if f[0].starts_with("hamming_ties") {
-                (&tie_query, &tie_train)
-            } else {
-                (&query, &train)
-            };
-            match f[0] {
-                "hamming_match" | "hamming_ties_match" => {
-                    let mut matcher = BruteForceMatcher::new(f[1] == "1");
-                    let mut out = Vec::new();
-                    matcher.match_hamming_routed(q, t, &mut out, route).unwrap();
-                    let want: Vec<DMatch> = f[3..].iter().map(|m| parse_match(m, false)).collect();
-                    assert_eq!(out, want, "{} {} ({route:?})", f[0], f[1]);
-                }
-                "hamming_knn" | "hamming_ties_knn" => {
-                    let k: usize = f[1].parse().unwrap();
-                    let mut knn = KnnMatches::default();
-                    BruteForceMatcher::new(false)
-                        .knn_match_hamming_routed(q, t, k, &mut knn, route)
-                        .unwrap();
-                    assert_eq!(knn_pairs(&knn), parse_knn(&f[2..], false), "{} {k}", f[0]);
-                }
-                "l2_match" => {
-                    let mut out = Vec::new();
-                    BruteForceMatcher::new(f[1] == "1")
-                        .match_l2_routed(&fq, &ft, &mut out, route)
-                        .unwrap();
-                    let want: Vec<DMatch> = f[3..].iter().map(|m| parse_match(m, true)).collect();
-                    assert_eq!(out.len(), want.len(), "l2 {}", f[1]);
-                    for (got, want) in out.iter().zip(&want) {
-                        assert_eq!(
-                            (got.query_index, got.train_index),
-                            (want.query_index, want.train_index)
-                        );
-                        assert!(super::ulps(got.distance, want.distance) <= 4);
+    crate::accel::conform_scalar(&["eidos.features.match"], || {
+        let train_rows = binary(120, 32, 11, None, 0);
+        let reversed: Vec<Vec<u8>> = train_rows.iter().rev().cloned().collect();
+        let query_rows = binary(90, 32, 12, Some(&reversed), 40);
+        let (train, query) = (pack(&train_rows), pack(&query_rows));
+        let mask = |rows: Vec<Vec<u8>>| -> Vec<Vec<u8>> {
+            rows.into_iter()
+                .map(|r| r.into_iter().map(|b| b & 0x11).collect())
+                .collect()
+        };
+        let tie_query = pack(&mask(binary(30, 8, 21, None, 0)));
+        let tie_train = pack(&mask(binary(40, 8, 22, None, 0)));
+        let (fq, ft) = (floats(50, 37, 31), floats(70, 37, 32));
+        let mut lines = 0;
+        for route in Route::all() {
+            for line in include_str!("data/matching.txt").lines() {
+                let f: Vec<&str> = line.split_whitespace().collect();
+                let (q, t) = if f[0].starts_with("hamming_ties") {
+                    (&tie_query, &tie_train)
+                } else {
+                    (&query, &train)
+                };
+                match f[0] {
+                    "hamming_match" | "hamming_ties_match" => {
+                        let mut matcher = BruteForceMatcher::new(f[1] == "1");
+                        let mut out = Vec::new();
+                        matcher.match_hamming_routed(q, t, &mut out, route).unwrap();
+                        let want: Vec<DMatch> =
+                            f[3..].iter().map(|m| parse_match(m, false)).collect();
+                        assert_eq!(out, want, "{} {} ({route:?})", f[0], f[1]);
                     }
-                }
-                "l2_knn" => {
-                    let mut knn = KnnMatches::default();
-                    BruteForceMatcher::new(false)
-                        .knn_match_l2_routed(&fq, &ft, 2, &mut knn, route)
-                        .unwrap();
-                    for (got, want) in knn_pairs(&knn).iter().zip(parse_knn(&f[2..], true)) {
-                        for (g, w) in got.iter().zip(&want) {
-                            assert_eq!(g.0, w.0);
-                            assert!(super::ulps(g.1, w.1) <= 4);
+                    "hamming_knn" | "hamming_ties_knn" => {
+                        let k: usize = f[1].parse().unwrap();
+                        let mut knn = KnnMatches::default();
+                        BruteForceMatcher::new(false)
+                            .knn_match_hamming_routed(q, t, k, &mut knn, route)
+                            .unwrap();
+                        assert_eq!(knn_pairs(&knn), parse_knn(&f[2..], false), "{} {k}", f[0]);
+                    }
+                    "l2_match" => {
+                        let mut out = Vec::new();
+                        BruteForceMatcher::new(f[1] == "1")
+                            .match_l2_routed(&fq, &ft, &mut out, route)
+                            .unwrap();
+                        let want: Vec<DMatch> =
+                            f[3..].iter().map(|m| parse_match(m, true)).collect();
+                        assert_eq!(out.len(), want.len(), "l2 {}", f[1]);
+                        for (got, want) in out.iter().zip(&want) {
+                            assert_eq!(
+                                (got.query_index, got.train_index),
+                                (want.query_index, want.train_index)
+                            );
+                            assert!(super::ulps(got.distance, want.distance) <= 4);
                         }
                     }
+                    "l2_knn" => {
+                        let mut knn = KnnMatches::default();
+                        BruteForceMatcher::new(false)
+                            .knn_match_l2_routed(&fq, &ft, 2, &mut knn, route)
+                            .unwrap();
+                        for (got, want) in knn_pairs(&knn).iter().zip(parse_knn(&f[2..], true)) {
+                            for (g, w) in got.iter().zip(&want) {
+                                assert_eq!(g.0, w.0);
+                                assert!(super::ulps(g.1, w.1) <= 4);
+                            }
+                        }
+                    }
+                    other => panic!("unknown reference {other}"),
                 }
-                other => panic!("unknown reference {other}"),
+                lines += 1;
             }
-            lines += 1;
         }
-    }
-    assert_eq!(lines, 11 * Route::all().len());
+        assert_eq!(lines, 11 * Route::all().len());
+    });
 }
 
 /// The two nearest of 256-bit rows (the vector routes' one-pass kernels)

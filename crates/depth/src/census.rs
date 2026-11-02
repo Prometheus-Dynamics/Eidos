@@ -441,46 +441,48 @@ mod tests {
 
     #[test]
     fn span_box_sums_match_the_clamped_window() {
-        let mut seed = 0x1357_9bdf_2468_ace0u64;
-        for &(width, height) in &[(37usize, 19usize), (16, 5), (5, 7), (1, 3), (33, 1)] {
-            let src: Vec<u16> = (0..width * height)
-                .map(|_| {
-                    seed ^= seed << 13;
-                    seed ^= seed >> 7;
-                    seed ^= seed << 17;
-                    ((seed >> 24) % 49) as u16
-                })
-                .collect();
-            let expected_full = |radius| naive(&src, width, height, radius);
-            for radius in 0..=2usize {
-                // Every span of a row pattern: whole rows, and two pieces per row.
-                let mut spans = RowSpans::default();
-                spans.clear();
-                for _ in 0..height {
-                    if width >= 2 {
-                        spans.push((0, width / 2));
-                        spans.push((width / 2 + 1, width));
-                    } else {
-                        spans.push((0, width));
+        crate::accel::conform_scalar(&["eidos.depth.census_transform"], || {
+            let mut seed = 0x1357_9bdf_2468_ace0u64;
+            for &(width, height) in &[(37usize, 19usize), (16, 5), (5, 7), (1, 3), (33, 1)] {
+                let src: Vec<u16> = (0..width * height)
+                    .map(|_| {
+                        seed ^= seed << 13;
+                        seed ^= seed >> 7;
+                        seed ^= seed << 17;
+                        ((seed >> 24) % 49) as u16
+                    })
+                    .collect();
+                let expected_full = |radius| naive(&src, width, height, radius);
+                for radius in 0..=2usize {
+                    // Every span of a row pattern: whole rows, and two pieces per row.
+                    let mut spans = RowSpans::default();
+                    spans.clear();
+                    for _ in 0..height {
+                        if width >= 2 {
+                            spans.push((0, width / 2));
+                            spans.push((width / 2 + 1, width));
+                        } else {
+                            spans.push((0, width));
+                        }
+                        spans.end_row();
                     }
-                    spans.end_row();
-                }
-                let mut out = vec![7u16; width * height];
-                let mut cols = Vec::new();
-                box_span_sums(&src, width, height, radius, &spans, &mut cols, &mut out);
-                let expected = expected_full(radius);
-                for y in 0..height {
-                    for &(x0, x1) in spans.row(y) {
-                        for x in x0..x1 {
-                            assert_eq!(
-                                out[y * width + x],
-                                expected[y * width + x],
-                                "{width}x{height} radius {radius} at ({x}, {y})"
-                            );
+                    let mut out = vec![7u16; width * height];
+                    let mut cols = Vec::new();
+                    box_span_sums(&src, width, height, radius, &spans, &mut cols, &mut out);
+                    let expected = expected_full(radius);
+                    for y in 0..height {
+                        for &(x0, x1) in spans.row(y) {
+                            for x in x0..x1 {
+                                assert_eq!(
+                                    out[y * width + x],
+                                    expected[y * width + x],
+                                    "{width}x{height} radius {radius} at ({x}, {y})"
+                                );
+                            }
                         }
                     }
                 }
             }
-        }
+        });
     }
 }

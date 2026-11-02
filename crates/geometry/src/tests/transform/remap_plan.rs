@@ -333,46 +333,51 @@ fn prepared_remap_window_uses_full_plan_for_requested_destination_region() {
 
 #[test]
 fn prepared_remap_plan_supports_zero_storage_translation_and_affine_maps() {
-    let source = [1, 2, 3, 4, 5, 6];
-    let src = luma_frame(3, 2, 1, &source);
-    let mut translated = luma_frame(3, 2, 1, &[0; 6]);
-    let mut affine = luma_frame(3, 2, 1, &[0; 6]);
-    let translation_plan = PreparedRemapPlan::from_translation(3, 2, 1.0, 0.0);
-    let affine_plan = PreparedRemapPlan::from_affine(
-        3,
-        2,
-        AffineTransform::new([[1.0, 0.0, 1.0], [0.0, 1.0, 0.0]]),
-    );
+    crate::accel::conform_scalar(
+        &["eidos.geometry.remap_prepared_translation_nearest"],
+        || {
+            let source = [1, 2, 3, 4, 5, 6];
+            let src = luma_frame(3, 2, 1, &source);
+            let mut translated = luma_frame(3, 2, 1, &[0; 6]);
+            let mut affine = luma_frame(3, 2, 1, &[0; 6]);
+            let translation_plan = PreparedRemapPlan::from_translation(3, 2, 1.0, 0.0);
+            let affine_plan = PreparedRemapPlan::from_affine(
+                3,
+                2,
+                AffineTransform::new([[1.0, 0.0, 1.0], [0.0, 1.0, 0.0]]),
+            );
 
-    assert_eq!(translation_plan.storage_bytes(), 0);
-    assert_eq!(affine_plan.storage_bytes(), 0);
+            assert_eq!(translation_plan.storage_bytes(), 0);
+            assert_eq!(affine_plan.storage_bytes(), 0);
 
-    Remapper::new()
-        .apply_prepared(PreparedRemapArgs {
-            src: &src,
-            dst: &mut translated,
-            plan: &translation_plan,
-            interpolation: Interpolation::Nearest,
-            border: BorderMode::Clamp,
-        })
-        .expect("translation plan");
-    Remapper::new()
-        .apply_prepared(PreparedRemapArgs {
-            src: &src,
-            dst: &mut affine,
-            plan: &affine_plan,
-            interpolation: Interpolation::Nearest,
-            border: BorderMode::Clamp,
-        })
-        .expect("affine plan");
+            Remapper::new()
+                .apply_prepared(PreparedRemapArgs {
+                    src: &src,
+                    dst: &mut translated,
+                    plan: &translation_plan,
+                    interpolation: Interpolation::Nearest,
+                    border: BorderMode::Clamp,
+                })
+                .expect("translation plan");
+            Remapper::new()
+                .apply_prepared(PreparedRemapArgs {
+                    src: &src,
+                    dst: &mut affine,
+                    plan: &affine_plan,
+                    interpolation: Interpolation::Nearest,
+                    border: BorderMode::Clamp,
+                })
+                .expect("affine plan");
 
-    assert_eq!(
-        visible_luma_bytes(&translated, 3, 2),
-        vec![2, 3, 3, 5, 6, 6]
-    );
-    assert_eq!(
-        visible_luma_bytes(&translated, 3, 2),
-        visible_luma_bytes(&affine, 3, 2)
+            assert_eq!(
+                visible_luma_bytes(&translated, 3, 2),
+                vec![2, 3, 3, 5, 6, 6]
+            );
+            assert_eq!(
+                visible_luma_bytes(&translated, 3, 2),
+                visible_luma_bytes(&affine, 3, 2)
+            );
+        },
     );
 }
 

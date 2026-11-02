@@ -41,6 +41,21 @@ pub(crate) fn conform_all(pairs: &[(&str, daedalus_accel::Backend)], check: impl
     conform_pairs(pairs, &check);
 }
 
+/// Runs `check` (a test comparing ops with an oracle) and, in the scalar
+/// lane, records it as the scalar evidence of each of `ops`. Elsewhere it
+/// runs as a plain test: the backend kernels record through their own tests.
+#[allow(dead_code)]
+pub(crate) fn conform_scalar(ops: &[&str], check: impl Fn()) {
+    if !scalar_lane() {
+        return check();
+    }
+    let pairs: std::vec::Vec<(&str, daedalus_accel::Backend)> = ops
+        .iter()
+        .map(|&op| (op, daedalus_accel::Backend::Scalar))
+        .collect();
+    conform_pairs(&pairs, &check);
+}
+
 /// Whether this process is the scalar lane of `scripts/ci-accel.sh`.
 #[allow(dead_code)]
 fn scalar_lane() -> bool {

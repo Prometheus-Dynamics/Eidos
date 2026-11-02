@@ -44,140 +44,146 @@ fn depth_of(disparity: &[i16], focal: f64, width: usize, height: usize) -> Depth
 
 #[test]
 fn sgbm_depth_of_a_rendered_pair() {
-    let (left, right, truth, focal, width, height) = rectified_pair();
-    let (l, r) = (
-        BorrowedLuma::tight_grey(&left, width, height).unwrap(),
-        BorrowedLuma::tight_grey(&right, width, height).unwrap(),
-    );
-    for mode in [SgbmMode::Sgbm, SgbmMode::Hh] {
-        let mut sgbm = StereoSgbm::new(StereoSgbmConfig {
-            num_disparities: 48,
-            block_size: 5,
-            p1: 8 * 25,
-            p2: 32 * 25,
-            uniqueness_ratio: 10,
-            speckle_window_size: 50,
-            speckle_range: 2,
-            mode,
-            ..StereoSgbmConfig::default()
-        });
-        let mut disparity = Vec::new();
-        sgbm.compute(l, r, &mut disparity).unwrap();
-        let s = stats(&depth_of(&disparity, focal, width, height), &truth);
-        // The 48 leftmost columns have no disparity range.
-        assert!(
-            s.coverage > 0.75 && s.within_3 > 0.9 && s.median < 0.012,
-            "{mode:?}: {s:?}"
+    crate::accel::conform_scalar(&["eidos.depth.stereo_sgbm"], || {
+        let (left, right, truth, focal, width, height) = rectified_pair();
+        let (l, r) = (
+            BorrowedLuma::tight_grey(&left, width, height).unwrap(),
+            BorrowedLuma::tight_grey(&right, width, height).unwrap(),
         );
-    }
+        for mode in [SgbmMode::Sgbm, SgbmMode::Hh] {
+            let mut sgbm = StereoSgbm::new(StereoSgbmConfig {
+                num_disparities: 48,
+                block_size: 5,
+                p1: 8 * 25,
+                p2: 32 * 25,
+                uniqueness_ratio: 10,
+                speckle_window_size: 50,
+                speckle_range: 2,
+                mode,
+                ..StereoSgbmConfig::default()
+            });
+            let mut disparity = Vec::new();
+            sgbm.compute(l, r, &mut disparity).unwrap();
+            let s = stats(&depth_of(&disparity, focal, width, height), &truth);
+            // The 48 leftmost columns have no disparity range.
+            assert!(
+                s.coverage > 0.75 && s.within_3 > 0.9 && s.median < 0.012,
+                "{mode:?}: {s:?}"
+            );
+        }
+    });
 }
 
 #[test]
 fn bm_depth_of_a_rendered_pair() {
-    let (left, right, truth, focal, width, height) = rectified_pair();
-    let mut bm = StereoBm::new(StereoBmConfig {
-        num_disparities: 48,
-        block_size: 9,
-        ..StereoBmConfig::default()
+    crate::accel::conform_scalar(&["eidos.depth.stereo_block_matching"], || {
+        let (left, right, truth, focal, width, height) = rectified_pair();
+        let mut bm = StereoBm::new(StereoBmConfig {
+            num_disparities: 48,
+            block_size: 9,
+            ..StereoBmConfig::default()
+        });
+        let mut disparity = Vec::new();
+        bm.compute(
+            BorrowedLuma::tight_grey(&left, width, height).unwrap(),
+            BorrowedLuma::tight_grey(&right, width, height).unwrap(),
+            &mut disparity,
+        )
+        .unwrap();
+        let s = stats(&depth_of(&disparity, focal, width, height), &truth);
+        assert!(s.coverage > 0.6 && s.within_3 > 0.85, "{s:?}");
     });
-    let mut disparity = Vec::new();
-    bm.compute(
-        BorrowedLuma::tight_grey(&left, width, height).unwrap(),
-        BorrowedLuma::tight_grey(&right, width, height).unwrap(),
-        &mut disparity,
-    )
-    .unwrap();
-    let s = stats(&depth_of(&disparity, focal, width, height), &truth);
-    assert!(s.coverage > 0.6 && s.within_3 > 0.85, "{s:?}");
 }
 
 #[test]
 fn rectified_fisheye_pair_gives_depth() {
-    // A fisheye pair with a small relative rotation, rectified by
-    // eidos-calibration's Bouguet rectification, matched, and the
-    // disparities taken back to depth in the rectified left camera.
-    let (calibration, width, height) = fisheye();
-    let world_from_left = pose([0.0; 3], 0.0, 0.0);
-    let world_from_right = pose([BASELINE, 0.01, 0.0], 0.03, -0.01);
-    let model = StereoCameraModel::new(
-        calibration,
-        calibration,
-        se3_compose(se3_inverse(world_from_right), world_from_left),
-    );
-    let scene: Scene = planes_and_box();
-    let (left, _) = scene.render(&calibration, &world_from_left, width, height);
-    let (right, _) = scene.render(&calibration, &world_from_right, width, height);
-    let mut stereo = RectifiedStereo::new(
-        &model,
-        (width as u32, height as u32),
-        StereoRectifyConfig::default(),
-    )
-    .unwrap();
-    stereo.rectify(
-        BorrowedLuma::tight_grey(&left, width, height).unwrap(),
-        BorrowedLuma::tight_grey(&right, width, height).unwrap(),
-    );
-    let (rw, rh) = stereo.size();
-    let mut sgbm = StereoSgbm::new(StereoSgbmConfig {
-        num_disparities: 64,
-        block_size: 5,
-        p1: 8 * 25,
-        p2: 32 * 25,
-        uniqueness_ratio: 10,
-        mode: SgbmMode::Hh,
-        ..StereoSgbmConfig::default()
-    });
-    let mut disparity = Vec::new();
-    sgbm.compute(
-        stereo.left().unwrap(),
-        stereo.right().unwrap(),
-        &mut disparity,
-    )
-    .unwrap();
-    let mut map = DepthMap::new();
-    disparity_to_depth_map(&disparity, rw, rh, stereo.rectification(), 0, &mut map).unwrap();
-    // The true depth of each rectified left pixel: its ray turned back into
-    // the left camera.
-    let rect = stereo.rectification();
-    let k = rect.left_intrinsics();
-    let r1 = rect.r1.m;
-    let w = world_from_left.rotation.m;
-    let mut truth = vec![0f32; rw * rh];
-    for y in 0..rh {
-        for x in 0..rw {
-            let ny = (y as f64 - k.cy) / k.fy;
-            let nx = (x as f64 - k.cx - k.skew * ny) / k.fx;
-            let ray = [nx, ny, 1.0];
-            // Left-camera direction R1^T ray, then into the world.
-            let c: Vec<f64> = (0..3)
-                .map(|i| (0..3).map(|j| r1[j][i] * ray[j]).sum())
-                .collect();
-            let d: Vec<f64> = (0..3)
-                .map(|i| (0..3).map(|j| w[i][j] * c[j]).sum())
-                .collect();
-            let t = world_from_left.translation;
-            if let Some((s, _)) = scene.trace([t.x, t.y, t.z], [d[0], d[1], d[2]]) {
-                truth[y * rw + x] = s as f32;
+    crate::accel::conform_scalar(&["eidos.depth.depth_downsample_remap"], || {
+        // A fisheye pair with a small relative rotation, rectified by
+        // eidos-calibration's Bouguet rectification, matched, and the
+        // disparities taken back to depth in the rectified left camera.
+        let (calibration, width, height) = fisheye();
+        let world_from_left = pose([0.0; 3], 0.0, 0.0);
+        let world_from_right = pose([BASELINE, 0.01, 0.0], 0.03, -0.01);
+        let model = StereoCameraModel::new(
+            calibration,
+            calibration,
+            se3_compose(se3_inverse(world_from_right), world_from_left),
+        );
+        let scene: Scene = planes_and_box();
+        let (left, _) = scene.render(&calibration, &world_from_left, width, height);
+        let (right, _) = scene.render(&calibration, &world_from_right, width, height);
+        let mut stereo = RectifiedStereo::new(
+            &model,
+            (width as u32, height as u32),
+            StereoRectifyConfig::default(),
+        )
+        .unwrap();
+        stereo.rectify(
+            BorrowedLuma::tight_grey(&left, width, height).unwrap(),
+            BorrowedLuma::tight_grey(&right, width, height).unwrap(),
+        );
+        let (rw, rh) = stereo.size();
+        let mut sgbm = StereoSgbm::new(StereoSgbmConfig {
+            num_disparities: 64,
+            block_size: 5,
+            p1: 8 * 25,
+            p2: 32 * 25,
+            uniqueness_ratio: 10,
+            mode: SgbmMode::Hh,
+            ..StereoSgbmConfig::default()
+        });
+        let mut disparity = Vec::new();
+        sgbm.compute(
+            stereo.left().unwrap(),
+            stereo.right().unwrap(),
+            &mut disparity,
+        )
+        .unwrap();
+        let mut map = DepthMap::new();
+        disparity_to_depth_map(&disparity, rw, rh, stereo.rectification(), 0, &mut map).unwrap();
+        // The true depth of each rectified left pixel: its ray turned back into
+        // the left camera.
+        let rect = stereo.rectification();
+        let k = rect.left_intrinsics();
+        let r1 = rect.r1.m;
+        let w = world_from_left.rotation.m;
+        let mut truth = vec![0f32; rw * rh];
+        for y in 0..rh {
+            for x in 0..rw {
+                let ny = (y as f64 - k.cy) / k.fy;
+                let nx = (x as f64 - k.cx - k.skew * ny) / k.fx;
+                let ray = [nx, ny, 1.0];
+                // Left-camera direction R1^T ray, then into the world.
+                let c: Vec<f64> = (0..3)
+                    .map(|i| (0..3).map(|j| r1[j][i] * ray[j]).sum())
+                    .collect();
+                let d: Vec<f64> = (0..3)
+                    .map(|i| (0..3).map(|j| w[i][j] * c[j]).sum())
+                    .collect();
+                let t = world_from_left.translation;
+                if let Some((s, _)) = scene.trace([t.x, t.y, t.z], [d[0], d[1], d[2]]) {
+                    truth[y * rw + x] = s as f32;
+                }
             }
         }
-    }
-    // The wall at 4 m is 8.5 px of disparity and lies in the stretched
-    // periphery of the rectified view, so the depth is checked for bias and
-    // spread rather than a 3 % band.
-    let s = stats(&map, &truth);
-    let mut signed: Vec<f64> = map
-        .depth
-        .iter()
-        .zip(&truth)
-        .filter(|&(&d, &t)| d > 0.0 && t > 0.0)
-        .map(|(&d, &t)| f64::from((d - t) / t))
-        .collect();
-    signed.sort_by(f64::total_cmp);
-    let bias = signed[signed.len() / 2];
-    assert!(
-        s.coverage > 0.7 && s.median < 0.02 && bias.abs() < 0.004,
-        "{s:?}, bias {bias}"
-    );
+        // The wall at 4 m is 8.5 px of disparity and lies in the stretched
+        // periphery of the rectified view, so the depth is checked for bias and
+        // spread rather than a 3 % band.
+        let s = stats(&map, &truth);
+        let mut signed: Vec<f64> = map
+            .depth
+            .iter()
+            .zip(&truth)
+            .filter(|&(&d, &t)| d > 0.0 && t > 0.0)
+            .map(|(&d, &t)| f64::from((d - t) / t))
+            .collect();
+        signed.sort_by(f64::total_cmp);
+        let bias = signed[signed.len() / 2];
+        assert!(
+            s.coverage > 0.7 && s.median < 0.02 && bias.abs() < 0.004,
+            "{s:?}, bias {bias}"
+        );
+    });
 }
 
 #[test]

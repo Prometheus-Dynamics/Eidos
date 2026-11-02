@@ -111,7 +111,8 @@ def lane(arch: str, *features: str) -> Lane:
 
 
 LANES = {
-    "scalar": (lane("x86_64"), lane("x86_64")),
+    # aruco: eidos-draw's functional feature (the detection drawers), no kernel.
+    "scalar": (lane("x86_64", "aruco"), lane("x86_64")),
     "x86": (lane("x86_64", "x86"), lane("x86_64")),
     "neon": (lane("aarch64", "neon"), lane("aarch64")),
     "armv7": (lane("arm", "neon"), lane("arm")),

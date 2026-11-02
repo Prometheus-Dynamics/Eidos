@@ -236,68 +236,70 @@ fn joint_histogram_reports_native_scalar_reduction_metrics_and_paths() {
 
 #[test]
 fn joint_histogram_preserves_logical_rgb_semantics_for_every_packed_layout() {
-    let pixels = [
-        Rgba8 {
-            r: 3,
-            g: 250,
-            b: 71,
-            a: 9,
-        },
-        Rgba8 {
-            r: 64,
-            g: 129,
-            b: 8,
-            a: 19,
-        },
-        Rgba8 {
-            r: 128,
-            g: 63,
-            b: 201,
-            a: 29,
-        },
-        Rgba8 {
-            r: 255,
-            g: 0,
-            b: 99,
-            a: 39,
-        },
-    ];
-    let expected = joint_histogram_rg_oracle(&pixels);
-    let bins_per_channel = 7usize;
-    let mut expected_quantized = vec![0u32; bins_per_channel * bins_per_channel];
-    for pixel in pixels {
-        let first = usize::from(pixel.r) * bins_per_channel / 256;
-        let second = usize::from(pixel.g) * bins_per_channel / 256;
-        let index = first * bins_per_channel + second;
-        expected_quantized[index] += 1;
-    }
+    crate::accel::conform_scalar(&["eidos.color.joint_histogram"], || {
+        let pixels = [
+            Rgba8 {
+                r: 3,
+                g: 250,
+                b: 71,
+                a: 9,
+            },
+            Rgba8 {
+                r: 64,
+                g: 129,
+                b: 8,
+                a: 19,
+            },
+            Rgba8 {
+                r: 128,
+                g: 63,
+                b: 201,
+                a: 29,
+            },
+            Rgba8 {
+                r: 255,
+                g: 0,
+                b: 99,
+                a: 39,
+            },
+        ];
+        let expected = joint_histogram_rg_oracle(&pixels);
+        let bins_per_channel = 7usize;
+        let mut expected_quantized = vec![0u32; bins_per_channel * bins_per_channel];
+        for pixel in pixels {
+            let first = usize::from(pixel.r) * bins_per_channel / 256;
+            let second = usize::from(pixel.g) * bins_per_channel / 256;
+            let index = first * bins_per_channel + second;
+            expected_quantized[index] += 1;
+        }
 
-    for format in [
-        FixtureFormat::Rgb3,
-        FixtureFormat::Rgb3FourCc,
-        FixtureFormat::Bgr3,
-        FixtureFormat::Bg24,
-        FixtureFormat::Rgba,
-        FixtureFormat::Bgra,
-    ] {
-        let frame = packed_frame(format, 2, 2, 9, &pixels);
-        let before = frame.planes().pop().expect("source plane").data().to_vec();
-        let mut operation = JointHistogram::new();
-        let full = operation
-            .calculate(JointHistogramArgs { src: &frame })
-            .expect("full joint histogram");
-        let quantized = operation
-            .calculate_quantized(JointHistogramArgs { src: &frame }, bins_per_channel)
-            .expect("quantized joint histogram");
+        for format in [
+            FixtureFormat::Rgb3,
+            FixtureFormat::Rgb3FourCc,
+            FixtureFormat::Bgr3,
+            FixtureFormat::Bg24,
+            FixtureFormat::Rgba,
+            FixtureFormat::Bgra,
+        ] {
+            let frame = packed_frame(format, 2, 2, 9, &pixels);
+            let before = frame.planes().pop().expect("source plane").data().to_vec();
+            let mut operation = JointHistogram::new();
+            let full = operation
+                .calculate(JointHistogramArgs { src: &frame })
+                .expect("full joint histogram");
+            let quantized = operation
+                .calculate_quantized(JointHistogramArgs { src: &frame }, bins_per_channel)
+                .expect("quantized joint histogram");
 
-        assert_eq!(full.bins, expected, "{format:?}");
-        assert_eq!(quantized.bins, expected_quantized, "{format:?}");
-        assert_eq!(
-            frame.planes().pop().expect("source plane").data(),
-            before.as_slice(),
-            "{format:?}"
-        );
-    }
+            assert_eq!(full.bins, expected, "{format:?}");
+            assert_eq!(quantized.bins, expected_quantized, "{format:?}");
+            assert_eq!(
+                frame.planes().pop().expect("source plane").data(),
+                before.as_slice(),
+                "{format:?}"
+            );
+        }
+    });
 }
 
 #[cfg(feature = "rayon")]
@@ -936,129 +938,141 @@ fn color_stats_reports_mean_stddev_min_max() {
 
 #[test]
 fn color_histogram_stats_and_percentiles_match_full_frame_oracles() {
-    let pixels = [
-        Rgba8 {
-            r: 10,
-            g: 40,
-            b: 90,
-            a: 7,
+    crate::accel::conform_scalar(
+        &[
+            "eidos.color.histogram_color",
+            "eidos.color.measure_color_percentiles",
+        ],
+        || {
+            let pixels = [
+                Rgba8 {
+                    r: 10,
+                    g: 40,
+                    b: 90,
+                    a: 7,
+                },
+                Rgba8 {
+                    r: 20,
+                    g: 40,
+                    b: 80,
+                    a: 17,
+                },
+                Rgba8 {
+                    r: 30,
+                    g: 60,
+                    b: 70,
+                    a: 27,
+                },
+                Rgba8 {
+                    r: 40,
+                    g: 80,
+                    b: 60,
+                    a: 37,
+                },
+                Rgba8 {
+                    r: 50,
+                    g: 100,
+                    b: 50,
+                    a: 47,
+                },
+                Rgba8 {
+                    r: 60,
+                    g: 120,
+                    b: 40,
+                    a: 57,
+                },
+            ];
+            let mut frame = FrameFixture::new(FixtureSize {
+                width: 3,
+                height: 2,
+            })
+            .format(FixtureFormat::Bgra)
+            .stride_padding(2)
+            .build()
+            .expect("frame");
+            frame
+                .visible_rows_mut(0)
+                .expect("rows")
+                .for_each_row_mut(|y, mut row| {
+                    for x in 0..3 {
+                        let pixel = pixels[y * 3 + x];
+                        let offset = x * 4;
+                        row.data()[offset..offset + 4]
+                            .copy_from_slice(&[pixel.b, pixel.g, pixel.r, pixel.a]);
+                    }
+                });
+
+            let mut owned_histogram = ColorHistogram::new();
+            let histogram_scratch = std::mem::size_of::<[[u32; 256]; 4]>();
+            assert_eq!(owned_histogram.scratch_capacity_bytes(), histogram_scratch);
+            let histogram = owned_histogram
+                .calculate(ColorHistogramArgs { src: &frame })
+                .expect("histogram");
+            let expected_histogram = color_histogram_oracle(&pixels, 4);
+            assert_eq!(histogram.channel_count, 4);
+            assert_eq!(histogram.channels, expected_histogram);
+            assert_eq!(owned_histogram.scratch_capacity_bytes(), histogram_scratch);
+
+            let mut reusable_histogram = [[7u32; 256]; 4];
+            let mut color_histogram = ColorHistogram::new();
+            let histogram_view = color_histogram
+                .calculate_into(ColorHistogramArgs { src: &frame }, &mut reusable_histogram)
+                .expect("histogram into");
+            assert_eq!(histogram_view.channel_count, 4);
+            assert_eq!(histogram_view.channels, &expected_histogram);
+
+            let joint = JointHistogram::new()
+                .calculate(JointHistogramArgs { src: &frame })
+                .expect("joint");
+            assert_eq!(joint.first_channel, 0);
+            assert_eq!(joint.second_channel, 1);
+            assert_eq!(joint.bins, joint_histogram_rg_oracle(&pixels));
+
+            let mut reusable_bins = vec![7u32; JointHistogram::BIN_COUNT];
+            let mut joint_histogram = JointHistogram::new();
+            let joint_view = joint_histogram
+                .calculate_into(JointHistogramArgs { src: &frame }, &mut reusable_bins)
+                .expect("joint into");
+            assert_eq!(joint_view.first_channel, 0);
+            assert_eq!(joint_view.second_channel, 1);
+            assert_eq!(joint_view.bins, joint.bins.as_slice());
+
+            let mut quantized_bins = vec![3u32; 4 * 4];
+            let quantized = joint_histogram
+                .calculate_quantized_into(
+                    JointHistogramArgs { src: &frame },
+                    4,
+                    &mut quantized_bins,
+                )
+                .expect("quantized joint into");
+            assert_eq!(quantized.first_channel, 0);
+            assert_eq!(quantized.second_channel, 1);
+            assert_eq!(quantized.bins.iter().sum::<u32>(), pixels.len() as u32);
+            assert_eq!(quantized.bins[0], 3);
+            assert_eq!(quantized.bins[1], 3);
+            assert!(quantized.bins[2..].iter().all(|count| *count == 0));
+
+            let owned_quantized = joint_histogram
+                .calculate_quantized(JointHistogramArgs { src: &frame }, 4)
+                .expect("quantized joint owned");
+            assert_eq!(owned_quantized.first_channel, 0);
+            assert_eq!(owned_quantized.second_channel, 1);
+            assert_eq!(owned_quantized.bins, quantized.bins);
+
+            let stats = ColorStats::new()
+                .calculate(ColorStatsArgs { src: &frame })
+                .expect("stats");
+            assert_color_stats_eq(&stats, &color_stats_oracle(&pixels, 4));
+
+            let mut percentile_stats = ColorPercentileStats::new();
+            assert_eq!(percentile_stats.scratch_capacity_bytes(), histogram_scratch);
+            let percentiles = percentile_stats
+                .calculate(ColorStatsArgs { src: &frame })
+                .expect("percentiles");
+            assert_eq!(percentiles, color_percentiles_oracle(&pixels, 4));
+            assert_eq!(percentile_stats.scratch_capacity_bytes(), histogram_scratch);
         },
-        Rgba8 {
-            r: 20,
-            g: 40,
-            b: 80,
-            a: 17,
-        },
-        Rgba8 {
-            r: 30,
-            g: 60,
-            b: 70,
-            a: 27,
-        },
-        Rgba8 {
-            r: 40,
-            g: 80,
-            b: 60,
-            a: 37,
-        },
-        Rgba8 {
-            r: 50,
-            g: 100,
-            b: 50,
-            a: 47,
-        },
-        Rgba8 {
-            r: 60,
-            g: 120,
-            b: 40,
-            a: 57,
-        },
-    ];
-    let mut frame = FrameFixture::new(FixtureSize {
-        width: 3,
-        height: 2,
-    })
-    .format(FixtureFormat::Bgra)
-    .stride_padding(2)
-    .build()
-    .expect("frame");
-    frame
-        .visible_rows_mut(0)
-        .expect("rows")
-        .for_each_row_mut(|y, mut row| {
-            for x in 0..3 {
-                let pixel = pixels[y * 3 + x];
-                let offset = x * 4;
-                row.data()[offset..offset + 4]
-                    .copy_from_slice(&[pixel.b, pixel.g, pixel.r, pixel.a]);
-            }
-        });
-
-    let mut owned_histogram = ColorHistogram::new();
-    let histogram_scratch = std::mem::size_of::<[[u32; 256]; 4]>();
-    assert_eq!(owned_histogram.scratch_capacity_bytes(), histogram_scratch);
-    let histogram = owned_histogram
-        .calculate(ColorHistogramArgs { src: &frame })
-        .expect("histogram");
-    let expected_histogram = color_histogram_oracle(&pixels, 4);
-    assert_eq!(histogram.channel_count, 4);
-    assert_eq!(histogram.channels, expected_histogram);
-    assert_eq!(owned_histogram.scratch_capacity_bytes(), histogram_scratch);
-
-    let mut reusable_histogram = [[7u32; 256]; 4];
-    let mut color_histogram = ColorHistogram::new();
-    let histogram_view = color_histogram
-        .calculate_into(ColorHistogramArgs { src: &frame }, &mut reusable_histogram)
-        .expect("histogram into");
-    assert_eq!(histogram_view.channel_count, 4);
-    assert_eq!(histogram_view.channels, &expected_histogram);
-
-    let joint = JointHistogram::new()
-        .calculate(JointHistogramArgs { src: &frame })
-        .expect("joint");
-    assert_eq!(joint.first_channel, 0);
-    assert_eq!(joint.second_channel, 1);
-    assert_eq!(joint.bins, joint_histogram_rg_oracle(&pixels));
-
-    let mut reusable_bins = vec![7u32; JointHistogram::BIN_COUNT];
-    let mut joint_histogram = JointHistogram::new();
-    let joint_view = joint_histogram
-        .calculate_into(JointHistogramArgs { src: &frame }, &mut reusable_bins)
-        .expect("joint into");
-    assert_eq!(joint_view.first_channel, 0);
-    assert_eq!(joint_view.second_channel, 1);
-    assert_eq!(joint_view.bins, joint.bins.as_slice());
-
-    let mut quantized_bins = vec![3u32; 4 * 4];
-    let quantized = joint_histogram
-        .calculate_quantized_into(JointHistogramArgs { src: &frame }, 4, &mut quantized_bins)
-        .expect("quantized joint into");
-    assert_eq!(quantized.first_channel, 0);
-    assert_eq!(quantized.second_channel, 1);
-    assert_eq!(quantized.bins.iter().sum::<u32>(), pixels.len() as u32);
-    assert_eq!(quantized.bins[0], 3);
-    assert_eq!(quantized.bins[1], 3);
-    assert!(quantized.bins[2..].iter().all(|count| *count == 0));
-
-    let owned_quantized = joint_histogram
-        .calculate_quantized(JointHistogramArgs { src: &frame }, 4)
-        .expect("quantized joint owned");
-    assert_eq!(owned_quantized.first_channel, 0);
-    assert_eq!(owned_quantized.second_channel, 1);
-    assert_eq!(owned_quantized.bins, quantized.bins);
-
-    let stats = ColorStats::new()
-        .calculate(ColorStatsArgs { src: &frame })
-        .expect("stats");
-    assert_color_stats_eq(&stats, &color_stats_oracle(&pixels, 4));
-
-    let mut percentile_stats = ColorPercentileStats::new();
-    assert_eq!(percentile_stats.scratch_capacity_bytes(), histogram_scratch);
-    let percentiles = percentile_stats
-        .calculate(ColorStatsArgs { src: &frame })
-        .expect("percentiles");
-    assert_eq!(percentiles, color_percentiles_oracle(&pixels, 4));
-    assert_eq!(percentile_stats.scratch_capacity_bytes(), histogram_scratch);
+    );
 }
 
 #[test]

@@ -134,19 +134,21 @@ fn assert_tracked_to(
 
 #[test]
 fn lucas_kanade_recovers_a_sub_pixel_translation() {
-    let (prev, current) = translated_pair(96, 96, 1.35, -0.8);
-    let points = grid(20.0, 76.0, 8.0);
-    let observations = track(&prev, &current, &points, SparseLucasKanadeConfig::default());
-    assert_eq!(observations.len(), points.len());
-    assert_tracked_to(
-        &observations,
-        |p| MotionPoint {
-            x: p.x + 1.35,
-            y: p.y - 0.8,
-        },
-        0.08,
-        2.0,
-    );
+    crate::accel::conform_scalar(&["eidos.motion.sparse_lucas_kanade"], || {
+        let (prev, current) = translated_pair(96, 96, 1.35, -0.8);
+        let points = grid(20.0, 76.0, 8.0);
+        let observations = track(&prev, &current, &points, SparseLucasKanadeConfig::default());
+        assert_eq!(observations.len(), points.len());
+        assert_tracked_to(
+            &observations,
+            |p| MotionPoint {
+                x: p.x + 1.35,
+                y: p.y - 0.8,
+            },
+            0.08,
+            2.0,
+        );
+    });
 }
 
 #[test]
@@ -335,33 +337,35 @@ fn opencv_configuration_maps_window_level_and_criteria() {
 
 #[test]
 fn block_matching_recovers_an_integer_translation() {
-    let (prev, current) = translated_pair(64, 48, 3.0, -2.0);
-    let config = DenseBlockMatchingConfig {
-        block_radius: 4,
-        search_radius: 5,
-        stride: 8,
-        ..DenseBlockMatchingConfig::default()
-    };
-    let field = dense_block_matching(&prev, &current, config).expect("field");
-    assert_eq!((field.grid_width, field.grid_height), (8, 6));
-    assert_eq!(field.vectors.len(), 48);
-    assert_eq!(field.costs.len(), 48);
-    // Grid points whose block and search stay inside the frame.
-    for gy in 2..4 {
-        for gx in 2..6 {
-            let vector = field.vector(gx, gy).expect("vector");
-            assert_eq!((vector.dx, vector.dy), (3.0, -2.0), "grid ({gx}, {gy})");
-            assert_eq!(
-                vector.start,
-                MotionPoint {
-                    x: (gx * 8) as f32,
-                    y: (gy * 8) as f32
-                }
-            );
-            assert_eq!(field.costs[gy * 8 + gx], 0);
+    crate::accel::conform_scalar(&["eidos.motion.dense_block_matching"], || {
+        let (prev, current) = translated_pair(64, 48, 3.0, -2.0);
+        let config = DenseBlockMatchingConfig {
+            block_radius: 4,
+            search_radius: 5,
+            stride: 8,
+            ..DenseBlockMatchingConfig::default()
+        };
+        let field = dense_block_matching(&prev, &current, config).expect("field");
+        assert_eq!((field.grid_width, field.grid_height), (8, 6));
+        assert_eq!(field.vectors.len(), 48);
+        assert_eq!(field.costs.len(), 48);
+        // Grid points whose block and search stay inside the frame.
+        for gy in 2..4 {
+            for gx in 2..6 {
+                let vector = field.vector(gx, gy).expect("vector");
+                assert_eq!((vector.dx, vector.dy), (3.0, -2.0), "grid ({gx}, {gy})");
+                assert_eq!(
+                    vector.start,
+                    MotionPoint {
+                        x: (gx * 8) as f32,
+                        y: (gy * 8) as f32
+                    }
+                );
+                assert_eq!(field.costs[gy * 8 + gx], 0);
+            }
         }
-    }
-    assert!(field.vector(8, 0).is_none());
+        assert!(field.vector(8, 0).is_none());
+    });
 }
 
 #[test]

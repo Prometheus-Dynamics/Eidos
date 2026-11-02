@@ -88,135 +88,139 @@ fn clahe_exact_8x8_tile_matches_expected_equalization() {
 
 #[test]
 fn clahe_64bin_equalizes_quantized_luma_tiles_in_place() {
-    let mut frame = LumaFrame::from_frame_unchecked(
-        FrameFixture::new(FixtureSize {
-            width: 4,
-            height: 1,
+    crate::accel::conform_scalar(&["eidos.filter.clahe_64bin"], || {
+        let mut frame = LumaFrame::from_frame_unchecked(
+            FrameFixture::new(FixtureSize {
+                width: 4,
+                height: 1,
+            })
+            .stride_padding(1)
+            .build()
+            .expect("frame"),
+        );
+        frame
+            .as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[0, 4, 8, 12]));
+
+        Clahe64::new(ClaheConfig {
+            tile_width: 4,
+            tile_height: 1,
+            clip_limit: 0,
         })
-        .stride_padding(1)
-        .build()
-        .expect("frame"),
-    );
-    frame
-        .as_frame_mut()
-        .visible_rows_mut(0)
-        .expect("rows")
-        .for_each_row_mut(|_, mut row| row.data()[..4].copy_from_slice(&[0, 4, 8, 12]));
+        .apply(LumaInPlaceArgs { frame: &mut frame })
+        .expect("64-bin clahe");
 
-    Clahe64::new(ClaheConfig {
-        tile_width: 4,
-        tile_height: 1,
-        clip_limit: 0,
-    })
-    .apply(LumaInPlaceArgs { frame: &mut frame })
-    .expect("64-bin clahe");
-
-    let plane = frame.as_frame().planes().pop().expect("clahe plane");
-    assert_eq!(&plane.data()[0..4], &[0, 85, 170, 255]);
-    assert_eq!(&plane.data()[4..5], &[0xA5]);
+        let plane = frame.as_frame().planes().pop().expect("clahe plane");
+        assert_eq!(&plane.data()[0..4], &[0, 85, 170, 255]);
+        assert_eq!(&plane.data()[4..5], &[0xA5]);
+    });
 }
 
 #[test]
 fn clahe_matches_oracle_across_bench_fixture_patterns() {
-    let width = 17usize;
-    let height = 10usize;
-    let tile_width = 8usize;
-    let tile_height = 8usize;
-    let clip_limit = 4u32;
-    let size = FixtureSize {
-        width: width as u32,
-        height: height as u32,
-    };
-    let patterns = [
-        (
-            "gradient",
-            FixturePattern::SubpixelGradient {
-                origin: 17,
-                x_step: 3,
-                y_step: 5,
-            },
-        ),
-        (
-            "random",
-            FixturePattern::DeterministicNoise {
-                seed: 0xE1D0_2026,
-                low: 0,
-                high: 255,
-            },
-        ),
-        (
-            "sparse",
-            FixturePattern::CalibrationGrid {
-                rows: 1,
-                cols: 2,
-                spacing: 5,
-                dot_radius: 1,
-                foreground: 255,
-                background: 0,
-            },
-        ),
-        (
-            "dense",
-            FixturePattern::Checkerboard {
-                tile: 3,
-                low: 16,
-                high: 240,
-            },
-        ),
-        (
-            "equal_rows",
-            FixturePattern::SubpixelGradient {
-                origin: 31,
-                x_step: 0,
-                y_step: 7,
-            },
-        ),
-        ("flat", FixturePattern::Solid(127)),
-        (
-            "camera_frame",
-            FixturePattern::HoughLines {
-                value: 220,
-                background: 24,
-            },
-        ),
-    ];
-    let formats = [FixtureFormat::R8, FixtureFormat::Grey];
+    crate::accel::conform_scalar(&["eidos.filter.clahe"], || {
+        let width = 17usize;
+        let height = 10usize;
+        let tile_width = 8usize;
+        let tile_height = 8usize;
+        let clip_limit = 4u32;
+        let size = FixtureSize {
+            width: width as u32,
+            height: height as u32,
+        };
+        let patterns = [
+            (
+                "gradient",
+                FixturePattern::SubpixelGradient {
+                    origin: 17,
+                    x_step: 3,
+                    y_step: 5,
+                },
+            ),
+            (
+                "random",
+                FixturePattern::DeterministicNoise {
+                    seed: 0xE1D0_2026,
+                    low: 0,
+                    high: 255,
+                },
+            ),
+            (
+                "sparse",
+                FixturePattern::CalibrationGrid {
+                    rows: 1,
+                    cols: 2,
+                    spacing: 5,
+                    dot_radius: 1,
+                    foreground: 255,
+                    background: 0,
+                },
+            ),
+            (
+                "dense",
+                FixturePattern::Checkerboard {
+                    tile: 3,
+                    low: 16,
+                    high: 240,
+                },
+            ),
+            (
+                "equal_rows",
+                FixturePattern::SubpixelGradient {
+                    origin: 31,
+                    x_step: 0,
+                    y_step: 7,
+                },
+            ),
+            ("flat", FixturePattern::Solid(127)),
+            (
+                "camera_frame",
+                FixturePattern::HoughLines {
+                    value: 220,
+                    background: 24,
+                },
+            ),
+        ];
+        let formats = [FixtureFormat::R8, FixtureFormat::Grey];
 
-    for (name, pattern) in patterns {
-        for format in formats {
-            let frame = FrameFixture::new(size)
-                .format(format)
-                .stride_padding(3)
-                .pattern(pattern)
-                .build()
-                .expect("frame");
-            let original = visible_luma_bytes(&frame, width, height);
-            let expected = clahe_oracle(
-                &original,
-                width,
-                height,
-                tile_width,
-                tile_height,
-                clip_limit,
-            );
-            let mut frame = LumaFrame::from_frame_unchecked(frame);
+        for (name, pattern) in patterns {
+            for format in formats {
+                let frame = FrameFixture::new(size)
+                    .format(format)
+                    .stride_padding(3)
+                    .pattern(pattern)
+                    .build()
+                    .expect("frame");
+                let original = visible_luma_bytes(&frame, width, height);
+                let expected = clahe_oracle(
+                    &original,
+                    width,
+                    height,
+                    tile_width,
+                    tile_height,
+                    clip_limit,
+                );
+                let mut frame = LumaFrame::from_frame_unchecked(frame);
 
-            Clahe::new(ClaheConfig {
-                tile_width: tile_width as u32,
-                tile_height: tile_height as u32,
-                clip_limit,
-            })
-            .apply(LumaInPlaceArgs { frame: &mut frame })
-            .expect("clahe");
+                Clahe::new(ClaheConfig {
+                    tile_width: tile_width as u32,
+                    tile_height: tile_height as u32,
+                    clip_limit,
+                })
+                .apply(LumaInPlaceArgs { frame: &mut frame })
+                .expect("clahe");
 
-            assert_eq!(
-                visible_luma_bytes(frame.as_frame(), width, height),
-                expected,
-                "{name} {format:?}"
-            );
-            assert_luma_padding(frame.as_frame(), width, height, 0xA5);
+                assert_eq!(
+                    visible_luma_bytes(frame.as_frame(), width, height),
+                    expected,
+                    "{name} {format:?}"
+                );
+                assert_luma_padding(frame.as_frame(), width, height, 0xA5);
+            }
         }
-    }
+    });
 }
 
 #[test]

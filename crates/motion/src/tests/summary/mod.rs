@@ -84,47 +84,49 @@ fn motion_region_handoff_and_lifecycle_defaults_are_available() {
 
 #[test]
 fn motion_regions_match_full_mask_four_connected_oracle() {
-    let mut mask = motion_mask(7, 5, 3);
-    mask.as_frame_mut()
-        .visible_rows_mut(0)
-        .expect("rows")
-        .for_each_row_mut(|y, mut row| {
-            let data = row.data();
-            match y {
-                0 => {
-                    data[0] = 255;
-                    data[1] = 255;
-                    data[5] = 80;
+    crate::accel::conform_scalar(&["eidos.motion.extract_regions"], || {
+        let mut mask = motion_mask(7, 5, 3);
+        mask.as_frame_mut()
+            .visible_rows_mut(0)
+            .expect("rows")
+            .for_each_row_mut(|y, mut row| {
+                let data = row.data();
+                match y {
+                    0 => {
+                        data[0] = 255;
+                        data[1] = 255;
+                        data[5] = 80;
+                    }
+                    1 => {
+                        data[1] = 200;
+                        data[3] = 90;
+                        data[5] = 90;
+                    }
+                    2 => {
+                        data[3] = 120;
+                        data[4] = 120;
+                    }
+                    3 => {
+                        data[0] = 70;
+                        data[4] = 140;
+                    }
+                    4 => {
+                        data[0] = 60;
+                        data[6] = 220;
+                    }
+                    _ => {}
                 }
-                1 => {
-                    data[1] = 200;
-                    data[3] = 90;
-                    data[5] = 90;
-                }
-                2 => {
-                    data[3] = 120;
-                    data[4] = 120;
-                }
-                3 => {
-                    data[0] = 70;
-                    data[4] = 140;
-                }
-                4 => {
-                    data[0] = 60;
-                    data[6] = 220;
-                }
-                _ => {}
-            }
-        });
+            });
 
-    let mut actual = motion_regions(&mask).expect("regions").items;
-    actual.sort_by_key(component_sort_key);
-    let expected = four_connected_motion_components(&mask);
+        let mut actual = motion_regions(&mask).expect("regions").items;
+        actual.sort_by_key(component_sort_key);
+        let expected = four_connected_motion_components(&mask);
 
-    assert_eq!(actual, expected);
+        assert_eq!(actual, expected);
 
-    let plane = mask.as_frame().planes().pop().expect("plane");
-    assert_eq!(&plane.data()[7..10], &[0xA5, 0xA5, 0xA5]);
+        let plane = mask.as_frame().planes().pop().expect("plane");
+        assert_eq!(&plane.data()[7..10], &[0xA5, 0xA5, 0xA5]);
+    });
 }
 
 #[test]

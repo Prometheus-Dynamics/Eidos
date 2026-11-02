@@ -2,47 +2,49 @@ use super::*;
 
 #[test]
 fn suzuki_abe_ccomp_border_following_reports_hole_hierarchy() {
-    let donut = FrameFixture::new(FixtureSize {
-        width: 7,
-        height: 7,
-    })
-    .mask_with_hole(
-        RectI {
-            x: 1,
-            y: 1,
-            width: 5,
-            height: 5,
-        },
-        RectI {
-            x: 3,
-            y: 3,
-            width: 1,
-            height: 1,
-        },
-    )
-    .build_mask()
-    .expect("donut mask");
-    let mut finder = ContourFinder::new(ContourFinderConfig {
-        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
-        ..ContourFinderConfig::default()
+    crate::accel::conform_scalar(&["eidos.contour.suzuki_abe_ccomp_border_following"], || {
+        let donut = FrameFixture::new(FixtureSize {
+            width: 7,
+            height: 7,
+        })
+        .mask_with_hole(
+            RectI {
+                x: 1,
+                y: 1,
+                width: 5,
+                height: 5,
+            },
+            RectI {
+                x: 3,
+                y: 3,
+                width: 1,
+                height: 1,
+            },
+        )
+        .build_mask()
+        .expect("donut mask");
+        let mut finder = ContourFinder::new(ContourFinderConfig {
+            algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+            ..ContourFinderConfig::default()
+        });
+
+        let contours = finder
+            .apply(ContourFinderArgs { mask: &donut })
+            .expect("contours")
+            .clone();
+        let hierarchy = finder.hierarchy().to_vec();
+
+        assert_eq!(contours.items.len(), 2);
+        assert_eq!(hierarchy.len(), 2);
+        assert_eq!(finder.external_indices().collect::<Vec<_>>(), vec![0]);
+        assert_eq!(finder.hole_indices().collect::<Vec<_>>(), vec![1]);
+        assert_eq!(hierarchy[0].parent, None);
+        assert_eq!(hierarchy[0].first_child, Some(1));
+        assert_eq!(hierarchy[1].parent, Some(0));
+        assert!(hierarchy[1].is_hole);
+        assert!(contours.items[0].points.contains(&PointI { x: 1, y: 1 }));
+        assert!(contours.items[1].points.contains(&PointI { x: 3, y: 2 }));
     });
-
-    let contours = finder
-        .apply(ContourFinderArgs { mask: &donut })
-        .expect("contours")
-        .clone();
-    let hierarchy = finder.hierarchy().to_vec();
-
-    assert_eq!(contours.items.len(), 2);
-    assert_eq!(hierarchy.len(), 2);
-    assert_eq!(finder.external_indices().collect::<Vec<_>>(), vec![0]);
-    assert_eq!(finder.hole_indices().collect::<Vec<_>>(), vec![1]);
-    assert_eq!(hierarchy[0].parent, None);
-    assert_eq!(hierarchy[0].first_child, Some(1));
-    assert_eq!(hierarchy[1].parent, Some(0));
-    assert!(hierarchy[1].is_hole);
-    assert!(contours.items[0].points.contains(&PointI { x: 1, y: 1 }));
-    assert!(contours.items[1].points.contains(&PointI { x: 3, y: 2 }));
 }
 
 #[test]
@@ -400,67 +402,72 @@ fn suzuki_abe_ccomp_releases_label_scratch_for_trivial_frames() {
 
 #[test]
 fn suzuki_abe_ccomp_border_following_reuses_scratch_with_stale_empty_rows() {
-    let noisy = FrameFixture::new(FixtureSize {
-        width: 9,
-        height: 7,
-    })
-    .pattern(FixturePattern::Checkerboard {
-        tile: 1,
-        low: 255,
-        high: 0,
-    })
-    .build_mask()
-    .expect("noisy mask");
-    let mut sparse = FrameFixture::new(FixtureSize {
-        width: 9,
-        height: 7,
-    })
-    .build_mask()
-    .expect("sparse mask");
-    sparse
-        .as_frame_mut()
-        .visible_rows_mut(0)
-        .expect("rows")
-        .for_each_row_mut(|y, mut row| {
-            if (3..=4).contains(&y) {
-                row.data()[4..=5].fill(255);
-            }
-        });
-    let mut finder = ContourFinder::new(ContourFinderConfig {
-        algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
-        ..ContourFinderConfig::default()
-    });
+    crate::accel::conform_scalar(
+        &["eidos.contour.suzuki_abe_ccomp_border_following_release_scratch"],
+        || {
+            let noisy = FrameFixture::new(FixtureSize {
+                width: 9,
+                height: 7,
+            })
+            .pattern(FixturePattern::Checkerboard {
+                tile: 1,
+                low: 255,
+                high: 0,
+            })
+            .build_mask()
+            .expect("noisy mask");
+            let mut sparse = FrameFixture::new(FixtureSize {
+                width: 9,
+                height: 7,
+            })
+            .build_mask()
+            .expect("sparse mask");
+            sparse
+                .as_frame_mut()
+                .visible_rows_mut(0)
+                .expect("rows")
+                .for_each_row_mut(|y, mut row| {
+                    if (3..=4).contains(&y) {
+                        row.data()[4..=5].fill(255);
+                    }
+                });
+            let mut finder = ContourFinder::new(ContourFinderConfig {
+                algorithm: ContourTraceAlgorithm::SuzukiAbeCcompBorderFollowing,
+                ..ContourFinderConfig::default()
+            });
 
-    assert!(
-        finder
-            .apply(ContourFinderArgs { mask: &noisy })
-            .expect("noisy contours")
-            .items
-            .len()
-            > 1
-    );
-    let noisy_scratch_capacity = finder.scratch_capacity_bytes();
-    assert!(noisy_scratch_capacity > 0);
-    let contours = finder
-        .apply(ContourFinderArgs { mask: &sparse })
-        .expect("sparse contours")
-        .clone();
-    let sparse_scratch_capacity = finder.scratch_capacity_bytes();
+            assert!(
+                finder
+                    .apply(ContourFinderArgs { mask: &noisy })
+                    .expect("noisy contours")
+                    .items
+                    .len()
+                    > 1
+            );
+            let noisy_scratch_capacity = finder.scratch_capacity_bytes();
+            assert!(noisy_scratch_capacity > 0);
+            let contours = finder
+                .apply(ContourFinderArgs { mask: &sparse })
+                .expect("sparse contours")
+                .clone();
+            let sparse_scratch_capacity = finder.scratch_capacity_bytes();
 
-    assert_eq!(contours.items.len(), 1);
-    assert!(
-        sparse_scratch_capacity >= noisy_scratch_capacity,
-        "ContourFinder should retain caller-owned scratch for reuse instead of shrinking between frames"
-    );
-    let measurements = ContourMeasurer::new().apply(&contours).clone();
-    assert_eq!(
-        measurements.items[0].bounds,
-        RectI {
-            x: 4,
-            y: 3,
-            width: 2,
-            height: 2,
-        }
+            assert_eq!(contours.items.len(), 1);
+            assert!(
+                sparse_scratch_capacity >= noisy_scratch_capacity,
+                "ContourFinder should retain caller-owned scratch for reuse instead of shrinking between frames"
+            );
+            let measurements = ContourMeasurer::new().apply(&contours).clone();
+            assert_eq!(
+                measurements.items[0].bounds,
+                RectI {
+                    x: 4,
+                    y: 3,
+                    width: 2,
+                    height: 2,
+                }
+            );
+        },
     );
 }
 

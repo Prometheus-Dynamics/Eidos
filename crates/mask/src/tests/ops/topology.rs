@@ -150,24 +150,26 @@ fn morphological_reconstruction_reuses_frontier_buffers_between_frames() {
 
 #[test]
 fn morphological_reconstruction_identical_marker_mask_uses_zero_scratch_copy() {
-    let marker = mask_frame(4, 3, 0, &[0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]);
-    let mask = mask_frame(4, 3, 0, &[0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]);
-    let mut dst = mask_frame(4, 3, 0, &[0; 12]);
-    let mut reconstruction = MorphologicalReconstruction::new(Connectivity::Four);
+    crate::accel::conform_scalar(&["eidos.mask.reconstruct_morphology"], || {
+        let marker = mask_frame(4, 3, 0, &[0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]);
+        let mask = mask_frame(4, 3, 0, &[0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]);
+        let mut dst = mask_frame(4, 3, 0, &[0; 12]);
+        let mut reconstruction = MorphologicalReconstruction::new(Connectivity::Four);
 
-    reconstruction
-        .apply(MorphologicalReconstructionArgs {
-            marker: &marker,
-            mask: &mask,
-            dst: &mut dst,
-        })
-        .expect("reconstruction");
+        reconstruction
+            .apply(MorphologicalReconstructionArgs {
+                marker: &marker,
+                mask: &mask,
+                dst: &mut dst,
+            })
+            .expect("reconstruction");
 
-    assert_eq!(
-        visible_mask_bytes(&dst, 4, 3),
-        vec![0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]
-    );
-    assert_eq!(reconstruction.scratch_capacity_bytes(), 0);
+        assert_eq!(
+            visible_mask_bytes(&dst, 4, 3),
+            vec![0, 255, 0, 0, 255, 255, 255, 0, 0, 255, 0, 0]
+        );
+        assert_eq!(reconstruction.scratch_capacity_bytes(), 0);
+    });
 }
 
 #[test]
@@ -503,22 +505,24 @@ fn hole_fill_matches_full_mask_four_connected_oracle() {
 
 #[test]
 fn border_clear_matches_full_mask_four_connected_oracle() {
-    let source = [
-        255, 255, 0, 0, 0, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 255, 255, 255,
-        0, 255, 0, 0, 0, 0, 0,
-    ];
-    let mut mask = mask_frame(6, 5, 2, &source);
+    crate::accel::conform_scalar(&["eidos.mask.clear_border"], || {
+        let source = [
+            255, 255, 0, 0, 0, 255, 0, 255, 0, 255, 255, 0, 0, 255, 0, 0, 255, 0, 0, 0, 255, 255,
+            255, 0, 255, 0, 0, 0, 0, 0,
+        ];
+        let mut mask = mask_frame(6, 5, 2, &source);
 
-    BorderClear::new()
-        .apply(MaskInPlaceArgs { mask: &mut mask })
-        .expect("border clear");
+        BorderClear::new()
+            .apply(MaskInPlaceArgs { mask: &mut mask })
+            .expect("border clear");
 
-    assert_eq!(
-        visible_mask_bytes(&mask, 6, 5),
-        border_clear_oracle(&source, 6, 5)
-    );
-    let plane = mask.as_frame().planes().pop().expect("mask plane");
-    assert_eq!(&plane.data()[38..40], &[0xA5, 0xA5]);
+        assert_eq!(
+            visible_mask_bytes(&mask, 6, 5),
+            border_clear_oracle(&source, 6, 5)
+        );
+        let plane = mask.as_frame().planes().pop().expect("mask plane");
+        assert_eq!(&plane.data()[38..40], &[0xA5, 0xA5]);
+    });
 }
 
 #[test]

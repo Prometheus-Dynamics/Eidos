@@ -223,27 +223,29 @@ fn seeded_flood_fill_roi_rejects_seed_outside_window() {
 
 #[test]
 fn seeded_flood_fill_matches_full_mask_four_connected_oracle() {
-    let source = [
-        255, 255, 0, 0, 255, 0, 0, 255, 0, 255, 255, 0, 255, 0, 0, 0, 255, 0, 255, 255, 0, 255, 0,
-        0, 0, 255, 255, 255, 0, 255,
-    ];
-    let mut mask = mask_frame(6, 5, 2, &source);
-    let (expected, expected_count) = seeded_flood_fill_oracle(&source, 6, 5, 4, 0, 0);
+    crate::accel::conform_scalar(&["eidos.mask.flood_fill_seeded"], || {
+        let source = [
+            255, 255, 0, 0, 255, 0, 0, 255, 0, 255, 255, 0, 255, 0, 0, 0, 255, 0, 255, 255, 0, 255,
+            0, 0, 0, 255, 255, 255, 0, 255,
+        ];
+        let mut mask = mask_frame(6, 5, 2, &source);
+        let (expected, expected_count) = seeded_flood_fill_oracle(&source, 6, 5, 4, 0, 0);
 
-    let filled = SeededFloodFill::new(SeededFloodFillConfig { fill: 0 })
-        .apply(SeededFloodFillArgs {
-            mask: &mut mask,
-            seed_x: 4,
-            seed_y: 0,
-        })
-        .expect("flood fill");
+        let filled = SeededFloodFill::new(SeededFloodFillConfig { fill: 0 })
+            .apply(SeededFloodFillArgs {
+                mask: &mut mask,
+                seed_x: 4,
+                seed_y: 0,
+            })
+            .expect("flood fill");
 
-    assert_eq!(filled, expected_count);
-    assert_eq!(visible_mask_bytes(&mask, 6, 5), expected);
+        assert_eq!(filled, expected_count);
+        assert_eq!(visible_mask_bytes(&mask, 6, 5), expected);
 
-    let plane = mask.as_frame().planes().pop().expect("mask plane");
-    assert_eq!(&plane.data()[6..8], &[0xA5, 0xA5]);
-    assert_eq!(&plane.data()[38..40], &[0xA5, 0xA5]);
+        let plane = mask.as_frame().planes().pop().expect("mask plane");
+        assert_eq!(&plane.data()[6..8], &[0xA5, 0xA5]);
+        assert_eq!(&plane.data()[38..40], &[0xA5, 0xA5]);
+    });
 }
 
 #[test]
@@ -398,71 +400,73 @@ fn flood_fill_copy_paths_use_bitset_visited_scratch() {
 
 #[test]
 fn tolerance_luma_flood_fill_uses_frame_luma_policy() {
-    let frame = FrameFixture::new(FixtureSize {
-        width: 5,
-        height: 1,
-    })
-    .pattern(FixturePattern::HorizontalGradient)
-    .build()
-    .expect("frame");
-    let mut dst = FrameFixture::new(FixtureSize {
-        width: 5,
-        height: 1,
-    })
-    .build_mask()
-    .expect("dst");
-    let mut flood = ToleranceLumaFloodFill::new(LumaFloodFillConfig {
-        tolerance: 1,
-        output: FloodFillOutputMode::Copy,
-    });
-
-    let filled = flood
-        .apply(LumaFloodFillArgs {
-            src: &frame,
-            dst: &mut dst,
-            seed_x: 1,
-            seed_y: 0,
+    crate::accel::conform_scalar(&["eidos.mask.flood_fill_luma_tolerance"], || {
+        let frame = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 1,
         })
-        .expect("luma flood");
+        .pattern(FixturePattern::HorizontalGradient)
+        .build()
+        .expect("frame");
+        let mut dst = FrameFixture::new(FixtureSize {
+            width: 5,
+            height: 1,
+        })
+        .build_mask()
+        .expect("dst");
+        let mut flood = ToleranceLumaFloodFill::new(LumaFloodFillConfig {
+            tolerance: 1,
+            output: FloodFillOutputMode::Copy,
+        });
 
-    assert_eq!(filled, 3);
-    assert_eq!(flood.diagnostics().filled_pixels, 3);
-    assert_eq!(flood.diagnostics().queue_high_water, 1);
-    assert_eq!(
-        dst.as_frame()
-            .visible_rows(0)
-            .unwrap()
-            .row(0)
-            .unwrap()
-            .data(),
-        &[0, 1, 2, 0, 0]
-    );
-    for fourcc in [
-        eidos_core::FourCc::RGGB,
-        eidos_core::FourCc::BGGR,
-        eidos_core::FourCc::GBRG,
-        eidos_core::FourCc::GRBG,
-    ] {
+        let filled = flood
+            .apply(LumaFloodFillArgs {
+                src: &frame,
+                dst: &mut dst,
+                seed_x: 1,
+                seed_y: 0,
+            })
+            .expect("luma flood");
+
+        assert_eq!(filled, 3);
+        assert_eq!(flood.diagnostics().filled_pixels, 3);
+        assert_eq!(flood.diagnostics().queue_high_water, 1);
         assert_eq!(
-            MaskLumaFormatPolicy::for_fourcc(fourcc),
-            MaskLumaFormatPolicy::UnsupportedBayer,
-            "{fourcc:?}"
+            dst.as_frame()
+                .visible_rows(0)
+                .unwrap()
+                .row(0)
+                .unwrap()
+                .data(),
+            &[0, 1, 2, 0, 0]
         );
-    }
-    for fourcc in [
-        eidos_core::FourCc::R16,
-        eidos_core::FourCc::D32F,
-        eidos_core::FourCc::RG48,
-        eidos_core::FourCc::BG48,
-    ] {
+        for fourcc in [
+            eidos_core::FourCc::RGGB,
+            eidos_core::FourCc::BGGR,
+            eidos_core::FourCc::GBRG,
+            eidos_core::FourCc::GRBG,
+        ] {
+            assert_eq!(
+                MaskLumaFormatPolicy::for_fourcc(fourcc),
+                MaskLumaFormatPolicy::UnsupportedBayer,
+                "{fourcc:?}"
+            );
+        }
+        for fourcc in [
+            eidos_core::FourCc::R16,
+            eidos_core::FourCc::D32F,
+            eidos_core::FourCc::RG48,
+            eidos_core::FourCc::BG48,
+        ] {
+            assert_eq!(
+                MaskLumaFormatPolicy::for_fourcc(fourcc),
+                MaskLumaFormatPolicy::UnsupportedHighBitDepth,
+                "{fourcc:?}"
+            );
+        }
         assert_eq!(
-            MaskLumaFormatPolicy::for_fourcc(fourcc),
-            MaskLumaFormatPolicy::UnsupportedHighBitDepth,
-            "{fourcc:?}"
+            MaskLumaFormatPolicy::for_fourcc(eidos_core::FourCc::BGR3),
+            MaskLumaFormatPolicy::SupportedLumaAccess
         );
-    }
-    assert_eq!(
-        MaskLumaFormatPolicy::for_fourcc(eidos_core::FourCc::BGR3),
-        MaskLumaFormatPolicy::SupportedLumaAccess
-    );
+    });
 }
