@@ -9,6 +9,14 @@
 //! counting allocator tallies each graph's allocations per frame on the
 //! test thread (the serial executor runs every node there); in steady
 //! state the two counts must be equal, frame after frame.
+//!
+//! The tests take turns (`one_at_a_time`). This build's Daedalus runtime is
+//! `alloc`-only (see the dev-dependency), so its pool of port buffers is one
+//! process-wide pool behind a `try_lock`, not one per thread: a test ticking
+//! a graph on another thread swapped buffers of other capacities into the
+//! pool, or held its lock so a tick allocated a fresh buffer, and the counts
+//! of either graph moved by one to three on some frames (`cargo test` runs
+//! the tests of this file in parallel).
 #![allow(unsafe_code)]
 
 mod common;
@@ -93,6 +101,15 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
+
+/// Held by each test for its whole run: the Daedalus runtime's port-buffer
+/// pool is shared by every thread in this build (see the module docs).
+fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    // A failed test poisons it; the next one still runs alone.
+    TURN.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 /// Heap allocation calls made by `call` on this thread.
 fn allocations_during(call: impl FnOnce()) -> u64 {
@@ -674,11 +691,7 @@ fn round_trip(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) ->
 /// Allocations per frame over `frames`, after two warm-up passes: a node
 /// alternates between pooled outputs while the graph still holds the last
 /// one, and each pooled output grows to the largest frame it has seen.
-///
-/// Each frame's count is the least of three measured passes: on a loaded
-/// host Daedalus's own per-tick bookkeeping now and then allocates once
-/// more on some tick, in either graph; an allocation in node code would
-/// recur on every pass.
+/// Three measured passes, every frame of each: the counts repeat exactly.
 fn allocations_per_frame(
     host: &mut HostGraph<HandlerRegistry>,
     frames: &[Arc<FrameLease>],
@@ -687,26 +700,21 @@ fn allocations_per_frame(
         round_trip(host, frame);
     }
     let mut detections = 0;
-    let mut least: Vec<u64> = Vec::new();
-    for pass in 0..3 {
-        let counts: Vec<u64> = frames
-            .iter()
-            .chain(frames)
-            .map(|frame| allocations_during(|| detections += round_trip(host, frame)))
-            .collect();
-        if pass == 0 {
-            least = counts;
-        } else {
-            for (least, count) in least.iter_mut().zip(counts) {
-                *least = (*least).min(count);
-            }
-        }
+    let mut counts: Vec<u64> = Vec::new();
+    for _ in 0..3 {
+        counts.extend(
+            frames
+                .iter()
+                .chain(frames)
+                .map(|frame| allocations_during(|| detections += round_trip(host, frame))),
+        );
     }
-    (least, detections / 3)
+    (counts, detections / 3)
 }
 
 #[test]
 fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
+    let _turn = one_at_a_time();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     let frames: Vec<Arc<FrameLease>> = (0..4)
         .map(|index| {
@@ -840,6 +848,7 @@ fn tracked_graph(registry: &PluginRegistry, every: u32) -> HostGraph<HandlerRegi
 
 #[test]
 fn tracked_detector_allocates_nothing_in_eidos_code_per_frame() {
+    let _turn = one_at_a_time();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, then a frame where two leave and the others move
     // (tracks lost and dropped, new tracks on the next full search): every
@@ -929,6 +938,7 @@ fn tracked_group_graph(
 
 #[test]
 fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
+    let _turn = one_at_a_time();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, jumping (recovery windows, losses), and two
     // leaving: the passes cover full searches, tracked frames, recovery
@@ -1048,6 +1058,7 @@ struct ProbePlugin;
 
 #[test]
 fn derived_config_ports_allocate_nothing_per_frame() {
+    let _turn = one_at_a_time();
     let mut registry = PluginRegistry::new();
     registry
         .install(&StyxFramesPlugin::new())
@@ -1183,6 +1194,7 @@ fn tracked_pose_graph(
 /// pose tails), so that difference is not attributed to graph overhead here.
 #[test]
 fn pose_tails_allocate_nothing_per_tick_over_tracked_group() {
+    let _turn = one_at_a_time();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, jumping, and one frame where two leave: full
     // searches, tracked frames and lost tracks all run in the window.
@@ -1231,12 +1243,9 @@ fn pose_tails_allocate_nothing_per_tick_over_tracked_group() {
         round_trip(&mut group_only, frame);
     }
     // Steady state: three passes over the frames, each tick counted in both
-    // graphs; a tick's count is the least of its three. On a loaded host the
-    // Daedalus bookkeeping allocates once more now and then, in either graph;
-    // an allocation in node code recurs on every pass.
+    // graphs; every tick's counts must match.
     let passes = 3;
     let mut detected = 0;
-    let mut least: Vec<(u64, u64)> = Vec::new();
     for pass in 0..passes {
         for (index, frame) in frames.iter().enumerate() {
             let mut found = 0;
@@ -1245,20 +1254,11 @@ fn pose_tails_allocate_nothing_per_tick_over_tracked_group() {
                 round_trip(&mut group_only, frame);
             });
             detected += found;
-            if pass == 0 {
-                least.push((counts, group_counts));
-            } else {
-                let entry = &mut least[index];
-                entry.0 = entry.0.min(counts);
-                entry.1 = entry.1.min(group_counts);
-            }
+            assert_eq!(
+                counts, group_counts,
+                "pass {pass} frame {index}: tick allocations with the pose tails against the tracked group alone"
+            );
         }
-    }
-    for (index, (counts, group_counts)) in least.iter().enumerate() {
-        assert_eq!(
-            counts, group_counts,
-            "frame {index}: tick allocations with the pose tails against the tracked group alone"
-        );
     }
     assert!(
         detected >= 2 * passes * frames.len(),
