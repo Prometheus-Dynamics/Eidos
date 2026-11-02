@@ -7,6 +7,10 @@
 #   scripts/ci-accel.sh OUT_DIR [LANE...]
 #
 # Lanes (default: all):
+#   scalar        host x86_64, the crate's std feature only (the portable
+#                 build: every kernel route falls back to scalar), with
+#                 ACCEL_SCALAR_LANE set so each conform test records its ops
+#                 on the scalar backend
 #   x86           host x86_64, the crate's std/simd/x86 features
 #   aarch64       qemu-aarch64, std,neon,simd
 #   armv7         qemu-arm -cpu cortex-a7, std,neon, built with +neon:
@@ -42,7 +46,7 @@ mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 lanes=("$@")
 if [[ ${#lanes[@]} -eq 0 ]]; then
-    lanes=(x86 aarch64 armv7 a53 a55 rvv128 rvv256 rvv512 gpu render)
+    lanes=(scalar x86 aarch64 armv7 a53 a55 rvv128 rvv256 rvv512 gpu render)
 fi
 accel_rev="$(sed -n 's/^daedalus-accel = .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)"
 
@@ -95,6 +99,13 @@ run() {
         echo "LANE-FAILED $lane $crate" | tee -a "$out/$lane.log"
         fail=$((fail + 1))
     fi
+}
+
+lane_scalar() {
+    export ACCEL_TARGET=x86_64-unknown-linux-gnu ACCEL_RUNNER=native
+    for c in "${crates[@]}"; do
+        ACCEL_SCALAR_LANE=1 run scalar "$c" test --no-default-features --features "$(features_of "$c" std)"
+    done
 }
 
 lane_x86() {
@@ -215,7 +226,7 @@ lane_render() {
 
 for lane in "${lanes[@]}"; do
     case "$lane" in
-        x86 | aarch64 | armv7 | a53 | a55 | gpu | render) : >"$out/$lane.log"; "lane_$lane" ;;
+        scalar | x86 | aarch64 | armv7 | a53 | a55 | gpu | render) : >"$out/$lane.log"; "lane_$lane" ;;
         rvv128 | rvv256 | rvv512) : >"$out/$lane.log"; lane_rvv "${lane#rvv}" ;;
         *) echo "unknown lane $lane" >&2; exit 2 ;;
     esac

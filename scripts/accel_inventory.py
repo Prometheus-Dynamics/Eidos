@@ -535,6 +535,139 @@ def named_test_exists(spec: str, files: dict[str, SourceFile]) -> bool:
     return sf is not None and any(t.name == name for t in sf.tests)
 
 
+def scalar_lane_tests(manifest: dict, op_id: str, files: dict[str, SourceFile]) -> list[str]:
+    """The op's `[op_tests]` pins (every backend's) that build in the scalar lane."""
+    out: list[str] = []
+    for specs in manifest.get("op_tests", {}).get(op_id, {}).values():
+        for spec in specs:
+            path, _, name = spec.rpartition("::")
+            sf = files.get(path)
+            test = next((t for t in sf.tests if t.name == name), None) if sf else None
+            if test and cfgs_hold(test.cfgs, LANES["scalar"][0].with_test()) and spec not in out:
+                out.append(spec)
+    return sorted(out)
+
+
+# ---------------------------------------------------------------- wired
+
+# Function names too generic to stand for a kernel entry.
+GENERIC_FNS = {
+    "new", "run", "has", "get", "set", "len", "from", "into", "load", "store", "available",
+    "default", "fmt", "next", "apply", "call", "main", "with", "map", "is_empty", "clone",
+    "width", "height", "reset", "clear", "push", "finish", "begin", "end", "row", "rows",
+}
+FN_DEF = re.compile(
+    r"^\s*pub(?:\([^)]*\))?\s+(?:const\s+)?(?:unsafe\s+)?(?:extern\s+\"C\"\s+)?fn\s+(\w+)", re.M
+)
+# Backend kernel files (a dispatch call site is outside them).
+BACKEND_FILE = re.compile(r"/(x86|neon|armv7|rvv|gpu|x86_impl|neon_impl|armv7_impl|rvv_impl|avx2|sse2)[./]")
+_CODE: dict[str, str] = {}
+
+
+def code_of(rel: str) -> str:
+    """A source file without its test module (the text after the first `#[cfg(test)]`)."""
+    if rel not in _CODE:
+        text = (CRATES / rel).read_text(errors="ignore")
+        cut = text.find("#[cfg(test)]")
+        _CODE[rel] = text if cut < 0 else text[:cut]
+    return _CODE[rel]
+
+
+def kernel_primary(c: Cell, files: dict[str, SourceFile]) -> str | None:
+    """The cell's kernel file as `registry_rows` names it: the dedicated backend file, else the largest."""
+    srcs = [s.removeprefix("crates/") for s in c.sources if s.removeprefix("crates/") in files]
+    ded = [s for s in srcs if re.search(rf"/({c.backend}|{c.backend}_impl|x86_impl|neon_impl|armv7|rvv)[./]", "/" + s)]
+    return (ded or sorted(srcs, key=lambda s: -files[s].lines) or [None])[0]
+
+
+def call_site(defs: list[str], exclude: str, scope: list[str], op: str, prefer: str) -> tuple[str, str] | None:
+    """The best call of one of `defs` (a kernel file's public functions) in the
+    `scope` files outside `exclude` and the backend kernel files: `(path, call
+    text)`. A call counts when it is qualified by a module (`rvv::f(`) or the
+    function's name shares a word with the op; method calls do not count."""
+    toks = [t for t in op_tokens(op, {}) if len(t) > 3]
+    names = [n for n in set(defs) if len(n) > 3 and n not in GENERIC_FNS and not n.startswith("test")]
+    if not names:
+        return None
+    pat = re.compile(r"(?<![.\w])((?:\w+::)*)(" + "|".join(map(re.escape, sorted(names))) + r")\s*(?:::<[^>()]*>)?\s*\(")
+    best = None
+    for rel in scope:
+        if rel == exclude or BACKEND_FILE.search("/" + rel) or re.search(r"/tests?(/|\.rs$)|_tests?\.rs$", rel):
+            continue
+        text = code_of(rel)
+        for m in pat.finditer(text):
+            if re.search(r"\bfn\s+$", text[max(0, m.start() - 8):m.start()]):
+                continue
+            qual = m.group(1).rstrip(":").split("::")[-1] if m.group(1) else ""
+            if qual and not qual.islower():
+                continue  # a type's associated function, not a kernel module's
+            named = sum(t in m.group(2) for t in toks)
+            if not qual and not named:
+                continue
+            call = f"{qual}::{m.group(2)}" if qual else f"{m.group(2)}("
+            score = 3 * named + sum(t in rel for t in toks) + (2 if qual else 0) + (3 if f"crates/{rel}" == prefer else 0)
+            key = (-score, rel, call)
+            if best is None or key < best:
+                best = key
+    return (f"crates/{best[1]}", best[2]) if best else None
+
+
+def wired_sites(cells: list[Cell], ops: list[dict], files: dict[str, SourceFile], manifest: dict) -> dict[str, list[tuple[str, str]]]:
+    """Each op's call sites for the `wired` column, derived from the code.
+
+    For every CPU SIMD backend with a kernel, the call of one of its kernel
+    file's functions from the dispatch code (the family's files first, then
+    the crate's); an op lists its sites only when every such backend has
+    one. An op with no SIMD kernel lists the call of its public scalar entry
+    (`fn <op>`) from outside its own file, anywhere in the workspace. The
+    manifest's `wired_ops.<op>` (a family key, `[[path, call], ...]`)
+    overrides the derivation."""
+    fams = {f["id"]: f for f in manifest["family"]}
+    by_op: dict[str, list[Cell]] = defaultdict(list)
+    for c in cells:
+        by_op[c.op].append(c)
+    code_files = [rel for rel, sf in files.items() if not sf.is_test and rel.endswith(".rs")]
+    out: dict[str, list[tuple[str, str]]] = {}
+    for o in ops:
+        fam = fams[o["family"]]
+        name = o["id"].split(".", 2)[2]
+        given = fam.get("wired_ops", {}).get(name)
+        if given:
+            out[o["id"]] = [(p, c) for p, c in given]
+            continue
+        crate = o["crate"].removeprefix("eidos-")
+        family = [sf.path for sf in family_files(fam, files, "claims") if sf.path in code_files]
+        in_crate = [rel for rel in code_files if rel.startswith(f"{crate}/src/")]
+        sites: list[tuple[str, str]] = []
+        complete = True
+        for c in by_op[o["id"]]:
+            if c.backend not in CPU_SIMD or c.cell in ("gap", "impossible") or not c.sources:
+                continue
+            primary = kernel_primary(c, files)
+            if primary is None:
+                continue
+            defs = FN_DEF.findall(code_of(primary))
+            site = (call_site(defs, primary, family, name, o["scalar"])
+                    or call_site(defs, primary, in_crate, name, o["scalar"]))
+            if site is None:
+                complete = False
+                break
+            if site not in sites:
+                sites.append(site)
+        if not complete:
+            continue
+        if not sites:
+            home = [rel for rel in in_crate if len(name) > 5 and re.search(rf"\bfn\s+{re.escape(name)}\b", code_of(rel))]
+            for rel in home:
+                site = call_site([name], rel, code_files, name, "")
+                if site:
+                    sites.append(site)
+                    break
+        if sites:
+            out[o["id"]] = sites
+    return out
+
+
 def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
     manifest = load_manifest()
     files = scan_crates()
@@ -642,6 +775,11 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
                     if not named_test_exists(spec, files):
                         errors.append(f"{op_id} on {b}: op_tests test {spec} not found")
                 c.tests = [f"crates/{n}" for n in named] + [f"crates/{n}" for n in pinned]
+                if b == "scalar" and not c.tests:
+                    # The scalar lane runs the op's conform tests in the portable
+                    # build, where every kernel route is scalar: each pinned test
+                    # that builds there records the scalar route against its oracle.
+                    c.tests = [f"crates/{spec}" for spec in scalar_lane_tests(manifest, op_id, files)][:1]
                 c.generic = [f"crates/{t.path}::{t.name}" for t in found
                              if cfgs_hold(t.cfgs, LANES["scalar"][0].with_test()) and COMPARISON.search(t.name)][:1]
                 # Pass needs CI evidence (daedalus_accel::conform records,
@@ -902,6 +1040,9 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
             source = f"crates/{primary.path}" if primary else (c.sources[0] if c.sources else "")
             used.update(c.sources)
             test = test_path(c.tests[0]) if c.tests else ""
+            if not test and c.backend == "scalar":
+                kernels.append(f"    Kernel::missing({rust_str(op)}, {backend}, Status::Gap(\"no conform test of this op ([op_tests]) builds in the scalar lane\")),")
+                continue
             if not test:
                 kernels.append(f"    Kernel::missing({rust_str(op)}, {backend}, Status::Gap(\"kernel exists ({source}) but no test checks it against scalar\")),")
                 continue
@@ -1014,12 +1155,17 @@ def render_tables(cells: list[Cell], ops: list[dict], files: dict[str, SourceFil
             reason = f"dispatch or helper code of {fam['id']}; its kernels are registered under the family's ops"
         exempt.append(f"    Exempt {{ path: {rust_str(rel)}, reason: {rust_str(reason)} }},")
     fams = {f["id"]: f for f in manifest["family"]}
+    wired = wired_sites(cells, ops, files, manifest)
     op_lines = []
     for o in ops:
         name = o["id"].split(".", 2)[2]
         expr = f"Op::new({rust_str(o['id'])}, {rust_str(o['summary'])}, {rust_str(o['scalar'])})"
         if name in NOT_PER_ELEMENT:
             expr += ".not_per_element()"
+        sites = wired.get(o["id"])
+        if sites:
+            expr += ".wired_at(&[" + ", ".join(
+                f"CallSite::new({rust_str(p)}, {rust_str(call)})" for p, call in sites) + "])"
         sets = candidate_sets(fams[o["family"]])
         if sets:
             expr += ".could_use(&[" + ", ".join(
@@ -1028,7 +1174,7 @@ def render_tables(cells: list[Cell], ops: list[dict], files: dict[str, SourceFil
     return rustfmt(
         "// @generated by scripts/accel_inventory.py from docs/accel/eidos-ops.toml and the\n"
         "// code; do not edit. Regenerate with `scripts/accel_inventory.py write`.\n\n"
-        "use daedalus_accel::{Backend, Exempt, Ext, Kernel, Op, Status};\n\n"
+        "use daedalus_accel::{Backend, CallSite, Exempt, Ext, Kernel, Op, Status};\n\n"
         f"pub(crate) static OPS: &[Op] = &[\n" + "\n".join(op_lines) + "\n];\n\n"
         f"pub(crate) static KERNELS: &[Kernel] = &[\n" + "\n".join(kernels) + "\n];\n\n"
         f"pub(crate) static EXEMPT: &[Exempt] = &[\n" + "\n".join(exempt) + "\n];\n"
