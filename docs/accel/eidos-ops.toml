@@ -803,23 +803,40 @@ extensions.rvv = ["zbb cpop: census Hamming on 64-bit words (no Zvbb on the C908
 extension_gain = 1
 v3d_today = ["census_transform", "plane_sweep", "sgm_aggregate"]
 crate = "depth"
-summary = "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes"
+summary = "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick"
 claims = [
-  "depth/src/census.rs", "depth/src/sgm.rs", "depth/src/sweep/**", "depth/src/vector.rs",
-  "depth/src/lib.rs",
+  "depth/src/census.rs", "depth/src/sgm.rs", "depth/src/sweep/mod.rs", "depth/src/sweep/spans.rs",
+  "depth/src/vector.rs", "depth/src/lib.rs",
 ]
 tests = ["depth/src/tests/**"]
-ops = ["census_transform", "plane_sweep", "sgm_aggregate", "fill_planes"]
+ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 x86_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 neon_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 armv7_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
-rvv_ops = ["fill_planes"]
-gpu_claims = ["daedalus/src/gpu/sweep.rs", "daedalus/src/gpu/frame_ref.rs", "daedalus/src/gpu/shaders/sweep*.wgsl", "daedalus/src/gpu/shaders/grey_buffer.wgsl", "daedalus/src/gpu/fill.rs", "daedalus/src/gpu/shaders/fill.wgsl"]
-gpu_ops = ["census_transform", "plane_sweep", "sgm_aggregate", "fill_planes"]
+gpu_claims = ["daedalus/src/gpu/sweep.rs", "daedalus/src/gpu/frame_ref.rs", "daedalus/src/gpu/shaders/sweep*.wgsl", "daedalus/src/gpu/shaders/grey_buffer.wgsl"]
+gpu_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.census_transform = [["crates/depth/src/census.rs", "vector::census_distances"]]
 wired_ops.plane_sweep = [["crates/depth/src/sweep/mod.rs", "census_planes("], ["crates/depth/src/sweep/mod.rs", "census_planes_rows("]]
 wired_ops.sgm_aggregate = [["crates/depth/src/sgm.rs", "vector::aggregate_band_rows"]]
+
+[[family]]
+id = "depth.fill"
+# Split from depth.sweep (2026-11-02) so the fill's own kernel files stand for it alone. The sweep's
+# extension candidates (census popcount, cost sums) never applied to the fill: its sums are 16-bit
+# gradient adds with no products (no dotprod form), and its window sums reach 12750 and its plane
+# math is f64, past what fp16 holds exactly. qemu-aarch64, two fills of the synthetic patch: 83.4 M
+# instructions before, 39.3 M scalar rows, 30.5 M NEON rows (docs/depth.md).
+crate = "depth"
+summary = "plane fill of textureless regions: gradient and textureless rows, band gather, RANSAC plane, photometric check"
+claims = ["depth/src/sweep/fill.rs", "depth/src/sweep/fill/**"]
+tests = ["depth/src/tests/**"]
+ops = ["fill_planes"]
+neon_ops = ["fill_planes"]
+rvv_ops = ["fill_planes"]
+gpu_claims = ["daedalus/src/gpu/fill.rs", "daedalus/src/gpu/shaders/fill.wgsl"]
+gpu_ops = ["fill_planes"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.fill_planes = [["crates/daedalus/src/dense.rs", ".begin(&self.half, reference, &job.map)"], ["crates/depth/src/sweep/fill.rs", "rvv::gradient_row("], ["crates/depth/src/sweep/fill.rs", "rvv::textureless_row("]]
 impossible_ext.rvv.zbb = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no packed bit count: the census distances sum one byte per census bit across the vector lanes, SGM aggregation and the plane fill are adds, minima and compares already in the lanes (the word census Hamming of plane_sweep is the Zbb variant)"
 
@@ -1181,6 +1198,7 @@ scalar = ["depth/src/tests/stereo.rs::rectified_fisheye_pair_gives_depth"]
 scalar = ["depth/src/temporal.rs::converges_on_a_steady_depth_and_ignores_one_outlier"]
 
 [op_tests."eidos.depth.fill_planes"]
+neon = ["depth/src/sweep/fill/neon.rs::fill_rows_match_scalar_exactly"]
 rvv = ["depth/src/sweep/fill/rvv.rs::rvv_fill_rows_match_scalar_exactly"]
 scalar = ["depth/src/tests/sweep_directions.rs::fill_recovers_a_textureless_plane"]
 
