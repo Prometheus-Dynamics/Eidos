@@ -12053,7 +12053,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.detectors.tracked_window_masks",
         Backend::Scalar,
         "crates/detectors/src/aruco/tracked.rs",
-        "eidos_detectors::tests/tracked_tag_detector.rs::tracked_frames_report_what_full_search_reports_without_allocating",
+        "eidos_detectors::tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build",
     ),
     Kernel::missing(
         "eidos.detectors.tracked_window_masks",
@@ -12087,10 +12087,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.detectors.tracked_window_masks",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_detectors::tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build",
     ),
     Kernel::missing(
         "eidos.detectors.tracked_window_masks",

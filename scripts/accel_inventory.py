@@ -37,7 +37,9 @@ Which op of a family a backend serves comes from the route telemetry ledger
 from the manifest's `<backend>_ops` lists otherwise, for armv7 from the
 neon cell plus armv7 kernel files in the family, and for rvv from the
 `rvv_ops` list plus, for the other ops, the neon cell and a vector-layer file
-in the family (the layer's RVV lanes run what its NEON lanes run).
+in the family (the layer's RVV lanes run what its NEON lanes run). An op with
+no kernel of its own whose work runs on other families' RVV kernels names
+those families in `rvv_via.<op>`; their RVV files are its sources.
 
 Tests are found the same way, in the family's files and `tests` globs: a test
 compiled only in a backend's build checks that backend; an ungated test whose
@@ -729,7 +731,24 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
             impl: dict[str, bool] = {}
             for b in BACKENDS[1:]:
                 listed = fam.get(f"{b}_ops")
-                if b == "rvv":
+                via = fam.get("rvv_via", {}).get(op) if b == "rvv" else None
+                if via:
+                    # An op with no kernel of its own whose work runs on other
+                    # families' RVV kernels (`rvv_via.<op>`: their ids).
+                    fams = {f["id"]: f for f in manifest["family"]}
+                    via_files = []
+                    for fid in via:
+                        if fid not in fams:
+                            errors.append(f"{op_id}: rvv_via names unknown family {fid}")
+                            continue
+                        via_src = [sf for sf in family_files(fams[fid], files, "claims") if not sf.is_test]
+                        found = [sf for sf in via_src if "rvv" in kernel_backends(sf)]
+                        if not found:
+                            errors.append(f"{op_id}: rvv_via family {fid} has no rvv kernel file")
+                        via_files += found
+                    evidence[b] = evidence[b] + [sf for sf in via_files if sf not in evidence[b]]
+                    impl[b] = bool(via_files)
+                elif b == "rvv":
                     dedicated = listed is not None and op in listed
                     if dedicated and not evidence[b]:
                         errors.append(f"{op_id}: listed in {b}_ops but the family has no {b} kernel file")

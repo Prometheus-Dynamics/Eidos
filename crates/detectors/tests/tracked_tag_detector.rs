@@ -15,8 +15,9 @@ use eidos_aruco::{
 };
 use eidos_core::{BufferPool, FrameLease};
 use eidos_detectors::aruco::{
-    ArucoMaskPrepConfig, CandidateQuadFinderConfig, TagTrackerConfig, TrackedFrameReport,
-    TrackedTagArgs, TrackedTagConfig, TrackedTagDetector, TrackedTagOutput, TrackedTagStages,
+    ArucoMaskPrepConfig, CandidateQuadFinderConfig, TagTrackerConfig, TrackRoi, TrackWindowSearch,
+    TrackedFrameReport, TrackedTagArgs, TrackedTagConfig, TrackedTagDetector, TrackedTagOutput,
+    TrackedTagStages,
 };
 use eidos_test_fixtures::{FixturePattern, FixtureSize, FrameFixture};
 
@@ -322,5 +323,114 @@ fn tracked_frames_report_what_full_search_reports_without_allocating() {
         });
     if !recorded {
         check();
+    }
+}
+
+/// FNV-1a digest of the window search's output on the stream: for every
+/// fourth frame, windows around the visible markers (and one empty
+/// window), with the window mask and with the full search's mask, the
+/// pixels searched and every kept quad's integer corners in order.
+fn window_masks_digest() -> u64 {
+    let pool = BufferPool::lazy(0, FRAMES);
+    let mut window_mask = ArucoMaskPrepConfig::default();
+    window_mask.adaptive.offset = TrackedTagConfig::DEFAULT.window_threshold_offset;
+    let mut search = TrackWindowSearch::new(
+        ArucoMaskPrepConfig::default(),
+        window_mask,
+        CandidateQuadFinderConfig::default(),
+        8,
+    );
+    let mut quads = eidos_aruco::ArucoQuads::default();
+    let mut found = 0usize;
+    let mut digest = 0xcbf2_9ce4_8422_2325u64;
+    let mut eat = |value: u64| {
+        for byte in value.to_le_bytes() {
+            digest = (digest ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    };
+    for index in (0..FRAMES).step_by(4) {
+        let frame = scene(index, &pool);
+        let level = frame.pyramid_level(1).expect("level");
+        let mut windows: Vec<TrackRoi> = (0..4)
+            .filter(|&k| visible(k, index))
+            .map(|k| {
+                let x = (60 + k * 280 + index * 3) as f32;
+                let y = (120 + (k % 2) * 300 + index * 2) as f32;
+                TrackRoi {
+                    x0: x - 20.0,
+                    y0: y - 20.0,
+                    x1: x + 100.0,
+                    y1: y + 100.0,
+                    track: k,
+                }
+            })
+            .collect();
+        windows.push(TrackRoi {
+            x0: 1000.0,
+            y0: 600.0,
+            x1: 1100.0,
+            y1: 700.0,
+            track: 7,
+        });
+        for full_mask in [false, true] {
+            let pixels = search
+                .apply_windows_mask_into(level, &windows, (WIDTH, HEIGHT), full_mask, &mut quads)
+                .expect("window search");
+            eat(pixels);
+            eat(quads.items.len() as u64);
+            found += quads.items.len();
+            for quad in &quads.items {
+                for corner in quad.corners {
+                    eat(u64::from(corner.x as u32) << 32 | u64::from(corner.y as u32));
+                }
+            }
+        }
+    }
+    assert!(found >= 20, "the windows hold the markers: {found} quads");
+    digest
+}
+
+/// The digest the scalar build gives (x86_64, no backend feature).
+const WINDOW_MASKS_DIGEST: u64 = 0x5d0b_93d1_ace8_c806;
+
+/// The window search (the adaptive mean masks and the run quad tracer
+/// over each window) gives the scalar build's output, bit for bit, on
+/// whatever backend this build runs: the scalar lane records it for the
+/// scalar backend, an rvv build with V for RVV.
+#[test]
+fn window_masks_match_the_scalar_build() {
+    let check = || {
+        assert_eq!(
+            window_masks_digest(),
+            WINDOW_MASKS_DIGEST,
+            "{:#x}",
+            window_masks_digest()
+        )
+    };
+    let backend = if std::env::var_os("ACCEL_SCALAR_LANE").is_some() {
+        Some(daedalus_accel::Backend::Scalar)
+    } else if cfg!(all(feature = "rvv", target_arch = "riscv64")) && rvv_available() {
+        Some(daedalus_accel::Backend::Rvv)
+    } else {
+        None
+    };
+    let recorded = backend.is_some_and(|backend| {
+        daedalus_accel::conform("eidos.detectors.tracked_window_masks", backend, || {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(&check)).is_ok()
+        })
+    });
+    if !recorded {
+        check();
+    }
+}
+
+fn rvv_available() -> bool {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        eidos_frame::rvv::available()
+    }
+    #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+    {
+        false
     }
 }

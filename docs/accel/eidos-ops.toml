@@ -21,6 +21,9 @@
 # - `rvv_wide_ops.<op>`: ops of a vector-layer family whose vector form in an
 #   rvv build is `wide` (eidos_frame::row_kernels::simd) rather than the RVV
 #   lanes, with the plan; their rvv cell is a gap until that form is ported;
+# - `rvv_via.<op>`: an op with no kernel of its own whose work runs on other
+#   families' RVV kernels (their ids); those files are its rvv sources, and
+#   its pinned rvv test checks the composed output against the scalar one;
 # - `x86_ops` / `neon_ops` / `armv7_ops`: the same, for families that the
 #   telemetry ledger does not observe;
 # - `gpu_claims`: the GPU host files and shaders (in eidos-daedalus) of the
@@ -747,6 +750,10 @@ crate = "detectors"
 summary = "the tracked tag detector's search windows: window masks over the level"
 claims = ["detectors/src/aruco/tracked.rs"]
 ops = ["tracked_window_masks"]
+# No kernel of its own: on RVV it runs the mask crate's radius-3 adaptive
+# mean lanes and the run quad tracer's; the cell's evidence is its output
+# against the scalar build's (a pinned digest).
+rvv_via.tracked_window_masks = ["mask.threshold", "contour.runs"]
 wired_ops.tracked_window_masks = [["crates/detectors/src/aruco/tracked.rs", "apply_windows_mask_into("]]
 
 [[family]]
@@ -1817,7 +1824,8 @@ rvv = ["contour/src/tests/run_candidate_quads.rs::rvv_run_quad_tracer_matches_sc
 scalar = ["contour/src/tests/run_candidate_quads.rs::run_outer_contours_match_mask_suzuki_external_contours"]
 
 [op_tests."eidos.detectors.tracked_window_masks"]
-scalar = ["detectors/tests/tracked_tag_detector.rs::tracked_frames_report_what_full_search_reports_without_allocating"]
+rvv = ["detectors/tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build"]
+scalar = ["detectors/tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build", "detectors/tests/tracked_tag_detector.rs::tracked_frames_report_what_full_search_reports_without_allocating"]
 
 [op_tests."eidos.features.response_box_sums"]
 rvv = ["features/src/response/rvv.rs::rvv_row_sum_differences_match_scalar"]

@@ -699,7 +699,7 @@ eidos,eidos.detectors.tracked_window_masks,x86_sse2,gap,no kernel on this backen
 eidos,eidos.detectors.tracked_window_masks,x86_avx2,gap,no kernel on this backend yet,
 eidos,eidos.detectors.tracked_window_masks,neon64,gap,no kernel on this backend yet,
 eidos,eidos.detectors.tracked_window_masks,neon32,gap,no kernel on this backend yet,
-eidos,eidos.detectors.tracked_window_masks,rvv,gap,no kernel on this backend yet,
+eidos,eidos.detectors.tracked_window_masks,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.detectors.tracked_window_masks,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.detectors.tracked_window_masks,fixed_function,gap,"RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks; owner: daedalus-rga, k230-2d",
 eidos,eidos.detectors.tracked_window_masks,wired,pass,,1 call site(s)
