@@ -109,6 +109,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.mask.threshold_otsu", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
     Op::new("eidos.mask.threshold_triangle", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
     Op::new("eidos.mask.threshold_adaptive_mean", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
+    Op::new("eidos.mask.threshold_adaptive_mean_radius5", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
     Op::new("eidos.mask.threshold_adaptive_mean_radius8", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
     Op::new("eidos.mask.threshold_adaptive_gaussian", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
     Op::new("eidos.mask.threshold_bradley_roth", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
@@ -5859,6 +5860,60 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
     Kernel::missing(
+        "eidos.mask.threshold_adaptive_mean_radius5",
+        Backend::Scalar,
+        Status::Gap(
+            "kernel exists (crates/mask/src/threshold/adaptive/adaptive_mean.rs) but no test checks it against scalar",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.mask.threshold_adaptive_mean_radius5",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::implemented(
+        "eidos.mask.threshold_adaptive_mean_radius5",
+        Backend::X86Avx2,
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::baseline::adaptive_mean::radius5_compact_rows_match_the_pixel_rule_at_every_width_and_tail",
+    ),
+    Kernel::implemented(
+        "eidos.mask.threshold_adaptive_mean_radius5",
+        Backend::X86Sse2,
+        "crates/mask/src/threshold/baseline/x86_impl/adaptive_gaussian_mean.rs",
+        "eidos_mask::threshold::baseline::adaptive_mean::radius5_compact_rows_match_the_pixel_rule_at_every_width_and_tail",
+    ),
+    Kernel::missing(
+        "eidos.mask.threshold_adaptive_mean_radius5",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::implemented(
+        "eidos.mask.threshold_adaptive_mean_radius5",
+        Backend::Neon64,
+        "crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs",
+        "eidos_mask::threshold::baseline::adaptive_mean::radius5_compact_rows_match_the_pixel_rule_at_every_width_and_tail",
+    ),
+    Kernel::implemented(
+        "eidos.mask.threshold_adaptive_mean_radius5",
+        Backend::Neon32,
+        "crates/mask/src/threshold/baseline/neon_impl/adaptive_mean_bitmask.rs",
+        "eidos_mask::threshold::baseline::adaptive_mean::radius5_compact_rows_match_the_pixel_rule_at_every_width_and_tail",
+    ),
+    Kernel::implemented(
+        "eidos.mask.threshold_adaptive_mean_radius5",
+        Backend::Rvv,
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::threshold::baseline::adaptive_mean::radius5_compact_rows_match_the_pixel_rule_at_every_width_and_tail",
+    ),
+    Kernel::missing(
+        "eidos.mask.threshold_adaptive_mean_radius5",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::missing(
         "eidos.mask.threshold_adaptive_mean_radius8",
         Backend::Scalar,
         Status::Gap(
@@ -8824,10 +8879,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/contour/src/analysis/baseline/geometry_metrics/armv7.rs",
         "eidos_contour::analysis::geometry::armv7::extreme_indices_match_the_scalar_passes",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.contour_area_and_hull",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/contour/src/analysis/baseline/geometry_metrics/rvv.rs",
+        "eidos_contour::analysis::geometry::rvv::extreme_indices_match_the_scalar_passes",
     ),
     Kernel::missing(
         "eidos.contour.contour_area_and_hull",
@@ -11854,6 +11910,10 @@ pub(crate) static KERNELS: &[Kernel] = &[
 pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/contour/src/analysis/geometry/armv7.rs",
+        reason: "dispatch or helper code of contour.analysis; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/contour/src/analysis/geometry/rvv.rs",
         reason: "dispatch or helper code of contour.analysis; its kernels are registered under the family's ops",
     },
     Exempt {

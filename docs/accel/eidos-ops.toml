@@ -260,11 +260,11 @@ claims = [
 rvv_wide_ops.threshold_hysteresis = "hysteresis classification is hand-written x86/NEON rows, scalar elsewhere: write its vector-layer form"
 ops = [
   "threshold", "threshold_otsu", "threshold_triangle", "threshold_adaptive_mean",
-  "threshold_adaptive_mean_radius8", "threshold_adaptive_gaussian", "threshold_bradley_roth",
+  "threshold_adaptive_mean_radius5", "threshold_adaptive_mean_radius8", "threshold_adaptive_gaussian", "threshold_bradley_roth",
   "threshold_sauvola", "threshold_niblack", "threshold_integral_sauvola",
   "threshold_integral_niblack", "threshold_mean_sauvola_cascade", "threshold_hysteresis",
 ]
-rvv_ops = ["threshold_adaptive_mean"]
+rvv_ops = ["threshold_adaptive_mean", "threshold_adaptive_mean_radius5"]
 
 [[family]]
 id = "mask.ops"
@@ -345,7 +345,7 @@ summary = "contour geometry: Douglas-Peucker farthest point, path length, area, 
 claims = ["contour/src/analysis/**"]
 ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and_hull"]
 armv7_ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and_hull"]
-rvv_ops = ["approximate_douglas_peucker", "contour_perimeter"]
+rvv_ops = ["approximate_douglas_peucker", "contour_perimeter", "contour_area_and_hull"]
 plan.gpu = "hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area"
 
 # ---------------------------------------------------------------- draw
@@ -649,6 +649,7 @@ rvv = ["contour/src/analysis/baseline/geometry_metrics/rvv.rs::farthest_matches_
 
 [op_tests."eidos.contour.contour_area_and_hull"]
 armv7 = ["contour/src/analysis/geometry/armv7.rs::extreme_indices_match_the_scalar_passes"]
+rvv = ["contour/src/analysis/geometry/rvv.rs::extreme_indices_match_the_scalar_passes"]
 
 [op_tests."eidos.contour.contour_perimeter"]
 armv7 = ["contour/src/analysis/baseline/geometry_metrics/armv7.rs::path_length_matches_ordered_scalar_sum"]
@@ -1152,6 +1153,12 @@ armv7 = ["mask/src/threshold/baseline/neon_impl/hysteresis_sums.rs::neon_adaptiv
 neon = ["mask/src/threshold/baseline/neon_impl/hysteresis_sums.rs::neon_adaptive_mean_radius3_row_matches_scalar_prefix"]
 rvv = ["mask/src/threshold/baseline/rvv.rs::column_sum_updates_match_scalar", "mask/src/threshold/baseline/rvv.rs::interior_bytes_match_scalar_window_rule", "mask/src/threshold/baseline/rvv.rs::pack_words_match_scalar_bit_pack"]
 x86 = ["mask/src/threshold/baseline/x86_impl/tests.rs::x86_adaptive_mean_radius3_row_matches_scalar_prefix"]
+
+[op_tests."eidos.mask.threshold_adaptive_mean_radius5"]
+armv7 = ["mask/src/threshold/baseline/adaptive_mean/mod.rs::radius5_compact_rows_match_the_pixel_rule_at_every_width_and_tail"]
+neon = ["mask/src/threshold/baseline/adaptive_mean/mod.rs::radius5_compact_rows_match_the_pixel_rule_at_every_width_and_tail"]
+rvv = ["mask/src/threshold/baseline/adaptive_mean/mod.rs::radius5_compact_rows_match_the_pixel_rule_at_every_width_and_tail", "mask/src/threshold/baseline/rvv.rs::radius5_interior_bytes_match_scalar_window_rule"]
+x86 = ["mask/src/threshold/baseline/adaptive_mean/mod.rs::radius5_compact_rows_match_the_pixel_rule_at_every_width_and_tail"]
 
 [op_tests."eidos.mask.threshold_adaptive_mean_radius8"]
 armv7 = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]

@@ -360,6 +360,12 @@ eidos.mask.threshold_adaptive_mean,extension,x86,avx512bw,2,desktop and server x
 eidos.mask.threshold_adaptive_mean,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
 eidos.mask.threshold_adaptive_mean,extension,rvv,zbs,2,K230D (C908),bit sets
 eidos.mask.threshold_adaptive_mean,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mask.threshold_adaptive_mean_radius5,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
+eidos.mask.threshold_adaptive_mean_radius5,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
+eidos.mask.threshold_adaptive_mean_radius5,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
+eidos.mask.threshold_adaptive_mean_radius5,extension,rvv,zbb ctz/clz/cpop,2,K230D (C908),bitmask runs
+eidos.mask.threshold_adaptive_mean_radius5,extension,rvv,zbs,2,K230D (C908),bit sets
+eidos.mask.threshold_adaptive_mean_radius5,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.mask.threshold_adaptive_mean_radius8,extension,neon,dotprod,2,"CM5, RK3588S (A76); RK3566 (A55)",udot for the adaptive window column sums
 eidos.mask.threshold_adaptive_mean_radius8,extension,x86,bmi2 pext/pdep and tzcnt,2,desktop and server x86 (runtime-detected),bitmask run extraction
 eidos.mask.threshold_adaptive_mean_radius8,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),window sums and byte-to-bit packing
