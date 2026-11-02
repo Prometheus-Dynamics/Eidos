@@ -66,7 +66,7 @@
 //!
 //! The node is stateful and not `shareable`: the mapper owns its map.
 
-use eidos_frame::BorrowedLuma;
+use eidos_frame::{BorrowedLuma, RESIDENT_SLOTS, ResidentLuma};
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -1325,6 +1325,9 @@ pub struct MappingState {
     epoch: u64,
     trajectory_ticks: std::collections::VecDeque<(u64, mapping::TrajectoryDelta)>,
     trajectories: OutputPool<MapTrajectory>,
+    /// The frame and its levels copied once into host memory when the CPU
+    /// reads them uncached; read in place otherwise.
+    resident: ResidentLuma,
 }
 
 /// The `trajectory` output: this tick's changes (`delta`, of sequence
@@ -1606,17 +1609,36 @@ fn log_output(
 /// `mapping.live_map`: the live mapper of the frames, with the pose, map
 /// delta, snapshot and timing of each tick.
 /// The frame's attached pyramid levels (companions at levels 1, 2, ...,
-/// finest first), as views for the mapper. The levels stop at the first one
-/// missing.
-fn host_pyramid(frame: &FrameLease) -> Result<Vec<BorrowedLuma<'_>>, NodeError> {
+/// finest first), as views for the mapper: each from `resident` (staged by
+/// [`stage_resident`]). The levels stop at the first one missing.
+fn host_pyramid<'a>(
+    frame: &'a FrameLease,
+    resident: &'a ResidentLuma,
+) -> Result<Vec<BorrowedLuma<'a>>, NodeError> {
     let mut levels = Vec::new();
     for level in 1..=u8::MAX {
         let Some(companion) = frame.pyramid_level(level) else {
             break;
         };
-        levels.push(BorrowedLuma::from_frame(companion).map_err(node_error)?);
+        let read = resident.get(usize::from(level), companion);
+        levels.push(BorrowedLuma::from_frame(read).map_err(node_error)?);
     }
     Ok(levels)
+}
+
+/// Stages the frame (slot 0) and its pyramid levels (slot `level`) in
+/// `resident`: the mapper reads each many times (calibration, LK, corners),
+/// so an uncached one is copied once into host memory; the others are read
+/// in place.
+fn stage_resident(frame: &FrameLease, resident: &mut ResidentLuma) -> Result<(), NodeError> {
+    resident.stage(0, frame).map_err(node_error)?;
+    for level in 1..RESIDENT_SLOTS {
+        let Some(companion) = frame.pyramid_level(level as u8) else {
+            break;
+        };
+        resident.stage(level, companion).map_err(node_error)?;
+    }
+    Ok(())
 }
 
 #[node(
@@ -1677,7 +1699,8 @@ pub fn mapping_live_map(
     let (width, height) = frame_size(&frame);
     let prior = self_cal_prior(calibration.as_ref(), lens, width, height)?;
     let calibration = calibration.filter(CameraCalibration::is_calibrated);
-    let image = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
+    stage_resident(&frame, &mut state.resident)?;
+    let image = BorrowedLuma::from_frame(state.resident.get(0, &frame)).map_err(node_error)?;
     let grey = image;
     let t_ns = frame.meta().timestamp as i64;
     let external = fill_tags(
@@ -1856,8 +1879,9 @@ pub fn mapping_live_map(
     let (frame_width, frame_height) = (grey.width(), grey.height());
     let input = mapping::FrameInput::new(t_ns, grey);
     // The host's half-size levels (the frame's pyramid companions) are read in
-    // place: the mapper builds only the levels the host does not attach.
-    let host_levels = host_pyramid(&frame)?;
+    // place (or from their copies, when uncached): the mapper builds only the
+    // levels the host does not attach.
+    let host_levels = host_pyramid(&frame, &state.resident)?;
     let input = if host_levels.is_empty() {
         input
     } else {

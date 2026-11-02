@@ -878,16 +878,24 @@ fn tracked_detector_allocates_nothing_in_eidos_code_per_frame() {
     shadow
         .install(&ShadowPlugin::new())
         .expect("install shadow");
-    let (counts, detections) = allocations_per_frame(&mut tracked_graph(&eidos, 3), &frames);
-    let (baseline, _) = allocations_per_frame(&mut tracked_graph(&shadow, 3), &frames);
-    assert!(
-        detections >= 2 * frames.len(),
-        "the frames should decode markers, got {detections}"
-    );
-    assert_eq!(
-        counts, baseline,
-        "tracked detector: allocations per frame, Eidos node vs shadow node"
-    );
+    // The same frames over uncached dma-bufs: the node copies the level
+    // into host memory it keeps, so nothing more is allocated.
+    let uncached: Vec<Arc<FrameLease>> = frames
+        .iter()
+        .map(|frame| Arc::new(common::uncached(frame)))
+        .collect();
+    for frames in [&frames, &uncached] {
+        let (counts, detections) = allocations_per_frame(&mut tracked_graph(&eidos, 3), frames);
+        let (baseline, _) = allocations_per_frame(&mut tracked_graph(&shadow, 3), frames);
+        assert!(
+            detections >= 2 * frames.len(),
+            "the frames should decode markers, got {detections}"
+        );
+        assert_eq!(
+            counts, baseline,
+            "tracked detector: allocations per frame, Eidos node vs shadow node"
+        );
+    }
 }
 
 /// The tracked group (its stage nodes) with `config`'s schedule and loss

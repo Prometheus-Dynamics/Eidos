@@ -21,6 +21,7 @@ use eidos_detectors::aruco::{
     TagTrackerConfig, TrackedFrameReport, TrackedTagArgs, TrackedTagConfig, TrackedTagDetector,
     TrackedTagOutput, TrackedTagSlices, TrackedTagStages,
 };
+use eidos_frame::ResidentLuma;
 use eidos_temporal::PredictionMode;
 
 use super::mask::LevelSource;
@@ -747,6 +748,9 @@ pub struct TrackedDetectState {
     report: TrackedFrameReport,
     /// A sliced frame's state between its slices.
     slices: TrackedTagSlices,
+    /// The searched level copied once into host memory when the CPU reads
+    /// it uncached (`CpuAccess::Uncached`); read in place otherwise.
+    resident: ResidentLuma,
 }
 
 impl TrackedDetectState {
@@ -794,6 +798,7 @@ pub fn tracked_detect(
         refined,
         report,
         slices,
+        resident,
     } = state;
     let shape = config.shape();
     // Rebuilt (tracks dropped) only when a parameter other than the
@@ -810,7 +815,13 @@ pub fn tracked_detect(
         .is_some_and(|progress| !progress.is_complete());
     let (frame_width, frame_height) = match frame.pyramid_level(config.pyramid_level) {
         Some(level) if sliced => {
-            *report = detect_sliced(detector, TrackedTagArgs { frame, level }, slices, out)?;
+            *report = detect_sliced(
+                detector,
+                TrackedTagArgs { frame, level },
+                slices,
+                resident,
+                out,
+            )?;
             frame_size(frame)
         }
         _ => {
@@ -822,6 +833,9 @@ pub fn tracked_detect(
                     config.downscale_missing,
                 )
                 .map_err(node_error)?;
+            // The search reads the level many times: an uncached one is
+            // copied once first.
+            let level = resident.resident(0, level).map_err(node_error)?;
             *report = detector
                 .apply_into(TrackedTagArgs { frame, level }, out)
                 .map_err(node_error)?;
@@ -864,14 +878,18 @@ pub fn tracked_detect(
 /// `args.frame` and its level while their rows are still being written:
 /// the detector begins on the frame, takes each slice's rows as they become
 /// final, and finishes once the frame is complete. A frame that fails or
-/// stalls is abandoned.
+/// stalls is abandoned. An uncached level is copied into host memory as its
+/// rows become final, and the detector reads the copy.
 fn detect_sliced(
     detector: &mut TrackedTagDetector,
     args: TrackedTagArgs<'_>,
     slices: &mut TrackedTagSlices,
+    resident: &mut ResidentLuma,
     out: &mut TrackedTagOutput,
 ) -> Result<TrackedFrameReport, NodeError> {
     let Some(progress) = args.frame.progress() else {
+        let level = resident.resident(0, args.level).map_err(node_error)?;
+        let args = TrackedTagArgs { level, ..args };
         return detector.apply_into(args, out).map_err(node_error);
     };
     let heights = (frame_size(args.frame).1, frame_size(args.level).1);
@@ -885,14 +903,33 @@ fn detect_sliced(
                 .map_or(heights.1, |level| level.rows().min(heights.1)),
         )
     };
-    detector.begin_frame(args, slices).map_err(node_error)?;
+    // The level the detector reads: its copy when uncached (filled to the
+    // rows final so far), else the level itself.
+    resident.begin(0, args.level).map_err(node_error)?;
+    fn read<'a>(args: TrackedTagArgs<'a>, resident: &'a ResidentLuma) -> TrackedTagArgs<'a> {
+        TrackedTagArgs {
+            level: resident.get(0, args.level),
+            ..args
+        }
+    }
+    detector
+        .begin_frame(read(args, resident), slices)
+        .map_err(node_error)?;
     let mut ready = (0, 0);
     loop {
         let rows = final_rows();
         if rows != ready {
             ready = rows;
-            if let Err(error) =
-                detector.rows_ready(args, ready.0 as usize, ready.1 as usize, slices)
+            if let Err(error) = resident
+                .copy_rows(0, args.level, ready.1 as usize)
+                .and_then(|()| {
+                    detector.rows_ready(
+                        read(args, resident),
+                        ready.0 as usize,
+                        ready.1 as usize,
+                        slices,
+                    )
+                })
             {
                 detector.abandon(slices);
                 return Err(node_error(error));
@@ -911,5 +948,11 @@ fn detect_sliced(
             }
         }
     }
-    detector.finish(args, slices, out).map_err(node_error)
+    if let Err(error) = resident.copy_rows(0, args.level, usize::MAX) {
+        detector.abandon(slices);
+        return Err(node_error(error));
+    }
+    detector
+        .finish(read(args, resident), slices, out)
+        .map_err(node_error)
 }

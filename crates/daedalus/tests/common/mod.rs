@@ -308,6 +308,47 @@ pub fn with_half_level(frame: FrameLease) -> FrameLease {
     frame.with_box_pyramid(1, 1).expect("pyramid")
 }
 
+/// A dma-buf the CPU maps uncached (`CpuAccess::Uncached`, as Styx reports
+/// an ISP buffer mapped write-combined): its reads give the bytes host
+/// memory would, only slower on a board.
+struct UncachedBacking(Vec<u8>);
+
+impl styx_core::buffer::ExternalBacking for UncachedBacking {
+    fn plane_data(&self, index: usize) -> Option<&[u8]> {
+        (index == 0).then_some(self.0.as_slice())
+    }
+
+    fn residency(&self) -> eidos_core::FrameResidency {
+        eidos_core::FrameResidency::Dmabuf
+    }
+
+    fn cpu_access(&self) -> eidos_core::CpuAccess {
+        eidos_core::CpuAccess::Uncached
+    }
+}
+
+/// `frame` (one plane) and its companions over uncached dma-bufs holding
+/// the same bytes.
+pub fn uncached(frame: &FrameLease) -> FrameLease {
+    let over = |frame: &FrameLease| {
+        let mut meta = frame.meta().clone();
+        meta.residency = None;
+        FrameLease::from_external(
+            meta,
+            frame.layouts(),
+            styx_core::buffer::shared_backing(UncachedBacking(frame.planes()[0].data().to_vec())),
+        )
+    };
+    let mut out = over(frame);
+    for (kind, companion) in frame.companions() {
+        out = out
+            .with_companion(kind, over(companion))
+            .expect("companion");
+    }
+    assert_eq!(out.cpu_access(), eidos_core::CpuAccess::Uncached);
+    out
+}
+
 /// Frame `index` of a 640x400 stream with one distant, dim, oblique 16h5
 /// marker (id 6, cells 2.1 x 3.8 px of 205 and 140 over a background of
 /// 170, 13 x 23 px with a quiet zone of one cell), too thin for the

@@ -51,7 +51,7 @@ unsafe impl GlobalAlloc for CountingAllocator {
 static ALLOCATOR: CountingAllocator = CountingAllocator;
 
 /// Heap allocation calls made by `call` on this thread.
-fn allocations_during<R>(call: impl FnOnce() -> R) -> (u64, R) {
+pub(super) fn allocations_during<R>(call: impl FnOnce() -> R) -> (u64, R) {
     ALLOCATIONS.with(|count| count.set(0));
     COUNTING.with(|counting| counting.set(true));
     let result = call();

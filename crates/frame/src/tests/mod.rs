@@ -17,6 +17,7 @@ mod output_scalar;
 mod packed_color_rows;
 #[cfg(feature = "simd")]
 mod portable_simd;
+mod resident;
 mod roi_chroma;
 mod row_blend_border;
 mod row_core;
@@ -54,6 +55,24 @@ impl ExternalBacking for MappedDmabufBacking {
 
     fn cpu_access(&self) -> CpuAccess {
         CpuAccess::Cached
+    }
+}
+
+/// A dma-buf mapped with `access` (Styx reports a soft-ISP dma-heap lease as
+/// `Cached`, an ISP buffer mapped write-combined as `Uncached`).
+struct DmabufWithAccess(Vec<u8>, CpuAccess);
+
+impl ExternalBacking for DmabufWithAccess {
+    fn plane_data(&self, index: usize) -> Option<&[u8]> {
+        (index == 0).then_some(self.0.as_slice())
+    }
+
+    fn residency(&self) -> FrameResidency {
+        FrameResidency::Dmabuf
+    }
+
+    fn cpu_access(&self) -> CpuAccess {
+        self.1
     }
 }
 

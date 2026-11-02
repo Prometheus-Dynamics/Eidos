@@ -12501,6 +12501,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/frame/src/resident.rs",
+        reason: "backend plumbing (copy-once host copies of uncached frames (ResidentLuma): one sequential pass, 128-byte NEON64 loads, the platform memcpy elsewhere)",
+    },
+    Exempt {
         path: "crates/frame/src/row_kernels/median.rs",
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
     },

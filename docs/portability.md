@@ -193,6 +193,24 @@ let mut dst = eidos_frame::frame_in_region(FourCc::R8, 64, 48, region)?;
 drop(dst); // `out` now holds the result
 ```
 
+**Uncached frames.** Styx reports how fast the CPU reads a frame
+(`FrameLease::cpu_access`): `Cached` for host memory and cached dma-bufs (a
+soft ISP's dma-heap leases), `Uncached` for a buffer mapped uncached or
+write-combined (Rockchip rkisp leases), `None` for one the CPU cannot read,
+which validation refuses (`FrameNotReadable`). A consumer that reads a frame
+more than once copies an uncached one first: `eidos_frame::ResidentLuma`
+copies the luma plane once per frame into a host buffer it keeps (one
+sequential pass of wide loads, 128 bytes a step on NEON64; the platform
+memcpy otherwise), keeping the source's stride, and hands back the frame
+itself for every other access, with no copy. For a frame still being
+written (`FrameLease::progress`), `begin` and `copy_rows` copy the rows as
+they become final. The live nodes stage what they read many times:
+`detectors.tracked_detect` and `calibration.camera` the searched level (L1),
+`mapping.live_map` the frame and its pyramid levels. `dense.map` reads the
+frame once, halving it into its own buffer, so it reads in place. On x86 the
+copy of a 1280x800 frame takes about 23 us and the check on a cached frame
+about 7 ns; the gain on uncached memory is written, untested on board.
+
 **Borrowed luma.** A host that holds a frame it does not own (a Daedalus
 `FrameView` or `SharedFrame` plane, a DMA buffer it mapped) can read the
 luma in place with `eidos_frame::BorrowedLuma`, with no copy and no

@@ -120,6 +120,12 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
   - Done when: every GPU cell passes conformance on lavapipe and V3D, or is impossible with a physical reason.
   - Blocked by: the K230D RAM fit, by order.
 
+- **Uncached frames on Rockchip: copy-once path**
+  - What: `ResidentLuma` copies uncached luma (rkisp leases, `CpuAccess::Uncached`) once per frame for tracked detect, calibration and live_map.
+  - Now: written, untested on board. x86: 23 us per 1280x800 copy, about 7 ns on cached frames. The split tracked stage nodes and the mask nodes still read uncached levels in place.
+  - Done when: a Rockchip run times the copy and the live path on rkisp frames against in-place reads.
+  - Blocked by: **[board: Rockchip]**.
+
 - **GPU backend on Mali**
   - What: the GPU backend on Rockchip's Mali. A Mali device class picks the compute sweep and line aggregation.
   - Why: the Rockchip modules are targets.

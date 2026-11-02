@@ -3397,6 +3397,8 @@ pub fn dense_map_tick(
     state: &mut DenseState,
 ) -> Result<DenseOutputs, NodeError> {
     wait_complete(&frame)?;
+    // Read in place even when the CPU reads the frame uncached: the mapper
+    // reads it once, halving it into its own buffer, which is the one copy.
     let image = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
     let t_ns = frame.meta().timestamp as i64;
 

@@ -25,7 +25,9 @@ use eidos_daedalus::aruco::Dictionary;
 use eidos_daedalus::templates::{
     TrackedDetectorTemplate, TrackingOverrides, ports, tracked_detector_graph,
 };
-use styx_core::buffer::{CompanionKind, ExternalBacking, FrameProgress, FrameProgressRef};
+use styx_core::buffer::{
+    CompanionKind, CpuAccess, ExternalBacking, FrameProgress, FrameProgressRef,
+};
 use styx_core::daedalus::shared_frame_payload;
 
 /// Rows of a frame (and of its level, half as many) in each slice.
@@ -65,9 +67,9 @@ impl GrowingPlane {
     }
 }
 
-/// The backing of one lease of the frame: its plane and its output's
-/// progress.
-struct SlicedBacking(Arc<GrowingPlane>);
+/// The backing of one lease of the frame: its plane, its output's progress
+/// and how the CPU reads it.
+struct SlicedBacking(Arc<GrowingPlane>, CpuAccess);
 
 impl ExternalBacking for SlicedBacking {
     fn plane_data(&self, index: usize) -> Option<&[u8]> {
@@ -80,14 +82,18 @@ impl ExternalBacking for SlicedBacking {
     fn progress(&self) -> Option<FrameProgressRef<'_>> {
         Some(self.0.progress.output(self.0.output))
     }
+
+    fn cpu_access(&self) -> CpuAccess {
+        self.1
+    }
 }
 
-/// A lease of `like` (its meta and layout) over `plane`.
-fn lease(like: &FrameLease, plane: &Arc<GrowingPlane>) -> FrameLease {
+/// A lease of `like` (its meta and layout) over `plane`, read with `access`.
+fn lease(like: &FrameLease, plane: &Arc<GrowingPlane>, access: CpuAccess) -> FrameLease {
     FrameLease::from_external(
         like.meta().clone(),
         like.layouts(),
-        styx_core::buffer::shared_backing(SlicedBacking(Arc::clone(plane))),
+        styx_core::buffer::shared_backing(SlicedBacking(Arc::clone(plane), access)),
     )
 }
 
@@ -100,11 +106,12 @@ fn bytes(frame: &FrameLease) -> Vec<u8> {
 /// garbage, with the writer that fills it. The frame's first slice is
 /// written and published before it is returned. The writer publishes the
 /// rest a slice at a time, `pause` apart, then completes the frame, or with
-/// `fail` fails it halfway.
+/// `fail` fails it halfway. The CPU reads both planes with `access`.
 fn sliced(
     complete: &FrameLease,
     pause: Duration,
     fail: bool,
+    access: CpuAccess,
 ) -> (Arc<FrameLease>, thread::JoinHandle<()>) {
     let level = complete.pyramid_level(1).expect("half level");
     let (frame_bytes, level_bytes) = (bytes(complete), bytes(level));
@@ -117,10 +124,10 @@ fn sliced(
     let progress = Arc::new(FrameProgress::new([0, 0]));
     let frame_plane = GrowingPlane::new(frame_bytes.len(), &progress, 0);
     let level_plane = GrowingPlane::new(level_bytes.len(), &progress, 1);
-    let sliced = lease(complete, &frame_plane)
+    let sliced = lease(complete, &frame_plane, access)
         .with_companion(
             CompanionKind::Pyramid { level: 1 },
-            lease(level, &level_plane),
+            lease(level, &level_plane, access),
         )
         .expect("level companion");
     // Writes and publishes the rows up to `rows` (and half as many level
@@ -214,7 +221,12 @@ fn the_single_node_on_sliced_frames_reports_what_it_reports_for_complete_ones() 
     for index in 0..12 {
         let complete = Arc::new(scene(index));
         let expected = run_graph(&mut whole, &complete);
-        let (frame, writer) = sliced(&complete, Duration::from_micros(300), false);
+        let (frame, writer) = sliced(
+            &complete,
+            Duration::from_micros(300),
+            false,
+            CpuAccess::Cached,
+        );
         let actual = run_graph(&mut sliced_graph, &frame);
         writer.join().expect("writer");
         assert_eq!(actual, expected, "frame {index}");
@@ -232,7 +244,12 @@ fn a_sliced_frame_that_fails_is_an_error_and_the_next_frames_go_on() {
         let complete = Arc::new(scene(index));
         if index == 3 {
             // The failed frame: an error, and the tracks as they were.
-            let (frame, writer) = sliced(&complete, Duration::from_micros(200), true);
+            let (frame, writer) = sliced(
+                &complete,
+                Duration::from_micros(200),
+                true,
+                CpuAccess::Cached,
+            );
             sliced_graph.push_payload(ports::FRAME, shared_frame_payload(frame));
             assert!(sliced_graph.tick().is_err(), "frame {index} failed");
             writer.join().expect("writer");
@@ -240,7 +257,12 @@ fn a_sliced_frame_that_fails_is_an_error_and_the_next_frames_go_on() {
             continue;
         }
         let expected = run_graph(&mut whole, &complete);
-        let (frame, writer) = sliced(&complete, Duration::from_micros(200), false);
+        let (frame, writer) = sliced(
+            &complete,
+            Duration::from_micros(200),
+            false,
+            CpuAccess::Cached,
+        );
         let actual = run_graph(&mut sliced_graph, &frame);
         writer.join().expect("writer");
         assert_eq!(actual, expected, "frame {index}");
@@ -261,9 +283,54 @@ fn the_group_reads_a_sliced_frame_once_it_is_complete() {
     for index in 0..4 {
         let complete = Arc::new(scene(index));
         let expected: Output = run_graph(&mut whole, &complete);
-        let (frame, writer) = sliced(&complete, Duration::from_micros(500), false);
+        let (frame, writer) = sliced(
+            &complete,
+            Duration::from_micros(500),
+            false,
+            CpuAccess::Cached,
+        );
         let actual = run_graph(&mut sliced_graph, &frame);
         writer.join().expect("writer");
         assert_eq!(actual, expected, "frame {index}");
     }
+}
+
+/// Uncached frames (an ISP's buffers mapped write-combined): the single node
+/// copies the level's rows into host memory as they become final and reads
+/// the copy, and reports what it reports for complete host frames; the
+/// group, and the single node on complete uncached frames, read them once
+/// complete and report the same.
+#[test]
+fn uncached_frames_report_what_host_frames_report() {
+    let mut whole = graph(false);
+    let mut sliced_graph = graph(true);
+    let mut complete_graph = graph(true);
+    let mut group = graph(false);
+    let mut found = 0;
+    for index in 0..8 {
+        let complete = Arc::new(scene(index));
+        let expected = run_graph(&mut whole, &complete);
+        let (frame, writer) = sliced(
+            &complete,
+            Duration::from_micros(300),
+            false,
+            CpuAccess::Uncached,
+        );
+        let actual = run_graph(&mut sliced_graph, &frame);
+        writer.join().expect("writer");
+        assert_eq!(actual, expected, "sliced frame {index}");
+        let uncached = Arc::new(common::uncached(&complete));
+        assert_eq!(
+            run_graph(&mut complete_graph, &uncached),
+            expected,
+            "complete frame {index}"
+        );
+        assert_eq!(
+            run_graph(&mut group, &uncached),
+            expected,
+            "group, frame {index}"
+        );
+        found += actual.detections.items.len();
+    }
+    assert_eq!(found, 3 * 8);
 }

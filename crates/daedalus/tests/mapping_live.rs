@@ -199,6 +199,53 @@ fn run(frames: usize, layout: Option<KnownTagPoses>) -> Vec<Tick> {
     run_with(frames, layout, config())
 }
 
+/// The node reads a frame the CPU maps uncached (and its pyramid levels)
+/// through its host copy: poses and deltas are bit for bit those of the
+/// same bytes in host memory.
+#[test]
+fn uncached_frames_map_exactly_as_host_frames() {
+    let run_frames = |uncached: bool| {
+        let mut state = MappingState::default();
+        (0..12)
+            .map(|index| {
+                let host = frame(index);
+                let Ok(host) = Arc::try_unwrap(host) else {
+                    unreachable!("a new frame has one owner")
+                };
+                let host = Arc::new(host.with_box_pyramid(3, 1).expect("pyramid"));
+                let frame = if uncached {
+                    Arc::new(common::uncached(&host))
+                } else {
+                    host
+                };
+                let (pose, delta, ..) = mapping_live_map_impl(
+                    frame,
+                    Some(calibration()),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    config(),
+                    &mut state,
+                )
+                .expect("tick");
+                // The run id is new per run.
+                let delta = MapDelta {
+                    run_id: 0,
+                    ..(*delta).clone()
+                };
+                ((*pose).clone(), delta)
+            })
+            .collect::<Vec<_>>()
+    };
+    let host = run_frames(false);
+    assert!(host.iter().any(|(pose, _)| pose.estimate.is_some()));
+    assert_eq!(run_frames(true), host);
+}
+
 /// A saved map starts a run that poses on its first frame: the run saves on
 /// the rising edge of `save` (once, not on every tick it stays high), and a
 /// new run given the bytes poses from the map's tags with no calibration input.

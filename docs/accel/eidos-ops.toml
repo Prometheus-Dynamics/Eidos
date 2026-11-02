@@ -104,6 +104,14 @@ infrastructure = true
 ops = []
 
 [[family]]
+id = "frame.resident"
+crate = "frame"
+summary = "copy-once host copies of uncached frames (ResidentLuma): one sequential pass, 128-byte NEON64 loads, the platform memcpy elsewhere"
+claims = ["frame/src/resident.rs"]
+infrastructure = true
+ops = []
+
+[[family]]
 id = "frame.row_kernels"
 crate = "frame"
 summary = "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)"

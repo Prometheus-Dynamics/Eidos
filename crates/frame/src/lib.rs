@@ -49,6 +49,7 @@ pub mod catalog;
 pub mod derived_luma;
 mod output;
 mod pixels;
+mod resident;
 #[doc(hidden)]
 pub mod row_execution;
 #[doc(hidden)]
@@ -67,6 +68,7 @@ pub use allocation::*;
 pub use borrowed::*;
 pub use output::*;
 pub use pixels::*;
+pub use resident::*;
 pub use sources::*;
 pub use types::*;
 pub use validation::*;

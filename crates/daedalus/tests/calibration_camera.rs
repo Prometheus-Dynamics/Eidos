@@ -196,3 +196,40 @@ fn the_target_is_a_payload_of_its_key() {
     let payload = Payload::owned(CalibrationTarget::TYPE_KEY, tags());
     assert!(payload.get_ref::<CalibrationTarget>().is_some());
 }
+
+/// A frame the CPU maps uncached (and its half level, which the target is
+/// searched in) is read through a host copy: the views are those of the
+/// same bytes in host memory.
+#[test]
+fn uncached_frames_give_the_views_of_host_frames() {
+    let frames: Vec<FrameLease> = (0..4)
+        .map(|index| {
+            common::with_half_level(common::marker_scene(
+                eidos_aruco::ArucoDictionaryKind::AprilTag36h11,
+                &[1, 2, 3],
+                WIDTH,
+                HEIGHT,
+                index * 3,
+                index as u64 * 33_000_000,
+            ))
+        })
+        .collect();
+    let views = |uncached: bool| {
+        let mut state = CalibrationCameraState::default();
+        frames
+            .iter()
+            .map(|frame| {
+                let frame = if uncached {
+                    common::uncached(frame)
+                } else {
+                    common::uncached(frame).materialize_owned()
+                };
+                let (view, ..) = tick(Arc::new(frame), Some(tags()), None, None, None, &mut state);
+                (*view).clone()
+            })
+            .collect::<Vec<_>>()
+    };
+    let host = views(false);
+    assert!(host.iter().all(|view| view.detected), "{host:?}");
+    assert_eq!(views(true), host);
+}
