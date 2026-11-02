@@ -155,6 +155,42 @@ impl ComputeKernel {
         let mut block = params.to_vec();
         block.resize(self.params_len as usize, 0);
         gpu.queue.write_buffer(&self.params, 0, &block);
+        self.encode(gpu, None, dispatches, reads)
+    }
+
+    /// [`run`](Self::run) with a uniform block per dispatch: `blocks[i]`
+    /// is copied into the uniform block before dispatch `i`, from slot
+    /// `stage` (which no entry binds), in the same submission.
+    pub(crate) fn run_blocks(
+        &mut self,
+        gpu: &GpuDevice,
+        stage: usize,
+        blocks: &[Vec<u8>],
+        dispatches: &[Dispatch],
+        reads: &[(usize, usize)],
+    ) -> Result<Vec<Vec<u8>>, String> {
+        if blocks.len() != dispatches.len() {
+            return Err(format!("{}: a uniform block per dispatch", self.label));
+        }
+        let len = self.params_len as usize;
+        let mut staged = vec![0u8; len * blocks.len()];
+        for (block, at) in blocks.iter().zip(staged.chunks_exact_mut(len)) {
+            debug_assert!(block.len() <= len);
+            at[..block.len()].copy_from_slice(block);
+        }
+        self.write(gpu, stage, &staged)?;
+        self.encode(gpu, Some(stage), dispatches, reads)
+    }
+
+    /// Encodes and submits `dispatches` (each after its uniform block's
+    /// copy from slot `stage`, if any), then reads back `reads`.
+    fn encode(
+        &mut self,
+        gpu: &GpuDevice,
+        stage: Option<usize>,
+        dispatches: &[Dispatch],
+        reads: &[(usize, usize)],
+    ) -> Result<Vec<Vec<u8>>, String> {
         // A validation error (a binding, a buffer too small) is returned
         // rather than logged with an untouched output.
         let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
@@ -163,7 +199,16 @@ impl ComputeKernel {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some(self.label),
             });
-        for dispatch in dispatches {
+        for (i, dispatch) in dispatches.iter().enumerate() {
+            if let Some(stage) = stage {
+                encoder.copy_buffer_to_buffer(
+                    self.slots[stage].storage.buffer(),
+                    i as u64 * self.params_len,
+                    &self.params,
+                    0,
+                    self.params_len,
+                );
+            }
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some(self.label),
                 timestamp_writes: None,

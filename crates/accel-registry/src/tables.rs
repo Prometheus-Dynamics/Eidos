@@ -10724,10 +10724,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/fast/rvv.rs",
         "eidos_features::fast::rvv::rvv_fast_matches_scalar_corners_before_tail",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.fast",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/fast.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.features.good_features",
@@ -10932,10 +10933,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/pyramid/rvv.rs",
         "eidos_features::pyramid::rvv::rvv_feature_pyramid_matches_scalar_blur_row",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.feature_pyramid",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/pyramid.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.features.corner_subpix",
@@ -12413,6 +12415,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/mesh.wgsl",
         reason: "dispatch or helper code of reconstruction.tsdf; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/pyramid.wgsl",
+        reason: "dispatch or helper code of features.detect; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/raycast.wgsl",

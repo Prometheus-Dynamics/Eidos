@@ -604,6 +604,10 @@ claims = [
 ]
 ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums", "response_reach_scan"]
 rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan"]
+# GPU: daedalus/src/gpu (one kernel file per op).
+gpu_claims = ["daedalus/src/gpu/fast.rs", "daedalus/src/gpu/shaders/fast.wgsl", "daedalus/src/gpu/pyramid.rs", "daedalus/src/gpu/shaders/pyramid.wgsl"]
+gpu_ops = ["fast", "feature_pyramid"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]

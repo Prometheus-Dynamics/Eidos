@@ -574,7 +574,6 @@ eidos,eidos.depth.census_transform,x86_avx2+avx512f,gap,could use avx512f; no ke
 eidos,eidos.depth.census_transform,x86_avx2+popcnt,gap,could use popcnt; no kernel,
 eidos,eidos.depth.census_transform,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.depth.census_transform,neon64+dotprod,gap,could use dotprod; no kernel,
-eidos,eidos.depth.census_transform,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.depth.census_transform,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.depth.census_transform,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.depth.census_transform,rvv+zba,gap,could use zba; no kernel,
@@ -621,7 +620,6 @@ eidos,eidos.depth.fill_planes,x86_avx2+avx512f,gap,could use avx512f; no kernel,
 eidos,eidos.depth.fill_planes,x86_avx2+popcnt,gap,could use popcnt; no kernel,
 eidos,eidos.depth.fill_planes,neon64,gap,no kernel on this backend yet,
 eidos,eidos.depth.fill_planes,neon64+dotprod,gap,could use dotprod; no kernel,
-eidos,eidos.depth.fill_planes,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.depth.fill_planes,neon32,gap,no kernel on this backend yet,
 eidos,eidos.depth.fill_planes,rvv,gap,no kernel on this backend yet,
 eidos,eidos.depth.fill_planes,rvv+zba,gap,could use zba; no kernel,
@@ -638,7 +636,6 @@ eidos,eidos.depth.plane_sweep,x86_avx2+avx512f,gap,could use avx512f; no kernel,
 eidos,eidos.depth.plane_sweep,x86_avx2+popcnt,gap,could use popcnt; no kernel,
 eidos,eidos.depth.plane_sweep,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.depth.plane_sweep,neon64+dotprod,gap,could use dotprod; no kernel,
-eidos,eidos.depth.plane_sweep,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.depth.plane_sweep,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.depth.plane_sweep,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.depth.plane_sweep,rvv+zba,gap,could use zba; no kernel,
@@ -665,7 +662,6 @@ eidos,eidos.depth.sgm_aggregate,x86_avx2+avx512f,gap,could use avx512f; no kerne
 eidos,eidos.depth.sgm_aggregate,x86_avx2+popcnt,gap,could use popcnt; no kernel,
 eidos,eidos.depth.sgm_aggregate,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.depth.sgm_aggregate,neon64+dotprod,gap,could use dotprod; no kernel,
-eidos,eidos.depth.sgm_aggregate,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.depth.sgm_aggregate,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.depth.sgm_aggregate,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.depth.sgm_aggregate,rvv+zba,gap,could use zba; no kernel,
@@ -915,7 +911,7 @@ eidos,eidos.features.fast,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.fast,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.fast,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.fast,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.features.fast,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.features.fast,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.fast,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.fast,wired,pass,,1 call site(s)
 eidos,eidos.features.feature_pyramid,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -930,7 +926,7 @@ eidos,eidos.features.feature_pyramid,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.feature_pyramid,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.feature_pyramid,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.feature_pyramid,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.features.feature_pyramid,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.features.feature_pyramid,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.feature_pyramid,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.features.feature_pyramid,wired,pass,,2 call site(s)
 eidos,eidos.features.good_features,scalar,pass,,x86_64-unknown-linux-gnu native

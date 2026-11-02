@@ -29,6 +29,7 @@ use eidos_depth::{
     PlaneSweepConfig, PosedDepth, SemiDenseConfig, SemiDenseFilter, SgbmMode, SgmPaths, StereoBm,
     StereoBmConfig, StereoSgbm, StereoSgbmConfig, SweepView, UpdateReport,
 };
+use eidos_features::{FastConfig, FastDetector, FastType, KeyPoint};
 use eidos_filter::{BorderMode, FrameToFrameArgs, LumaFrame, SpeckleDenoise, SpeckleDenoiseConfig};
 use eidos_frame::{BorrowedLuma, LumaDifferenceMode, PackedChannels};
 use eidos_reconstruction::{
@@ -1980,6 +1981,124 @@ fn source_stats_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> O
     )
 }
 
+/// FAST over every circle, with and without suppression, at two
+/// thresholds.
+fn fast_configs() -> Vec<FastConfig> {
+    let mut out = Vec::new();
+    for kind in [FastType::Type9_16, FastType::Type7_12, FastType::Type5_8] {
+        for nonmax_suppression in [true, false] {
+            for threshold in [10, 40] {
+                out.push(FastConfig {
+                    threshold,
+                    nonmax_suppression,
+                    kind,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Keypoints as values: per config the count, then per point x, y, size,
+/// angle, response and octave.
+fn keypoint_output(sets: impl IntoIterator<Item = Vec<KeyPoint>>) -> Output {
+    let mut out = Vec::new();
+    for points in sets {
+        out.push(points.len() as f32);
+        for p in points {
+            out.extend([p.x, p.y, p.size, p.angle, p.response, p.octave as f32]);
+        }
+    }
+    Output::Floats(out)
+}
+
+fn fast_cpu(input: &Input) -> Output {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    keypoint_output(fast_configs().into_iter().map(|config| {
+        let mut points = Vec::new();
+        FastDetector::new(config)
+            .detect(image, &mut points)
+            .expect("fast");
+        points
+    }))
+}
+
+#[cfg(feature = "gpu")]
+fn fast_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    let mut fast = eidos_daedalus::gpu::GpuFast::new(device).expect("kernel");
+    keypoint_output(fast_configs().into_iter().map(|config| {
+        let mut points = Vec::new();
+        fast.detect(device, image, config, &mut points)
+            .expect("fast");
+        points
+    }))
+}
+
+/// ORB's pyramid (8 levels 1.2 apart, the default 32-pixel border) and a
+/// short steep one with the least border.
+const PYRAMIDS: [(usize, f32, usize); 2] = [(8, 1.2, 32), (3, 2.0, 3)];
+
+fn pyramid_levels(levels: &[eidos_features::PyramidLevel], smoothed: bool) -> Vec<u8> {
+    let mut out = Vec::new();
+    for level in levels {
+        out.extend((level.width as u32).to_le_bytes());
+        out.extend((level.height as u32).to_le_bytes());
+        out.extend(if smoothed {
+            &level.smoothed
+        } else {
+            &level.padded
+        });
+    }
+    out
+}
+
+fn pyramid_cpu_with(input: &Input, smoothed: bool) -> Output {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    let mut out = Vec::new();
+    for (levels, scale, border) in PYRAMIDS {
+        let pyramid = eidos_features::orb_pyramid(image, levels, scale, border);
+        out.extend(pyramid_levels(&pyramid, smoothed));
+    }
+    Output::Bytes(out)
+}
+
+fn pyramid_cpu(input: &Input) -> Output {
+    pyramid_cpu_with(input, false)
+}
+
+fn pyramid_smoothed_cpu(input: &Input) -> Output {
+    pyramid_cpu_with(input, true)
+}
+
+#[cfg(feature = "gpu")]
+fn pyramid_gpu_with(
+    device: &eidos_daedalus::gpu::GpuDevice,
+    input: &Input,
+    smoothed: bool,
+) -> Output {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    let mut kernel = eidos_daedalus::gpu::GpuPyramid::new(device).expect("kernel");
+    let mut out = Vec::new();
+    for (levels, scale, border) in PYRAMIDS {
+        let pyramid = kernel
+            .build(device, image, levels, scale, border)
+            .expect("pyramid");
+        out.extend(pyramid_levels(&pyramid, smoothed));
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn pyramid_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    pyramid_gpu_with(device, input, false)
+}
+
+#[cfg(feature = "gpu")]
+fn pyramid_smoothed_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    pyramid_gpu_with(device, input, true)
+}
+
 /// One plane step of the dense sweep in inverse depth.
 const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 
@@ -2219,6 +2338,39 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", source_stats_gpu)],
     },
     Case {
+        op: "features.fast",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: fast_cpu,
+        cpu: fast_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", fast_gpu)],
+    },
+    Case {
+        op: "features.feature_pyramid",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: pyramid_cpu,
+        cpu: pyramid_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", pyramid_gpu)],
+    },
+    Case {
+        op: "features.feature_pyramid_smoothed",
+        // The Gaussian in f32: a GPU may fuse its multiply-adds, which
+        // moves a pixel at a rounding edge by one level.
+        tolerance: Tolerance::MostlyEqual {
+            fraction: 0.999,
+            close: 0.0,
+            max_abs: 1.0,
+        },
+        inputs: grey_inputs,
+        reference: pyramid_smoothed_cpu,
+        cpu: pyramid_smoothed_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", pyramid_smoothed_gpu)],
+    },
+    Case {
         op: "gpu.invert",
         tolerance: Tolerance::Exact,
         inputs: grey_inputs,
@@ -2403,6 +2555,10 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "depth.stereo_sgbm" => &["eidos.depth.stereo_sgbm"],
         "frame.vector_layer" => &["eidos.frame.vector_layer"],
         "scratch.bitset_row_scan" => &["eidos.scratch.bitset_row_scan"],
+        "features.fast" => &["eidos.features.fast"],
+        "features.feature_pyramid" | "features.feature_pyramid_smoothed" => {
+            &["eidos.features.feature_pyramid"]
+        }
         "frame.luma_threshold_rows" => &["eidos.frame.luma_threshold_rows"],
         "frame.packed_pixel_io_rows" => &["eidos.frame.packed_pixel_io_rows"],
         "frame.color_downscale_rows" => &["eidos.frame.color_downscale_rows"],

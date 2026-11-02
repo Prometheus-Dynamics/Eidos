@@ -230,7 +230,6 @@ impl Pyramid {
 
     /// Smooths every level into the descriptor copy; returns the backend
     /// that wrote most smoothed pixels.
-    #[cfg(test)]
     pub(crate) fn smooth(&mut self, route: Route) -> CvBackendKind {
         self.clear_masks();
         let (output, filter) = (&mut self.output_mask, &mut self.filter_mask);
@@ -371,6 +370,47 @@ impl Pyramid {
             CvBackendKind::Scalar
         }
     }
+}
+
+/// One level of [`orb_pyramid`]: its size, its padded block (`height + 2
+/// border` rows of `width + 2 border` bytes) and the block's smoothed copy
+/// (the padding unsmoothed).
+#[doc(hidden)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PyramidLevel {
+    pub width: usize,
+    pub height: usize,
+    pub padded: Vec<u8>,
+    pub smoothed: Vec<u8>,
+}
+
+/// The ORB scale pyramid of `image` (`levels` levels, `scale_factor`
+/// apart, `border` reflected pixels of padding), every level smoothed
+/// whole: the reference the GPU pyramid is held to (eidos-daedalus
+/// `backend_conformance`).
+#[doc(hidden)]
+pub fn orb_pyramid(
+    image: BorrowedLuma<'_>,
+    levels: usize,
+    scale_factor: f32,
+    border: usize,
+) -> Vec<PyramidLevel> {
+    let mut pyramid = Pyramid::default();
+    pyramid.build(image, levels, scale_factor, border, Route::best());
+    pyramid.smooth(Route::best());
+    pyramid
+        .levels
+        .iter()
+        .map(|level| {
+            let block = level.offset..level.offset + level.stride * (level.height + 2 * border);
+            PyramidLevel {
+                width: level.width,
+                height: level.height,
+                padded: pyramid.data[block.clone()].to_vec(),
+                smoothed: pyramid.smoothed[block].to_vec(),
+            }
+        })
+        .collect()
 }
 
 /// A padded level read with signed coordinates (the padding is `border`

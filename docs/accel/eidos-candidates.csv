@@ -525,7 +525,7 @@ eidos.features.fast,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","Ha
 eidos.features.fast,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares
 eidos.features.fast,extension,x86,bmi2 pext/tzcnt,3,desktop and server x86 (runtime-detected),FAST and NMS candidate masks
 eidos.features.fast,extension,rvv,zbb ctz/cpop,3,K230D (C908),FAST candidate masks
-eidos.features.fast,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.features.fast,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.features.good_features,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",ORB moment sums and rBRIEF pair compares
 eidos.features.good_features,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","Harris/Shi-Tomasi response, if the feature gate allows"
 eidos.features.good_features,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares
@@ -549,7 +549,7 @@ eidos.features.feature_pyramid,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566
 eidos.features.feature_pyramid,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares
 eidos.features.feature_pyramid,extension,x86,bmi2 pext/tzcnt,3,desktop and server x86 (runtime-detected),FAST and NMS candidate masks
 eidos.features.feature_pyramid,extension,rvv,zbb ctz/cpop,3,K230D (C908),FAST candidate masks
-eidos.features.feature_pyramid,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.features.feature_pyramid,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.features.corner_subpix,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",ORB moment sums and rBRIEF pair compares
 eidos.features.corner_subpix,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","Harris/Shi-Tomasi response, if the feature gate allows"
 eidos.features.corner_subpix,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares
