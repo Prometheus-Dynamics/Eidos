@@ -29,7 +29,10 @@ use eidos_depth::{
     PlaneSweepConfig, PosedDepth, SemiDenseConfig, SemiDenseFilter, SgbmMode, SgmPaths, StereoBm,
     StereoBmConfig, StereoSgbm, StereoSgbmConfig, SweepView, UpdateReport,
 };
-use eidos_features::{FastConfig, FastDetector, FastType, KeyPoint};
+use eidos_features::{
+    BinaryDescriptors, Brief, BriefConfig, BruteForceMatcher, CornerSubPix, CornerSubPixConfig,
+    DMatch, FastConfig, FastDetector, FastType, KeyPoint, KnnMatches, Orb, OrbConfig,
+};
 use eidos_filter::{BorderMode, FrameToFrameArgs, LumaFrame, SpeckleDenoise, SpeckleDenoiseConfig};
 use eidos_frame::{BorrowedLuma, LumaDifferenceMode, PackedChannels};
 use eidos_reconstruction::{
@@ -2099,6 +2102,317 @@ fn pyramid_smoothed_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) 
     pyramid_gpu_with(device, input, true)
 }
 
+/// Descriptor sets: `others[0]` the query rows, `others[1]` the train
+/// rows, `others[2][0]` the bytes a row (`width` queries, `height` train
+/// rows). Some queries are train rows with a few bits flipped, and some
+/// train rows repeat, so ties and near ties come up.
+fn match_inputs() -> Vec<Input> {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let mut out = Vec::new();
+    for &(queries, trains, bytes) in &[
+        (0usize, 5usize, 32usize),
+        (3, 0, 32),
+        (1, 1, 32),
+        (37, 53, 32),
+        (200, 300, 32),
+        (64, 90, 8),
+        (50, 70, 61),
+    ] {
+        let mut train: Vec<u8> = (0..trains * bytes).map(|_| next() as u8).collect();
+        for t in (5..trains).step_by(7) {
+            let (a, b) = ((t - 5) * bytes, t * bytes);
+            train.copy_within(a..a + bytes, b);
+        }
+        let mut query = Vec::with_capacity(queries * bytes);
+        for q in 0..queries {
+            if trains > 0 && q % 3 != 0 {
+                let t = (next() as usize) % trains;
+                let mut row = train[t * bytes..(t + 1) * bytes].to_vec();
+                for _ in 0..(next() % 6) {
+                    let bit = (next() as usize) % (bytes * 8);
+                    row[bit / 8] ^= 1 << (bit % 8);
+                }
+                query.extend(row);
+            } else {
+                query.extend((0..bytes).map(|_| next() as u8));
+            }
+        }
+        let mut input = Input::grey(
+            format!("{queries} queries, {trains} train rows of {bytes} bytes"),
+            queries,
+            trains,
+            vec![0; queries * trains],
+        );
+        input.others = vec![query, train, vec![bytes as u8]];
+        out.push(input);
+    }
+    out
+}
+
+fn match_sets(input: &Input) -> (BinaryDescriptors, BinaryDescriptors) {
+    let bytes = usize::from(input.others[2][0]);
+    let rows = |data: &[u8]| {
+        let mut set = BinaryDescriptors::new(bytes);
+        for row in data.chunks_exact(bytes) {
+            set.push_bytes(row).expect("row");
+        }
+        set
+    };
+    (rows(&input.others[0]), rows(&input.others[1]))
+}
+
+const KNN_KS: [usize; 4] = [1, 2, 3, 7];
+
+fn matches_output(sets: impl IntoIterator<Item = Vec<DMatch>>) -> Output {
+    let mut out = Vec::new();
+    for set in sets {
+        out.push(set.len() as f32);
+        for m in set {
+            out.extend([m.query_index as f32, m.train_index as f32, m.distance]);
+        }
+    }
+    Output::Floats(out)
+}
+
+fn knn_flat(knn: &KnnMatches) -> Vec<DMatch> {
+    let mut out = Vec::new();
+    for q in 0..knn.len() {
+        out.push(DMatch {
+            query_index: u32::MAX,
+            train_index: knn.of(q).len() as u32,
+            distance: 0.0,
+        });
+        out.extend_from_slice(knn.of(q));
+    }
+    out
+}
+
+fn match_cpu(input: &Input) -> Output {
+    let (query, train) = match_sets(input);
+    let mut sets = Vec::new();
+    for cross_check in [false, true] {
+        let mut out = Vec::new();
+        BruteForceMatcher::new(cross_check)
+            .match_hamming(&query, &train, &mut out)
+            .expect("match");
+        sets.push(out);
+    }
+    for k in KNN_KS {
+        let mut knn = KnnMatches::default();
+        BruteForceMatcher::new(false)
+            .knn_match_hamming(&query, &train, k, &mut knn)
+            .expect("knn");
+        sets.push(knn_flat(&knn));
+    }
+    matches_output(sets)
+}
+
+#[cfg(feature = "gpu")]
+fn match_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let (query, train) = match_sets(input);
+    let mut matcher = eidos_daedalus::gpu::GpuMatcher::new(device).expect("kernel");
+    let mut sets = Vec::new();
+    for cross_check in [false, true] {
+        let mut out = Vec::new();
+        matcher
+            .match_hamming(device, &query, &train, cross_check, &mut out)
+            .expect("match");
+        sets.push(out);
+    }
+    for k in KNN_KS {
+        let mut knn = KnnMatches::default();
+        matcher
+            .knn_match_hamming(device, &query, &train, k, &mut knn)
+            .expect("knn");
+        sets.push(knn_flat(&knn));
+    }
+    matches_output(sets)
+}
+
+/// Keypoints to describe: FAST corners of the input (at most 400), with
+/// octaves 0..4 and assorted angles for ORB.
+fn describe_keypoints(input: &Input) -> Vec<KeyPoint> {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    let mut points = Vec::new();
+    FastDetector::new(FastConfig::default())
+        .detect(image, &mut points)
+        .expect("fast");
+    points.truncate(400);
+    for (i, p) in points.iter_mut().enumerate() {
+        p.octave = (i % 4) as i32;
+        p.angle = (i * 37 % 360) as f32 + 0.25 * (i % 4) as f32;
+        if i % 5 == 0 {
+            p.x += 0.5;
+        }
+    }
+    points
+}
+
+fn descriptor_output(keypoints: &[KeyPoint], descriptors: &BinaryDescriptors, out: &mut Vec<u8>) {
+    out.extend((keypoints.len() as u32).to_le_bytes());
+    for p in keypoints {
+        out.extend(p.x.to_le_bytes());
+        out.extend(p.y.to_le_bytes());
+        out.extend(p.octave.to_le_bytes());
+    }
+    let mut row = vec![0u8; descriptors.bytes_per_row()];
+    for i in 0..descriptors.len() {
+        descriptors.row_bytes(i, &mut row);
+        out.extend_from_slice(&row);
+    }
+}
+
+const BRIEF_PATCHES: [u32; 2] = [31, 17];
+
+fn brief_cpu(input: &Input) -> Output {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    let mut out = Vec::new();
+    for patch_size in BRIEF_PATCHES {
+        let mut keypoints = describe_keypoints(input);
+        let mut descriptors = BinaryDescriptors::default();
+        Brief::new(BriefConfig { patch_size })
+            .compute(image, &mut keypoints, &mut descriptors)
+            .expect("brief");
+        descriptor_output(&keypoints, &descriptors, &mut out);
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn brief_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    let mut kernel = eidos_daedalus::gpu::GpuPyramid::new(device).expect("kernel");
+    let mut out = Vec::new();
+    for patch_size in BRIEF_PATCHES {
+        let mut keypoints = describe_keypoints(input);
+        let mut descriptors = BinaryDescriptors::default();
+        kernel
+            .brief(device, image, patch_size, &mut keypoints, &mut descriptors)
+            .expect("brief");
+        descriptor_output(&keypoints, &descriptors, &mut out);
+    }
+    Output::Bytes(out)
+}
+
+/// ORB's defaults, and a smaller patch on a steeper pyramid.
+fn orb_configs() -> [OrbConfig; 2] {
+    [
+        OrbConfig::default(),
+        OrbConfig {
+            scale_factor: 1.5,
+            n_levels: 4,
+            edge_threshold: 12,
+            patch_size: 21,
+            ..OrbConfig::default()
+        },
+    ]
+}
+
+fn orb_cpu(input: &Input) -> Output {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    let mut out = Vec::new();
+    for config in orb_configs() {
+        let mut keypoints = describe_keypoints(input);
+        let mut descriptors = BinaryDescriptors::default();
+        Orb::new(config)
+            .compute(image, &mut keypoints, &mut descriptors)
+            .expect("orb");
+        descriptor_output(&keypoints, &descriptors, &mut out);
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn orb_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    let mut kernel = eidos_daedalus::gpu::GpuPyramid::new(device).expect("kernel");
+    let mut out = Vec::new();
+    for config in orb_configs() {
+        let mut keypoints = describe_keypoints(input);
+        let mut descriptors = BinaryDescriptors::default();
+        kernel
+            .orb_compute(device, image, config, &mut keypoints, &mut descriptors)
+            .expect("orb");
+        descriptor_output(&keypoints, &descriptors, &mut out);
+    }
+    Output::Bytes(out)
+}
+
+/// Corners to refine: FAST corners of the scene (at most 300), nudged off
+/// the pixel grid.
+fn subpix_corners(input: &Input) -> Vec<KeyPoint> {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    let mut points = Vec::new();
+    FastDetector::new(FastConfig {
+        threshold: 8,
+        ..FastConfig::default()
+    })
+    .detect(image, &mut points)
+    .expect("fast");
+    points.truncate(300);
+    for (i, p) in points.iter_mut().enumerate() {
+        p.x += 0.1 * (i % 7) as f32 - 0.3;
+        p.y -= 0.1 * (i % 5) as f32 - 0.2;
+    }
+    points
+}
+
+fn subpix_configs() -> [CornerSubPixConfig; 3] {
+    [
+        CornerSubPixConfig::default(),
+        CornerSubPixConfig {
+            half_window: (3, 4),
+            zero_zone: Some((1, 1)),
+            max_iterations: Some(100),
+            epsilon: None,
+        },
+        CornerSubPixConfig {
+            half_window: (7, 7),
+            zero_zone: None,
+            max_iterations: Some(5),
+            epsilon: Some(0.01),
+        },
+    ]
+}
+
+fn subpix_output(sets: impl IntoIterator<Item = Vec<KeyPoint>>) -> Output {
+    Output::Floats(
+        sets.into_iter()
+            .flat_map(|set| set.into_iter().flat_map(|p| [p.x, p.y]))
+            .collect(),
+    )
+}
+
+fn subpix_cpu(input: &Input) -> Output {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    subpix_output(subpix_configs().into_iter().map(|config| {
+        let mut corners = subpix_corners(input);
+        CornerSubPix::new(config)
+            .refine(image, &mut corners)
+            .expect("refine");
+        corners
+    }))
+}
+
+#[cfg(feature = "gpu")]
+fn subpix_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let image = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("image");
+    let mut kernel = eidos_daedalus::gpu::GpuCornerSubPix::new(device).expect("kernel");
+    subpix_output(subpix_configs().into_iter().map(|config| {
+        let mut corners = subpix_corners(input);
+        kernel
+            .refine(device, image, config, &mut corners)
+            .expect("refine");
+        corners
+    }))
+}
+
 /// One plane step of the dense sweep in inverse depth.
 const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 
@@ -2371,6 +2685,49 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", pyramid_smoothed_gpu)],
     },
     Case {
+        op: "features.match",
+        tolerance: Tolerance::Exact,
+        inputs: match_inputs,
+        reference: match_cpu,
+        cpu: match_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", match_gpu)],
+    },
+    Case {
+        op: "features.brief",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: brief_cpu,
+        cpu: brief_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", brief_gpu)],
+    },
+    Case {
+        op: "features.orb",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: orb_cpu,
+        cpu: orb_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", orb_gpu)],
+    },
+    Case {
+        op: "features.corner_subpix",
+        // f32 sums where the CPU's are f64: positions within a thousandth
+        // of a pixel; a corner at an iteration's stopping limit stops a step
+        // apart.
+        tolerance: Tolerance::MostlyEqual {
+            fraction: 0.99,
+            close: 1.0e-3,
+            max_abs: 16.0,
+        },
+        inputs: sweep_inputs,
+        reference: subpix_cpu,
+        cpu: subpix_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", subpix_gpu)],
+    },
+    Case {
         op: "gpu.invert",
         tolerance: Tolerance::Exact,
         inputs: grey_inputs,
@@ -2556,6 +2913,10 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "frame.vector_layer" => &["eidos.frame.vector_layer"],
         "scratch.bitset_row_scan" => &["eidos.scratch.bitset_row_scan"],
         "features.fast" => &["eidos.features.fast"],
+        "features.match" => &["eidos.features.match"],
+        "features.corner_subpix" => &["eidos.features.corner_subpix"],
+        "features.brief" => &["eidos.features.brief"],
+        "features.orb" => &["eidos.features.orb"],
         "features.feature_pyramid" | "features.feature_pyramid_smoothed" => {
             &["eidos.features.feature_pyramid"]
         }

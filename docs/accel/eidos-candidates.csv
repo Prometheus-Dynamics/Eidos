@@ -537,13 +537,13 @@ eidos.features.orb,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","Har
 eidos.features.orb,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares
 eidos.features.orb,extension,x86,bmi2 pext/tzcnt,3,desktop and server x86 (runtime-detected),FAST and NMS candidate masks
 eidos.features.orb,extension,rvv,zbb ctz/cpop,3,K230D (C908),FAST candidate masks
-eidos.features.orb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.features.orb,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.features.brief,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",ORB moment sums and rBRIEF pair compares
 eidos.features.brief,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","Harris/Shi-Tomasi response, if the feature gate allows"
 eidos.features.brief,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares
 eidos.features.brief,extension,x86,bmi2 pext/tzcnt,3,desktop and server x86 (runtime-detected),FAST and NMS candidate masks
 eidos.features.brief,extension,rvv,zbb ctz/cpop,3,K230D (C908),FAST candidate masks
-eidos.features.brief,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.features.brief,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.features.feature_pyramid,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",ORB moment sums and rBRIEF pair compares
 eidos.features.feature_pyramid,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","Harris/Shi-Tomasi response, if the feature gate allows"
 eidos.features.feature_pyramid,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares
@@ -555,7 +555,7 @@ eidos.features.corner_subpix,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (
 eidos.features.corner_subpix,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares
 eidos.features.corner_subpix,extension,x86,bmi2 pext/tzcnt,3,desktop and server x86 (runtime-detected),FAST and NMS candidate masks
 eidos.features.corner_subpix,extension,rvv,zbb ctz/cpop,3,K230D (C908),FAST candidate masks
-eidos.features.corner_subpix,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.features.corner_subpix,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.features.response_box_sums,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",ORB moment sums and rBRIEF pair compares
 eidos.features.response_box_sums,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","Harris/Shi-Tomasi response, if the feature gate allows"
 eidos.features.response_box_sums,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares
@@ -572,7 +572,7 @@ eidos.features.match,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)"
 eidos.features.match,extension,x86,avx512 VPOPCNTDQ,1,desktop and server x86 (runtime-detected),Hamming
 eidos.features.match,extension,x86,popcnt,1,desktop and server x86 (runtime-detected),
 eidos.features.match,extension,rvv,zbb cpop,1,K230D (C908),Hamming on 64-bit words
-eidos.features.match,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.features.match,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.depth.census_transform,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)","udot against ones over the census CNT popcounts (lost on qemu: 7.0 instr/pair against 6.1, see the comment above)"
 eidos.depth.census_transform,extension,neon,"5x5 cost box sums with dotprod, and fp16 half-precision costs, if the depth gate allows",1,,
 eidos.depth.census_transform,extension,x86,avx512 VPOPCNTDQ/BITALG,1,desktop and server x86 (runtime-detected),census Hamming

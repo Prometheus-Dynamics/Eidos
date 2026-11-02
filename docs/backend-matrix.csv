@@ -881,7 +881,7 @@ eidos,eidos.features.brief,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.brief,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.brief,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.brief,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.features.brief,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.features.brief,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.brief,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.brief,wired,pass,,1 call site(s)
 eidos,eidos.features.corner_subpix,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -896,7 +896,7 @@ eidos,eidos.features.corner_subpix,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.corner_subpix,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.corner_subpix,rvv,gap,no kernel on this backend yet,
 eidos,eidos.features.corner_subpix,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.features.corner_subpix,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.features.corner_subpix,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.corner_subpix,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.corner_subpix,wired,pass,,1 call site(s)
 eidos,eidos.features.fast,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -957,7 +957,7 @@ eidos,eidos.features.match,neon64+dotprod[a55],pass,,a55: aarch64-unknown-linux-
 eidos,eidos.features.match,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.match,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.match,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.features.match,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.features.match,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.match,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.match,wired,pass,,1 call site(s)
 eidos,eidos.features.orb,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -972,7 +972,7 @@ eidos,eidos.features.orb,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.orb,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.orb,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.orb,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.features.orb,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.features.orb,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.orb,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.orb,wired,pass,,1 call site(s)
 eidos,eidos.features.response_box_sums,scalar,pass,,x86_64-unknown-linux-gnu native

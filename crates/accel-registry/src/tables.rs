@@ -10829,10 +10829,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/orb/rvv.rs",
         "eidos_features::orb::rvv::rvv_orb_matches_scalar_harris_sums",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.orb",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/pyramid.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.features.brief",
@@ -10881,10 +10882,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/orb/rvv.rs",
         "eidos_features::orb::rvv::rvv_brief_matches_scalar_words",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.brief",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/pyramid.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.features.feature_pyramid",
@@ -10982,10 +10984,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Rvv,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.corner_subpix",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/subpix.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.features.response_box_sums",
@@ -11143,10 +11146,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/distance/rvv.rs",
         "eidos_features::distance::rvv::rvv_hamming_matches_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.match",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/matcher.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.depth.census_transform",
@@ -12411,6 +12415,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/lanes_check.wgsl",
         reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/match.wgsl",
+        reason: "dispatch or helper code of features.match; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/mesh.wgsl",

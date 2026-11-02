@@ -371,6 +371,31 @@ fn pyramid_border(config: OrbConfig) -> usize {
     (config.edge_threshold as usize).max(desc_patch.max(HARRIS_BLOCK_SIZE / 2)) + 1
 }
 
+/// ORB's test pattern for `patch_size` (OpenCV's learned pattern at 31,
+/// its seeded random one otherwise): test `t` compares `(x0, y0)` with
+/// `(x1, y1)`. With [`orb_pyramid_border`] and [`orb_validate`], what a GPU
+/// form of [`Orb::compute`] and [`crate::Brief`] needs (eidos-daedalus).
+#[doc(hidden)]
+pub fn orb_test_pattern(patch_size: u32) -> Vec<[i8; 4]> {
+    if patch_size == 31 {
+        ORB_PATTERN_31.to_vec()
+    } else {
+        random_pattern(patch_size as i32)
+    }
+}
+
+/// The padding of [`Orb`]'s pyramid for `config`.
+#[doc(hidden)]
+pub fn orb_pyramid_border(config: OrbConfig) -> usize {
+    pyramid_border(config)
+}
+
+/// [`Orb`]'s check of `config`.
+#[doc(hidden)]
+pub fn orb_validate(config: OrbConfig) -> EidosResult<()> {
+    validate(config)
+}
+
 /// `KeyPointsFilter::runByImageBorder`.
 pub(crate) fn run_by_image_border(
     keypoints: &mut Vec<KeyPoint>,

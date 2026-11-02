@@ -58,6 +58,8 @@ pub(crate) use image::grey_dimensions;
 pub use matcher::{BruteForceMatcher, KnnMatches, ratio_test};
 pub use orb::{ORB_DESCRIPTOR_BYTES, Orb, OrbConfig, OrbScore};
 #[doc(hidden)]
+pub use orb::{orb_pyramid_border, orb_test_pattern, orb_validate};
+#[doc(hidden)]
 pub use pyramid::{PyramidLevel, orb_pyramid};
 pub use response::{CornerMeasure, MAX_BLOCK_SIZE, corner_harris, corner_min_eigen_val};
 pub use subpix::{CornerSubPix, CornerSubPixConfig, MAX_SUBPIX_ITERATIONS};

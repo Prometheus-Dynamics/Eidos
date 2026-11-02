@@ -8,7 +8,11 @@
 //
 // Slots (binding = slot + 1): 0 the image (level 0, tight), 1 the padded
 // levels (each block 4-byte aligned), 2 their smoothed copies, 3 the resize
-// tables (per destination index: source offset, weight of the next).
+// tables (per destination index: source offset, weight of the next), 4 the
+// staged uniform blocks, 5 the levels (smoothed origin, stride), 6 the
+// keypoints to describe (level, column, row, cos and sin bits, 3 unused),
+// 7 the test points (x, y; test t compares points 2t and 2t + 1), 8 the
+// descriptors (8 words a keypoint, test 32 w + i at bit i of word w).
 
 struct Params {
     // width, height, stride, block start (bytes)
@@ -24,6 +28,10 @@ struct Params {
 @group(0) @binding(2) var<storage, read_write> data: array<u32>;
 @group(0) @binding(3) var<storage, read_write> smoothed: array<u32>;
 @group(0) @binding(4) var<storage, read> tables: array<vec2<u32>>;
+@group(0) @binding(6) var<storage, read> levels: array<vec2<u32>>;
+@group(0) @binding(7) var<storage, read> keypoints: array<u32>;
+@group(0) @binding(8) var<storage, read> pattern: array<vec2<i32>>;
+@group(0) @binding(9) var<storage, read_write> descriptors: array<u32>;
 
 fn image_byte(i: u32) -> u32 {
     return (image[i >> 2u] >> ((i & 3u) * 8u)) & 255u;
@@ -166,4 +174,41 @@ fn pyramid_smooth(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_wor
         }
     }
     smoothed[(params.level.w >> 2u) + word] = out;
+}
+
+fn smoothed_byte(i: u32) -> u32 {
+    return (smoothed[i >> 2u] >> ((i & 3u) * 8u)) & 255u;
+}
+
+// BRIEF tests on the smoothed levels: an invocation a descriptor word (32
+// tests) of a keypoint (params.level.x of them). The points rotate by the
+// keypoint's (cos, sin) as OpenCV's GET_VALUE: x = px a - py b,
+// y = px b + py a, each rounded half to even.
+@compute @workgroup_size(64)
+fn describe(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
+    let i = id.x + id.y * groups.x * 64u;
+    let point = i / 8u;
+    let word = i % 8u;
+    if (point >= params.level.x) {
+        return;
+    }
+    let at = point * 8u;
+    let level = levels[keypoints[at]];
+    let stride = i32(level.y);
+    let centre = i32(level.x) + i32(keypoints[at + 2u]) * stride + i32(keypoints[at + 1u]);
+    let a = bitcast<f32>(keypoints[at + 3u]);
+    let b = bitcast<f32>(keypoints[at + 4u]);
+    var bits = 0u;
+    for (var k = 0u; k < 32u; k++) {
+        let t = word * 32u + k;
+        var value: array<u32, 2>;
+        for (var side = 0u; side < 2u; side++) {
+            let p = vec2<f32>(pattern[2u * t + side]);
+            let x = p.x * a - p.y * b;
+            let y = p.x * b + p.y * a;
+            value[side] = smoothed_byte(u32(centre + i32(round(y)) * stride + i32(round(x))));
+        }
+        bits |= select(0u, 1u << k, value[0] < value[1]);
+    }
+    descriptors[point * 8u + word] = bits;
 }
