@@ -16,6 +16,8 @@ use eidos_core::prelude::*;
 mod inorder;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(feature = "simd")]
 mod simd;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -58,12 +60,8 @@ pub(crate) fn hamming_to_all(
             simd::hamming_to_all(query, train, out),
             route::portable_simd_backend(),
         ),
-        // Until its RVV kernel lands: the portable kernel.
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-        Route::Rvv => (
-            simd::hamming_to_all(query, train, out),
-            route::portable_simd_backend(),
-        ),
+        Route::Rvv => (rvv::hamming_to_all(query, train, out), CvBackendKind::Rvv),
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::hamming_to_all(query, train, out),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -138,7 +136,8 @@ pub(crate) fn l2_to_all(
             simd::l2_to_all(query, train, out),
             route::portable_simd_backend(),
         ),
-        // Until its RVV kernel lands: the portable kernel.
+        // L2 on rvv: the portable kernel (its partial order is the scalar
+        // one; an RVV form is a later port).
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         Route::Rvv => (
             simd::l2_to_all(query, train, out),
