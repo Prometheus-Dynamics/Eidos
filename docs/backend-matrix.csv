@@ -680,7 +680,7 @@ eidos,eidos.depth.stereo_block_matching,x86_avx2,gap,no kernel on this backend y
 eidos,eidos.depth.stereo_block_matching,neon64,gap,no kernel on this backend yet,
 eidos,eidos.depth.stereo_block_matching,neon32,gap,no kernel on this backend yet,
 eidos,eidos.depth.stereo_block_matching,rvv,gap,no kernel on this backend yet,
-eidos,eidos.depth.stereo_block_matching,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.depth.stereo_block_matching,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.stereo_block_matching,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.depth.stereo_block_matching,wired,pass,,1 call site(s)
 eidos,eidos.depth.stereo_sgbm,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -690,7 +690,7 @@ eidos,eidos.depth.stereo_sgbm,x86_avx2,gap,no kernel on this backend yet,
 eidos,eidos.depth.stereo_sgbm,neon64,gap,no kernel on this backend yet,
 eidos,eidos.depth.stereo_sgbm,neon32,gap,no kernel on this backend yet,
 eidos,eidos.depth.stereo_sgbm,rvv,gap,no kernel on this backend yet,
-eidos,eidos.depth.stereo_sgbm,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.depth.stereo_sgbm,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.stereo_sgbm,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.depth.stereo_sgbm,wired,pass,,1 call site(s)
 eidos,eidos.detectors.tracked_window_masks,scalar,pass,,x86_64-unknown-linux-gnu native

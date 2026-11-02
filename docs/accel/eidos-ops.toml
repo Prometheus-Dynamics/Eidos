@@ -678,8 +678,8 @@ claims = [
 ]
 tests = ["depth/src/tests/**"]
 ops = ["depth_consistency", "depth_temporal_filter", "semidense_depth", "stereo_block_matching", "stereo_sgbm", "depth_downsample_remap"]
-gpu_claims = ["daedalus/src/gpu/consistency.rs", "daedalus/src/gpu/shaders/consistency.wgsl", "daedalus/src/gpu/temporal.rs", "daedalus/src/gpu/shaders/temporal.wgsl", "daedalus/src/gpu/image.rs", "daedalus/src/gpu/shaders/image.wgsl", "daedalus/src/gpu/semidense.rs", "daedalus/src/gpu/shaders/semidense.wgsl"]
-gpu_ops = ["depth_consistency", "depth_temporal_filter", "depth_downsample_remap", "semidense_depth"]
+gpu_claims = ["daedalus/src/gpu/consistency.rs", "daedalus/src/gpu/shaders/consistency.wgsl", "daedalus/src/gpu/temporal.rs", "daedalus/src/gpu/shaders/temporal.wgsl", "daedalus/src/gpu/image.rs", "daedalus/src/gpu/shaders/image.wgsl", "daedalus/src/gpu/semidense.rs", "daedalus/src/gpu/shaders/semidense.wgsl", "daedalus/src/gpu/stereo.rs", "daedalus/src/gpu/shaders/stereo*.wgsl"]
+gpu_ops = ["depth_consistency", "depth_temporal_filter", "depth_downsample_remap", "semidense_depth", "stereo_block_matching", "stereo_sgbm"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- reconstruction

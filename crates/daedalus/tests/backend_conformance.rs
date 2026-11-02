@@ -24,9 +24,10 @@ use eidos_calibration::{
     Se3Transform, Translation3,
 };
 use eidos_depth::{
-    CoarseToFine, ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap,
-    FamilyCombine, PlaneFill, PlaneFillConfig, PlaneSweep, PlaneSweepConfig, PosedDepth,
-    SemiDenseConfig, SemiDenseFilter, SgmPaths, SweepView, UpdateReport,
+    BmPreFilter, CoarseToFine, ConsistencyConfig, ConsistencyFilter, DepthFilter,
+    DepthFilterConfig, DepthMap, FamilyCombine, PlaneFill, PlaneFillConfig, PlaneSweep,
+    PlaneSweepConfig, PosedDepth, SemiDenseConfig, SemiDenseFilter, SgbmMode, SgmPaths, StereoBm,
+    StereoBmConfig, StereoSgbm, StereoSgbmConfig, SweepView, UpdateReport,
 };
 use eidos_frame::BorrowedLuma;
 use eidos_reconstruction::{
@@ -1203,6 +1204,128 @@ fn mesh_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
     })
 }
 
+/// The stereo matchers' pair: the scene from the reference camera and from
+/// the camera 0.12 to its right.
+fn stereo_pair(input: &Input) -> (BorrowedLuma<'_>, BorrowedLuma<'_>) {
+    let (w, h) = (input.width, input.height);
+    (
+        BorrowedLuma::tight_grey(&input.grey, w, h).expect("left"),
+        BorrowedLuma::tight_grey(&input.others[1], w, h).expect("right"),
+    )
+}
+
+/// Both pre-filters, the second with every post-filter on.
+fn bm_configs() -> [StereoBmConfig; 2] {
+    [
+        StereoBmConfig {
+            num_disparities: 32,
+            block_size: 9,
+            ..StereoBmConfig::default()
+        },
+        StereoBmConfig {
+            pre_filter: BmPreFilter::NormalizedResponse,
+            min_disparity: 2,
+            num_disparities: 48,
+            block_size: 11,
+            texture_threshold: 5,
+            uniqueness_ratio: 10,
+            speckle_window_size: 50,
+            speckle_range: 2,
+            disp12_max_diff: 1,
+            ..StereoBmConfig::default()
+        },
+    ]
+}
+
+/// Both modes, with the post-filters on.
+fn sgbm_configs() -> [StereoSgbmConfig; 2] {
+    [
+        StereoSgbmConfig {
+            num_disparities: 32,
+            block_size: 5,
+            p1: 8 * 25,
+            p2: 32 * 25,
+            uniqueness_ratio: 10,
+            speckle_window_size: 50,
+            speckle_range: 2,
+            mode: SgbmMode::Sgbm,
+            ..StereoSgbmConfig::default()
+        },
+        StereoSgbmConfig {
+            min_disparity: 1,
+            num_disparities: 32,
+            block_size: 7,
+            p1: 8 * 49,
+            p2: 32 * 49,
+            disp12_max_diff: 2,
+            pre_filter_cap: 20,
+            uniqueness_ratio: 5,
+            speckle_window_size: 30,
+            speckle_range: 1,
+            mode: SgbmMode::Hh,
+        },
+    ]
+}
+
+/// The disparities of every configuration, each with more than a third of
+/// the pixels matched.
+fn disparities(maps: impl IntoIterator<Item = (i32, Vec<i16>)>) -> Output {
+    let mut out = Vec::new();
+    for (min_disparity, map) in maps {
+        let invalid = ((min_disparity - 1) * 16) as i16;
+        let valid = map.iter().filter(|&&d| d != invalid).count();
+        assert!(valid * 3 > map.len(), "{valid} of {} matched", map.len());
+        out.extend(map.iter().map(|&d| f32::from(d)));
+    }
+    Output::Floats(out)
+}
+
+fn bm_cpu(input: &Input) -> Output {
+    let (l, r) = stereo_pair(input);
+    disparities(bm_configs().map(|config| {
+        let mut map = Vec::new();
+        StereoBm::new(config).compute(l, r, &mut map).expect("bm");
+        (config.min_disparity, map)
+    }))
+}
+
+#[cfg(feature = "gpu")]
+fn bm_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let (l, r) = stereo_pair(input);
+    disparities(bm_configs().map(|config| {
+        let mut map = Vec::new();
+        eidos_daedalus::gpu::GpuStereoBm::new(device, config)
+            .expect("kernel")
+            .compute(device, l, r, &mut map)
+            .expect("bm");
+        (config.min_disparity, map)
+    }))
+}
+
+fn sgbm_cpu(input: &Input) -> Output {
+    let (l, r) = stereo_pair(input);
+    disparities(sgbm_configs().map(|config| {
+        let mut map = Vec::new();
+        StereoSgbm::new(config)
+            .compute(l, r, &mut map)
+            .expect("sgbm");
+        (config.min_disparity, map)
+    }))
+}
+
+#[cfg(feature = "gpu")]
+fn sgbm_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let (l, r) = stereo_pair(input);
+    disparities(sgbm_configs().map(|config| {
+        let mut map = Vec::new();
+        eidos_daedalus::gpu::GpuStereoSgbm::new(device, config)
+            .expect("kernel")
+            .compute(device, l, r, &mut map)
+            .expect("sgbm");
+        (config.min_disparity, map)
+    }))
+}
+
 /// One plane step of the dense sweep in inverse depth.
 const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 
@@ -1323,6 +1446,24 @@ const CASES: &[Case] = &[
         cpu: mesh_cpu,
         #[cfg(feature = "gpu")]
         gpu: &[("gpu", mesh_gpu)],
+    },
+    Case {
+        op: "depth.stereo_block_matching",
+        tolerance: Tolerance::Exact,
+        inputs: sweep_inputs,
+        reference: bm_cpu,
+        cpu: bm_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", bm_gpu)],
+    },
+    Case {
+        op: "depth.stereo_sgbm",
+        tolerance: Tolerance::Exact,
+        inputs: sweep_inputs,
+        reference: sgbm_cpu,
+        cpu: sgbm_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", sgbm_gpu)],
     },
     Case {
         op: "gpu.invert",
@@ -1505,6 +1646,8 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "depth.semidense" => &["eidos.depth.semidense_depth"],
         "reconstruction.raycast" => &["eidos.reconstruction.tsdf_raycast"],
         "reconstruction.marching_cubes" => &["eidos.reconstruction.marching_cubes"],
+        "depth.stereo_block_matching" => &["eidos.depth.stereo_block_matching"],
+        "depth.stereo_sgbm" => &["eidos.depth.stereo_sgbm"],
         "depth.downsample_half" | "depth.remap_bilinear" => &["eidos.depth.depth_downsample_remap"],
         "depth.plane_sweep" => &[
             "eidos.depth.plane_sweep",

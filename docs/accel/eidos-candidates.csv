@@ -608,8 +608,8 @@ eidos.depth.fill_planes,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU ke
 eidos.depth.depth_consistency,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.depth.depth_temporal_filter,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.depth.semidense_depth,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
-eidos.depth.stereo_block_matching,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.depth.stereo_sgbm,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.depth.stereo_block_matching,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.depth.stereo_sgbm,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.depth.depth_downsample_remap,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.reconstruction.tsdf_integrate,extension,neon,crc32,3,"CM5, RK3588S (A76); RK3566 (A55); RK3576 (A72+A53); RK3562 (A53)",voxel block hashing
 eidos.reconstruction.tsdf_integrate,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","TSDF voxel storage and the depth projection, if the mesh gate allows"

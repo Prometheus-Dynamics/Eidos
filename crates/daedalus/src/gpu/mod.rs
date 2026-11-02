@@ -26,6 +26,7 @@ pub mod probe;
 mod raycast;
 mod readback;
 mod semidense;
+mod stereo;
 mod sweep;
 mod temporal;
 mod tsdf;
@@ -41,6 +42,7 @@ pub use mesh::GpuMeshExtractor;
 pub use raycast::GpuRaycaster;
 pub use readback::{ReadState, Readback};
 pub use semidense::{GpuSemiDense, SEMIDENSE_MAX_PIXELS};
+pub use stereo::{GpuStereoBm, GpuStereoSgbm};
 pub use sweep::{
     BoxKernel, GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, SweepForm, SweepPoll,
 };
