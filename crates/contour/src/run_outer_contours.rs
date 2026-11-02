@@ -15,6 +15,9 @@ use crate::{Contour, ContourMeasurement, PointI, RectI, RunQuadsSubstageNs};
 use eidos_core::prelude::*;
 use eidos_mask::{CompactRunImage, RowRun};
 
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
+
 /// Suzuki-Abe neighbour order, y down: E, SE, S, SW, W, NW, N, NE.
 const DIRECTIONS: [(i32, i32); 8] = [
     (1, 0),
@@ -152,6 +155,12 @@ impl RunOuterContourScratch {
         slice.roots_seen = 0;
         slice.planes_ready = false;
         slice.report = RunOuterContourReport::default();
+    }
+
+    /// Turns the RVV lanes off (tests compare them with the scalar code).
+    #[cfg(all(test, feature = "rvv", target_arch = "riscv64"))]
+    pub(crate) fn set_lanes_off(&mut self, off: bool) {
+        self.planes.lanes_off = off;
     }
 
     /// Rows of the current image joined so far.
@@ -317,6 +326,7 @@ where
     for &(index, y) in kept {
         planes.paint(all_runs[index as usize], y as usize);
     }
+    planes.refresh_codes(first_row as usize..rows_done);
     clock.lap(&mut report.substage_ns.paint);
     for &(index, y) in kept {
         let run = all_runs[index as usize];
@@ -364,6 +374,9 @@ impl RunOuterContourScratch {
             + self.planes.foreground.capacity()
             + self.planes.visited.capacity() * size_of::<u64>()
             + self.planes.steps.capacity() * size_of::<i32>()
+            + self.planes.steps8.capacity() * size_of::<i32>()
+            + self.planes.codes.capacity()
+            + self.planes.code_bytes.capacity()
             + self.planes.chain.capacity() * size_of::<PointI>()
             + self.contour.points.capacity() * size_of::<PointI>()
     }
@@ -516,6 +529,9 @@ where
     planes.reset(width, height);
     for &(index, y) in kept {
         planes.paint(all_runs[index as usize], y as usize);
+    }
+    if let (Some(&(_, first)), Some(&(_, last))) = (kept.first(), kept.last()) {
+        planes.refresh_codes(first as usize..last as usize + 1);
     }
     clock.lap(&mut report.substage_ns.paint);
     for &(index, y) in kept {
@@ -760,6 +776,17 @@ struct BitPlanes {
     /// `bit delta * 8 + direction`, rebuilt when the pitch changes.
     steps: Vec<i32>,
     steps_pitch: usize,
+    /// With the RVV lanes: one byte per plane pixel, its 8-neighbour
+    /// occupancy in [`DIRECTIONS`] order (the [`NEIGHBOUR_BITS`] of its
+    /// window), refreshed for the rows of every paint, and `steps` indexed
+    /// by that byte (`code << 3 | back`), so a border step reads one byte.
+    codes: Vec<u8>,
+    code_bytes: Vec<u8>,
+    steps8: Vec<i32>,
+    codes_on: bool,
+    /// Tests turn the lanes off to compare them with the scalar walk.
+    #[cfg(test)]
+    lanes_off: bool,
     /// Point buffer of the chain-compressed walk ([`Self::trace_chain`]).
     chain: Vec<PointI>,
 }
@@ -782,8 +809,51 @@ impl BitPlanes {
                 let (dx, dy) = DIRECTIONS[usize::from(direction)];
                 (dx + dy * pitch as i32) * 8 + i32::from(direction)
             }));
+            self.steps8.clear();
+            self.steps8.extend(
+                (0..256usize)
+                    .flat_map(|code| {
+                        let window = window_of_code(code as u8);
+                        (0..8).map(move |back| (window << 3) | back)
+                    })
+                    .map(|index| self.steps[index]),
+            );
             self.steps_pitch = pitch;
         }
+        self.codes_on = self.lanes();
+        if self.codes_on && self.codes.len() < pitch * (height + 2) {
+            self.codes.resize(pitch * (height + 2), 0);
+        }
+    }
+
+    /// The RVV lanes run (and, in tests, are not turned off).
+    #[inline(always)]
+    fn lanes(&self) -> bool {
+        #[cfg(test)]
+        if self.lanes_off {
+            return false;
+        }
+        lanes_available()
+    }
+
+    /// Refreshes the neighbour codes of image rows `rows` after a paint
+    /// (a no-op without the lanes). Only the painted rows' foreground
+    /// pixels are walked, and components never touch, so the rows around
+    /// them need no refresh.
+    #[inline]
+    fn refresh_codes(&mut self, rows: core::ops::Range<usize>) {
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if self.codes_on && rows.start < rows.end {
+            rvv::neighbour_codes(
+                &self.foreground,
+                self.words_per_row * 64,
+                rows.start + 1..rows.end + 1,
+                &mut self.codes,
+                &mut self.code_bytes,
+            );
+        }
+        #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+        let _ = rows;
     }
 
     /// Sets the bits of `run` on image row `y`.
@@ -868,11 +938,33 @@ impl BitPlanes {
         let first_bit =
             start_bit.wrapping_add_signed(first_dx as isize + first_dy as isize * pitch as isize);
         if EMIT && CHAIN_APPROX_SIMPLE {
-            self.trace_chain(start_bit, first_bit, first_direction, window, start, points);
+            if self.codes_on {
+                self.trace_chain::<true>(
+                    start_bit,
+                    first_bit,
+                    first_direction,
+                    around.into(),
+                    start,
+                    points,
+                );
+            } else {
+                self.trace_chain::<false>(
+                    start_bit,
+                    first_bit,
+                    first_direction,
+                    window,
+                    start,
+                    points,
+                );
+            }
             return;
         }
         if !EMIT {
-            self.trace_marking(start_bit, first_bit, first_direction, window);
+            if self.codes_on {
+                self.trace_marking::<true>(start_bit, first_bit, first_direction, around.into());
+            } else {
+                self.trace_marking::<false>(start_bit, first_bit, first_direction, window);
+            }
             return;
         }
         let mut current_bit = start_bit;
@@ -917,8 +1009,11 @@ impl BitPlanes {
     /// alternate directions at random, so this saves a mispredicted branch
     /// on about every other step. Points go to `self.chain`, which only
     /// grows, then to `points` in one copy.
+    ///
+    /// With `CODES`, `window` and the per-step reads are neighbour codes
+    /// (see `codes`) and the table is `steps8`.
     #[inline(never)]
-    fn trace_chain(
+    fn trace_chain<const CODES: bool>(
         &mut self,
         start_bit: usize,
         first_bit: usize,
@@ -939,6 +1034,8 @@ impl BitPlanes {
         let foreground = self.foreground.as_slice();
         let visited = self.visited.as_mut_slice();
         let steps = step_table(&self.steps);
+        let codes = self.codes.as_slice();
+        let steps8 = step8_table(&self.steps8, CODES);
         let mut current_bit = start_bit;
         let (mut x, mut y) = start;
         let mut back = first_direction;
@@ -953,7 +1050,11 @@ impl BitPlanes {
         'walk: loop {
             let buffer = chain.as_mut_slice();
             loop {
-                let step_code = steps[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
+                let step_code = if CODES {
+                    steps8[((window << 3) | back) & (STEP8_TABLE_LEN - 1)]
+                } else {
+                    steps[((window << 3) | back) & (STEP_TABLE_LEN - 1)]
+                };
                 let index = len - usize::from(incoming == previous);
                 let Some(slot) = buffer.get_mut(index) else {
                     break;
@@ -972,7 +1073,11 @@ impl BitPlanes {
                 let (dx, dy) = DIRECTIONS[direction];
                 x += dx;
                 y += dy;
-                window = window_at(foreground, pitch, current_bit);
+                window = if CODES {
+                    usize::from(codes[current_bit])
+                } else {
+                    window_at(foreground, pitch, current_bit)
+                };
                 visited[current_bit >> 6] |= 1 << (current_bit & 63);
             }
             let grown = chain.len() * 2;
@@ -985,7 +1090,7 @@ impl BitPlanes {
     /// The marking walk of [`Self::trace`] (a hole border: no points), out
     /// of line with its state in registers, as [`Self::trace_chain`].
     #[inline(never)]
-    fn trace_marking(
+    fn trace_marking<const CODES: bool>(
         &mut self,
         start_bit: usize,
         first_bit: usize,
@@ -996,17 +1101,27 @@ impl BitPlanes {
         let foreground = self.foreground.as_slice();
         let visited = self.visited.as_mut_slice();
         let steps = step_table(&self.steps);
+        let codes = self.codes.as_slice();
+        let steps8 = step8_table(&self.steps8, CODES);
         let mut current_bit = start_bit;
         let mut back = first_direction;
         loop {
-            let step_code = steps[((window << 3) | back) & (STEP_TABLE_LEN - 1)];
+            let step_code = if CODES {
+                steps8[((window << 3) | back) & (STEP8_TABLE_LEN - 1)]
+            } else {
+                steps[((window << 3) | back) & (STEP_TABLE_LEN - 1)]
+            };
             let next_bit = current_bit.wrapping_add_signed((step_code >> 3) as isize);
             if next_bit == start_bit && current_bit == first_bit {
                 break;
             }
             back = ((step_code & 7) as usize + 4) & 7;
             current_bit = next_bit;
-            window = window_at(foreground, pitch, current_bit);
+            window = if CODES {
+                usize::from(codes[current_bit])
+            } else {
+                window_at(foreground, pitch, current_bit)
+            };
             visited[current_bit >> 6] |= 1 << (current_bit & 63);
         }
     }
@@ -1059,6 +1174,45 @@ fn step_table(steps: &[i32]) -> &[i32; STEP_TABLE_LEN] {
     steps
         .try_into()
         .expect("the step table is rebuilt with every reset")
+}
+
+/// Entries of the planes' code-indexed step table.
+const STEP8_TABLE_LEN: usize = 256 * 8;
+
+/// The code-indexed step table as a fixed-size array (an empty one when
+/// the codes are off, never read then).
+#[inline(always)]
+fn step8_table(steps8: &[i32], on: bool) -> &[i32; STEP8_TABLE_LEN] {
+    static EMPTY: [i32; STEP8_TABLE_LEN] = [0; STEP8_TABLE_LEN];
+    if on {
+        steps8
+            .try_into()
+            .expect("the code step table is rebuilt with every reset")
+    } else {
+        &EMPTY
+    }
+}
+
+/// The 3x3 window (centre set) whose [`NEIGHBOUR_BITS`] are `code`.
+fn window_of_code(code: u8) -> usize {
+    let bit = |d: u32| ((code >> d) & 1) as usize;
+    let above = bit(5) | (bit(6) << 1) | (bit(7) << 2);
+    let middle = bit(4) | (1 << 1) | (bit(0) << 2);
+    let below = bit(3) | (bit(2) << 1) | (bit(1) << 2);
+    above | (middle << 3) | (below << 6)
+}
+
+/// The RVV lanes run here: the feature is on and the CPU has V.
+#[inline(always)]
+fn lanes_available() -> bool {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        rvv::available()
+    }
+    #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+    {
+        false
+    }
 }
 
 /// Next border direction for a 3x3 window (as packed by

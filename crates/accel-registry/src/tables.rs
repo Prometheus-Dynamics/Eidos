@@ -12070,7 +12070,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.contour.run_quad_tracer",
         Backend::Scalar,
-        "crates/contour/src/run_outer_contours.rs",
+        "crates/contour/src/candidate_quads.rs",
         "eidos_contour::tests::run_candidate_quads::run_outer_contours_match_mask_suzuki_external_contours",
     ),
     Kernel::missing(
@@ -12105,10 +12105,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.run_quad_tracer",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/contour/src/run_outer_contours/rvv.rs",
+        "eidos_contour::tests::run_candidate_quads::rvv_run_quad_tracer_matches_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.contour.run_quad_tracer",

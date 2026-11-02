@@ -209,3 +209,72 @@ fn run_candidate_quads_handle_empty_and_full_frames() {
         assert_eq!(quads, expected.items, "{width}x{height} value {value}");
     }
 }
+
+/// The RVV lanes of the run quad tracer (neighbour codes for the border
+/// walk) against the scalar code, on the
+/// whole-frame call and on the row-slice call fed a few rows at a time:
+/// the same contours, in the same order, and the same counts. Without V
+/// both sides run the scalar code.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[test]
+fn rvv_run_quad_tracer_matches_scalar_exactly() {
+    use crate::run_outer_contours::trace_closed_components;
+    crate::accel::conform(
+        "eidos.contour.run_quad_tracer",
+        daedalus_accel::Backend::Rvv,
+        || {
+            let mut rng = Lcg(0x0bad_5eed);
+            let mut runs = CompactRunImage::default();
+            let mut lanes = RunOuterContourScratch::default();
+            let mut scalar = RunOuterContourScratch::default();
+            scalar.set_lanes_off(true);
+            let gate = RunComponentGate {
+                min_width: 2,
+                min_height: 2,
+                solid_max_side: 0,
+            };
+            for case in 0..300 {
+                let width = 1 + rng.below(300) as usize;
+                let height = 1 + rng.below(60) as usize;
+                let data = random_mask_bytes(&mut rng, width, height);
+                let mask = mask_from_bytes(&data, width, height, case % 3);
+                runs.rebuild_from_mask(&mask).expect("runs");
+                for simple in [true, false] {
+                    let expected = run_contours(&runs, gate, simple, &mut scalar);
+                    let actual = run_contours(&runs, gate, simple, &mut lanes);
+                    assert_eq!(
+                        actual, expected,
+                        "case {case} {width}x{height} simple={simple}"
+                    );
+                }
+                if crate::run_outer_contours::is_all_foreground_image(&runs) {
+                    continue;
+                }
+                let step = 1 + rng.below(7) as usize;
+                let mut sliced = [Vec::new(), Vec::new()];
+                let mut reports = [None, None];
+                for (side, scratch) in [&mut scalar, &mut lanes].into_iter().enumerate() {
+                    scratch.reset_join();
+                    let mut rows = 0;
+                    while rows < height {
+                        rows = (rows + step).min(height);
+                        let report = trace_closed_components(
+                            &runs,
+                            rows,
+                            gate,
+                            true,
+                            scratch,
+                            |index, contour, _, _, _| {
+                                sliced[side].push((index, contour.points.clone()));
+                            },
+                        );
+                        reports[side] =
+                            Some((report.components, report.kept_components, report.contours));
+                    }
+                }
+                assert_eq!(sliced[1], sliced[0], "case {case} sliced by {step}");
+                assert_eq!(reports[1], reports[0], "case {case} sliced counts");
+            }
+        },
+    );
+}
