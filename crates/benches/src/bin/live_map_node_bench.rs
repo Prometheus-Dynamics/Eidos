@@ -4,18 +4,28 @@
 //!
 //! ```text
 //! live_map_node_bench RAW[,RAW...] WIDTH HEIGHT --tag-size M [--calib-frames N]
-//!     [--frames N] [--out JSONL] [--rss-every N]
+//!     [--frames N] [--out JSONL] [--rss-every N] [--packed-bytes 1]
+//!     [--calibration JSON] [--save-calibration JSON]
 //! ```
 //!
 //! Several clips play one after another. `--rss-every N` prints the process's
 //! VmRSS and VmHWM every N frames (the memory curve of a long run).
+//! `--packed-bytes 1` also packs every delta and snapshot into a `Value` to
+//! count its packed bytes. It is off by default: building those values on
+//! every tick fragments the heap, and on the long input it raised the bench's
+//! own peak RSS by about 8 MiB, which is not the node's.
 //!
 //! The camera is fitted from the first `--calib-frames` frames exactly as
 //! `live_map_replay` fits it, and handed to the node as its `calibration`
 //! input, so both start the map from frame 0 with the same camera. Per tick
 //! the bench times push, tick and take; `--out` writes one JSON line per frame
 //! with the state and the pose position, to compare with the replay's
-//! `live` records.
+//! `live` records. `--save-calibration FILE` writes that camera as JSON, and
+//! `--calibration FILE` takes it instead of fitting, so the clips are read
+//! once, from the start: a single fifo works as the input (a board streaming
+//! the long input over the network). The JSON reads back within the last bit
+//! of each value (serde_json's float parsing), so a run with `--calibration`
+//! can drift from a fitting run by rounding; runs with the same file match.
 //!
 //! Single-core: pin it with `taskset -c N`.
 
@@ -52,6 +62,9 @@ struct Args {
     frames: usize,
     out: Option<String>,
     rss_every: usize,
+    packed_bytes: bool,
+    calibration: Option<String>,
+    save_calibration: Option<String>,
 }
 
 fn parse_args() -> Result<Args, BoxError> {
@@ -68,6 +81,9 @@ fn parse_args() -> Result<Args, BoxError> {
         frames: usize::MAX,
         out: None,
         rss_every: 0,
+        packed_bytes: false,
+        calibration: None,
+        save_calibration: None,
     };
     while let Some(flag) = argv.next() {
         let value = argv.next().ok_or("flag needs a value")?;
@@ -77,6 +93,9 @@ fn parse_args() -> Result<Args, BoxError> {
             "--frames" => args.frames = value.parse()?,
             "--out" => args.out = Some(value),
             "--rss-every" => args.rss_every = value.parse()?,
+            "--calibration" => args.calibration = Some(value),
+            "--save-calibration" => args.save_calibration = Some(value),
+            "--packed-bytes" => args.packed_bytes = value.parse::<u8>()? != 0,
             other => return Err(format!("unknown flag {other}").into()),
         }
     }
@@ -232,7 +251,13 @@ fn percentile(sorted: &[f64], p: f64) -> f64 {
 
 fn main() -> Result<(), BoxError> {
     let args = parse_args()?;
-    let calibration = calibrate(&args)?;
+    let calibration = match &args.calibration {
+        Some(path) => serde_json::from_str(&std::fs::read_to_string(path)?)?,
+        None => calibrate(&args)?,
+    };
+    if let Some(path) = &args.save_calibration {
+        std::fs::write(path, serde_json::to_string_pretty(&calibration)?)?;
+    }
 
     // Frame, detector and mapper, wired as an application does.
     let mut registry = PluginRegistry::new();
@@ -298,14 +323,18 @@ fn main() -> Result<(), BoxError> {
         }
         max_points = max_points.max(delta.points.points.len());
         keyframes += delta.keyframes.len();
-        delta_bytes.push(packed_bytes(&daedalus::data::to_value::ToValue::to_value(
-            delta,
-        )));
+        if args.packed_bytes {
+            delta_bytes.push(packed_bytes(&daedalus::data::to_value::ToValue::to_value(
+                delta,
+            )));
+        }
         if let Some(snapshot_payload) = snapshot_payload
             && let Some(snapshot) = snapshot_payload.get_ref::<MapSnapshot>()
         {
             snapshots += 1;
-            snapshot_bytes = packed_bytes(&snapshot.to_value());
+            if args.packed_bytes {
+                snapshot_bytes = packed_bytes(&snapshot.to_value());
+            }
             last_snapshot = Some(snapshot.snapshot.points.len());
         }
         if let Some(out) = out.as_mut() {
@@ -345,17 +374,21 @@ fn main() -> Result<(), BoxError> {
     eprintln!(
         "points: max per delta {max_points}, last snapshot {last_snapshot:?}; keyframes added {keyframes}"
     );
-    eprintln!(
-        "delta packed bytes per tick: p50 {}, p90 {}, max {}; snapshots {snapshots}, last snapshot packed bytes {snapshot_bytes}",
-        percentile(
-            &delta_bytes.iter().map(|b| *b as f64).collect::<Vec<_>>(),
-            0.5
-        ) as usize,
-        percentile(
-            &delta_bytes.iter().map(|b| *b as f64).collect::<Vec<_>>(),
-            0.9
-        ) as usize,
-        delta_bytes.last().copied().unwrap_or(0)
-    );
+    if args.packed_bytes {
+        eprintln!(
+            "delta packed bytes per tick: p50 {}, p90 {}, max {}; snapshots {snapshots}, last snapshot packed bytes {snapshot_bytes}",
+            percentile(
+                &delta_bytes.iter().map(|b| *b as f64).collect::<Vec<_>>(),
+                0.5
+            ) as usize,
+            percentile(
+                &delta_bytes.iter().map(|b| *b as f64).collect::<Vec<_>>(),
+                0.9
+            ) as usize,
+            delta_bytes.last().copied().unwrap_or(0)
+        );
+    } else {
+        eprintln!("snapshots {snapshots}");
+    }
     Ok(())
 }

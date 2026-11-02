@@ -201,8 +201,9 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
   - What: tags and live_map inside the K230D's memory.
   - Why: about 55 MiB is available to Eidos on a 128 MB system.
   - Now, x86 only, 36,756-frame long input, written, untested on board:
-    - RSS through the node at 1k/12k/24k/36k frames: 40.6/40.1/46.9/52.4 MiB, peak 55.4 MiB (dev 35471794, after a206ae4c). The peak is 0.4 MiB over the 55 MiB budget.
-    - Mapper process (`live_map_replay`, without the bench's own records) at 1k/36k frames: 35.5/41.0 MiB. The node grows about 6 MiB more than the mapper over the run.
+    - RSS through the node at 1k/12k/24k/36k frames, three runs: 40.9-41.6/36.0-37.4/39.7-41.9/41.8-43.7 MiB, peak (`/usr/bin/time` max RSS) 44.6-45.2 MiB. The 55.4 MiB peak measured before was the bench's own packing of every output into a `Value` (now opt-in, `--packed-bytes 1`), which fragmented the heap: the live heap was the same (36.7 against 36.2 MiB at 36k), the free heap 13.7 against 4.0 MiB.
+    - Mapper process (`live_map_replay`, without the bench's own records) at 1k/36k frames: 35.5/41.0 MiB.
+    - RSS varies run to run by a few MiB with the graph's threads (allocation order); x86 glibc. The board's allocator is musl.
     - Points at 36k frames: 11,711, with 0.137 new points a frame after the first 12k (a206ae4c).
     - Not landed: the tagless keyframe budget.
   - Done when: a session of at least 20 minutes on the K230D stays under budget with a flat RSS slope on revisits.
