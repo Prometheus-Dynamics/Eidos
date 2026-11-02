@@ -132,6 +132,54 @@ lane_aarch64() {
     export ACCEL_TARGET=$t ACCEL_RUNNER=qemu-aarch64
     for c in "${crates[@]}"; do
         run aarch64 "$c" test --target $t --no-default-features --features "$(features_of "$c" std neon simd)"
+        asm_check aarch64 "$c" $t --no-default-features --features "$(features_of "$c" std neon simd)"
+    done
+}
+
+# The accel-matrix binary at `$accel_rev` (ACCEL_MATRIX overrides it).
+accel_matrix() {
+    local matrix="${ACCEL_MATRIX:-$out/accel/bin/accel-matrix}"
+    [[ -x "$matrix" ]] || cargo install -q --git https://github.com/Prometheus-Dynamics/Daedalus.git \
+        --rev "$accel_rev" daedalus-accel --features generator --root "$out/accel" >>"$out/render.log" 2>&1
+    echo "$matrix"
+}
+
+# asm_check LANE CRATE TARGET CARGO_ARGS...: for the crate's kernels the
+# compiler vectorizes (a `symbol` in the registry, e.g. `neon_compiler` in
+# docs/accel/eidos-ops.toml), records whether the symbol's code in the
+# lane's test binaries has the backend's vector instructions.
+asm_check() {
+    local lane="$1" crate="$2" target="$3"
+    shift 3
+    local registry="$out/registry.json" subset="$out/registry-$crate.json"
+    if [[ ! -f "$registry" ]]; then
+        ACCEL_TARGET= ACCEL_REGISTRY_OUT="$registry" cargo test -q -p eidos-accel-registry >>"$out/$lane.log" 2>&1 \
+            || { echo "LANE-FAILED $lane $crate: registry dump" | tee -a "$out/$lane.log"; fail=$((fail + 1)); return; }
+    fi
+    # Only this crate's kernels (their tests live in it).
+    python3 -c 'import json, sys
+d = json.load(open(sys.argv[1]))
+prefix = sys.argv[3].replace("-", "_") + "::"
+d["kernels"] = [k for k in d["kernels"] if k.get("symbol") and k["test"].startswith(prefix)]
+json.dump(d, open(sys.argv[2], "w"))
+print(len(d["kernels"]))' "$registry" "$subset" "$crate" >"$out/asm-count" || return
+    [[ "$(cat "$out/asm-count")" == 0 ]] && return
+    local matrix bins
+    matrix="$(accel_matrix)"
+    bins=$(cargo test -p "$crate" --target "$target" "$@" --no-run --message-format=json 2>>"$out/$lane.log" \
+        | python3 -c 'import json, sys
+for line in sys.stdin:
+    try:
+        m = json.loads(line)
+    except ValueError:
+        continue
+    if m.get("executable") and m.get("target", {}).get("kind") == ["lib"]:
+        print(m["executable"])')
+    for bin in $bins; do
+        echo "### $lane $crate: asm check of $bin" | tee -a "$out/$lane.log"
+        "$matrix" asm --registry "$subset" --binary "$bin" --target "$target" --out "$out/results/$lane" \
+            --objdump "${ACCEL_OBJDUMP:-llvm-objdump}" >>"$out/$lane.log" 2>&1 \
+            || { echo "LANE-FAILED $lane $crate: asm check" | tee -a "$out/$lane.log"; fail=$((fail + 1)); }
     done
 }
 
@@ -230,12 +278,8 @@ lane_gpu() {
 lane_render() {
     ACCEL_REGISTRY_OUT="$out/registry.json" cargo test -q -p eidos-accel-registry >>"$out/render.log" 2>&1 \
         || { echo "LANE-FAILED render: registry dump" | tee -a "$out/render.log"; fail=$((fail + 1)); return; }
-    local matrix="${ACCEL_MATRIX:-}"
-    if [[ -z "$matrix" ]]; then
-        matrix="$out/accel/bin/accel-matrix"
-        [[ -x "$matrix" ]] || cargo install -q --git https://github.com/Prometheus-Dynamics/Daedalus.git \
-            --rev "$accel_rev" daedalus-accel --features generator --root "$out/accel" >>"$out/render.log" 2>&1
-    fi
+    local matrix
+    matrix="$(accel_matrix)"
     local args=(render --registry "$out/registry.json" --scan . --out docs/)
     mkdir -p "$out/results"
     args+=(--results "$out/results") # every lane's evidence (read recursively)

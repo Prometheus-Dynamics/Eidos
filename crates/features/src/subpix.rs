@@ -17,6 +17,9 @@
 //! can differ from that for windows over the top or left edge.
 
 use crate::grey_dimensions;
+
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 use alloc::vec::Vec;
 use eidos_frame::BorrowedLuma;
 
@@ -115,7 +118,11 @@ impl CornerSubPix {
         self.metrics
             .measure(FourCc::R8, FourCc::R8, grey_dimensions(image), || {
                 refine_corners(image, config, weights, patch, corners)?;
-                let mut run = CvRun::new(CvPathKind::Native, CvBackendKind::Scalar);
+                #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+                let backend = CvBackendKind::Neon;
+                #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+                let backend = CvBackendKind::Scalar;
+                let mut run = CvRun::new(CvPathKind::Native, backend);
                 run.input_pixels = (image.width() * image.height()) as u64;
                 run.output_pixels = corners.len() as u64;
                 Ok(((), run))
@@ -173,27 +180,35 @@ fn refine_corners(
         let mut iteration = 0;
         loop {
             rect_sub_pix(image, current, pw, ph, patch);
-            let (mut a, mut b, mut c, mut bb1, mut bb2) = (0.0f64, 0.0, 0.0, 0.0, 0.0);
-            for i in 0..win_h {
-                let py = i as f64 - hh as f64;
-                let row = &patch[(i + 1) * pw..(i + 2) * pw];
-                let above = &patch[i * pw..(i + 1) * pw];
-                let below = &patch[(i + 2) * pw..(i + 3) * pw];
-                for j in 0..win_w {
-                    let m = f64::from(weights[i * win_w + j]);
-                    let tgx = f64::from(row[j + 2] - row[j]);
-                    let tgy = f64::from(below[j + 1] - above[j + 1]);
-                    let gxx = tgx * tgx * m;
-                    let gxy = tgx * tgy * m;
-                    let gyy = tgy * tgy * m;
-                    let px = j as f64 - hw as f64;
-                    a += gxx;
-                    b += gxy;
-                    c += gyy;
-                    bb1 += gxx * px + gxy * py;
-                    bb2 += gxy * px + gyy * py;
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            let [a, b, c, bb1, bb2] = neon::gradient_sums(patch, weights, (win_w, win_h), (hw, hh));
+            // The loop stays inline here: as a function it took 0.5 M more
+            // qemu-aarch64 instructions on the scalar build's refiner bench.
+            #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+            let [a, b, c, bb1, bb2] = {
+                let (mut a, mut b, mut c, mut bb1, mut bb2) = (0.0f64, 0.0, 0.0, 0.0, 0.0);
+                for i in 0..win_h {
+                    let py = i as f64 - hh as f64;
+                    let row = &patch[(i + 1) * pw..(i + 2) * pw];
+                    let above = &patch[i * pw..(i + 1) * pw];
+                    let below = &patch[(i + 2) * pw..(i + 3) * pw];
+                    for j in 0..win_w {
+                        let m = f64::from(weights[i * win_w + j]);
+                        let tgx = f64::from(row[j + 2] - row[j]);
+                        let tgy = f64::from(below[j + 1] - above[j + 1]);
+                        let gxx = tgx * tgx * m;
+                        let gxy = tgx * tgy * m;
+                        let gyy = tgy * tgy * m;
+                        let px = j as f64 - hw as f64;
+                        a += gxx;
+                        b += gxy;
+                        c += gyy;
+                        bb1 += gxx * px + gxy * py;
+                        bb2 += gxy * px + gyy * py;
+                    }
                 }
-            }
+                [a, b, c, bb1, bb2]
+            };
             let det = a * c - b * b;
             if det.abs() <= f64::EPSILON * f64::EPSILON {
                 break;
@@ -253,12 +268,8 @@ pub(crate) fn rect_sub_pix(
             let row = &image.line(iy + i)[ix..];
             let next = &image.line(iy + i + 1)[ix..];
             let out = &mut dst[i * win_w..(i + 1) * win_w];
-            let mut prev = (1.0 - a) * (b1 * f32::from(row[0]) + b2 * f32::from(next[0]));
-            for j in 0..win_w {
-                let t = a12 * f32::from(row[j + 1]) + a22 * f32::from(next[j + 1]);
-                out[j] = prev + t;
-                prev = (f64::from(t) * s) as f32;
-            }
+            let first = (1.0 - a) * (b1 * f32::from(row[0]) + b2 * f32::from(next[0]));
+            sub_pix_row(row, next, (a12, a22, s), first, out);
         }
         return;
     }
@@ -280,6 +291,41 @@ pub(crate) fn rect_sub_pix(
             let x = ix + j as i64;
             dst[i * win_w + j] =
                 at(x, y) * a11 + at(x + 1, y) * a12 + at(x, y + 1) * a21 + at(x + 1, y + 1) * a22;
+        }
+    }
+}
+
+/// One interior patch row of [`rect_sub_pix`]: `out[j] = prev + t[j]` with
+/// the tap `t[j] = a12 row[j + 1] + a22 next[j + 1]` and `prev` the last
+/// tap's carried part `t s` (`first` before the first).
+fn sub_pix_row(row: &[u8], next: &[u8], weights: (f32, f32, f64), first: f32, out: &mut [f32]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    neon::sub_pix_row(row, next, weights, first, out);
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    scalar::sub_pix_row_from(row, next, weights, first, 0, out)
+}
+
+/// The patch row in plain Rust: the portable build's, the NEON form's tail,
+/// and its reference.
+#[cfg_attr(
+    all(feature = "neon", target_arch = "aarch64", not(test)),
+    allow(dead_code)
+)]
+mod scalar {
+    /// [`super::sub_pix_row`] from output `start` on, `prev` the carried
+    /// part before it.
+    pub(super) fn sub_pix_row_from(
+        row: &[u8],
+        next: &[u8],
+        (a12, a22, s): (f32, f32, f64),
+        mut prev: f32,
+        start: usize,
+        out: &mut [f32],
+    ) {
+        for j in start..out.len() {
+            let t = a12 * f32::from(row[j + 1]) + a22 * f32::from(next[j + 1]);
+            out[j] = prev + t;
+            prev = (f64::from(t) * s) as f32;
         }
     }
 }
