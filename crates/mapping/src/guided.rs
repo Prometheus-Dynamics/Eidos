@@ -17,6 +17,9 @@ use eidos_calibration::{
 };
 use eidos_frame::BorrowedLuma;
 
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
+
 /// The aligned window's side (8x8, centred between pixels: offsets
 /// -3.5..=3.5), and the template's, one sample wider on each side for its
 /// central-difference gradients.
@@ -219,15 +222,12 @@ impl Template {
     /// current offset) on the current level's grid.
     fn build(level: &RefLevel, inverse: [f32; 4]) -> Option<Self> {
         let mut t = [0.0f32; TSIDE * TSIDE];
-        for j in 0..TSIDE {
-            let dy = j as f32 + LO - 1.0;
-            for i in 0..TSIDE {
-                let dx = i as f32 + LO - 1.0;
-                let sx = level.x + inverse[0] * dx + inverse[1] * dy;
-                let sy = level.y + inverse[2] * dx + inverse[3] * dy;
-                t[j * TSIDE + i] = level.at(sx, sy)?;
-            }
-        }
+        sample_rows(level, inverse, &mut t)?;
+        Self::from_samples(&t)
+    }
+
+    /// The template of the warped samples `t` (`TSIDE` rows of `TSIDE`).
+    fn from_samples(t: &[f32; TSIDE * TSIDE]) -> Option<Self> {
         let mut value = [0.0f32; SIDE * SIDE];
         let mut gx = [0.0f32; SIDE * SIDE];
         let mut gy = [0.0f32; SIDE * SIDE];
@@ -272,6 +272,56 @@ impl Template {
     }
 }
 
+/// The reference level's samples at the template's positions, warped by
+/// `inverse`, into `t`; `None` where a sample leaves the grid.
+fn sample_rows(level: &RefLevel, inverse: [f32; 4], t: &mut [f32; TSIDE * TSIDE]) -> Option<()> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if rvv::available() {
+        return sample_rows_rvv(level, inverse, t);
+    }
+    sample_rows_scalar(level, inverse, t)
+}
+
+/// [`sample_rows`] sample by sample.
+fn sample_rows_scalar(
+    level: &RefLevel,
+    inverse: [f32; 4],
+    t: &mut [f32; TSIDE * TSIDE],
+) -> Option<()> {
+    for j in 0..TSIDE {
+        let dy = j as f32 + LO - 1.0;
+        for i in 0..TSIDE {
+            let dx = i as f32 + LO - 1.0;
+            let sx = level.x + inverse[0] * dx + inverse[1] * dy;
+            let sy = level.y + inverse[2] * dx + inverse[3] * dy;
+            t[j * TSIDE + i] = level.at(sx, sy)?;
+        }
+    }
+    Some(())
+}
+
+/// [`sample_rows`] a row at a time in RVV lanes: each lane
+/// takes the scalar position and [`RefLevel::at`]'s operations in their
+/// order; `None` where a sample leaves the grid.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+fn sample_rows_rvv(
+    level: &RefLevel,
+    inverse: [f32; 4],
+    t: &mut [f32; TSIDE * TSIDE],
+) -> Option<()> {
+    let dx: [f32; TSIDE] = core::array::from_fn(|i| i as f32 + LO - 1.0);
+    for (j, row) in t.as_chunks_mut::<TSIDE>().0.iter_mut().enumerate() {
+        let dy = j as f32 + LO - 1.0;
+        let (b, d) = (inverse[1] * dy, inverse[3] * dy);
+        if !rvv::template_row(
+            &level.px, &dx, level.x, inverse[0], b, level.y, inverse[2], d, row,
+        ) {
+            return None;
+        }
+    }
+    Some(())
+}
+
 /// The smallest gradient eigenvalue per window pixel (grey levels squared)
 /// a template needs.
 const MIN_EIG: f32 = 4.0;
@@ -297,9 +347,52 @@ fn window(img: BorrowedLuma<'_>, x: f32, y: f32, out: &mut [f32; SIDE * SIDE]) -
     );
     let (data, stride) = (img.data(), img.stride());
     let mut sums = [0.0f32; SIDE];
+    window_rows(
+        data,
+        y0 * stride + x0,
+        stride,
+        [w00, w01, w10, w11],
+        out,
+        &mut sums,
+    );
+    let mean = sums.iter().sum::<f32>() / (SIDE * SIDE) as f32;
+    for v in out.iter_mut() {
+        *v -= mean;
+    }
+    Some(())
+}
+
+/// The window's bilinear rows from `top` (rows `stride` apart) with weights
+/// `w` (`w00, w01, w10, w11`) into `out`, and each column's sum into `sums`.
+#[inline]
+fn window_rows(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    out: &mut [f32; SIDE * SIDE],
+    sums: &mut [f32; SIDE],
+) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if rvv::available() {
+        return rvv::window_rows(data, top, stride, w, out, sums);
+    }
+    window_rows_scalar(data, top, stride, w, out, sums);
+}
+
+/// [`window_rows`] sample by sample.
+fn window_rows_scalar(
+    data: &[u8],
+    top: usize,
+    stride: usize,
+    w: [f32; 4],
+    out: &mut [f32; SIDE * SIDE],
+    sums: &mut [f32; SIDE],
+) {
+    let [w00, w01, w10, w11] = w;
     for (j, row) in out.as_chunks_mut::<SIDE>().0.iter_mut().enumerate() {
-        let r0 = &data[(y0 + j) * stride + x0..][..SIDE + 1];
-        let r1 = &data[(y0 + j + 1) * stride + x0..][..SIDE + 1];
+        let r0 = &data[top + j * stride..][..SIDE + 1];
+        let r1 = &data[top + (j + 1) * stride..][..SIDE + 1];
         for i in 0..SIDE {
             let v = w00 * f32::from(r0[i])
                 + w01 * f32::from(r0[i + 1])
@@ -309,11 +402,33 @@ fn window(img: BorrowedLuma<'_>, x: f32, y: f32, out: &mut [f32; SIDE * SIDE]) -
             sums[i] += v;
         }
     }
-    let mean = sums.iter().sum::<f32>() / (SIDE * SIDE) as f32;
-    for v in out.iter_mut() {
-        *v -= mean;
+}
+
+/// An alignment step's lane sums of `gx e` and `gy e` (`e = w - value`),
+/// one lane per window column, into `bx` and `by`.
+#[inline]
+fn step_sums(w: &[f32; SIDE * SIDE], t: &Template, bx: &mut [f32; SIDE], by: &mut [f32; SIDE]) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if rvv::available() {
+        return rvv::step_sums(w, &t.value, &t.gx, &t.gy, bx, by);
     }
-    Some(())
+    step_sums_scalar(w, &t.value, &t.gx, &t.gy, bx, by);
+}
+
+/// [`step_sums`] sample by sample (lane sums, so the loop vectorizes).
+fn step_sums_scalar(
+    w: &[f32; SIDE * SIDE],
+    value: &[f32; SIDE * SIDE],
+    gx: &[f32; SIDE * SIDE],
+    gy: &[f32; SIDE * SIDE],
+    bx: &mut [f32; SIDE],
+    by: &mut [f32; SIDE],
+) {
+    for k in 0..SIDE * SIDE {
+        let e = w[k] - value[k];
+        bx[k % SIDE] += gx[k] * e;
+        by[k % SIDE] += gy[k] * e;
+    }
 }
 
 /// Inverse-compositional translation steps of `t` in `img` from (`x`, `y`)
@@ -328,13 +443,8 @@ fn align_level(
     let mut w = [0.0f32; SIDE * SIDE];
     for _ in 0..iters {
         window(img, x, y, &mut w)?;
-        // Lane sums, so the loop vectorizes.
         let (mut bx, mut by) = ([0.0f32; SIDE], [0.0f32; SIDE]);
-        for k in 0..SIDE * SIDE {
-            let e = w[k] - t.value[k];
-            bx[k % SIDE] += t.gx[k] * e;
-            by[k % SIDE] += t.gy[k] * e;
-        }
+        step_sums(&w, t, &mut bx, &mut by);
         let (bx, by) = (bx.iter().sum::<f32>(), by.iter().sum::<f32>());
         let dx = t.hinv[0] * bx + t.hinv[1] * by;
         let dy = t.hinv[2] * bx + t.hinv[3] * by;

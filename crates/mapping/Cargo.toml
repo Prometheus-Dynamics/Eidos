@@ -42,6 +42,7 @@ rvv = [
     "eidos-aruco/rvv",
     "eidos-detectors/rvv",
     "eidos-features/rvv",
+    "eidos-frame/rvv",
     "eidos-motion/rvv",
 ]
 x86 = [
@@ -52,7 +53,8 @@ x86 = [
 ]
 
 [lints.rust]
-unsafe_code = "forbid"
+# Denied rather than forbidden so the RVV kernels (`guided/rvv.rs`) can allow it.
+unsafe_code = "deny"
 unused_lifetimes = "deny"
 unused_attributes = "deny"
 

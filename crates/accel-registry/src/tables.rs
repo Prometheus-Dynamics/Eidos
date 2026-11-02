@@ -11957,10 +11957,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mapping.guided_template_build",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mapping/src/guided/rvv.rs",
+        "eidos_mapping::guided::rvv::template_samples_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.mapping.guided_template_build",
@@ -12005,10 +12006,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mapping.guided_template_align",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mapping/src/guided/rvv.rs",
+        "eidos_mapping::guided::rvv::window_and_step_sums_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.mapping.guided_template_align",
