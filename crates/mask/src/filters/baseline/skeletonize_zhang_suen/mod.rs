@@ -482,7 +482,7 @@ mod vector_tests {
                         let row = |s: usize| -> Vec<u8> {
                             (0..width)
                                 .map(|x| {
-                                    if (x * 13 + s * 7 + x / 3) % 5 == 0 {
+                                    if (x * 13 + s * 7 + x / 3).is_multiple_of(5) {
                                         255
                                     } else {
                                         0

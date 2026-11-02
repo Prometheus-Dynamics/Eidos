@@ -1845,57 +1845,9 @@ fn concat_shift_rejects_shifts_past_the_register() {
     let _ = Lane1::concat_shift::<2>(Lane1(1), Lane1(2));
 }
 
-/// Conformance evidence for the RVV lanes (`scripts/ci-accel.sh`): every
-/// comparison above runs the RVV lanes against the scalar arrays, so the
-/// whole set is the layer's check on that backend.
-#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-#[test]
-fn rvv_lanes_match_the_scalar_arrays() {
-    let checks: [fn(); 26] = [
-        every_backend_matches_the_scalar_reference_for_every_operation,
-        dispatch_reports_the_backend_that_ran,
-        every_backend_matches_the_scalar_reference_through_the_integer_tower,
-        every_backend_splits_and_merges_packed_channels,
-        every_backend_matches_the_scalar_reference_for_masks_and_select,
-        every_backend_reverses_lanes,
-        every_backend_loads_and_stores_widened_lanes_in_order,
-        every_backend_matches_the_scalar_reference_for_f32_lanes,
-        every_backend_matches_the_scalar_reference_for_byte_primitives,
-        every_backend_matches_the_scalar_reference_for_16_bit_multiplies,
-        every_backend_reverses_four_byte_groups,
-        every_backend_looks_every_byte_up_in_a_256_entry_table,
-        every_backend_splits_merges_and_pairs_bytes_exactly,
-        every_backend_shifts_16_bit_lanes_logically,
-        every_backend_finds_the_first_non_zero_lane,
-        every_backend_loads_and_stores_widened_floats_in_order,
-        every_backend_fuses_mul_add_and_rounds_half_away_exactly,
-        every_backend_gathers_from_tables_of_every_length,
-        every_backend_gathers_tap_pairs_inside_the_data,
-        every_backend_casts_bytes_to_32_bit_lanes_and_back,
-        every_backend_reverses_three_byte_pixels,
-        every_backend_zips_and_unzips_four_byte_groups,
-        every_backend_transposes_byte_and_quad_tiles,
-        every_backend_transposes_tiles_between_buffers,
-        every_backend_casts_words_to_and_from_bytes,
-        every_backend_shifts_register_pairs_by_whole_lanes,
-    ];
-    let run_all = || {
-        for check in checks {
-            check();
-        }
-    };
-    let recorded = daedalus_accel::conform(
-        "eidos.frame.vector_layer",
-        daedalus_accel::Backend::Rvv,
-        || std::panic::catch_unwind(run_all).is_ok(),
-    );
-    if !recorded {
-        run_all();
-    }
-}
-
-/// Every comparison above, in the order the RVV lanes run them: the vector
-/// layer's check on the backend the test's process runs.
+/// Every comparison above: the vector layer's check on the backend the
+/// test's process runs. Builds without a native backend have no conform test.
+#[allow(dead_code, reason = "only the native backends' conform tests call it")]
 fn vector_layer_checks() -> [fn(); 26] {
     [
         every_backend_matches_the_scalar_reference_for_every_operation,
@@ -1927,6 +1879,7 @@ fn vector_layer_checks() -> [fn(); 26] {
     ]
 }
 
+#[allow(dead_code, reason = "only the native backends' conform tests call it")]
 fn run_vector_layer_checks() {
     for check in vector_layer_checks() {
         check();
@@ -1963,6 +1916,16 @@ fn armv7_lanes_match_the_scalar_arrays() {
     crate::accel::conform(
         "eidos.frame.vector_layer",
         daedalus_accel::Backend::Neon32,
+        run_vector_layer_checks,
+    );
+}
+
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[test]
+fn rvv_lanes_match_the_scalar_arrays() {
+    crate::accel::conform(
+        "eidos.frame.vector_layer",
+        daedalus_accel::Backend::Rvv,
         run_vector_layer_checks,
     );
 }
