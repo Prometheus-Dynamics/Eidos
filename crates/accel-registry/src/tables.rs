@@ -192,7 +192,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.motion.extract_regions", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/summary/mod.rs", "motion_regions_into(mask")]),
     Op::new("eidos.motion.sparse_lucas_kanade", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/inorder.rs", "scalar::abs_sum")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.motion.dense_block_matching", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/block_matching/mod.rs", "apply_into(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
-    Op::new("eidos.motion.lucas_kanade_driver", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "fill_difference(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
+    Op::new("eidos.motion.lucas_kanade_driver", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "fill_difference("), CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "kernel::gather_row_u8(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.sampling.sample_grid", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points")]),
     Op::new("eidos.sampling.sample_grid_direct", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points")]),
     Op::new("eidos.sampling.sample_cell_grid_direct", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points")]),
@@ -10262,10 +10262,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.lucas_kanade_driver",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/motion/src/flow/lucas_kanade/rvv.rs",
+        "eidos_motion::flow::lucas_kanade::rvv::border_gathers_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.motion.lucas_kanade_driver",

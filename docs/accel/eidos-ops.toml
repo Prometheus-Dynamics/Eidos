@@ -539,8 +539,8 @@ crate = "motion"
 summary = "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching"
 claims = ["motion/src/flow/**"]
 ops = ["sparse_lucas_kanade", "dense_block_matching", "lucas_kanade_driver"]
-rvv_ops = ["sparse_lucas_kanade"]
-wired_ops.lucas_kanade_driver = [["crates/motion/src/flow/lucas_kanade/mod.rs", "fill_difference("]]
+rvv_ops = ["sparse_lucas_kanade", "lucas_kanade_driver"]
+wired_ops.lucas_kanade_driver = [["crates/motion/src/flow/lucas_kanade/mod.rs", "fill_difference("], ["crates/motion/src/flow/lucas_kanade/mod.rs", "kernel::gather_row_u8("]]
 x86_ops = ["sparse_lucas_kanade"]
 neon_ops = ["sparse_lucas_kanade"]
 
@@ -1826,4 +1826,5 @@ scalar = ["mapping/src/guided.rs::a_shifted_scene_is_found_from_a_seed_two_pixel
 scalar = ["mapping/src/guided.rs::a_shifted_scene_is_found_from_a_seed_two_pixels_off"]
 
 [op_tests."eidos.motion.lucas_kanade_driver"]
+rvv = ["motion/src/flow/lucas_kanade/rvv.rs::border_gathers_match_scalar_exactly"]
 scalar = ["motion/src/tests/flow/tracking.rs::lucas_kanade_tracks_a_small_rotation"]

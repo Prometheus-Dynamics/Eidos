@@ -418,7 +418,7 @@ pub(super) fn difference_window(
 }
 
 /// The 2x2 area reduction is the scalar kernel on x86 (it measured faster there).
-pub(super) use super::scalar::reduce_row;
+pub(super) use super::scalar::{gather_row_i16, gather_row_u8, reduce_row};
 
 #[cfg(test)]
 mod tests {

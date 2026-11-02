@@ -19,7 +19,7 @@
     allow(dead_code)
 )]
 
-use super::{Bilinear, round_values, round_weights};
+use super::{Bilinear, OUTSIDE, round_values, round_weights};
 
 /// The four bilinear weights as the 16-bit values they are (at most
 /// `WEIGHT_ONE`), widened for the products.
@@ -250,5 +250,20 @@ pub(super) fn scharr_horizontal(
     for x in 1..n.saturating_sub(1) {
         out_x[x] = smooth[x + 1] - smooth[x - 1];
         out_y[x] = 3 * (diff[x - 1] + diff[x + 1]) + 10 * diff[x];
+    }
+}
+
+/// One row of a border window's pixel taps, `out[i] = line[cols[i]]`.
+pub(super) fn gather_row_u8(line: &[u8], cols: &[usize], out: &mut [u8]) {
+    for (o, &x) in out.iter_mut().zip(cols) {
+        *o = line[x];
+    }
+}
+
+/// One row of a border window's derivative taps, zero where the column is
+/// [`OUTSIDE`].
+pub(super) fn gather_row_i16(line: &[i16], cols: &[usize], out: &mut [i16]) {
+    for (o, &x) in out.iter_mut().zip(cols) {
+        *o = if x == OUTSIDE { 0 } else { line[x] };
     }
 }

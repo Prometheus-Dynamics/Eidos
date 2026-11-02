@@ -1102,10 +1102,7 @@ fn gather_pixels(src: &[u8], stride: usize, cols: &[usize], rows: &[usize], dst:
     let n = cols.len();
     dst.resize(n * rows.len(), 0);
     for (r, &y) in rows.iter().enumerate() {
-        let line = &src[y * stride..];
-        for (o, &x) in dst[r * n..][..n].iter_mut().zip(cols) {
-            *o = line[x];
-        }
+        kernel::gather_row_u8(&src[y * stride..], cols, &mut dst[r * n..][..n]);
     }
 }
 
@@ -1125,10 +1122,7 @@ fn gather_derivatives(
             out.fill(0);
             continue;
         }
-        let line = &src[y * width..][..width];
-        for (o, &x) in out.iter_mut().zip(cols) {
-            *o = if x == OUTSIDE { 0 } else { line[x] };
-        }
+        kernel::gather_row_i16(&src[y * width..][..width], cols, out);
     }
 }
 
@@ -1337,8 +1331,30 @@ fn prefetch(p: *const u8) {
     }
 }
 
+/// Starts loading the cache line at `p`: Zicbop's `prefetch.r` (encoded as
+/// the `ori x0` hint it is, so a core without Zicbop runs it as a no-op).
+/// A hint only: it never faults and changes no result. Written, untested on
+/// board.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[inline(always)]
+#[allow(unsafe_code)]
+fn prefetch(p: *const u8) {
+    // SAFETY: `ori x0, rs1, 1` writes no register (x0) and touches no
+    // memory architecturally; with Zicbop it is `prefetch.r 0(rs1)`.
+    unsafe {
+        core::arch::asm!(
+            "ori x0, {0}, 1",
+            in(reg) p,
+            options(nostack, preserves_flags, nomem)
+        );
+    }
+}
+
 /// No prefetch on this build.
-#[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+#[cfg(not(any(
+    all(feature = "neon", target_arch = "aarch64"),
+    all(feature = "rvv", target_arch = "riscv64")
+)))]
 #[inline(always)]
 fn prefetch(_p: *const u8) {}
 

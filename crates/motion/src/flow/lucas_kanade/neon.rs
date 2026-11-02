@@ -16,6 +16,7 @@ use core::arch::aarch64::{
     vshrn_n_u16, vst1q_s16, vst1q_u8, vsubq_s16,
 };
 
+pub(super) use super::scalar::{gather_row_i16, gather_row_u8};
 use super::{Bilinear, VALUE_SHIFT, WEIGHT_BITS, scalar};
 
 /// Lanes of one vector of 16-bit values.

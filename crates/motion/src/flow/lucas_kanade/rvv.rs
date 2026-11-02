@@ -12,7 +12,7 @@
 
 use core::arch::asm;
 
-use super::{Bilinear, VALUE_SHIFT, WEIGHT_BITS, scalar};
+use super::{Bilinear, OUTSIDE, VALUE_SHIFT, WEIGHT_BITS, scalar};
 use eidos_frame::rvv::available;
 
 /// Asserts that the window's bilinear taps (`size + 1` rows and columns
@@ -573,6 +573,120 @@ pub(super) fn scharr_horizontal(
     }
 }
 
+/// One row of a border window's pixel taps, `out[i] = line[cols[i]]`
+/// (`vluxei64` byte gathers). A column past `line` leaves the row to
+/// `scalar.rs`, which panics on it as the scalar build does.
+pub(super) fn gather_row_u8(line: &[u8], cols: &[usize], out: &mut [u8]) {
+    let n = out.len().min(cols.len());
+    if !available() || n == 0 {
+        return scalar::gather_row_u8(line, cols, out);
+    }
+    let bad: usize;
+    // SAFETY: V is present; `cols` and `out` hold `n` entries, and each
+    // strip's columns are checked below `line.len()` before it is gathered.
+    unsafe {
+        asm!(
+            ".option push",
+            ".option arch, +v",
+            "1:",
+            "vsetvli {vl}, {n}, e64, m8, ta, ma",
+            "vle64.v v8, ({c})",
+            "vmsgeu.vx v0, v8, {len}",
+            "vfirst.m {t}, v0",
+            "bgez {t}, 3f",
+            "vsetvli zero, {vl}, e8, m1, ta, ma",
+            "vluxei64.v v1, ({line}), v8",
+            "vse8.v v1, ({o})",
+            "slli {t}, {vl}, 3",
+            "add {c}, {c}, {t}",
+            "add {o}, {o}, {vl}",
+            "sub {n}, {n}, {vl}",
+            "bnez {n}, 1b",
+            "li {bad}, 0",
+            "j 4f",
+            "3:",
+            "li {bad}, 1",
+            "4:",
+            ".option pop",
+            vl = out(reg) _,
+            t = out(reg) _,
+            bad = out(reg) bad,
+            n = inout(reg) n => _,
+            c = inout(reg) cols.as_ptr() => _,
+            o = inout(reg) out.as_mut_ptr() => _,
+            line = in(reg) line.as_ptr(),
+            len = in(reg) line.len(),
+            out("v0") _, out("v1") _, out("v8") _, out("v9") _, out("v10") _, out("v11") _,
+            out("v12") _, out("v13") _, out("v14") _, out("v15") _,
+            options(nostack),
+        );
+    }
+    if bad != 0 {
+        scalar::gather_row_u8(line, cols, out);
+    }
+}
+
+/// One row of a border window's derivative taps, `line[cols[i]]` or zero
+/// where the column is [`OUTSIDE`] (masked `vluxei64` gathers into a zeroed
+/// strip). Any other column past `line` leaves the row to `scalar.rs`.
+pub(super) fn gather_row_i16(line: &[i16], cols: &[usize], out: &mut [i16]) {
+    let n = out.len().min(cols.len());
+    if !available() || n == 0 {
+        return scalar::gather_row_i16(line, cols, out);
+    }
+    let bad: usize;
+    // SAFETY: V is present; `cols` and `out` hold `n` entries, and only the
+    // columns below `line.len()` are gathered (the rest are masked off, and a
+    // strip with a column past `line` other than OUTSIDE is not gathered).
+    unsafe {
+        asm!(
+            ".option push",
+            ".option arch, +v",
+            "1:",
+            "vsetvli {vl}, {n}, e64, m8, ta, ma",
+            "vle64.v v8, ({c})",
+            "vmsgeu.vx v0, v8, {len}",
+            "vmsne.vx v1, v8, {outside}",
+            "vmand.mm v1, v0, v1",
+            "vfirst.m {t}, v1",
+            "bgez {t}, 3f",
+            "vmnot.m v0, v0",
+            "vsll.vi v8, v8, 1",
+            "vsetvli zero, {vl}, e16, m2, ta, mu",
+            "vmv.v.i v2, 0",
+            "vluxei64.v v2, ({line}), v8, v0.t",
+            "vse16.v v2, ({o})",
+            "slli {t}, {vl}, 3",
+            "add {c}, {c}, {t}",
+            "slli {t}, {vl}, 1",
+            "add {o}, {o}, {t}",
+            "sub {n}, {n}, {vl}",
+            "bnez {n}, 1b",
+            "li {bad}, 0",
+            "j 4f",
+            "3:",
+            "li {bad}, 1",
+            "4:",
+            ".option pop",
+            vl = out(reg) _,
+            t = out(reg) _,
+            bad = out(reg) bad,
+            n = inout(reg) n => _,
+            c = inout(reg) cols.as_ptr() => _,
+            o = inout(reg) out.as_mut_ptr() => _,
+            line = in(reg) line.as_ptr(),
+            len = in(reg) line.len(),
+            outside = in(reg) OUTSIDE,
+            out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v8") _, out("v9") _,
+            out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
+            options(nostack),
+        );
+    }
+    if bad != 0 {
+        scalar::gather_row_i16(line, cols, out);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -718,5 +832,57 @@ mod tests {
             reduce_row(&top, &bottom, &mut got);
             assert_eq!(got, want, "reduce width {width}");
         }
+    }
+
+    #[test]
+    fn border_gathers_match_scalar_exactly() {
+        crate::accel::conform(
+            "eidos.motion.lucas_kanade_driver",
+            daedalus_accel::Backend::Rvv,
+            || {
+                let mut rng = Lcg(11);
+                for len in [1usize, 2, 7, 16, 33, 200] {
+                    let pixels: Vec<u8> = (0..len).map(|_| rng.pixel()).collect();
+                    let derivs: Vec<i16> = (0..len).map(|_| rng.derivative()).collect();
+                    for n in (0..=40).chain([65, 130]) {
+                        let cols: Vec<usize> =
+                            (0..n).map(|_| (rng.next() as usize) % len).collect();
+                        let (mut want, mut got) = (vec![1u8; n], vec![2u8; n]);
+                        scalar::gather_row_u8(&pixels, &cols, &mut want);
+                        gather_row_u8(&pixels, &cols, &mut got);
+                        assert_eq!(got, want, "gather_row_u8 len {len} n {n}");
+
+                        let cols: Vec<usize> = (0..n)
+                            .map(|_| match rng.next() % 4 {
+                                0 => OUTSIDE,
+                                _ => (rng.next() as usize) % len,
+                            })
+                            .collect();
+                        let (mut want, mut got) = (vec![1i16; n], vec![2i16; n]);
+                        scalar::gather_row_i16(&derivs, &cols, &mut want);
+                        gather_row_i16(&derivs, &cols, &mut got);
+                        assert_eq!(got, want, "gather_row_i16 len {len} n {n}");
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    #[should_panic]
+    fn a_pixel_column_past_the_row_panics_as_scalar_does() {
+        let mut out = [0u8; 20];
+        let mut cols = [0usize; 20];
+        cols[17] = 8;
+        gather_row_u8(&[0u8; 8], &cols, &mut out);
+    }
+
+    #[test]
+    #[should_panic]
+    fn a_derivative_column_past_the_row_panics_as_scalar_does() {
+        let mut out = [0i16; 20];
+        let mut cols = [OUTSIDE; 20];
+        cols[3] = 8;
+        gather_row_i16(&[0i16; 8], &cols, &mut out);
     }
 }
