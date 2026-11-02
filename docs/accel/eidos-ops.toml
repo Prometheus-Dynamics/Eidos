@@ -1839,3 +1839,174 @@ scalar = ["mapping/src/guided.rs::a_shifted_scene_is_found_from_a_seed_two_pixel
 neon = ["motion/src/flow/lucas_kanade/neon.rs::border_gathers_match_scalar_exactly"]
 rvv = ["motion/src/flow/lucas_kanade/rvv.rs::border_gathers_match_scalar_exactly"]
 scalar = ["motion/src/tests/flow/tracking.rs::lucas_kanade_tracks_a_small_rotation"]
+
+# ---------------------------------------------------------------- fixed-function
+# The fixed_function column: one verdict per op, for the CM5 (BCM2712: PiSP
+# back end, HVS), the RK35xx family (RGA2/RGA3, ISP) and the K230D (Image 2D
+# engine, 2.5D GPU, ISP, KPU). Per op, the verdict is the best any of those
+# units gives:
+#
+# - `gap`: a unit computes the op exactly or within the op's tolerance (the
+#   reason names the unit; `owners` says whose node or capability it lowers
+#   onto; the node may not exist yet, see docs/accel/fixed-function-audit.md);
+# - `npu`: only the K230D KPU (an NPU) computes it; reported as "NPU, deferred",
+#   which the matrix shows as a gap until NPU work starts;
+# - `impossible`: no fixed-function unit on any target computes it: the
+#   datapath lacks the operation (the reason names it). "Slow" and "not
+#   data-parallel" are not reasons here.
+#
+# Owners: `daedalus-rga` (Daedalus's daedalus-rga crate, V4L2 mem2mem
+# rockchip-rga), `styx-pisp` (Styx's PiSP back-end m2m node, CM5; no node
+# today), `styx-isp` (Styx's ISP statistics and capture, RK35xx and K230D; no
+# node today), `k230-2d` (K230D Image 2D engine and 2.5D GPU; no owner or
+# node yet).
+#
+# Ops: `crate.op` as in the families above.
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["daedalus-rga", "styx-pisp", "k230-2d"]
+reason = "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation"
+ops = ["mask.copy", "geometry.warp_affine_identity_copy", "geometry.crop", "geometry.flip", "geometry.rotate", "color.channel_swap", "color.in_place_channel_swap", "color.alpha_premultiply", "geometry.remap_prepared_translation_nearest", "geometry.warp_affine_translation_nearest", "sampling.extract_patch", "frame.packed_pixel_io_rows", "frame.packed_luma_alpha_rows"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["styx-pisp", "daedalus-rga", "k230-2d"]
+reason = "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling"
+ops = ["geometry.resize_nearest", "geometry.resize_linear", "geometry.resize_area", "geometry.resize_cubic", "geometry.resize_lanczos3", "mask.downscale", "frame.color_downscale_rows", "features.feature_pyramid", "sampling.sample_cell_grid_direct"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["styx-pisp", "daedalus-rga"]
+reason = "PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5); the RGA downscale on RK35xx"
+ops = ["filter.build_pyramid"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["styx-pisp"]
+reason = "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU"
+ops = ["filter.blur_box", "filter.blur_gaussian", "filter.convolve_luma", "filter.high_boost_sharpen", "filter.unsharp_mask"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["styx-pisp", "k230-2d"]
+reason = "PiSP colour correction matrix with offsets, saturation and gamma (CM5); K230D ISP is sensor-fed and documents no DRAM input"
+ops = ["color.adjust_color"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["styx-pisp", "daedalus-rga", "k230-2d"]
+reason = "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only"
+ops = ["color.bayer_demosaic_to_rgb", "color.bayer_demosaic_bilinear_3x3_to_rgb", "color.bayer_to_luma"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["daedalus-rga", "styx-pisp", "k230-2d"]
+reason = "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion"
+ops = ["color.rgb_to_ycbcr", "color.ycbcr_to_rgb", "color.yuv_to_rgb", "color.convert_to_luma"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["styx-pisp"]
+reason = "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root"
+ops = ["color.rgb_to_xyz", "color.xyz_to_rgb", "color.rgb_to_lab", "color.lab_to_rgb", "color.rgb_to_luv", "color.luv_to_rgb"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["styx-pisp", "daedalus-rga"]
+reason = "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx)"
+ops = ["filter.apply_lut", "filter.gamma_correction", "filter.log_intensity_correction", "filter.contrast_stretch", "mask.invert", "mask.threshold", "frame.luma_threshold_rows"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["daedalus-rga"]
+reason = "RGA colour key: a per-channel min and max range test that gives a transparency mask (RK35xx)"
+ops = ["color.threshold_color"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["daedalus-rga"]
+reason = "RGA raster operations (AND, OR) on 8-bit masks: RK3576 and RK3562 (ROP), RK3588 through RGA2-Enhance; not listed for RK3566"
+ops = ["mask.combine", "color.merge_masks"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["daedalus-rga", "k230-2d"]
+reason = "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending"
+ops = ["color.apply_mask", "draw.overlay_frame", "draw.overlay_frame_source_over", "draw.overlay_frame_replace", "draw.overlay_mask", "draw.overlay_mask_source_over", "draw.overlay_mask_replace", "motion.running_average_background", "motion.heat_map_fade", "motion.highlight_motion", "motion.trail_motion"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["daedalus-rga", "k230-2d"]
+reason = "RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks"
+ops = ["mask.fill", "mask.clear_border", "detectors.tracked_window_masks"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["daedalus-rga"]
+reason = "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps (RK35xx)"
+ops = ["draw.draw_heat_map", "draw.draw_label_map", "draw.draw_component_labels"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["daedalus-rga", "k230-2d"]
+reason = "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering"
+ops = ["draw.draw_contours", "draw.draw_primitives", "draw.draw_pose_axes", "draw.draw_detections", "draw.draw_flow_vectors"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["styx-isp"]
+reason = "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document"
+ops = ["color.histogram_color", "color.measure_color_stats", "color.measure_color_percentiles", "filter.equalize_histogram", "filter.min_max_normalize", "filter.integral_mean_stddev_normalize", "filter.tile_mean_gain_map_correction", "mask.threshold_otsu", "mask.threshold_triangle", "frame.source_stats"]
+
+[[fixed_function.class]]
+verdict = "gap"
+owners = ["styx-pisp", "k230-2d"]
+reason = "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map"
+ops = ["geometry.warp_affine_linear", "geometry.warp_perspective_linear", "sampling.sample_homography_grid_direct"]
+
+[[fixed_function.class]]
+verdict = "npu"
+owners = ["k230-2d"]
+reason = "K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)"
+ops = ["filter.compute_gradient", "filter.laplacian_of_gaussian", "filter.difference_of_gaussians", "filter.filter_local", "filter.filter_local_range_radius2", "mask.morphology", "mask.morphology_dilate_rect_radius2", "mask.morphology_erode_rect_radius2", "mask.filter_majority", "mask.hit_or_miss", "mask.threshold_adaptive_mean", "mask.threshold_adaptive_mean_radius5", "mask.threshold_adaptive_mean_radius8", "mask.threshold_adaptive_gaussian"]
+
+[[fixed_function.class]]
+verdict = "impossible"
+reason = "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable"
+ops = ["geometry.remap", "geometry.remap_linear", "geometry.remap_cubic", "geometry.remap_lanczos3", "geometry.remap_general_nearest", "geometry.remap_prepared_fixed_point_linear", "geometry.remap_prepared_compact_fixed_point_linear", "geometry.warp_affine_cubic", "geometry.warp_affine_lanczos3", "geometry.warp_perspective_cubic", "geometry.warp_perspective_lanczos3", "sampling.sample_grid", "sampling.sample_grid_direct", "sampling.sample_remap", "sampling.sample_remap_linear"]
+
+[[fixed_function.class]]
+verdict = "impossible"
+reason = "no unit divides per pixel or converts hue by sector: RGA, PiSP (CCM, LUT, sharpen, false colour, SAT) and the K230D Image 2D and 2.5D have no per-pixel max, min or divide, so HSV and HLS hue sectors and alpha unpremultiply cannot run"
+ops = ["color.rgb_to_hsv", "color.hsv_to_rgb", "color.rgb_to_hls", "color.hls_to_rgb", "color.alpha_unpremultiply"]
+
+[[fixed_function.class]]
+verdict = "impossible"
+reason = "no unit accumulates a joint two-channel histogram: ISP statistics are one-dimensional, PiSP HOG bins gradient orientation"
+ops = ["color.joint_histogram"]
+
+[[fixed_function.class]]
+verdict = "impossible"
+reason = "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find"
+ops = ["contour.raster_boundary_scan", "contour.suzuki_abe_external_border_following", "contour.suzuki_abe_ccomp_border_following", "contour.suzuki_abe_ccomp_border_following_release_scratch", "contour.link_runs_external_boundaries", "contour.link_runs_ccomp_boundaries", "contour.connected_component_boundaries", "contour.connected_component_external_boundaries", "contour.run_quad_tracer", "contour.approximate_douglas_peucker", "contour.contour_perimeter", "contour.contour_area_and_hull", "mask.connected_components", "mask.component_stats_run_length", "mask.component_stats_run_length_release_workspace", "mask.component_stats_block2x2_run_length", "mask.component_stats_quad_like_candidates", "mask.distance_transform", "mask.distance_transform_chessboard", "mask.distance_transform_cityblock", "mask.distance_transform_l2", "mask.distance_transform_signed_l2_bias128", "mask.prepare_watershed", "mask.skeletonize", "mask.skeletonize_zhang_suen", "mask.fill_holes", "mask.remove_small_holes", "mask.remove_small_noise", "mask.flood_fill_seeded", "mask.flood_fill_luma_tolerance", "mask.apply_sparse", "mask.prune_sparse", "mask.reconstruct_morphology", "mask.threshold_hysteresis", "filter.canny", "filter.non_max_suppression", "filter.denoise_speckles", "motion.extract_regions", "motion.scene_change"]
+
+[[fixed_function.class]]
+verdict = "impossible"
+reason = "no unit computes a median or a sorted rank: no fixed-function block selects the middle of a window"
+ops = ["filter.blur_median", "filter.blur_median_radius2", "frame.median_rows", "frame.speckle_rows"]
+
+[[fixed_function.class]]
+verdict = "impossible"
+reason = "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt"
+ops = ["filter.sobel_edges", "filter.scharr_edges", "filter.prewitt_edges", "filter.edge_luma", "mask.gate_by_gradient", "motion.absolute_difference", "motion.difference", "motion.threshold_difference", "frame.luma_difference_rows", "motion.running_variance_background", "mask.threshold_bradley_roth", "mask.threshold_sauvola", "mask.threshold_niblack", "mask.threshold_integral_sauvola", "mask.threshold_integral_niblack", "mask.threshold_mean_sauvola_cascade", "filter.tile_mean_stddev_normalize", "filter.tile_mean_stddev_fixed_point_normalize", "filter.row_ring_mean_stddev_normalize", "filter.tile_percentile_contrast_stretch", "filter.clahe", "filter.clahe_64bin", "mask.apply_luma_arithmetic"]
+
+[[fixed_function.class]]
+verdict = "impossible"
+reason = "no unit adds, subtracts or multiplies two images, or blends additively: RGA and K230D blends are the Porter-Duff source-over, source and destination modes (no additive mode is documented, to verify)"
+ops = ["draw.overlay_frame_additive", "draw.overlay_mask_additive"]
+
+[[fixed_function.class]]
+verdict = "impossible"
+reason = "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state"
+ops = ["calibration.pnp_normal_equations", "calibration.pnp_robust_cost", "mapping.guided_template_build", "mapping.guided_template_align", "aruco.aruco_decode", "aruco.aruco_corner_refine", "features.fast", "features.good_features", "features.orb", "features.brief", "features.corner_subpix", "features.response_reach_scan", "features.response_box_sums", "features.match", "motion.sparse_lucas_kanade", "motion.lucas_kanade_driver", "motion.dense_block_matching", "depth.census_transform", "depth.depth_consistency", "depth.depth_temporal_filter", "depth.depth_downsample_remap", "depth.fill_planes", "depth.plane_sweep", "depth.semidense_depth", "depth.sgm_aggregate", "depth.stereo_block_matching", "depth.stereo_sgbm", "filter.filter_bilateral", "filter.filter_fast_guided", "filter.convolve_luma_f32", "reconstruction.tsdf_integrate", "reconstruction.marching_cubes", "reconstruction.tsdf_raycast", "scratch.bitset_row_scan", "frame.window_stats_rows", "frame.vector_layer"]

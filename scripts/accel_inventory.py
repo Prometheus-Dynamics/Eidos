@@ -968,30 +968,37 @@ NOT_PER_ELEMENT = {
     "link_runs_ccomp_boundaries", "connected_component_boundaries",
     "connected_component_external_boundaries",
 }
-FIXED_FUNCTION = (
-    "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op"
-)
-# Ops a target's fixed-function unit can compute: the Rockchip RGA (scale,
-# rotate, flip, crop, colour-space conversion, alpha blend), the V3D TFU
-# (format conversion) and the ISPs' scalers. Styx drives these units; an
-# Eidos route to them is a gap until it exists.
-FIXED_FUNCTION_UNITS = {
-    "resize_nearest": "RGA, ISP scaler", "resize_linear": "RGA, ISP scaler",
-    "resize_area": "RGA, ISP scaler", "resize_cubic": "RGA (bicubic)",
-    "flip": "RGA", "rotate": "RGA (90/180/270)", "crop": "RGA, ISP crop",
-    "warp_affine_identity_copy": "RGA, DMA copy", "copy": "RGA, DMA copy",
-    "rgb_to_ycbcr": "RGA, V3D TFU", "ycbcr_to_rgb": "RGA, V3D TFU", "yuv_to_rgb": "RGA, V3D TFU",
-    "convert_to_luma": "RGA, ISP", "channel_swap": "RGA", "in_place_channel_swap": "RGA",
-    "bayer_demosaic_to_rgb": "ISP", "bayer_demosaic_bilinear_3x3_to_rgb": "ISP",
-    "bayer_to_luma": "ISP", "alpha_premultiply": "RGA", "overlay_frame": "RGA blend",
-    "overlay_frame_source_over": "RGA blend", "overlay_frame_additive": "RGA blend",
-    "overlay_frame_replace": "RGA blend",
-}
+# The fixed-function column (`fixed_function`): one verdict per op from the
+# manifest's `[[fixed_function.class]]` tables (docs/accel/eidos-ops.toml,
+# docs/accel/fixed-function-audit.md). `gap` (a unit computes it; the reason
+# names the unit and the owner), `npu` (only the K230D KPU could compute it:
+# a gap marked "NPU, deferred"), `impossible` (no fixed-function unit on any
+# target has the operation).
+FIXED_FUNCTION_OWNERS = {"daedalus-rga", "styx-pisp", "styx-isp", "k230-2d"}
 
 
-def fixed_function(op: str) -> str | None:
-    unit = FIXED_FUNCTION_UNITS.get(op.split(".", 2)[2])
-    return f"{unit} can compute it; no Eidos route to the unit yet (Styx drives it)" if unit else None
+def fixed_function_table() -> dict[str, tuple[str, str]]:
+    """op id (eidos.<crate>.<op>) -> (verdict, reason), from the manifest."""
+    table: dict[str, tuple[str, str]] = {}
+    for cls in load_manifest().get("fixed_function", {}).get("class", []):
+        verdict = cls["verdict"]
+        if verdict not in ("gap", "npu", "impossible"):
+            raise SystemExit(f"fixed_function: unknown verdict {verdict!r}")
+        owners = cls.get("owners", [])
+        unknown = [o for o in owners if o not in FIXED_FUNCTION_OWNERS]
+        if unknown:
+            raise SystemExit(f"fixed_function: unknown owner {unknown}")
+        reason = cls["reason"]
+        if verdict == "gap":
+            reason = f"{reason}; owner: {', '.join(owners)}"
+        elif verdict == "npu":
+            reason = f"NPU, deferred: {reason}"
+        for op in cls["ops"]:
+            op_id = f"{REPO}.{op}"
+            if op_id in table:
+                raise SystemExit(f"fixed_function: {op} in two classes")
+            table[op_id] = (verdict, reason)
+    return table
 
 
 def rust_str(text: str) -> str:
@@ -1027,6 +1034,7 @@ def x86_flavours(sources: list[SourceFile]) -> set[str]:
 def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list[str], list[str]]:
     """Rust `Kernel` expressions and the marker files they name."""
     kernels, used = [], set()
+    FF = fixed_function_table()
     by_path = {f"crates/{p}": sf for p, sf in files.items()}
     ledger = load_ledger()
     for c in cells:
@@ -1067,9 +1075,11 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
                     k += f".with_variant({rust_str(v)})"
                 kernels.append(f"    {k},")
         if c.backend == "scalar":
-            ff = fixed_function(op)
-            kind = "Gap" if ff else "Impossible"
-            kernels.append(f"    Kernel::missing({rust_str(op)}, Backend::FixedFunction, Status::{kind}({rust_str(ff or FIXED_FUNCTION)})),")
+            if op not in FF:
+                raise SystemExit(f"fixed_function: no verdict for {op} in the manifest")
+            verdict, ff_reason = FF[op]
+            kind = "Impossible" if verdict == "impossible" else "Gap"
+            kernels.append(f"    Kernel::missing({rust_str(op)}, Backend::FixedFunction, Status::{kind}({rust_str(ff_reason)})),")
         if c.backend == "x86":
             # Portable SIMD (`simd`, the `wide` lanes) from the telemetry ledger.
             crate, opname = op.split(".", 2)[1:]

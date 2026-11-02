@@ -243,7 +243,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.vector_layer",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -297,8 +297,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.frame.luma_threshold_rows",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::missing(
@@ -356,7 +356,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.luma_difference_rows",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::missing(
@@ -412,8 +412,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.frame.packed_pixel_io_rows",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -470,8 +470,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.frame.color_downscale_rows",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -528,8 +528,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.frame.packed_luma_alpha_rows",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -587,7 +587,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.median_rows",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit computes a median or a sorted rank: no fixed-function block selects the middle of a window",
         ),
     ),
     Kernel::missing(
@@ -645,7 +645,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.speckle_rows",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit computes a median or a sorted rank: no fixed-function block selects the middle of a window",
         ),
     ),
     Kernel::missing(
@@ -701,7 +701,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.window_stats_rows",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -753,8 +753,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.frame.source_stats",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
         ),
     ),
     Kernel::missing(
@@ -812,7 +812,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.scratch.bitset_row_scan",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -865,8 +865,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.adjust_color",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP colour correction matrix with offsets, saturation and gamma (CM5); K230D ISP is sensor-fed and documents no DRAM input; owner: styx-pisp, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -919,7 +919,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.alpha_premultiply",
         Backend::FixedFunction,
-        Status::Gap("RGA can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+        ),
     ),
     Kernel::implemented(
         "eidos.color.alpha_premultiply",
@@ -972,7 +974,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.alpha_unpremultiply",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit divides per pixel or converts hue by sector: RGA, PiSP (CCM, LUT, sharpen, false colour, SAT) and the K230D Image 2D and 2.5D have no per-pixel max, min or divide, so HSV and HLS hue sectors and alpha unpremultiply cannot run",
         ),
     ),
     Kernel::implemented(
@@ -1024,8 +1026,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.apply_mask",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -1077,7 +1079,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
         Backend::FixedFunction,
-        Status::Gap("ISP can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; owner: styx-pisp, daedalus-rga, k230-2d",
+        ),
     ),
     Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
@@ -1129,7 +1133,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.bayer_demosaic_to_rgb",
         Backend::FixedFunction,
-        Status::Gap("ISP can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; owner: styx-pisp, daedalus-rga, k230-2d",
+        ),
     ),
     Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
@@ -1181,7 +1187,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.bayer_to_luma",
         Backend::FixedFunction,
-        Status::Gap("ISP can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; owner: styx-pisp, daedalus-rga, k230-2d",
+        ),
     ),
     Kernel::missing(
         "eidos.color.bayer_to_luma",
@@ -1227,7 +1235,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.channel_swap",
         Backend::FixedFunction,
-        Status::Gap("RGA can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+        ),
     ),
     Kernel::implemented(
         "eidos.color.channel_swap",
@@ -1278,7 +1288,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.in_place_channel_swap",
         Backend::FixedFunction,
-        Status::Gap("RGA can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+        ),
     ),
     Kernel::implemented(
         "eidos.color.in_place_channel_swap",
@@ -1330,7 +1342,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.convert_to_luma",
         Backend::FixedFunction,
-        Status::Gap("RGA, ISP can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+        ),
     ),
     Kernel::implemented(
         "eidos.color.convert_to_luma",
@@ -1383,7 +1397,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.rgb_to_hsv",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit divides per pixel or converts hue by sector: RGA, PiSP (CCM, LUT, sharpen, false colour, SAT) and the K230D Image 2D and 2.5D have no per-pixel max, min or divide, so HSV and HLS hue sectors and alpha unpremultiply cannot run",
         ),
     ),
     Kernel::implemented(
@@ -1437,7 +1451,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.hsv_to_rgb",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit divides per pixel or converts hue by sector: RGA, PiSP (CCM, LUT, sharpen, false colour, SAT) and the K230D Image 2D and 2.5D have no per-pixel max, min or divide, so HSV and HLS hue sectors and alpha unpremultiply cannot run",
         ),
     ),
     Kernel::implemented(
@@ -1491,7 +1505,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.rgb_to_hls",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit divides per pixel or converts hue by sector: RGA, PiSP (CCM, LUT, sharpen, false colour, SAT) and the K230D Image 2D and 2.5D have no per-pixel max, min or divide, so HSV and HLS hue sectors and alpha unpremultiply cannot run",
         ),
     ),
     Kernel::missing(
@@ -1539,7 +1553,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.hls_to_rgb",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit divides per pixel or converts hue by sector: RGA, PiSP (CCM, LUT, sharpen, false colour, SAT) and the K230D Image 2D and 2.5D have no per-pixel max, min or divide, so HSV and HLS hue sectors and alpha unpremultiply cannot run",
         ),
     ),
     Kernel::missing(
@@ -1586,8 +1600,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.rgb_to_lab",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -1636,8 +1650,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.lab_to_rgb",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -1686,8 +1700,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.rgb_to_luv",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp",
         ),
     ),
     Kernel::missing(
@@ -1734,8 +1748,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.luv_to_rgb",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp",
         ),
     ),
     Kernel::missing(
@@ -1782,8 +1796,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.rgb_to_xyz",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp",
         ),
     ),
     Kernel::missing(
@@ -1830,8 +1844,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.xyz_to_rgb",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp",
         ),
     ),
     Kernel::missing(
@@ -1878,7 +1892,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.rgb_to_ycbcr",
         Backend::FixedFunction,
-        Status::Gap("RGA, V3D TFU can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+        ),
     ),
     Kernel::implemented(
         "eidos.color.rgb_to_ycbcr",
@@ -1930,7 +1946,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.ycbcr_to_rgb",
         Backend::FixedFunction,
-        Status::Gap("RGA, V3D TFU can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+        ),
     ),
     Kernel::implemented(
         "eidos.color.ycbcr_to_rgb",
@@ -1982,7 +2000,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.yuv_to_rgb",
         Backend::FixedFunction,
-        Status::Gap("RGA, V3D TFU can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+        ),
     ),
     Kernel::missing(
         "eidos.color.yuv_to_rgb",
@@ -2028,8 +2048,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.threshold_color",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA colour key: a per-channel min and max range test that gives a transparency mask (RK35xx); owner: daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -2082,8 +2102,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.merge_masks",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA raster operations (AND, OR) on 8-bit masks: RK3576 and RK3562 (ROP), RK3588 through RGA2-Enhance; not listed for RK3566; owner: daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -2136,8 +2156,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.histogram_color",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
         ),
     ),
     Kernel::missing(
@@ -2185,7 +2205,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.joint_histogram",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit accumulates a joint two-channel histogram: ISP statistics are one-dimensional, PiSP HOG bins gradient orientation",
         ),
     ),
     Kernel::missing(
@@ -2232,8 +2252,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.measure_color_percentiles",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
         ),
     ),
     Kernel::missing(
@@ -2280,8 +2300,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.color.measure_color_stats",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
         ),
     ),
     Kernel::implemented(
@@ -2334,8 +2354,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.blur_box",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -2388,8 +2408,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.blur_gaussian",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -2443,7 +2463,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.blur_median",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit computes a median or a sorted rank: no fixed-function block selects the middle of a window",
         ),
     ),
     Kernel::implemented(
@@ -2497,7 +2517,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.blur_median_radius2",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit computes a median or a sorted rank: no fixed-function block selects the middle of a window",
         ),
     ),
     Kernel::missing(
@@ -2556,7 +2576,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.denoise_speckles",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -2615,7 +2635,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.filter_bilateral",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -2668,7 +2688,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.filter_fast_guided",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -2721,8 +2741,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.filter_local",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -2775,8 +2795,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.filter_local_range_radius2",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -2829,8 +2849,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.compute_gradient",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -2884,7 +2904,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.sobel_edges",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -2938,7 +2958,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.scharr_edges",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -2992,7 +3012,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.prewitt_edges",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -3046,7 +3066,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.canny",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::implemented(
@@ -3099,8 +3119,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.laplacian_of_gaussian",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -3153,8 +3173,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.difference_of_gaussians",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -3208,7 +3228,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.edge_luma",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -3262,7 +3282,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.non_max_suppression",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::implemented(
@@ -3315,8 +3335,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.convolve_luma",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -3370,7 +3390,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.convolve_luma_f32",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -3423,8 +3443,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.apply_lut",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -3476,8 +3496,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.gamma_correction",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -3529,8 +3549,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.log_intensity_correction",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -3582,8 +3602,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.contrast_stretch",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -3635,8 +3655,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.min_max_normalize",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
         ),
     ),
     Kernel::implemented(
@@ -3688,8 +3708,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.equalize_histogram",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
         ),
     ),
     Kernel::implemented(
@@ -3741,8 +3761,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.high_boost_sharpen",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -3795,8 +3815,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.unsharp_mask",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -3849,8 +3869,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.integral_mean_stddev_normalize",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
         ),
     ),
     Kernel::implemented(
@@ -3904,7 +3924,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.row_ring_mean_stddev_normalize",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -3957,8 +3977,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.tile_mean_gain_map_correction",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
         ),
     ),
     Kernel::implemented(
@@ -4012,7 +4032,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.tile_mean_stddev_fixed_point_normalize",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -4066,7 +4086,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.tile_mean_stddev_normalize",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -4120,7 +4140,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.tile_percentile_contrast_stretch",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -4174,7 +4194,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.clahe",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::missing(
@@ -4222,7 +4242,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.clahe_64bin",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::missing(
@@ -4269,8 +4289,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.filter.build_pyramid",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5); the RGA downscale on RK35xx; owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -4324,7 +4344,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.resize_nearest",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA, ISP scaler can compute it; no Eidos route to the unit yet (Styx drives it)",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -4378,7 +4398,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.resize_linear",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA, ISP scaler can compute it; no Eidos route to the unit yet (Styx drives it)",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -4432,7 +4452,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.resize_area",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA, ISP scaler can compute it; no Eidos route to the unit yet (Styx drives it)",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -4486,7 +4506,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.resize_cubic",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA (bicubic) can compute it; no Eidos route to the unit yet (Styx drives it)",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -4533,8 +4553,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.geometry.resize_lanczos3",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -4582,7 +4602,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.remap",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::missing(
@@ -4630,7 +4650,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.remap_linear",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::implemented(
@@ -4684,7 +4704,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.remap_cubic",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::missing(
@@ -4732,7 +4752,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.remap_lanczos3",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::missing(
@@ -4780,7 +4800,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.remap_general_nearest",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::implemented(
@@ -4834,7 +4854,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.remap_prepared_fixed_point_linear",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::implemented(
@@ -4888,7 +4908,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.remap_prepared_compact_fixed_point_linear",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::implemented(
@@ -4941,8 +4961,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.geometry.remap_prepared_translation_nearest",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -4989,8 +5009,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.geometry.warp_affine_linear",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; owner: styx-pisp, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -5044,7 +5064,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.warp_affine_cubic",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::missing(
@@ -5092,7 +5112,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.warp_affine_lanczos3",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::missing(
@@ -5140,7 +5160,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.warp_affine_identity_copy",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA, DMA copy can compute it; no Eidos route to the unit yet (Styx drives it)",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -5197,8 +5217,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.geometry.warp_affine_translation_nearest",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -5245,8 +5265,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.geometry.warp_perspective_linear",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; owner: styx-pisp, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -5299,7 +5319,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.warp_perspective_cubic",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::missing(
@@ -5347,7 +5367,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.warp_perspective_lanczos3",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::missing(
@@ -5394,7 +5414,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.geometry.flip",
         Backend::FixedFunction,
-        Status::Gap("RGA can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+        ),
     ),
     Kernel::implemented(
         "eidos.geometry.flip",
@@ -5447,7 +5469,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.rotate",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA (90/180/270) can compute it; no Eidos route to the unit yet (Styx drives it)",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -5501,7 +5523,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.crop",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA, ISP crop can compute it; no Eidos route to the unit yet (Styx drives it)",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -5558,8 +5580,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.threshold",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -5612,8 +5634,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.threshold_otsu",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
         ),
     ),
     Kernel::implemented(
@@ -5666,8 +5688,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.threshold_triangle",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
         ),
     ),
     Kernel::implemented(
@@ -5720,8 +5742,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.threshold_adaptive_mean",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -5774,8 +5796,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.threshold_adaptive_mean_radius5",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -5827,8 +5849,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.threshold_adaptive_mean_radius8",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -5880,8 +5902,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.threshold_adaptive_gaussian",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -5935,7 +5957,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_bradley_roth",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -5989,7 +6011,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_sauvola",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -6043,7 +6065,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_niblack",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -6097,7 +6119,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_integral_sauvola",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -6151,7 +6173,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_integral_niblack",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -6205,7 +6227,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_mean_sauvola_cascade",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -6259,7 +6281,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold_hysteresis",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::implemented(
@@ -6315,8 +6337,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.invert",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -6370,8 +6392,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.combine",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA raster operations (AND, OR) on 8-bit masks: RK3576 and RK3562 (ROP), RK3588 through RGA2-Enhance; not listed for RK3566; owner: daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -6423,8 +6445,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.fill",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -6482,7 +6504,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.copy",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA, DMA copy can compute it; no Eidos route to the unit yet (Styx drives it)",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -6540,7 +6562,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.apply_luma_arithmetic",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -6593,8 +6615,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.morphology",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -6647,8 +6669,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.morphology_dilate_rect_radius2",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -6701,8 +6723,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.morphology_erode_rect_radius2",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -6755,8 +6777,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.hit_or_miss",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -6810,7 +6832,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.reconstruct_morphology",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -6858,7 +6880,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.distance_transform",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -6906,7 +6928,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.distance_transform_chessboard",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -6954,7 +6976,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.distance_transform_cityblock",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -7002,7 +7024,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.distance_transform_l2",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -7050,7 +7072,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.distance_transform_signed_l2_bias128",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -7098,7 +7120,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.prepare_watershed",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -7146,7 +7168,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.skeletonize",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::implemented(
@@ -7200,7 +7222,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.skeletonize_zhang_suen",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::implemented(
@@ -7254,7 +7276,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.fill_holes",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::implemented(
@@ -7308,7 +7330,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.remove_small_holes",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -7356,7 +7378,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.remove_small_noise",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -7413,8 +7435,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.clear_border",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -7461,8 +7483,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.filter_majority",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
         ),
     ),
     Kernel::implemented(
@@ -7516,7 +7538,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.gate_by_gradient",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -7568,8 +7590,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.mask.downscale",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -7623,7 +7645,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.flood_fill_seeded",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -7683,7 +7705,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.flood_fill_luma_tolerance",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -7743,7 +7765,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.apply_sparse",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::implemented(
@@ -7797,7 +7819,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.prune_sparse",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::implemented(
@@ -7851,7 +7873,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.connected_components",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -7907,7 +7929,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.component_stats_run_length",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -7963,7 +7985,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.component_stats_run_length_release_workspace",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8019,7 +8041,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.component_stats_block2x2_run_length",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8067,7 +8089,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.component_stats_quad_like_candidates",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8123,7 +8145,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.raster_boundary_scan",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::implemented(
@@ -8177,7 +8199,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.suzuki_abe_external_border_following",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8237,7 +8259,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.suzuki_abe_ccomp_border_following",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8297,7 +8319,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.suzuki_abe_ccomp_border_following_release_scratch",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8357,7 +8379,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.link_runs_external_boundaries",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8417,7 +8439,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.link_runs_ccomp_boundaries",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8477,7 +8499,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.connected_component_boundaries",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8537,7 +8559,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.connected_component_external_boundaries",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8597,7 +8619,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.approximate_douglas_peucker",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8649,7 +8671,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.contour_perimeter",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8701,7 +8723,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.contour_area_and_hull",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -8752,7 +8774,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.overlay_frame",
         Backend::FixedFunction,
-        Status::Gap("RGA blend can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+        ),
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame",
@@ -8808,7 +8832,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.overlay_frame_additive",
         Backend::FixedFunction,
-        Status::Gap("RGA blend can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Impossible(
+            "no unit adds, subtracts or multiplies two images, or blends additively: RGA and K230D blends are the Porter-Duff source-over, source and destination modes (no additive mode is documented, to verify)",
+        ),
     ),
     Kernel::implemented(
         "eidos.draw.overlay_frame_additive",
@@ -8860,7 +8886,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.overlay_frame_replace",
         Backend::FixedFunction,
-        Status::Gap("RGA blend can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+        ),
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame_replace",
@@ -8906,7 +8934,9 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.overlay_frame_source_over",
         Backend::FixedFunction,
-        Status::Gap("RGA blend can compute it; no Eidos route to the unit yet (Styx drives it)"),
+        Status::Gap(
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+        ),
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame_source_over",
@@ -8962,8 +8992,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.overlay_mask",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -9017,7 +9047,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.overlay_mask_additive",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit adds, subtracts or multiplies two images, or blends additively: RGA and K230D blends are the Porter-Duff source-over, source and destination modes (no additive mode is documented, to verify)",
         ),
     ),
     Kernel::implemented(
@@ -9070,8 +9100,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.overlay_mask_replace",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -9124,8 +9154,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.overlay_mask_source_over",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -9178,8 +9208,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.draw_heat_map",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps (RK35xx); owner: daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -9232,8 +9262,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.draw_label_map",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps (RK35xx); owner: daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -9286,8 +9316,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.draw_contours",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -9339,8 +9369,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.draw_primitives",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -9392,8 +9422,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.draw_pose_axes",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -9446,8 +9476,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.draw_component_labels",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps (RK35xx); owner: daedalus-rga",
         ),
     ),
     Kernel::missing(
@@ -9494,8 +9524,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.draw_detections",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -9542,8 +9572,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.draw.draw_flow_vectors",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -9591,7 +9621,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.absolute_difference",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -9645,7 +9675,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.difference",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -9699,7 +9729,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.threshold_difference",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -9752,8 +9782,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.motion.running_average_background",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -9807,7 +9837,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.running_variance_background",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
         ),
     ),
     Kernel::implemented(
@@ -9861,7 +9891,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.scene_change",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::implemented(
@@ -9914,8 +9944,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.motion.highlight_motion",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -9967,8 +9997,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.motion.heat_map_fade",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -10026,8 +10056,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.motion.trail_motion",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -10086,7 +10116,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.extract_regions",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -10134,7 +10164,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.sparse_lucas_kanade",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -10186,7 +10216,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.dense_block_matching",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -10234,7 +10264,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.lucas_kanade_driver",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -10283,7 +10313,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.sampling.sample_grid",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::implemented(
@@ -10337,7 +10367,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.sampling.sample_grid_direct",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::implemented(
@@ -10390,8 +10420,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.sampling.sample_cell_grid_direct",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -10444,8 +10474,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.sampling.sample_homography_grid_direct",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; owner: styx-pisp, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -10499,7 +10529,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.sampling.sample_remap",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::missing(
@@ -10547,7 +10577,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.sampling.sample_remap_linear",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable",
         ),
     ),
     Kernel::implemented(
@@ -10600,8 +10630,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.sampling.extract_patch",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -10649,7 +10679,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.features.fast",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -10701,7 +10731,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.features.good_features",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -10753,7 +10783,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.features.orb",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -10805,7 +10835,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.features.brief",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -10856,8 +10886,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.features.feature_pyramid",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
         ),
     ),
     Kernel::implemented(
@@ -10909,7 +10939,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.features.corner_subpix",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -10957,7 +10987,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.features.response_box_sums",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11012,7 +11042,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.features.response_reach_scan",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11067,7 +11097,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.features.match",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11118,7 +11148,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.depth.census_transform",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -11187,7 +11217,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.depth.plane_sweep",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -11256,7 +11286,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.depth.sgm_aggregate",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -11325,7 +11355,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.depth.fill_planes",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11373,7 +11403,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.depth.depth_consistency",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11421,7 +11451,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.depth.depth_temporal_filter",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11469,7 +11499,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.depth.semidense_depth",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11517,7 +11547,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.depth.stereo_block_matching",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11565,7 +11595,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.depth.stereo_sgbm",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11613,7 +11643,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.depth.depth_downsample_remap",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11661,7 +11691,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.reconstruction.tsdf_integrate",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::implemented(
@@ -11737,7 +11767,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.reconstruction.marching_cubes",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11785,7 +11815,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.reconstruction.tsdf_raycast",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11833,7 +11863,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.calibration.pnp_normal_equations",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11882,7 +11912,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.calibration.pnp_robust_cost",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11931,7 +11961,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mapping.guided_template_build",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -11980,7 +12010,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mapping.guided_template_align",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -12028,8 +12058,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.detectors.tracked_window_masks",
         Backend::FixedFunction,
-        Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        Status::Gap(
+            "RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks; owner: daedalus-rga, k230-2d",
         ),
     ),
     Kernel::missing(
@@ -12077,7 +12107,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.contour.run_quad_tracer",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
     Kernel::missing(
@@ -12126,7 +12156,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.aruco.aruco_decode",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
@@ -12174,7 +12204,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.aruco.aruco_corner_refine",
         Backend::FixedFunction,
         Status::Impossible(
-            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
         ),
     ),
     Kernel::missing(
