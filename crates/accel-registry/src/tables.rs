@@ -12051,10 +12051,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mapping.guided_template_build",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mapping/src/guided/neon.rs",
+        "eidos_mapping::guided::neon::template_samples_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.mapping.guided_template_build",
@@ -12100,10 +12101,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mapping.guided_template_align",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mapping/src/guided/neon.rs",
+        "eidos_mapping::guided::neon::window_and_step_sums_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.mapping.guided_template_align",

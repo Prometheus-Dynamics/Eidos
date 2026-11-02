@@ -17,6 +17,8 @@ use eidos_calibration::{
 };
 use eidos_frame::BorrowedLuma;
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 
@@ -279,6 +281,9 @@ fn sample_rows(level: &RefLevel, inverse: [f32; 4], t: &mut [f32; TSIDE * TSIDE]
     if rvv::available() {
         return sample_rows_rvv(level, inverse, t);
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return sample_rows_neon(level, inverse, t);
+    #[allow(unreachable_code)]
     sample_rows_scalar(level, inverse, t)
 }
 
@@ -316,6 +321,25 @@ fn sample_rows_rvv(
         if !rvv::template_row(
             &level.px, &dx, level.x, inverse[0], b, level.y, inverse[2], d, row,
         ) {
+            return None;
+        }
+    }
+    Some(())
+}
+
+/// [`sample_rows`] a row at a time in NEON lanes (see `neon::template_row`).
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+fn sample_rows_neon(
+    level: &RefLevel,
+    inverse: [f32; 4],
+    t: &mut [f32; TSIDE * TSIDE],
+) -> Option<()> {
+    let dx: [f32; TSIDE] = core::array::from_fn(|i| i as f32 + LO - 1.0);
+    for (j, row) in t.as_chunks_mut::<TSIDE>().0.iter_mut().enumerate() {
+        let dy = j as f32 + LO - 1.0;
+        let (b, d) = (inverse[1] * dy, inverse[3] * dy);
+        let (u, v) = ((level.x, inverse[0], b), (level.y, inverse[2], d));
+        if !neon::template_row(&level.px, &dx, u, v, row) {
             return None;
         }
     }
@@ -377,6 +401,9 @@ fn window_rows(
     if rvv::available() {
         return rvv::window_rows(data, top, stride, w, out, sums);
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return neon::window_rows(data, top, stride, w, out, sums);
+    #[allow(unreachable_code)]
     window_rows_scalar(data, top, stride, w, out, sums);
 }
 
@@ -412,6 +439,9 @@ fn step_sums(w: &[f32; SIDE * SIDE], t: &Template, bx: &mut [f32; SIDE], by: &mu
     if rvv::available() {
         return rvv::step_sums(w, &t.value, &t.gx, &t.gy, bx, by);
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return neon::step_sums(w, &t.value, &t.gx, &t.gy, bx, by);
+    #[allow(unreachable_code)]
     step_sums_scalar(w, &t.value, &t.gx, &t.gy, bx, by);
 }
 
