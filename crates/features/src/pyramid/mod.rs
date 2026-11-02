@@ -749,6 +749,9 @@ fn blur_row(src: &[u8], dst: &mut [f32], route: Route) -> usize {
         Route::Scalar => 0,
         #[cfg(feature = "simd")]
         Route::Simd => simd::blur_row(src, dst),
+        // Until its RVV kernel lands: the portable kernel.
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => simd::blur_row(src, dst),
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::blur_row(src, dst),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -762,6 +765,9 @@ fn blur_column(rows: &[&[f32]; 7], dst: &mut [u8], route: Route) -> (usize, CvBa
         Route::Scalar => (0, CvBackendKind::Scalar),
         #[cfg(feature = "simd")]
         Route::Simd => (simd::blur_column(rows, dst), route::portable_simd_backend()),
+        // Until its RVV kernel lands: the portable kernel.
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => (simd::blur_column(rows, dst), route::portable_simd_backend()),
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::blur_column(rows, dst),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]

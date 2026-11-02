@@ -10619,10 +10619,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.fast",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/fast/rvv.rs",
+        "eidos_features::fast::rvv::rvv_fast_matches_scalar_corners_before_tail",
     ),
     Kernel::missing(
         "eidos.features.fast",

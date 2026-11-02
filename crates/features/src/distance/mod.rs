@@ -58,6 +58,12 @@ pub(crate) fn hamming_to_all(
             simd::hamming_to_all(query, train, out),
             route::portable_simd_backend(),
         ),
+        // Until its RVV kernel lands: the portable kernel.
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => (
+            simd::hamming_to_all(query, train, out),
+            route::portable_simd_backend(),
+        ),
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::hamming_to_all(query, train, out),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -129,6 +135,12 @@ pub(crate) fn l2_to_all(
         Route::Scalar => (0, CvBackendKind::Scalar),
         #[cfg(feature = "simd")]
         Route::Simd => (
+            simd::l2_to_all(query, train, out),
+            route::portable_simd_backend(),
+        ),
+        // Until its RVV kernel lands: the portable kernel.
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => (
             simd::l2_to_all(query, train, out),
             route::portable_simd_backend(),
         ),

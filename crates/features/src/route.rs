@@ -4,7 +4,8 @@
 //! fused multiply-add), so a route changes speed only.
 //!
 //! An explicitly enabled architecture backend keeps priority on its target
-//! (`neon` on AArch64, `x86` on x86); `simd` (portable vectors through
+//! (`neon` on AArch64, `x86` on x86, `rvv` on riscv64, whose kernels fall
+//! back to scalar per call when the core has no V); `simd` (portable vectors through
 //! `wide`) is the fallback for builds that enable it without one.
 
 use eidos_core::CvBackendKind;
@@ -22,6 +23,8 @@ pub(crate) enum Route {
     X86,
     #[cfg(all(feature = "neon", target_arch = "aarch64"))]
     Neon,
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    Rvv,
 }
 
 impl Route {
@@ -39,9 +42,14 @@ impl Route {
         {
             Self::X86
         }
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        {
+            Self::Rvv
+        }
         #[cfg(all(
             not(all(feature = "neon", target_arch = "aarch64")),
             not(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))),
+            not(all(feature = "rvv", target_arch = "riscv64")),
             feature = "simd"
         ))]
         {
@@ -50,6 +58,7 @@ impl Route {
         #[cfg(not(any(
             all(feature = "neon", target_arch = "aarch64"),
             all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "rvv", target_arch = "riscv64"),
             feature = "simd"
         )))]
         {
@@ -68,6 +77,8 @@ impl Route {
         routes.push(Self::X86);
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         routes.push(Self::Neon);
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        routes.push(Self::Rvv);
         routes
     }
 }

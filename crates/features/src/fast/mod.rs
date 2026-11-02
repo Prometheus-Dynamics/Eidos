@@ -32,6 +32,8 @@ use eidos_core::{
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(feature = "simd")]
 mod simd;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -655,6 +657,11 @@ fn row_candidates(
             scored = done;
             (next, CvBackendKind::Neon)
         }
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => (
+            rvv::row_candidates(rows, width, threshold, kind, out),
+            CvBackendKind::Rvv,
+        ),
     };
     row_candidates_scalar(rows, width, next, threshold, kind, out);
     (next - 3, backend, scored)

@@ -588,6 +588,7 @@ claims = [
   "features/src/pyramid/**", "features/src/route.rs",
 ]
 ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix"]
+rvv_ops = ["fast"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
@@ -1014,6 +1015,7 @@ scalar = ["features/src/tests/corners.rs::corner_subpix_matches_opencv"]
 
 [op_tests."eidos.features.fast"]
 neon = ["features/src/fast/neon.rs::neon_fast_matches_scalar_corners_before_tail"]
+rvv = ["features/src/fast/rvv.rs::rvv_fast_matches_scalar_corners_before_tail"]
 scalar = ["features/src/tests/fast.rs::fast_matches_opencv_digests"]
 x86 = ["features/src/fast/x86.rs::avx2_fast_matches_scalar_corners_before_tail", "features/src/fast/x86.rs::sse2_fast_matches_scalar_corners_before_tail"]
 
