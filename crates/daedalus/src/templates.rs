@@ -90,9 +90,6 @@ pub mod ports {
     /// the newly mapped poses and the corrections of earlier ones, over the
     /// last ticks; only with the live mapper.
     pub const MAP_TRAJECTORY: &str = "map_trajectory";
-    /// Output: the dense mesh (`eidos:dense_mesh`); only with the dense
-    /// reconstruction.
-    pub const DENSE_MESH: &str = "dense_mesh";
     /// Output: the dense reconstruction's per-tick timing
     /// (`eidos:dense_timing`); only with the dense reconstruction.
     pub const DENSE_TIMING: &str = "dense_timing";
@@ -727,7 +724,6 @@ fn map_tails(
             .try_node_id(DENSE_MAP_ID, "dense_map")?
             .try_connect(ports::FRAME, &port("dense_map", "frame"))?
             .try_connect(&port("live_map", "pose"), &port("dense_map", "pose"))?
-            .try_connect(&port("dense_map", "mesh"), ports::DENSE_MESH)?
             .try_connect(&port("dense_map", "timing"), ports::DENSE_TIMING)?
             .try_connect(&port("dense_map", "mesh_chunk"), ports::DENSE_MESH_CHUNK)?
             .try_connect(&port("dense_map", "transforms"), ports::DENSE_TRANSFORMS)?

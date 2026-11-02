@@ -1770,7 +1770,6 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
     for edge in [
         "eidos:mapping.live_map.pose -> eidos:dense.map.pose",
         "host:frame -> eidos:dense.map.frame",
-        "eidos:dense.map.mesh -> host:dense_mesh",
         "eidos:dense.map.timing -> host:dense_timing",
         "eidos:dense.map.mesh_chunk -> host:dense_mesh_chunk",
         "eidos:dense.map.transforms -> host:dense_transforms",

@@ -188,7 +188,7 @@ fn the_plans_have_no_device_round_trips() {
         .and_then(|b| b.try_connect(ports::FRAME, &node("frame")))
         .and_then(|b| b.try_connect("pose", &node("pose")))
         .and_then(|b| b.try_connect("calibration", &node("calibration")))
-        .and_then(|b| b.try_connect(&node("mesh"), "mesh"))
+        .and_then(|b| b.try_connect(&node("mesh_chunk"), "mesh_chunk"))
         .and_then(|b| b.try_connect(&node("depth"), "depth"))
         .and_then(|b| b.try_connect(&node("timing"), "timing"))
         .expect("graph");

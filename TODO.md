@@ -213,13 +213,6 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
 
 ### Interfaces
 
-- **Dense chunks: delete the full-mesh port**
-  - What: remove the `mesh` output and the frozen geometry it keeps. The chunk ports landed in db931374.
-  - Why: dense RSS isn't bounded while frozen geometry stays. Peak RSS on the whole recording is 153-159 MB on the CPU path (v3d17).
-  - Now: `dense.map` still has both. The application integrates on `architecture-overhaul`. At afa921a4 it reads `dense_mesh` in its API's `camera_status.rs`, both dense graphs (`apriltag-36h11-map-dense`, `dense-map`), the engine tests `dense_map.rs` and `localization_map.rs`, and the UI's `catalog.ts`, `live.svelte.ts`, `dense.ts` and `tests/dense.test.ts`. Its move to the chunk ports has not started.
-  - Done when: `mesh` and the frozen storage are removed, and dense RSS is bounded by the current submap on the long input.
-  - Blocked by: the application moving to the chunk ports, tracked in its own TODO.
-
 - **API dedup and review**
   - What: rerun the 2026-10-29 public-API audit (`$S/api-audit.md`) and merge duplicates.
   - Why: frozen-list items 7 and 9. The GPU, RVV and armv7 additions and the new ports came after it.
@@ -261,6 +254,10 @@ These only say what gets run when the user calls a release.
 - Every CHANGELOG entry carries its measured numbers.
 
 ## Done
+
+### 2026-11-02
+
+- **Dense chunks: the full-mesh port is deleted:** the commit before this one (the tracked detector template wires `dense_mesh_chunk`, `dense_transforms` and `dense_status`), and this commit: `mesh` and the frozen store are removed, so the geometry the node holds is the open volume's piece. Whole keyframes on x86, one core: peak RSS 224 to 195 MB with 11 submaps frozen. The application moves its `dense_mesh` readers to `dense_mesh_chunk`.
 
 ### 2026-11-01
 

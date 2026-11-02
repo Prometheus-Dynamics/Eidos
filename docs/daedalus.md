@@ -784,11 +784,6 @@ pipeline of `dense_map_replay`. Inputs: `frame` (GREY), `pose`
 `pose.valid`), `calibration` (`eidos:camera_calibration`, optional; without it
 `timing.state` is `waiting`). Outputs:
 
-- `mesh` (`eidos:dense_mesh`, optional, at most `mesh_hz` a second on frame
-  timestamps): `seq`, `frame`, `t_ns`, `keyframes`, `submaps`, `voxel_m`,
-  `vertices`, `triangles`, and `positions` (f32 LE xyz per vertex), `normals`
-  (f32 LE), `grey` (u8, empty if none), `indices` (u32 LE, three per triangle).
-  Frozen submaps are included; post-processing drops pieces under `min_component`.
 - `timing` (`eidos:dense_timing`, every tick): `state`, `processed`,
   `keyframes`, `dropped_keyframes`, `pending`, `arrived` (keyframes accepted),
   `keyframe_rate` (keyframes finished per frame fed), `budget_ms` (the tick's
@@ -801,17 +796,19 @@ pipeline of `dense_map_replay`. Inputs: `frame` (GREY), `pose`
   keyframe): `frame`, `width`, `height`, `inverse_depth` (u8 bytes, half the
   sweep size, near bright, 0 for none).
 - `mesh_chunk` (`eidos:dense_mesh_chunks`, optional, on the ticks that have
-  chunks): `frame`, `t_ns`, `epoch`, and `chunks`, a list of the submap meshes
-  these ticks produced. Each chunk has `submap` (a stable id: the freeze order,
+  chunks, the whole mesh: a frozen submap's chunk at its freeze, the open
+  volume's at most `mesh_hz` a second): `frame`, `t_ns`, `epoch`, and `chunks`,
+  a list of the submap meshes these ticks produced. Each chunk has `submap` (a stable id: the freeze order,
   from 0), `revision`, `kind`, `vertices`, `triangles`, and `positions`,
-  `normals`, `grey`, `indices` in the same byte layout as `mesh`, in
+  `normals`, `grey`, `indices` (f32 LE xyz and normals, u8 grey, u32 LE
+  indices, three per triangle), in
   submap-local coordinates. A frozen submap is one chunk (`kind` `frozen`,
   `revision` 0), sent once, when it freezes; a frozen chunk supersedes the
   current chunk of its submap, whatever that chunk's revision. The volume's
   chunk (`kind` `current`, revision 1 and up for each update of the submap) comes
-  with every `mesh`, and replaces the previous one. A chunk is
+  at each `mesh_hz` update, and replaces the previous one. A chunk is
   `inverse(anchor) x world`: the chunks, moved to the world by their submap's
-  transform, are the `mesh` (the frozen ones first, then the current one).
+  transform, are the whole mesh.
   `removed` (a tombstone, empty geometry) is reserved: no submap is dropped or
   merged, so the node never sends one. A batch is only sent when it has chunks;
   a flush at the end of a stream can finish several keyframes in one tick.
@@ -824,9 +821,9 @@ pipeline of `dense_map_replay`. Inputs: `frame` (GREY), `pose`
   sends the new pose at the next revision and no geometry.
 - `status` (`eidos:dense_status`, every tick): `frame`, `t_ns`, `epoch`,
   `keyframes` (finished so far), `submaps` (frozen so far) and `bytes` (the
-  mesh geometry the node holds: the frozen submaps, which the `mesh` port
-  needs, and the volume's and the last emit's pieces; not the TSDF, which is
-  `timing.volume_bytes`). Zero, with the last epoch, while the node waits.
+  mesh geometry the node holds: the volume's last piece, bounded by the
+  current submap; not the TSDF, which is `timing.volume_bytes`). Zero, with
+  the last epoch, while the node waits.
 
 Epoch: a run's identity. It changes when the node creates a mapper (the first
 calibrated frame, or a new config, width or height) and when it drops one
@@ -836,13 +833,10 @@ transform it holds when the epoch changes. Within a run the epoch is stable.
 `mapping.live_map` has no map generation to reuse, and no map load reaches
 this node.
 
-Full mesh and bounded memory. `mesh` is unchanged. The node still keeps the
-frozen submaps for it, whatever the chunk ports are connected to, because the
-node cannot tell whether a port is consumed. When the consumers have moved to
-the chunk ports, the frozen geometry (`DenseMapper`'s `frozen` and its emit
-join) can go, and the node then holds only the current volume's piece. The
-chunk path reads only the current piece, the anchors and the counts, so
-removing the full mesh does not touch it.
+Bounded memory. The node keeps no frozen geometry: a frozen submap leaves as
+its chunk, so the geometry it holds is the current submap's, and the whole
+mesh is the consumer's (the chunks, moved by their transforms). There is no
+whole-mesh output.
 
 Config: `key_every`, `voxel_m`, `min_depth_m`, `max_depth_m`, `planes` (96),
 `sweep_up` (the floor family), `sweep_opposite` (off: the ceiling family, a

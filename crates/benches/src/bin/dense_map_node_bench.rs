@@ -67,7 +67,7 @@ use daedalus::transport::Payload;
 use eidos_calibration::{RotationMatrix3, Se3Transform, Translation3};
 use eidos_core::FrameLease;
 use eidos_daedalus::aruco::Lens;
-use eidos_daedalus::dense::{DenseMesh, DenseTiming};
+use eidos_daedalus::dense::{DenseMeshChunks, DenseTiming};
 use eidos_daedalus::mapping::{MAP_POSE_TYPE_KEY, MapPose};
 use eidos_daedalus::templates::ports;
 use eidos_daedalus::types::CameraCalibration;
@@ -531,7 +531,7 @@ fn main() -> Result<(), BoxError> {
         .try_connect(ports::FRAME, &node("frame"))?
         .try_connect("pose", &node("pose"))?
         .try_connect("calibration", &node("calibration"))?;
-    for output in ["mesh", "timing", "depth"] {
+    for output in ["mesh_chunk", "timing", "depth"] {
         builder = builder.try_connect(&node(output), output)?;
     }
     if let Some(ms) = args.budget_ms {
@@ -611,6 +611,7 @@ fn main() -> Result<(), BoxError> {
 
     let mut tick_ms = Vec::new();
     let mut last_mesh: Option<(u64, u64, u64)> = None;
+    let mut chunk_sizes = std::collections::BTreeMap::<u64, (u64, u64)>::new();
     let mut max_blocks = 0u64;
     let mut mesh_outputs = 0u64;
     let mut dropped_blocks = 0u64;
@@ -786,13 +787,26 @@ fn main() -> Result<(), BoxError> {
             arrivals.pop_front();
             last_dropped += 1;
         }
+        // A mesh update delivered: a tick that carries submap chunks (the
+        // volume's chunk at each emit, a frozen submap's at its freeze).
         let mut emitted = 0;
-        if let Some(mesh) = host.take_payload("mesh") {
-            let mesh = mesh.get_ref::<DenseMesh>().ok_or("mesh type")?;
+        if let Some(payload) = host.take_payload("mesh_chunk") {
+            let batch = payload
+                .get_ref::<DenseMeshChunks>()
+                .ok_or("mesh_chunk type")?;
             mesh_outputs += 1;
             emitted = 1;
             mesh_ms.push(timing.mesh_ms);
-            last_mesh = Some((mesh.vertices, mesh.triangles, mesh.submaps));
+            // The latest chunk of each submap (a frozen one comes after its
+            // volume's last current chunk, so it wins); the sizes add up to
+            // the mesh.
+            for chunk in &batch.chunks {
+                chunk_sizes.insert(chunk.submap, (chunk.vertices, chunk.triangles));
+            }
+            let (vertices, triangles) = chunk_sizes
+                .values()
+                .fold((0, 0), |(v, t), &(cv, ct)| (v + cv, t + ct));
+            last_mesh = Some((vertices, triangles, timing.submaps));
         }
         let mut depth = 0;
         if host.take_payload("depth").is_some() {

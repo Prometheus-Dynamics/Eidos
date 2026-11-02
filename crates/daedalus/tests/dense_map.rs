@@ -1,6 +1,6 @@
 //! `dense.map`: the no-config graph, and parity of the node with the
-//! `DenseMapper` it wraps (the same frames and poses give the same mesh
-//! bytes, mesh outputs and timing counts).
+//! `DenseMapper` it wraps (the same frames and poses give the same chunk
+//! bytes, chunk batches and timing counts).
 //!
 //! The synthetic run is a textured near patch over a textured background,
 //! with the camera moving along x, so the sweep has a baseline and depth.
@@ -17,8 +17,8 @@ use daedalus::transport::Payload;
 use eidos_calibration::{RotationMatrix3, Se3Transform, Translation3};
 use eidos_core::FrameLease;
 use eidos_daedalus::dense::{
-    DenseChunk, DenseConfig, DenseDepth, DenseMapper, DenseMesh, DenseMeshChunks, DenseState,
-    DenseStatus, DenseSubmapTransform, DenseTiming, DenseTransforms, dense_map_tick,
+    DenseChunk, DenseConfig, DenseDepth, DenseMapper, DenseMeshChunks, DenseState, DenseStatus,
+    DenseSubmapTransform, DenseTiming, DenseTransforms, dense_map_tick,
 };
 use eidos_daedalus::mapping::{MAP_POSE_TYPE_KEY, MapPose};
 use eidos_daedalus::templates::ports;
@@ -224,7 +224,7 @@ fn node_graph_run(steps: Option<u32>) {
         .and_then(|b| b.try_connect("pose", &node("pose")))
         .and_then(|b| b.try_connect("calibration", &node("calibration")))
         .expect("inputs");
-    for output in ["mesh", "timing", "depth"] {
+    for output in ["mesh_chunk", "timing", "depth"] {
         builder = builder
             .try_connect(&node(output), output)
             .expect("connect output");
@@ -253,11 +253,13 @@ fn node_graph_run(steps: Option<u32>) {
         let timing = timing.get_ref::<DenseTiming>().expect("timing type");
         assert_eq!(timing.state, "running");
         assert_eq!(timing.frame, index as u64);
-        if let Some(mesh) = host.take_payload("mesh") {
-            let mesh = mesh.get_ref::<DenseMesh>().expect("mesh type");
-            assert_eq!(mesh.positions.len() % 12, 0, "f32 xyz per vertex");
-            assert_eq!(mesh.indices.len() % 12, 0, "u32 triple per triangle");
-            assert_eq!(mesh.normals.len(), mesh.positions.len());
+        if let Some(payload) = host.take_payload("mesh_chunk") {
+            let batch = payload.get_ref::<DenseMeshChunks>().expect("chunk type");
+            for chunk in &batch.chunks {
+                assert_eq!(chunk.positions.len() % 12, 0, "f32 xyz per vertex");
+                assert_eq!(chunk.indices.len() % 12, 0, "u32 triple per triangle");
+                assert_eq!(chunk.normals.len(), chunk.positions.len());
+            }
             meshes += 1;
         }
         if let Some(depth) = host.take_payload("depth") {
@@ -274,18 +276,18 @@ fn node_graph_run(steps: Option<u32>) {
 }
 
 /// Node parity: the node (`dense_map_tick`) and a `DenseMapper` driven by hand
-/// on the same frames and poses give the same mesh outputs (bytes and
-/// counts) and the same keyframe count.
+/// on the same frames and poses give the same chunks (bytes and counts, in
+/// the same order) and the same keyframe count.
 #[test]
 fn the_node_matches_the_mapper_it_wraps() {
     let config = test_config();
     let cal = calibration().calibration();
     let mut mapper =
         DenseMapper::new(config, &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+    mapper.set_chunked(true);
     let mut state = DenseState::default();
-    let mut node_meshes = Vec::new();
-    let mut hand_meshes = Vec::new();
-    let mut hand_triangles = Vec::new();
+    let mut node_chunks: Vec<DenseChunk> = Vec::new();
+    let mut hand_chunks: Vec<DenseChunk> = Vec::new();
     for index in 0..FRAMES {
         let f = frame(index);
         let image = BorrowedLuma::from_frame(&f).expect("grey");
@@ -293,13 +295,9 @@ fn the_node_matches_the_mapper_it_wraps() {
         mapper
             .push(&image, t_ns, Some(pose_of(index)))
             .expect("push");
-        let mut mesh = eidos_reconstruction::TriangleMesh::default();
-        if mapper.take_emit(&mut mesh) {
-            hand_triangles.push((mesh.positions.len(), mesh.triangles.len()));
-            hand_meshes.push(mesh);
-        }
+        hand_chunks.extend(mapper.take_chunks());
 
-        let (mesh, _timing, _depth, ..) = dense_map_tick(
+        let (_timing, _depth, batch, ..) = dense_map_tick(
             None,
             Arc::clone(&f),
             Arc::new(map_pose(index)),
@@ -308,37 +306,15 @@ fn the_node_matches_the_mapper_it_wraps() {
             &mut state,
         )
         .expect("node tick");
-        if let Some(mesh) = mesh {
-            node_meshes.push(mesh);
+        if let Some(batch) = batch {
+            node_chunks.extend(batch.chunks.iter().cloned());
         }
     }
-    assert!(!hand_meshes.is_empty(), "the mapper emitted no mesh");
-    assert_eq!(node_meshes.len(), hand_meshes.len(), "mesh outputs differ");
-    for (n, (node, hand)) in node_meshes.iter().zip(&hand_meshes).enumerate() {
-        assert_eq!(
-            node.vertices as usize,
-            hand.positions.len(),
-            "vertices, mesh {n}"
-        );
-        assert_eq!(
-            node.triangles as usize,
-            hand.triangles.len(),
-            "triangles, mesh {n}"
-        );
-        let hand_positions: Vec<u8> = hand
-            .positions
-            .iter()
-            .flat_map(|p| p.iter().flat_map(|v| v.to_le_bytes()))
-            .collect();
-        assert_eq!(node.positions, hand_positions, "positions, mesh {n}");
-        let hand_indices: Vec<u8> = hand
-            .triangles
-            .iter()
-            .flat_map(|t| t.iter().flat_map(|v| v.to_le_bytes()))
-            .collect();
-        assert_eq!(node.indices, hand_indices, "indices, mesh {n}");
+    assert!(!hand_chunks.is_empty(), "the mapper made no chunk");
+    assert_eq!(node_chunks.len(), hand_chunks.len(), "chunk counts differ");
+    for (n, (node, hand)) in node_chunks.iter().zip(&hand_chunks).enumerate() {
+        assert_eq!(node, hand, "chunk {n}");
     }
-    assert!(hand_triangles.iter().any(|&(v, _)| v > 0), "an empty mesh");
 }
 
 /// Adaptive spacing: a budget too small for a keyframe spaces the keyframes
@@ -398,6 +374,7 @@ fn the_end_of_the_stream_is_flushed_with_past_neighbours() {
         };
         let mut mapper =
             DenseMapper::new(config, &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+        mapper.set_chunked(true);
         let mut last_emit = None;
         for index in 0..FRAMES {
             let f = frame(index);
@@ -405,8 +382,8 @@ fn the_end_of_the_stream_is_flushed_with_past_neighbours() {
             mapper
                 .push(&image, index as i64 * FRAME_NS, Some(pose_of(index)))
                 .expect("push");
-            let mut mesh = eidos_reconstruction::TriangleMesh::default();
-            if mapper.take_emit(&mut mesh) {
+            // An emit: the open volume's chunk came out this tick.
+            if mapper.take_chunks().iter().any(|c| c.kind == "current") {
                 last_emit = Some(index);
             }
         }
@@ -530,7 +507,7 @@ fn full_size_run_refit(
     let mut timing = None;
     let mut meshes = 0;
     for index in 0..frames {
-        let (mesh, t, _depth, ..) = dense_map_tick(
+        let (t, _depth, batch, ..) = dense_map_tick(
             None,
             frame_at(index),
             Arc::new(pose(index)),
@@ -545,7 +522,7 @@ fn full_size_run_refit(
             &mut state,
         )
         .expect("node tick");
-        meshes += usize::from(mesh.is_some());
+        meshes += usize::from(batch.is_some());
         let done = t.keyframes > 0 && meshes > 0;
         timing = Some(t);
         // With a budget a keyframe takes many ticks: stop once one is
@@ -680,14 +657,14 @@ fn a_short_clip_flushed_at_its_end_emits_a_mesh_with_vertices() {
         ..test_config()
     };
     let mut state = DenseState::default();
-    let mut last = None;
+    let mut last: Option<Arc<DenseMeshChunks>> = None;
     let mut timing = None;
     for index in 0..SHORT_FRAMES {
         let mut posed = map_pose(index);
         if let Some(estimate) = posed.estimate.as_mut() {
             estimate.reference_from_camera = pose_stepped(index, SHORT_STEP_M);
         }
-        let (mesh, t, _depth, ..) = dense_map_tick(
+        let (t, _depth, batch, ..) = dense_map_tick(
             None,
             frame_stepped(index, SHORT_STEP_M),
             Arc::new(posed),
@@ -696,24 +673,31 @@ fn a_short_clip_flushed_at_its_end_emits_a_mesh_with_vertices() {
             &mut state,
         )
         .expect("node tick");
-        if let Some(mesh) = mesh {
-            last = Some(mesh);
+        // A mesh update: a batch with the volume's chunk.
+        if let Some(batch) = batch.filter(|b| b.chunks.iter().any(|c| c.kind == "current")) {
+            last = Some(batch);
         }
         timing = Some(t);
     }
     let timing = timing.expect("timing");
-    let mesh = last.expect("no mesh at the stream's end");
-    assert_eq!(mesh.frame, SHORT_FRAMES as u64 - 1, "{timing:?}");
-    assert!(mesh.vertices > 0, "empty mesh at the end: {timing:?}");
+    let batch = last.expect("no mesh at the stream's end");
+    assert_eq!(batch.frame, SHORT_FRAMES as u64 - 1, "{timing:?}");
+    let vertices: u64 = batch
+        .chunks
+        .iter()
+        .filter(|c| c.kind == "current")
+        .map(|c| c.vertices)
+        .sum();
+    assert!(vertices > 0, "empty mesh at the end: {timing:?}");
     assert!(timing.keyframes >= 2, "{timing:?}");
     assert_eq!(timing.pending, 0, "{timing:?}");
 }
 
-/// Every mesh output of the no-config graph over `GRAPH_FRAMES`, hashed
+/// Every chunk batch of the no-config graph over `GRAPH_FRAMES`, hashed
 /// (FNV-1a over the counts and bytes): the emit path's byte-identity check.
-/// Printed as `DENSE_MESH_DIGEST`, so two builds can be compared.
+/// Printed as `DENSE_CHUNK_DIGEST`, so two builds can be compared.
 #[test]
-fn the_graph_mesh_outputs_digest_for_identity() {
+fn the_graph_chunk_outputs_digest_for_identity() {
     let registry = common::registry();
     let node = |port: &str| PortHandle::new("node", port);
     let mut builder = registry
@@ -729,7 +713,7 @@ fn the_graph_mesh_outputs_digest_for_identity() {
         .and_then(|b| b.try_connect("pose", &node("pose")))
         .and_then(|b| b.try_connect("calibration", &node("calibration")))
         .expect("inputs");
-    for output in ["mesh", "timing"] {
+    for output in ["mesh_chunk", "timing"] {
         builder = builder
             .try_connect(&node(output), output)
             .expect("connect output");
@@ -753,7 +737,7 @@ fn the_graph_mesh_outputs_digest_for_identity() {
             hash = hash.wrapping_mul(0x100_0000_01b3);
         }
     };
-    let (mut meshes, mut last_submaps) = (0usize, 0u64);
+    let (mut batches, mut last_submaps) = (0usize, 0u64);
     for index in 0..GRAPH_FRAMES {
         host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
         host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
@@ -768,72 +752,50 @@ fn the_graph_mesh_outputs_digest_for_identity() {
             .get_ref::<DenseTiming>()
             .expect("timing type")
             .submaps;
-        if let Some(mesh) = host.take_payload("mesh") {
-            let mesh = mesh.get_ref::<DenseMesh>().expect("mesh type");
-            feed(&mesh.seq.to_le_bytes());
-            feed(&mesh.frame.to_le_bytes());
-            feed(&mesh.vertices.to_le_bytes());
-            feed(&mesh.triangles.to_le_bytes());
-            feed(&mesh.positions);
-            feed(&mesh.normals);
-            feed(&mesh.grey);
-            feed(&mesh.indices);
-            meshes += 1;
+        if let Some(payload) = host.take_payload("mesh_chunk") {
+            let batch = payload.get_ref::<DenseMeshChunks>().expect("chunk type");
+            feed(&batch.frame.to_le_bytes());
+            feed(&batch.epoch.to_le_bytes());
+            for chunk in &batch.chunks {
+                feed(&chunk.submap.to_le_bytes());
+                feed(&chunk.revision.to_le_bytes());
+                feed(chunk.kind.as_bytes());
+                feed(&chunk.vertices.to_le_bytes());
+                feed(&chunk.triangles.to_le_bytes());
+                feed(&chunk.positions);
+                feed(&chunk.normals);
+                feed(&chunk.grey);
+                feed(&chunk.indices);
+            }
+            batches += 1;
         }
     }
     use std::io::Write;
     let _ = writeln!(
         std::io::stderr(),
-        "DENSE_MESH_DIGEST {hash:016x} meshes {meshes} submaps {last_submaps}"
+        "DENSE_CHUNK_DIGEST {hash:016x} batches {batches} submaps {last_submaps}"
     );
-    assert!(meshes > 0, "no mesh in {GRAPH_FRAMES} frames");
+    assert!(batches > 0, "no chunk in {GRAPH_FRAMES} frames");
 }
 
-/// Little-endian f32s and u32s of a byte buffer.
-fn f32s(bytes: &[u8]) -> Vec<f32> {
-    bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|b| f32::from_le_bytes(*b))
-        .collect()
-}
-
-fn u32s(bytes: &[u8]) -> Vec<u32> {
-    bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|b| u32::from_le_bytes(*b))
-        .collect()
-}
-
-/// A submap-local point (or direction, with `translate` false) in the world.
-fn to_world(pose: &Se3Transform, local: [f32; 3], translate: bool) -> [f64; 3] {
-    let r = pose.rotation.m;
-    let l = local.map(f64::from);
-    let t = if translate {
-        [pose.translation.x, pose.translation.y, pose.translation.z]
-    } else {
-        [0.0; 3]
-    };
-    [0, 1, 2].map(|i| r[i][0] * l[0] + r[i][1] * l[1] + r[i][2] * l[2] + t[i])
+/// The bytes a chunk holds, as the node's status counts them.
+fn chunk_bytes(chunk: &DenseChunk) -> u64 {
+    (chunk.positions.len() + chunk.normals.len() + chunk.grey.len() + chunk.indices.len()) as u64
 }
 
 /// The chunk outputs over a graph run of `GRAPH_FRAMES`, whole keyframes (the
 /// same run on any machine). Each tick, in order: the chunk batch, then the
-/// transforms, then the mesh, so a tick's mesh is compared with the chunks
-/// that came with it.
+/// transforms, then the status.
 ///
 /// Checks: each frozen chunk comes once, in submap order, at revision 0; the
-/// current chunk is the open submap and its revision counts up; a current
-/// chunk comes only with a mesh; the transforms have one entry per submap, in
-/// order, at revision 0; the epoch is one value for the run; the status agrees
-/// with the timing; and at every mesh, the frozen chunks plus this tick's
-/// current chunk, moved to the world by their transforms, are the mesh
-/// (vertices, normals, triangles) within 1e-4 m.
+/// current chunk is the open submap and its revision counts up; the transforms
+/// have one entry per submap, in order, at revision 0; the epoch is one value
+/// for the run; the status agrees with the timing; and the node holds no
+/// frozen geometry: at every tick the status's `bytes` is at most the largest
+/// chunk sent so far (the volume's piece, one submap's worth), while the
+/// frozen chunks together are more than that.
 #[test]
-fn the_submap_chunks_add_up_to_the_mesh_in_a_graph() {
+fn the_submap_chunks_in_a_graph_are_consistent() {
     let registry = common::registry();
     let node = |port: &str| PortHandle::new("node", port);
     let mut builder = registry
@@ -849,7 +811,7 @@ fn the_submap_chunks_add_up_to_the_mesh_in_a_graph() {
         .and_then(|b| b.try_connect("pose", &node("pose")))
         .and_then(|b| b.try_connect("calibration", &node("calibration")))
         .expect("inputs");
-    for output in ["mesh", "timing", "mesh_chunk", "transforms", "status"] {
+    for output in ["mesh_chunk", "timing", "transforms", "status"] {
         builder = builder
             .try_connect(&node(output), output)
             .expect("connect output");
@@ -868,14 +830,13 @@ fn the_submap_chunks_add_up_to_the_mesh_in_a_graph() {
     let mut frozen: Vec<DenseChunk> = Vec::new();
     let mut poses: Vec<DenseSubmapTransform> = Vec::new();
     let mut epoch: Option<u64> = None;
-    let mut meshes = 0usize;
+    let mut batches = 0usize;
     let mut currents = 0usize;
     let mut updated = 0usize;
     let mut last_current: Option<(u64, u64)> = None;
-    let mut max_dev = 0f64;
+    let mut max_chunk_bytes = 0u64;
     let mut last_status: Option<DenseStatus> = None;
     let mut last_timing: Option<DenseTiming> = None;
-    let mut held_bytes = 0u64;
     for index in 0..GRAPH_FRAMES {
         host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
         host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
@@ -890,22 +851,18 @@ fn the_submap_chunks_add_up_to_the_mesh_in_a_graph() {
             .get_ref::<DenseTiming>()
             .expect("timing type");
 
-        let chunk_payload = host.take_payload("mesh_chunk");
-        let mut current_now: Option<DenseChunk> = None;
-        if let Some(payload) = chunk_payload.as_ref() {
+        if let Some(payload) = host.take_payload("mesh_chunk") {
             let batch = payload.get_ref::<DenseMeshChunks>().expect("chunk type");
+            batches += 1;
             assert_eq!(batch.frame, index as u64);
             assert!(!batch.chunks.is_empty(), "an empty chunk batch");
             assert_eq!(*epoch.get_or_insert(batch.epoch), batch.epoch);
             for chunk in &batch.chunks {
+                max_chunk_bytes = max_chunk_bytes.max(chunk_bytes(chunk));
                 match chunk.kind {
                     "frozen" => {
                         assert_eq!(chunk.submap, frozen.len() as u64, "frozen order");
                         assert_eq!(chunk.revision, 0, "frozen revision");
-                        held_bytes += (chunk.positions.len()
-                            + chunk.normals.len()
-                            + chunk.grey.len()
-                            + chunk.indices.len()) as u64;
                         frozen.push(chunk.clone());
                     }
                     "current" => {
@@ -924,7 +881,6 @@ fn the_submap_chunks_add_up_to_the_mesh_in_a_graph() {
                         }
                         last_current = Some((chunk.submap, chunk.revision));
                         currents += 1;
-                        current_now = Some(chunk.clone());
                     }
                     other => panic!("chunk kind {other} at tick {index}"),
                 }
@@ -952,64 +908,17 @@ fn the_submap_chunks_add_up_to_the_mesh_in_a_graph() {
         assert_eq!(status.keyframes, timing.keyframes, "status keyframes");
         assert_eq!(*epoch.get_or_insert(status.epoch), status.epoch);
         assert!(
-            status.bytes >= held_bytes,
-            "status bytes below the frozen geometry"
+            status.bytes <= max_chunk_bytes,
+            "status bytes {} above the largest chunk {max_chunk_bytes}: the node holds frozen geometry",
+            status.bytes
         );
         last_status = Some(status.clone());
         last_timing = Some(timing.clone());
-
-        if let Some(payload) = host.take_payload("mesh") {
-            let mesh = payload.get_ref::<DenseMesh>().expect("mesh type");
-            meshes += 1;
-            assert!(
-                current_now.is_none() || last_current.is_some(),
-                "a current chunk without a mesh"
-            );
-            // The mesh is the frozen chunks, then the current one.
-            let mut world: Vec<[f64; 3]> = Vec::new();
-            let mut normals: Vec<[f64; 3]> = Vec::new();
-            let mut triangles: Vec<[u32; 3]> = Vec::new();
-            for chunk in frozen.iter().chain(current_now.iter()) {
-                let pose = poses[chunk.submap as usize].pose;
-                let base = world.len() as u32;
-                let local = f32s(&chunk.positions);
-                for v in local.as_chunks::<3>().0 {
-                    world.push(to_world(&pose, [v[0], v[1], v[2]], true));
-                }
-                for n in f32s(&chunk.normals).as_chunks::<3>().0 {
-                    normals.push(to_world(&pose, [n[0], n[1], n[2]], false));
-                }
-                for t in u32s(&chunk.indices).as_chunks::<3>().0 {
-                    triangles.push([t[0] + base, t[1] + base, t[2] + base]);
-                }
-            }
-            assert_eq!(world.len() as u64, mesh.vertices, "vertices, mesh {meshes}");
-            assert_eq!(
-                triangles.len() as u64,
-                mesh.triangles,
-                "triangles, mesh {meshes}"
-            );
-            let mesh_positions = f32s(&mesh.positions);
-            let mesh_normals = f32s(&mesh.normals);
-            for (i, p) in world.iter().enumerate() {
-                for k in 0..3 {
-                    let dev = (p[k] - f64::from(mesh_positions[3 * i + k])).abs();
-                    max_dev = max_dev.max(dev);
-                    let dev = (normals[i][k] - f64::from(mesh_normals[3 * i + k])).abs();
-                    max_dev = max_dev.max(dev);
-                }
-            }
-            let mesh_triangles: Vec<u32> = triangles.iter().flatten().copied().collect();
-            assert_eq!(
-                mesh_triangles,
-                u32s(&mesh.indices),
-                "indices, mesh {meshes}"
-            );
-        }
     }
     let timing = last_timing.expect("timing");
     let status = last_status.expect("status");
-    assert!(meshes > 0, "no mesh in {GRAPH_FRAMES} frames");
+    let frozen_bytes: u64 = frozen.iter().map(chunk_bytes).sum();
+    assert!(batches > 0, "no chunk in {GRAPH_FRAMES} frames");
     assert!(status.bytes > 0, "no geometry held at the end");
     assert!(currents > 0, "no current chunk");
     assert!(updated > 0, "the current chunk never updated");
@@ -1020,24 +929,21 @@ fn the_submap_chunks_add_up_to_the_mesh_in_a_graph() {
         "each frozen chunk once"
     );
     assert!(
+        frozen_bytes > status.bytes,
+        "frozen geometry {frozen_bytes} B, held {} B",
+        status.bytes
+    );
+    assert!(
         poses.len() as u64 == timing.submaps || poses.len() as u64 == timing.submaps + 1,
         "transforms: {} for {} submaps",
         poses.len(),
         timing.submaps
     );
-    assert!(
-        epoch.is_some_and(|e| e > 0 && e <= i64::MAX as u64),
-        "epoch"
-    );
     assert_eq!(status.epoch, epoch.unwrap_or(0));
-    assert!(
-        max_dev < 1e-4,
-        "submap-local chunks differ from the mesh by {max_dev} m"
-    );
     use std::io::Write;
     let _ = writeln!(
         std::io::stderr(),
-        "DENSE_CHUNKS frozen {} current {} updated {} transforms {} max_dev {max_dev:.2e} bytes {}",
+        "DENSE_CHUNKS frozen {} current {} updated {} transforms {} frozen_bytes {frozen_bytes} held_bytes {}",
         frozen.len(),
         currents,
         updated,
@@ -1055,9 +961,8 @@ fn the_chunk_ports_run_in_a_graph_with_no_config_set() {
 }
 
 /// The chunk graph on the defaults but for a step budget: once the first
-/// submap's chunk comes out, its transform is there with revision 0, the
-/// batches and the status share one epoch, and the mesh comes with the
-/// current chunk, on any host.
+/// submap's chunk comes out, its transform is there with revision 0, and the
+/// batches and the status share one epoch, on any host.
 #[test]
 fn the_chunk_ports_emit_chunks_transforms_and_a_mesh_on_a_step_budget() {
     chunk_graph_run(Some(GRAPH_STEPS));
@@ -1080,7 +985,7 @@ fn chunk_graph_run(steps: Option<u32>) {
         .and_then(|b| b.try_connect("pose", &node("pose")))
         .and_then(|b| b.try_connect("calibration", &node("calibration")))
         .expect("inputs");
-    for output in ["mesh", "mesh_chunk", "transforms", "status"] {
+    for output in ["mesh_chunk", "transforms", "status"] {
         builder = builder
             .try_connect(&node(output), output)
             .expect("connect output");
@@ -1091,10 +996,10 @@ fn chunk_graph_run(steps: Option<u32>) {
     let mut host = common::compile(&registry, builder.build());
     let check_outputs = steps.is_some();
     let frames = if check_outputs { GRAPH_FRAMES } else { FRAMES };
-    let (mut batches, mut transforms, mut meshes) = (0, 0, 0);
+    let (mut batches, mut transforms) = (0, 0);
     let mut epoch = None;
     let mut index = 0;
-    while index < frames && (batches == 0 || transforms == 0 || meshes == 0 || !check_outputs) {
+    while index < frames && (batches == 0 || transforms == 0 || !check_outputs) {
         host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
         host.push_payload("pose", Payload::owned(MAP_POSE_TYPE_KEY, map_pose(index)));
         host.push_payload(
@@ -1123,15 +1028,11 @@ fn chunk_graph_run(steps: Option<u32>) {
             }
             transforms += 1;
         }
-        if host.take_payload("mesh").is_some() {
-            meshes += 1;
-        }
         index += 1;
     }
     if check_outputs {
         assert!(batches > 0, "no chunk in {index} frames");
         assert!(transforms > 0, "no transforms in {index} frames");
-        assert!(meshes > 0, "no mesh in {index} frames");
     }
 }
 
@@ -1197,6 +1098,7 @@ fn the_gpu_sweep_builds_the_cpu_volume() {
         };
         let mut mapper =
             DenseMapper::new(config, &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+        mapper.set_chunked(true);
         if gpu {
             // As the node does every tick: the sweep's GPU state on the
             // first call, the volume's on the next.
@@ -1214,25 +1116,30 @@ fn the_gpu_sweep_builds_the_cpu_volume() {
         mapper
     };
     // Whole keyframes: the same keyframes, nearly the same volume, and the
-    // same mesh (the GPU's voxels read back for the mesher).
-    let mesh = |mapper: &mut DenseMapper| {
-        let mut out = DenseMesh::default();
-        assert!(mapper.consume_emit(), "no mesh emitted");
-        mapper.pack_pending_emit(&mut out);
-        out
+    // same mesh (the GPU's voxels read back for the mesher), as its chunks:
+    // every frozen one, and the open volume's last.
+    let mesh_vertices = |mapper: &mut DenseMapper| {
+        let mut frozen = 0u64;
+        let mut current = 0u64;
+        for chunk in mapper.take_chunks() {
+            match chunk.kind {
+                // A frozen chunk supersedes the open volume's last chunk.
+                "frozen" => {
+                    frozen += chunk.vertices;
+                    current = 0;
+                }
+                _ => current = chunk.vertices,
+            }
+        }
+        frozen + current
     };
     let mut cpu = run(0.0, false);
     let mut gpu = run(0.0, true);
     assert!(gpu.volume_on_gpu());
-    let (a, b) = (mesh(&mut cpu), mesh(&mut gpu));
-    assert!(a.vertices > 0);
-    let off = (a.vertices as f64 - b.vertices as f64).abs() / a.vertices as f64;
-    assert!(
-        off < 0.02,
-        "{} vertices from the GPU, {} from the CPU",
-        b.vertices,
-        a.vertices
-    );
+    let (a, b) = (mesh_vertices(&mut cpu), mesh_vertices(&mut gpu));
+    assert!(a > 0);
+    let off = (a as f64 - b as f64).abs() / a as f64;
+    assert!(off < 0.02, "{b} vertices from the GPU, {a} from the CPU");
     assert_eq!(gpu.backend().name(), "gpu");
     assert!(gpu.gpu_ms() > 0.0, "no GPU sweep was timed");
     assert_eq!(gpu.keyframes(), cpu.keyframes());
