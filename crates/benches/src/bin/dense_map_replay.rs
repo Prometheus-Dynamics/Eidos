@@ -1688,8 +1688,8 @@ fn main() -> Result<(), BoxError> {
         let warm = 4.min(gpu_call_ms.len());
         let mut calls = gpu_call_ms[warm..].to_vec();
         calls.sort_by(f64::total_cmp);
-        let p99 = calls[(calls.len() as f64 * 0.99) as usize..]
-            .first()
+        let p99 = calls
+            .get((calls.len().saturating_sub(1) as f64 * 0.99).round() as usize)
             .copied()
             .unwrap_or(0.0);
         eprintln!(

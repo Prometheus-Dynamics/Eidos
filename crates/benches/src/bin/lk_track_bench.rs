@@ -263,7 +263,7 @@ fn main() -> BenchResult<()> {
     times_ms.sort_by(f64::total_cmp);
     let min = times_ms[0];
     let median = times_ms[times_ms.len() / 2];
-    let p99 = times_ms[(times_ms.len() * 99 / 100).min(times_ms.len() - 1)];
+    let p99 = times_ms[((times_ms.len() - 1) as f64 * 0.99).round() as usize];
     let mean = times_ms.iter().sum::<f64>() / times_ms.len() as f64;
 
     let tracked = out

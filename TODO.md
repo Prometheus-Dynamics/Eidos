@@ -32,7 +32,7 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
     | live_map, a600 | 8.07-8.09 ms | 14.76-14.79 ms | 24.13-24.19 ms | 33.1 ms | a1a62140 |
     | Dense node, CPU, per tick, whole recording | 2.39-2.41 ms | | 2.88-2.96 ms | 3.51-3.75 ms | b2f7dca9 (v3d17) |
 
-    The live_map p99 is one frame away from 26.6-26.7 ms: on 600 frames ranks 594 and 595 are 2.6 ms apart. The 14.9 and 26.7 ms published earlier for a1a62140 read the sorted frames at `int(q * n)`, one rank high, and p99 26.4 to 26.7 looked like a regression only on that reading. The CHANGELOG entry now quotes the raw figures. Other CM5 percentiles in the CHANGELOG have not been rechecked for the same reading.
+    The live_map p99 is one frame away from 26.6-26.7 ms: on 600 frames ranks 594 and 595 are 2.6 ms apart. The 14.9 and 26.7 ms published earlier for a1a62140 read the sorted frames at `int(q * n)`, one rank high, and p99 26.4 to 26.7 looked like a regression only on that reading. The CHANGELOG entry now quotes the raw figures. The rest are in the percentile sweep under Done.
 
     live_map alone is over 8.33 ms on 46% of frames. It has no CM5 run since a1a62140, so fe385046, 491d45d9, c38f5075, eb95955c, e90719a9 and a206ae4c are all untimed on the board.
   - Done when: an interleaved CM5 run of the whole graph at 1280x800 holds a per-frame p99 of at most 8.33 ms on the vision core, and the mapper gate holds.
@@ -251,6 +251,7 @@ These only say what gets run when the user calls a release.
 
 ### 2026-11-01
 
+- **CM5 percentiles rechecked from the raw files:** board summaries read sorted frames at `int(q * n)`, one rank high. `scripts/run_percentiles.py` now produces them, and the two benches with that form are fixed. Corrected from the raw `frame_ms`, front end (`front3/board/res4`) and tail work (`tail2/board/res`), with the a1a62140 entry done before this. Not changed: the GPU and CPU tick tables above, which come from `dense_map_node_bench`'s nearest-sample percentile, and the tag comparison, whose `analyze.py` uses the same form. Not rechecked, raw files lost with the old drive on 2026-10-29 and marked in place: the CM5 p99s of the slice latency, the thin-tag passes, corner refinement and the older quads pipeline entry. Also not rechecked, for the same reason, and x86: the 1.01/1.44/2.14/7.48 tick figures in the dense units entry.
 - **Map point budget:** 491d45d9, eb95955c (free list, no table close-up), a206ae4c (points over 8 m dropped). Long input, x86, points at 36k frames: 125,200 → 11,711, with the gate passing. Timing is an open item above.
 - **Trajectory hand-off with corrections:** c38f5075 (new `trajectory` port, per-frame history bounded), e90719a9 (the snapshot no longer carries a trajectory). Long input, x86: node RSS at 36k frames 118.7 → 64.6 MiB. The gate was identical on every run.
 - **CPU dense steps split:** 3f0d6285, 62e6ba36, with `--step-trace` in ea2bf154 and 589b6025, and 59ac6bd2. CM5 whole recording, tick max 8.47-8.52 ms (v3d14) → 3.51-3.75 ms (v3d17), 0 ticks over 4 ms. The step-trace runs (`cpusteps`) had one outlier: a 2.96 ms aggregate step in a 5.17 ms tick. Otherwise the largest step is 1.69 ms. Depth and mesh are byte-identical, so no more CPU splits are planned.
@@ -275,7 +276,7 @@ These only say what gets run when the user calls a release.
   - 2eeda75b and 441d64b4: same output. On the CM5, BA when it runs went from 9.2 to 6.3 ms.
   - a1a62140: keeps Jacobians. On the CM5, BA when it runs went from about 6.3 to about 4.1 ms. It passed the calibrated 20-seed gate.
   - The incremental-window design was measured and dropped, because a warm start saves nothing (see `$S/ba2/DESIGN.md`).
-- **Tail work:** five commits, all with the same output. On the CM5, a600 p90 went from 16.7 to 16.0 ms and the room's worst frame from 119 to 99 ms.
+- **Tail work:** five commits, all with the same output. On the CM5, a600 p90 went from 16.69-16.75 to 15.93-15.95 ms and the room's worst frame from 119 to 99 ms.
   - 3ca9760d: cell replenish.
   - 782bc4db: full detection.
   - 644e979d: map optimize.
