@@ -710,6 +710,22 @@ fn robust_cost(
     loss: RobustLoss,
     weights: Option<&[f64]>,
 ) -> Option<(f64, f64)> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if rvv::available() {
+        return robust_cost_rvv(object, image, calibration, pose, loss, weights);
+    }
+    robust_cost_scalar(object, image, calibration, pose, loss, weights)
+}
+
+/// [`robust_cost`] point by point in scalar code.
+fn robust_cost_scalar(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+    weights: Option<&[f64]>,
+) -> Option<(f64, f64)> {
     let mut sum = 0.0;
     let mut sum_sq = 0.0;
     for (n, (o, i)) in object.iter().zip(image).enumerate() {
@@ -720,6 +736,38 @@ fn robust_cost(
         let w = weights.map_or(1.0, |w| w[n]);
         sum += w * robust_rho(squared, loss);
         sum_sq += squared;
+    }
+    Some((sum, sum_sq))
+}
+
+/// [`robust_cost`] with the points projected in RVV lanes
+/// (`rvv::CostChunk`), [`rvv::CHUNK`] at a time; the loss and the sums run
+/// point by point in the scalar order, so the result is the scalar one bit
+/// for bit.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+fn robust_cost_rvv(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+    weights: Option<&[f64]>,
+) -> Option<(f64, f64)> {
+    let mut chunk = rvv::CostChunk::new();
+    let mut sum = 0.0;
+    let mut sum_sq = 0.0;
+    let count = object.len().min(image.len());
+    let mut start = 0;
+    while start < count {
+        let end = (start + rvv::CHUNK).min(count);
+        let projected = chunk.project(&object[start..end], &image[start..end], calibration, pose);
+        for k in 0..projected {
+            let squared = chunk.squared(k)?;
+            let w = weights.map_or(1.0, |w| w[start + k]);
+            sum += w * robust_rho(squared, loss);
+            sum_sq += squared;
+        }
+        start = end;
     }
     Some((sum, sum_sq))
 }

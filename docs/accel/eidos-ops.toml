@@ -727,7 +727,7 @@ crate = "calibration"
 summary = "PnP pose refinement: the robust normal equations and the robust cost over the points"
 claims = ["calibration/src/pnp/**"]
 ops = ["pnp_normal_equations", "pnp_robust_cost"]
-rvv_ops = ["pnp_normal_equations"]
+rvv_ops = ["pnp_normal_equations", "pnp_robust_cost"]
 wired_ops.pnp_normal_equations = [["crates/calibration/src/pnp/mod.rs", "normal_equations(object, image, calibration, &pose, config.loss, weights)"]]
 wired_ops.pnp_robust_cost = [["crates/calibration/src/pnp/mod.rs", "robust_cost(object, image, calibration, &pose, config.loss, weights)"]]
 
@@ -1807,6 +1807,7 @@ rvv = ["calibration/src/pnp/rvv.rs::normal_equations_match_scalar_exactly"]
 scalar = ["calibration/src/tests/pnp_synthetic.rs::refinement_in_the_distorted_image_beats_the_undistorted_solve"]
 
 [op_tests."eidos.calibration.pnp_robust_cost"]
+rvv = ["calibration/src/pnp/rvv.rs::robust_cost_matches_scalar_exactly"]
 scalar = ["calibration/src/tests/pnp_synthetic.rs::refinement_in_the_distorted_image_beats_the_undistorted_solve"]
 
 [op_tests."eidos.contour.run_quad_tracer"]

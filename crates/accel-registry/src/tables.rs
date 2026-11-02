@@ -11908,10 +11908,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.calibration.pnp_robust_cost",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/calibration/src/pnp/rvv.rs",
+        "eidos_calibration::pnp::rvv::robust_cost_matches_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.calibration.pnp_robust_cost",
