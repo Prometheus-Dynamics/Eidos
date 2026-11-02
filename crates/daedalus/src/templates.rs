@@ -99,6 +99,15 @@ pub mod ports {
     /// Output: the dense depth preview (`eidos:dense_depth`); only with
     /// [`super::DenseMapTemplate::depth_output`].
     pub const DENSE_DEPTH: &str = "dense_depth";
+    /// Output: the dense reconstruction's submap mesh chunks
+    /// (`eidos:dense_mesh_chunks`); only with the dense reconstruction.
+    pub const DENSE_MESH_CHUNK: &str = "dense_mesh_chunk";
+    /// Output: the dense reconstruction's submap transforms
+    /// (`eidos:dense_transforms`); only with the dense reconstruction.
+    pub const DENSE_TRANSFORMS: &str = "dense_transforms";
+    /// Output: the dense reconstruction's status (`eidos:dense_status`);
+    /// only with the dense reconstruction.
+    pub const DENSE_STATUS: &str = "dense_status";
 }
 
 /// Node ids of the mapper tails.
@@ -719,7 +728,10 @@ fn map_tails(
             .try_connect(ports::FRAME, &port("dense_map", "frame"))?
             .try_connect(&port("live_map", "pose"), &port("dense_map", "pose"))?
             .try_connect(&port("dense_map", "mesh"), ports::DENSE_MESH)?
-            .try_connect(&port("dense_map", "timing"), ports::DENSE_TIMING)?;
+            .try_connect(&port("dense_map", "timing"), ports::DENSE_TIMING)?
+            .try_connect(&port("dense_map", "mesh_chunk"), ports::DENSE_MESH_CHUNK)?
+            .try_connect(&port("dense_map", "transforms"), ports::DENSE_TRANSFORMS)?
+            .try_connect(&port("dense_map", "status"), ports::DENSE_STATUS)?;
         if dense.depth_output {
             builder = builder.try_connect(&port("dense_map", "depth"), ports::DENSE_DEPTH)?;
         }

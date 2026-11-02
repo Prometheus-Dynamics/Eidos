@@ -1575,7 +1575,8 @@ Eidos instead of copying it:
   `TemplateError::DenseWithoutLiveMap`.
 
 The mapper outputs are the host ports `map_pose`, `map_snapshot` and
-`map_timing`, and the dense ones `dense_mesh` and `dense_timing`. Two are
+`map_timing`, and the dense ones `dense_timing`, `dense_mesh_chunk`,
+`dense_transforms` and `dense_status`. Two are
 opt-in, off by default: `LiveMapTemplate { delta_outputs: true }` adds
 `map_delta` and `map_delta_log` (the host keeps only the latest value per
 port, so unread per-tick deltas are lost), and
