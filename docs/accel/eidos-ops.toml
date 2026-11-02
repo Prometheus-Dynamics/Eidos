@@ -708,8 +708,8 @@ ops = ["tsdf_integrate", "marching_cubes", "tsdf_raycast"]
 x86_ops = ["tsdf_integrate"]
 neon_ops = ["tsdf_integrate"]
 armv7_ops = ["tsdf_integrate"]
-gpu_claims = ["daedalus/src/gpu/tsdf.rs", "daedalus/src/gpu/shaders/tsdf*.wgsl", "daedalus/src/gpu/raycast.rs", "daedalus/src/gpu/shaders/raycast.wgsl"]
-gpu_ops = ["tsdf_integrate", "tsdf_raycast"]
+gpu_claims = ["daedalus/src/gpu/tsdf.rs", "daedalus/src/gpu/shaders/tsdf*.wgsl", "daedalus/src/gpu/raycast.rs", "daedalus/src/gpu/shaders/raycast.wgsl", "daedalus/src/gpu/mesh.rs", "daedalus/src/gpu/shaders/mesh.wgsl"]
+gpu_ops = ["tsdf_integrate", "marching_cubes", "tsdf_raycast"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- GPU host

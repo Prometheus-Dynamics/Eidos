@@ -51,6 +51,8 @@ mod export;
 mod hash;
 mod integrate;
 mod mc_table;
+#[doc(hidden)]
+pub use mc_table::marching_cubes_table;
 mod mesh;
 mod paged;
 mod post;

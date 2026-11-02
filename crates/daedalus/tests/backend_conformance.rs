@@ -30,8 +30,8 @@ use eidos_depth::{
 };
 use eidos_frame::BorrowedLuma;
 use eidos_reconstruction::{
-    BLOCK_VOXELS, DepthImage, IntegrationConfig, RaycastConfig, Raycaster, RenderedView,
-    TsdfConfig, TsdfIntegrator, TsdfVolume,
+    BLOCK_VOXELS, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, RaycastConfig,
+    Raycaster, RenderedView, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume,
 };
 
 /// How close a backend's output must be to the reference.
@@ -1084,13 +1084,8 @@ fn semidense_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Outp
     semidense_output(&map, &deviation, &reports)
 }
 
-/// The scene's volume (its three views integrated on the CPU) rendered from
-/// a pose between the views and turned slightly, at the input's size:
-/// depth, then normals, then grey.
-fn raycast_with(
-    input: &Input,
-    render: impl FnOnce(&TsdfVolume, &CameraCalibration, &Se3Transform, &mut RenderedView),
-) -> Output {
+/// The scene's volume: its views integrated on the CPU.
+fn scene_volume(input: &Input) -> TsdfVolume {
     let (volume_config, config) = integration();
     let mut volume = TsdfVolume::new(volume_config).expect("volume");
     let mut integrator = TsdfIntegrator::new(config).expect("integrator");
@@ -1107,6 +1102,17 @@ fn raycast_with(
             .integrate(&mut volume, &image, &calibration, pose)
             .expect("integrate");
     }
+    volume
+}
+
+/// The scene's volume rendered from a pose between the views and turned
+/// slightly, at the input's size: depth, then normals, then grey.
+fn raycast_with(
+    input: &Input,
+    render: impl FnOnce(&TsdfVolume, &CameraCalibration, &Se3Transform, &mut RenderedView),
+) -> Output {
+    let calibration = input.calibration.expect("calibration");
+    let volume = scene_volume(input);
     let (c, s) = (0.03f64.cos(), 0.03f64.sin());
     let pose = Se3Transform {
         rotation: RotationMatrix3 {
@@ -1159,6 +1165,41 @@ fn raycast_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output
                 view,
             )
             .expect("render");
+    })
+}
+
+/// The scene volume's mesh: positions, normals, grey, then the triangles'
+/// indices times 1000 (so an index one off is outside any position's
+/// tolerance).
+fn mesh_with(input: &Input, extract: impl FnOnce(&TsdfVolume, &mut TriangleMesh)) -> Output {
+    let volume = scene_volume(input);
+    let mut mesh = TriangleMesh::default();
+    extract(&volume, &mut mesh);
+    assert!(
+        mesh.triangle_count() > 1000,
+        "{} triangles",
+        mesh.triangle_count()
+    );
+    let mut out: Vec<f32> = mesh.positions.iter().flatten().copied().collect();
+    out.extend(mesh.normals.iter().flatten());
+    out.extend(mesh.grey.iter().map(|&g| f32::from(g)));
+    out.extend(mesh.triangles.iter().flatten().map(|&i| i as f32 * 1000.0));
+    Output::Floats(out)
+}
+
+fn mesh_cpu(input: &Input) -> Output {
+    mesh_with(input, |volume, mesh| {
+        MeshExtractor::new().extract(volume, &ExtractionConfig::default(), mesh);
+    })
+}
+
+#[cfg(feature = "gpu")]
+fn mesh_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    mesh_with(input, |volume, mesh| {
+        eidos_daedalus::gpu::GpuMeshExtractor::new(device)
+            .expect("kernel")
+            .extract(device, volume, &ExtractionConfig::default(), mesh)
+            .expect("extract");
     })
 }
 
@@ -1266,6 +1307,22 @@ const CASES: &[Case] = &[
         cpu: raycast_cpu,
         #[cfg(feature = "gpu")]
         gpu: &[("gpu", raycast_gpu)],
+    },
+    Case {
+        op: "reconstruction.marching_cubes",
+        // The CPU's topology exactly (the triangles' indices); positions and
+        // normals within a GPU's division and square root rounding, grey a
+        // level off where it rounds at a half.
+        tolerance: Tolerance::MostlyEqual {
+            fraction: 0.999,
+            close: 1.0e-5,
+            max_abs: 1.0,
+        },
+        inputs: sweep_inputs,
+        reference: mesh_cpu,
+        cpu: mesh_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", mesh_gpu)],
     },
     Case {
         op: "gpu.invert",
@@ -1447,6 +1504,7 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "depth.fill_planes" => &["eidos.depth.fill_planes"],
         "depth.semidense" => &["eidos.depth.semidense_depth"],
         "reconstruction.raycast" => &["eidos.reconstruction.tsdf_raycast"],
+        "reconstruction.marching_cubes" => &["eidos.reconstruction.marching_cubes"],
         "depth.downsample_half" | "depth.remap_bilinear" => &["eidos.depth.depth_downsample_remap"],
         "depth.plane_sweep" => &[
             "eidos.depth.plane_sweep",

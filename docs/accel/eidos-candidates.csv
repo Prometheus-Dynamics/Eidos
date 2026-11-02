@@ -622,7 +622,7 @@ eidos.reconstruction.marching_cubes,extension,neon,fp16,3,"CM5, RK3588S (A76); R
 eidos.reconstruction.marching_cubes,extension,x86,sse4.2 crc32,3,desktop and server x86 (runtime-detected),block hashing
 eidos.reconstruction.marching_cubes,extension,x86,avx512,3,desktop and server x86 (runtime-detected),block voxel projection
 eidos.reconstruction.marching_cubes,extension,rvv,zba,3,K230D (C908),voxel address arithmetic
-eidos.reconstruction.marching_cubes,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.reconstruction.marching_cubes,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.reconstruction.tsdf_raycast,extension,neon,crc32,3,"CM5, RK3588S (A76); RK3566 (A55); RK3576 (A72+A53); RK3562 (A53)",voxel block hashing
 eidos.reconstruction.tsdf_raycast,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","TSDF voxel storage and the depth projection, if the mesh gate allows"
 eidos.reconstruction.tsdf_raycast,extension,x86,sse4.2 crc32,3,desktop and server x86 (runtime-detected),block hashing

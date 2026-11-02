@@ -29,11 +29,33 @@ const NORMAL: usize = 4;
 const GREY: usize = 5;
 
 /// The shader's block hash (wrapping, as `u32`).
-fn hash_slot(c: [i32; 3], mask: u32) -> u32 {
+pub(super) fn hash_slot(c: [i32; 3], mask: u32) -> u32 {
     ((c[0] as u32).wrapping_mul(73_856_093)
         ^ (c[1] as u32).wrapping_mul(19_349_663)
         ^ (c[2] as u32).wrapping_mul(83_492_791))
         & mask
+}
+
+/// The open-addressing table of the blocks at `coords` (each entry `x, y,
+/// z, block`, block -1 where empty; linear probing from [`hash_slot`]) as
+/// bytes, and its slot mask.
+pub(super) fn block_hash(coords: &[[i32; 3]]) -> (Vec<u8>, u32) {
+    let capacity = (2 * coords.len()).next_power_of_two().max(16);
+    let mask = (capacity - 1) as u32;
+    let mut table = vec![[0i32, 0, 0, -1]; capacity];
+    for (b, c) in coords.iter().enumerate() {
+        let mut slot = hash_slot(*c, mask) as usize;
+        while table[slot][3] >= 0 {
+            slot = (slot + 1) & mask as usize;
+        }
+        table[slot] = [c[0], c[1], c[2], b as i32];
+    }
+    let bytes = table
+        .iter()
+        .flatten()
+        .flat_map(|v| v.to_le_bytes())
+        .collect();
+    (bytes, mask)
 }
 
 /// The raycaster on the GPU, with its buffers and pixel rays kept across
@@ -142,21 +164,7 @@ impl GpuRaycaster {
         }
         let words: Vec<u8> = self.words.iter().flat_map(|w| w.to_le_bytes()).collect();
         self.kernel.write(gpu, WORDS, &words)?;
-        let capacity = (2 * blocks).next_power_of_two().max(16);
-        let mask = (capacity - 1) as u32;
-        let mut table = vec![[0i32, 0, 0, -1]; capacity];
-        for (b, c) in volume.block_coords().iter().enumerate() {
-            let mut slot = hash_slot(*c, mask) as usize;
-            while table[slot][3] >= 0 {
-                slot = (slot + 1) & mask as usize;
-            }
-            table[slot] = [c[0], c[1], c[2], b as i32];
-        }
-        let table: Vec<u8> = table
-            .iter()
-            .flatten()
-            .flat_map(|v| v.to_le_bytes())
-            .collect();
+        let (table, mask) = block_hash(volume.block_coords());
         self.kernel.write(gpu, TABLE, &table)?;
         for (slot, bytes) in [(DEPTH, 4), (NORMAL, 16), (GREY, 4)] {
             self.kernel.reserve(gpu, slot, (pixels * bytes) as u64)?;

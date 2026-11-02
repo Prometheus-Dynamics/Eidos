@@ -283,3 +283,20 @@ const fn build_table() -> CaseTable {
     }
     table
 }
+
+/// Per case, its triangles' edges (see [`marching_cubes_table`]).
+#[doc(hidden)]
+pub type CaseEdges = [[u8; MAX_CASE_ENTRIES]; 256];
+
+/// The case table as [`crate::MeshExtractor`] triangulates with it, for
+/// another backend's form of the extraction: per case, the triangles' edges
+/// (three per triangle) and their count; per edge, its lower corner and its
+/// axis.
+#[doc(hidden)]
+pub fn marching_cubes_table() -> (&'static CaseEdges, &'static [u8; 256], [(usize, usize); 12]) {
+    let mut edges = [(0, 0); 12];
+    for (e, out) in edges.iter_mut().enumerate() {
+        *out = (EDGE_CORNERS[e][0], EDGE_AXIS[e]);
+    }
+    (&TABLE.edges, &TABLE.len, edges)
+}
