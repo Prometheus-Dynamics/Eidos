@@ -588,7 +588,7 @@ claims = [
   "features/src/pyramid/**", "features/src/route.rs",
 ]
 ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix"]
-rvv_ops = ["fast"]
+rvv_ops = ["fast", "orb", "brief"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
@@ -1008,6 +1008,7 @@ x86 = ["draw/src/tests/vector.rs::masked_patterns_match_scalar_mask_kernels"]
 
 [op_tests."eidos.features.brief"]
 neon = ["features/src/orb/neon.rs::neon_brief_matches_scalar_words"]
+rvv = ["features/src/orb/rvv.rs::rvv_brief_matches_scalar_words"]
 scalar = ["features/src/tests/repeatability.rs::brief_is_unrotated_orb"]
 x86 = ["features/src/orb/x86.rs::avx2_brief_matches_scalar_words"]
 
@@ -1038,6 +1039,7 @@ x86 = ["features/src/matcher.rs::fused_two_nearest_matches_scalar"]
 
 [op_tests."eidos.features.orb"]
 neon = ["features/src/orb/neon.rs::neon_orb_matches_scalar_harris_sums", "features/src/orb/neon.rs::neon_orb_matches_scalar_ic_moments", "features/src/orb/neon.rs::neon_orb_matches_scalar_rotated_offsets"]
+rvv = ["features/src/orb/rvv.rs::rvv_orb_matches_scalar_harris_sums", "features/src/orb/rvv.rs::rvv_orb_matches_scalar_ic_moments"]
 scalar = ["features/src/tests/orb.rs::orb_matches_opencv"]
 x86 = ["features/src/orb/x86.rs::avx2_orb_matches_scalar_harris_sums", "features/src/orb/x86.rs::avx2_orb_matches_scalar_ic_moments"]
 

@@ -10722,10 +10722,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.orb",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/orb/rvv.rs",
+        "eidos_features::orb::rvv::rvv_orb_matches_scalar_harris_sums",
     ),
     Kernel::missing(
         "eidos.features.orb",
@@ -10773,10 +10774,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.brief",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/orb/rvv.rs",
+        "eidos_features::orb::rvv::rvv_brief_matches_scalar_words",
     ),
     Kernel::missing(
         "eidos.features.brief",

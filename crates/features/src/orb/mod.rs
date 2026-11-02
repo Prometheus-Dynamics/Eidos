@@ -141,6 +141,8 @@ pub(crate) const ORB_PATHS: &[CvPathDeclaration] = &[
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 
@@ -499,6 +501,8 @@ fn harris_response(image: PaddedView<'_>, x0: isize, y0: isize, route: Route) ->
         Route::X86 => x86::harris_sums(image, x0, y0),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => neon::harris_sums(image, x0, y0),
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => rvv::harris_sums(image, x0, y0),
         _ => None,
     };
     let (a, b, c) = sums.unwrap_or_else(|| harris_sums(image, x0, y0));
@@ -586,6 +590,8 @@ fn ic_angle(
         Route::X86 => x86::ic_moments(image, x, y, umax, half_patch),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => neon::ic_moments(image, x, y, umax, half_patch),
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => rvv::ic_moments(image, x, y, umax, half_patch),
         _ => None,
     };
     let (m01, m10) = moments.unwrap_or_else(|| ic_moments(image, x, y, umax, half_patch));
@@ -752,6 +758,10 @@ impl Sampler {
             let words = descriptors.push_zeroed();
             #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
             if route == Route::X86 && x86::describe(image, cx, cy, a, b, sides, reach, words) {
+                continue;
+            }
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if route == Route::Rvv && rvv::describe(image, cx, cy, a, b, sides, reach, words) {
                 continue;
             }
             let stride = image.stride();
