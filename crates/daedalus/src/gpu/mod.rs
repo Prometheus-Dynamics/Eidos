@@ -19,6 +19,7 @@ mod device;
 mod fill;
 #[cfg(target_os = "linux")]
 mod frame_ref;
+mod frame_rows;
 mod image;
 pub(crate) mod invert;
 mod kernel;
@@ -39,6 +40,7 @@ pub use bitset::{BITSET_WGSL, GpuBitsetCheck, RowScan};
 pub use consistency::{CONSISTENCY_MAX_OTHERS, GpuConsistency};
 pub use device::{GpuClass, GpuDevice};
 pub use fill::{FILL_MAX_VIEWS, GpuPlaneFill};
+pub use frame_rows::{GpuFrameRows, WindowStats};
 pub use image::GpuDepthImage;
 pub use invert::GpuInvert;
 pub use lanes::{GpuLaneCheck, LANE_BYTE_OPS, LANE_FLOAT_OPS, LANES_WGSL, LaneRows};

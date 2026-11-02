@@ -29,11 +29,13 @@ use eidos_depth::{
     PlaneSweepConfig, PosedDepth, SemiDenseConfig, SemiDenseFilter, SgbmMode, SgmPaths, StereoBm,
     StereoBmConfig, StereoSgbm, StereoSgbmConfig, SweepView, UpdateReport,
 };
-use eidos_frame::BorrowedLuma;
+use eidos_filter::{BorderMode, FrameToFrameArgs, LumaFrame, SpeckleDenoise, SpeckleDenoiseConfig};
+use eidos_frame::{BorrowedLuma, LumaDifferenceMode, PackedChannels};
 use eidos_reconstruction::{
     BLOCK_VOXELS, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, RaycastConfig,
     Raycaster, RenderedView, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume,
 };
+use eidos_test_fixtures::{FixtureFormat, FixtureSize, FrameFixture};
 
 /// How close a backend's output must be to the reference.
 #[derive(Clone, Copy, Debug)]
@@ -1516,6 +1518,468 @@ fn bitset_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output 
     bitset_output(&bytes, &scans)
 }
 
+/// The packed layouts of the frame row kernels.
+const PACKED: [PackedChannels; 4] = [
+    PackedChannels::Rgb,
+    PackedChannels::Bgr,
+    PackedChannels::Rgba,
+    PackedChannels::Bgra,
+];
+
+/// A packed image of `bpp` bytes a pixel: green from the grey input, the
+/// other channels a hash of the position and `salt`.
+fn packed_image(input: &Input, bpp: usize, salt: u32) -> Vec<u8> {
+    let mut out = Vec::with_capacity(input.grey.len() * bpp);
+    for (i, &g) in input.grey.iter().enumerate() {
+        let mut h = (i as u32).wrapping_mul(0x9e37_79b9) ^ salt.wrapping_mul(0x85eb_ca6b);
+        h ^= h >> 15;
+        h = h.wrapping_mul(0x2c1b_3c6d);
+        h ^= h >> 12;
+        for c in 0..bpp {
+            out.push(if c == 1 { g } else { (h >> (8 * c)) as u8 });
+        }
+    }
+    out
+}
+
+/// `bytes` moved by a small hashed step (-24..=24) each, some untouched: a
+/// next frame.
+fn perturbed(bytes: &[u8], salt: u32) -> Vec<u8> {
+    bytes
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let mut h = (i as u32 ^ salt).wrapping_mul(0x7feb_352d);
+            h ^= h >> 15;
+            let step = (h % 49) as i32 - 24;
+            if h & 0x100 == 0 {
+                v
+            } else {
+                (i32::from(v) + step).clamp(0, 255) as u8
+            }
+        })
+        .collect()
+}
+
+const THRESHOLD_LEVELS: [u8; 5] = [0, 1, 77, 128, 255];
+
+fn threshold_cpu(input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let mut out = Vec::new();
+    for level in THRESHOLD_LEVELS {
+        let mut dst = vec![0u8; w * h];
+        for y in 0..h {
+            eidos_frame::threshold_luma_native_row_with_backend(
+                level,
+                &input.grey[y * w..(y + 1) * w],
+                &mut dst[y * w..(y + 1) * w],
+            );
+        }
+        out.extend(dst);
+    }
+    for channels in PACKED {
+        let bpp = channels.bytes_per_pixel();
+        let src = packed_image(input, bpp, 1);
+        for rounded in [false, true] {
+            let mut dst = vec![0u8; w * h];
+            for y in 0..h {
+                let row = &src[y * w * bpp..(y + 1) * w * bpp];
+                let dst = &mut dst[y * w..(y + 1) * w];
+                if rounded {
+                    eidos_frame::packed_luma_row_rounded(channels, w, row, dst);
+                } else {
+                    eidos_frame::packed_luma_row(channels, w, row, dst);
+                }
+            }
+            out.extend(dst);
+        }
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn threshold_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let mut rows = eidos_daedalus::gpu::GpuFrameRows::new(device).expect("kernel");
+    let mut out = Vec::new();
+    for level in THRESHOLD_LEVELS {
+        out.extend(
+            rows.threshold_luma(device, level, w, h, &input.grey)
+                .expect("threshold"),
+        );
+    }
+    for channels in PACKED {
+        let src = packed_image(input, channels.bytes_per_pixel(), 1);
+        for rounded in [false, true] {
+            out.extend(
+                rows.packed_luma(device, channels, rounded, w, h, &src)
+                    .expect("luma"),
+            );
+        }
+    }
+    Output::Bytes(out)
+}
+
+/// Per row the byte `(y * 37 + 11) mod 256`.
+fn fill_values(height: usize) -> Vec<u8> {
+    (0..height).map(|y| (y * 37 + 11) as u8).collect()
+}
+
+fn fill_cpu_rows(input: &Input) -> Output {
+    let w = input.width;
+    let mut out = vec![0u8; w * input.height];
+    for (y, value) in fill_values(input.height).into_iter().enumerate() {
+        eidos_frame::fill_u8_row(w, &mut out[y * w..(y + 1) * w], value);
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn fill_gpu_rows(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let mut rows = eidos_daedalus::gpu::GpuFrameRows::new(device).expect("kernel");
+    Output::Bytes(
+        rows.fill_rows(device, input.width, &fill_values(input.height))
+            .expect("fill"),
+    )
+}
+
+fn downscale_cpu(input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let half = w / 2;
+    let mut out = vec![0u8; half * (h / 2)];
+    for y in 0..h / 2 {
+        eidos_frame::downscale_2x2_u8_row(
+            &input.grey[2 * y * w..(2 * y + 1) * w],
+            &input.grey[(2 * y + 1) * w..(2 * y + 2) * w],
+            &mut out[y * half..(y + 1) * half],
+        );
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn downscale_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let mut rows = eidos_daedalus::gpu::GpuFrameRows::new(device).expect("kernel");
+    Output::Bytes(
+        rows.downscale_2x2(device, input.width, input.height, &input.grey)
+            .expect("downscale"),
+    )
+}
+
+fn luma_difference_cpu(input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let mut out = Vec::new();
+    for channels in PACKED {
+        let bpp = channels.bytes_per_pixel();
+        let previous = packed_image(input, bpp, 2);
+        let current = perturbed(&previous, 3);
+        let mut dst = vec![0u8; w * h];
+        for y in 0..h {
+            let span = y * w * bpp..(y + 1) * w * bpp;
+            eidos_frame::abs_diff_packed_luma_pair_row(
+                channels,
+                channels,
+                w,
+                &previous[span.clone()],
+                &current[span],
+                &mut dst[y * w..(y + 1) * w],
+            );
+        }
+        out.extend(dst);
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn luma_difference_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let mut rows = eidos_daedalus::gpu::GpuFrameRows::new(device).expect("kernel");
+    let mut out = Vec::new();
+    for channels in PACKED {
+        let previous = packed_image(input, channels.bytes_per_pixel(), 2);
+        let current = perturbed(&previous, 3);
+        out.extend(
+            rows.abs_diff_packed_luma(device, channels, w, h, &previous, &current)
+                .expect("difference"),
+        );
+    }
+    Output::Bytes(out)
+}
+
+const DIFFERENCE_MODES: [LumaDifferenceMode; 3] = [
+    LumaDifferenceMode::Absolute,
+    LumaDifferenceMode::CurrentBrighter,
+    LumaDifferenceMode::CurrentDarker,
+];
+
+/// Each layout pair with a mode and threshold of its own (all modes and
+/// the thresholds 0, 1, 7, 20 and 255 come round).
+fn difference_mask_settings() -> Vec<(PackedChannels, PackedChannels, LumaDifferenceMode, u8)> {
+    let thresholds = [0u8, 1, 7, 20, 255];
+    let mut out = Vec::new();
+    for (i, previous) in PACKED.into_iter().enumerate() {
+        for (j, current) in PACKED.into_iter().enumerate() {
+            let k = i * 4 + j;
+            out.push((
+                previous,
+                current,
+                DIFFERENCE_MODES[k % 3],
+                thresholds[k % 5],
+            ));
+        }
+    }
+    out
+}
+
+fn difference_mask_cpu(input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let mut out = Vec::new();
+    for (pc, cc, mode, threshold) in difference_mask_settings() {
+        let (pb, cb) = (pc.bytes_per_pixel(), cc.bytes_per_pixel());
+        let previous = packed_image(input, pb, 4);
+        let current = perturbed(&packed_image(input, cb, 4), 5);
+        let mut dst = vec![0u8; w * h];
+        for y in 0..h {
+            eidos_frame::packed_luma_difference_mask_row(
+                pc,
+                cc,
+                w,
+                mode,
+                threshold,
+                &previous[y * w * pb..(y + 1) * w * pb],
+                &current[y * w * cb..(y + 1) * w * cb],
+                &mut dst[y * w..(y + 1) * w],
+            );
+        }
+        out.extend(dst);
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn difference_mask_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let mut rows = eidos_daedalus::gpu::GpuFrameRows::new(device).expect("kernel");
+    let mut out = Vec::new();
+    for (pc, cc, mode, threshold) in difference_mask_settings() {
+        let previous = packed_image(input, pc.bytes_per_pixel(), 4);
+        let current = perturbed(&packed_image(input, cc.bytes_per_pixel(), 4), 5);
+        out.extend(
+            rows.luma_difference_mask(device, pc, cc, mode, threshold, w, h, &previous, &current)
+                .expect("mask"),
+        );
+    }
+    Output::Bytes(out)
+}
+
+fn median_rows_cpu(input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let mut out = vec![0u8; w * h];
+    let row = |y: isize| {
+        let y = y.clamp(0, h as isize - 1) as usize;
+        &input.grey[y * w..(y + 1) * w]
+    };
+    for y in 0..h {
+        let c = y as isize;
+        eidos_frame::row_kernels::median_5x5_u8_clamp_row(
+            [row(c - 2), row(c - 1), row(c), row(c + 1), row(c + 2)],
+            w,
+            &mut out[y * w..(y + 1) * w],
+        );
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn median_rows_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let mut rows = eidos_daedalus::gpu::GpuFrameRows::new(device).expect("kernel");
+    Output::Bytes(
+        rows.median_5x5(device, input.width, input.height, &input.grey)
+            .expect("median"),
+    )
+}
+
+const SPECKLE_THRESHOLDS: [u8; 4] = [0, 1, 8, 127];
+
+/// A grey fixture frame holding `luma`.
+fn grey_frame(luma: &[u8], width: usize, height: usize) -> eidos_core::FrameLease {
+    let mut frame = FrameFixture::new(FixtureSize {
+        width: width as u32,
+        height: height as u32,
+    })
+    .format(FixtureFormat::Grey)
+    .stride_padding(3)
+    .build()
+    .expect("grey frame");
+    frame
+        .visible_rows_mut(0)
+        .expect("rows")
+        .for_each_row_mut(|y, mut row| {
+            row.data()[..width].copy_from_slice(&luma[y * width..(y + 1) * width]);
+        });
+    frame
+}
+
+fn speckle_rows_cpu(input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let src = grey_frame(&input.grey, w, h);
+    let mut out = Vec::new();
+    for threshold in SPECKLE_THRESHOLDS {
+        let mut dst = LumaFrame::from_frame_unchecked(grey_frame(&vec![0; w * h], w, h));
+        SpeckleDenoise::new(SpeckleDenoiseConfig {
+            radius: 1,
+            threshold,
+            border: BorderMode::Clamp,
+        })
+        .apply(FrameToFrameArgs {
+            src: &src,
+            dst: &mut dst,
+        })
+        .expect("speckle");
+        let plane = dst.as_frame().planes().pop().expect("plane");
+        for y in 0..h {
+            out.extend_from_slice(&plane.data()[y * plane.stride()..][..w]);
+        }
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn speckle_rows_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let mut rows = eidos_daedalus::gpu::GpuFrameRows::new(device).expect("kernel");
+    let mut out = Vec::new();
+    for threshold in SPECKLE_THRESHOLDS {
+        out.extend(
+            rows.speckle_3x3(device, threshold, input.width, input.height, &input.grey)
+                .expect("speckle"),
+        );
+    }
+    Output::Bytes(out)
+}
+
+/// The rule of an adaptive mean threshold: luma above the window mean
+/// (`value * count > sum`), integer exact.
+#[derive(Clone, Copy)]
+struct AboveMean;
+
+impl eidos_frame::window_stats::WindowRule for AboveMean {
+    fn lanes<V: eidos_frame::vector::U8x>(
+        self,
+        value: eidos_frame::vector::I32Of<V>,
+        sum: eidos_frame::vector::I32Of<V>,
+        _squares: eidos_frame::vector::I32Of<V>,
+        count: i32,
+    ) -> eidos_frame::vector::I32Of<V> {
+        use eidos_frame::vector::I32x;
+        let splat = eidos_frame::vector::I32Of::<V>::splat;
+        value
+            .wrapping_mul(splat(count))
+            .gt_mask(sum)
+            .and(splat(255))
+    }
+
+    fn scalar(self, value: u8, sum: u32, _squares: u64, count: u32) -> u8 {
+        if u32::from(value) * count > sum {
+            255
+        } else {
+            0
+        }
+    }
+}
+
+const WINDOW_RADII: [usize; 3] = [1, 3, 8];
+
+fn window_output(sums: &[u32], squares: &[u32], mask: &[u8], out: &mut Vec<u8>) {
+    out.extend(sums.iter().flat_map(|v| v.to_le_bytes()));
+    out.extend(squares.iter().flat_map(|v| v.to_le_bytes()));
+    out.extend_from_slice(mask);
+}
+
+/// The window machinery of `box_window_rows` (column sums sliding down,
+/// prefix rows, `window_row`), its per-pixel sums read off the prefix rows.
+fn window_stats_cpu(input: &Input) -> Output {
+    use eidos_frame::window_stats::{Band, WindowRow, prefix_rows, update_columns, window_row};
+    let (w, h) = (input.width, input.height);
+    let row = |y: usize| &input.grey[y * w..(y + 1) * w];
+    let mut out = Vec::new();
+    for radius in WINDOW_RADII {
+        let (mut sums, mut squares) = (vec![0i32; w], vec![0i32; w]);
+        let (mut sum_prefix, mut square_prefix) = (vec![0i32; w + 1], vec![0i32; w + 1]);
+        let (mut window_sums, mut window_squares) = (Vec::new(), Vec::new());
+        let mut mask = vec![0u8; w * h];
+        let mut summed = 0..0;
+        for y in 0..h {
+            let window = y.saturating_sub(radius)..(y + radius + 1).min(h);
+            while summed.end < window.end {
+                update_columns(&mut sums, &mut squares, Some(row(summed.end)), None);
+                summed.end += 1;
+            }
+            while summed.start < window.start {
+                update_columns(&mut sums, &mut squares, None, Some(row(summed.start)));
+                summed.start += 1;
+            }
+            prefix_rows(&sums, &squares, &mut sum_prefix, &mut square_prefix);
+            for x in 0..w {
+                let (x0, x1) = (x.saturating_sub(radius), (x + radius + 1).min(w));
+                window_sums.push(sum_prefix[x1].wrapping_sub(sum_prefix[x0]) as u32);
+                window_squares.push(square_prefix[x1].wrapping_sub(square_prefix[x0]) as u32);
+            }
+            let band = |upper| Band { upper, lower: None };
+            window_row(
+                AboveMean,
+                WindowRow {
+                    values: row(y),
+                    sums: band(&sum_prefix),
+                    squares: band(&square_prefix),
+                    radius,
+                    rows: window.len() as u32,
+                },
+                &mut mask[y * w..(y + 1) * w],
+            );
+        }
+        window_output(&window_sums, &window_squares, &mask, &mut out);
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn window_stats_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let mut rows = eidos_daedalus::gpu::GpuFrameRows::new(device).expect("kernel");
+    let mut out = Vec::new();
+    for radius in WINDOW_RADII {
+        let stats = rows
+            .window_stats(device, radius, input.width, input.height, &input.grey)
+            .expect("window");
+        window_output(&stats.sums, &stats.squares, &stats.above_mean, &mut out);
+    }
+    Output::Bytes(out)
+}
+
+fn row_sums_output(sums: impl IntoIterator<Item = u64>) -> Output {
+    Output::Bytes(sums.into_iter().flat_map(|v| v.to_le_bytes()).collect())
+}
+
+fn source_stats_cpu(input: &Input) -> Output {
+    let w = input.width;
+    let current = perturbed(&input.grey, 6);
+    row_sums_output((0..input.height).map(|y| {
+        eidos_frame::row_kernels::scalar::sum_absdiff_luma(
+            &input.grey[y * w..(y + 1) * w],
+            &current[y * w..(y + 1) * w],
+        )
+    }))
+}
+
+#[cfg(feature = "gpu")]
+fn source_stats_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let mut rows = eidos_daedalus::gpu::GpuFrameRows::new(device).expect("kernel");
+    let current = perturbed(&input.grey, 6);
+    row_sums_output(
+        rows.row_sad(device, input.width, input.height, &input.grey, &current)
+            .expect("row sums"),
+    )
+}
+
 /// One plane step of the dense sweep in inverse depth.
 const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 
@@ -1672,6 +2136,87 @@ const CASES: &[Case] = &[
         cpu: bitset_cpu,
         #[cfg(feature = "gpu")]
         gpu: &[("gpu", bitset_gpu)],
+    },
+    Case {
+        op: "frame.luma_threshold_rows",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: threshold_cpu,
+        cpu: threshold_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", threshold_gpu)],
+    },
+    Case {
+        op: "frame.packed_pixel_io_rows",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: fill_cpu_rows,
+        cpu: fill_cpu_rows,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", fill_gpu_rows)],
+    },
+    Case {
+        op: "frame.color_downscale_rows",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: downscale_cpu,
+        cpu: downscale_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", downscale_gpu)],
+    },
+    Case {
+        op: "frame.luma_difference_rows",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: luma_difference_cpu,
+        cpu: luma_difference_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", luma_difference_gpu)],
+    },
+    Case {
+        op: "frame.packed_luma_alpha_rows",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: difference_mask_cpu,
+        cpu: difference_mask_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", difference_mask_gpu)],
+    },
+    Case {
+        op: "frame.median_rows",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: median_rows_cpu,
+        cpu: median_rows_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", median_rows_gpu)],
+    },
+    Case {
+        op: "frame.speckle_rows",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: speckle_rows_cpu,
+        cpu: speckle_rows_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", speckle_rows_gpu)],
+    },
+    Case {
+        op: "frame.window_stats_rows",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: window_stats_cpu,
+        cpu: window_stats_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", window_stats_gpu)],
+    },
+    Case {
+        op: "frame.source_stats",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: source_stats_cpu,
+        cpu: source_stats_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", source_stats_gpu)],
     },
     Case {
         op: "gpu.invert",
@@ -1858,6 +2403,15 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "depth.stereo_sgbm" => &["eidos.depth.stereo_sgbm"],
         "frame.vector_layer" => &["eidos.frame.vector_layer"],
         "scratch.bitset_row_scan" => &["eidos.scratch.bitset_row_scan"],
+        "frame.luma_threshold_rows" => &["eidos.frame.luma_threshold_rows"],
+        "frame.packed_pixel_io_rows" => &["eidos.frame.packed_pixel_io_rows"],
+        "frame.color_downscale_rows" => &["eidos.frame.color_downscale_rows"],
+        "frame.luma_difference_rows" => &["eidos.frame.luma_difference_rows"],
+        "frame.packed_luma_alpha_rows" => &["eidos.frame.packed_luma_alpha_rows"],
+        "frame.median_rows" => &["eidos.frame.median_rows"],
+        "frame.speckle_rows" => &["eidos.frame.speckle_rows"],
+        "frame.window_stats_rows" => &["eidos.frame.window_stats_rows"],
+        "frame.source_stats" => &["eidos.frame.source_stats"],
         "depth.downsample_half" | "depth.remap_bilinear" => &["eidos.depth.depth_downsample_remap"],
         "depth.plane_sweep" => &[
             "eidos.depth.plane_sweep",

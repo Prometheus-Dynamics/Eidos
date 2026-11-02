@@ -2,15 +2,15 @@ op,kind,backend,candidate,gain_rank,hardware,detail
 eidos.frame.vector_layer,extension,neon,sve2,2,none of the targets (newer Arm cores only),a vector-length-agnostic form of the lane traits (newer cores only)
 eidos.frame.vector_layer,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),a 64-lane form of the lane traits
 eidos.frame.vector_layer,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
-eidos.frame.luma_threshold_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.frame.luma_difference_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.frame.packed_pixel_io_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.frame.color_downscale_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.frame.packed_luma_alpha_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.frame.median_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.frame.speckle_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.frame.window_stats_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.frame.source_stats,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.frame.luma_threshold_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.frame.luma_difference_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.frame.packed_pixel_io_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.frame.color_downscale_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.frame.packed_luma_alpha_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.frame.median_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.frame.speckle_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.frame.window_stats_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
+eidos.frame.source_stats,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.scratch.bitset_row_scan,extension,x86,bmi1 tzcnt,5,desktop and server x86 (runtime-detected),
 eidos.scratch.bitset_row_scan,extension,rvv,zbb ctz,5,K230D (C908),
 eidos.scratch.bitset_row_scan,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet

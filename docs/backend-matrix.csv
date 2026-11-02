@@ -1430,7 +1430,7 @@ eidos,eidos.frame.color_downscale_rows,x86_avx2,gap,kernel exists (crates/frame/
 eidos,eidos.frame.color_downscale_rows,neon64,gap,kernel exists (crates/frame/src/pixels/neon_impl/morphology_downscale.rs) but no test checks it against scalar,
 eidos,eidos.frame.color_downscale_rows,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/morphology_downscale.rs) but no test checks it against scalar,
 eidos,eidos.frame.color_downscale_rows,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-eidos,eidos.frame.color_downscale_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.frame.color_downscale_rows,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.frame.color_downscale_rows,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.frame.color_downscale_rows,wired,pass,,2 call site(s)
 eidos,eidos.frame.luma_difference_rows,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -1442,7 +1442,7 @@ eidos,eidos.frame.luma_difference_rows,neon64[a53],pass,,a53: aarch64-unknown-li
 eidos,eidos.frame.luma_difference_rows,neon64+dotprod[a55],pass,,a55: aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.frame.luma_difference_rows,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar,
 eidos,eidos.frame.luma_difference_rows,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-eidos,eidos.frame.luma_difference_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.frame.luma_difference_rows,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.frame.luma_difference_rows,fixed_function,impossible,"no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
 eidos,eidos.frame.luma_difference_rows,wired,pass,,1 call site(s)
 eidos,eidos.frame.luma_threshold_rows,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -1452,7 +1452,7 @@ eidos,eidos.frame.luma_threshold_rows,x86_avx2,gap,kernel exists (crates/frame/s
 eidos,eidos.frame.luma_threshold_rows,neon64,gap,kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar,
 eidos,eidos.frame.luma_threshold_rows,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar,
 eidos,eidos.frame.luma_threshold_rows,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-eidos,eidos.frame.luma_threshold_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.frame.luma_threshold_rows,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.frame.luma_threshold_rows,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
 eidos,eidos.frame.luma_threshold_rows,wired,pass,,1 call site(s)
 eidos,eidos.frame.median_rows,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -1462,7 +1462,7 @@ eidos,eidos.frame.median_rows,x86_avx2,gap,kernel exists (crates/frame/src/pixel
 eidos,eidos.frame.median_rows,neon64,gap,kernel exists (crates/frame/src/pixels/neon_impl/overlay_median.rs) but no test checks it against scalar,
 eidos,eidos.frame.median_rows,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/overlay_median.rs) but no test checks it against scalar,
 eidos,eidos.frame.median_rows,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-eidos,eidos.frame.median_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.frame.median_rows,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.frame.median_rows,fixed_function,impossible,no unit computes a median or a sorted rank: no fixed-function block selects the middle of a window,
 eidos,eidos.frame.median_rows,wired,pass,,2 call site(s)
 eidos,eidos.frame.packed_luma_alpha_rows,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -1472,7 +1472,7 @@ eidos,eidos.frame.packed_luma_alpha_rows,x86_avx2,gap,kernel exists (crates/fram
 eidos,eidos.frame.packed_luma_alpha_rows,neon64,gap,kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar,
 eidos,eidos.frame.packed_luma_alpha_rows,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar,
 eidos,eidos.frame.packed_luma_alpha_rows,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-eidos,eidos.frame.packed_luma_alpha_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.frame.packed_luma_alpha_rows,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.frame.packed_luma_alpha_rows,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.frame.packed_luma_alpha_rows,wired,pass,,2 call site(s)
 eidos,eidos.frame.packed_pixel_io_rows,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -1482,7 +1482,7 @@ eidos,eidos.frame.packed_pixel_io_rows,x86_avx2,gap,kernel exists (crates/frame/
 eidos,eidos.frame.packed_pixel_io_rows,neon64,gap,kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar,
 eidos,eidos.frame.packed_pixel_io_rows,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar,
 eidos,eidos.frame.packed_pixel_io_rows,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-eidos,eidos.frame.packed_pixel_io_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.frame.packed_pixel_io_rows,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.frame.packed_pixel_io_rows,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.frame.packed_pixel_io_rows,wired,pass,,2 call site(s)
 eidos,eidos.frame.source_stats,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -1492,7 +1492,7 @@ eidos,eidos.frame.source_stats,x86_avx2,gap,kernel exists (crates/frame/src/pixe
 eidos,eidos.frame.source_stats,neon64,gap,kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar,
 eidos,eidos.frame.source_stats,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar,
 eidos,eidos.frame.source_stats,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-eidos,eidos.frame.source_stats,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.frame.source_stats,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.frame.source_stats,fixed_function,gap,"K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
 eidos,eidos.frame.source_stats,wired,pass,,1 call site(s)
 eidos,eidos.frame.speckle_rows,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -1502,7 +1502,7 @@ eidos,eidos.frame.speckle_rows,x86_avx2,gap,kernel exists (crates/frame/src/pixe
 eidos,eidos.frame.speckle_rows,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.frame.speckle_rows,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.frame.speckle_rows,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-eidos,eidos.frame.speckle_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.frame.speckle_rows,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.frame.speckle_rows,fixed_function,impossible,no unit computes a median or a sorted rank: no fixed-function block selects the middle of a window,
 eidos,eidos.frame.speckle_rows,wired,pass,,2 call site(s)
 eidos,eidos.frame.vector_layer,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -1524,7 +1524,7 @@ eidos,eidos.frame.window_stats_rows,x86_avx2,pass,,x86_64-unknown-linux-gnu nati
 eidos,eidos.frame.window_stats_rows,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.frame.window_stats_rows,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.frame.window_stats_rows,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.frame.window_stats_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.frame.window_stats_rows,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.frame.window_stats_rows,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.frame.window_stats_rows,wired,pass,,1 call site(s)
 eidos,eidos.geometry.crop,scalar,pass,,x86_64-unknown-linux-gnu native

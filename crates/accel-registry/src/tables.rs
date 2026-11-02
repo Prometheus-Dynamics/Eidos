@@ -341,10 +341,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/frame_rows.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.frame.luma_difference_rows",
@@ -398,10 +399,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_difference_rows",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/frame_rows.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
@@ -456,10 +458,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/frame_rows.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.frame.color_downscale_rows",
@@ -514,10 +517,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.color_downscale_rows",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/frame_rows.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
@@ -572,10 +576,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/frame_rows.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.frame.median_rows",
@@ -630,10 +635,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.median_rows",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/frame_rows.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.frame.speckle_rows",
@@ -686,10 +692,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.speckle_rows",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/frame_rows.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.frame.window_stats_rows",
@@ -739,10 +746,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/window_stats.rs",
         "eidos_frame::window_stats::window_interiors_match_the_scalar_rule_on_every_backend",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.window_stats_rows",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/frame_rows.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.frame.source_stats",
@@ -797,10 +805,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.source_stats",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/frame_rows.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.scratch.bitset_row_scan",
@@ -12380,6 +12389,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/consistency.wgsl",
         reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/frame_rows.wgsl",
+        reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/grey_buffer.wgsl",

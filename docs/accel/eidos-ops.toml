@@ -117,6 +117,10 @@ ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "c
 x86_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
 neon_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
 armv7_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
+# GPU: daedalus/src/gpu/frame_rows.rs, every row op over a whole image.
+gpu_claims = ["daedalus/src/gpu/frame_rows.rs", "daedalus/src/gpu/shaders/frame_rows.wgsl"]
+gpu_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 rvv_wide_ops.luma_threshold_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
 rvv_wide_ops.luma_difference_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
 rvv_wide_ops.packed_pixel_io_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
