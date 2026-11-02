@@ -11707,7 +11707,7 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     },
     Exempt {
         path: "crates/daedalus/src/gpu/frame_ref.rs",
-        reason: "unclaimed: add it to a family in docs/accel/eidos-ops.toml",
+        reason: "dispatch or helper code of depth.sweep; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/grey_buffer.wgsl",
