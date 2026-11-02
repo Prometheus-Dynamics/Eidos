@@ -1101,6 +1101,9 @@ fn derivative_axis(start: isize, count: usize, len: usize, out: &mut Vec<usize>)
 fn gather_pixels(src: &[u8], stride: usize, cols: &[usize], rows: &[usize], dst: &mut Vec<u8>) {
     let n = cols.len();
     dst.resize(n * rows.len(), 0);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    neon::gather_rows_u8(src, stride, cols, rows, dst);
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     for (r, &y) in rows.iter().enumerate() {
         kernel::gather_row_u8(&src[y * stride..], cols, &mut dst[r * n..][..n]);
     }
@@ -1116,6 +1119,9 @@ fn gather_derivatives(
 ) {
     let n = cols.len();
     dst.resize(n * rows.len(), 0);
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    neon::gather_rows_i16(src, width, cols, rows, dst);
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
     for (r, &y) in rows.iter().enumerate() {
         let out = &mut dst[r * n..][..n];
         if y == OUTSIDE {
