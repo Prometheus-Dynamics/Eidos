@@ -514,13 +514,7 @@ impl SemiDenseFilter {
             return None;
         }
         let direction = motion.direction(ray);
-        let pattern = self.pattern();
-        let mut reference = [0.0f32; MAX_PATTERN];
-        for (value, &(dx, dy)) in reference.iter_mut().zip(pattern) {
-            let x = (u as i32 + dx * r as i32) as usize;
-            let y = (v as i32 + dy * r as i32) as usize;
-            *value = f32::from(self.reference[y * w + x]);
-        }
+        let reference = self.reference_pattern(u, v);
         let seed = self.seeds[index];
         let (rho_min, rho_max) = self.inverse_range();
         let rho0 = f64::from(seed.rho);
@@ -588,8 +582,23 @@ impl SemiDenseFilter {
         Some((rho, deviation * deviation))
     }
 
-    /// The zero-mean NCC of `reference` against the new frame's five points
-    /// around the candidate at inverse depth `rho` (`None` outside the frame).
+    /// The reference's grey levels at the pattern's points around `(u, v)`
+    /// (the pattern's length is used; the rest stays 0). `(u, v)` lies at
+    /// least the pattern's radius inside the image.
+    fn reference_pattern(&self, u: usize, v: usize) -> [f32; MAX_PATTERN] {
+        let (w, r) = (self.width, self.pattern_radius() as i32);
+        let mut reference = [0.0f32; MAX_PATTERN];
+        for (value, &(dx, dy)) in reference.iter_mut().zip(self.pattern()) {
+            let x = (u as i32 + dx * r) as usize;
+            let y = (v as i32 + dy * r) as usize;
+            *value = f32::from(self.reference[y * w + x]);
+        }
+        reference
+    }
+
+    /// The zero-mean NCC, over the pattern's points, of `reference` (from
+    /// [`Self::reference_pattern`]) against the new frame around the
+    /// candidate at inverse depth `rho` (`None` outside the frame).
     fn score(
         &self,
         calibration: &CameraCalibration,
@@ -597,7 +606,7 @@ impl SemiDenseFilter {
         direction: &[f64; 3],
         translation: &[f64; 3],
         rho: f64,
-        reference: &[f32],
+        reference: &[f32; MAX_PATTERN],
     ) -> Option<f32> {
         let (x, y) = project_at(calibration, direction, translation, rho)?;
         let r = self.pattern_radius() as f64;
@@ -610,7 +619,10 @@ impl SemiDenseFilter {
         for (value, &(dx, dy)) in values.iter_mut().zip(pattern) {
             *value = bilinear(image, x + f64::from(dx) * r, y + f64::from(dy) * r);
         }
-        zncc(reference, &values[..pattern.len()])
+        // Both means over the pattern's points only: the arrays' unused
+        // tail would pull them toward 0 and break the zero-mean.
+        let n = pattern.len();
+        zncc(&reference[..n], &values[..n])
     }
 
     /// Folds a measurement (inverse depth and variance, or none for a failed
@@ -732,7 +744,8 @@ fn bilinear(image: BorrowedLuma<'_>, x: f64, y: f64) -> f32 {
 /// The zero-mean normalized cross-correlation of two patches of the same
 /// size, or `None` where one is flat.
 fn zncc(a: &[f32], b: &[f32]) -> Option<f32> {
-    let n = a.len() as f32;
+    debug_assert_eq!(a.len(), b.len(), "zncc over patches of different sizes");
+    let n = a.len().min(b.len()) as f32;
     let mean_a = a.iter().sum::<f32>() / n;
     let mean_b = b.iter().sum::<f32>() / n;
     let (mut sab, mut saa, mut sbb) = (0.0f32, 0.0f32, 0.0f32);

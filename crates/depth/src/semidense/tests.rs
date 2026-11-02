@@ -213,3 +213,44 @@ fn a_flat_reference_has_no_seeds() {
         .expect("reference");
     assert_eq!(filter.active_count(), 0);
 }
+
+#[test]
+fn the_match_score_ignores_brightness_offset_and_gain() {
+    // The same view with a gain of 3 and an offset of 40: the zero-mean NCC
+    // of every pattern is 1 at the true depth, under any inverse depth (the
+    // motion is the identity).
+    let calibration = camera(false);
+    let plane = render(&calibration, &pose(0.0, 0.0, 0.0), 2.0);
+    let base: Vec<u8> = plane.iter().map(|&p| p / 4).collect();
+    let bright: Vec<u8> = base.iter().map(|&p| 3 * p + 40).collect();
+    for patch in [0, 1] {
+        let mut filter = SemiDenseFilter::new(SemiDenseConfig { patch, ..config() });
+        filter
+            .set_reference(&calibration, image(&base), pose(0.0, 0.0, 0.0))
+            .expect("reference");
+        let motion = Motion::new(pose(0.0, 0.0, 0.0));
+        let mut scored = 0;
+        for v in (8..HEIGHT - 8).step_by(7) {
+            for u in (8..WIDTH - 8).step_by(7) {
+                let direction = motion.direction(filter.rays.rays[v * WIDTH + u]);
+                let reference = filter.reference_pattern(u, v);
+                let Some(ncc) = filter.score(
+                    &calibration,
+                    image(&bright),
+                    &direction,
+                    &motion.t,
+                    0.5,
+                    &reference,
+                ) else {
+                    continue;
+                };
+                assert!(
+                    (ncc - 1.0).abs() < 1e-4,
+                    "patch {patch} at ({u}, {v}): {ncc}"
+                );
+                scored += 1;
+            }
+        }
+        assert!(scored > 200, "patch {patch}: {scored} scored");
+    }
+}

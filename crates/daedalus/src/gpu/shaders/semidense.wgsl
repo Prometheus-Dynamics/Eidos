@@ -406,10 +406,10 @@ fn score(direction: vec3<f32>, rho: f32, values: array<f32, 9>) -> f32 {
         sum_a = sum_a + values[k];
         sum_b = sum_b + other[k];
     }
-    // The CPU's means divide by the reference array's length, 9, for
-    // either pattern (its `zncc` takes `n` from the full reference array).
-    let mean_a = sum_a / 9.0;
-    let mean_b = sum_b / 9.0;
+    // Both means over the pattern's points only (5 for the cross, 9 for the
+    // block), as the CPU's `zncc`.
+    let mean_a = sum_a / f32(n);
+    let mean_b = sum_b / f32(n);
     var sab = 0.0;
     var saa = 0.0;
     var sbb = 0.0;
