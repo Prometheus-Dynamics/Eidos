@@ -23,7 +23,7 @@ use eidos_frame::BorrowedLuma;
 
 use crate::response::{
     CornerMeasure, ReachScratch, ResponseScratch, min_eigen_map, min_eigen_reach, response_map,
-    validate_block_size,
+    response_map_rows, validate_block_size,
 };
 use crate::route::Route;
 use crate::{EidosResult, KeyPoint};
@@ -77,6 +77,8 @@ pub struct GoodFeatures {
 #[derive(Debug, Default)]
 struct GoodFeaturesScratch {
     response: ResponseScratch,
+    /// The last three rows of the response map, ring-indexed (the frame's
+    /// map is streamed, never held whole).
     map: Vec<f32>,
     /// The response of the last [`GoodFeatures::detect_region`] rectangle.
     region_map: Vec<f32>,
@@ -140,6 +142,16 @@ fn sort_key(value: f32, index: u32) -> u64 {
         bits | 1 << 31
     };
     (u64::from(ordered) << 32) | u64::from(index)
+}
+
+/// The value a [`sort_key`] was made from.
+fn key_value(key: u64) -> f32 {
+    let ordered = (key >> 32) as u32;
+    f32::from_bits(if ordered >> 31 == 1 {
+        ordered & !(1 << 31)
+    } else {
+        !ordered
+    })
 }
 
 impl GoodFeatures {
@@ -372,75 +384,101 @@ fn good_features(
         cell_heads,
         links,
     } = scratch;
-    let backend = response_map(image, config.block_size, measure, response, route, map)?;
     let (width, height) = (image.width(), image.height());
+    let quality = config.quality_level;
+    let threshold_of = |max: f32| (f64::from(max) * quality) as f32;
 
-    let max_value = max_of(map);
-    let threshold = (f64::from(max_value) * config.quality_level) as f32;
-    // No pass zeroes the values under the threshold: a value above it is a
-    // local maximum of the thresholded map exactly when it is one of the raw
-    // map (every neighbour it could lose to is above the threshold too), so
-    // the candidate test below checks `value > threshold` on the raw values.
-
-    // Local maxima: non-zero pixels equal to the maximum of their 3x3
-    // neighbourhood (exact whatever the order of the `max`es), from each
-    // row's horizontal 3-maxima, three rows kept in a ring. The test runs
-    // over a row into one flag byte per pixel (a loop the compiler
-    // vectorizes), and the flags are read eight at a time.
+    // The response map streams through a ring of three rows. The threshold
+    // is the whole map's maximum times the quality level, known only after
+    // the last row, so the 3x3 peaks are kept above the threshold of the
+    // maximum so far (never above the final one: the threshold only rises
+    // with the maximum) and the candidates are cut to the final threshold at
+    // the end. A value above the final threshold is a local maximum of the
+    // thresholded map exactly when it is one of the raw map (every neighbour
+    // it could lose to is above the threshold too), so the test runs on the
+    // raw values.
+    //
+    // Local maxima: pixels equal to the maximum of their 3x3 neighbourhood
+    // (exact whatever the order of the `max`es), from each row's horizontal
+    // 3-maxima, three rows kept in a ring. The test runs over a row into one
+    // flag byte per pixel (a loop the compiler vectorizes), and the flags are
+    // read eight at a time.
     candidates.clear();
-    if width >= 3 && height >= 3 {
-        let n = width - 2;
-        row_max.clear();
-        row_max.resize(3 * width, 0.0);
-        flags.clear();
-        flags.resize(n.next_multiple_of(8), 0);
-        let horizontal = |row: &[f32], out: &mut [f32]| {
-            let (l, c, r) = (&row[..n], &row[1..][..n], &row[2..][..n]);
-            let out = &mut out[1..][..n];
-            for x in 0..n {
-                out[x] = l[x].max(c[x]).max(r[x]);
-            }
-        };
-        for y in 0..2 {
-            horizontal(
-                &map[y * width..(y + 1) * width],
-                &mut row_max[y * width..(y + 1) * width],
-            );
+    let peaks = width >= 3 && height >= 3;
+    let n = width.saturating_sub(2);
+    map.clear();
+    map.resize(3 * width, 0.0);
+    row_max.clear();
+    row_max.resize(3 * width, 0.0);
+    flags.clear();
+    flags.resize(n.next_multiple_of(8), 0);
+    let mut max_value = f32::MIN;
+    let mut prune_at = 4096usize;
+    let horizontal = |row: &[f32], out: &mut [f32]| {
+        let (l, c, r) = (&row[..n], &row[1..][..n], &row[2..][..n]);
+        let out = &mut out[1..][..n];
+        for x in 0..n {
+            out[x] = l[x].max(c[x]).max(r[x]);
         }
-        for y in 1..height - 1 {
-            let next = (y + 1) % 3;
-            horizontal(
-                &map[(y + 1) * width..(y + 2) * width],
-                &mut row_max[next * width..(next + 1) * width],
-            );
-            let ring = |k: usize| &row_max[(k % 3) * width + 1..][..n];
-            let (above, centre, below) = (ring(y - 1), ring(y), ring(y + 1));
-            let row = &map[y * width + 1..][..n];
-            let marks = &mut flags[..n];
-            for x in 0..n {
-                let value = row[x];
-                let peak = (value > threshold) & (value == above[x].max(centre[x]).max(below[x]));
-                marks[x] = u8::from(peak);
-            }
-            for (k, word) in flags.chunks_exact(8).enumerate() {
-                let mut bits = u64::from_le_bytes(word.try_into().expect("8 flags"));
-                while bits != 0 {
-                    let x = 1 + 8 * k + bits.trailing_zeros() as usize / 8;
-                    candidates.push(sort_key(map[y * width + x], (y * width + x) as u32));
-                    bits &= bits - 1;
-                }
+    };
+    let on_row = |y: usize, ring: &[f32]| {
+        let slot = y % 3;
+        let row = &ring[slot * width..(slot + 1) * width];
+        max_value = max_value.max(max_of(row));
+        if !peaks {
+            return;
+        }
+        horizontal(row, &mut row_max[slot * width..(slot + 1) * width]);
+        // Row y - 1 has both neighbours now.
+        if y < 2 {
+            return;
+        }
+        let c = y - 1;
+        let floor = threshold_of(max_value);
+        let ring_max = |k: usize| &row_max[(k % 3) * width + 1..][..n];
+        let (above, centre, below) = (ring_max(c - 1), ring_max(c), ring_max(c + 1));
+        let values = &ring[(c % 3) * width + 1..][..n];
+        let marks = &mut flags[..n];
+        for x in 0..n {
+            let value = values[x];
+            let peak = (value > floor) & (value == above[x].max(centre[x]).max(below[x]));
+            marks[x] = u8::from(peak);
+        }
+        for (k, word) in flags.chunks_exact(8).enumerate() {
+            let mut bits = u64::from_le_bytes(word.try_into().expect("8 flags"));
+            while bits != 0 {
+                let x = 1 + 8 * k + bits.trailing_zeros() as usize / 8;
+                candidates.push(sort_key(values[x - 1], (c * width + x) as u32));
+                bits &= bits - 1;
             }
         }
-    }
+        // Keep the list near the peaks that can still pass.
+        if candidates.len() >= prune_at {
+            candidates.retain(|&key| key_value(key) > floor);
+            prune_at = (2 * candidates.len()).max(4096);
+        }
+    };
+    let backend = response_map_rows(
+        image,
+        config.block_size,
+        measure,
+        response,
+        route,
+        (map, 3),
+        on_row,
+    )?;
+    let threshold = threshold_of(max_value);
+    candidates.retain(|&key| key_value(key) > threshold);
     // Strongest first, then the higher index first (`total_cmp` descending
     // on the value, descending on the index): the keys sorted descending.
     candidates.sort_unstable_by(|a, b| b.cmp(a));
 
     let max_corners = config.max_corners as usize;
-    let push = |out: &mut Vec<KeyPoint>, index: u32| {
+    let push = |out: &mut Vec<KeyPoint>, key: u64| {
+        let index = key as u32;
         let (x, y) = (index as usize % width, index as usize / width);
         let mut keypoint = KeyPoint::new(x as f32, y as f32, config.block_size as f32);
-        keypoint.response = map[index as usize];
+        keypoint.response = key_value(key);
         out.push(keypoint);
     };
     if config.min_distance >= 1.0 {
@@ -481,7 +519,7 @@ fn good_features(
                 let head = &mut cell_heads[cell_y * grid_width + cell_x];
                 links.push(*head);
                 *head = out.len() as u32;
-                push(out, index);
+                push(out, key);
                 if max_corners > 0 && out.len() == max_corners {
                     break;
                 }
@@ -492,7 +530,7 @@ fn good_features(
             if max_corners > 0 && out.len() == max_corners {
                 break;
             }
-            push(out, key as u32);
+            push(out, key);
         }
     }
     Ok(backend)

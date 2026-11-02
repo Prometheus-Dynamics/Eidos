@@ -208,7 +208,7 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
     - Cut 1, 336ac566: keyframe covariances outside the window stored as f32 upper triangles. `cov_of` growth on pass 2 drops from about 101 to 16.9 KiB per 1k frames.
     - Cut 2 (old keyframes' tag sightings thinned in time, the last 32 kept): rejected. Cap 300: 20-seed gate FAIL (off400 2.847 to 2.85 cm). Cap 600: gate PASS only because nothing thins on 2,042 frames; seeded long input (8,168 frames, 20 seeds) FAIL, tags off error 2.104 to 2.158 cm (Holm-rejected). Full input posed 35,873 to 36,241, live error 2.00 to 2.09 cm; musl slope 0.081 (against 0.101).
     - Keyframe admission plus compact sighting log: landed (see CHANGELOG). Keyframes announced over 73,512 frames 14,542 to 542; slope 0.101 to 0.055 MiB per 1k frames; peak 49.9 to 43.6 MiB; outputs identical to cut 1. Revisits add about 192 window keyframes per 1k frames, but only about 1 per 1k covers a new place/view bin.
-    - Pending, C: a bank of tag views per tag by viewpoint (bearing and distance bins, k best by quality) in place of the sighting log, flat on revisits. Against cut 1 (side branch `side/tag-view-bank`):
+    - C, parked (branch `side/tag-view-bank`, archived): a bank of tag views per tag by viewpoint (bearing and distance bins, k best by quality) in place of the sighting log, flat on revisits. Against cut 1:
 
       | | k=1 | k=2 |
       |---|---|---|
@@ -219,7 +219,16 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
       | turnaway after-reloc | mixed | mixed |
       | musl slope / peak | 0.037 / 42.8 MiB | 0.037 / 43.0 MiB |
 
-      Next: diagnose the synth tail and jumps (which views drop, which tag moves), where the tags-off posed loss is, and the turnaway; then keep frames that tie two or more tags, finer bins, a quality score that does not favour near views only.
+      Diagnosis: turnaway seed 1 lost tracking with the bank because its refit re-posed only the banked and window frames and left the other held keyframes stale (landed B does not do this). Three fixes on k=2, 20 seeds each, all FAIL:
+
+      | | gate | seeded long input | turnaway posed s0/s1/s2 (cut 1: 1147/1147/2039) |
+      |---|---|---|---|
+      | no repose outside the window | synth error 0.682 to 0.775 cm (rejected) | tags off posed -28 (rejected); error -0.15 / -0.33 cm | 1138/1126/1144 |
+      | held keyframes' sightings in the refit | synth posed tail 1530 vs 1547, error tail 1.05 vs 0.90 | tags off posed -43 (rejected); error -0.12 / -0.29 cm | 1130/1143/1130 |
+      | bank plus a 64-frame time-stride reservoir | synth error tail 0.923 vs 0.904 | tags off posed -39 (rejected); error -0.12 / -0.30 cm | 1466/1134/1122 |
+
+      Every variant improves error on the real long input but loses tracking with tags off and the turnaway seed 2 feature relocalisation. Parked because the log it replaces is only about 12 KiB per 1k frames once counted by length.
+    - Pass-2 attribution of the doubled input (counting allocator, every block over 1 MB with its owner): the measured 48.8 KiB per 1k frames was the bench's own tick-time `Vec` (about 14), the sighting log's capacity step (16, about 12 by length) and the rest under 1 MB (poses, covariances, descriptors, logs, snapshot; about 19). Three changes from it, each with the same output: the bench preallocates its records, the sighting log grows in 64 KiB blocks, good features streams its response map (4 MB) through three rows. Counted live-heap slope on pass 2: 0.047, 0.033, 0.026, 0.026 MiB per 1k frames; peak (max RSS) 43.6, 43.1, 42.3, 41.2 MiB. The musl RSS curve rises faster than the live heap (about 0.05 MiB per 1k frames on pass 2 against 0.026) and drops when the allocator returns memory, so it is noisy; judge the live heap and the peak.
     - Then: point reuse on revisits (about 20% of surviving pass-2 points re-create a pass-1 point within 5 cm, against 2.6% by chance), then retirement, then an incremental or shared snapshot.
     - Earlier, glibc, 1x input:
     - RSS through the node at 1k/12k/24k/36k frames, three runs: 40.9-41.6/36.0-37.4/39.7-41.9/41.8-43.7 MiB, peak (`/usr/bin/time` max RSS) 44.6-45.2 MiB. The 55.4 MiB peak measured before was the bench's own packing of every output into a `Value` (now opt-in, `--packed-bytes 1`), which fragmented the heap: the live heap was the same (36.7 against 36.2 MiB at 36k), the free heap 13.7 against 4.0 MiB.

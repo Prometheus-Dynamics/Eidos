@@ -321,6 +321,43 @@ pub(crate) fn response_map(
     ))
 }
 
+/// The response map of `image` streamed a row at a time: row `y` goes into
+/// slot `y % ring_rows` of `ring` (`ring_rows` rows of the image's width),
+/// and `on_row(y, ring)` runs after it is written. The values are
+/// [`response_map`]'s, bit for bit; a caller that needs only a few rows at a
+/// time holds those instead of the whole map.
+pub(crate) fn response_map_rows(
+    image: BorrowedLuma<'_>,
+    block_size: u32,
+    measure: CornerMeasure,
+    scratch: &mut ResponseScratch,
+    route: Route,
+    (ring, ring_rows): (&mut [f32], usize),
+    on_row: impl FnMut(usize, &[f32]),
+) -> EidosResult<CvBackendKind> {
+    validate_block_size(block_size)?;
+    let scale = derivative_scale(block_size);
+    let height = image.height();
+    let products = |y: usize, out: [&mut [f32]; 3]| {
+        let rows = [
+            image.line(reflect101(y as isize - 1, height)),
+            image.line(y),
+            image.line(reflect101(y as isize + 1, height)),
+        ];
+        cov_row(rows, scale, out, route);
+    };
+    Ok(response_ring(
+        (image.width(), height),
+        block_size,
+        measure,
+        scratch,
+        route,
+        (ring, ring_rows),
+        products,
+        on_row,
+    ))
+}
+
 /// The response map of the image whose derivative products are
 /// `products(y, out)` (row `y` into `out`'s three slices of the image's
 /// width), into `out`.
@@ -331,12 +368,37 @@ fn response_rows(
     scratch: &mut ResponseScratch,
     route: Route,
     out: &mut Vec<f32>,
+    products: impl FnMut(usize, [&mut [f32]; 3]),
+) -> CvBackendKind {
+    out.clear();
+    out.resize(width * height, 0.0);
+    response_ring(
+        (width, height),
+        block_size,
+        measure,
+        scratch,
+        route,
+        (out, height),
+        products,
+        |_, _| {},
+    )
+}
+
+/// [`response_rows`] into a ring of `ring_rows` rows (row `y` in slot
+/// `y % ring_rows`), calling `on_row(y, ring)` after each row.
+#[allow(clippy::too_many_arguments)]
+fn response_ring(
+    (width, height): (usize, usize),
+    block_size: u32,
+    measure: CornerMeasure,
+    scratch: &mut ResponseScratch,
+    route: Route,
+    (out, ring_rows): (&mut [f32], usize),
     mut products: impl FnMut(usize, [&mut [f32]; 3]),
+    mut on_row: impl FnMut(usize, &[f32]),
 ) -> CvBackendKind {
     let bs = block_size as usize;
     let radius = bs / 2;
-    out.clear();
-    out.resize(width * height, 0.0);
     let ext = width + 2 * radius;
     for channel in 0..3 {
         scratch.cov[channel].clear();
@@ -378,7 +440,8 @@ fn response_rows(
         let added = [0, 1, 2].map(|c| &row_sums[c][slot * width..(slot + 1) * width]);
         let removed = [0, 1, 2].map(|c| &row_sums[c][oldest * width..(oldest + 1) * width]);
         let [s0, s1, s2] = column_sums;
-        let dst = &mut out[y * width..(y + 1) * width];
+        let ring_y = y % ring_rows;
+        let dst = &mut out[ring_y * width..(ring_y + 1) * width];
         let (done, kind) = column_response(
             [&mut s0[..], &mut s1[..], &mut s2[..]],
             added,
@@ -391,6 +454,7 @@ fn response_rows(
             output_vector += done;
             output_backend = kind;
         }
+        on_row(y, out);
     }
     let pixels = width * height;
     route::note(output_backend, output_vector);
