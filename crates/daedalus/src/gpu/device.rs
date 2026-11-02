@@ -288,22 +288,13 @@ impl GpuDevice {
     /// The pipeline cache the consumer installed for this device (Daedalus's
     /// `GpuPipelineCache`), if any.
     pub fn pipeline_cache(&self) -> Option<wgpu::PipelineCache> {
-        daedalus::gpu::pipeline_cache_for(self.context_device())
+        daedalus::gpu::pipeline_cache_for(&self.device)
     }
 
     /// The installed pipeline cache's file, if any: the dense probe stores
     /// its results beside it.
     pub fn pipeline_cache_path(&self) -> Option<std::path::PathBuf> {
-        daedalus::gpu::pipeline_cache_path_for(self.context_device())
-    }
-
-    /// The context's own device handle. Daedalus keys its per-device caches
-    /// by the handle's address, which `self.device` (a clone) does not share:
-    /// looked up by the clone, an installed pipeline cache was never found.
-    fn context_device(&self) -> &wgpu::Device {
-        self.context
-            .wgpu()
-            .map_or(&self.device, |(device, _)| device)
+        daedalus::gpu::pipeline_cache_path_for(&self.device)
     }
 
     pub fn is_software(&self) -> bool {

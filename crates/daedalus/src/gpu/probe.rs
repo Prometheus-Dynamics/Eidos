@@ -266,10 +266,6 @@ fn load(path: &std::path::Path, key: &str) -> Option<(String, u64)> {
 /// Stores `values` under `key`. A probe not stored is measured again next
 /// start: nothing depends on it.
 fn store(path: &std::path::Path, key: &str, values: &str) {
-    // The pipeline cache's directory exists only once the cache was saved.
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
     let _ = std::fs::write(path, format!("{key}\n{}\n{values}\n", now_secs()));
 }
 
