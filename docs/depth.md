@@ -246,3 +246,16 @@ bottom-third and tag columns come from the depth maps written by
 `--depth-dir`; agreement is over all 85 consecutive keyframe pairs, with
 the depth decoded at the sweep's 12 m range and the live poses. The floor is
 the dominant horizontal plane below the cameras, its voxels at 4 cm.
+
+## Census losers (2026-11-02, Arm, qemu-aarch64 instruction counts)
+
+Measured on the release build, `-cpu max`, `-one-insn-per-tb -d exec` trace lines per executed instruction, with the harness's own instructions subtracted.
+
+| Variant | Instructions | Verdict |
+|---|---|---|
+| Per-pixel `count_ones` census word cost (before) | 68.0 per blend pixel | kept |
+| Batched: pairs gathered per span, one Hamming pass, per-pixel cost after | 170.5 per blend pixel | dropped (2.5x more) |
+| Scalar `count_ones` batch (LLVM vectorises: `cnt` and `uaddlp` over 8 pairs) | 6.1 per pair | kept as the count |
+| Hand NEON `udot` batch (`cnt`, `udot` against ones, `addp`, 4 pairs per step) | 7.0 per pair | dropped |
+
+The batch restructure's x86 run (callgrind with cache simulation over six keyframes) was stopped before it finished; it does not change the verdict. The dropped patch is kept at `$S/arm/depth-census-batch.patch`.

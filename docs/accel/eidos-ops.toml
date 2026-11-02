@@ -633,7 +633,13 @@ source = "features/src/distance/inorder.rs"
 test = "features/src/distance/inorder.rs::hamming_matches_scalar"
 [[family]]
 id = "depth.sweep"
-extensions.neon = ["dotprod: udot accumulates the census CNT popcounts and the 5x5 cost box sums", "fp16: half-precision costs, if the depth gate allows"]
+# Measured and lost (2026-11-02, qemu-aarch64 -cpu max, release, instructions counted with
+# -one-insn-per-tb -d exec, the harness subtracted; see docs/depth.md "Census losers"):
+# - dotprod: a hand NEON udot batch (cnt, udot against ones, addp) took 7.0 instructions per census pair,
+#   against 6.1 for the batched count_ones that LLVM vectorises (cnt and uaddlp over eight pairs). Deleted.
+# - batched census costs (gather the pairs of a span, one Hamming pass, then per pixel): 170.5 instructions
+#   per blend pixel against 68.0 for the per-pixel word cost. Dropped.
+extensions.neon = ["dotprod: udot against ones over the census CNT popcounts (lost on qemu: 7.0 instr/pair against 6.1, see the comment above)", "5x5 cost box sums with dotprod, and fp16 half-precision costs, if the depth gate allows"]
 extensions.x86 = ["avx512 VPOPCNTDQ/BITALG: census Hamming", "popcnt", "avx512bw: cost sums"]
 extensions.rvv = ["zbb cpop: census Hamming on 64-bit words (no Zvbb on the C908)", "zba: plane and pixel address arithmetic"]
 extension_gain = 1

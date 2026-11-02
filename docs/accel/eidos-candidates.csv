@@ -573,32 +573,32 @@ eidos.features.match,extension,x86,avx512 VPOPCNTDQ,1,desktop and server x86 (ru
 eidos.features.match,extension,x86,popcnt,1,desktop and server x86 (runtime-detected),
 eidos.features.match,extension,rvv,zbb cpop,1,K230D (C908),Hamming on 64-bit words
 eidos.features.match,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
-eidos.depth.census_transform,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)",udot accumulates the census CNT popcounts and the 5x5 cost box sums
-eidos.depth.census_transform,extension,neon,fp16,1,"CM5, RK3588S (A76); RK3566 (A55)","half-precision costs, if the depth gate allows"
+eidos.depth.census_transform,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)","udot against ones over the census CNT popcounts (lost on qemu: 7.0 instr/pair against 6.1, see the comment above)"
+eidos.depth.census_transform,extension,neon,"5x5 cost box sums with dotprod, and fp16 half-precision costs, if the depth gate allows",1,,
 eidos.depth.census_transform,extension,x86,avx512 VPOPCNTDQ/BITALG,1,desktop and server x86 (runtime-detected),census Hamming
 eidos.depth.census_transform,extension,x86,popcnt,1,desktop and server x86 (runtime-detected),
 eidos.depth.census_transform,extension,x86,avx512bw,1,desktop and server x86 (runtime-detected),cost sums
 eidos.depth.census_transform,extension,rvv,zbb cpop,1,K230D (C908),census Hamming on 64-bit words (no Zvbb on the C908)
 eidos.depth.census_transform,extension,rvv,zba,1,K230D (C908),plane and pixel address arithmetic
 eidos.depth.census_transform,v3d,gpu,runs today,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel runs on V3D
-eidos.depth.plane_sweep,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)",udot accumulates the census CNT popcounts and the 5x5 cost box sums
-eidos.depth.plane_sweep,extension,neon,fp16,1,"CM5, RK3588S (A76); RK3566 (A55)","half-precision costs, if the depth gate allows"
+eidos.depth.plane_sweep,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)","udot against ones over the census CNT popcounts (lost on qemu: 7.0 instr/pair against 6.1, see the comment above)"
+eidos.depth.plane_sweep,extension,neon,"5x5 cost box sums with dotprod, and fp16 half-precision costs, if the depth gate allows",1,,
 eidos.depth.plane_sweep,extension,x86,avx512 VPOPCNTDQ/BITALG,1,desktop and server x86 (runtime-detected),census Hamming
 eidos.depth.plane_sweep,extension,x86,popcnt,1,desktop and server x86 (runtime-detected),
 eidos.depth.plane_sweep,extension,x86,avx512bw,1,desktop and server x86 (runtime-detected),cost sums
 eidos.depth.plane_sweep,extension,rvv,zbb cpop,1,K230D (C908),census Hamming on 64-bit words (no Zvbb on the C908)
 eidos.depth.plane_sweep,extension,rvv,zba,1,K230D (C908),plane and pixel address arithmetic
 eidos.depth.plane_sweep,v3d,gpu,runs today,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel runs on V3D
-eidos.depth.sgm_aggregate,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)",udot accumulates the census CNT popcounts and the 5x5 cost box sums
-eidos.depth.sgm_aggregate,extension,neon,fp16,1,"CM5, RK3588S (A76); RK3566 (A55)","half-precision costs, if the depth gate allows"
+eidos.depth.sgm_aggregate,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)","udot against ones over the census CNT popcounts (lost on qemu: 7.0 instr/pair against 6.1, see the comment above)"
+eidos.depth.sgm_aggregate,extension,neon,"5x5 cost box sums with dotprod, and fp16 half-precision costs, if the depth gate allows",1,,
 eidos.depth.sgm_aggregate,extension,x86,avx512 VPOPCNTDQ/BITALG,1,desktop and server x86 (runtime-detected),census Hamming
 eidos.depth.sgm_aggregate,extension,x86,popcnt,1,desktop and server x86 (runtime-detected),
 eidos.depth.sgm_aggregate,extension,x86,avx512bw,1,desktop and server x86 (runtime-detected),cost sums
 eidos.depth.sgm_aggregate,extension,rvv,zbb cpop,1,K230D (C908),census Hamming on 64-bit words (no Zvbb on the C908)
 eidos.depth.sgm_aggregate,extension,rvv,zba,1,K230D (C908),plane and pixel address arithmetic
 eidos.depth.sgm_aggregate,v3d,gpu,runs today,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel runs on V3D
-eidos.depth.fill_planes,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)",udot accumulates the census CNT popcounts and the 5x5 cost box sums
-eidos.depth.fill_planes,extension,neon,fp16,1,"CM5, RK3588S (A76); RK3566 (A55)","half-precision costs, if the depth gate allows"
+eidos.depth.fill_planes,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)","udot against ones over the census CNT popcounts (lost on qemu: 7.0 instr/pair against 6.1, see the comment above)"
+eidos.depth.fill_planes,extension,neon,"5x5 cost box sums with dotprod, and fp16 half-precision costs, if the depth gate allows",1,,
 eidos.depth.fill_planes,extension,x86,avx512 VPOPCNTDQ/BITALG,1,desktop and server x86 (runtime-detected),census Hamming
 eidos.depth.fill_planes,extension,x86,popcnt,1,desktop and server x86 (runtime-detected),
 eidos.depth.fill_planes,extension,x86,avx512bw,1,desktop and server x86 (runtime-detected),cost sums
