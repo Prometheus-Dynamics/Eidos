@@ -6,9 +6,9 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 1092 | 395 | 0 | 461 |
-| x86 | 1384 | 379 | 0 | 185 |
-| neon | 1314 | 451 | 0 | 183 |
+| portable-simd | 1092 | 397 | 0 | 459 |
+| x86 | 1384 | 381 | 0 | 183 |
+| neon | 1314 | 453 | 0 | 181 |
 | rayon | 1692 | 25 | 0 | 231 |
 
 ## Operations not fully covered
@@ -35,6 +35,7 @@ cell on one axis.
 | contour | suzuki_abe_ccomp_border_following_release_scratch | 0/2 | 0/2 | 0/2 | n/a |
 | contour | suzuki_abe_external_border_following | 0/2 | 0/2 | 0/2 | n/a |
 | features | brief | yes | yes | yes | 0/3 |
+| features | corner_subpix | 0/2 | 0/2 | 0/2 | n/a |
 | features | fast | yes | yes | yes | 0/3 |
 | features | good_features | yes | yes | yes | 0/3 |
 | features | match | yes | yes | yes | 0/1 |

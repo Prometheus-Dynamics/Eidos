@@ -695,6 +695,7 @@ summary = "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image p
 claims = [
   "features/src/fast/**", "features/src/response/**", "features/src/orb/**",
   "features/src/pyramid/**", "features/src/route.rs", "features/src/gftt.rs",
+  "features/src/subpix.rs", "features/src/subpix/**",
 ]
 ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums", "response_reach_scan"]
 rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan"]
@@ -702,12 +703,23 @@ rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response
 gpu_claims = ["daedalus/src/gpu/fast.rs", "daedalus/src/gpu/shaders/fast.wgsl", "daedalus/src/gpu/pyramid.rs", "daedalus/src/gpu/shaders/pyramid.wgsl", "daedalus/src/gpu/subpix.rs", "daedalus/src/gpu/shaders/subpix.wgsl"]
 gpu_ops = ["fast", "feature_pyramid", "brief", "orb", "corner_subpix"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
+# Listed rather than read from the route ledger, which shows corner_subpix missing on neon until
+# the board profile runs again.
+neon_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan", "corner_subpix"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
 wired_ops.response_box_sums = [["crates/features/src/response/mod.rs", "row_sums3("]]
 wired_ops.response_reach_scan = [["crates/features/src/gftt.rs", "min_eigen_reach(sub"]]
 impossible_ext.rvv.zbb = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no bit count or scan (its arithmetic and min/max run in the RVV lanes, its descriptor bits are packed by vector mask stores)"
+# The neon64 kernels of the box sums and the reach scan are the scalar loops as LLVM vectorizes them
+# (fcvtl/fcvtl2 widening of the row sums; fadd/fmul/fcmgt/fcmge .4s lanes in the reach rows), checked
+# by the asm check. Hand NEON lost (2026-11-02, qemu-aarch64 instructions, 640x400 response bench):
+# row sums 4.92 M compiled against 5.85 M four a step, 5.31 M eight a step, 5.27 M eight with
+# four- and two-lane tails; reach rows 5.28 M compiled against 5.74 M (last lane per step from a mask)
+# and 5.36 M (largest passing index in lanes).
+neon_compiler.response_box_sums = { symbol = "response::row_sums3", source = "crates/features/src/response/mod.rs" }
+neon_compiler.response_reach_scan = { symbol = "response::min_eigen_reach", source = "crates/features/src/response/mod.rs" }
 
 [[family.variants]]
 # Zbb `ctz` over the FAST strip masks (riscv64), picked by riscv_hwprobe.
@@ -1304,6 +1316,7 @@ scalar = ["features/src/tests/repeatability.rs::brief_is_unrotated_orb"]
 x86 = ["features/src/orb/x86.rs::avx2_brief_matches_scalar_words"]
 
 [op_tests."eidos.features.corner_subpix"]
+neon = ["features/src/subpix/neon.rs::neon_patch_rows_match_scalar", "features/src/subpix/neon.rs::neon_gradient_sums_match_scalar"]
 scalar = ["features/src/tests/corners.rs::corner_subpix_matches_opencv"]
 
 [op_tests."eidos.features.fast"]
@@ -2072,10 +2085,12 @@ rvv = ["detectors/tests/tracked_tag_detector.rs::window_masks_match_the_scalar_b
 scalar = ["detectors/tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build", "detectors/tests/tracked_tag_detector.rs::tracked_frames_report_what_full_search_reports_without_allocating"]
 
 [op_tests."eidos.features.response_box_sums"]
+neon = ["features/src/tests/corners.rs::response_maps_match_opencv"]
 rvv = ["features/src/response/rvv.rs::rvv_row_sum_differences_match_scalar"]
 scalar = ["features/src/tests/corners.rs::response_maps_match_opencv"]
 
 [op_tests."eidos.features.response_reach_scan"]
+neon = ["features/src/tests/corners.rs::bounded_region_corners_match_the_whole_rectangles"]
 rvv = ["features/src/response/rvv.rs::rvv_reach_matches_scalar"]
 scalar = ["features/src/tests/corners.rs::bounded_region_corners_match_the_whole_rectangles"]
 

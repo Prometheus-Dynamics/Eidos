@@ -10987,10 +10987,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.corner_subpix",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/subpix/neon.rs",
+        "eidos_features::subpix::neon::neon_patch_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.features.corner_subpix",
@@ -11040,13 +11041,13 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_box_sums",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/features/src/response/neon.rs) but no test checks it against scalar",
-        ),
-    ),
+        "crates/features/src/response/mod.rs",
+        "eidos_features::tests::corners::response_maps_match_opencv",
+    )
+    .with_symbol("response::row_sums3"),
     Kernel::missing(
         "eidos.features.response_box_sums",
         Backend::Neon32,
@@ -11095,13 +11096,13 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_reach_scan",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/features/src/response/neon.rs) but no test checks it against scalar",
-        ),
-    ),
+        "crates/features/src/response/mod.rs",
+        "eidos_features::tests::corners::bounded_region_corners_match_the_whole_rectangles",
+    )
+    .with_symbol("response::min_eigen_reach"),
     Kernel::missing(
         "eidos.features.response_reach_scan",
         Backend::Neon32,

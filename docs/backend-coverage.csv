@@ -3147,13 +3147,13 @@ features,brief,R8,R8,native,portable-simd,covered,
 features,brief,R8,R8,native,x86,covered,
 features,brief,R8,R8,native,neon,covered,
 features,brief,R8,R8,native,rayon,missing,runs serially: no row or level split yet
-features,corner_subpix,GREY,R8,native,portable-simd,inapplicable,iterative refinement of given points; no pixel kernel
-features,corner_subpix,GREY,R8,native,x86,inapplicable,iterative refinement of given points; no pixel kernel
-features,corner_subpix,GREY,R8,native,neon,inapplicable,iterative refinement of given points; no pixel kernel
+features,corner_subpix,GREY,R8,native,portable-simd,missing,no kernel yet: port the NEON patch rows and gradient sums (features subpix/neon.rs)
+features,corner_subpix,GREY,R8,native,x86,missing,no kernel yet: port the NEON patch rows and gradient sums (features subpix/neon.rs)
+features,corner_subpix,GREY,R8,native,neon,missing,kernel written (features subpix/neon.rs): covered once the board neon profile runs
 features,corner_subpix,GREY,R8,native,rayon,inapplicable,iterative refinement of given points; no pixel kernel
-features,corner_subpix,R8,R8,native,portable-simd,inapplicable,iterative refinement of given points; no pixel kernel
-features,corner_subpix,R8,R8,native,x86,inapplicable,iterative refinement of given points; no pixel kernel
-features,corner_subpix,R8,R8,native,neon,inapplicable,iterative refinement of given points; no pixel kernel
+features,corner_subpix,R8,R8,native,portable-simd,missing,no kernel yet: port the NEON patch rows and gradient sums (features subpix/neon.rs)
+features,corner_subpix,R8,R8,native,x86,missing,no kernel yet: port the NEON patch rows and gradient sums (features subpix/neon.rs)
+features,corner_subpix,R8,R8,native,neon,missing,kernel written (features subpix/neon.rs): covered once the board neon profile runs
 features,corner_subpix,R8,R8,native,rayon,inapplicable,iterative refinement of given points; no pixel kernel
 features,fast,GREY,R8,native,portable-simd,covered,
 features,fast,GREY,R8,native,x86,covered,

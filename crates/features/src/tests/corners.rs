@@ -16,7 +16,7 @@ use eidos_frame::BorrowedLuma;
 /// bit for bit; every route gives the same bits.
 #[test]
 fn response_maps_match_opencv() {
-    crate::accel::conform_scalar(&["eidos.features.response_box_sums"], || {
+    crate::accel::conform_scalar_and_compiler_neon(&["eidos.features.response_box_sums"], || {
         let (w, h) = (129, 97);
         let img = scene(w, h, 5);
         let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
@@ -251,7 +251,7 @@ fn region_corners_are_the_full_frames_inside_the_rectangle() {
 /// and thresholds where it cuts the map short, skips it, or keeps it all.
 #[test]
 fn bounded_region_corners_match_the_whole_rectangles() {
-    crate::accel::conform_scalar(&["eidos.features.response_reach_scan"], || {
+    crate::accel::conform_scalar_and_compiler_neon(&["eidos.features.response_reach_scan"], || {
         let (w, h) = (161, 121);
         let mut img = scene(w, h, 9);
         // A flat band with faint noise, where most rectangles have no corner.

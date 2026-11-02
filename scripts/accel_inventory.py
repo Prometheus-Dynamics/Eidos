@@ -39,7 +39,10 @@ neon cell plus armv7 kernel files in the family, and for rvv from the
 `rvv_ops` list plus, for the other ops, the neon cell and a vector-layer file
 in the family (the layer's RVV lanes run what its NEON lanes run). An op with
 no kernel of its own whose work runs on other families' RVV kernels names
-those families in `rvv_via.<op>`; their RVV files are its sources.
+those families in `rvv_via.<op>`; their RVV files are its sources. An op
+whose neon64 kernel is the scalar code as LLVM vectorizes it (a hand form
+lost) names that code in `neon_compiler.<op> = { symbol, source }`: the
+cell's source is `source`, and its `symbol` goes to the asm check.
 
 Tests are found the same way, in the family's files and `tests` globs: a test
 compiled only in a backend's build checks that backend; an ungated test whose
@@ -1064,6 +1067,14 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
     """Rust `Kernel` expressions and the marker files they name."""
     kernels, used = [], set()
     FF = fixed_function_table()
+    # `neon_compiler.<op> = { symbol, source }` (a family key): the neon64
+    # kernel is the scalar code as the compiler vectorizes it in a `neon`
+    # build, so the cell names that code and the symbol the asm check reads.
+    compiler = {
+        f"{REPO}.{fam['crate']}.{op}": spec
+        for fam in load_manifest()["family"]
+        for op, spec in fam.get("neon_compiler", {}).items()
+    }
     by_path = {f"crates/{p}": sf for p, sf in files.items()}
     ledger = load_ledger()
     families = {f["id"]: f for f in load_manifest()["family"]}
@@ -1103,10 +1114,15 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
                 kernels.append(f"    Kernel::missing({rust_str(op)}, {backend}, Status::Gap(\"kernel exists ({source}) but no test checks it against scalar\")),")
                 continue
             variants = GPU_VARIANTS.get(op, (None,)) if c.backend == "gpu" else (None,)
+            spec = compiler.get(op) if c.backend == "neon" else None
+            if spec:
+                source = spec["source"]
             for v in variants:
                 k = f"Kernel::implemented({rust_str(op)}, {backend}, {rust_str(source)}, {rust_str(test)})"
                 if v:
                     k += f".with_variant({rust_str(v)})"
+                if spec:
+                    k += f".with_symbol({rust_str(spec['symbol'])})"
                 kernels.append(f"    {k},")
         if c.backend == "scalar":
             if op not in FF:
