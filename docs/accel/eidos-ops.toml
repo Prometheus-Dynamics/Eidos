@@ -27,6 +27,13 @@
 #   family's GPU kernels;
 # - `op_dirs`: a path fragment naming the op's own files, where the op name
 #   alone does not (it ranks the kernel source and the test picked per op);
+# - `wired_ops.<op>`: the op's call sites for the `wired` column, as
+#   `[["crates/<file>.rs", "call text"], ...]`: where the op's route calls its
+#   SIMD kernel, or, for an op with no SIMD kernel, where its public entry
+#   calls the scalar implementation (the inventory derives the others from
+#   the code);
+#   `wired_shared` lists the ops whose site is a helper every op of the family
+#   routes through, not the op's own call;
 # - `[[family.variants]]`: extra kernels of one backend picked at run time
 #   (backend, ops, variant, source, test as `file::fn`, extensions);
 # - `named_tests.<backend>`: tests outside the claimed files, as `file::fn`.
@@ -79,6 +86,7 @@ armv7_ops = ["vector_layer"]
 # below an RVV path.
 rvv_ops = ["vector_layer"]
 plan.gpu = "a WGSL form of the lane traits (bytes packed four to a u32, vec4<u32> registers) so vector-layer kernels compile to shaders"
+wired_ops.vector_layer = [["crates/frame/src/vector/mod.rs", "x86::dispatch"], ["crates/frame/src/vector/mod.rs", "neon::run"], ["crates/frame/src/vector/mod.rs", "armv7::run"], ["crates/frame/src/vector/mod.rs", "rvv::run"]]
 
 [[family]]
 id = "frame.runtime"
@@ -110,6 +118,15 @@ rvv_wide_ops.packed_luma_alpha_rows = "the row is a hand-written x86/NEON kernel
 rvv_wide_ops.median_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
 rvv_wide_ops.speckle_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
 rvv_wide_ops.source_stats = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
+wired_ops.color_downscale_rows = [["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::downscale_2x2_u8_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::downscale_2x2_u8_row"]]
+wired_ops.luma_difference_rows = [["crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::abs_diff_packed_luma_row"]]
+wired_ops.median_rows = [["crates/frame/src/row_kernels/median5_backend.rs", "neon::median_5x5_row_pair"], ["crates/frame/src/row_kernels/median5_backend.rs", "x86::median_5x5_row_pair_avx2"]]
+wired_ops.packed_pixel_io_rows = [["crates/frame/src/pixels/fallback/packed_pixel_io.rs", "neon::fill_u8_row"], ["crates/frame/src/pixels/fallback/packed_pixel_io.rs", "x86::fill_u8_row"]]
+wired_ops.speckle_rows = [["crates/frame/src/row_kernels/speckle.rs", "neon::speckle_3x3_row_pair_interior"], ["crates/frame/src/row_kernels/speckle.rs", "x86::select_speckle_3x3_row_pair_interior"]]
+wired_ops.window_stats_rows = [["crates/frame/src/window_stats.rs", "dispatch(Interior {"]]
+wired_ops.packed_luma_alpha_rows = [["crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "neon::packed_luma_difference_mask_row"], ["crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "x86::packed_luma_difference_mask_row"]]
+wired_ops.source_stats = [["crates/frame/src/sources/stats.rs", "sum_abs_diff_native_row("]]
+
 
 [[family.variants]]
 # In-order Cortex-A53/A55 row sums of absolute differences (uabd + uadalp), picked by MIDR (eidos_frame::arm_core).
@@ -143,6 +160,7 @@ armv7_ops = ["bitset_row_scan"]
 plan.gpu = "a GPU bitset (u32 words, atomicOr sets, workgroup reductions for any/all/first) for the GPU traversals"
 
 # ---------------------------------------------------------------- color
+wired_ops.bitset_row_scan = [["crates/scratch/src/types/mod.rs", "neon::bitset_row_has_any_set"], ["crates/scratch/src/types/mod.rs", "x86::bitset_row_has_any_set"]]
 
 [[family]]
 id = "color.conversions"
@@ -163,6 +181,35 @@ ops = [
 ]
 
 # ---------------------------------------------------------------- filter
+wired_ops.adjust_color = [["crates/color/src/rows/packed_rows/mod.rs", "adjust_vector::affine_bytes_row"]]
+wired_ops.alpha_premultiply = [["crates/color/src/ops/baseline/alpha/mod.rs", "rows::alpha_premultiply_row"], ["crates/color/src/ops/baseline/alpha/mod.rs", "rows::alpha_unpremultiply_row"]]
+wired_ops.alpha_unpremultiply = [["crates/color/src/ops/baseline/alpha/mod.rs", "rows::alpha_premultiply_row"], ["crates/color/src/ops/baseline/alpha/mod.rs", "rows::alpha_unpremultiply_row"]]
+wired_ops.apply_mask = [["crates/color/src/ops/mask/mod.rs", "rows::luma_lanes"], ["crates/color/src/rows/mask_rows/mod.rs", "packed_rows::hsv_range_mask_on_lanes"]]
+wired_ops.bayer_demosaic_bilinear_3x3_to_rgb = [["crates/color/src/ops/baseline/bayer_bilinear/fast_paths/mod.rs", "vector::demosaic_row"]]
+wired_ops.bayer_demosaic_to_rgb = [["crates/color/src/ops/baseline/bayer_bilinear/fast_paths/mod.rs", "vector::demosaic_row"]]
+wired_ops.channel_swap = [["crates/color/src/rows/packed_rows/mod.rs", "adjust_vector::affine_bytes_row"]]
+wired_ops.convert_to_luma = [["crates/color/src/ops/to_luma/mod.rs", "rows::luma_lanes"], ["crates/color/src/ops/baseline/luma/mod.rs", "simd::packed_luma_is_preferred"]]
+wired_ops.hsv_to_rgb = [["crates/color/src/rows/packed_rows/mod.rs", "hsv_vector::rgb_to_hsv_row"]]
+wired_ops.in_place_channel_swap = [["crates/color/src/rows/packed_rows/mod.rs", "adjust_vector::affine_bytes_row"]]
+wired_ops.lab_to_rgb = [["crates/color/src/rows/packed_rows/mod.rs", "vector_pixels::map_rgb_row"]]
+wired_ops.measure_color_stats = [["crates/color/src/ops/stats/mod.rs", "rows::channel_sums_row"]]
+wired_ops.merge_masks = [["crates/color/src/ops/merge_masks/mod.rs", "merge_tight_planes("], ["crates/color/src/ops/merge_masks/mod.rs", "rows::lane_backend"]]
+wired_ops.rgb_to_hsv = [["crates/color/src/rows/packed_rows/mod.rs", "hsv_vector::rgb_to_hsv_row"]]
+wired_ops.rgb_to_lab = [["crates/color/src/rows/packed_rows/mod.rs", "vector_pixels::map_rgb_row"]]
+wired_ops.rgb_to_ycbcr = [["crates/color/src/rows/packed_rows/mod.rs", "vector_pixels::map_rgb_row"], ["crates/color/src/rows/packed_rows/mod.rs", "vector_pixels::map_rgb_rows"]]
+wired_ops.threshold_color = [["crates/color/src/ops/mask/mod.rs", "rows::luma_lanes"], ["crates/color/src/rows/mask_rows/mod.rs", "packed_rows::hsv_range_mask_on_lanes"]]
+wired_ops.ycbcr_to_rgb = [["crates/color/src/rows/packed_rows/mod.rs", "vector_pixels::map_rgb_row"], ["crates/color/src/rows/packed_rows/mod.rs", "vector_pixels::map_rgb_rows"]]
+wired_ops.bayer_to_luma = [["crates/color/src/ops/bayer/mod.rs", "copy_single_plane_to_luma("]]
+wired_ops.histogram_color = [["crates/color/src/ops/histogram/mod.rs", "calculate_color_histogram(args"]]
+wired_ops.hls_to_rgb = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "encoded_hls_to_rgb(p.r, p.g, p.b)"]]
+wired_ops.joint_histogram = [["crates/color/src/ops/histogram/mod.rs", "calculate_joint_histogram(args"]]
+wired_ops.luv_to_rgb = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "encoded_luv_to_rgb(p.r, p.g, p.b)"]]
+wired_ops.measure_color_percentiles = [["crates/color/src/ops/stats/mod.rs", "calculate_full_percentiles(args)"]]
+wired_ops.rgb_to_hls = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "rgb_to_encoded_hls"]]
+wired_ops.rgb_to_luv = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "rgb_to_encoded_luv"]]
+wired_ops.rgb_to_xyz = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "rgb_to_xyz8"]]
+wired_ops.xyz_to_rgb = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "xyz8_to_rgb"]]
+wired_ops.yuv_to_rgb = [["crates/color/src/ops/yuv/mod.rs", "convert_yuv(args)"]]
 
 [[family]]
 id = "filter.blur"
@@ -179,6 +226,10 @@ ops = [
   "blur_box", "blur_gaussian", "blur_median", "blur_median_radius2", "denoise_speckles",
   "filter_bilateral", "filter_fast_guided", "filter_local", "filter_local_range_radius2",
 ]
+wired_ops.filter_bilateral = [["crates/filter/src/blur/baseline/bilateral/mod.rs", "bilateral_3x3_interior_row_vector("]]
+wired_ops.filter_fast_guided = [["crates/filter/src/blur/guided.rs", "backend::note_vector_row"]]
+wired_ops.filter_local = [["crates/filter/src/blur/baseline/median_speckle/mod.rs", "median_3x3_vector_route("], ["crates/filter/src/blur/baseline/local_filters/mod.rs", "eidos_frame::fill_u8_row"]]
+wired_ops.filter_local_range_radius2 = [["crates/filter/src/blur/baseline/local_filters/mod.rs", "eidos_frame::fill_u8_row"]]
 
 [[family]]
 id = "filter.edges"
@@ -189,6 +240,17 @@ ops = [
   "compute_gradient", "sobel_edges", "scharr_edges", "prewitt_edges", "canny",
   "laplacian_of_gaussian", "difference_of_gaussians", "edge_luma", "non_max_suppression",
 ]
+wired_ops.canny = [["crates/filter/src/edges/canny/mod.rs", "backend::note_vector_row"]]
+wired_ops.compute_gradient = [["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::gradient_3x3_magnitude_u8_clamp_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::gradient_3x3_magnitude_u8_clamp_row"]]
+wired_ops.difference_of_gaussians = [["crates/filter/src/edges/dog/mod.rs", "dog_combine_1_2_clamp_row("], ["crates/filter/src/edges/dog/mod.rs", "eidos_frame::abs_diff_u8_row"]]
+wired_ops.edge_luma = [["crates/filter/src/edges/edge_luma/mod.rs", "edge_3x3_clamp_rows_vector("], ["crates/filter/src/edges/edge_luma/mod.rs", "edge_3x3_vector_route_applies("]]
+wired_ops.non_max_suppression = [["crates/filter/src/edges/baseline/non_max_suppression/vector.rs", "backend::note_vector_row"], ["crates/filter/src/edges/non_max/mod.rs", "non_max_suppression_rows_vector("]]
+wired_ops.prewitt_edges = [["crates/filter/src/edges/baseline/gradient/direct_output/mod.rs", "gradient_clamp_row_vector("]]
+wired_ops.scharr_edges = [["crates/filter/src/edges/baseline/gradient/direct_output/mod.rs", "gradient_clamp_row_vector("]]
+wired_ops.sobel_edges = [["crates/filter/src/edges/baseline/gradient/direct_output/mod.rs", "gradient_clamp_row_vector("]]
+# The call site of these ops is a helper every op of the family routes through.
+wired_shared = ["prewitt_edges", "scharr_edges", "sobel_edges"]
+wired_ops.laplacian_of_gaussian = [["crates/filter/src/edges/baseline/log/mod.rs", "laplacian_clamp_row_vector("]]
 
 [[family]]
 id = "filter.convolution"
@@ -212,6 +274,20 @@ ops = [
   "tile_mean_gain_map_correction", "tile_mean_stddev_fixed_point_normalize",
   "tile_mean_stddev_normalize", "tile_percentile_contrast_stretch", "clahe", "clahe_64bin",
 ]
+wired_ops.apply_lut = [["crates/filter/src/adjustments/mod.rs", "lut_vector::lookup_row_in_place"]]
+wired_ops.contrast_stretch = [["crates/filter/src/adjustments/mod.rs", "backend::note_vector_row"], ["crates/filter/src/adjustments/mod.rs", "stretch_vector::stretch_row_in_place"]]
+wired_ops.equalize_histogram = [["crates/filter/src/adjustments/mod.rs", "lut_vector::lookup_row_in_place"]]
+wired_ops.gamma_correction = [["crates/filter/src/adjustments/mod.rs", "lut_vector::lookup_row_in_place"]]
+wired_ops.high_boost_sharpen = [["crates/filter/src/adjustments/high_boost/mod.rs", "blend_vector::blend_gaussian_3x3_clamp_vector_in_place"], ["crates/filter/src/adjustments/high_boost/mod.rs", "blend_vector::vector_blend"]]
+wired_ops.integral_mean_stddev_normalize = [["crates/frame/src/window_stats.rs", "dispatch(Interior {"]]
+wired_ops.log_intensity_correction = [["crates/filter/src/adjustments/mod.rs", "lut_vector::lookup_row_in_place"]]
+wired_ops.min_max_normalize = [["crates/filter/src/adjustments/mod.rs", "backend::note_vector_row"], ["crates/filter/src/adjustments/mod.rs", "stretch_vector::stretch_row_in_place"]]
+wired_ops.row_ring_mean_stddev_normalize = [["crates/frame/src/window_stats.rs", "dispatch(Interior {"]]
+wired_ops.unsharp_mask = [["crates/filter/src/adjustments/unsharp/mod.rs", "blend_vector::blend_gaussian_3x3_clamp_vector_in_place"], ["crates/filter/src/adjustments/unsharp/mod.rs", "blend_vector::vector_blend"]]
+# The call site of these ops is a helper every op of the family routes through.
+wired_shared = ["equalize_histogram", "gamma_correction", "integral_mean_stddev_normalize", "log_intensity_correction", "row_ring_mean_stddev_normalize"]
+wired_ops.clahe = [["crates/filter/src/clahe/mod.rs", "clahe_band("]]
+wired_ops.clahe_64bin = [["crates/filter/src/clahe/mod.rs", "clahe_64_band("]]
 
 [[family]]
 id = "filter.pyramid"
@@ -244,6 +320,30 @@ plan_ops.crop = { x86 = "@memcpy", neon = "@memcpy", armv7 = "@memcpy", rvv = "@
 plan_ops.warp_affine_identity_copy = { x86 = "@memcpy", neon = "@memcpy", armv7 = "@memcpy", rvv = "@memcpy" }
 
 # ---------------------------------------------------------------- mask
+wired_ops.flip = [["crates/geometry/src/transform/mod.rs", "vector::dispatch"]]
+wired_ops.remap_linear = [["crates/geometry/src/warp/fast_paths/axis_aligned.rs", "neon::fill_linear_fixed_luma_row"], ["crates/geometry/src/warp/fast_paths/axis_aligned.rs", "x86::fill_linear_fixed_luma_row"]]
+wired_ops.remap_prepared_compact_fixed_point_linear = [["crates/geometry/src/warp/linear_clamp.rs", "linear_lanes::write"]]
+wired_ops.remap_prepared_fixed_point_linear = [["crates/geometry/src/warp/linear_clamp.rs", "linear_lanes::write"]]
+wired_ops.resize_area = [["crates/geometry/src/resize/fast_paths/mod.rs", "half_lanes("], ["crates/geometry/src/resize/fast_paths/mod.rs", "vector_resize_area_half_row_u8("]]
+wired_ops.resize_linear = [["crates/geometry/src/resize/fast_paths/mod.rs", "linear_double_lanes("]]
+wired_ops.resize_nearest = [["crates/geometry/src/resize/fast_paths/mod.rs", "half_lanes("], ["crates/geometry/src/resize/fast_paths/mod.rs", "vector_resize_nearest_half_row_packed4("]]
+wired_ops.rotate = [["crates/geometry/src/transform/mod.rs", "rotate_lanes("]]
+wired_ops.warp_affine_linear = [["crates/geometry/src/warp/fast_paths/axis_aligned.rs", "neon::fill_linear_fixed_luma_row"], ["crates/geometry/src/warp/fast_paths/axis_aligned.rs", "x86::fill_linear_fixed_luma_row"]]
+wired_ops.warp_perspective_linear = [["crates/geometry/src/warp/linear_clamp.rs", "linear_lanes::write"]]
+wired_ops.crop = [["crates/geometry/src/transform/crop/mod.rs", "crop_frame(args)"]]
+wired_ops.remap = [["crates/geometry/src/warp/api/mod.rs", "execute_remap_dense_rows("]]
+wired_ops.remap_cubic = [["crates/geometry/src/warp/api/mod.rs", "execute_remap_dense_rows("], ["crates/geometry/src/warp/remap_sampling/mod.rs", "execute_kernel_remap_rows("]]
+wired_ops.remap_general_nearest = [["crates/geometry/src/warp/api/mod.rs", "execute_nearest_clamp_dense_rows("]]
+wired_ops.remap_lanczos3 = [["crates/geometry/src/warp/api/mod.rs", "execute_remap_dense_rows("], ["crates/geometry/src/warp/remap_sampling/mod.rs", "execute_kernel_remap_rows("]]
+wired_ops.remap_prepared_translation_nearest = [["crates/geometry/src/warp/api/mod.rs", "execute_translate_nearest_clamp_first_plane("]]
+wired_ops.resize_cubic = [["crates/geometry/src/resize/api/mod.rs", "self.resize_kernel_rows("]]
+wired_ops.resize_lanczos3 = [["crates/geometry/src/resize/api/mod.rs", "self.resize_kernel_rows("]]
+wired_ops.warp_affine_cubic = [["crates/geometry/src/warp/api/mod.rs", "execute_affine_general("], ["crates/geometry/src/warp/remap_sampling/mod.rs", "execute_kernel_remap_rows("]]
+wired_ops.warp_affine_identity_copy = [["crates/geometry/src/warp/api/mod.rs", "execute_copy_first_plane("]]
+wired_ops.warp_affine_lanczos3 = [["crates/geometry/src/warp/api/mod.rs", "execute_affine_general("], ["crates/geometry/src/warp/remap_sampling/mod.rs", "execute_kernel_remap_rows("]]
+wired_ops.warp_affine_translation_nearest = [["crates/geometry/src/warp/api/mod.rs", "execute_translate_nearest_clamp_first_plane("]]
+wired_ops.warp_perspective_cubic = [["crates/geometry/src/warp/api/mod.rs", "execute_perspective_general("], ["crates/geometry/src/warp/remap_sampling/mod.rs", "execute_kernel_remap_rows("]]
+wired_ops.warp_perspective_lanczos3 = [["crates/geometry/src/warp/api/mod.rs", "execute_perspective_general("], ["crates/geometry/src/warp/remap_sampling/mod.rs", "execute_kernel_remap_rows("]]
 
 [[family]]
 id = "mask.threshold"
@@ -265,6 +365,10 @@ ops = [
   "threshold_integral_niblack", "threshold_mean_sauvola_cascade", "threshold_hysteresis",
 ]
 rvv_ops = ["threshold_adaptive_mean", "threshold_adaptive_mean_radius5"]
+wired_ops.threshold_adaptive_mean = [["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "neon::adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16"], ["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "x86::adaptive_mean_radius3_offset_threshold_row_compact_runs_u16"]]
+wired_ops.threshold_adaptive_mean_radius5 = [["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16"], ["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16"]]
+wired_ops.threshold_adaptive_mean_radius8 = [["crates/mask/src/threshold/adaptive/adaptive_mean.rs", "luma_vector::native_lanes"]]
+wired_ops.threshold_mean_sauvola_cascade = [["crates/mask/src/threshold/baseline/local_stats/row_helpers/mod.rs", "neon::add_local_stats_radius3_row"], ["crates/mask/src/threshold/baseline/local_stats/row_helpers/mod.rs", "x86::add_local_stats_radius3_row"]]
 
 [[family]]
 id = "mask.ops"
@@ -282,6 +386,13 @@ plan_ops.copy = { x86 = "@memcpy", neon = "@memcpy", armv7 = "@memcpy", rvv = "@
 gpu_claims = ["daedalus/src/gpu/invert.rs", "daedalus/src/gpu_invert.rs", "daedalus/src/gpu/shaders/invert.wgsl"]
 gpu_ops = ["invert"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
+wired_ops.apply_luma_arithmetic = [["crates/mask/src/ops/baseline/grayscale_arithmetic/mod.rs", "map_pair("]]
+wired_ops.combine = [["crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::combine_binary_mask_row"], ["crates/frame/src/pixels/fallback/grayscale_difference.rs", "x86::combine_binary_mask_row"]]
+wired_ops.fill = [["crates/mask/src/row_threshold_runs.rs", "fill_neon_aarch64("], ["crates/mask/src/ops/basic/mod.rs", "luma_vector::map_in_place"]]
+wired_ops.hit_or_miss = [["crates/mask/src/ops/baseline/hit_or_miss/mod.rs", "dispatch(Row {"]]
+wired_ops.invert = [["crates/mask/src/ops/basic/mod.rs", "luma_vector::map_in_place"], ["crates/mask/src/ops/basic/mod.rs", "luma_vector::native_or_wide"]]
+wired_ops.copy = [["crates/mask/src/byte_mask_frame_copy.rs", "copy_from_slice(&args.mask"]]
+wired_ops.reconstruct_morphology = [["crates/mask/src/ops/reconstruction/mod.rs", "reconstruct_mask_rows("]]
 
 [[family]]
 id = "mask.filters"
@@ -298,6 +409,24 @@ ops = [
 rvv_wide_ops.remove_small_noise = "the noise removal is connected-component labelling with no vector-layer step; its x86/NEON cells come from the shared filter rows: give the labelling scan a vector form"
 plan_ops.flood_fill_seeded = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu", gpu = "@flood_gpu" }
 plan_ops.flood_fill_luma_tolerance = { x86 = "@flood_cpu", neon = "@flood_cpu", armv7 = "@flood_cpu", rvv = "@flood_cpu", gpu = "@flood_gpu" }
+wired_ops.apply_sparse = [["crates/mask/src/ops/baseline/basic/mod.rs", "sparse_apply_row("]]
+wired_ops.downscale = [["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::downscale_2x2_u8_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::downscale_2x2_u8_row"]]
+wired_ops.fill_holes = [["crates/mask/src/filters/baseline/cleanup_integral/mod.rs", "eidos_frame::first_nonzero_u8"], ["crates/mask/src/filters/baseline/cleanup_integral/mod.rs", "eidos_frame::last_nonzero_u8"]]
+wired_ops.filter_majority = [["crates/mask/src/filters/baseline/holes_border/mod.rs", "dispatch(Neighborhood::"]]
+wired_ops.gate_by_gradient = [["crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::gate_mask_by_threshold_row"], ["crates/frame/src/pixels/fallback/grayscale_difference.rs", "x86::gate_mask_by_threshold_row"]]
+wired_ops.remove_small_noise = [["crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"]]
+wired_ops.skeletonize = [["crates/mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs", "eidos_frame::binary_morphology_3x3_inner_row"], ["crates/mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs", "eidos_frame::first_nonzero_u8"]]
+wired_ops.skeletonize_zhang_suen = [["crates/mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs", "eidos_frame::binary_morphology_3x3_inner_row"], ["crates/mask/src/filters/baseline/skeletonize_zhang_suen/mod.rs", "eidos_frame::first_nonzero_u8"]]
+# The call site of these ops is a helper every op of the family routes through.
+wired_shared = ["filter_majority"]
+wired_ops.clear_border = [["crates/mask/src/filters/border_clear/mod.rs", "clear_border_components("]]
+wired_ops.distance_transform = [["crates/mask/src/filters/distance_transform/mod.rs", "distance_transform_l1("], ["crates/mask/src/filters/distance_transform/mod.rs", "distance_transform_chessboard("], ["crates/mask/src/filters/distance_transform/mod.rs", "distance_transform_l2("]]
+wired_ops.distance_transform_cityblock = [["crates/mask/src/filters/distance_transform/mod.rs", "distance_transform_l1("]]
+wired_ops.distance_transform_signed_l2_bias128 = [["crates/mask/src/filters/distance_transform/mod.rs", "signed_l2_bias128(args"]]
+wired_ops.flood_fill_luma_tolerance = [["crates/mask/src/filters/flood_fill/mod.rs", "tolerance_luma_flood_fill("]]
+wired_ops.flood_fill_seeded = [["crates/mask/src/filters/flood_fill/mod.rs", "seeded_flood_fill(args.mask"]]
+wired_ops.prepare_watershed = [["crates/mask/src/filters/watershed/mod.rs", "l2_distance_threshold_seeds("]]
+wired_ops.prune_sparse = [["crates/mask/src/filters/majority/mod.rs", "neighborhood_mask("]]
 
 [[family]]
 id = "mask.components"
@@ -316,6 +445,13 @@ ops = [
 ]
 
 # ---------------------------------------------------------------- contour
+wired_ops.component_stats_quad_like_candidates = [["crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"]]
+wired_ops.component_stats_run_length = [["crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"]]
+wired_ops.component_stats_run_length_release_workspace = [["crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"]]
+wired_ops.connected_components = [["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::first_nonzero_u8"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::first_nonzero_u8"]]
+# The call site of these ops is a helper every op of the family routes through.
+wired_shared = ["component_stats_quad_like_candidates", "component_stats_run_length_release_workspace"]
+wired_ops.component_stats_block2x2_run_length = [["crates/mask/src/components/api.rs", "apply_block2x2_run_length_rows("]]
 
 [[family]]
 id = "contour.tracing"
@@ -328,6 +464,13 @@ ops = [
   "link_runs_external_boundaries", "link_runs_ccomp_boundaries",
   "connected_component_boundaries", "connected_component_external_boundaries",
 ]
+wired_ops.connected_component_boundaries = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_connected_component_boundaries_u8("]]
+wired_ops.connected_component_external_boundaries = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_external_component_boundaries("]]
+wired_ops.link_runs_ccomp_boundaries = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_link_runs_external_boundaries("]]
+wired_ops.link_runs_external_boundaries = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_link_runs_external_boundaries("]]
+wired_ops.suzuki_abe_ccomp_border_following = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_ccomp_borders("]]
+wired_ops.suzuki_abe_ccomp_border_following_release_scratch = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_ccomp_borders("]]
+wired_ops.suzuki_abe_external_border_following = [["crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_external_borders("]]
 [family.plan]
 x86 = "@border_following_cpu"
 neon = "@border_following_cpu"
@@ -365,6 +508,10 @@ rvv_wide_ops.overlay_frame = "frame overlays copy or blend through eidos-frame's
 rvv_wide_ops.overlay_frame_source_over = "the source-over frame overlay is eidos-frame's packed overlay rows (x86/NEON, row_kernels::simd's source_over_packed4 on wide): port them to the vector layer"
 
 # ---------------------------------------------------------------- motion
+wired_ops.draw_component_labels = [["crates/draw/src/adapters/mod.rs", "self.draw_bounds(args"]]
+wired_ops.draw_detections = [["crates/draw/src/adapters/mod.rs", "draw_detection_edges("]]
+wired_ops.draw_flow_vectors = [["crates/draw/src/adapters/mod.rs", "flow_observation_arrow(*observation"]]
+wired_ops.overlay_frame_replace = [["crates/draw/src/overlays/frame_mask/mod.rs", "write_frame_overlay_row("]]
 
 [[family]]
 id = "motion.pixels"
@@ -381,6 +528,7 @@ ops = [
 ]
 rvv_wide_ops.trail_motion = "the trail's masked saturating rows are eidos-frame's row_kernels::simd (wide, and only where wide has hardware SIMD) and its x86/NEON kernels: port those rows to the vector layer"
 rvv_wide_ops.heat_map_fade = "the fade's saturating-subtract rows are eidos-frame's row_kernels::simd (wide) and its x86/NEON kernels: port those rows to the vector layer"
+wired_ops.extract_regions = [["crates/motion/src/summary/mod.rs", "motion_regions_into(mask"]]
 
 [[family]]
 id = "motion.flow"
@@ -394,7 +542,9 @@ ops = ["sparse_lucas_kanade", "dense_block_matching"]
 x86_ops = ["sparse_lucas_kanade"]
 neon_ops = ["sparse_lucas_kanade"]
 
+
 # ---------------------------------------------------------------- sampling
+wired_ops.dense_block_matching = [["crates/motion/src/flow/block_matching/mod.rs", "apply_into("]]
 
 
 [[family.variants]]
@@ -422,6 +572,8 @@ ops = [
 ]
 
 # ---------------------------------------------------------------- features
+wired_ops.extract_patch = [["crates/sampling/src/luma_sampling/mod.rs", "fill_luma_patch(border"]]
+wired_ops.sample_remap = [["crates/sampling/src/ops/mod.rs", "fill_luma_remap_nearest_routed("]]
 
 [[family]]
 id = "features.detect"
@@ -437,6 +589,8 @@ claims = [
 ]
 ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
+wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
+wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
 
 [[family]]
 id = "features.match"
@@ -448,6 +602,7 @@ crate = "features"
 summary = "descriptor Hamming distance and brute-force matching"
 claims = ["features/src/distance/**", "features/src/matcher.rs"]
 ops = ["match"]
+
 
 # ---------------------------------------------------------------- depth
 
@@ -488,6 +643,10 @@ armv7_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 gpu_claims = ["daedalus/src/gpu/sweep.rs", "daedalus/src/gpu/shaders/sweep*.wgsl", "daedalus/src/gpu/shaders/grey_buffer.wgsl"]
 gpu_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
+wired_ops.census_transform = [["crates/depth/src/census.rs", "vector::census_distances"]]
+wired_ops.plane_sweep = [["crates/depth/src/sweep/mod.rs", "census_planes("], ["crates/depth/src/sweep/mod.rs", "census_planes_rows("]]
+wired_ops.sgm_aggregate = [["crates/depth/src/sgm.rs", "vector::aggregate_band_rows"]]
+wired_ops.fill_planes = [["crates/daedalus/src/dense.rs", ".begin(&self.half, reference, &job.map)"]]
 
 [[family]]
 id = "depth.filters"
@@ -501,6 +660,12 @@ tests = ["depth/src/tests/**"]
 ops = ["depth_consistency", "depth_temporal_filter", "semidense_depth", "stereo_block_matching", "stereo_sgbm", "depth_downsample_remap"]
 
 # ---------------------------------------------------------------- reconstruction
+wired_ops.depth_consistency = [["crates/depth/src/consistency.rs", "project_camera_point_checked("]]
+wired_ops.depth_downsample_remap = [["crates/daedalus/src/dense.rs", "downsample_half("], ["crates/depth/src/stereo/rectified.rs", "remap_bilinear(left"]]
+wired_ops.depth_temporal_filter = [["crates/depth/src/temporal.rs", "carry("]]
+wired_ops.semidense_depth = [["crates/depth/src/semidense/mod.rs", "refine("]]
+wired_ops.stereo_block_matching = [["crates/depth/src/stereo/bm.rs", "prefilter_xsobel("]]
+wired_ops.stereo_sgbm = [["crates/depth/src/stereo/sgbm.rs", "block_costs("]]
 
 [[family]]
 id = "reconstruction.tsdf"
@@ -525,6 +690,9 @@ gpu_ops = ["tsdf_integrate"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- GPU host
+wired_ops.tsdf_integrate = [["crates/reconstruction/src/integrate.rs", "atan_reduced_lanes("]]
+wired_ops.marching_cubes = [["crates/daedalus/src/dense.rs", "self.extractor.begin("]]
+wired_ops.tsdf_raycast = [["crates/reconstruction/src/raycast.rs", "march("]]
 
 [[family]]
 id = "daedalus.gpu"
