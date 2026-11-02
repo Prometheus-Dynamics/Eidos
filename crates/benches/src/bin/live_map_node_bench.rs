@@ -124,6 +124,17 @@ impl Clip {
         })
     }
 
+    /// Frames in all the clips, from their file sizes (0 where a size is not
+    /// readable).
+    fn frame_count(&self) -> usize {
+        let size = self.pixels.len().max(1) as u64;
+        self.paths
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).ok())
+            .map(|m| (m.len() / size) as usize)
+            .sum()
+    }
+
     fn next(&mut self) -> bool {
         loop {
             if let Some(reader) = self.reader.as_mut()
@@ -142,6 +153,15 @@ impl Clip {
                 Err(_) => return false,
             }
         }
+    }
+}
+
+/// Writes a per-frame record into its preallocated slot (pushes past the end
+/// when the frame count was not known up front).
+fn record<T>(records: &mut Vec<T>, frame: usize, value: T) {
+    match records.get_mut(frame) {
+        Some(slot) => *slot = value,
+        None => records.push(value),
     }
 }
 
@@ -293,10 +313,13 @@ fn main() -> Result<(), BoxError> {
         None => None,
     };
     let mut clip = Clip::open(&args)?;
-    let mut tick_ms = Vec::new();
+    // The per-frame records are allocated and written up front, so the RSS
+    // growth over the run is the map's own and not the bench's.
+    let expected = clip.frame_count().min(args.frames);
+    let mut tick_ms = vec![0.0f64; expected];
     let (mut posed, mut max_points, mut keyframes, mut snapshots) =
         (0usize, 0usize, 0usize, 0usize);
-    let mut delta_bytes = Vec::new();
+    let mut delta_bytes = vec![0usize; if args.packed_bytes { expected } else { 0 }];
     let mut snapshot_bytes = 0usize;
     let mut last_snapshot = None;
     let mut frame_index = 0usize;
@@ -310,7 +333,11 @@ fn main() -> Result<(), BoxError> {
         let delta_payload = host.take_payload("delta").expect("delta output");
         let _timing = host.take_payload("timing").expect("timing output");
         let snapshot_payload = host.take_payload("snapshot");
-        tick_ms.push(started.elapsed().as_secs_f64() * 1e3);
+        record(
+            &mut tick_ms,
+            frame_index,
+            started.elapsed().as_secs_f64() * 1e3,
+        );
 
         let pose = pose_payload.get_ref::<MapPose>().expect("pose type");
         let delta = delta_payload.get_ref::<MapDelta>().expect("delta type");
@@ -324,9 +351,8 @@ fn main() -> Result<(), BoxError> {
         max_points = max_points.max(delta.points.points.len());
         keyframes += delta.keyframes.len();
         if args.packed_bytes {
-            delta_bytes.push(packed_bytes(&daedalus::data::to_value::ToValue::to_value(
-                delta,
-            )));
+            let bytes = packed_bytes(&daedalus::data::to_value::ToValue::to_value(delta));
+            record(&mut delta_bytes, frame_index, bytes);
         }
         if let Some(snapshot_payload) = snapshot_payload
             && let Some(snapshot) = snapshot_payload.get_ref::<MapSnapshot>()
@@ -362,6 +388,10 @@ fn main() -> Result<(), BoxError> {
         out.flush()?;
     }
 
+    tick_ms.truncate(frame_index);
+    if args.packed_bytes {
+        delta_bytes.truncate(frame_index);
+    }
     let mut sorted = tick_ms.clone();
     sorted.sort_by(f64::total_cmp);
     delta_bytes.sort_unstable();
