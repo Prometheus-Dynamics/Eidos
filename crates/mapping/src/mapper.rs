@@ -1807,6 +1807,10 @@ const FUSE_TRN_M: f64 = 0.05;
 /// The map points a lone small tag's frame must rest on to be committed (see
 /// `weak_lone` in the frame path).
 const LONE_HOLD_POINTS: usize = 4;
+/// A lone tag of any size resting on fewer than `LONE_HOLD_POINTS` map points
+/// is held when the frame's pose fits worse than this (px rms): the point or
+/// two that pulled it off the tag's corners decided the branch.
+const LONE_HOLD_RMS_PX: f64 = 1.5;
 /// A frame with one mapped tag in view and fewer kept map points than this
 /// has its pose fused with the last live pose.
 const FUSE_POINTS: usize = 15;
@@ -4320,16 +4324,21 @@ impl LiveMapper {
         // `LONE_HOLD_POINTS` map points is held: its corners fix the bearing and
         // distance, not the tilt, so a point or two would decide the planar
         // branch alone. The frames right after a relocalization are fused with
-        // the last pose instead (see `fuse_prediction`).
+        // the last pose instead (see `fuse_prediction`). A larger lone tag on
+        // so few points is held when the pose fits its observations worse than
+        // `LONE_HOLD_RMS_PX`: the points pulled it off the tag's corners.
         let weak_lone = predicted.is_some()
             && !*reloc_tag_only
             && reloc_candidate.is_none()
             && tags_in_view.len() == 1
-            && solved.is_some_and(|(_, _, used)| used < LONE_HOLD_POINTS)
-            && sightings
-                .iter()
-                .filter(|s| tags.contains_key(&s.id))
-                .all(|s| side_px(&s.corners) < SMALL_TAG_PX);
+            && solved.is_some_and(|(_, rms, used)| {
+                used < LONE_HOLD_POINTS
+                    && (rms > LONE_HOLD_RMS_PX
+                        || sightings
+                            .iter()
+                            .filter(|s| tags.contains_key(&s.id))
+                            .all(|s| side_px(&s.corners) < SMALL_TAG_PX))
+            });
         let weak_tags = if weak_lone {
             true
         } else if predicted.is_none() && !tags_in_view.is_empty() {

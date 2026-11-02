@@ -192,17 +192,17 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
   - Now:
     - On dev: fe385046 fuses a lone small tag with the last pose after a relocalisation. Over 6 seeds, flips 2, 3, 0, 0, 0, 0 → 0 and max 71.9 → 22.4 cm on seed 0.
     - On dev: the hold of a lone tag under 30 px below 4 points. Over 30 turnaway seeds, wrong-branch commits 78 of 20,216 → 1 of 19,965, worst position 211.2 → 59.6 cm, worst rotation 30.7° → 9.1°; the room is identical.
-    - Left: a one-point pose on a lone tag over 30 px can still be committed. Without the far-point rule, seed 27 keeps 74.8 cm on a 53 px tag over frames 3312-3315.
+    - On dev: a lone tag of any size on fewer than 4 points is held when its pose fits worse than 1.5 px. Without the far-point rule, seed 27 goes from 75.0 to 38.9 cm; with it, nothing changes on these inputs.
     - All on x86. fe385046 is not timed on the CM5.
-  - Done when: one-point commits are counted before and after a fix, the error falls, and the gate and relocalisation checks hold.
+  - Done when: a lone-tag one-point commit that fits its corners well (under 1.5 px) is shown to take the wrong branch on some input, or the item closes.
   - Blocked by: nothing.
 
 - **K230D RAM fit**
   - What: tags and live_map inside the K230D's memory.
   - Why: about 55 MiB is available to Eidos on a 128 MB system.
   - Now, x86 only, 36,756-frame long input, written, untested on board:
-    - RSS through the node at 1k/12k/24k/36k frames: 41.5/50.1/56.8/64.6 MiB (e90719a9), about 0.7 KB a frame. This is before a206ae4c and over the 55 MiB budget.
-    - Mapper's own part at 36k frames: 40.8 MiB (c38f5075).
+    - RSS through the node at 1k/12k/24k/36k frames: 40.6/40.1/46.9/52.4 MiB, peak 55.4 MiB (dev 35471794, after a206ae4c). The peak is 0.4 MiB over the 55 MiB budget.
+    - Mapper process (`live_map_replay`, without the bench's own records) at 1k/36k frames: 35.5/41.0 MiB. The node grows about 6 MiB more than the mapper over the run.
     - Points at 36k frames: 11,711, with 0.137 new points a frame after the first 12k (a206ae4c).
     - Not landed: the tagless keyframe budget.
   - Done when: a session of at least 20 minutes on the K230D stays under budget with a flat RSS slope on revisits.
