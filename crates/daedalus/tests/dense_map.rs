@@ -1286,6 +1286,7 @@ fn auto_falls_back_to_the_cpu_when_the_gpu_falls_behind() {
                 pack: 4,
             },
             noisy: false,
+            stored: false,
         },
     );
     assert_eq!(mapper.backend().name(), "gpu");
@@ -1321,4 +1322,74 @@ fn auto_falls_back_to_the_cpu_when_the_gpu_falls_behind() {
         mapper.keyframes()
     );
     assert!(!mapper.volume_on_gpu(), "the volume stays on the GPU");
+}
+
+/// `Auto` on a warm start: the probe stored beside the pipeline cache by the
+/// first start decides the second, which runs no probe sweep (the setup cost
+/// is the first start's only).
+#[cfg(feature = "gpu")]
+#[test]
+fn auto_on_a_warm_start_runs_no_probe() {
+    use eidos_daedalus::gpu::probe::sweeps_run;
+    let device = match eidos_daedalus::gpu::GpuDevice::open() {
+        Ok(device) if !device.is_software() => device,
+        Ok(_) => {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("skipping: a software adapter takes the CPU unprobed\n"),
+            );
+            return;
+        }
+        Err(error) => {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("skipping: {error}\n"),
+            );
+            return;
+        }
+    };
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("auto_warm_start");
+    let _ = std::fs::remove_dir_all(&dir);
+    let cache = match daedalus::gpu::GpuPipelineCache::open(&device.context, &dir) {
+        Ok(cache) => cache,
+        Err(error) => {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("skipping: no pipeline cache: {error:?}\n"),
+            );
+            return;
+        }
+    };
+    cache.install();
+    // Found by the node's device (a clone of the context's handle).
+    assert_eq!(device.pipeline_cache_path().as_deref(), Some(cache.path()));
+    let store = cache.path().with_extension("eidos-backends");
+    let cal = calibration().calibration();
+    let f = frame_stepped(0, 0.005);
+    let image = BorrowedLuma::from_frame(&f).expect("grey");
+    let start = || {
+        let mut mapper =
+            DenseMapper::new(test_config(), &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+        mapper.set_gpu_auto(&device, &image);
+        mapper
+    };
+    // Cold: measured, and stored unless the repeats were noisy (another job
+    // on the machine); stored here regardless, as a quiet start would.
+    let before = sweeps_run();
+    let cold = start();
+    assert!(sweeps_run() > before, "a cold start measures");
+    if !store.exists() {
+        cold.store_gpu_probe(&device);
+    }
+    assert!(store.exists(), "stored beside the pipeline cache");
+    let before = sweeps_run();
+    let warm = start();
+    assert_eq!(sweeps_run(), before, "a warm start ran probe sweeps");
+    assert_eq!(warm.backend().name(), cold.backend().name());
+    assert!(
+        warm.backend_detail().ends_with(", stored"),
+        "{}",
+        warm.backend_detail()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

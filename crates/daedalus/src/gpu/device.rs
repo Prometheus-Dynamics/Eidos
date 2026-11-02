@@ -88,7 +88,7 @@ impl GpuDevice {
                 compilation_options: Default::default(),
                 // The disk cache the consumer installed for this device, if
                 // any (Daedalus's `GpuPipelineCache`).
-                cache: daedalus::gpu::pipeline_cache_for(&self.device).as_ref(),
+                cache: self.pipeline_cache().as_ref(),
             })
     }
 
@@ -144,7 +144,7 @@ impl GpuDevice {
         entry: &str,
     ) -> Result<wgpu::ComputePipeline, String> {
         let scope = self.device.push_error_scope(wgpu::ErrorFilter::Validation);
-        let cache = daedalus::gpu::pipeline_cache_for(&self.device);
+        let cache = self.pipeline_cache();
         let pipeline = self
             .device
             .create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
@@ -177,7 +177,7 @@ impl GpuDevice {
                 label: Some(label),
                 source: wgpu::ShaderSource::Wgsl(source.into()),
             });
-        let cache = daedalus::gpu::pipeline_cache_for(&self.device);
+        let cache = self.pipeline_cache();
         let pipelines = entries
             .iter()
             .map(|entry| {
@@ -283,6 +283,27 @@ impl GpuDevice {
         } else {
             GpuClass::Other
         }
+    }
+
+    /// The pipeline cache the consumer installed for this device (Daedalus's
+    /// `GpuPipelineCache`), if any.
+    pub fn pipeline_cache(&self) -> Option<wgpu::PipelineCache> {
+        daedalus::gpu::pipeline_cache_for(self.context_device())
+    }
+
+    /// The installed pipeline cache's file, if any: the dense probe stores
+    /// its results beside it.
+    pub fn pipeline_cache_path(&self) -> Option<std::path::PathBuf> {
+        daedalus::gpu::pipeline_cache_path_for(self.context_device())
+    }
+
+    /// The context's own device handle. Daedalus keys its per-device caches
+    /// by the handle's address, which `self.device` (a clone) does not share:
+    /// looked up by the clone, an installed pipeline cache was never found.
+    fn context_device(&self) -> &wgpu::Device {
+        self.context
+            .wgpu()
+            .map_or(&self.device, |(device, _)| device)
     }
 
     pub fn is_software(&self) -> bool {

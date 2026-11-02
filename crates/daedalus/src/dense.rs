@@ -1661,7 +1661,7 @@ impl DenseMapper {
         let (w, h) = (self.width >> HALVINGS, self.height >> HALVINGS);
         crate::gpu::probe::probe(
             device,
-            daedalus::gpu::pipeline_cache_path_for(&device.device).as_deref(),
+            device.pipeline_cache_path().as_deref(),
             crate::gpu::probe::core_share(self.budget_ms()),
             self.sweep.config(),
             &self.half,
@@ -1684,6 +1684,23 @@ impl DenseMapper {
         self.auto_decided = true;
         self.gpu_probe = Some(probe);
         self.set_gpu(Some(device));
+    }
+
+    /// Stores this mapper's probe beside `device`'s pipeline cache, noisy or
+    /// not (tests: a warm start without depending on a quiet machine).
+    #[doc(hidden)]
+    #[cfg(feature = "gpu")]
+    pub fn store_gpu_probe(&self, device: &crate::gpu::GpuDevice) {
+        if let (Some(probe), Some(cache)) = (self.gpu_probe.as_ref(), device.pipeline_cache_path())
+        {
+            crate::gpu::probe::store_probe(
+                device,
+                &cache,
+                self.sweep.config(),
+                (self.width >> HALVINGS, self.height >> HALVINGS),
+                probe,
+            );
+        }
     }
 
     /// The plane sweep's config (what [`crate::gpu::probe::choose_variant`]

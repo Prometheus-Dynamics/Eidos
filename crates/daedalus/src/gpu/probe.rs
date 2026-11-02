@@ -24,6 +24,7 @@
 //! stored. A stored CPU pick lasts [`CPU_PICK_SECS`], then is measured again;
 //! a new driver or new kernels change the key.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use eidos_calibration::{
@@ -54,6 +55,16 @@ const REPEATS: usize = 3;
 const NOISE_RATIO: f64 = 1.5;
 /// How long a stored choice of the CPU lasts (a week), seconds.
 const CPU_PICK_SECS: u64 = 7 * 24 * 3600;
+
+/// Sweeps the probe ran in this process (CPU and GPU, warm-ups included).
+static SWEEPS: AtomicUsize = AtomicUsize::new(0);
+
+/// Sweeps the probe ran in this process: a start that found its probe stored
+/// runs none (tests).
+#[doc(hidden)]
+pub fn sweeps_run() -> usize {
+    SWEEPS.load(Ordering::Relaxed)
+}
 
 /// A GPU variant (each gives the same output).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -129,6 +140,8 @@ pub struct ProbeResult {
     pub variant: GpuVariant,
     /// The repeats disagreed: it decides this run and is not stored.
     pub noisy: bool,
+    /// Read from the store: this start measured nothing.
+    pub stored: bool,
 }
 
 impl ProbeResult {
@@ -153,6 +166,8 @@ impl ProbeResult {
             self.variant.pack,
             if self.noisy {
                 ", noisy repeats: not stored"
+            } else if self.stored {
+                ", stored"
             } else {
                 ""
             },
@@ -209,6 +224,7 @@ impl ProbeResult {
                 pack: *pack as usize,
             },
             noisy: false,
+            stored: true,
         })
     }
 }
@@ -250,6 +266,10 @@ fn load(path: &std::path::Path, key: &str) -> Option<(String, u64)> {
 /// Stores `values` under `key`. A probe not stored is measured again next
 /// start: nothing depends on it.
 fn store(path: &std::path::Path, key: &str, values: &str) {
+    // The pipeline cache's directory exists only once the cache was saved.
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
     let _ = std::fs::write(path, format!("{key}\n{}\n{values}\n", now_secs()));
 }
 
@@ -312,7 +332,8 @@ fn stored_variant(
 }
 
 /// The probe of this device for the node's setup: the one stored beside the
-/// pipeline cache file `cache` (Daedalus's `pipeline_cache_path_for`; a pick of the CPU only while it is young), else measured, and stored when
+/// pipeline cache file `cache` ([`GpuDevice::pipeline_cache_path`]; a pick of
+/// the CPU only while it is young), else measured, and stored when
 /// its repeats agree. `share` is the core's share the rule is judged at, `grey`
 /// a frame at sweep size, `calibration` its camera, `integrator` and `volume`
 /// the node's (the update runs on scratch copies).
@@ -334,7 +355,12 @@ pub fn probe(
         && let Some(found) = ProbeResult::from_text(&values)
         && (found.times.prefers_gpu(share) || now_secs().saturating_sub(at) < CPU_PICK_SECS)
     {
-        return Ok(found);
+        // A variant chosen since the probe was stored runs; the rule's
+        // times stay the stored ones (the variants give the same output).
+        return Ok(ProbeResult {
+            variant: stored_variant(gpu, cache, config, size),
+            ..found
+        });
     }
     let variant = stored_variant(gpu, cache, config, size);
     let result = measure(
@@ -353,6 +379,23 @@ pub fn probe(
         store(&path, &key, result.to_text().trim());
     }
     Ok(result)
+}
+
+/// Stores `result` as [`probe`] does after agreeing repeats (tests: a warm
+/// start without depending on a quiet machine).
+#[doc(hidden)]
+pub fn store_probe(
+    gpu: &GpuDevice,
+    cache: &std::path::Path,
+    config: &PlaneSweepConfig,
+    size: (usize, usize),
+    result: &ProbeResult,
+) {
+    store(
+        &cache.with_extension("eidos-backends"),
+        &cache_key(gpu, config, size),
+        result.to_text().trim(),
+    );
 }
 
 /// The fastest of the device's variants by a sweep's submit to ready, greedy
@@ -466,6 +509,7 @@ fn gpu_sweeps(
     let mut sweep = GpuSweep::with_variant(gpu, config, variant)?;
     let (mut ms, mut core) = (Vec::new(), Vec::new());
     for run in 0..=REPEATS {
+        SWEEPS.fetch_add(1, Ordering::Relaxed);
         sweep.submit(calibration, reference, neighbours, None)?;
         sweep.wait()?;
         let mut map = DepthMap::new();
@@ -515,6 +559,7 @@ fn measure(
     let mut cpu = PlaneSweep::new(config);
     let mut cpu_sweeps = Vec::new();
     for _ in 0..REPEATS {
+        SWEEPS.fetch_add(1, Ordering::Relaxed);
         let tick = Instant::now();
         cpu.compute(calibration, reference, &neighbours, &mut map)
             .map_err(e)?;
@@ -589,6 +634,7 @@ fn measure(
 
     Ok(ProbeResult {
         noisy,
+        stored: false,
         times: ProbeTimes {
             cpu_sweep_ms: shortest(&cpu_sweeps),
             cpu_integrate_ms,
@@ -658,6 +704,7 @@ mod tests {
                 pack: 4,
             },
             noisy: false,
+            stored: true,
         };
         assert_eq!(ProbeResult::from_text(&result.to_text()), Some(result));
         assert_eq!(ProbeResult::from_text("1 2 3"), None);
