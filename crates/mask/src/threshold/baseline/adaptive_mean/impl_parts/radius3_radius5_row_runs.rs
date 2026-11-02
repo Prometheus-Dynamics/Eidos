@@ -695,8 +695,19 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
         let count = FULL_WIDTH.saturating_mul(vertical_count).max(1);
         let half_count = count / 2;
         let interior_end = width - RADIUS;
+        // The NEON and x86 kernels take the full 11 x 11 window (`count`
+        // 121) and compare `(value + offset + 1) * 121` in signed 16 bits,
+        // so they run only on rows with all 11 rows summed and offsets
+        // whose largest threshold, 270 * 121, stays below `i16::MAX`; the
+        // other rows (the top and bottom five) and offsets take the RVV or
+        // scalar route, which follow the rounded mean rule exactly.
+        #[cfg(any(
+            all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+        ))]
+        let full_window_kernel_fits = vertical_count == FULL_WIDTH && matches!(offset, -1..=14);
         #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
-        let mut x = if STRIDE == 1 || STRIDE == 2 {
+        let mut x = if (STRIDE == 1 || STRIDE == 2) && full_window_kernel_fits {
             super::neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16::<5>(
                 src_data,
                 STRIDE,
@@ -715,7 +726,7 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
             feature = "x86",
             any(target_arch = "x86", target_arch = "x86_64")
         ))]
-        let mut x = if STRIDE == 1 {
+        let mut x = if STRIDE == 1 && full_window_kernel_fits {
             super::x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16::<5>(
                 src_data,
                 STRIDE,
@@ -729,9 +740,26 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
         } else {
             RADIUS
         };
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        let mut x = if STRIDE == 1 && vertical_count <= FULL_WIDTH {
+            radius5_interior_rvv_runs(
+                src_data,
+                column_sums,
+                RADIUS,
+                interior_end,
+                count,
+                offset,
+                invert,
+                &mut run_start,
+                runs,
+            )
+        } else {
+            RADIUS
+        };
         #[cfg(not(any(
             all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
-            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
+            all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
+            all(feature = "rvv", target_arch = "riscv64")
         )))]
         let mut x = RADIUS;
         if x > RADIUS && x < interior_end {
@@ -805,4 +833,66 @@ pub(crate) fn adaptive_mean_radius5_threshold_luma_row_compact_runs_u16<const ST
             end_x: width as u16,
         });
     }
+}
+
+/// The interior pixels `from..to` (`from >= 5`, `to + 5 <= width`) of a
+/// stride-1 radius-5 row on RVV, as foreground runs that continue the run
+/// open in `run_start`. The kernel gives each pixel a 0/1 byte from its full
+/// 11-column window by the rule of [`radius3_row_bits_into_runs`] (the
+/// rounded mean rule with the threshold clamped to `u16`, exact because
+/// `count <= 121` keeps every window and `value * count` in range), and the
+/// bytes are packed 64 at a time and cut into runs. Returns the first pixel
+/// it did not cover: `to`, or `from` without V.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn radius5_interior_rvv_runs(
+    src_data: &[u8],
+    column_sums: &[u16],
+    from: usize,
+    to: usize,
+    count: u32,
+    offset: i16,
+    invert: bool,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) -> usize {
+    const RADIUS: usize = 5;
+    /// Pixels per byte buffer, a whole number of words.
+    const CHUNK: usize = 256;
+    if from >= to || !eidos_frame::rvv::available() {
+        return from;
+    }
+    eidos_frame::backend_tally::note(eidos_core::CvBackendKind::Rvv, to - from);
+    let half = (count / 2) as u16;
+    let shift = (i32::from(offset) + 1) * count as i32;
+    let (raise, lower) = if shift >= 0 {
+        (shift.min(i32::from(u16::MAX)) as u16, 0)
+    } else {
+        (0, (-shift).min(i32::from(u16::MAX)) as u16)
+    };
+    let count = count as u16;
+    let invert = u8::from(invert);
+    let mut bytes = [0u8; CHUNK];
+    let mut x = from;
+    while x < to {
+        let end = (x + CHUNK).min(to);
+        let sums = &column_sums[x - RADIUS..end + RADIUS];
+        let out = &mut bytes[..end - x];
+        if !super::rvv::radius5_interior_bytes(&src_data[x..end], sums, count, half, raise, lower, invert, out) {
+            return x;
+        }
+        // Bytes past `end` in the last word are stale 0/1 values of an
+        // earlier span; `append_bit_runs` drops their lanes.
+        let groups = (end - x).div_ceil(64);
+        let mut words = [0u64; CHUNK / 64];
+        pack_groups(&bytes, groups, &mut words);
+        for (word, bits) in words[..groups].iter().enumerate() {
+            let base = x + word * 64;
+            let lanes = (end - base).min(64);
+            crate::types::append_bit_runs(*bits, lanes, base, run_start, runs);
+        }
+        x = end;
+    }
+    to
 }

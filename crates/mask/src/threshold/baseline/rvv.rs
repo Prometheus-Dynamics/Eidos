@@ -1,8 +1,8 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
-//! RVV 1.0 kernels for the radius-3 adaptive mean: the stride-1 column-sum
-//! updates and the interior threshold bytes. The scalar references are
+//! RVV 1.0 kernels for the adaptive mean: the stride-1 column-sum updates
+//! and the radius-3 and radius-5 interior threshold bytes. The scalar references are
 //! `packed_luma_rows.rs` (sums) and `radius3_radius5_row_runs.rs` (threshold).
 //!
 //! Each kernel is one inline asm block inside `.option arch, +v`, strip-mined
@@ -259,6 +259,132 @@ unsafe fn radius3_interior_loop(
     );
 }
 
+/// Interior threshold bytes of a radius-5 row: [`radius3_interior_bytes`]
+/// over an 11-column window, `window = sum of window_sums[k..k + 11] + half`.
+/// `window_sums` holds at least `out.len() + 10` entries; every window sum
+/// plus `half` and every `src[k] * count` must fit a `u16` (`count <= 121`
+/// with 8-bit column sums of at most 11 rows). Returns false without V, and
+/// then `out` is untouched.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn radius5_interior_bytes(
+    src: &[u8],
+    window_sums: &[u16],
+    count: u16,
+    half: u16,
+    raise: u16,
+    lower: u16,
+    invert: u8,
+    out: &mut [u8],
+) -> bool {
+    let n = out.len();
+    if n == 0 || !available() {
+        return n == 0;
+    }
+    assert!(src.len() >= n && window_sums.len() >= n + 10);
+    unsafe {
+        radius5_interior_loop(
+            src.as_ptr(),
+            window_sums.as_ptr(),
+            out.as_mut_ptr(),
+            n,
+            count,
+            half,
+            raise,
+            lower,
+            invert,
+        )
+    };
+    true
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+unsafe fn radius5_interior_loop(
+    src: *const u8,
+    sums: *const u16,
+    out: *mut u8,
+    n: usize,
+    count: u16,
+    half: u16,
+    raise: u16,
+    lower: u16,
+    invert: u8,
+) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        "2:",
+        "vsetvli {vl}, {n}, e16, m2, ta, ma",
+        "vsetvli zero, {vl}, e8, m1, ta, ma",
+        "vle8.v v10, ({src})",
+        "vsetvli zero, {vl}, e16, m2, ta, ma",
+        "vzext.vf2 v8, v10",
+        "vmul.vx v28, v8, {count}",
+        "vsaddu.vx v28, v28, {raise}",
+        "vssubu.vx v28, v28, {lower}",
+        "vle16.v v24, ({sums})",
+        "addi {t}, {sums}, 2",
+        "vle16.v v26, ({t})",
+        "vadd.vv v24, v24, v26",
+        "addi {t}, {sums}, 4",
+        "vle16.v v26, ({t})",
+        "vadd.vv v24, v24, v26",
+        "addi {t}, {sums}, 6",
+        "vle16.v v26, ({t})",
+        "vadd.vv v24, v24, v26",
+        "addi {t}, {sums}, 8",
+        "vle16.v v26, ({t})",
+        "vadd.vv v24, v24, v26",
+        "addi {t}, {sums}, 10",
+        "vle16.v v26, ({t})",
+        "vadd.vv v24, v24, v26",
+        "addi {t}, {sums}, 12",
+        "vle16.v v26, ({t})",
+        "vadd.vv v24, v24, v26",
+        "addi {t}, {sums}, 14",
+        "vle16.v v26, ({t})",
+        "vadd.vv v24, v24, v26",
+        "addi {t}, {sums}, 16",
+        "vle16.v v26, ({t})",
+        "vadd.vv v24, v24, v26",
+        "addi {t}, {sums}, 18",
+        "vle16.v v26, ({t})",
+        "vadd.vv v24, v24, v26",
+        "addi {t}, {sums}, 20",
+        "vle16.v v26, ({t})",
+        "vadd.vv v24, v24, v26",
+        "vadd.vx v24, v24, {half}",
+        "vmsltu.vv v0, v24, v28",
+        "vmv.v.i v12, 0",
+        "vmerge.vim v12, v12, 1, v0",
+        "vxor.vx v12, v12, {inv}",
+        "vsetvli zero, {vl}, e8, m1, ta, ma",
+        "vnsrl.wi v20, v12, 0",
+        "vse8.v v20, ({out})",
+        "add {src}, {src}, {vl}",
+        "add {out}, {out}, {vl}",
+        "slli {t}, {vl}, 1",
+        "add {sums}, {sums}, {t}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        t = out(reg) _,
+        n = inout(reg) n => _,
+        src = inout(reg) src => _,
+        sums = inout(reg) sums => _,
+        out = inout(reg) out => _,
+        count = in(reg) u64::from(count),
+        half = in(reg) u64::from(half),
+        raise = in(reg) u64::from(raise),
+        lower = in(reg) u64::from(lower),
+        inv = in(reg) u64::from(invert),
+        out("v0") _, out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _,
+        out("v20") _, out("v24") _, out("v25") _, out("v26") _, out("v27") _, out("v28") _, out("v29") _,
+        options(nostack),
+    );
+}
+
 /// Packs `bytes` into `words`, 64 bytes per word: bit `i` of word `k` is the
 /// low bit of byte `64 * k + i`, the layout of the scalar `pack_bytes_to_bits`
 /// on each 64-byte group. `bytes` holds `words.len() * 64` bytes. The store
@@ -448,6 +574,55 @@ mod tests {
                         assert!(handled);
                         for k in 0..n {
                             let window: u16 = sums[k..k + 7].iter().sum::<u16>() + half;
+                            let threshold = (u16::from(src[k]) * count)
+                                .saturating_add(raise)
+                                .saturating_sub(lower);
+                            let want = u8::from(window < threshold) ^ invert;
+                            assert_eq!(got[k], want, "n={n} k={k} count={count}");
+                        }
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn radius5_interior_bytes_match_scalar_window_rule() {
+        crate::accel::conform(
+            "eidos.mask.threshold_adaptive_mean_radius5",
+            daedalus_accel::Backend::Rvv,
+            || {
+                let mut rng = Rng(0x0005_f491_4f6c_dd1d);
+                for &n in &LENGTHS {
+                    for _ in 0..16 {
+                        // A radius-5 window is eleven columns over `vertical` rows, so
+                        // `count` is 11..=121 and each column sum is at most 255 * 11.
+                        let vertical = 1 + rng.below(11);
+                        let count = (11 * vertical) as u16;
+                        let half = count / 2;
+                        let src = rng.bytes(n);
+                        let sums: Vec<u16> = (0..n + 10)
+                            .map(|_| rng.below(vertical * 255 + 1) as u16)
+                            .collect();
+                        let (raise, lower) = if rng.below(2) == 0 {
+                            (rng.next() as u16, 0)
+                        } else {
+                            (0, rng.next() as u16)
+                        };
+                        let invert = rng.below(2) as u8;
+
+                        let mut got = vec![0xa5u8; n];
+                        let handled = radius5_interior_bytes(
+                            &src, &sums, count, half, raise, lower, invert, &mut got,
+                        );
+                        if !available() {
+                            assert!(!handled);
+                            assert!(got.iter().all(|&b| b == 0xa5));
+                            continue;
+                        }
+                        assert!(handled);
+                        for k in 0..n {
+                            let window: u16 = sums[k..k + 11].iter().sum::<u16>() + half;
                             let threshold = (u16::from(src[k]) * count)
                                 .saturating_add(raise)
                                 .saturating_sub(lower);
