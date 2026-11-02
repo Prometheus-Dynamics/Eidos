@@ -1,6 +1,6 @@
 # TODO
 
-Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest board runs.
+Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest board runs; updated 2026-11-02 against dev 5a884137.
 
 - **Releases:** the user alone decides when and what blocks one. Nothing here is a release plan. Versions stay on the dev scheme (`1.0.1-dev`).
 - **Boards:** board work gets tested on boards before anything ships, unless the user says otherwise. **Written, untested on board** means the code exists and has passed only under qemu or on another machine.
@@ -12,8 +12,6 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
 
 | Where | State | What it holds | What is left to land it |
 |---|---|---|---|
-| `$S/wt-gpu`, 651e1071 | 8 commits on ba008cf8; Daedalus dev 03f55c5 | GPU rounds 10d to 10f, frame import always on for dmabuf frames, `ComputeBackend::Auto` and its probe, the fallback test | The land check passed on this commit, on the old base. Rebase on dev and run it again. |
-| `$S/wt-rvvtests2`, 63d19f35 | 13 commits on ba008cf8, plus uncommitted changes | Conform tests for the 106 RVV ops that had a kernel and no test, RVV passes on 118 ops, `dense.map` step budget so its tests stop depending on host speed (af02a505), a re-rendered matrix | Commit, rebase, targeted CI. The uncommitted part is `crates/frame/src/tests/vector.rs`, a skeletonize line, the CHANGELOG and the matrix. |
 | `$S/ram2/keyframe_budget.patch` | Patch, measured | Tagless keyframe budget for the K230D | Not landing as it stands. Keeping every tag-seeing keyframe retires only 5% of them on the long input. |
 
 ## Open
@@ -80,41 +78,47 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
 
     Still failing, narrowly: tick max, ticks over 4 ms and latency on the whole recording, and mesh on 700 frames. The over-4 ms ticks are integrate at 4.0-4.2 ms, one fill at 4.45 ms and one mesh step at 5.88 ms. The same units take 0.4-0.6 ms on the CPU path, so the GPU path adds the cost. Round 10f targets them (block tables reserved at setup, mesh packing on its own tick, voxel drop 512 blocks a push). It has only run on x86.
   - Done when, on real frames: keyframes processed and mesh delivered at or above the CPU, depth latency at or below it, tick p99, max, over 8.33 ms and over 4 ms at or below it, and the vision core saved reported. The application then turns it on for the CM5.
-  - Blocked by: landing `$S/wt-gpu`, then one CM5 slot for v3d18. The binaries are built in `$S/gpu/board`.
+  - Blocked by: one CM5 slot for v3d18, built from dev 43599d6f (`$S/gpu/board`, entry "GPU round 10f (v3d18)" in `$S/cm5-pending.md`). Rounds 10d to 10f are on dev (f8d0ef8c).
 
 - **Automatic backend (`ComputeBackend::Auto`)**
   - What: the default backend chosen by measuring the real kernels once per device, with explicit `cpu` and `gpu` overrides and a runtime fallback (`BackendStatus::CpuFallback`).
   - Why: user rule of 2026-11-01. One best path, no hand-set default.
-  - Now: dev still defaults to `Cpu` (`crates/daedalus/src/backend.rs`). Auto is local only.
+  - Now: on dev, f8d0ef8c and 43599d6f; the `dense.map` default is `auto`. 43599d6f locks Daedalus 6900b97, whose per-device cache key (66698df) lets a warm start find the stored probe; `auto_on_a_warm_start_runs_no_probe` checks it. Not yet run on the CM5.
     - v3d17, 3 starts: picks the GPU, Fragment Lines pack 4, repeating within about 1%. t_cpu 559-566 ms, t_gpu 1354 ms, v_gpu 42.2 ms, against 155-186 ms measured.
     - v3d17 setup is 27.5 s on every start, from running every variant's sweeps.
-    - Local 651e1071 splits this: one variant on the setup tick, `choose_variant` off the real-time path, the result stored beside the pipeline cache with the driver in the key, noisy repeats not stored, a CPU pick lasting a week. Written, not yet run on the CM5.
+    - The landed version runs one variant on the setup tick and `choose_variant` off the real-time path, and stores the result beside the pipeline cache with the driver in the key. It doesn't store noisy repeats, and a CPU pick lasts a week.
   - Done when: landed; on the CM5 a warm start skips the measurement and picks the same backend; the fallback test passes. The CM5 only follows it once the application extends its GPU switch to `auto`, agreed for after the gate above passes. Today `wants_gpu` (`engine/src/execution/graph.rs:194`) fires on an explicit `backend: gpu` only.
-  - Blocked by: landing `$S/wt-gpu`, then the v3d18 slot.
+  - Blocked by: the v3d18 slot.
 
 - **Frame import**
   - What: a keyframe's camera frame imported from its dmabuf and halved on the GPU.
   - Why: no CPU copy of the frame for a keyframe.
-  - Now: on dev behind `EIDOS_GPU_FRAME_IMPORT=1`, off (22bd9033). Local 7c2d0417 and later turn it on for every dmabuf frame. Bit-exact with the CPU's half; v3d16, 700 frames, on against off: vision core 150.6-155.3 / 153.8-154.2 ms, p99 2.64-2.74 / 2.65-2.68 ms, so no measurable cost.
-  - Done when: landed, with `EIDOS_GPU_FRAME_IMPORT_CHECK` replaced by a test hook.
-  - Blocked by: landing `$S/wt-gpu`.
+  - Now: on dev, on for every dmabuf frame (f8d0ef8c); the flag goes with the cleanup below. Bit-exact with the CPU's half; v3d16, 700 frames, on against off: vision core 150.6-155.3 / 153.8-154.2 ms, p99 2.64-2.74 / 2.65-2.68 ms, so no measurable cost.
+  - Done when: `EIDOS_GPU_FRAME_IMPORT_CHECK` is replaced by a test hook.
+  - Blocked by: nothing.
 
 - **GPU flags and dead variants**
   - What: dev reads 22 `EIDOS_*` variables in the dense path. 5 stay (`TRACE`, `TRACE_MS`, `AUDIT`, `TIMELINE`, `THROTTLE`).
   - Why: no modes and no junk (user, 2026-11-01). Valid per-hardware paths stay; scaffolding and dead variants go, with their numbers logged first.
-  - Now: all 22 are still there, on dev and in the local commits.
+  - Now: all 22 are still on dev.
     - To remove: `SETUP`, `SPLIT_SUBMIT`, `SPACING`, `SPACING_TIME`, `WARM_DRY`, `WARM_DRY_TSDF`, `WARM_TOUCH`, `POOL_BLOCKS`, `DENSE_LOAD_PIECE`, `DENSE_LOAD_OVERLAP`, `BOX`, `SUMS16`, `PACK`, `FRAME_IMPORT`.
     - `MAPPED_UPLOADS` and `MAPPED_READS` go as flags, with the queue and staging path kept as the fallback where mapping isn't possible.
     - Delete with their numbers: sums16 (V3D aggregate 522 → 583 ms, no gain on RADV) and the full box (77 ms against 52 ms separable). Lines or lanes, pack 4 or 16, and fragment or compute stay, chosen by the probe.
   - Done when: those flags and variants are gone, `docs/gpu-dense-log.md` keeps their numbers and last commit, and output is unchanged.
-  - Blocked by: landing `$S/wt-gpu`.
+  - Blocked by: the v3d18 board A/B, so the variants it compares are still there.
 
-- **GPU paths for the other data-parallel ops**
-  - What: a GPU path for every per-pixel or per-element op.
-  - Why: full backend coverage (user, 2026-10-30). These are never impossible on the GPU.
-  - Now: 5 ops pass on the GPU (census, plane sweep, SGM aggregate, invert, TSDF integrate), 7 shaders. 209 cells are gaps, 195 of them per-pixel or per-element.
-  - Done when: each has a GPU path passing conformance on lavapipe and V3D.
-  - Blocked by: nothing.
+- **GPU coverage: every op**
+  - What: a GPU kernel for every op that can run on the GPU, so the matrix's GPU column has no unexplained blanks.
+  - Why: full backend coverage (user, 2026-10-30; coordinator, 2026-11-02). "Impossible" only where the hardware physically lacks something (user, 2026-10-31), so the serial-looking ops get a GPU form built and measured too, not a "not GPU-suitable" note.
+  - Order: after the K230D RAM fit (Mapping). Then:
+    1. Dense path: `depth_consistency`, `depth_temporal_filter`, `depth_downsample_remap`, `fill_planes`, `semidense_depth`, `tsdf_raycast`, `marching_cubes`, then `stereo_block_matching` and `stereo_sgbm`. These are the ops a GPU keyframe still runs on the CPU.
+    2. Shared ground: the WGSL lane traits (`frame.vector_layer`) and the GPU bitset (`scratch.bitset_row_scan`), which the rest build on.
+    3. Tracking path: the `frame` row ops (luma, downscale, window stats, median, speckle), `features` (FAST, pyramid, ORB, BRIEF, good features, corner subpix, match), `motion.sparse_lucas_kanade` and the 7 `sampling` ops. The probe decides per device whether each runs there; on V3D it is offload, not speed.
+    4. Per-pixel image ops: `filter` (37), `mask` (45), `color` (29), `geometry` (24), the other `motion` ops (11), `draw` (16).
+    5. The serial-looking ones: contour following and boundary linking (8, parallel boundary extraction), Douglas-Peucker, perimeter and hull (3, a workgroup per contour), seeded flood fill (2, label propagation). Built and measured like the rest.
+  - Now, matrix at 5a884137: 5 of 215 pass on the GPU (census, plane sweep, SGM aggregate, invert, TSDF integrate). 210 gaps: 196 per-pixel or per-element, 7 serial chain, 3 small inputs, 2 serial frontier, and the two shared pieces.
+  - Done when: every GPU cell passes conformance on lavapipe and V3D, or is impossible with a physical reason.
+  - Blocked by: the K230D RAM fit, by order.
 
 - **GPU backend on Mali**
   - What: the GPU backend on Rockchip's Mali. A Mali device class picks the compute sweep and line aggregation.
@@ -128,21 +132,14 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
 - **Full backend coverage on the registry (daedalus-accel)**
   - What: every cell of the matrix passes or is impossible with a reason. A cell passes only on CI evidence.
   - Why: user rule of 2026-10-30. "Impossible" only where the hardware physically lacks the feature.
-  - Now, of 2537 cells:
-
-    | | Pass | Impossible | Gap | Untested |
-    |---|---|---|---|---|
-    | dev render, 6bb60080 | 184 | 191 | 2061 | 101 |
-    | Local render, `$S/wt-rvvtests2` | 622 | 191 | 1623 | 101 |
-
-    By backend, local: AVX2 124, SSE2 123, NEON64 125, NEON32 121, RVV 118, GPU 5. The dev render's RVV count of 4 is stale: it ran without the RVV lanes, and dd3b0b66 already had 29. All 214 `scalar` cells and all 214 `wired` cells are gaps (no call sites listed), so `--release` can't pass until those columns have evidence.
+  - Now, at 5a884137: 1065 passes, no failures. By backend: scalar 215 and wired 215 of 215 (997d475c to 20352ffc), AVX2 125, SSE2 124, NEON64 126, NEON32 122, RVV 127, GPU 5 (see GPU coverage), portable SIMD 0.
   - Done when: `accel-matrix render --release` passes and the marker scan is clean.
-  - Blocked by: nothing. First land `$S/wt-rvvtests2`.
+  - Blocked by: the per-backend gaps below.
 
 - **RVV kernels: what is left**
   - What: RVV kernels for the ops without one.
   - Why: the K230D has VLEN 128 RVV.
-  - Now: 67 ops have no RVV kernel in the local render. They include FAST, ORB, BRIEF, good features, feature pyramid, matching, corner subpix, sparse LK, stereo, CLAHE, the cubic and Lanczos resampling, the colour-space conversions, connected components and distance transforms. Not visible in the matrix: `threshold_adaptive_mean` passes on another radius, but the radius-5 compact row has no RVV path, and the 28-pair `farthest_point_pair` has none either (the Douglas-Peucker scan does). Everything on RVV is written, untested on board.
+  - Now: RVV passes 127 of 215. The K230D tracking path is covered (704ca967 to 07f3c3c2): FAST, Hamming match, ORB orientation and rBRIEF, pyramid, Harris and Shi-Tomasi response, the 9 sparse LK kernels; bit-exact at VLEN 128, 256 and 512 and with V off, tracked signature 3541/3501/150 unchanged. Radius-5 adaptive mean (2dd8d44d) and `farthest_point_pair` (b43cd136) are in; nothing shipped uses radius 5. Next: the remaining ops a K230D build runs per frame, most expensive first; dense and GPU-only ops after. Everything on RVV is written, untested on board.
   - Done when: each kernel is bit-exact against scalar under qemu at VLEN 128, 256 and 512, with V on and off, the tracked signature is unchanged, and K230D timing exists.
   - Blocked by: nothing for kernels. Timing needs **[board: K230D]**.
 
@@ -200,7 +197,12 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
 - **K230D RAM fit**
   - What: tags and live_map inside the K230D's memory.
   - Why: about 55 MiB is available to Eidos on a 128 MB system.
-  - Now, x86 only, 36,756-frame long input, written, untested on board:
+  - Now, x86, musl as the board's allocator, 2x the long input (73,512 frames, the scene revisited), written, untested on board:
+    - Before the cuts: 35.6/46.7/55.6 MiB at 1k/36k/73k frames, peak 59.5, over budget from about 72k frames. Revisits add about 196 keyframes per 1k frames. That is the root cause; the cuts below only make each keyframe cheaper.
+    - Cut 1, 336ac566: keyframe covariances outside the window stored as f32 upper triangles. `cov_of` growth on pass 2 drops from about 101 to 16.9 KiB per 1k frames.
+    - Cut 2 (old keyframes' tag sightings thinned, the last 32 kept): not landed. The first version failed the 20-seed gate (off400 median 2.847 to 2.85 cm); the retry is judged on runs long enough to thin.
+    - Next: measure keyframe admission (which keyframes on revisits add no new tags, structure or pose constraint), then retirement, then an incremental or shared snapshot.
+    - Earlier, glibc, 1x input:
     - RSS through the node at 1k/12k/24k/36k frames, three runs: 40.9-41.6/36.0-37.4/39.7-41.9/41.8-43.7 MiB, peak (`/usr/bin/time` max RSS) 44.6-45.2 MiB. The 55.4 MiB peak measured before was the bench's own packing of every output into a `Value` (now opt-in, `--packed-bytes 1`), which fragmented the heap: the live heap was the same (36.7 against 36.2 MiB at 36k), the free heap 13.7 against 4.0 MiB.
     - Mapper process (`live_map_replay`, without the bench's own records) at 1k/36k frames: 35.5/41.0 MiB.
     - RSS varies run to run by a few MiB with the graph's threads (allocation order); x86 glibc. The board's allocator is musl.
