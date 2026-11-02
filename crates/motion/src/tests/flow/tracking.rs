@@ -185,33 +185,35 @@ fn lucas_kanade_pyramid_follows_motion_larger_than_the_window() {
 
 #[test]
 fn lucas_kanade_tracks_a_small_rotation() {
-    let (cx, cy) = (64.0f32, 64.0f32);
-    let angle = 2.0f32.to_radians();
-    let (sin, cos) = angle.sin_cos();
-    let prev = rendered(128, 128, |x, y| (x, y));
-    // The current frame shows the pattern rotated by `angle` about the
-    // centre: its pixel samples the pattern at the inverse rotation.
-    let current = rendered(128, 128, |x, y| {
-        let (rx, ry) = (x - cx, y - cy);
-        (cx + cos * rx + sin * ry, cy - sin * rx + cos * ry)
+    crate::accel::conform_scalar(&["eidos.motion.lucas_kanade_driver"], || {
+        let (cx, cy) = (64.0f32, 64.0f32);
+        let angle = 2.0f32.to_radians();
+        let (sin, cos) = angle.sin_cos();
+        let prev = rendered(128, 128, |x, y| (x, y));
+        // The current frame shows the pattern rotated by `angle` about the
+        // centre: its pixel samples the pattern at the inverse rotation.
+        let current = rendered(128, 128, |x, y| {
+            let (rx, ry) = (x - cx, y - cy);
+            (cx + cos * rx + sin * ry, cy - sin * rx + cos * ry)
+        });
+        let points = grid(30.0, 98.0, 17.0);
+        let observations = track(&prev, &current, &points, SparseLucasKanadeConfig::default());
+        assert_tracked_to(
+            &observations,
+            |p| {
+                let (rx, ry) = (p.x - cx, p.y - cy);
+                MotionPoint {
+                    x: cx + cos * rx - sin * ry,
+                    y: cy + sin * rx + cos * ry,
+                }
+            },
+            // The window itself rotates, which the translation LK fits cannot
+            // match exactly: corner points, 1.7 pixels from where they started,
+            // land within a fifth of a pixel.
+            0.3,
+            3.0,
+        );
     });
-    let points = grid(30.0, 98.0, 17.0);
-    let observations = track(&prev, &current, &points, SparseLucasKanadeConfig::default());
-    assert_tracked_to(
-        &observations,
-        |p| {
-            let (rx, ry) = (p.x - cx, p.y - cy);
-            MotionPoint {
-                x: cx + cos * rx - sin * ry,
-                y: cy + sin * rx + cos * ry,
-            }
-        },
-        // The window itself rotates, which the translation LK fits cannot
-        // match exactly: corner points, 1.7 pixels from where they started,
-        // land within a fifth of a pixel.
-        0.3,
-        3.0,
-    );
 }
 
 #[test]

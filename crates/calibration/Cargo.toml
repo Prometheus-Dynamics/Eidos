@@ -13,6 +13,10 @@ eidos-core.workspace = true
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 
+[dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
+
 [features]
 default = ["std"]
 std = ["eidos-core/std"]

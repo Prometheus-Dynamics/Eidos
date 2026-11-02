@@ -224,90 +224,103 @@ fn signature(out: &TrackedTagOutput) -> Vec<(u32, [[u32; 2]; 4])> {
 
 #[test]
 fn tracked_frames_report_what_full_search_reports_without_allocating() {
-    let pool = BufferPool::lazy(0, FRAMES);
-    let frames: Vec<FrameLease> = (0..FRAMES).map(|index| scene(index, &pool)).collect();
-    // Full search at the mask offset, and at the window offset.
-    let mut full = detector_with(1, 7, 3, false);
-    let mut full_window = detector_with(1, 3, 3, false);
-    let mut tracked = detector(8);
-    // The coarse pass's own detections, which tracked frames also report.
-    let mut coarse = detector(8);
-    let (mut full_out, mut tracked_out, mut window_out, mut coarse_out) = (
-        TrackedTagOutput::default(),
-        TrackedTagOutput::default(),
-        TrackedTagOutput::default(),
-        TrackedTagOutput::default(),
-    );
+    // The scalar lane's evidence for detectors.tracked_window_masks.
+    let check = || {
+        let pool = BufferPool::lazy(0, FRAMES);
+        let frames: Vec<FrameLease> = (0..FRAMES).map(|index| scene(index, &pool)).collect();
+        // Full search at the mask offset, and at the window offset.
+        let mut full = detector_with(1, 7, 3, false);
+        let mut full_window = detector_with(1, 3, 3, false);
+        let mut tracked = detector(8);
+        // The coarse pass's own detections, which tracked frames also report.
+        let mut coarse = detector(8);
+        let (mut full_out, mut tracked_out, mut window_out, mut coarse_out) = (
+            TrackedTagOutput::default(),
+            TrackedTagOutput::default(),
+            TrackedTagOutput::default(),
+            TrackedTagOutput::default(),
+        );
 
-    // Pass 1: tracked against full search, frame by frame.
-    let mut tracked_frames = 0;
-    let mut seen_tracked = 0;
-    let (mut started, mut dropped) = (0, 0);
-    let mut recovery_passes = 0;
-    for (index, frame) in frames.iter().enumerate() {
-        let full_report = run(&mut full, frame, &mut full_out);
-        assert!(full_report.plan.full_search.is_some());
-        run(&mut full_window, frame, &mut window_out);
-        let report = run(&mut tracked, frame, &mut tracked_out);
-        let expected = signature(&full_out);
-        let expected_window = signature(&window_out);
-        let visible_count = (0..4).filter(|&k| visible(k, index)).count();
-        assert_eq!(expected.len(), visible_count, "frame {index}: scene");
-        if report.plan.full_search.is_none() {
-            tracked_frames += 1;
-            assert!(report.rois > 0, "frame {index}");
-            // Windows only: less than the level, also with a recovery pass
-            // and the dormant windows of markers that left.
-            assert!(report.level_pixels < u64::from(WIDTH * HEIGHT / 4));
-            recovery_passes += usize::from(report.recovery_pass);
-            seen_tracked += tracked_out.validated.kept.items.len();
-            // Every tracked detection is a full search's at the window
-            // offset, or the coarse pass's, bit for bit; new markers may wait
-            // for the next full search.
-            let level = frame.pyramid_level(1).expect("level");
-            coarse
-                .coarse_detections_into(TrackedTagArgs { frame, level }, &mut coarse_out)
-                .expect("coarse pass");
-            let expected_coarse = signature(&coarse_out);
-            let got = signature(&tracked_out);
-            assert!(
-                got.iter()
-                    .all(|item| expected_window.contains(item) || expected_coarse.contains(item)),
-                "frame {index}: {got:?} not in {expected_window:?} or {expected_coarse:?}"
-            );
-        } else {
-            // A full search keeps every full-search detection; the window
-            // pass adds only detections of the window offset's full search.
-            let got = signature(&tracked_out);
-            assert!(
-                expected.iter().all(|item| got.contains(item)),
-                "frame {index}: {expected:?} not in {got:?}"
-            );
-            assert!(
-                got.iter()
-                    .all(|item| expected.contains(item) || expected_window.contains(item)),
-                "frame {index}: {got:?} is neither full search's"
-            );
+        // Pass 1: tracked against full search, frame by frame.
+        let mut tracked_frames = 0;
+        let mut seen_tracked = 0;
+        let (mut started, mut dropped) = (0, 0);
+        let mut recovery_passes = 0;
+        for (index, frame) in frames.iter().enumerate() {
+            let full_report = run(&mut full, frame, &mut full_out);
+            assert!(full_report.plan.full_search.is_some());
+            run(&mut full_window, frame, &mut window_out);
+            let report = run(&mut tracked, frame, &mut tracked_out);
+            let expected = signature(&full_out);
+            let expected_window = signature(&window_out);
+            let visible_count = (0..4).filter(|&k| visible(k, index)).count();
+            assert_eq!(expected.len(), visible_count, "frame {index}: scene");
+            if report.plan.full_search.is_none() {
+                tracked_frames += 1;
+                assert!(report.rois > 0, "frame {index}");
+                // Windows only: less than the level, also with a recovery pass
+                // and the dormant windows of markers that left.
+                assert!(report.level_pixels < u64::from(WIDTH * HEIGHT / 4));
+                recovery_passes += usize::from(report.recovery_pass);
+                seen_tracked += tracked_out.validated.kept.items.len();
+                // Every tracked detection is a full search's at the window
+                // offset, or the coarse pass's, bit for bit; new markers may wait
+                // for the next full search.
+                let level = frame.pyramid_level(1).expect("level");
+                coarse
+                    .coarse_detections_into(TrackedTagArgs { frame, level }, &mut coarse_out)
+                    .expect("coarse pass");
+                let expected_coarse = signature(&coarse_out);
+                let got = signature(&tracked_out);
+                assert!(
+                    got.iter().all(
+                        |item| expected_window.contains(item) || expected_coarse.contains(item)
+                    ),
+                    "frame {index}: {got:?} not in {expected_window:?} or {expected_coarse:?}"
+                );
+            } else {
+                // A full search keeps every full-search detection; the window
+                // pass adds only detections of the window offset's full search.
+                let got = signature(&tracked_out);
+                assert!(
+                    expected.iter().all(|item| got.contains(item)),
+                    "frame {index}: {expected:?} not in {got:?}"
+                );
+                assert!(
+                    got.iter()
+                        .all(|item| expected.contains(item) || expected_window.contains(item)),
+                    "frame {index}: {got:?} is neither full search's"
+                );
+            }
+            started += report.update.started;
+            dropped += report.update.dropped;
         }
-        started += report.update.started;
-        dropped += report.update.dropped;
+        assert!(tracked_frames > FRAMES / 2, "{tracked_frames}");
+        assert!(seen_tracked > tracked_frames, "{seen_tracked}");
+        assert!(started >= 4 && dropped >= 2, "{started} {dropped}");
+        // Markers that leave are searched for in widened windows first.
+        assert!(recovery_passes > 0, "{recovery_passes}");
+
+        // Pass 2, warmed up: the same stream again, tracks starting and ending,
+        // tracked and full frames, without one allocation.
+        tracked.reset();
+        let allocations = allocations_during(|| {
+            for frame in &frames {
+                let level = frame.pyramid_level(1).expect("level");
+                tracked
+                    .apply_into(TrackedTagArgs { frame, level }, &mut tracked_out)
+                    .expect("tracked detector");
+            }
+        });
+        assert_eq!(allocations, 0, "allocations over {FRAMES} frames");
+    };
+    let recorded = std::env::var_os("ACCEL_SCALAR_LANE").is_some()
+        && ["eidos.detectors.tracked_window_masks"].iter().all(|op| {
+            daedalus_accel::conform(op, daedalus_accel::Backend::Scalar, || {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(&check)).is_ok()
+            })
+        });
+    if !recorded {
+        check();
     }
-    assert!(tracked_frames > FRAMES / 2, "{tracked_frames}");
-    assert!(seen_tracked > tracked_frames, "{seen_tracked}");
-    assert!(started >= 4 && dropped >= 2, "{started} {dropped}");
-    // Markers that leave are searched for in widened windows first.
-    assert!(recovery_passes > 0, "{recovery_passes}");
-
-    // Pass 2, warmed up: the same stream again, tracks starting and ending,
-    // tracked and full frames, without one allocation.
-    tracked.reset();
-    let allocations = allocations_during(|| {
-        for frame in &frames {
-            let level = frame.pyramid_level(1).expect("level");
-            tracked
-                .apply_into(TrackedTagArgs { frame, level }, &mut tracked_out)
-                .expect("tracked detector");
-        }
-    });
-    assert_eq!(allocations, 0, "allocations over {FRAMES} frames");
 }

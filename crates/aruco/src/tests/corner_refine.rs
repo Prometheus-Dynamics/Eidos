@@ -167,36 +167,38 @@ fn small_tilted_square(seed: u32) -> (FrameLease, [(f32, f32); 4]) {
 
 #[test]
 fn small_tilted_square_corners_are_accurate_and_steady_under_noise() {
-    // Sixteen noisy frames of one scene: every corner within a tenth of a
-    // pixel, and the rms spread around each corner's mean (the jitter a
-    // static tag shows) under 0.03 px.
-    let mut sum = [(0.0f32, 0.0f32); 4];
-    let mut runs = Vec::new();
-    for seed in 0..16 {
-        let (frame, truth) = small_tilted_square(seed);
-        let input = quad(truth.map(|(x, y)| (x.round() as i32, y.round() as i32)));
-        let refined = refine_one(&frame, input);
-        assert!(refined.refined);
-        for (k, (corner, expected)) in refined.corners.iter().zip(truth).enumerate() {
-            assert!(
-                distance(*corner, expected) < 0.1,
-                "seed {seed}: {corner:?} vs {expected:?}"
-            );
-            sum[k].0 += corner.x;
-            sum[k].1 += corner.y;
+    crate::accel::conform_scalar(&["eidos.aruco.aruco_corner_refine"], || {
+        // Sixteen noisy frames of one scene: every corner within a tenth of a
+        // pixel, and the rms spread around each corner's mean (the jitter a
+        // static tag shows) under 0.03 px.
+        let mut sum = [(0.0f32, 0.0f32); 4];
+        let mut runs = Vec::new();
+        for seed in 0..16 {
+            let (frame, truth) = small_tilted_square(seed);
+            let input = quad(truth.map(|(x, y)| (x.round() as i32, y.round() as i32)));
+            let refined = refine_one(&frame, input);
+            assert!(refined.refined);
+            for (k, (corner, expected)) in refined.corners.iter().zip(truth).enumerate() {
+                assert!(
+                    distance(*corner, expected) < 0.1,
+                    "seed {seed}: {corner:?} vs {expected:?}"
+                );
+                sum[k].0 += corner.x;
+                sum[k].1 += corner.y;
+            }
+            runs.push(refined.corners);
         }
-        runs.push(refined.corners);
-    }
-    let count = runs.len() as f32;
-    let mean = sum.map(|(x, y)| (x / count, y / count));
-    let mut squares = 0.0f32;
-    for corners in &runs {
-        for (corner, centre) in corners.iter().zip(mean) {
-            squares += distance(*corner, centre).powi(2);
+        let count = runs.len() as f32;
+        let mean = sum.map(|(x, y)| (x / count, y / count));
+        let mut squares = 0.0f32;
+        for corners in &runs {
+            for (corner, centre) in corners.iter().zip(mean) {
+                squares += distance(*corner, centre).powi(2);
+            }
         }
-    }
-    let jitter = (squares / (4.0 * count)).sqrt();
-    assert!(jitter < 0.03, "jitter {jitter}");
+        let jitter = (squares / (4.0 * count)).sqrt();
+        assert!(jitter < 0.03, "jitter {jitter}");
+    });
 }
 
 #[test]

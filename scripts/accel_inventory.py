@@ -53,10 +53,19 @@ matches nothing, a family marks a backend impossible while its own files hold
 a kernel for it, a listed or named test does not exist, or the tables are
 stale. So a kernel on any backend needs a row before it lands.
 
+It also fails when a hot per-frame file is claimed by no family. The hot
+files are a measurement, not a guess: `docs/accel/hot-files.toml` lists the
+self cost per frame of every Eidos source file in a reference pipeline
+profile (`hot` regenerates it from two callgrind runs of different lengths,
+so setup cost cancels out). A file at or above the list's `threshold` needs a
+family that claims it, or an entry in `waived` that says why no op covers it
+yet.
+
     scripts/accel_inventory.py write [--csv]  # the tables (and docs/accel/*.csv)
     scripts/accel_inventory.py check          # CI
     scripts/accel_inventory.py files          # kernel files and their backends
     scripts/accel_inventory.py totals         # planning totals and the gaps
+    scripts/accel_inventory.py hot LONG SHORT FRAMES  # hot-files.toml from callgrind
 """
 
 from __future__ import annotations
@@ -75,6 +84,8 @@ from dataclasses import dataclass, field
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CRATES = ROOT / "crates"
 MANIFEST = ROOT / "docs/accel/eidos-ops.toml"
+HOT_FILES = ROOT / "docs/accel/hot-files.toml"
+HARNESS_CRATES = ("benches", "test-fixtures")
 LEDGER = ROOT / "docs/backend-coverage.csv"
 OUT_OPS = ROOT / "docs/accel/eidos-ops.csv"
 OUT_KERNELS = ROOT / "docs/accel/eidos-kernels.csv"
@@ -690,6 +701,8 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
                 f"{sf.path}: kernel file ({','.join(sorted(kernel_backends(sf)))}) claimed by no family in {MANIFEST.relative_to(ROOT)}"
             )
 
+    errors += hot_file_errors(manifest, files)
+
     for fam in manifest["family"]:
         if fam.get("infrastructure"):
             continue
@@ -1182,6 +1195,69 @@ def render_tables(cells: list[Cell], ops: list[dict], files: dict[str, SourceFil
     )
 
 
+def hot_file_errors(manifest: dict, files: dict[str, SourceFile]) -> list[str]:
+    """Hot per-frame files (docs/accel/hot-files.toml) that no family claims."""
+    if not HOT_FILES.exists():
+        return []
+    hot = tomllib.loads(HOT_FILES.read_text())
+    threshold = float(hot["threshold"])
+    waived = hot.get("waived", {})
+    claims = [g for f in manifest["family"] for g in f.get("claims", []) + f.get("gpu_claims", [])]
+    errors = []
+    for path, cost in hot.get("files", {}).items():
+        if path not in files:
+            errors.append(f"{HOT_FILES.relative_to(ROOT)}: {path} is not a source file: rerun `hot`")
+            continue
+        claimed = any(glob_match(path, g) for g in claims)
+        if path in waived and claimed:
+            errors.append(f"{HOT_FILES.relative_to(ROOT)}: {path} is claimed now; drop its waiver")
+        elif cost >= threshold and not claimed and path not in waived:
+            errors.append(
+                f"{path}: hot per-frame code ({cost} M instructions per frame) claimed by no family in "
+                f"{MANIFEST.relative_to(ROOT)} (or waive it in {HOT_FILES.relative_to(ROOT)})"
+            )
+    return errors
+
+
+def callgrind_self_costs(out: str) -> dict[str, int]:
+    """Self instructions per Eidos source file (`crates/` relative) in a callgrind output."""
+    import subprocess
+
+    text = subprocess.run(
+        ["callgrind_annotate", "--auto=no", "--inclusive=no", "--threshold=100", out],
+        check=True, capture_output=True, text=True,
+    ).stdout
+    costs: dict[str, int] = defaultdict(int)
+    for line in text.splitlines():
+        m = re.match(r"^\s*([\d,]+)\s+\([^)]*\)\s+(\S[^:]*):", line)
+        if not m:
+            continue
+        path = "/" + m.group(2)  # absolute, or relative to the cwd
+        at = path.rfind("/crates/")
+        if at < 0:
+            continue
+        rel = path[at + len("/crates/"):]
+        # The profiled pipeline, not the harness that feeds it.
+        if rel.split("/")[0] not in HARNESS_CRATES and (CRATES / rel).exists():
+            costs[rel] += int(m.group(1).replace(",", ""))
+    return costs
+
+
+def cmd_hot(args: argparse.Namespace) -> int:
+    """Print hot-files.toml's `files` table: self cost per frame of each file.
+
+    LONG and SHORT are callgrind outputs of the same pipeline over FRAMES and
+    one frame; their difference over FRAMES - 1 is the per-frame cost with
+    setup and one-off work removed."""
+    long, short = callgrind_self_costs(args.long), callgrind_self_costs(args.short)
+    per = {f: (long[f] - short.get(f, 0)) / (args.frames - 1) / 1e6 for f in long}
+    print("[files]")
+    for f, v in sorted(per.items(), key=lambda kv: -kv[1]):
+        if v >= args.floor:
+            print(f'"{f}" = {v:.2f}')
+    return 0
+
+
 def cmd_files(args: argparse.Namespace) -> int:
     files = scan_crates()
     for sf in files.values():
@@ -1203,6 +1279,12 @@ def main(argv: list[str]) -> int:
     sub.add_parser("check").set_defaults(func=cmd_check)
     sub.add_parser("files").set_defaults(func=cmd_files)
     sub.add_parser("totals").set_defaults(func=cmd_totals)
+    h = sub.add_parser("hot", help="per-frame self cost per file from two callgrind runs")
+    h.add_argument("long", help="callgrind output over FRAMES frames")
+    h.add_argument("short", help="callgrind output over one frame")
+    h.add_argument("frames", type=int)
+    h.add_argument("--floor", type=float, default=0.1, help="smallest cost listed, M instructions per frame")
+    h.set_defaults(func=cmd_hot)
     args = parser.parse_args(argv)
     return args.func(args)
 

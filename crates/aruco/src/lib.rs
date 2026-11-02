@@ -78,6 +78,8 @@ pub fn corner_trace_current_label() -> String {
         .clone()
 }
 
+#[cfg(test)]
+mod accel;
 mod aruco3;
 mod candidate_quads;
 pub mod catalog;

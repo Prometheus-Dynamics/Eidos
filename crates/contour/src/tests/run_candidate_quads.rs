@@ -111,32 +111,34 @@ fn run_contours(
 
 #[test]
 fn run_outer_contours_match_mask_suzuki_external_contours() {
-    let mut rng = Lcg(0x5eed_1234);
-    let mut scratch = RunOuterContourScratch::default();
-    let mut runs = CompactRunImage::default();
-    let no_gate = RunComponentGate {
-        min_width: 0,
-        min_height: 0,
-        solid_max_side: 0,
-    };
-    for case in 0..1500 {
-        let width = 1 + rng.below(40) as usize;
-        let height = 1 + rng.below(30) as usize;
-        let data = random_mask_bytes(&mut rng, width, height);
-        let mask = mask_from_bytes(&data, width, height, case % 3);
-        runs.rebuild_from_mask(&mask).expect("runs");
-        for (approximation, simple) in [
-            (ContourApproximationMode::ChainApproxSimple, true),
-            (ContourApproximationMode::None, false),
-        ] {
-            let expected = mask_contours(&mask, approximation);
-            let actual = run_contours(&runs, no_gate, simple, &mut scratch);
-            assert_eq!(
-                actual, expected,
-                "case {case} {width}x{height} simple={simple} mask={data:?}"
-            );
+    crate::accel::conform_scalar(&["eidos.contour.run_quad_tracer"], || {
+        let mut rng = Lcg(0x5eed_1234);
+        let mut scratch = RunOuterContourScratch::default();
+        let mut runs = CompactRunImage::default();
+        let no_gate = RunComponentGate {
+            min_width: 0,
+            min_height: 0,
+            solid_max_side: 0,
+        };
+        for case in 0..1500 {
+            let width = 1 + rng.below(40) as usize;
+            let height = 1 + rng.below(30) as usize;
+            let data = random_mask_bytes(&mut rng, width, height);
+            let mask = mask_from_bytes(&data, width, height, case % 3);
+            runs.rebuild_from_mask(&mask).expect("runs");
+            for (approximation, simple) in [
+                (ContourApproximationMode::ChainApproxSimple, true),
+                (ContourApproximationMode::None, false),
+            ] {
+                let expected = mask_contours(&mask, approximation);
+                let actual = run_contours(&runs, no_gate, simple, &mut scratch);
+                assert_eq!(
+                    actual, expected,
+                    "case {case} {width}x{height} simple={simple} mask={data:?}"
+                );
+            }
         }
-    }
+    });
 }
 
 #[test]

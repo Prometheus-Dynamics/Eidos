@@ -18,6 +18,8 @@ eidos-mask = { workspace = true, features = ["std"] }
 eidos-temporal.workspace = true
 
 [dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
 eidos-test-fixtures = { workspace = true, features = ["std"] }
 
 [features]

@@ -192,6 +192,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.motion.extract_regions", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/summary/mod.rs", "motion_regions_into(mask")]),
     Op::new("eidos.motion.sparse_lucas_kanade", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/inorder.rs", "scalar::abs_sum")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.motion.dense_block_matching", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/block_matching/mod.rs", "apply_into(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
+    Op::new("eidos.motion.lucas_kanade_driver", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/mod.rs", "fill_difference(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.sampling.sample_grid", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points")]),
     Op::new("eidos.sampling.sample_grid_direct", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points")]),
     Op::new("eidos.sampling.sample_cell_grid_direct", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points")]),
@@ -205,6 +206,8 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.features.brief", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/orb/mod.rs", "neon::harris_sums")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.feature_pyramid", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/pyramid/mod.rs", "neon::plan_row"), CallSite::new("crates/features/src/pyramid/mod.rs", "blur_row(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.corner_subpix", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/features/src/subpix.rs", "refine_corners(image")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.features.response_box_sums", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "row_sums3(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.features.response_reach_scan", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/gftt.rs", "min_eigen_reach(sub")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.match", "descriptor Hamming distance and brute-force matching", "crates/features/src/distance/mod.rs").wired_at(&[CallSite::new("crates/features/src/distance/mod.rs", "neon::hamming_to_all")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.depth.census_transform", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/census.rs", "vector::census_distances")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.depth.plane_sweep", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes("), CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes_rows(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
@@ -219,6 +222,14 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.reconstruction.tsdf_integrate", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/integrate.rs").wired_at(&[CallSite::new("crates/reconstruction/src/integrate.rs", "atan_reduced_lanes(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.reconstruction.marching_cubes", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/integrate.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", "self.extractor.begin(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.reconstruction.tsdf_raycast", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/integrate.rs").wired_at(&[CallSite::new("crates/reconstruction/src/raycast.rs", "march(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.calibration.pnp_normal_equations", "PnP pose refinement: the robust normal equations and the robust cost over the points", "crates/calibration/src/pnp/mod.rs").wired_at(&[CallSite::new("crates/calibration/src/pnp/mod.rs", "normal_equations(object, image, calibration, &pose, config.loss, weights)")]),
+    Op::new("eidos.calibration.pnp_robust_cost", "PnP pose refinement: the robust normal equations and the robust cost over the points", "crates/calibration/src/pnp/mod.rs").wired_at(&[CallSite::new("crates/calibration/src/pnp/mod.rs", "robust_cost(object, image, calibration, &pose, config.loss, weights)")]),
+    Op::new("eidos.mapping.guided_template_build", "guided template tracking: the reference template build and its inverse-compositional alignment per level", "crates/mapping/src/guided.rs").wired_at(&[CallSite::new("crates/mapping/src/guided.rs", "Template::build(&patch.levels[0], inverse)")]),
+    Op::new("eidos.mapping.guided_template_align", "guided template tracking: the reference template build and its inverse-compositional alignment per level", "crates/mapping/src/guided.rs").wired_at(&[CallSite::new("crates/mapping/src/guided.rs", "align_level(")]),
+    Op::new("eidos.detectors.tracked_window_masks", "the tracked tag detector's search windows: window masks over the level", "crates/detectors/src/aruco/tracked.rs").wired_at(&[CallSite::new("crates/detectors/src/aruco/tracked.rs", "apply_windows_mask_into(")]),
+    Op::new("eidos.contour.run_quad_tracer", "the tag quad tracer: outer contours traced on compact runs, then candidate quads", "crates/contour/src/candidate_quads.rs").wired_at(&[CallSite::new("crates/contour/src/candidate_quads.rs", "trace_run_outer_contours(")]),
+    Op::new("eidos.aruco.aruco_decode", "marker decode (grid sampling and dictionary lookup) and corner refinement", "crates/aruco/src/detect/corner_refine.rs").wired_at(&[CallSite::new("crates/aruco/src/detect/decode_quad/detection.rs", "decode_quads_into(")]),
+    Op::new("eidos.aruco.aruco_corner_refine", "marker decode (grid sampling and dictionary lookup) and corner refinement", "crates/aruco/src/detect/corner_refine.rs").wired_at(&[CallSite::new("crates/aruco/src/detect/corner_refine.rs", "refine_pass_timed(")]),
 ];
 
 pub(crate) static KERNELS: &[Kernel] = &[
@@ -10214,6 +10225,54 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
     Kernel::implemented(
+        "eidos.motion.lucas_kanade_driver",
+        Backend::Scalar,
+        "crates/motion/src/flow/lucas_kanade/scalar.rs",
+        "eidos_motion::tests::flow::tracking::lucas_kanade_tracks_a_small_rotation",
+    ),
+    Kernel::missing(
+        "eidos.motion.lucas_kanade_driver",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.motion.lucas_kanade_driver",
+        Backend::X86Avx2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.motion.lucas_kanade_driver",
+        Backend::X86Sse2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.motion.lucas_kanade_driver",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.motion.lucas_kanade_driver",
+        Backend::Neon64,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.motion.lucas_kanade_driver",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.motion.lucas_kanade_driver",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.motion.lucas_kanade_driver",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
         "eidos.sampling.sample_grid",
         Backend::Scalar,
         "crates/sampling/src/grid/mod.rs",
@@ -10884,6 +10943,114 @@ pub(crate) static KERNELS: &[Kernel] = &[
     ),
     Kernel::missing(
         "eidos.features.corner_subpix",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
+        "eidos.features.response_box_sums",
+        Backend::Scalar,
+        "crates/features/src/response/simd.rs",
+        "eidos_features::tests::corners::response_maps_match_opencv",
+    ),
+    Kernel::missing(
+        "eidos.features.response_box_sums",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.features.response_box_sums",
+        Backend::X86Avx2,
+        Status::Gap(
+            "kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.features.response_box_sums",
+        Backend::X86Sse2,
+        Status::Gap(
+            "kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.features.response_box_sums",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.features.response_box_sums",
+        Backend::Neon64,
+        Status::Gap(
+            "kernel exists (crates/features/src/response/neon.rs) but no test checks it against scalar",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.features.response_box_sums",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.features.response_box_sums",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.features.response_box_sums",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
+        "eidos.features.response_reach_scan",
+        Backend::Scalar,
+        "crates/features/src/response/simd.rs",
+        "eidos_features::tests::corners::bounded_region_corners_match_the_whole_rectangles",
+    ),
+    Kernel::missing(
+        "eidos.features.response_reach_scan",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.features.response_reach_scan",
+        Backend::X86Avx2,
+        Status::Gap(
+            "kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.features.response_reach_scan",
+        Backend::X86Sse2,
+        Status::Gap(
+            "kernel exists (crates/features/src/response/x86.rs) but no test checks it against scalar",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.features.response_reach_scan",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.features.response_reach_scan",
+        Backend::Neon64,
+        Status::Gap(
+            "kernel exists (crates/features/src/response/neon.rs) but no test checks it against scalar",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.features.response_reach_scan",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.features.response_reach_scan",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.features.response_reach_scan",
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
@@ -11650,6 +11817,390 @@ pub(crate) static KERNELS: &[Kernel] = &[
     ),
     Kernel::missing(
         "eidos.reconstruction.tsdf_raycast",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
+        "eidos.calibration.pnp_normal_equations",
+        Backend::Scalar,
+        "crates/calibration/src/pnp/general.rs",
+        "eidos_calibration::tests::pnp_synthetic::refinement_in_the_distorted_image_beats_the_undistorted_solve",
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_normal_equations",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_normal_equations",
+        Backend::X86Avx2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_normal_equations",
+        Backend::X86Sse2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_normal_equations",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_normal_equations",
+        Backend::Neon64,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_normal_equations",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_normal_equations",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_normal_equations",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
+        "eidos.calibration.pnp_robust_cost",
+        Backend::Scalar,
+        "crates/calibration/src/pnp/general.rs",
+        "eidos_calibration::tests::pnp_synthetic::refinement_in_the_distorted_image_beats_the_undistorted_solve",
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_robust_cost",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_robust_cost",
+        Backend::X86Avx2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_robust_cost",
+        Backend::X86Sse2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_robust_cost",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_robust_cost",
+        Backend::Neon64,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_robust_cost",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_robust_cost",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.calibration.pnp_robust_cost",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
+        "eidos.mapping.guided_template_build",
+        Backend::Scalar,
+        "crates/mapping/src/guided.rs",
+        "eidos_mapping::guided::a_shifted_scene_is_found_from_a_seed_two_pixels_off",
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_build",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_build",
+        Backend::X86Avx2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_build",
+        Backend::X86Sse2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_build",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_build",
+        Backend::Neon64,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_build",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_build",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_build",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
+        "eidos.mapping.guided_template_align",
+        Backend::Scalar,
+        "crates/mapping/src/guided.rs",
+        "eidos_mapping::guided::a_shifted_scene_is_found_from_a_seed_two_pixels_off",
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_align",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_align",
+        Backend::X86Avx2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_align",
+        Backend::X86Sse2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_align",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_align",
+        Backend::Neon64,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_align",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_align",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.mapping.guided_template_align",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
+        "eidos.detectors.tracked_window_masks",
+        Backend::Scalar,
+        "crates/detectors/src/aruco/tracked.rs",
+        "eidos_detectors::tests/tracked_tag_detector.rs::tracked_frames_report_what_full_search_reports_without_allocating",
+    ),
+    Kernel::missing(
+        "eidos.detectors.tracked_window_masks",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.detectors.tracked_window_masks",
+        Backend::X86Avx2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.detectors.tracked_window_masks",
+        Backend::X86Sse2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.detectors.tracked_window_masks",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.detectors.tracked_window_masks",
+        Backend::Neon64,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.detectors.tracked_window_masks",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.detectors.tracked_window_masks",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.detectors.tracked_window_masks",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
+        "eidos.contour.run_quad_tracer",
+        Backend::Scalar,
+        "crates/contour/src/run_outer_contours.rs",
+        "eidos_contour::tests::run_candidate_quads::run_outer_contours_match_mask_suzuki_external_contours",
+    ),
+    Kernel::missing(
+        "eidos.contour.run_quad_tracer",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.contour.run_quad_tracer",
+        Backend::X86Avx2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.contour.run_quad_tracer",
+        Backend::X86Sse2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.contour.run_quad_tracer",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.contour.run_quad_tracer",
+        Backend::Neon64,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.contour.run_quad_tracer",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.contour.run_quad_tracer",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.contour.run_quad_tracer",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
+        "eidos.aruco.aruco_decode",
+        Backend::Scalar,
+        "crates/aruco/src/detect/decode_quad/detection.rs",
+        "eidos_aruco::tests::decode_policy::default_decoder_reads_tight_and_strided_frames_alike",
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_decode",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_decode",
+        Backend::X86Avx2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_decode",
+        Backend::X86Sse2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_decode",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_decode",
+        Backend::Neon64,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_decode",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_decode",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_decode",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
+        "eidos.aruco.aruco_corner_refine",
+        Backend::Scalar,
+        "crates/aruco/src/detect/corner_refine.rs",
+        "eidos_aruco::tests::corner_refine::small_tilted_square_corners_are_accurate_and_steady_under_noise",
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_corner_refine",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_corner_refine",
+        Backend::X86Avx2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_corner_refine",
+        Backend::X86Sse2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_corner_refine",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_corner_refine",
+        Backend::Neon64,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_corner_refine",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_corner_refine",
+        Backend::Rvv,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.aruco.aruco_corner_refine",
         Backend::Gpu,
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),

@@ -538,8 +538,9 @@ extension_gain = 1
 crate = "motion"
 summary = "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching"
 claims = ["motion/src/flow/**"]
-ops = ["sparse_lucas_kanade", "dense_block_matching"]
+ops = ["sparse_lucas_kanade", "dense_block_matching", "lucas_kanade_driver"]
 rvv_ops = ["sparse_lucas_kanade"]
+wired_ops.lucas_kanade_driver = [["crates/motion/src/flow/lucas_kanade/mod.rs", "fill_difference("]]
 x86_ops = ["sparse_lucas_kanade"]
 neon_ops = ["sparse_lucas_kanade"]
 
@@ -588,11 +589,13 @@ claims = [
   "features/src/fast/**", "features/src/response/**", "features/src/orb/**",
   "features/src/pyramid/**", "features/src/route.rs",
 ]
-ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix"]
+ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums", "response_reach_scan"]
 rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
+wired_ops.response_box_sums = [["crates/features/src/response/mod.rs", "row_sums3("]]
+wired_ops.response_reach_scan = [["crates/features/src/gftt.rs", "min_eigen_reach(sub"]]
 
 [[family]]
 id = "features.match"
@@ -712,6 +715,55 @@ ops = []
 # The tests that record each op conform evidence (generated from the wrapping
 # decisions; an op with no entry for a backend has no test of its own yet).
 # A family's other tests are not linked: they do not run this op's kernel.
+
+# ---------------------------------------------------------------- per-frame tracking and tag work
+# The scalar work the tags and live_map tracking run every frame outside the
+# image-op families above (profiled on the K230D pipeline, 2026-11-02:
+# `live_map_node_bench`, about 64 M x86 instructions a frame).
+
+[[family]]
+id = "calibration.pnp"
+crate = "calibration"
+summary = "PnP pose refinement: the robust normal equations and the robust cost over the points"
+claims = ["calibration/src/pnp/**"]
+ops = ["pnp_normal_equations", "pnp_robust_cost"]
+wired_ops.pnp_normal_equations = [["crates/calibration/src/pnp/mod.rs", "normal_equations(object, image, calibration, &pose, config.loss, weights)"]]
+wired_ops.pnp_robust_cost = [["crates/calibration/src/pnp/mod.rs", "robust_cost(object, image, calibration, &pose, config.loss, weights)"]]
+
+[[family]]
+id = "mapping.guided"
+crate = "mapping"
+summary = "guided template tracking: the reference template build and its inverse-compositional alignment per level"
+claims = ["mapping/src/guided.rs"]
+ops = ["guided_template_build", "guided_template_align"]
+wired_ops.guided_template_build = [["crates/mapping/src/guided.rs", "Template::build(&patch.levels[0], inverse)"]]
+wired_ops.guided_template_align = [["crates/mapping/src/guided.rs", "align_level("]]
+
+[[family]]
+id = "detectors.tracked"
+crate = "detectors"
+summary = "the tracked tag detector's search windows: window masks over the level"
+claims = ["detectors/src/aruco/tracked.rs"]
+ops = ["tracked_window_masks"]
+wired_ops.tracked_window_masks = [["crates/detectors/src/aruco/tracked.rs", "apply_windows_mask_into("]]
+
+[[family]]
+id = "contour.runs"
+crate = "contour"
+summary = "the tag quad tracer: outer contours traced on compact runs, then candidate quads"
+claims = ["contour/src/run_outer_contours.rs", "contour/src/candidate_quads.rs"]
+ops = ["run_quad_tracer"]
+wired_ops.run_quad_tracer = [["crates/contour/src/candidate_quads.rs", "trace_run_outer_contours("]]
+
+[[family]]
+id = "aruco.decode"
+crate = "aruco"
+summary = "marker decode (grid sampling and dictionary lookup) and corner refinement"
+claims = ["aruco/src/detect/decode_quad/**", "aruco/src/detect/corner_refine.rs"]
+ops = ["aruco_decode", "aruco_corner_refine"]
+wired_ops.aruco_decode = [["crates/aruco/src/detect/decode_quad/detection.rs", "decode_quads_into("]]
+wired_ops.aruco_corner_refine = [["crates/aruco/src/detect/corner_refine.rs", "refine_pass_timed("]]
+
 [op_tests."eidos.color.adjust_color"]
 armv7 = ["color/src/rows/packed_rows/adjust_vector.rs::affine_rows_match_the_scalar_form_for_every_byte_and_tail"]
 neon = ["color/src/rows/packed_rows/adjust_vector.rs::affine_rows_match_the_scalar_form_for_every_byte_and_tail"]
@@ -1743,3 +1795,35 @@ armv7 = ["scratch/src/neon.rs::neon_bitset_row_queries_match_scalar_oracles_for_
 neon = ["scratch/src/neon.rs::neon_bitset_row_queries_match_scalar_oracles_for_tail_widths"]
 scalar = ["scratch/src/tests/mod.rs::bitset_frame_row_occupancy_handles_vector_tail_widths"]
 
+[op_tests."eidos.aruco.aruco_corner_refine"]
+scalar = ["aruco/src/tests/corner_refine.rs::small_tilted_square_corners_are_accurate_and_steady_under_noise"]
+
+[op_tests."eidos.aruco.aruco_decode"]
+scalar = ["aruco/src/tests/decode_policy.rs::default_decoder_reads_tight_and_strided_frames_alike"]
+
+[op_tests."eidos.calibration.pnp_normal_equations"]
+scalar = ["calibration/src/tests/pnp_synthetic.rs::refinement_in_the_distorted_image_beats_the_undistorted_solve"]
+
+[op_tests."eidos.calibration.pnp_robust_cost"]
+scalar = ["calibration/src/tests/pnp_synthetic.rs::refinement_in_the_distorted_image_beats_the_undistorted_solve"]
+
+[op_tests."eidos.contour.run_quad_tracer"]
+scalar = ["contour/src/tests/run_candidate_quads.rs::run_outer_contours_match_mask_suzuki_external_contours"]
+
+[op_tests."eidos.detectors.tracked_window_masks"]
+scalar = ["detectors/tests/tracked_tag_detector.rs::tracked_frames_report_what_full_search_reports_without_allocating"]
+
+[op_tests."eidos.features.response_box_sums"]
+scalar = ["features/src/tests/corners.rs::response_maps_match_opencv"]
+
+[op_tests."eidos.features.response_reach_scan"]
+scalar = ["features/src/tests/corners.rs::bounded_region_corners_match_the_whole_rectangles"]
+
+[op_tests."eidos.mapping.guided_template_align"]
+scalar = ["mapping/src/guided.rs::a_shifted_scene_is_found_from_a_seed_two_pixels_off"]
+
+[op_tests."eidos.mapping.guided_template_build"]
+scalar = ["mapping/src/guided.rs::a_shifted_scene_is_found_from_a_seed_two_pixels_off"]
+
+[op_tests."eidos.motion.lucas_kanade_driver"]
+scalar = ["motion/src/tests/flow/tracking.rs::lucas_kanade_tracks_a_small_rotation"]

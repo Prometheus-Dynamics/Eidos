@@ -16,48 +16,50 @@ use eidos_frame::BorrowedLuma;
 /// bit for bit; every route gives the same bits.
 #[test]
 fn response_maps_match_opencv() {
-    let (w, h) = (129, 97);
-    let img = scene(w, h, 5);
-    let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
-    for line in include_str!("data/corner_maps.txt").lines() {
-        let f: Vec<&str> = line.split_whitespace().collect();
-        let bs: u32 = f[1].parse().unwrap();
-        let measure = if f[0] == "eig" {
-            CornerMeasure::MinEigenValue
-        } else {
-            CornerMeasure::Harris { k: 0.04 }
-        };
-        let (max, min) = (hex_f32(f[2]), hex_f32(f[3]));
-        let scale = max.abs().max(min.abs());
-        let mut maps = Vec::new();
-        for route in Route::all() {
-            let mut map = Vec::new();
-            let mut scratch = ResponseScratch::default();
-            response_map(image, bs, measure, &mut scratch, route, &mut map).unwrap();
-            maps.push(map);
+    crate::accel::conform_scalar(&["eidos.features.response_box_sums"], || {
+        let (w, h) = (129, 97);
+        let img = scene(w, h, 5);
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+        for line in include_str!("data/corner_maps.txt").lines() {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            let bs: u32 = f[1].parse().unwrap();
+            let measure = if f[0] == "eig" {
+                CornerMeasure::MinEigenValue
+            } else {
+                CornerMeasure::Harris { k: 0.04 }
+            };
+            let (max, min) = (hex_f32(f[2]), hex_f32(f[3]));
+            let scale = max.abs().max(min.abs());
+            let mut maps = Vec::new();
+            for route in Route::all() {
+                let mut map = Vec::new();
+                let mut scratch = ResponseScratch::default();
+                response_map(image, bs, measure, &mut scratch, route, &mut map).unwrap();
+                maps.push(map);
+            }
+            for map in &maps[1..] {
+                assert!(
+                    map.iter()
+                        .zip(&maps[0])
+                        .all(|(a, b)| a.to_bits() == b.to_bits()),
+                    "{} {bs}: a vector route differs from scalar",
+                    f[0]
+                );
+            }
+            let map = &maps[0];
+            let got_max = map.iter().copied().fold(f32::MIN, f32::max);
+            assert!((got_max - max).abs() <= scale * 1e-6, "{} {bs} max", f[0]);
+            for (i, expected) in f[4..].iter().map(|v| hex_f32(v)).enumerate() {
+                let (x, y) = ((i * 37) % w, (i * 53) % h);
+                let got = map[y * w + x];
+                assert!(
+                    (got - expected).abs() <= scale * 2e-6,
+                    "{} {bs} at ({x}, {y}): {got} vs {expected}",
+                    f[0]
+                );
+            }
         }
-        for map in &maps[1..] {
-            assert!(
-                map.iter()
-                    .zip(&maps[0])
-                    .all(|(a, b)| a.to_bits() == b.to_bits()),
-                "{} {bs}: a vector route differs from scalar",
-                f[0]
-            );
-        }
-        let map = &maps[0];
-        let got_max = map.iter().copied().fold(f32::MIN, f32::max);
-        assert!((got_max - max).abs() <= scale * 1e-6, "{} {bs} max", f[0]);
-        for (i, expected) in f[4..].iter().map(|v| hex_f32(v)).enumerate() {
-            let (x, y) = ((i * 37) % w, (i * 53) % h);
-            let got = map[y * w + x];
-            assert!(
-                (got - expected).abs() <= scale * 2e-6,
-                "{} {bs} at ({x}, {y}): {got} vs {expected}",
-                f[0]
-            );
-        }
-    }
+    });
 }
 
 /// The minimum eigenvalue at the centre of a flat image is zero, and at an
@@ -212,55 +214,57 @@ fn region_corners_are_the_full_frames_inside_the_rectangle() {
 /// and thresholds where it cuts the map short, skips it, or keeps it all.
 #[test]
 fn bounded_region_corners_match_the_whole_rectangles() {
-    let (w, h) = (161, 121);
-    let mut img = scene(w, h, 9);
-    // A flat band with faint noise, where most rectangles have no corner.
-    for y in 60..h {
-        for x in 0..w {
-            img[y * w + x] = 120 + ((x * 7 + y * 13) % 3) as u8;
+    crate::accel::conform_scalar(&["eidos.features.response_reach_scan"], || {
+        let (w, h) = (161, 121);
+        let mut img = scene(w, h, 9);
+        // A flat band with faint noise, where most rectangles have no corner.
+        for y in 60..h {
+            for x in 0..w {
+                img[y * w + x] = 120 + ((x * 7 + y * 13) % 3) as u8;
+            }
         }
-    }
-    let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
-    let mut gftt = GoodFeatures::new(GoodFeaturesConfig {
-        max_corners: 0,
-        quality_level: 1e-6,
-        min_distance: 0.0,
-        ..GoodFeaturesConfig::default()
-    });
-    let mut all = Vec::new();
-    gftt.detect(image, &mut all).unwrap();
-    let (mut found_any, mut empty) = (false, false);
-    for threshold in [
-        0.0,
-        all[all.len() / 2].response,
-        all[all.len() / 8].response,
-        all[0].response,
-    ] {
-        for rect in [
-            (0, 0, 32, 32),
-            (32, 0, 128, 32),
-            (0, 32, 161, 64),
-            (40, 50, 72, 90),
-            (96, 64, 200, 200),
-            (130, 90, 161, 121),
-            (5, 100, 9, 104),
+        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+        let mut gftt = GoodFeatures::new(GoodFeaturesConfig {
+            max_corners: 0,
+            quality_level: 1e-6,
+            min_distance: 0.0,
+            ..GoodFeaturesConfig::default()
+        });
+        let mut all = Vec::new();
+        gftt.detect(image, &mut all).unwrap();
+        let (mut found_any, mut empty) = (false, false);
+        for threshold in [
+            0.0,
+            all[all.len() / 2].response,
+            all[all.len() / 8].response,
+            all[0].response,
         ] {
-            let (mut bounded, mut whole) = (Vec::new(), Vec::new());
-            gftt.detect_region_with(image, rect, threshold, true, &mut bounded)
-                .unwrap();
-            gftt.detect_region_with(image, rect, threshold, false, &mut whole)
-                .unwrap();
-            let key = |k: &KeyPoint| (k.x.to_bits(), k.y.to_bits(), k.response.to_bits());
-            assert_eq!(
-                bounded.iter().map(key).collect::<Vec<_>>(),
-                whole.iter().map(key).collect::<Vec<_>>(),
-                "{rect:?} at {threshold}"
-            );
-            found_any |= !whole.is_empty();
-            empty |= whole.is_empty();
+            for rect in [
+                (0, 0, 32, 32),
+                (32, 0, 128, 32),
+                (0, 32, 161, 64),
+                (40, 50, 72, 90),
+                (96, 64, 200, 200),
+                (130, 90, 161, 121),
+                (5, 100, 9, 104),
+            ] {
+                let (mut bounded, mut whole) = (Vec::new(), Vec::new());
+                gftt.detect_region_with(image, rect, threshold, true, &mut bounded)
+                    .unwrap();
+                gftt.detect_region_with(image, rect, threshold, false, &mut whole)
+                    .unwrap();
+                let key = |k: &KeyPoint| (k.x.to_bits(), k.y.to_bits(), k.response.to_bits());
+                assert_eq!(
+                    bounded.iter().map(key).collect::<Vec<_>>(),
+                    whole.iter().map(key).collect::<Vec<_>>(),
+                    "{rect:?} at {threshold}"
+                );
+                found_any |= !whole.is_empty();
+                empty |= whole.is_empty();
+            }
         }
-    }
-    assert!(found_any && empty);
+        assert!(found_any && empty);
+    });
 }
 
 /// `cornerSubPix` against OpenCV for both windows (`data/subpix.txt`), and

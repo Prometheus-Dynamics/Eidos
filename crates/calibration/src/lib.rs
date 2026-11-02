@@ -11,6 +11,8 @@ use eidos_core::EidosError;
 
 pub type EidosResult<T> = Result<T, EidosError>;
 
+#[cfg(test)]
+mod accel;
 mod camera;
 pub mod catalog;
 mod homography;

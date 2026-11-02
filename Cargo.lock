@@ -591,6 +591,7 @@ dependencies = [
 name = "eidos-aruco"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-calibration",
  "eidos-contour",
  "eidos-core",
@@ -646,6 +647,7 @@ dependencies = [
 name = "eidos-calibration"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-core",
  "serde",
  "serde_json",
@@ -743,6 +745,7 @@ dependencies = [
 name = "eidos-detectors"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-aruco",
  "eidos-calibration",
  "eidos-contour",
@@ -871,6 +874,7 @@ dependencies = [
 name = "eidos-mapping"
 version = "1.0.1-dev"
 dependencies = [
+ "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-aruco",
  "eidos-calibration",
  "eidos-core",

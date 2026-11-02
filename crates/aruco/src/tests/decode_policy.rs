@@ -145,40 +145,42 @@ fn default_decoder_is_the_adaptive_policy() {
 
 #[test]
 fn default_decoder_reads_tight_and_strided_frames_alike() {
-    for (kind, id, rotation) in [
-        (ArucoDictionaryKind::Aruco4x4_50, 22, 2),
-        (ArucoDictionaryKind::AprilTag36h11, 463, 1),
-    ] {
-        let dict = dictionary(kind);
-        let grid = BitGrid::from_marker(dict, id, rotation).expect("grid");
-        for stride_padding in [0, 13] {
-            let fixture = MarkerFixture {
-                stride_padding,
-                ..MarkerFixture::default()
-            };
-            let frame = fixture.build(&grid);
-            let mut decoder = QuadDetectionDecoder::new(dict, dict.max_correction_bits);
-            let quads = ArucoQuads {
-                items: vec![fixture.quad(&grid)],
-            };
-            let detections = decoder
-                .apply(DecodeQuadsArgs {
-                    frame: &frame,
-                    quads: &quads,
-                })
-                .expect("decode");
-            assert_eq!(detections.items.len(), 1, "{kind:?} pad {stride_padding}");
-            assert_eq!(detections.items[0].id, id);
-            // Reported in marker order: the grid drawn at `rotation` starts
-            // the fixture's top-left-first quad `rotation` corners late.
-            assert_eq!(detections.items[0].rotation, 0);
-            assert_eq!(
-                detections.items[0].quad.corners,
-                crate::marker_order(fixture.quad(&grid).corners, rotation)
-            );
-            assert_eq!(decoder.last_report().validation_reject_count, 0);
+    crate::accel::conform_scalar(&["eidos.aruco.aruco_decode"], || {
+        for (kind, id, rotation) in [
+            (ArucoDictionaryKind::Aruco4x4_50, 22, 2),
+            (ArucoDictionaryKind::AprilTag36h11, 463, 1),
+        ] {
+            let dict = dictionary(kind);
+            let grid = BitGrid::from_marker(dict, id, rotation).expect("grid");
+            for stride_padding in [0, 13] {
+                let fixture = MarkerFixture {
+                    stride_padding,
+                    ..MarkerFixture::default()
+                };
+                let frame = fixture.build(&grid);
+                let mut decoder = QuadDetectionDecoder::new(dict, dict.max_correction_bits);
+                let quads = ArucoQuads {
+                    items: vec![fixture.quad(&grid)],
+                };
+                let detections = decoder
+                    .apply(DecodeQuadsArgs {
+                        frame: &frame,
+                        quads: &quads,
+                    })
+                    .expect("decode");
+                assert_eq!(detections.items.len(), 1, "{kind:?} pad {stride_padding}");
+                assert_eq!(detections.items[0].id, id);
+                // Reported in marker order: the grid drawn at `rotation` starts
+                // the fixture's top-left-first quad `rotation` corners late.
+                assert_eq!(detections.items[0].rotation, 0);
+                assert_eq!(
+                    detections.items[0].quad.corners,
+                    crate::marker_order(fixture.quad(&grid).corners, rotation)
+                );
+                assert_eq!(decoder.last_report().validation_reject_count, 0);
+            }
         }
-    }
+    });
 }
 
 #[test]

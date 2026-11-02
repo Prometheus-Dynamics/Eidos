@@ -15,6 +15,8 @@
 //! The mapper is single-threaded and owns all its state; the caller owns the
 //! frames and decides when to snapshot. See `api` for the frame conventions.
 
+#[cfg(test)]
+mod accel;
 mod api;
 mod calibrate;
 mod guided;

@@ -454,27 +454,35 @@ mod tests {
 
     #[test]
     fn a_shifted_scene_is_found_from_a_seed_two_pixels_off() {
-        let (w, h) = (160, 120);
-        let (a0, a1) = levels(w, h, texture);
-        // The scene moved by (+1.3, -0.8).
-        let (b0, b1) = levels(w, h, |x, y| texture(x - 1.3, y + 0.8));
-        let mut patch = reference(&a0, &a1, w, h, 70.0, 55.0);
-        let seed = Projected {
-            x: 71.3 + 1.6,
-            y: 54.2 - 1.2,
-            warp: [1.0, 0.0, 0.0, 1.0],
-        };
-        let found = align(
-            &mut patch,
-            seed,
-            BorrowedLuma::tight_grey(&b0, w, h).expect("view"),
-            BorrowedLuma::tight_grey(&b1, w / 2, h / 2).expect("view"),
-        )
-        .expect("aligns");
-        assert!((found.x - 71.3).abs() < 0.1, "x {}", found.x);
-        assert!((found.y - 54.2).abs() < 0.1, "y {}", found.y);
-        assert!(found.zncc > 0.98, "zncc {}", found.zncc);
-        assert!(!patch.stale);
+        crate::accel::conform_scalar(
+            &[
+                "eidos.mapping.guided_template_build",
+                "eidos.mapping.guided_template_align",
+            ],
+            || {
+                let (w, h) = (160, 120);
+                let (a0, a1) = levels(w, h, texture);
+                // The scene moved by (+1.3, -0.8).
+                let (b0, b1) = levels(w, h, |x, y| texture(x - 1.3, y + 0.8));
+                let mut patch = reference(&a0, &a1, w, h, 70.0, 55.0);
+                let seed = Projected {
+                    x: 71.3 + 1.6,
+                    y: 54.2 - 1.2,
+                    warp: [1.0, 0.0, 0.0, 1.0],
+                };
+                let found = align(
+                    &mut patch,
+                    seed,
+                    BorrowedLuma::tight_grey(&b0, w, h).expect("view"),
+                    BorrowedLuma::tight_grey(&b1, w / 2, h / 2).expect("view"),
+                )
+                .expect("aligns");
+                assert!((found.x - 71.3).abs() < 0.1, "x {}", found.x);
+                assert!((found.y - 54.2).abs() < 0.1, "y {}", found.y);
+                assert!(found.zncc > 0.98, "zncc {}", found.zncc);
+                assert!(!patch.stale);
+            },
+        );
     }
 
     #[test]

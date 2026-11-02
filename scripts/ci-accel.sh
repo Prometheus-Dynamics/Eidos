@@ -31,8 +31,9 @@
 #   render        the registry dump and docs/backend-matrix.{md,csv}
 #
 # CRATES (env) narrows the crates of the CPU lanes (default: every crate with
-# a `neon` feature). ACCEL_MATRIX (env) is the accel-matrix binary; without it
-# the render lane installs it from the pinned Daedalus rev into OUT_DIR. A lane
+# a `neon` feature or a `daedalus-accel` dev-dependency). ACCEL_MATRIX (env)
+# is the accel-matrix binary; without it the render lane installs it from the
+# pinned Daedalus rev into OUT_DIR. A lane
 # whose toolchain (target, qemu, linker) is missing is skipped with a note;
 # its cells stay untested. Each lane's test log is OUT_DIR/<lane>.log and its
 # evidence OUT_DIR/results/<lane>/.
@@ -57,8 +58,12 @@ else
     crates=()
     for toml in crates/*/Cargo.toml; do
         name="$(basename "$(dirname "$toml")")"
-        case "$name" in benches | nostd-smoke | daedalus | daedalus-plugin | eidos) continue ;; esac
-        grep -q '^neon *=' "$toml" && crates+=("eidos-$name")
+        case "$name" in benches | nostd-smoke | daedalus | daedalus-plugin | eidos | accel-registry) continue ;; esac
+        # Crates with a backend feature, and crates whose tests record
+        # conformance evidence (a scalar-only crate such as eidos-calibration).
+        if grep -q '^neon *=' "$toml" || grep -q '^daedalus-accel' "$toml"; then
+            crates+=("eidos-$name")
+        fi
     done
 fi
 

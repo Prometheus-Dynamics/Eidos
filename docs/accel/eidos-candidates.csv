@@ -509,6 +509,10 @@ eidos.motion.dense_block_matching,extension,neon,dotprod,1,"CM5, RK3588S (A76); 
 eidos.motion.dense_block_matching,extension,neon,fp16,1,"CM5, RK3588S (A76); RK3566 (A55)","LK gradients and residuals, if the mapper gate allows (it is chaotic: 20-seed gate)"
 eidos.motion.dense_block_matching,extension,x86,avx512bw,1,desktop and server x86 (runtime-detected),SAD and patch sums
 eidos.motion.dense_block_matching,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.motion.lucas_kanade_driver,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)",u8 patch sums in the dense block matching (SAD)
+eidos.motion.lucas_kanade_driver,extension,neon,fp16,1,"CM5, RK3588S (A76); RK3566 (A55)","LK gradients and residuals, if the mapper gate allows (it is chaotic: 20-seed gate)"
+eidos.motion.lucas_kanade_driver,extension,x86,avx512bw,1,desktop and server x86 (runtime-detected),SAD and patch sums
+eidos.motion.lucas_kanade_driver,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.sampling.sample_grid,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.sampling.sample_grid_direct,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.sampling.sample_cell_grid_direct,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
@@ -552,6 +556,18 @@ eidos.features.corner_subpix,extension,x86,avx512bw,3,desktop and server x86 (ru
 eidos.features.corner_subpix,extension,x86,bmi2 pext/tzcnt,3,desktop and server x86 (runtime-detected),FAST and NMS candidate masks
 eidos.features.corner_subpix,extension,rvv,zbb ctz/cpop,3,K230D (C908),FAST candidate masks
 eidos.features.corner_subpix,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.features.response_box_sums,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",ORB moment sums and rBRIEF pair compares
+eidos.features.response_box_sums,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","Harris/Shi-Tomasi response, if the feature gate allows"
+eidos.features.response_box_sums,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares
+eidos.features.response_box_sums,extension,x86,bmi2 pext/tzcnt,3,desktop and server x86 (runtime-detected),FAST and NMS candidate masks
+eidos.features.response_box_sums,extension,rvv,zbb ctz/cpop,3,K230D (C908),FAST candidate masks
+eidos.features.response_box_sums,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.features.response_reach_scan,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)",ORB moment sums and rBRIEF pair compares
+eidos.features.response_reach_scan,extension,neon,fp16,3,"CM5, RK3588S (A76); RK3566 (A55)","Harris/Shi-Tomasi response, if the feature gate allows"
+eidos.features.response_reach_scan,extension,x86,avx512bw,3,desktop and server x86 (runtime-detected),FAST ring compares
+eidos.features.response_reach_scan,extension,x86,bmi2 pext/tzcnt,3,desktop and server x86 (runtime-detected),FAST and NMS candidate masks
+eidos.features.response_reach_scan,extension,rvv,zbb ctz/cpop,3,K230D (C908),FAST candidate masks
+eidos.features.response_reach_scan,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.features.match,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)",udot sums the per-byte CNT counts of 256-bit descriptors
 eidos.features.match,extension,x86,avx512 VPOPCNTDQ,1,desktop and server x86 (runtime-detected),Hamming
 eidos.features.match,extension,x86,popcnt,1,desktop and server x86 (runtime-detected),
@@ -613,3 +629,11 @@ eidos.reconstruction.tsdf_raycast,extension,x86,sse4.2 crc32,3,desktop and serve
 eidos.reconstruction.tsdf_raycast,extension,x86,avx512,3,desktop and server x86 (runtime-detected),block voxel projection
 eidos.reconstruction.tsdf_raycast,extension,rvv,zba,3,K230D (C908),voxel address arithmetic
 eidos.reconstruction.tsdf_raycast,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.calibration.pnp_normal_equations,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.calibration.pnp_robust_cost,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mapping.guided_template_build,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.mapping.guided_template_align,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.detectors.tracked_window_masks,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.contour.run_quad_tracer,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.aruco.aruco_decode,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.aruco.aruco_corner_refine,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass

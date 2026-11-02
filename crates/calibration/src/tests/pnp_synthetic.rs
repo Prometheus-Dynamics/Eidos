@@ -442,50 +442,58 @@ fn square_pnp_with_noise_stays_within_expected_error_on_both_lenses() {
 
 #[test]
 fn refinement_in_the_distorted_image_beats_the_undistorted_solve() {
-    // Noise is isotropic in the distorted image; far off axis on a
-    // fisheye lens it is stretched by the undistortion, so IPPE on
-    // undistorted points weighs the corners wrongly. The refined pose
-    // must fit the observed pixels at least as well, and recover the
-    // truth better on average.
-    let mut rng = Rng(0x5eed_0003);
-    let calibration = fisheye_camera();
-    let mut refined_better = 0;
-    let mut total = 0;
-    let mut unrefined_sum = 0.0;
-    let mut refined_sum = 0.0;
-    while total < 300 {
-        let truth = random_tag_pose(&mut rng, (0.6, 2.5), 1.2, 1.0);
-        let side = 0.165;
-        let Some(mut corners) = render(&truth, side, &calibration) else {
-            continue;
-        };
-        add_noise(&mut corners, &mut rng, 0.5);
-        let unrefined = solve_square_pnp(
-            &corners,
-            side,
-            &calibration,
-            PnpRefineConfig {
-                max_iterations: 0,
-                ..Default::default()
-            },
-        )
-        .expect("unrefined");
-        let refined =
-            solve_square_pnp(&corners, side, &calibration, Default::default()).expect("refined");
-        assert!(refined.best.rms_px <= unrefined.best.rms_px + 1e-9);
-        if refined.best.rms_px < unrefined.best.rms_px {
-            refined_better += 1;
-        }
-        unrefined_sum += translation_error(&unrefined.best.camera_from_object, &truth);
-        refined_sum += translation_error(&refined.best.camera_from_object, &truth);
-        total += 1;
-    }
-    assert!(refined_better > total / 2, "{refined_better} of {total}");
-    assert!(
-        refined_sum < unrefined_sum,
-        "mean translation error refined {} vs unrefined {}",
-        refined_sum / f64::from(total),
-        unrefined_sum / f64::from(total)
+    crate::accel::conform_scalar(
+        &[
+            "eidos.calibration.pnp_normal_equations",
+            "eidos.calibration.pnp_robust_cost",
+        ],
+        || {
+            // Noise is isotropic in the distorted image; far off axis on a
+            // fisheye lens it is stretched by the undistortion, so IPPE on
+            // undistorted points weighs the corners wrongly. The refined pose
+            // must fit the observed pixels at least as well, and recover the
+            // truth better on average.
+            let mut rng = Rng(0x5eed_0003);
+            let calibration = fisheye_camera();
+            let mut refined_better = 0;
+            let mut total = 0;
+            let mut unrefined_sum = 0.0;
+            let mut refined_sum = 0.0;
+            while total < 300 {
+                let truth = random_tag_pose(&mut rng, (0.6, 2.5), 1.2, 1.0);
+                let side = 0.165;
+                let Some(mut corners) = render(&truth, side, &calibration) else {
+                    continue;
+                };
+                add_noise(&mut corners, &mut rng, 0.5);
+                let unrefined = solve_square_pnp(
+                    &corners,
+                    side,
+                    &calibration,
+                    PnpRefineConfig {
+                        max_iterations: 0,
+                        ..Default::default()
+                    },
+                )
+                .expect("unrefined");
+                let refined = solve_square_pnp(&corners, side, &calibration, Default::default())
+                    .expect("refined");
+                assert!(refined.best.rms_px <= unrefined.best.rms_px + 1e-9);
+                if refined.best.rms_px < unrefined.best.rms_px {
+                    refined_better += 1;
+                }
+                unrefined_sum += translation_error(&unrefined.best.camera_from_object, &truth);
+                refined_sum += translation_error(&refined.best.camera_from_object, &truth);
+                total += 1;
+            }
+            assert!(refined_better > total / 2, "{refined_better} of {total}");
+            assert!(
+                refined_sum < unrefined_sum,
+                "mean translation error refined {} vs unrefined {}",
+                refined_sum / f64::from(total),
+                unrefined_sum / f64::from(total)
+            );
+        },
     );
 }
 

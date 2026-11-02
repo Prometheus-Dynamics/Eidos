@@ -1,0 +1,47 @@
+# Hot per-frame files: self cost per frame, in M x86 instructions, of each
+# Eidos source file in a reference pipeline profile. `scripts/accel_inventory.py
+# check` fails when a file at or above `threshold` is claimed by no family in
+# eidos-ops.toml and has no entry in `waived`.
+#
+# Profile: live_map_node_bench over the 1280x800 K230D replay chunk
+# (eidos-session crn/cm5chunks/a.raw, long_calibration.json, tag size
+# 0.1651 m), scalar x86_64 release build with debug info, `--features graph`,
+# callgrind over 300 frames and over 1 frame; the pipeline runs ~64 M
+# instructions per frame. Regenerate the `files` table with
+#
+#     scripts/accel_inventory.py hot cg-300.out cg-1.out 300
+#
+# Costs are by source file after inlining: code inlined from the standard
+# library (iterator adapters, slice indexing; ~15 M per frame) counts under
+# the library's files, not the caller's, so the list undercounts the files
+# that lean on them.
+
+# 0.5 M instructions is ~0.8% of a frame.
+threshold = 0.5
+
+[waived]
+"calibration/src/lens/mod.rs" = "lens projection and its Jacobian, inlined into the PnP normal equations and cost (calibration.pnp); it is vectorized with those ops, not as an op of its own"
+"calibration/src/camera/mod.rs" = "camera-point projection, inlined into the PnP normal equations and cost (calibration.pnp) like the lens model"
+"estimation/src/solver.rs" = "the mapper's sparse Levenberg-Marquardt solve (Schur complement, block Cholesky); no op covers it yet"
+
+[files]
+"motion/src/flow/lucas_kanade/scalar.rs" = 18.24
+"features/src/response/mod.rs" = 4.22
+"motion/src/flow/lucas_kanade/mod.rs" = 4.11
+"mapping/src/guided.rs" = 3.41
+"calibration/src/pnp/mod.rs" = 2.28
+"calibration/src/lens/mod.rs" = 1.54
+"estimation/src/solver.rs" = 1.50
+"contour/src/run_outer_contours.rs" = 0.73
+"calibration/src/camera/mod.rs" = 0.73
+"mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs" = 0.59
+"mapping/src/mapper.rs" = 0.36
+"estimation/src/linalg/kernels.rs" = 0.26
+"aruco/src/detect/luma_plane.rs" = 0.25
+"estimation/src/factors.rs" = 0.24
+"features/src/image.rs" = 0.21
+"features/src/pyramid/mod.rs" = 0.20
+"calibration/src/residuals/mod.rs" = 0.17
+"mask/src/threshold/baseline/adaptive_mean/impl_parts/packed_luma_rows.rs" = 0.14
+"features/src/gftt.rs" = 0.13
+"mask/src/types/runs.rs" = 0.11
