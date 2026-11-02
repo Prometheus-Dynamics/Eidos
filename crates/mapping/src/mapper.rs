@@ -1811,6 +1811,21 @@ const LONE_HOLD_POINTS: usize = 4;
 /// is held when the frame's pose fits worse than this (px rms): the point or
 /// two that pulled it off the tag's corners decided the branch.
 const LONE_HOLD_RMS_PX: f64 = 1.5;
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: whether the `LONE_HOLD_RMS_PX` hold is on (it always is
+    /// outside tests).
+    static LONE_RMS_HOLD: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Whether a lone tag fitting worse than `LONE_HOLD_RMS_PX` is held.
+fn lone_rms_hold() -> bool {
+    #[cfg(test)]
+    return LONE_RMS_HOLD.with(std::cell::Cell::get);
+    #[cfg(not(test))]
+    true
+}
 /// A frame with one mapped tag in view and fewer kept map points than this
 /// has its pose fused with the last live pose.
 const FUSE_POINTS: usize = 15;
@@ -4333,7 +4348,7 @@ impl LiveMapper {
             && tags_in_view.len() == 1
             && solved.is_some_and(|(_, rms, used)| {
                 used < LONE_HOLD_POINTS
-                    && (rms > LONE_HOLD_RMS_PX
+                    && ((rms > LONE_HOLD_RMS_PX && lone_rms_hold())
                         || sightings
                             .iter()
                             .filter(|s| tags.contains_key(&s.id))
@@ -7928,5 +7943,225 @@ mod stream_tests {
         v.insert(2, 2);
         v.retain_old(|f| f != 0);
         assert_eq!(v.keys().take(3).collect::<Vec<_>>(), [2, 5, 10]);
+    }
+}
+
+#[cfg(test)]
+mod lone_hold_tests {
+    use super::*;
+    use eidos_aruco::{
+        ArucoDetection2d, ArucoDetections, ArucoQuad, PointF, PointI, RefinedCorners, RefinedQuad,
+        ValidatedDetections,
+    };
+    use eidos_calibration::{
+        CameraIntrinsics, DistortionCoefficients, LensModel, PnpRefineConfig, solve_square_pnp,
+    };
+    use eidos_detectors::aruco::TrackedTagOutput;
+
+    const SIDE: f64 = 0.2;
+
+    fn camera() -> CameraCalibration {
+        CameraCalibration {
+            intrinsics: CameraIntrinsics {
+                fx: 500.0,
+                fy: 500.0,
+                cx: 320.0,
+                cy: 240.0,
+                skew: 0.0,
+            },
+            distortion: DistortionCoefficients::default(),
+            undistort_iters: 20,
+            lens_model: LensModel::Pinhole,
+        }
+    }
+
+    /// The tag's corners seen through `camera_from_tag` (rotation rows, translation).
+    fn project(r: &[[f64; 3]; 3], t: [f64; 3]) -> [PointF; 4] {
+        let i = camera().intrinsics;
+        square_object_corners(SIDE).map(|c| {
+            let p = [0, 1, 2].map(|k| r[k][0] * c.x + r[k][1] * c.y + r[k][2] * c.z + t[k]);
+            PointF {
+                x: (i.fx * p[0] / p[2] + i.cx) as f32,
+                y: (i.fy * p[1] / p[2] + i.cy) as f32,
+            }
+        })
+    }
+
+    /// The camera `d` metres from the tag, turned `phi` about the vertical so it
+    /// looks at the tag's centre: (camera_from_tag rotation, translation, centre).
+    fn truth(phi: f64, d: f64) -> ([[f64; 3]; 3], [f64; 3], [f64; 3]) {
+        let (s, c) = phi.sin_cos();
+        let r = [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]];
+        let centre = [d * s, 0.0, -d * c];
+        let t = [0, 1, 2].map(|k| -(0..3).map(|j| r[k][j] * centre[j]).sum::<f64>());
+        (r, t, centre)
+    }
+
+    fn tag_output(corners: [PointF; 4]) -> TrackedTagOutput {
+        let quad = corners.map(|p| PointI {
+            x: p.x.round() as i32,
+            y: p.y.round() as i32,
+        });
+        TrackedTagOutput {
+            validated: ValidatedDetections {
+                kept: ArucoDetections {
+                    items: vec![ArucoDetection2d {
+                        id: 7,
+                        rotation: 0,
+                        hamming_distance: 0,
+                        quad: ArucoQuad { corners: quad },
+                    }],
+                },
+                rejected: Vec::new(),
+            },
+            corners: RefinedCorners::default(),
+            refined: RefinedCorners {
+                items: vec![RefinedQuad {
+                    corners,
+                    refined: true,
+                }],
+            },
+        }
+    }
+
+    /// The bad frames' corners: the other branch of the tag's planar pose pair,
+    /// out of square by 3.5 px a corner so that no pose fits them within
+    /// `LONE_HOLD_RMS_PX`.
+    fn wrong_branch(r: &[[f64; 3]; 3], t: [f64; 3]) -> [PointF; 4] {
+        let seen = project(r, t).map(|p| PixelCoordinate {
+            u: f64::from(p.x),
+            v: f64::from(p.y),
+        });
+        let sol = solve_square_pnp(&seen, SIDE, &camera(), PnpRefineConfig::default())
+            .expect("the tag solves");
+        let other = std::iter::once(sol.best)
+            .chain(sol.alternative)
+            .max_by(|a, b| {
+                let tilt = |c: &eidos_calibration::PoseCandidate| {
+                    (c.camera_from_object.rotation.m[0][2] - r[0][2]).abs()
+                };
+                tilt(a).total_cmp(&tilt(b))
+            })
+            .expect("a candidate");
+        let tr = other.camera_from_object.translation;
+        let mut corners = project(&other.camera_from_object.rotation.m, [tr.x, tr.y, tr.z]);
+        for (n, (dx, dy)) in [(3.5, 3.5), (3.5, -3.5), (-3.5, -3.5), (-3.5, 3.5)]
+            .into_iter()
+            .enumerate()
+        {
+            corners[n].x += dx;
+            corners[n].y += dy;
+        }
+        corners
+    }
+
+    /// One bad frame (60..64): the committed pose's error and the weak
+    /// output's error, in cm, and the tracking state.
+    #[derive(Debug)]
+    struct BadFrame {
+        posed_cm: Option<f64>,
+        weak_cm: Option<f64>,
+        state: TrackingState,
+    }
+
+    /// The run's bad frames, then the worst committed error after them (cm)
+    /// and how many frames after them were committed.
+    struct Run {
+        bad: Vec<BadFrame>,
+        after_worst_cm: f64,
+        after_posed: usize,
+    }
+
+    fn run(hold: bool) -> Run {
+        LONE_RMS_HOLD.with(|c| c.set(hold));
+        let mut mapper = LiveMapper::new(
+            MapperConfig::new(SIDE, 640, 480),
+            CameraSetup::Known(camera()),
+        );
+        let pixels = vec![0u8; 640 * 480];
+        let err = |t: &Translation3, c: &[f64; 3]| {
+            ((t.x - c[0]).powi(2) + (t.y - c[1]).powi(2) + (t.z - c[2]).powi(2)).sqrt() * 100.0
+        };
+        let mut run = Run {
+            bad: Vec::new(),
+            after_worst_cm: 0.0,
+            after_posed: 0,
+        };
+        for k in 0..120usize {
+            let (r, t, centre) = truth((20.0 + 0.3 * k as f64).to_radians(), 2.0);
+            let corners = if (60..64).contains(&k) {
+                wrong_branch(&r, t)
+            } else {
+                project(&r, t)
+            };
+            let tags = tag_output(corners);
+            let out = mapper
+                .process(
+                    FrameInput::new(
+                        k as i64 * 33_333_333,
+                        BorrowedLuma::grey(&pixels, 640, 480, 640).expect("grey view"),
+                    )
+                    .with_tags(&tags),
+                )
+                .expect("a valid frame");
+            let posed_cm = out
+                .pose
+                .as_ref()
+                .map(|p| err(&p.reference_from_camera.translation, &centre));
+            if (60..64).contains(&k) {
+                run.bad.push(BadFrame {
+                    posed_cm,
+                    weak_cm: out
+                        .weak
+                        .as_ref()
+                        .map(|w| err(&w.reference_from_camera.translation, &centre)),
+                    state: out.status.state,
+                });
+            } else if k >= 64 {
+                run.after_posed += usize::from(posed_cm.is_some());
+                run.after_worst_cm = run.after_worst_cm.max(posed_cm.unwrap_or(0.0));
+            }
+        }
+        LONE_RMS_HOLD.with(|c| c.set(true));
+        run
+    }
+
+    /// A lone 40 px tag whose corners give the wrong branch of its pose pair
+    /// and fit no pose within `LONE_HOLD_RMS_PX`, on no map points (the frames
+    /// are blank): held, output as weak, and the track coasts; without the
+    /// hold the same frames commit the wrong branch about 70 cm off.
+    #[test]
+    fn a_lone_tag_fitting_badly_on_few_points_is_held() {
+        let held = run(true);
+        let open = run(false);
+        // The first two bad frames are a jump the mapper does not confirm
+        // either way; the hold decides the rest.
+        assert!(
+            held.bad.iter().all(|f| f.posed_cm.is_none()),
+            "{:?}",
+            held.bad
+        );
+        assert!(
+            held.bad[2..]
+                .iter()
+                .all(|f| f.weak_cm.is_some() && f.state == TrackingState::Coasting),
+            "{:?}",
+            held.bad
+        );
+        assert!(
+            open.bad[2..]
+                .iter()
+                .all(|f| f.posed_cm.is_some_and(|e| e > 30.0)),
+            "without the hold the wrong branch commits: {:?}",
+            open.bad
+        );
+        // The track resumes on the clean frames either way.
+        assert!(held.after_posed > 40, "{} frames after", held.after_posed);
+        assert!(
+            held.after_worst_cm < 1.0 && open.after_worst_cm < 1.0,
+            "{} {}",
+            held.after_worst_cm,
+            open.after_worst_cm
+        );
     }
 }
