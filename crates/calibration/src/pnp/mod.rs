@@ -33,6 +33,8 @@ use crate::{
 use eidos_core::prelude::*;
 
 mod general;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 
 pub use general::{
     P3pSolutions, PnpMethod, PnpRansacConfig, PnpRansacResult, PnpRansacSample, PnpSolver, epnp,
@@ -736,36 +738,31 @@ fn normal_equations(
     loss: RobustLoss,
     weights: Option<&[f64]>,
 ) -> Option<([[f64; 6]; 6], [f64; 6])> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if rvv::available() {
+        return normal_equations_rvv(object, image, calibration, pose, loss, weights);
+    }
+    normal_equations_scalar(object, image, calibration, pose, loss, weights)
+}
+
+/// [`normal_equations`] point by point in scalar code.
+fn normal_equations_scalar(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+    weights: Option<&[f64]>,
+) -> Option<([[f64; 6]; 6], [f64; 6])> {
     let mut normal = [[0.0f64; 6]; 6];
     let mut gradient = [0.0f64; 6];
     for (n, (o, i)) in object.iter().zip(image).enumerate() {
-        let rotated = mat_vec(pose.rotation.m, [o.x, o.y, o.z]);
-        let camera = Point3 {
-            x: rotated[0] + pose.translation.x,
-            y: rotated[1] + pose.translation.y,
-            z: rotated[2] + pose.translation.z,
-        };
-        let (pixel, jp) = project_camera_point_with_jacobian(camera, calibration)?;
-        let r = [i.u - pixel.u, i.v - pixel.v];
-        let weight = weights.map_or(1.0, |w| w[n])
-            * robust_loss_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), loss);
-        // d camera / d omega = -[R X]x, so column k is e_k x (R X).
-        let q = rotated;
-        let d_rot = [[0.0, q[2], -q[1]], [-q[2], 0.0, q[0]], [q[1], -q[0], 0.0]];
-        let mut jac = [[0.0f64; 6]; 2];
-        for row in 0..2 {
-            for k in 0..3 {
-                // Column k of d camera / d omega is (d_rot[0][k], d_rot[1][k], d_rot[2][k]).
-                jac[row][k] =
-                    jp[row][0] * d_rot[0][k] + jp[row][1] * d_rot[1][k] + jp[row][2] * d_rot[2][k];
-                jac[row][3 + k] = jp[row][k];
-            }
-        }
+        let (jac, weight) = point_rows(o, i, calibration, pose, loss, weights, n)?;
         for a in 0..6 {
             for b in a..6 {
                 normal[a][b] += weight * (jac[0][a] * jac[0][b] + jac[1][a] * jac[1][b]);
             }
-            gradient[a] += weight * (jac[0][a] * r[0] + jac[1][a] * r[1]);
+            gradient[a] += weight * (jac[0][a] * jac[0][6] + jac[1][a] * jac[1][6]);
         }
     }
     for a in 0..6 {
@@ -774,6 +771,79 @@ fn normal_equations(
         }
     }
     Some((normal, gradient))
+}
+
+/// [`normal_equations`] with the 27 sums in RVV lanes (`rvv::accumulate`):
+/// each entry takes the scalar entry's operations in the scalar order, so
+/// the result is the scalar one bit for bit.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+fn normal_equations_rvv(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+    weights: Option<&[f64]>,
+) -> Option<([[f64; 6]; 6], [f64; 6])> {
+    let mut sums = [0.0f64; rvv::ENTRIES];
+    for (n, (o, i)) in object.iter().zip(image).enumerate() {
+        let (jac, weight) = point_rows(o, i, calibration, pose, loss, weights, n)?;
+        rvv::accumulate(&mut sums, &jac[0], &jac[1], weight);
+    }
+    let mut normal = [[0.0f64; 6]; 6];
+    let mut gradient = [0.0f64; 6];
+    let mut entry = 0;
+    for a in 0..6 {
+        for b in a..6 {
+            normal[a][b] = sums[entry];
+            normal[b][a] = sums[entry];
+            entry += 1;
+        }
+    }
+    for g in &mut gradient {
+        *g = sums[entry];
+        entry += 1;
+    }
+    Some((normal, gradient))
+}
+
+/// Point `n`'s two pixel-residual Jacobian rows over the rotation increment
+/// and translation, each with its residual in column 6 (column 7 is zero),
+/// and its robust weight; `None` when the point does not project.
+#[inline(always)]
+fn point_rows(
+    o: &Point3,
+    i: &PixelCoordinate,
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+    weights: Option<&[f64]>,
+    n: usize,
+) -> Option<([[f64; 8]; 2], f64)> {
+    let rotated = mat_vec(pose.rotation.m, [o.x, o.y, o.z]);
+    let camera = Point3 {
+        x: rotated[0] + pose.translation.x,
+        y: rotated[1] + pose.translation.y,
+        z: rotated[2] + pose.translation.z,
+    };
+    let (pixel, jp) = project_camera_point_with_jacobian(camera, calibration)?;
+    let r = [i.u - pixel.u, i.v - pixel.v];
+    let weight = weights.map_or(1.0, |w| w[n])
+        * robust_loss_weight((r[0] * r[0] + r[1] * r[1]).sqrt(), loss);
+    // d camera / d omega = -[R X]x, so column k is e_k x (R X).
+    let q = rotated;
+    let d_rot = [[0.0, q[2], -q[1]], [-q[2], 0.0, q[0]], [q[1], -q[0], 0.0]];
+    let mut jac = [[0.0f64; 8]; 2];
+    for row in 0..2 {
+        for k in 0..3 {
+            // Column k of d camera / d omega is (d_rot[0][k], d_rot[1][k], d_rot[2][k]).
+            jac[row][k] =
+                jp[row][0] * d_rot[0][k] + jp[row][1] * d_rot[1][k] + jp[row][2] * d_rot[2][k];
+            jac[row][3 + k] = jp[row][k];
+        }
+        jac[row][6] = r[row];
+    }
+    Some((jac, weight))
 }
 
 fn apply_step(pose: &Se3Transform, step: &[f64; 6]) -> Se3Transform {

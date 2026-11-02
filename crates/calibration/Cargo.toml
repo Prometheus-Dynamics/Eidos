@@ -10,6 +10,8 @@ description = "Calibration, projection, and localization primitives for Eidos."
 
 [dependencies]
 eidos-core.workspace = true
+# RVV detection (`eidos_frame::rvv`) for the `rvv` kernels only.
+eidos-frame = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
 
@@ -21,6 +23,29 @@ daedalus-accel.workspace = true
 default = ["std"]
 std = ["eidos-core/std"]
 serde = ["std", "dep:serde", "dep:serde_json"]
+# RVV 1.0 kernels on riscv64 (the V bit read at run time; scalar without it).
+rvv = ["dep:eidos-frame", "eidos-frame/rvv"]
 
-[lints]
-workspace = true
+# The workspace lints, with `unsafe_code` denied rather than forbidden so the
+# RVV kernels can allow it.
+[lints.rust]
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+unused_lifetimes = "deny"
+unused_attributes = "deny"
+
+[lints.clippy]
+# Row kernels pass explicit plane/stride operands and use indexed loops
+# whose linked code is audited; keep those shapes.
+too_many_arguments = "allow"
+needless_range_loop = "allow"
+# Zero-guarded divisions read more clearly than `checked_div` chains.
+manual_checked_ops = "allow"
+# Pixel and lane loops walk `chunks_exact` slices whose codegen is audited;
+# `as_chunks` arrays (the clippy 1.99 suggestion) would change those shapes.
+chunks_exact_to_as_chunks = "allow"
+dbg_macro = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
+todo = "deny"
+unimplemented = "deny"

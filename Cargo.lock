@@ -649,6 +649,7 @@ version = "1.0.1-dev"
 dependencies = [
  "daedalus-accel 3.0.1-dev (git+https://github.com/Prometheus-Dynamics/Daedalus.git?rev=03cb4a8)",
  "eidos-core",
+ "eidos-frame",
  "serde",
  "serde_json",
 ]

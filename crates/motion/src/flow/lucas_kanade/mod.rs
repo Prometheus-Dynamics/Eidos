@@ -1345,7 +1345,7 @@ fn prefetch(p: *const u8) {
         core::arch::asm!(
             "ori x0, {0}, 1",
             in(reg) p,
-            options(nostack, preserves_flags, nomem)
+            options(nostack, preserves_flags, readonly)
         );
     }
 }
