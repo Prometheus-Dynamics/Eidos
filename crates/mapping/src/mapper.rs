@@ -2372,15 +2372,74 @@ struct FrontEnd {
     boot_chains: Vec<Vec<BootSample>>,
 }
 
+/// Values by frame, sorted by frame in one vector: the frames a `FrameVec`
+/// keeps past its window (the keyframes'), which arrive in frame order. A
+/// `BTreeMap` here held its nodes about half full, so it cost about twice the
+/// values (measured on the long input).
+#[derive(Clone)]
+struct SortedFrames<T> {
+    items: Vec<(usize, T)>,
+}
+
+impl<T> Default for SortedFrames<T> {
+    fn default() -> Self {
+        Self { items: Vec::new() }
+    }
+}
+
+impl<T> SortedFrames<T> {
+    fn get(&self, f: &usize) -> Option<&T> {
+        self.items
+            .binary_search_by_key(f, |(k, _)| *k)
+            .ok()
+            .map(|i| &self.items[i].1)
+    }
+
+    fn insert(&mut self, f: usize, value: T) {
+        match self.items.binary_search_by_key(&f, |(k, _)| *k) {
+            Ok(i) => self.items[i].1 = value,
+            Err(i) => self.items.insert(i, (f, value)),
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    fn keys(&self) -> impl Iterator<Item = usize> + '_ {
+        self.items.iter().map(|(k, _)| *k)
+    }
+
+    /// The values of frames `lo..=hi`, ascending.
+    fn range_mut(&mut self, lo: usize, hi: usize) -> impl Iterator<Item = (&usize, &mut T)> {
+        let a = self.items.partition_point(|(k, _)| *k < lo);
+        let b = self.items.partition_point(|(k, _)| *k <= hi);
+        self.items[a..b.max(a)].iter_mut().map(|(k, v)| (&*k, v))
+    }
+
+    fn retain(&mut self, mut keep: impl FnMut(usize) -> bool) {
+        self.items.retain(|(k, _)| keep(*k));
+    }
+}
+
+impl<T> IntoIterator for SortedFrames<T> {
+    type Item = (usize, T);
+    type IntoIter = std::vec::IntoIter<(usize, T)>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.items.into_iter()
+    }
+}
+
 /// Values by frame: the recent frames in a dense vector (frame `f` is slot
 /// `f - base`), so a map keeps one entry per frame without a `BTreeMap`'s
 /// node overhead, and the older frames that were kept (`retire`) in a sorted
-/// map, so the store stays as long as the window plus what is kept.
+/// vector ([`SortedFrames`]), so the store stays as long as the window plus what is kept.
 #[derive(Clone)]
 struct FrameVec<T> {
     base: usize,
     slots: VecDeque<Option<T>>,
-    old: BTreeMap<usize, T>,
+    old: SortedFrames<T>,
 }
 
 impl<T> Default for FrameVec<T> {
@@ -2388,7 +2447,7 @@ impl<T> Default for FrameVec<T> {
         Self {
             base: 0,
             slots: VecDeque::new(),
-            old: BTreeMap::new(),
+            old: SortedFrames::default(),
         }
     }
 }
@@ -2426,7 +2485,7 @@ impl<T> FrameVec<T> {
     /// The frames that hold a value, ascending.
     fn keys(&self) -> impl Iterator<Item = usize> + '_ {
         let base = self.base;
-        self.old.keys().copied().chain(
+        self.old.keys().chain(
             self.slots
                 .iter()
                 .enumerate()
@@ -2440,7 +2499,7 @@ impl<T> FrameVec<T> {
         let base = self.base;
         let (lo, hi) = (*range.start(), *range.end());
         let old = (lo < base && lo <= hi)
-            .then(|| self.old.range_mut(lo..=hi.min(base - 1)))
+            .then(|| self.old.range_mut(lo, hi.min(base - 1)))
             .into_iter()
             .flatten()
             .map(|(&f, v)| (f, v));
@@ -2455,7 +2514,7 @@ impl<T> FrameVec<T> {
     }
 
     /// Moves the frames before `before` out of the dense part: those `keep`
-    /// accepts go to the sorted map, the rest are dropped.
+    /// accepts go to the sorted vector, the rest are dropped.
     fn retire(&mut self, before: usize, mut keep: impl FnMut(usize) -> bool) {
         while self.base < before {
             let Some(slot) = self.slots.pop_front() else {
@@ -2472,8 +2531,8 @@ impl<T> FrameVec<T> {
     }
 
     /// Drops the kept older frames that `keep` no longer accepts.
-    fn retain_old(&mut self, mut keep: impl FnMut(usize) -> bool) {
-        self.old.retain(|&f, _| keep(f));
+    fn retain_old(&mut self, keep: impl FnMut(usize) -> bool) {
+        self.old.retain(keep);
     }
 }
 
@@ -2482,6 +2541,71 @@ impl<T> Index<&usize> for FrameVec<T> {
 
     fn index(&self, f: &usize) -> &T {
         self.get(f).expect("the frame has a value")
+    }
+}
+
+/// Pose covariances by frame: the recent frames' in full (a `FrameVec`), and
+/// those kept past it (the keyframes') packed as the upper triangle in `f32`,
+/// 84 bytes instead of 288. Only the sigmas output for old keyframes and the
+/// saved map read those, and `f32` keeps about seven digits of each entry.
+#[derive(Clone, Default)]
+struct CovStore {
+    recent: FrameVec<[[f64; 6]; 6]>,
+    old: SortedFrames<[f32; 21]>,
+}
+
+impl CovStore {
+    fn pack(c: &[[f64; 6]; 6]) -> [f32; 21] {
+        let mut out = [0.0f32; 21];
+        let mut k = 0;
+        for i in 0..6 {
+            for j in i..6 {
+                out[k] = c[i][j] as f32;
+                k += 1;
+            }
+        }
+        out
+    }
+
+    fn unpack(p: &[f32; 21]) -> [[f64; 6]; 6] {
+        let mut c = [[0.0; 6]; 6];
+        let mut k = 0;
+        for i in 0..6 {
+            for j in i..6 {
+                c[i][j] = f64::from(p[k]);
+                c[j][i] = c[i][j];
+                k += 1;
+            }
+        }
+        c
+    }
+
+    fn get(&self, f: &usize) -> Option<[[f64; 6]; 6]> {
+        if *f < self.recent.base {
+            self.old.get(f).map(Self::unpack)
+        } else {
+            self.recent.get(f).copied()
+        }
+    }
+
+    fn insert(&mut self, f: usize, value: [[f64; 6]; 6]) {
+        if f < self.recent.base {
+            self.old.insert(f, Self::pack(&value));
+        } else {
+            self.recent.insert(f, value);
+        }
+    }
+
+    fn len(&self) -> usize {
+        self.old.len() + self.recent.len()
+    }
+
+    /// As [`FrameVec::retire`]; the kept frames are packed.
+    fn retire(&mut self, before: usize, keep: impl FnMut(usize) -> bool) {
+        self.recent.retire(before, keep);
+        for (f, c) in std::mem::take(&mut self.recent.old) {
+            self.old.insert(f, Self::pack(&c));
+        }
     }
 }
 
@@ -2520,7 +2644,7 @@ struct MapState {
     ba_poses: Vec<(usize, PoseId)>,
     ba_points: Vec<Option<LandmarkId>>,
     solver: Solver,
-    cov_of: FrameVec<[[f64; 6]; 6]>,
+    cov_of: CovStore,
     /// Each placed tag's placement covariance, in the map frame (see
     /// [`TagRecord::covariance`]).
     tag_cov: BTreeMap<u32, [[f64; 6]; 6]>,
@@ -2761,7 +2885,7 @@ impl LiveMapper {
                 ba_poses: Vec::new(),
                 ba_points: Vec::new(),
                 solver: Solver::new(),
-                cov_of: FrameVec::default(),
+                cov_of: CovStore::default(),
                 tag_cov: BTreeMap::new(),
                 tag_excess: BTreeMap::new(),
                 walk: [[0.0; 6]; 6],
@@ -4936,7 +5060,7 @@ impl LiveMapper {
         dirty_poses.dedup();
         for &f in dirty_poses.iter() {
             if let Some(&pose) = poses.get(&f) {
-                let sigma = posed_sigma(&to_ref, &align, &pose, cov_of.get(&f));
+                let sigma = posed_sigma(&to_ref, &align, &pose, cov_of.get(&f).as_ref());
                 let keyframe = keyframes.binary_search(&f).is_ok();
                 delta.poses.push(PosedFrame {
                     frame: f,
@@ -5087,7 +5211,6 @@ impl LiveMapper {
             .map
             .cov_of
             .get(&l.frame)
-            .copied()
             .unwrap_or_else(unknown_covariance);
         let covariance = reference_covariance(&to_ref, &self.map.alignment_cov, &stored);
         let sigma = sigma_of_covariance(&covariance, &reference_from_camera.translation);
@@ -5283,11 +5406,7 @@ impl LiveMapper {
                 Some(FileKeyframe {
                     frame: frame as u64,
                     pose: *map.poses.get(&frame)?,
-                    covariance: map
-                        .cov_of
-                        .get(&frame)
-                        .copied()
-                        .unwrap_or_else(unknown_covariance),
+                    covariance: map.cov_of.get(&frame).unwrap_or_else(unknown_covariance),
                 })
             })
             .collect();
@@ -5335,7 +5454,7 @@ impl LiveMapper {
                     &to_ref,
                     &self.map.alignment_cov,
                     &pose,
-                    self.map.cov_of.get(&frame),
+                    self.map.cov_of.get(&frame).as_ref(),
                 ),
                 keyframe: true,
             })
@@ -5887,7 +6006,7 @@ fn commit_job(
         alignment_cov,
         frame,
         &pose,
-        cov_of.get(&frame),
+        cov_of.get(&frame).as_ref(),
         frame.is_multiple_of(KEYFRAME_EVERY),
     );
     // New tags: placed from six posed sightings at once. Each
