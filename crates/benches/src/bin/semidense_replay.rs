@@ -10,7 +10,7 @@
 //!     [--pattern 2] [--gradient 12] [--min-ncc 0.7] [--geometry 0.3]
 //!     [--photometry 1.0] [--converged 0.03] [--min-inlier 0.7] [--prior 5]
 //!     [--min-depth 0.3] [--max-depth 8] [--voxel 0.04] [--snap-every 5]
-//!     [--max-weight 16] [--min-weight 2] [--depth-weight 3]
+//!     [--max-weight 16] [--min-weight 2] [--depth-weight 3] [--depth-out DIR]
 //! ```
 //!
 //! Every posed frame refines the filter's seeds (`update`, a fixed pixel
@@ -19,6 +19,9 @@
 //! moved `M` metres from the reference. The previous reference's converged
 //! depth is fused into the volume at that moment, and its seeds carry into
 //! the new one. Per-frame cost is `update`'s time; fusion is timed apart.
+//! `--depth-out DIR` also writes each reference's converged depth as
+//! `DIR/NNNNNN.f32` (little-endian f32 z-depth, row-major, 0 where none),
+//! the layout of `synth_scene`'s ground-truth depth.
 
 use eidos_frame::BorrowedLuma;
 use std::collections::HashMap;
@@ -56,6 +59,8 @@ struct Args {
     snap_every: usize,
     /// Fusion weight `(M / depth)^2`, as in `dense_map_replay` (0: none).
     depth_weight: f32,
+    /// Directory for each reference's converged depth (empty: none).
+    depth_out: String,
     start: usize,
     end: usize,
     filter: SemiDenseConfig,
@@ -88,6 +93,7 @@ fn parse_args() -> Result<Args, BoxError> {
         min_weight: 2.0,
         snap_every: 5,
         depth_weight: 3.0,
+        depth_out: String::new(),
         start: 0,
         end: usize::MAX,
         filter,
@@ -108,6 +114,7 @@ fn parse_args() -> Result<Args, BoxError> {
             "--min-weight" => args.min_weight = value.parse()?,
             "--snap-every" => args.snap_every = value.parse()?,
             "--depth-weight" => args.depth_weight = value.parse()?,
+            "--depth-out" => args.depth_out = value.clone(),
             "--start" => args.start = value.parse()?,
             "--end" => args.end = value.parse()?,
             "--min-depth" => filter.min_depth = value.parse()?,
@@ -464,6 +471,10 @@ fn main() -> Result<(), BoxError> {
         let mut ages_here: Vec<f64> = Vec::new();
         let active = filter.active_count().max(1);
         let converged = depth.valid_count();
+        if !args.depth_out.is_empty() {
+            let bytes: Vec<u8> = depth.depth.iter().flat_map(|d| d.to_le_bytes()).collect();
+            std::fs::write(format!("{}/{:06}.f32", args.depth_out, key.frame), bytes)?;
+        }
         for &index in filter.active_indices() {
             let index = index as usize;
             if let (true, Some(age)) = (depth.depth[index] > 0.0, filter.seed_age(index)) {
