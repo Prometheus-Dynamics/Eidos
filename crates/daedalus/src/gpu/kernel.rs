@@ -57,9 +57,11 @@ impl ComputeKernel {
         let params = gpu.uniform(label, params_len);
         let slots = (0..slots)
             .map(|_| {
+                // 16 bytes: a binding holds one element of its array (up
+                // to a vec4) at least.
                 Ok(Slot {
-                    storage: gpu.persistent(label, 4)?,
-                    capacity: 4,
+                    storage: gpu.persistent(label, 16)?,
+                    capacity: 16,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -73,11 +75,12 @@ impl ComputeKernel {
             binds: Vec::new(),
             readbacks: Vec::new(),
         };
-        kernel.rebind(gpu);
+        kernel.rebind(gpu)?;
         Ok(kernel)
     }
 
-    fn rebind(&mut self, gpu: &GpuDevice) {
+    fn rebind(&mut self, gpu: &GpuDevice) -> Result<(), String> {
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         self.binds = self
             .pipelines
             .iter()
@@ -91,6 +94,10 @@ impl ComputeKernel {
                 gpu.bind_at(pipeline, &buffers)
             })
             .collect();
+        match super::device::block_on(scope.pop()) {
+            Some(error) => Err(format!("{}: {error}", self.label)),
+            None => Ok(()),
+        }
     }
 
     /// Sizes slot `slot` to at least `bytes` (its contents are lost when it
@@ -101,13 +108,13 @@ impl ComputeKernel {
         slot: usize,
         bytes: u64,
     ) -> Result<(), String> {
-        let bytes = bytes.max(4).next_multiple_of(4);
+        let bytes = bytes.max(16).next_multiple_of(4);
         if self.slots[slot].capacity < bytes {
             self.slots[slot] = Slot {
                 storage: gpu.persistent(self.label, bytes)?,
                 capacity: bytes,
             };
-            self.rebind(gpu);
+            self.rebind(gpu)?;
         }
         Ok(())
     }
@@ -148,6 +155,9 @@ impl ComputeKernel {
         let mut block = params.to_vec();
         block.resize(self.params_len as usize, 0);
         gpu.queue.write_buffer(&self.params, 0, &block);
+        // A validation error (a binding, a buffer too small) is returned
+        // rather than logged with an untouched output.
+        let scope = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -164,6 +174,9 @@ impl ComputeKernel {
             pass.dispatch_workgroups(x, y, 1);
         }
         gpu.queue.submit([encoder.finish()]);
+        if let Some(error) = super::device::block_on(scope.pop()) {
+            return Err(format!("{}: {error}", self.label));
+        }
         self.readbacks
             .resize_with(reads.len().max(self.readbacks.len()), Readback::new);
         for (readback, &(slot, len)) in self.readbacks.iter_mut().zip(reads) {

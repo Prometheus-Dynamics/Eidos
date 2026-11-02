@@ -11389,10 +11389,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Rvv,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.fill_planes",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/fill.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.depth.depth_consistency",
@@ -11535,10 +11536,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Rvv,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.semidense_depth",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/semidense.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.depth.stereo_block_matching",
@@ -11679,10 +11681,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Rvv,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.depth_downsample_remap",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/semidense.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
@@ -12371,6 +12374,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/grey_buffer.wgsl",
         reason: "dispatch or helper code of depth.sweep; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/image.wgsl",
+        reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/invert.wgsl",

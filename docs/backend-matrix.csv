@@ -599,7 +599,7 @@ eidos,eidos.depth.depth_downsample_remap,x86_avx2,gap,no kernel on this backend 
 eidos,eidos.depth.depth_downsample_remap,neon64,gap,no kernel on this backend yet,
 eidos,eidos.depth.depth_downsample_remap,neon32,gap,no kernel on this backend yet,
 eidos,eidos.depth.depth_downsample_remap,rvv,gap,no kernel on this backend yet,
-eidos,eidos.depth.depth_downsample_remap,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.depth.depth_downsample_remap,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.depth_downsample_remap,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.depth.depth_downsample_remap,wired,pass,,2 call site(s)
 eidos,eidos.depth.depth_temporal_filter,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -626,7 +626,7 @@ eidos,eidos.depth.fill_planes,neon32,gap,no kernel on this backend yet,
 eidos,eidos.depth.fill_planes,rvv,gap,no kernel on this backend yet,
 eidos,eidos.depth.fill_planes,rvv+zba,gap,could use zba; no kernel,
 eidos,eidos.depth.fill_planes,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.depth.fill_planes,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.depth.fill_planes,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.fill_planes,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.depth.fill_planes,wired,pass,,1 call site(s)
 eidos,eidos.depth.plane_sweep,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -653,7 +653,7 @@ eidos,eidos.depth.semidense_depth,x86_avx2,gap,no kernel on this backend yet,
 eidos,eidos.depth.semidense_depth,neon64,gap,no kernel on this backend yet,
 eidos,eidos.depth.semidense_depth,neon32,gap,no kernel on this backend yet,
 eidos,eidos.depth.semidense_depth,rvv,gap,no kernel on this backend yet,
-eidos,eidos.depth.semidense_depth,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.depth.semidense_depth,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.semidense_depth,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.depth.semidense_depth,wired,pass,,1 call site(s)
 eidos,eidos.depth.sgm_aggregate,scalar,pass,,x86_64-unknown-linux-gnu native

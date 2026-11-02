@@ -313,7 +313,7 @@ impl GpuDevice {
 
 /// Runs a wgpu future to its end on this thread (wgpu's native futures are
 /// ready when first polled).
-fn block_on<F: std::future::Future>(future: F) -> F::Output {
+pub(super) fn block_on<F: std::future::Future>(future: F) -> F::Output {
     let mut future = std::pin::pin!(future);
     let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
     loop {

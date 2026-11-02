@@ -15,12 +15,15 @@
 mod audit;
 mod consistency;
 mod device;
+mod fill;
 #[cfg(target_os = "linux")]
 mod frame_ref;
+mod image;
 pub(crate) mod invert;
 mod kernel;
 pub mod probe;
 mod readback;
+mod semidense;
 mod sweep;
 mod temporal;
 mod tsdf;
@@ -29,8 +32,11 @@ pub(crate) use audit::mark_warm;
 pub use audit::{copy_report, creates, creates_after_warm, reset as reset_audit};
 pub use consistency::{CONSISTENCY_MAX_OTHERS, GpuConsistency};
 pub use device::{GpuClass, GpuDevice};
+pub use fill::{FILL_MAX_VIEWS, GpuPlaneFill};
+pub use image::GpuDepthImage;
 pub use invert::GpuInvert;
 pub use readback::{ReadState, Readback};
+pub use semidense::{GpuSemiDense, SEMIDENSE_MAX_PIXELS};
 pub use sweep::{
     BoxKernel, GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, SweepForm, SweepPoll,
 };

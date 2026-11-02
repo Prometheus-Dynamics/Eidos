@@ -25,7 +25,8 @@ use eidos_calibration::{
 };
 use eidos_depth::{
     CoarseToFine, ConsistencyConfig, ConsistencyFilter, DepthFilter, DepthFilterConfig, DepthMap,
-    FamilyCombine, PlaneSweep, PlaneSweepConfig, PosedDepth, SgmPaths, SweepView,
+    FamilyCombine, PlaneFill, PlaneFillConfig, PlaneSweep, PlaneSweepConfig, PosedDepth,
+    SemiDenseConfig, SemiDenseFilter, SgmPaths, SweepView, UpdateReport,
 };
 use eidos_frame::BorrowedLuma;
 use eidos_reconstruction::{
@@ -54,6 +55,10 @@ enum Tolerance {
         close: f64,
         max_abs: f64,
     },
+    /// Depth maps: of the pixels with depth in either map, at least
+    /// `fraction` have depth in both within `inverse_step` in inverse depth.
+    #[allow(dead_code)]
+    DepthAgree { inverse_step: f64, fraction: f64 },
 }
 
 /// An op's output, as the tolerance compares it.
@@ -98,6 +103,29 @@ fn check(tolerance: Tolerance, reference: &Output, got: &Output) -> Result<Strin
             Err(detail)
         };
     }
+    if let Tolerance::DepthAgree {
+        inverse_step,
+        fraction,
+    } = tolerance
+    {
+        let either = a
+            .iter()
+            .zip(&b)
+            .filter(|&(&x, &y)| x > 0.0 || y > 0.0)
+            .count();
+        let within = a
+            .iter()
+            .zip(&b)
+            .filter(|&(&x, &y)| x > 0.0 && y > 0.0 && (1.0 / x - 1.0 / y).abs() <= inverse_step)
+            .count();
+        let got = within as f64 / either.max(1) as f64;
+        let detail = format!("{within} of {either} pixels with depth agree ({got:.4})");
+        return if either > 0 && got >= fraction {
+            Ok(detail)
+        } else {
+            Err(detail)
+        };
+    }
     if let Tolerance::MostlyEqual {
         fraction,
         close,
@@ -133,7 +161,9 @@ fn check(tolerance: Tolerance, reference: &Output, got: &Output) -> Result<Strin
     let limit = match tolerance {
         Tolerance::Exact => 0.0,
         Tolerance::MaxAbs(limit) => limit,
-        Tolerance::DepthWithin { .. } | Tolerance::MostlyEqual { .. } => {
+        Tolerance::DepthWithin { .. }
+        | Tolerance::MostlyEqual { .. }
+        | Tolerance::DepthAgree { .. } => {
             unreachable!("handled above")
         }
     };
@@ -767,6 +797,292 @@ fn temporal_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Outpu
     temporal_output(&out)
 }
 
+/// `downsample_half`'s output (empty where the image is too small to halve).
+fn halve_cpu(input: &Input) -> Output {
+    let src = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("view");
+    let mut out = Vec::new();
+    if eidos_depth::downsample_half(src, &mut out).is_err() {
+        out.clear();
+    }
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn halve_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let src = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("view");
+    let mut out = Vec::new();
+    let mut image = eidos_daedalus::gpu::GpuDepthImage::new(device).expect("kernel");
+    if image.downsample_half(device, src, &mut out).is_err() {
+        out.clear();
+    }
+    Output::Bytes(out)
+}
+
+/// A remap over `input`: a smooth warp (scale, shear and a ripple) whose
+/// points run past every edge of the source, plus exact pixel centres and
+/// edges in the first row.
+fn remap_map(input: &Input) -> eidos_calibration::UndistortRemap {
+    let (w, h) = (input.width, input.height);
+    let (ow, oh) = (w + 7, h + 3);
+    let mut points = Vec::with_capacity(ow * oh);
+    for v in 0..oh {
+        for u in 0..ow {
+            let (uf, vf) = (u as f32, v as f32);
+            points.push(if v == 0 {
+                [(u % (w + 2)) as f32 * 0.5 - 0.5, 0.0]
+            } else {
+                [
+                    1.03 * uf - 0.11 * vf - 3.0 + 2.0 * (vf / 17.0).sin(),
+                    0.97 * vf + 0.07 * uf - 1.5 + 1.5 * (uf / 13.0).cos(),
+                ]
+            });
+        }
+    }
+    eidos_calibration::UndistortRemap {
+        width: ow as u32,
+        height: oh as u32,
+        new_intrinsics: CameraIntrinsics {
+            fx: 1.0,
+            fy: 1.0,
+            cx: 0.0,
+            cy: 0.0,
+            skew: 0.0,
+        },
+        points,
+    }
+}
+
+fn remap_cpu(input: &Input) -> Output {
+    let src = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("view");
+    let mut out = Vec::new();
+    eidos_depth::remap_bilinear(src, &remap_map(input), 17, &mut out);
+    Output::Bytes(out)
+}
+
+#[cfg(feature = "gpu")]
+fn remap_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let src = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("view");
+    let mut out = Vec::new();
+    eidos_daedalus::gpu::GpuDepthImage::new(device)
+        .expect("kernel")
+        .remap_bilinear(device, src, &remap_map(input), 17, &mut out)
+        .expect("remap");
+    Output::Bytes(out)
+}
+
+/// The plane fill's scene: a tilted plane (`z = 2 + 0.2 x` in the
+/// reference frame) with value-noise texture, except three blank (grey 128)
+/// patches: two large ones 6 cm apart (about a band at this scale, so the
+/// second's band reaches the first's fill) and one below the minimum
+/// region. The reference's depth is the plane's with a 1/8 hash speckle of
+/// +-0.6 %, and none on the patches. Returns the images (reference first),
+/// their poses and the depth map.
+fn fill_scene(input: &Input) -> (Vec<Vec<u8>>, Vec<Se3Transform>, DepthMap) {
+    let calibration = input.calibration.as_ref().expect("calibration");
+    let (w, h) = (input.width, input.height);
+    let blank = |x: f64, y: f64| {
+        (-0.30..=-0.05).contains(&x) && (-0.20..=0.20).contains(&y)
+            || (0.01..=0.30).contains(&x) && (-0.20..=0.05).contains(&y)
+            || (0.34..=0.37).contains(&x) && (0.10..=0.13).contains(&y)
+    };
+    let mut poses = Vec::new();
+    let mut images = Vec::new();
+    let mut map = DepthMap::new();
+    map.reset(w, h);
+    for (v, tx) in [0.0, -0.08, 0.08].into_iter().enumerate() {
+        let mut pose = input.poses[0];
+        pose.translation.x = tx;
+        poses.push(pose);
+        let mut img = vec![0u8; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let Some(r) = eidos_calibration::unproject_pixel(
+                    eidos_calibration::PixelCoordinate {
+                        u: x as f64,
+                        v: y as f64,
+                    },
+                    calibration,
+                ) else {
+                    continue;
+                };
+                let t = (2.0 + 0.2 * tx) / (1.0 - 0.2 * r.x);
+                let (wx, wy) = (tx + r.x * t, r.y * t);
+                let i = y * w + x;
+                img[i] = if blank(wx, wy) {
+                    128
+                } else {
+                    (texture(wx * 300.0, wy * 300.0) * 0.8 + 40.0) as u8
+                };
+                if v == 0 && !blank(wx, wy) {
+                    let hash = (i as u32).wrapping_mul(0x85EB_CA77) >> 29;
+                    let noise = match hash {
+                        0 => 1.006,
+                        1 => 0.994,
+                        _ => 1.0,
+                    };
+                    map.depth[i] = (t * noise) as f32;
+                    map.confidence[i] = 0.5;
+                    map.views[i] = 2;
+                }
+            }
+        }
+        images.push(img);
+    }
+    (images, poses, map)
+}
+
+/// The fill's output: its depth map, then its confidences.
+fn fill_output(map: &DepthMap) -> Output {
+    let mut out = map.depth.clone();
+    out.extend_from_slice(&map.confidence);
+    Output::Floats(out)
+}
+
+fn fill_cpu(input: &Input) -> Output {
+    let calibration = input.calibration.as_ref().expect("calibration");
+    let (w, h) = (input.width, input.height);
+    let (images, poses, mut map) = fill_scene(input);
+    let views: Vec<SweepView<'_>> = images
+        .iter()
+        .zip(&poses)
+        .map(|(img, &pose)| SweepView {
+            image: BorrowedLuma::tight_grey(img, w, h).expect("view"),
+            reference_from_camera: pose,
+        })
+        .collect();
+    let report = PlaneFill::new(PlaneFillConfig::default())
+        .fill(calibration, views[0], &views[1..], (0.3, 8.0), &mut map)
+        .expect("fill");
+    // The case fills planes, not nothing.
+    assert!(report.planes >= 2, "{report:?}");
+    fill_output(&map)
+}
+
+#[cfg(feature = "gpu")]
+fn fill_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let calibration = input.calibration.as_ref().expect("calibration");
+    let (w, h) = (input.width, input.height);
+    let (images, poses, mut map) = fill_scene(input);
+    let views: Vec<SweepView<'_>> = images
+        .iter()
+        .zip(&poses)
+        .map(|(img, &pose)| SweepView {
+            image: BorrowedLuma::tight_grey(img, w, h).expect("view"),
+            reference_from_camera: pose,
+        })
+        .collect();
+    eidos_daedalus::gpu::GpuPlaneFill::new(device, PlaneFillConfig::default())
+        .expect("kernel")
+        .fill(
+            device,
+            calibration,
+            views[0],
+            &views[1..],
+            (0.3, 8.0),
+            &mut map,
+        )
+        .expect("fill");
+    fill_output(&map)
+}
+
+/// The semi-dense filter's frames over the scene: the reference at its
+/// pose, eight updates alternating the two other views, then the right view
+/// as a new reference (carrying the seeds) and six updates alternating the
+/// reference and the left view. Each step: (is a reference, image, pose).
+fn semidense_steps(input: &Input) -> Vec<(bool, &[u8], Se3Transform)> {
+    let (grey, left, right) = (&input.grey[..], &input.others[0][..], &input.others[1][..]);
+    let (p0, pl, pr) = (input.poses[0], input.poses[1], input.poses[2]);
+    let mut steps = vec![(true, grey, p0)];
+    for k in 0..8 {
+        steps.push(if k % 2 == 0 {
+            (false, left, pl)
+        } else {
+            (false, right, pr)
+        });
+    }
+    steps.push((true, right, pr));
+    for k in 0..6 {
+        steps.push(if k % 2 == 0 {
+            (false, grey, p0)
+        } else {
+            (false, left, pl)
+        });
+    }
+    steps
+}
+
+/// The filter's settings: a budget below the active count, so the round
+/// robin wraps.
+fn semidense_config() -> SemiDenseConfig {
+    SemiDenseConfig {
+        max_pixels: 1500,
+        ..SemiDenseConfig::default()
+    }
+}
+
+/// The filter's output: converged depth, confidence, views and deviation,
+/// then the update reports.
+fn semidense_output(map: &DepthMap, deviation: &[f32], reports: &[UpdateReport]) -> Output {
+    let mut out = map.depth.clone();
+    out.extend_from_slice(&map.confidence);
+    out.extend(map.views.iter().map(|&v| f32::from(v)));
+    out.extend_from_slice(deviation);
+    for r in reports {
+        out.extend([r.refined as f32, r.matched as f32]);
+    }
+    Output::Floats(out)
+}
+
+fn semidense_cpu(input: &Input) -> Output {
+    let calibration = input.calibration.as_ref().expect("calibration");
+    let (w, h) = (input.width, input.height);
+    let mut filter = SemiDenseFilter::new(semidense_config());
+    let mut reports = Vec::new();
+    for (reference, image, pose) in semidense_steps(input) {
+        let image = BorrowedLuma::tight_grey(image, w, h).expect("view");
+        if reference {
+            filter
+                .set_reference(calibration, image, pose)
+                .expect("reference");
+        } else {
+            reports.push(filter.update(calibration, image, pose).expect("update"));
+        }
+    }
+    let (mut map, mut deviation) = (DepthMap::new(), Vec::new());
+    filter.converged(&mut map, &mut deviation);
+    // The case holds converged seeds.
+    assert!(map.valid_count() > 200, "{} converged", map.valid_count());
+    semidense_output(&map, &deviation, &reports)
+}
+
+#[cfg(feature = "gpu")]
+fn semidense_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let calibration = input.calibration.as_ref().expect("calibration");
+    let (w, h) = (input.width, input.height);
+    let mut filter =
+        eidos_daedalus::gpu::GpuSemiDense::new(device, semidense_config()).expect("kernel");
+    let mut reports = Vec::new();
+    for (reference, image, pose) in semidense_steps(input) {
+        let image = BorrowedLuma::tight_grey(image, w, h).expect("view");
+        if reference {
+            filter
+                .set_reference(device, calibration, image, pose)
+                .expect("reference");
+        } else {
+            reports.push(
+                filter
+                    .update(device, calibration, image, pose)
+                    .expect("update"),
+            );
+        }
+    }
+    let (mut map, mut deviation) = (DepthMap::new(), Vec::new());
+    filter
+        .converged(device, &mut map, &mut deviation)
+        .expect("converged");
+    semidense_output(&map, &deviation, &reports)
+}
+
 /// One plane step of the dense sweep in inverse depth.
 const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 
@@ -802,6 +1118,60 @@ const CASES: &[Case] = &[
         cpu: temporal_cpu,
         #[cfg(feature = "gpu")]
         gpu: &[("gpu", temporal_gpu)],
+    },
+    Case {
+        op: "depth.downsample_half",
+        tolerance: Tolerance::Exact,
+        inputs: grey_inputs,
+        reference: halve_cpu,
+        cpu: halve_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", halve_gpu)],
+    },
+    Case {
+        op: "depth.remap_bilinear",
+        // The CPU's f32 sample; a GPU may fuse its multiply-adds, which
+        // moves a sample at a rounding edge by one level.
+        tolerance: Tolerance::MostlyEqual {
+            fraction: 0.999,
+            close: 0.0,
+            max_abs: 1.0,
+        },
+        inputs: grey_inputs,
+        reference: remap_cpu,
+        cpu: remap_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", remap_gpu)],
+    },
+    Case {
+        op: "depth.fill_planes",
+        // Band points in scan order (the CPU's in flood order) and an f32
+        // fit: the same plane within the fit's 2 % tolerance.
+        tolerance: Tolerance::DepthAgree {
+            inverse_step: 0.01,
+            fraction: 0.995,
+        },
+        inputs: sweep_inputs,
+        reference: fill_cpu,
+        cpu: fill_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", fill_gpu)],
+    },
+    Case {
+        op: "depth.semidense",
+        // f32 search and fold against the CPU's f64: estimates agree to
+        // f32 rounding; a search at a limit goes the other way (a seed
+        // converged on one side only, a report count one apart).
+        tolerance: Tolerance::MostlyEqual {
+            fraction: 0.995,
+            close: 1.0e-3,
+            max_abs: 255.0,
+        },
+        inputs: sweep_inputs,
+        reference: semidense_cpu,
+        cpu: semidense_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", semidense_gpu)],
     },
     Case {
         op: "gpu.invert",
@@ -980,6 +1350,9 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "gpu.invert" => &["eidos.mask.invert"],
         "depth.consistency" => &["eidos.depth.depth_consistency"],
         "depth.temporal_filter" => &["eidos.depth.depth_temporal_filter"],
+        "depth.fill_planes" => &["eidos.depth.fill_planes"],
+        "depth.semidense" => &["eidos.depth.semidense_depth"],
+        "depth.downsample_half" | "depth.remap_bilinear" => &["eidos.depth.depth_downsample_remap"],
         "depth.plane_sweep" => &[
             "eidos.depth.plane_sweep",
             "eidos.depth.census_transform",
