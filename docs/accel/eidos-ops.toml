@@ -1836,5 +1836,6 @@ rvv = ["mapping/src/guided/rvv.rs::template_samples_match_scalar_exactly"]
 scalar = ["mapping/src/guided.rs::a_shifted_scene_is_found_from_a_seed_two_pixels_off"]
 
 [op_tests."eidos.motion.lucas_kanade_driver"]
+neon = ["motion/src/flow/lucas_kanade/neon.rs::border_gathers_match_scalar_exactly"]
 rvv = ["motion/src/flow/lucas_kanade/rvv.rs::border_gathers_match_scalar_exactly"]
 scalar = ["motion/src/tests/flow/tracking.rs::lucas_kanade_tracks_a_small_rotation"]

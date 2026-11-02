@@ -11,13 +11,13 @@ use core::arch::aarch64::{
     int16x4_t, int16x8_t, int32x4_t, uint32x4_t, vabsq_s16, vaddl_u8, vaddq_s16, vaddq_u16,
     vaddq_u32, vaddvq_s64, vaddvq_u32, vcombine_s16, vcombine_u8, vdup_n_s16, vdupq_n_s16,
     vdupq_n_s32, vdupq_n_s64, vdupq_n_u16, vdupq_n_u32, vget_high_s16, vget_high_u8, vget_low_s16,
-    vget_low_u8, vld1_u8, vld1q_s16, vld2q_u8, vmlal_s16, vmovl_u8, vmull_s16, vmulq_s16,
-    vpadalq_s32, vpaddlq_u16, vreinterpretq_s16_u16, vreinterpretq_u16_s16, vrshrn_n_s32,
-    vshrn_n_u16, vst1q_s16, vst1q_u8, vsubq_s16,
+    vget_low_u8, vld1_u8, vld1q_s16, vld1q_u8, vld1q_u8_x4, vld2q_u8, vmlal_s16, vmovl_u8,
+    vmull_s16, vmulq_s16, vpadalq_s32, vpaddlq_u16, vqtbl4q_u8, vreinterpretq_s16_u8,
+    vreinterpretq_s16_u16, vreinterpretq_u16_s16, vrshrn_n_s32, vshrn_n_u16, vst1q_s16, vst1q_u8,
+    vsubq_s16,
 };
 
-pub(super) use super::scalar::{gather_row_i16, gather_row_u8};
-use super::{Bilinear, VALUE_SHIFT, WEIGHT_BITS, scalar};
+use super::{Bilinear, OUTSIDE, VALUE_SHIFT, WEIGHT_BITS, scalar};
 
 /// Lanes of one vector of 16-bit values.
 pub(super) const LANES: usize = 8;
@@ -624,6 +624,112 @@ unsafe fn scharr_horizontal_neon(
     }
 }
 
+/// One row of a border window's pixel taps, `out[i] = line[cols[i]]`. A
+/// 64-byte table lookup (`vqtbl4q_u8`) covers the taps when they fall in
+/// one such span; otherwise the scalar gather runs.
+pub(super) fn gather_row_u8(line: &[u8], cols: &[usize], out: &mut [u8]) {
+    let Some((lo, hi)) = span(cols, usize::MAX) else {
+        return scalar::gather_row_u8(line, cols, out);
+    };
+    if hi - lo >= 64 || lo + 64 > line.len() {
+        return scalar::gather_row_u8(line, cols, out);
+    }
+    // SAFETY: `lo + 64 <= line.len()`, so the four-register table is in bounds.
+    unsafe { gather_row_u8_neon(&line[lo..], lo, cols, out) }
+}
+
+/// The table form of [`gather_row_u8`]: sixteen taps per lookup.
+///
+/// # Safety
+/// `table` must hold at least 64 bytes.
+#[target_feature(enable = "neon")]
+unsafe fn gather_row_u8_neon(table: &[u8], lo: usize, cols: &[usize], out: &mut [u8]) {
+    // SAFETY: the caller checked that `table` holds the 64 bytes read below.
+    unsafe {
+        let t = vld1q_u8_x4(table.as_ptr());
+        let whole = cols.len() / 16 * 16;
+        let mut idx = [0u8; 16];
+        for (dst, src) in out[..whole]
+            .chunks_exact_mut(16)
+            .zip(cols[..whole].chunks_exact(16))
+        {
+            for (i, &c) in idx.iter_mut().zip(src) {
+                *i = (c - lo) as u8;
+            }
+            vst1q_u8(dst.as_mut_ptr(), vqtbl4q_u8(t, vld1q_u8(idx.as_ptr())));
+        }
+        for (o, &c) in out[whole..].iter_mut().zip(&cols[whole..]) {
+            *o = table[c - lo];
+        }
+    }
+}
+
+/// One row of a border window's derivative taps, zero where the column is
+/// [`OUTSIDE`]. The taps are 16-bit: a table lookup over bytes (two per tap)
+/// covers them when they fall in one 32-element span.
+pub(super) fn gather_row_i16(line: &[i16], cols: &[usize], out: &mut [i16]) {
+    let Some((lo, hi)) = span(cols, OUTSIDE) else {
+        return scalar::gather_row_i16(line, cols, out);
+    };
+    if hi - lo >= 32 || lo + 32 > line.len() {
+        return scalar::gather_row_i16(line, cols, out);
+    }
+    // SAFETY: `lo + 32 <= line.len()`, so 64 bytes from `lo` are readable.
+    unsafe { gather_row_i16_neon(&line[lo..], lo, cols, out) }
+}
+
+/// The table form of [`gather_row_i16`]: eight taps per lookup. Each tap
+/// selects its two bytes; an [`OUTSIDE`] tap selects indices the lookup
+/// returns as zero.
+///
+/// # Safety
+/// `table` must hold at least 32 elements (64 bytes).
+#[target_feature(enable = "neon")]
+unsafe fn gather_row_i16_neon(table: &[i16], lo: usize, cols: &[usize], out: &mut [i16]) {
+    // SAFETY: the caller checked that `table` holds the 64 bytes read below.
+    unsafe {
+        let t = vld1q_u8_x4(table.as_ptr() as *const u8);
+        let whole = cols.len() / 8 * 8;
+        let mut idx = [0u8; 16];
+        for (dst, src) in out[..whole]
+            .chunks_exact_mut(8)
+            .zip(cols[..whole].chunks_exact(8))
+        {
+            for (k, &c) in src.iter().enumerate() {
+                let (a, b) = if c == OUTSIDE {
+                    (0x80, 0x80)
+                } else {
+                    let byte = 2 * (c - lo) as u8;
+                    (byte, byte + 1)
+                };
+                idx[2 * k] = a;
+                idx[2 * k + 1] = b;
+            }
+            let v = vqtbl4q_u8(t, vld1q_u8(idx.as_ptr()));
+            vst1q_s16(dst.as_mut_ptr(), vreinterpretq_s16_u8(v));
+        }
+        for (o, &c) in out[whole..].iter_mut().zip(&cols[whole..]) {
+            *o = if c == OUTSIDE { 0 } else { table[c - lo] };
+        }
+    }
+}
+
+/// The smallest and largest tap column other than `skip`, or `None` when
+/// every tap is `skip`.
+fn span(cols: &[usize], skip: usize) -> Option<(usize, usize)> {
+    let mut range: Option<(usize, usize)> = None;
+    for &c in cols {
+        if c == skip {
+            continue;
+        }
+        range = Some(match range {
+            None => (c, c),
+            Some((lo, hi)) => (lo.min(c), hi.max(c)),
+        });
+    }
+    range
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -767,5 +873,40 @@ mod tests {
             reduce_row(&top, &bottom, &mut got);
             assert_eq!(got, want, "reduce width {width}");
         }
+    }
+
+    #[test]
+    fn border_gathers_match_scalar_exactly() {
+        crate::accel::conform(
+            "eidos.motion.lucas_kanade_driver",
+            daedalus_accel::Backend::Neon64,
+            || {
+                let mut rng = Lcg(23);
+                for len in [1usize, 2, 7, 16, 33, 64, 80, 200] {
+                    let pixels: Vec<u8> = (0..len).map(|_| rng.pixel()).collect();
+                    let derivs: Vec<i16> = (0..len).map(|_| rng.derivative()).collect();
+                    for n in (0..=40).chain([65, 130]) {
+                        // Spans both inside and beyond the 64-byte table.
+                        let cols: Vec<usize> =
+                            (0..n).map(|_| (rng.next() as usize) % len).collect();
+                        let (mut want, mut got) = (vec![1u8; n], vec![2u8; n]);
+                        scalar::gather_row_u8(&pixels, &cols, &mut want);
+                        gather_row_u8(&pixels, &cols, &mut got);
+                        assert_eq!(got, want, "gather_row_u8 len {len} n {n}");
+
+                        let cols: Vec<usize> = (0..n)
+                            .map(|_| match rng.next() % 4 {
+                                0 => OUTSIDE,
+                                _ => (rng.next() as usize) % len,
+                            })
+                            .collect();
+                        let (mut want, mut got) = (vec![1i16; n], vec![2i16; n]);
+                        scalar::gather_row_i16(&derivs, &cols, &mut want);
+                        gather_row_i16(&derivs, &cols, &mut got);
+                        assert_eq!(got, want, "gather_row_i16 len {len} n {n}");
+                    }
+                }
+            },
+        );
     }
 }
