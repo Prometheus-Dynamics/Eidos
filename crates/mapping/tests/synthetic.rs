@@ -38,12 +38,17 @@ fn camera() -> CameraCalibration {
 /// The detections seen from the camera at `x` (the camera one metre in front of
 /// the tags at z = 0, looking along +z). Each tag is `(id, x offset)`.
 fn detections(x: f64, tags: &[(u32, f64)]) -> TrackedTagOutput {
+    detections_at(x, 1.0, tags)
+}
+
+/// The detections from the camera at `x`, `distance` metres in front of the tags.
+fn detections_at(x: f64, distance: f64, tags: &[(u32, f64)]) -> TrackedTagOutput {
     let intrinsics = camera().intrinsics;
     let mut kept = Vec::new();
     let mut refined = Vec::new();
     for &(id, offset) in tags {
         let corners = square_object_corners(TAG_SIDE).map(|c| {
-            let (dx, dy, dz) = (c.x + offset - x, c.y, c.z + 1.0);
+            let (dx, dy, dz) = (c.x + offset - x, c.y, c.z + distance);
             PointF {
                 x: (intrinsics.fx * dx / dz + intrinsics.cx) as f32,
                 y: (intrinsics.fy * dy / dz + intrinsics.cy) as f32,
@@ -270,6 +275,53 @@ fn the_streamed_trajectory_rebuilds_the_full_trajectory() {
             }
         }
     }
+}
+
+/// A camera backing away from a lone tag, with no map point to back it: the
+/// frames are committed until the tag is small, and from there the tag's pose
+/// is output beside the track, not committed.
+#[test]
+fn a_lone_small_tag_with_no_points_is_held() {
+    let mut mapper = LiveMapper::new(
+        MapperConfig::new(TAG_SIDE, W, H),
+        CameraSetup::Known(camera()),
+    );
+    let pixels = blank();
+    let (mut committed_big, mut committed_small, mut weak_small) = (0, 0, 0);
+    for k in 0..120 {
+        let distance = if k < 40 {
+            1.0
+        } else {
+            1.0 + 0.05 * (k - 40) as f64
+        };
+        let side_px = camera().intrinsics.fx * TAG_SIDE / distance;
+        let x = 0.05 * (0.2 * k as f64).sin();
+        let tags = detections_at(x, distance, &[(7, 0.0)]);
+        let out = mapper
+            .process(
+                FrameInput::new(
+                    k * 33_333_333,
+                    BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
+                )
+                .with_tags(&tags),
+            )
+            .expect("a valid frame");
+        if side_px > 40.0 {
+            committed_big += usize::from(out.pose.is_some());
+        } else if side_px < 28.0 {
+            committed_small += usize::from(out.pose.is_some());
+            weak_small += usize::from(out.weak.is_some());
+        }
+    }
+    assert!(
+        committed_big > 40,
+        "only {committed_big} big-tag frames committed"
+    );
+    assert_eq!(committed_small, 0, "a small lone tag was committed");
+    assert!(
+        weak_small > 0,
+        "the small tag's pose is not output beside the track"
+    );
 }
 
 #[test]

@@ -1804,6 +1804,9 @@ fn with_drift(cov: &[[f64; 6]; 6], drift: &[f64; 6]) -> [[f64; 6]; 6] {
 /// relocalization to the scale check; 5 cm keeps them.
 const FUSE_ROT_RAD: f64 = 1.0 * std::f64::consts::PI / 180.0;
 const FUSE_TRN_M: f64 = 0.05;
+/// The map points a lone small tag's frame must rest on to be committed (see
+/// `weak_lone` in the frame path).
+const LONE_HOLD_POINTS: usize = 4;
 /// A frame with one mapped tag in view and fewer kept map points than this
 /// has its pose fused with the last live pose.
 const FUSE_POINTS: usize = 15;
@@ -4313,7 +4316,23 @@ impl LiveMapper {
         // Without a motion prediction, a pose from weak tag evidence alone is
         // held (not committed, not a re-anchor) unless features back it: a lone
         // tag that its own IPPE pair cannot tell apart, or only small tags.
-        let weak_tags = if predicted.is_none() && !tags_in_view.is_empty() {
+        // With a prediction too, a lone small tag resting on fewer than
+        // `LONE_HOLD_POINTS` map points is held: its corners fix the bearing and
+        // distance, not the tilt, so a point or two would decide the planar
+        // branch alone. The frames right after a relocalization are fused with
+        // the last pose instead (see `fuse_prediction`).
+        let weak_lone = predicted.is_some()
+            && !*reloc_tag_only
+            && reloc_candidate.is_none()
+            && tags_in_view.len() == 1
+            && solved.is_some_and(|(_, _, used)| used < LONE_HOLD_POINTS)
+            && sightings
+                .iter()
+                .filter(|s| tags.contains_key(&s.id))
+                .all(|s| side_px(&s.corners) < SMALL_TAG_PX);
+        let weak_tags = if weak_lone {
+            true
+        } else if predicted.is_none() && !tags_in_view.is_empty() {
             let lone_weak =
                 tags_in_view.len() == 1 && lone_ambiguity.is_some_and(|a| a > LONE_AMBIGUITY);
             let small = sightings

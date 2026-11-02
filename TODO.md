@@ -14,7 +14,6 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
 |---|---|---|---|
 | `$S/wt-gpu`, 651e1071 | 8 commits on ba008cf8; Daedalus dev 03f55c5 | GPU rounds 10d to 10f, frame import always on for dmabuf frames, `ComputeBackend::Auto` and its probe, the fallback test | The land check passed on this commit, on the old base. Rebase on dev and run it again. |
 | `$S/wt-rvvtests2`, 63d19f35 | 13 commits on ba008cf8, plus uncommitted changes | Conform tests for the 106 RVV ops that had a kernel and no test, RVV passes on 118 ops, `dense.map` step budget so its tests stop depending on host speed (af02a505), a re-rendered matrix | Commit, rebase, targeted CI. The uncommitted part is `crates/frame/src/tests/vector.rs`, a skeletonize line, the CHANGELOG and the matrix. |
-| `$S/wt-lone`, on ec721356 | Uncommitted | A lone tag under 30 px on fewer than 4 map points is held, not committed | Commit and push. Targeted CI passed (`$S/ram2/ci_lone.log`) and the 20-seed gate passed against ec721356 (LO1 against FP1, identical). |
 | `$S/ram2/keyframe_budget.patch` | Patch, measured | Tagless keyframe budget for the K230D | Not landing as it stands. Keeping every tag-seeing keyframe retires only 5% of them on the long input. |
 
 ## Open
@@ -192,10 +191,10 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
   - Why: a wrong branch sends the pose 50 cm or more off.
   - Now:
     - On dev: fe385046 fuses a lone small tag with the last pose after a relocalisation. Over 6 seeds, flips 2, 3, 0, 0, 0, 0 → 0 and max 71.9 → 22.4 cm on seed 0.
-    - Local, `$S/wt-lone`: the hold, over 30 turnaway seeds. Wrong-branch commits 78 of 20,216 → 1 of 19,965, worst position 211.2 → 59.6 cm, worst rotation 30.7° → 9.1°; the room is identical.
+    - On dev: the hold of a lone tag under 30 px below 4 points. Over 30 turnaway seeds, wrong-branch commits 78 of 20,216 → 1 of 19,965, worst position 211.2 → 59.6 cm, worst rotation 30.7° → 9.1°; the room is identical.
     - Left: a one-point pose on a lone tag over 30 px can still be committed. Without the far-point rule, seed 27 keeps 74.8 cm on a 53 px tag over frames 3312-3315.
     - All on x86. fe385046 is not timed on the CM5.
-  - Done when: the hold is landed, one-point commits are counted before and after a fix, the error falls, and the gate and relocalisation checks hold.
+  - Done when: one-point commits are counted before and after a fix, the error falls, and the gate and relocalisation checks hold.
   - Blocked by: nothing.
 
 - **K230D RAM fit**
