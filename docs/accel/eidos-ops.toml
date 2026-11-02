@@ -539,6 +539,7 @@ crate = "motion"
 summary = "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching"
 claims = ["motion/src/flow/**"]
 ops = ["sparse_lucas_kanade", "dense_block_matching"]
+rvv_ops = ["sparse_lucas_kanade"]
 x86_ops = ["sparse_lucas_kanade"]
 neon_ops = ["sparse_lucas_kanade"]
 
@@ -1677,6 +1678,7 @@ x86 = ["motion/src/lanes/tests.rs::sum_abs_diff_rows_match_scalar_across_accumul
 
 [op_tests."eidos.motion.sparse_lucas_kanade"]
 neon = ["motion/src/flow/lucas_kanade/neon.rs::window_kernels_match_scalar_exactly", "motion/src/flow/lucas_kanade/neon.rs::gram_stays_exact_at_the_flush_bound"]
+rvv = ["motion/src/flow/lucas_kanade/rvv.rs::window_kernels_match_scalar_exactly", "motion/src/flow/lucas_kanade/rvv.rs::gram_stays_exact_at_the_flush_bound", "motion/src/flow/lucas_kanade/rvv.rs::build_kernels_match_scalar_exactly"]
 scalar = ["motion/src/tests/flow/tracking.rs::lucas_kanade_recovers_a_sub_pixel_translation"]
 
 [op_tests."eidos.motion.threshold_difference"]

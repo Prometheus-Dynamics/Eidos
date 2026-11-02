@@ -10154,10 +10154,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/motion/src/flow/lucas_kanade/rvv.rs",
+        "eidos_motion::flow::lucas_kanade::rvv::window_kernels_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.motion.sparse_lucas_kanade",

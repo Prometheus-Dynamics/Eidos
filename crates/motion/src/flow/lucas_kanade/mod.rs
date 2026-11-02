@@ -74,16 +74,22 @@ const GRADIENT_SCALE: f32 = 1.0 / 1_048_576.0;
 mod inorder;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 mod scalar;
 #[cfg(all(feature = "x86", target_arch = "x86_64"))]
 mod x86;
 /// The window kernels: NEON when built for it, SSE2 on x86-64 with the
-/// `x86` feature, else scalar.
+/// `x86` feature, RVV on riscv64 with the `rvv` feature (scalar per call
+/// without V), else scalar.
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 use self::neon as kernel;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+use self::rvv as kernel;
 #[cfg(not(any(
     all(feature = "neon", target_arch = "aarch64"),
-    all(feature = "x86", target_arch = "x86_64")
+    all(feature = "x86", target_arch = "x86_64"),
+    all(feature = "rvv", target_arch = "riscv64")
 )))]
 use self::scalar as kernel;
 #[cfg(all(
