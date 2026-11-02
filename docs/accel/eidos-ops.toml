@@ -1866,21 +1866,21 @@ scalar = ["motion/src/tests/flow/tracking.rs::lucas_kanade_tracks_a_small_rotati
 # Owners: `daedalus-rga` (Daedalus's daedalus-rga crate, V4L2 mem2mem
 # rockchip-rga), `styx-pisp` (Styx's PiSP back-end m2m node, CM5; no node
 # today), `styx-isp` (Styx's ISP statistics and capture, RK35xx and K230D; no
-# node today), `k230-2d` (K230D Image 2D engine and 2.5D GPU; no owner or
-# node yet).
+# node today), `daedalus-k230` (Daedalus's K230D Image 2D engine and 2.5D GPU
+# (VGLite), on Lemnos M2mSession, beside daedalus-rga; no node yet).
 #
 # Ops: `crate.op` as in the families above.
 
 [[fixed_function.class]]
 verdict = "gap"
-owners = ["daedalus-rga", "styx-pisp", "k230-2d"]
-reason = "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation"
+owners = ["daedalus-rga", "styx-pisp", "daedalus-k230"]
+reason = "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending"
 ops = ["mask.copy", "geometry.warp_affine_identity_copy", "geometry.crop", "geometry.flip", "geometry.rotate", "color.channel_swap", "color.in_place_channel_swap", "color.alpha_premultiply", "geometry.remap_prepared_translation_nearest", "geometry.warp_affine_translation_nearest", "sampling.extract_patch", "frame.packed_pixel_io_rows", "frame.packed_luma_alpha_rows"]
 
 [[fixed_function.class]]
 verdict = "gap"
-owners = ["styx-pisp", "daedalus-rga", "k230-2d"]
-reason = "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling"
+owners = ["styx-pisp", "daedalus-rga", "daedalus-k230"]
+reason = "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending"
 ops = ["geometry.resize_nearest", "geometry.resize_linear", "geometry.resize_area", "geometry.resize_cubic", "geometry.resize_lanczos3", "mask.downscale", "frame.color_downscale_rows", "features.feature_pyramid", "sampling.sample_cell_grid_direct"]
 
 [[fixed_function.class]]
@@ -1897,20 +1897,20 @@ ops = ["filter.blur_box", "filter.blur_gaussian", "filter.convolve_luma", "filte
 
 [[fixed_function.class]]
 verdict = "gap"
-owners = ["styx-pisp", "k230-2d"]
+owners = ["styx-pisp"]
 reason = "PiSP colour correction matrix with offsets, saturation and gamma (CM5); K230D ISP is sensor-fed and documents no DRAM input"
 ops = ["color.adjust_color"]
 
 [[fixed_function.class]]
 verdict = "gap"
-owners = ["styx-pisp", "daedalus-rga", "k230-2d"]
-reason = "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only"
+owners = ["styx-pisp", "styx-isp", "daedalus-rga", "daedalus-k230"]
+reason = "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending"
 ops = ["color.bayer_demosaic_to_rgb", "color.bayer_demosaic_bilinear_3x3_to_rgb", "color.bayer_to_luma"]
 
 [[fixed_function.class]]
 verdict = "gap"
-owners = ["daedalus-rga", "styx-pisp", "k230-2d"]
-reason = "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion"
+owners = ["daedalus-rga", "styx-pisp", "daedalus-k230"]
+reason = "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending"
 ops = ["color.rgb_to_ycbcr", "color.ycbcr_to_rgb", "color.yuv_to_rgb", "color.convert_to_luma"]
 
 [[fixed_function.class]]
@@ -1922,43 +1922,43 @@ ops = ["color.rgb_to_xyz", "color.xyz_to_rgb", "color.rgb_to_lab", "color.lab_to
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp", "daedalus-rga"]
-reason = "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx)"
+reason = "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC"
 ops = ["filter.apply_lut", "filter.gamma_correction", "filter.log_intensity_correction", "filter.contrast_stretch", "mask.invert", "mask.threshold", "frame.luma_threshold_rows"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["daedalus-rga"]
-reason = "RGA colour key: a per-channel min and max range test that gives a transparency mask (RK35xx)"
+reason = "RGA colour key: a per-channel min and max range test that gives a transparency mask: vendor kernel only (librga, /dev/rga), per SoC"
 ops = ["color.threshold_color"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["daedalus-rga"]
-reason = "RGA raster operations (AND, OR) on 8-bit masks: RK3576 and RK3562 (ROP), RK3588 through RGA2-Enhance; not listed for RK3566"
+reason = "RGA raster operations (AND, OR) on 8-bit masks: vendor kernel only (librga, /dev/rga), per SoC"
 ops = ["mask.combine", "color.merge_masks"]
 
 [[fixed_function.class]]
 verdict = "gap"
-owners = ["daedalus-rga", "k230-2d"]
-reason = "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending"
+owners = ["daedalus-rga", "daedalus-k230"]
+reason = "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending)"
 ops = ["color.apply_mask", "draw.overlay_frame", "draw.overlay_frame_source_over", "draw.overlay_frame_replace", "draw.overlay_mask", "draw.overlay_mask_source_over", "draw.overlay_mask_replace", "motion.running_average_background", "motion.heat_map_fade", "motion.highlight_motion", "motion.trail_motion"]
 
 [[fixed_function.class]]
 verdict = "gap"
-owners = ["daedalus-rga", "k230-2d"]
-reason = "RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks"
+owners = ["daedalus-rga", "daedalus-k230"]
+reason = "RGA background fill (mainline rockchip-rga, RK35xx) for mask fill, border clear and window masks; K230D 2.5D rectangle fill (owner Daedalus, design pending)"
 ops = ["mask.fill", "mask.clear_border", "detectors.tracked_window_masks"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["daedalus-rga"]
-reason = "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps (RK35xx)"
+reason = "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps: vendor kernel only (librga), per SoC"
 ops = ["draw.draw_heat_map", "draw.draw_label_map", "draw.draw_component_labels"]
 
 [[fixed_function.class]]
 verdict = "gap"
-owners = ["daedalus-rga", "k230-2d"]
-reason = "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering"
+owners = ["daedalus-rga", "daedalus-k230"]
+reason = "RGA point and line draw: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D polygon and path rendering (owner Daedalus, design pending)"
 ops = ["draw.draw_contours", "draw.draw_primitives", "draw.draw_pose_axes", "draw.draw_detections", "draw.draw_flow_vectors"]
 
 [[fixed_function.class]]
@@ -1969,13 +1969,13 @@ ops = ["color.histogram_color", "color.measure_color_stats", "color.measure_colo
 
 [[fixed_function.class]]
 verdict = "gap"
-owners = ["styx-pisp", "k230-2d"]
-reason = "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map"
+owners = ["styx-pisp", "daedalus-k230"]
+reason = "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending"
 ops = ["geometry.warp_affine_linear", "geometry.warp_perspective_linear", "sampling.sample_homography_grid_direct"]
 
 [[fixed_function.class]]
 verdict = "npu"
-owners = ["k230-2d"]
+owners = ["daedalus-k230"]
 reason = "K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)"
 ops = ["filter.compute_gradient", "filter.laplacian_of_gaussian", "filter.difference_of_gaussians", "filter.filter_local", "filter.filter_local_range_radius2", "mask.morphology", "mask.morphology_dilate_rect_radius2", "mask.morphology_erode_rect_radius2", "mask.filter_majority", "mask.hit_or_miss", "mask.threshold_adaptive_mean", "mask.threshold_adaptive_mean_radius5", "mask.threshold_adaptive_mean_radius8", "mask.threshold_adaptive_gaussian"]
 

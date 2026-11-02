@@ -298,7 +298,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.luma_threshold_rows",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::missing(
@@ -413,7 +413,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.packed_pixel_io_rows",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -471,7 +471,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.color_downscale_rows",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -529,7 +529,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.packed_luma_alpha_rows",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -866,7 +866,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.adjust_color",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP colour correction matrix with offsets, saturation and gamma (CM5); K230D ISP is sensor-fed and documents no DRAM input; owner: styx-pisp, k230-2d",
+            "PiSP colour correction matrix with offsets, saturation and gamma (CM5); K230D ISP is sensor-fed and documents no DRAM input; owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -920,7 +920,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.alpha_premultiply",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -1027,7 +1027,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.apply_mask",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -1080,7 +1080,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -1134,7 +1134,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.bayer_demosaic_to_rgb",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -1188,7 +1188,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.bayer_to_luma",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -1236,7 +1236,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.channel_swap",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -1289,7 +1289,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.in_place_channel_swap",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -1343,7 +1343,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.convert_to_luma",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -1893,7 +1893,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.rgb_to_ycbcr",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -1947,7 +1947,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.ycbcr_to_rgb",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -2001,7 +2001,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.yuv_to_rgb",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -2049,7 +2049,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.threshold_color",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA colour key: a per-channel min and max range test that gives a transparency mask (RK35xx); owner: daedalus-rga",
+            "RGA colour key: a per-channel min and max range test that gives a transparency mask: vendor kernel only (librga, /dev/rga), per SoC; owner: daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -2103,7 +2103,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.merge_masks",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA raster operations (AND, OR) on 8-bit masks: RK3576 and RK3562 (ROP), RK3588 through RGA2-Enhance; not listed for RK3566; owner: daedalus-rga",
+            "RGA raster operations (AND, OR) on 8-bit masks: vendor kernel only (librga, /dev/rga), per SoC; owner: daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -3444,7 +3444,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.apply_lut",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -3497,7 +3497,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.gamma_correction",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -3550,7 +3550,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.log_intensity_correction",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -3603,7 +3603,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.contrast_stretch",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -4344,7 +4344,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.resize_nearest",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -4398,7 +4398,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.resize_linear",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -4452,7 +4452,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.resize_area",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -4506,7 +4506,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.resize_cubic",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -4554,7 +4554,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.resize_lanczos3",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -4962,7 +4962,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.remap_prepared_translation_nearest",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -5010,7 +5010,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.warp_affine_linear",
         Backend::FixedFunction,
         Status::Gap(
-            "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; owner: styx-pisp, k230-2d",
+            "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -5160,7 +5160,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.warp_affine_identity_copy",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -5218,7 +5218,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.warp_affine_translation_nearest",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -5266,7 +5266,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.warp_perspective_linear",
         Backend::FixedFunction,
         Status::Gap(
-            "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; owner: styx-pisp, k230-2d",
+            "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -5415,7 +5415,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.flip",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -5469,7 +5469,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.rotate",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -5523,7 +5523,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.geometry.crop",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -5581,7 +5581,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.threshold",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -6338,7 +6338,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.invert",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+            "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -6393,7 +6393,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.combine",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA raster operations (AND, OR) on 8-bit masks: RK3576 and RK3562 (ROP), RK3588 through RGA2-Enhance; not listed for RK3566; owner: daedalus-rga",
+            "RGA raster operations (AND, OR) on 8-bit masks: vendor kernel only (librga, /dev/rga), per SoC; owner: daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -6446,7 +6446,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.fill",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks; owner: daedalus-rga, k230-2d",
+            "RGA background fill (mainline rockchip-rga, RK35xx) for mask fill, border clear and window masks; K230D 2.5D rectangle fill (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -6504,7 +6504,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.copy",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -7436,7 +7436,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.clear_border",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks; owner: daedalus-rga, k230-2d",
+            "RGA background fill (mainline rockchip-rga, RK35xx) for mask fill, border clear and window masks; K230D 2.5D rectangle fill (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -7591,7 +7591,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.downscale",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -8775,7 +8775,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.overlay_frame",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -8887,7 +8887,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.overlay_frame_replace",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -8935,7 +8935,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.overlay_frame_source_over",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -8993,7 +8993,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.overlay_mask",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -9101,7 +9101,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.overlay_mask_replace",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -9155,7 +9155,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.overlay_mask_source_over",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -9209,7 +9209,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.draw_heat_map",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps (RK35xx); owner: daedalus-rga",
+            "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps: vendor kernel only (librga), per SoC; owner: daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -9263,7 +9263,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.draw_label_map",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps (RK35xx); owner: daedalus-rga",
+            "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps: vendor kernel only (librga), per SoC; owner: daedalus-rga",
         ),
     ),
     Kernel::implemented(
@@ -9317,7 +9317,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.draw_contours",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
+            "RGA point and line draw: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D polygon and path rendering (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -9370,7 +9370,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.draw_primitives",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
+            "RGA point and line draw: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D polygon and path rendering (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -9423,7 +9423,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.draw_pose_axes",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
+            "RGA point and line draw: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D polygon and path rendering (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -9477,7 +9477,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.draw_component_labels",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps (RK35xx); owner: daedalus-rga",
+            "RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps: vendor kernel only (librga), per SoC; owner: daedalus-rga",
         ),
     ),
     Kernel::missing(
@@ -9525,7 +9525,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.draw_detections",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
+            "RGA point and line draw: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D polygon and path rendering (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -9573,7 +9573,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.draw.draw_flow_vectors",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
+            "RGA point and line draw: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D polygon and path rendering (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -9783,7 +9783,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.running_average_background",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -9945,7 +9945,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.highlight_motion",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -9998,7 +9998,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.heat_map_fade",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -10057,7 +10057,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.motion.trail_motion",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+            "RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -10421,7 +10421,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.sampling.sample_cell_grid_direct",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -10475,7 +10475,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.sampling.sample_homography_grid_direct",
         Backend::FixedFunction,
         Status::Gap(
-            "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; owner: styx-pisp, k230-2d",
+            "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -10631,7 +10631,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.sampling.extract_patch",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+            "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
     Kernel::missing(
@@ -10887,7 +10887,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.features.feature_pyramid",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
@@ -12059,7 +12059,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.detectors.tracked_window_masks",
         Backend::FixedFunction,
         Status::Gap(
-            "RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks; owner: daedalus-rga, k230-2d",
+            "RGA background fill (mainline rockchip-rga, RK35xx) for mask fill, border clear and window masks; K230D 2.5D rectangle fill (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::missing(

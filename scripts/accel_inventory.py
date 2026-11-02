@@ -993,7 +993,7 @@ NOT_PER_ELEMENT = {
 # names the unit and the owner), `npu` (only the K230D KPU could compute it:
 # a gap marked "NPU, deferred"), `impossible` (no fixed-function unit on any
 # target has the operation).
-FIXED_FUNCTION_OWNERS = {"daedalus-rga", "styx-pisp", "styx-isp", "k230-2d"}
+FIXED_FUNCTION_OWNERS = {"daedalus-rga", "styx-pisp", "styx-isp", "daedalus-k230"}
 
 
 def fixed_function_table() -> dict[str, tuple[str, str]]:

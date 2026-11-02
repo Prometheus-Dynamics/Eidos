@@ -51,7 +51,7 @@ eidos,eidos.color.adjust_color,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.adjust_color,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.adjust_color,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.adjust_color,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.adjust_color,fixed_function,gap,"PiSP colour correction matrix with offsets, saturation and gamma (CM5); K230D ISP is sensor-fed and documents no DRAM input; owner: styx-pisp, k230-2d",
+eidos,eidos.color.adjust_color,fixed_function,gap,"PiSP colour correction matrix with offsets, saturation and gamma (CM5); K230D ISP is sensor-fed and documents no DRAM input; owner: styx-pisp",
 eidos,eidos.color.adjust_color,wired,pass,,1 call site(s)
 eidos,eidos.color.alpha_premultiply,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.alpha_premultiply,portable_simd,untested,no CI run of eidos_color::rows::packed_rows::pixel_vector::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha,
@@ -65,7 +65,7 @@ eidos,eidos.color.alpha_premultiply,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.alpha_premultiply,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.alpha_premultiply,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.alpha_premultiply,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.alpha_premultiply,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.color.alpha_premultiply,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.color.alpha_premultiply,wired,pass,,2 call site(s)
 eidos,eidos.color.alpha_unpremultiply,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.alpha_unpremultiply,portable_simd,gap,no portable-SIMD kernel,
@@ -93,7 +93,7 @@ eidos,eidos.color.apply_mask,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.apply_mask,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.apply_mask,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.apply_mask,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.apply_mask,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+eidos,eidos.color.apply_mask,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.color.apply_mask,wired,pass,,2 call site(s)
 eidos,eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,portable_simd,untested,no CI run of eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail,
@@ -107,7 +107,7 @@ eidos,eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,neon64+i8mm,gap,could use i
 eidos,eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,fixed_function,gap,"PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,fixed_function,gap,"PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230",
 eidos,eidos.color.bayer_demosaic_bilinear_3x3_to_rgb,wired,pass,,1 call site(s)
 eidos,eidos.color.bayer_demosaic_to_rgb,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.bayer_demosaic_to_rgb,portable_simd,untested,no CI run of eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail,
@@ -121,7 +121,7 @@ eidos,eidos.color.bayer_demosaic_to_rgb,neon64+i8mm,gap,could use i8mm; no kerne
 eidos,eidos.color.bayer_demosaic_to_rgb,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.bayer_demosaic_to_rgb,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.bayer_demosaic_to_rgb,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.bayer_demosaic_to_rgb,fixed_function,gap,"PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.color.bayer_demosaic_to_rgb,fixed_function,gap,"PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230",
 eidos,eidos.color.bayer_demosaic_to_rgb,wired,pass,,1 call site(s)
 eidos,eidos.color.bayer_to_luma,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.bayer_to_luma,portable_simd,gap,no portable-SIMD kernel,
@@ -135,7 +135,7 @@ eidos,eidos.color.bayer_to_luma,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.bayer_to_luma,neon32,gap,no kernel on this backend yet,
 eidos,eidos.color.bayer_to_luma,rvv,gap,no kernel on this backend yet,
 eidos,eidos.color.bayer_to_luma,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.bayer_to_luma,fixed_function,gap,"PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.color.bayer_to_luma,fixed_function,gap,"PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230",
 eidos,eidos.color.bayer_to_luma,wired,pass,,1 call site(s)
 eidos,eidos.color.channel_swap,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.channel_swap,portable_simd,gap,no portable-SIMD kernel,
@@ -149,7 +149,7 @@ eidos,eidos.color.channel_swap,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.channel_swap,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.channel_swap,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.channel_swap,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.channel_swap,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.color.channel_swap,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.color.channel_swap,wired,pass,,1 call site(s)
 eidos,eidos.color.convert_to_luma,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.convert_to_luma,portable_simd,untested,no CI run of eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail,
@@ -163,7 +163,7 @@ eidos,eidos.color.convert_to_luma,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.convert_to_luma,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.convert_to_luma,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.convert_to_luma,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.convert_to_luma,fixed_function,gap,"RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.color.convert_to_luma,fixed_function,gap,"RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.color.convert_to_luma,wired,pass,,2 call site(s)
 eidos,eidos.color.histogram_color,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.histogram_color,portable_simd,gap,no portable-SIMD kernel,
@@ -219,7 +219,7 @@ eidos,eidos.color.in_place_channel_swap,neon64+i8mm,gap,could use i8mm; no kerne
 eidos,eidos.color.in_place_channel_swap,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.in_place_channel_swap,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.in_place_channel_swap,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.in_place_channel_swap,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.color.in_place_channel_swap,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.color.in_place_channel_swap,wired,pass,,1 call site(s)
 eidos,eidos.color.joint_histogram,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.joint_histogram,portable_simd,gap,no portable-SIMD kernel,
@@ -303,7 +303,7 @@ eidos,eidos.color.merge_masks,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.merge_masks,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.merge_masks,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.merge_masks,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.merge_masks,fixed_function,gap,"RGA raster operations (AND, OR) on 8-bit masks: RK3576 and RK3562 (ROP), RK3588 through RGA2-Enhance; not listed for RK3566; owner: daedalus-rga",
+eidos,eidos.color.merge_masks,fixed_function,gap,"RGA raster operations (AND, OR) on 8-bit masks: vendor kernel only (librga, /dev/rga), per SoC; owner: daedalus-rga",
 eidos,eidos.color.merge_masks,wired,pass,,2 call site(s)
 eidos,eidos.color.rgb_to_hls,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.rgb_to_hls,portable_simd,gap,no portable-SIMD kernel,
@@ -387,7 +387,7 @@ eidos,eidos.color.rgb_to_ycbcr,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.rgb_to_ycbcr,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.rgb_to_ycbcr,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.rgb_to_ycbcr,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.rgb_to_ycbcr,fixed_function,gap,"RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.color.rgb_to_ycbcr,fixed_function,gap,"RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.color.rgb_to_ycbcr,wired,pass,,2 call site(s)
 eidos,eidos.color.threshold_color,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.threshold_color,portable_simd,untested,no CI run of eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail,
@@ -401,7 +401,7 @@ eidos,eidos.color.threshold_color,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.threshold_color,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.threshold_color,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.threshold_color,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.threshold_color,fixed_function,gap,RGA colour key: a per-channel min and max range test that gives a transparency mask (RK35xx); owner: daedalus-rga,
+eidos,eidos.color.threshold_color,fixed_function,gap,"RGA colour key: a per-channel min and max range test that gives a transparency mask: vendor kernel only (librga, /dev/rga), per SoC; owner: daedalus-rga",
 eidos,eidos.color.threshold_color,wired,pass,,2 call site(s)
 eidos,eidos.color.xyz_to_rgb,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.xyz_to_rgb,portable_simd,gap,no portable-SIMD kernel,
@@ -429,7 +429,7 @@ eidos,eidos.color.ycbcr_to_rgb,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.ycbcr_to_rgb,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.color.ycbcr_to_rgb,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.color.ycbcr_to_rgb,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.ycbcr_to_rgb,fixed_function,gap,"RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.color.ycbcr_to_rgb,fixed_function,gap,"RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.color.ycbcr_to_rgb,wired,pass,,2 call site(s)
 eidos,eidos.color.yuv_to_rgb,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.color.yuv_to_rgb,portable_simd,gap,no portable-SIMD kernel,
@@ -443,7 +443,7 @@ eidos,eidos.color.yuv_to_rgb,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.color.yuv_to_rgb,neon32,gap,no kernel on this backend yet,
 eidos,eidos.color.yuv_to_rgb,rvv,gap,no kernel on this backend yet,
 eidos,eidos.color.yuv_to_rgb,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.color.yuv_to_rgb,fixed_function,gap,"RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.color.yuv_to_rgb,fixed_function,gap,"RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.color.yuv_to_rgb,wired,pass,,1 call site(s)
 eidos,eidos.contour.approximate_douglas_peucker,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.contour.approximate_douglas_peucker,portable_simd,gap,no portable-SIMD kernel,
@@ -701,7 +701,7 @@ eidos,eidos.detectors.tracked_window_masks,neon64,gap,no kernel on this backend 
 eidos,eidos.detectors.tracked_window_masks,neon32,gap,no kernel on this backend yet,
 eidos,eidos.detectors.tracked_window_masks,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.detectors.tracked_window_masks,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.detectors.tracked_window_masks,fixed_function,gap,"RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks; owner: daedalus-rga, k230-2d",
+eidos,eidos.detectors.tracked_window_masks,fixed_function,gap,"RGA background fill (mainline rockchip-rga, RK35xx) for mask fill, border clear and window masks; K230D 2.5D rectangle fill (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.detectors.tracked_window_masks,wired,pass,,1 call site(s)
 eidos,eidos.draw.draw_component_labels,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.draw_component_labels,portable_simd,gap,no portable-SIMD kernel,
@@ -711,7 +711,7 @@ eidos,eidos.draw.draw_component_labels,neon64,gap,no kernel on this backend yet,
 eidos,eidos.draw.draw_component_labels,neon32,gap,no kernel on this backend yet,
 eidos,eidos.draw.draw_component_labels,rvv,gap,no kernel on this backend yet,
 eidos,eidos.draw.draw_component_labels,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.draw_component_labels,fixed_function,gap,"RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps (RK35xx); owner: daedalus-rga",
+eidos,eidos.draw.draw_component_labels,fixed_function,gap,"RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps: vendor kernel only (librga), per SoC; owner: daedalus-rga",
 eidos,eidos.draw.draw_component_labels,wired,pass,,1 call site(s)
 eidos,eidos.draw.draw_contours,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.draw_contours,portable_simd,gap,no portable-SIMD kernel,
@@ -721,7 +721,7 @@ eidos,eidos.draw.draw_contours,neon64,pass,,aarch64-unknown-linux-musl qemu-aarc
 eidos,eidos.draw.draw_contours,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.draw.draw_contours,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.draw.draw_contours,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.draw_contours,fixed_function,gap,"RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
+eidos,eidos.draw.draw_contours,fixed_function,gap,"RGA point and line draw: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D polygon and path rendering (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.draw_contours,wired,pass,,1 call site(s)
 eidos,eidos.draw.draw_detections,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.draw_detections,portable_simd,gap,no portable-SIMD kernel,
@@ -731,7 +731,7 @@ eidos,eidos.draw.draw_detections,neon64,gap,no kernel on this backend yet,
 eidos,eidos.draw.draw_detections,neon32,gap,no kernel on this backend yet,
 eidos,eidos.draw.draw_detections,rvv,gap,no kernel on this backend yet,
 eidos,eidos.draw.draw_detections,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.draw_detections,fixed_function,gap,"RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
+eidos,eidos.draw.draw_detections,fixed_function,gap,"RGA point and line draw: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D polygon and path rendering (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.draw_detections,wired,pass,,1 call site(s)
 eidos,eidos.draw.draw_flow_vectors,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.draw_flow_vectors,portable_simd,gap,no portable-SIMD kernel,
@@ -741,7 +741,7 @@ eidos,eidos.draw.draw_flow_vectors,neon64,gap,no kernel on this backend yet,
 eidos,eidos.draw.draw_flow_vectors,neon32,gap,no kernel on this backend yet,
 eidos,eidos.draw.draw_flow_vectors,rvv,gap,no kernel on this backend yet,
 eidos,eidos.draw.draw_flow_vectors,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.draw_flow_vectors,fixed_function,gap,"RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
+eidos,eidos.draw.draw_flow_vectors,fixed_function,gap,"RGA point and line draw: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D polygon and path rendering (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.draw_flow_vectors,wired,pass,,1 call site(s)
 eidos,eidos.draw.draw_heat_map,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.draw_heat_map,portable_simd,untested,no CI run of eidos_draw::tests::metrics::heat_map_reports_the_colorization_backend,
@@ -751,7 +751,7 @@ eidos,eidos.draw.draw_heat_map,neon64,pass,,aarch64-unknown-linux-musl qemu-aarc
 eidos,eidos.draw.draw_heat_map,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.draw.draw_heat_map,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.draw.draw_heat_map,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.draw_heat_map,fixed_function,gap,"RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps (RK35xx); owner: daedalus-rga",
+eidos,eidos.draw.draw_heat_map,fixed_function,gap,"RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps: vendor kernel only (librga), per SoC; owner: daedalus-rga",
 eidos,eidos.draw.draw_heat_map,wired,pass,,1 call site(s)
 eidos,eidos.draw.draw_label_map,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.draw_label_map,portable_simd,untested,no CI run of eidos_draw::tests::vector::heat_and_label_maps_match_scalar_pixel_writes,
@@ -761,7 +761,7 @@ eidos,eidos.draw.draw_label_map,neon64,pass,,aarch64-unknown-linux-musl qemu-aar
 eidos,eidos.draw.draw_label_map,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.draw.draw_label_map,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.draw.draw_label_map,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.draw_label_map,fixed_function,gap,"RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps (RK35xx); owner: daedalus-rga",
+eidos,eidos.draw.draw_label_map,fixed_function,gap,"RGA palette (8-bit index to 32-bit colour, 256 entries) for heat maps and label maps: vendor kernel only (librga), per SoC; owner: daedalus-rga",
 eidos,eidos.draw.draw_label_map,wired,pass,,1 call site(s)
 eidos,eidos.draw.draw_pose_axes,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.draw_pose_axes,portable_simd,untested,no CI run of eidos_draw::tests::adapters::flow_vector_drawer_can_show_rejected_observations,
@@ -771,7 +771,7 @@ eidos,eidos.draw.draw_pose_axes,neon64,pass,,aarch64-unknown-linux-musl qemu-aar
 eidos,eidos.draw.draw_pose_axes,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.draw.draw_pose_axes,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.draw.draw_pose_axes,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.draw_pose_axes,fixed_function,gap,"RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
+eidos,eidos.draw.draw_pose_axes,fixed_function,gap,"RGA point and line draw: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D polygon and path rendering (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.draw_pose_axes,wired,pass,,1 call site(s)
 eidos,eidos.draw.draw_primitives,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.draw_primitives,portable_simd,gap,no portable-SIMD kernel,
@@ -781,7 +781,7 @@ eidos,eidos.draw.draw_primitives,neon64,pass,,aarch64-unknown-linux-musl qemu-aa
 eidos,eidos.draw.draw_primitives,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.draw.draw_primitives,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.draw.draw_primitives,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.draw_primitives,fixed_function,gap,"RGA point and line drawing (librga README; the developer guide does not list it, to verify) and K230D 2.5D polygon and path rendering; owner: daedalus-rga, k230-2d",
+eidos,eidos.draw.draw_primitives,fixed_function,gap,"RGA point and line draw: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D polygon and path rendering (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.draw_primitives,wired,pass,,1 call site(s)
 eidos,eidos.draw.overlay_frame,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.overlay_frame,portable_simd,gap,no portable-SIMD kernel,
@@ -791,7 +791,7 @@ eidos,eidos.draw.overlay_frame,neon64,gap,kernel exists (crates/draw/src/pixels/
 eidos,eidos.draw.overlay_frame,neon32,gap,kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar,
 eidos,eidos.draw.overlay_frame,rvv,gap,"frame overlays copy or blend through eidos-frame's packed overlay rows (x86/NEON kernels, wide or scalar elsewhere): port them to the vector layer",
 eidos,eidos.draw.overlay_frame,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.overlay_frame,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+eidos,eidos.draw.overlay_frame,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.overlay_frame,wired,pass,,1 call site(s)
 eidos,eidos.draw.overlay_frame_additive,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.overlay_frame_additive,portable_simd,untested,no CI run of eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows,
@@ -811,7 +811,7 @@ eidos,eidos.draw.overlay_frame_replace,neon64,gap,no kernel on this backend yet,
 eidos,eidos.draw.overlay_frame_replace,neon32,gap,no kernel on this backend yet,
 eidos,eidos.draw.overlay_frame_replace,rvv,gap,no kernel on this backend yet,
 eidos,eidos.draw.overlay_frame_replace,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.overlay_frame_replace,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+eidos,eidos.draw.overlay_frame_replace,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.overlay_frame_replace,wired,pass,,1 call site(s)
 eidos,eidos.draw.overlay_frame_source_over,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.overlay_frame_source_over,portable_simd,gap,no portable-SIMD kernel,
@@ -821,7 +821,7 @@ eidos,eidos.draw.overlay_frame_source_over,neon64,gap,kernel exists (crates/draw
 eidos,eidos.draw.overlay_frame_source_over,neon32,gap,kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar,
 eidos,eidos.draw.overlay_frame_source_over,rvv,gap,"the source-over frame overlay is eidos-frame's packed overlay rows (x86/NEON, row_kernels::simd's source_over_packed4 on wide): port them to the vector layer",
 eidos,eidos.draw.overlay_frame_source_over,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.overlay_frame_source_over,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+eidos,eidos.draw.overlay_frame_source_over,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.overlay_frame_source_over,wired,pass,,1 call site(s)
 eidos,eidos.draw.overlay_mask,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.overlay_mask,portable_simd,untested,no CI run of eidos_draw::tests::vector::masked_patterns_match_scalar_mask_kernels,
@@ -831,7 +831,7 @@ eidos,eidos.draw.overlay_mask,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch
 eidos,eidos.draw.overlay_mask,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.draw.overlay_mask,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.draw.overlay_mask,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.overlay_mask,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+eidos,eidos.draw.overlay_mask,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.overlay_mask,wired,pass,,1 call site(s)
 eidos,eidos.draw.overlay_mask_additive,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.overlay_mask_additive,portable_simd,untested,no CI run of eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows,
@@ -851,7 +851,7 @@ eidos,eidos.draw.overlay_mask_replace,neon64,pass,,aarch64-unknown-linux-musl qe
 eidos,eidos.draw.overlay_mask_replace,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.draw.overlay_mask_replace,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.draw.overlay_mask_replace,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.overlay_mask_replace,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+eidos,eidos.draw.overlay_mask_replace,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.overlay_mask_replace,wired,pass,,1 call site(s)
 eidos,eidos.draw.overlay_mask_source_over,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.draw.overlay_mask_source_over,portable_simd,untested,no CI run of eidos_draw::tests::vector::saturating_add_rows_match_scalar_additive_overlay_rows,
@@ -861,7 +861,7 @@ eidos,eidos.draw.overlay_mask_source_over,neon64,pass,,aarch64-unknown-linux-mus
 eidos,eidos.draw.overlay_mask_source_over,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.draw.overlay_mask_source_over,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.draw.overlay_mask_source_over,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.draw.overlay_mask_source_over,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+eidos,eidos.draw.overlay_mask_source_over,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.overlay_mask_source_over,wired,pass,,1 call site(s)
 eidos,eidos.features.brief,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.features.brief,portable_simd,gap,no portable-SIMD kernel,
@@ -921,7 +921,7 @@ eidos,eidos.features.feature_pyramid,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.feature_pyramid,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.feature_pyramid,rvv+zbb,gap,could use zbb; no kernel,
 eidos,eidos.features.feature_pyramid,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.features.feature_pyramid,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.features.feature_pyramid,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.features.feature_pyramid,wired,pass,,2 call site(s)
 eidos,eidos.features.good_features,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.features.good_features,portable_simd,gap,no portable-SIMD kernel,
@@ -1007,7 +1007,7 @@ eidos,eidos.filter.apply_lut,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch6
 eidos,eidos.filter.apply_lut,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.filter.apply_lut,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.filter.apply_lut,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.filter.apply_lut,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+eidos,eidos.filter.apply_lut,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
 eidos,eidos.filter.apply_lut,wired,pass,,1 call site(s)
 eidos,eidos.filter.blur_box,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.blur_box,portable_simd,untested,no CI run of eidos_filter::blur::baseline::box_blur::reciprocal_divide_by_25_is_exact_for_every_box_sum,
@@ -1123,7 +1123,7 @@ eidos,eidos.filter.contrast_stretch,neon64,pass,,aarch64-unknown-linux-musl qemu
 eidos,eidos.filter.contrast_stretch,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.filter.contrast_stretch,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.filter.contrast_stretch,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.filter.contrast_stretch,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+eidos,eidos.filter.contrast_stretch,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
 eidos,eidos.filter.contrast_stretch,wired,pass,,2 call site(s)
 eidos,eidos.filter.convolve_luma,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.convolve_luma,portable_simd,untested,no CI run of eidos_filter::convolution::detect::exact_integral_plans_match_frozen_f32_for_strong_random_neighborhoods,
@@ -1261,7 +1261,7 @@ eidos,eidos.filter.gamma_correction,neon64,pass,,aarch64-unknown-linux-musl qemu
 eidos,eidos.filter.gamma_correction,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.filter.gamma_correction,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.filter.gamma_correction,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.filter.gamma_correction,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+eidos,eidos.filter.gamma_correction,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
 eidos,eidos.filter.gamma_correction,wired,pass,,1 call site(s)
 eidos,eidos.filter.high_boost_sharpen,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.high_boost_sharpen,portable_simd,untested,no CI run of eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length,
@@ -1301,7 +1301,7 @@ eidos,eidos.filter.log_intensity_correction,neon64,pass,,aarch64-unknown-linux-m
 eidos,eidos.filter.log_intensity_correction,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.filter.log_intensity_correction,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.filter.log_intensity_correction,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.filter.log_intensity_correction,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+eidos,eidos.filter.log_intensity_correction,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
 eidos,eidos.filter.log_intensity_correction,wired,pass,,1 call site(s)
 eidos,eidos.filter.min_max_normalize,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.min_max_normalize,portable_simd,gap,no portable-SIMD kernel,
@@ -1421,7 +1421,7 @@ eidos,eidos.frame.color_downscale_rows,neon64,gap,kernel exists (crates/frame/sr
 eidos,eidos.frame.color_downscale_rows,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/morphology_downscale.rs) but no test checks it against scalar,
 eidos,eidos.frame.color_downscale_rows,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
 eidos,eidos.frame.color_downscale_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.frame.color_downscale_rows,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.frame.color_downscale_rows,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.frame.color_downscale_rows,wired,pass,,2 call site(s)
 eidos,eidos.frame.luma_difference_rows,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.frame.luma_difference_rows,portable_simd,gap,no portable-SIMD kernel,
@@ -1443,7 +1443,7 @@ eidos,eidos.frame.luma_threshold_rows,neon64,gap,kernel exists (crates/frame/src
 eidos,eidos.frame.luma_threshold_rows,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar,
 eidos,eidos.frame.luma_threshold_rows,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
 eidos,eidos.frame.luma_threshold_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.frame.luma_threshold_rows,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+eidos,eidos.frame.luma_threshold_rows,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
 eidos,eidos.frame.luma_threshold_rows,wired,pass,,1 call site(s)
 eidos,eidos.frame.median_rows,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.frame.median_rows,portable_simd,gap,no portable-SIMD kernel,
@@ -1463,7 +1463,7 @@ eidos,eidos.frame.packed_luma_alpha_rows,neon64,gap,kernel exists (crates/frame/
 eidos,eidos.frame.packed_luma_alpha_rows,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar,
 eidos,eidos.frame.packed_luma_alpha_rows,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
 eidos,eidos.frame.packed_luma_alpha_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.frame.packed_luma_alpha_rows,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.frame.packed_luma_alpha_rows,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.frame.packed_luma_alpha_rows,wired,pass,,2 call site(s)
 eidos,eidos.frame.packed_pixel_io_rows,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.frame.packed_pixel_io_rows,portable_simd,gap,no portable-SIMD kernel,
@@ -1473,7 +1473,7 @@ eidos,eidos.frame.packed_pixel_io_rows,neon64,gap,kernel exists (crates/frame/sr
 eidos,eidos.frame.packed_pixel_io_rows,neon32,gap,kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar,
 eidos,eidos.frame.packed_pixel_io_rows,rvv,gap,"the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
 eidos,eidos.frame.packed_pixel_io_rows,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.frame.packed_pixel_io_rows,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.frame.packed_pixel_io_rows,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.frame.packed_pixel_io_rows,wired,pass,,2 call site(s)
 eidos,eidos.frame.source_stats,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.frame.source_stats,portable_simd,gap,no portable-SIMD kernel,
@@ -1528,7 +1528,7 @@ eidos,eidos.geometry.crop,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.geometry.crop,neon32,gap,"rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
 eidos,eidos.geometry.crop,rvv,gap,"rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
 eidos,eidos.geometry.crop,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.crop,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.geometry.crop,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.geometry.crop,wired,pass,,1 call site(s)
 eidos,eidos.geometry.flip,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.flip,portable_simd,untested,no CI run of eidos_geometry::tests::transform::resize_crop::flip_rotate_and_crop_supported_paths_are_exactly_the_direct_writable_layouts,
@@ -1541,7 +1541,7 @@ eidos,eidos.geometry.flip,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.geometry.flip,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.geometry.flip,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.geometry.flip,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.flip,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.geometry.flip,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.geometry.flip,wired,pass,,1 call site(s)
 eidos,eidos.geometry.remap,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.remap,portable_simd,gap,no portable-SIMD kernel,
@@ -1645,7 +1645,7 @@ eidos,eidos.geometry.remap_prepared_translation_nearest,neon64+fp16,gap,could us
 eidos,eidos.geometry.remap_prepared_translation_nearest,neon32,gap,no kernel on this backend yet,
 eidos,eidos.geometry.remap_prepared_translation_nearest,rvv,gap,no kernel on this backend yet,
 eidos,eidos.geometry.remap_prepared_translation_nearest,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.remap_prepared_translation_nearest,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.geometry.remap_prepared_translation_nearest,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.geometry.remap_prepared_translation_nearest,wired,pass,,1 call site(s)
 eidos,eidos.geometry.resize_area,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.resize_area,portable_simd,untested,no CI run of eidos_geometry::resize::fast_paths::luma_area_half_rows_match_widened_oracle_for_vector_tails,
@@ -1658,7 +1658,7 @@ eidos,eidos.geometry.resize_area,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.geometry.resize_area,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.geometry.resize_area,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.geometry.resize_area,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.resize_area,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.geometry.resize_area,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.geometry.resize_area,wired,pass,,2 call site(s)
 eidos,eidos.geometry.resize_cubic,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.resize_cubic,portable_simd,gap,no portable-SIMD kernel,
@@ -1671,7 +1671,7 @@ eidos,eidos.geometry.resize_cubic,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.geometry.resize_cubic,neon32,gap,no kernel on this backend yet,
 eidos,eidos.geometry.resize_cubic,rvv,gap,no kernel on this backend yet,
 eidos,eidos.geometry.resize_cubic,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.resize_cubic,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.geometry.resize_cubic,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.geometry.resize_cubic,wired,pass,,1 call site(s)
 eidos,eidos.geometry.resize_lanczos3,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.resize_lanczos3,portable_simd,gap,no portable-SIMD kernel,
@@ -1684,7 +1684,7 @@ eidos,eidos.geometry.resize_lanczos3,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.geometry.resize_lanczos3,neon32,gap,no kernel on this backend yet,
 eidos,eidos.geometry.resize_lanczos3,rvv,gap,no kernel on this backend yet,
 eidos,eidos.geometry.resize_lanczos3,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.resize_lanczos3,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.geometry.resize_lanczos3,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.geometry.resize_lanczos3,wired,pass,,1 call site(s)
 eidos,eidos.geometry.resize_linear,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.resize_linear,portable_simd,untested,no CI run of eidos_geometry::resize::fast_paths::paired_linear_double_rows_match_independent_exact_rows,
@@ -1697,7 +1697,7 @@ eidos,eidos.geometry.resize_linear,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.geometry.resize_linear,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.geometry.resize_linear,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.geometry.resize_linear,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.resize_linear,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.geometry.resize_linear,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.geometry.resize_linear,wired,pass,,1 call site(s)
 eidos,eidos.geometry.resize_nearest,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.resize_nearest,portable_simd,untested,no CI run of eidos_geometry::tests::transform::resize_crop::packed4_nearest_quarter_facade_matches_oracle_padding_and_scalar_route,
@@ -1710,7 +1710,7 @@ eidos,eidos.geometry.resize_nearest,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.geometry.resize_nearest,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.geometry.resize_nearest,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.geometry.resize_nearest,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.resize_nearest,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.geometry.resize_nearest,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.geometry.resize_nearest,wired,pass,,2 call site(s)
 eidos,eidos.geometry.rotate,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.rotate,portable_simd,untested,no CI run of eidos_geometry::tests::transform::resize_crop::flip_rotate_and_crop_supported_paths_are_exactly_the_direct_writable_layouts,
@@ -1723,7 +1723,7 @@ eidos,eidos.geometry.rotate,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.geometry.rotate,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.geometry.rotate,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.geometry.rotate,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.rotate,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.geometry.rotate,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.geometry.rotate,wired,pass,,1 call site(s)
 eidos,eidos.geometry.warp_affine_cubic,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.warp_affine_cubic,portable_simd,gap,no portable-SIMD kernel,
@@ -1749,7 +1749,7 @@ eidos,eidos.geometry.warp_affine_identity_copy,neon64+fp16,gap,could use fp16; n
 eidos,eidos.geometry.warp_affine_identity_copy,neon32,gap,"rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
 eidos,eidos.geometry.warp_affine_identity_copy,rvv,gap,"rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
 eidos,eidos.geometry.warp_affine_identity_copy,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.warp_affine_identity_copy,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.geometry.warp_affine_identity_copy,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.geometry.warp_affine_identity_copy,wired,pass,,1 call site(s)
 eidos,eidos.geometry.warp_affine_lanczos3,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.warp_affine_lanczos3,portable_simd,gap,no portable-SIMD kernel,
@@ -1775,7 +1775,7 @@ eidos,eidos.geometry.warp_affine_linear,neon64+fp16,gap,could use fp16; no kerne
 eidos,eidos.geometry.warp_affine_linear,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.geometry.warp_affine_linear,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.geometry.warp_affine_linear,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.warp_affine_linear,fixed_function,gap,"K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; owner: styx-pisp, k230-2d",
+eidos,eidos.geometry.warp_affine_linear,fixed_function,gap,"K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-k230",
 eidos,eidos.geometry.warp_affine_linear,wired,pass,,2 call site(s)
 eidos,eidos.geometry.warp_affine_translation_nearest,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.warp_affine_translation_nearest,portable_simd,gap,no portable-SIMD kernel,
@@ -1788,7 +1788,7 @@ eidos,eidos.geometry.warp_affine_translation_nearest,neon64+fp16,gap,could use f
 eidos,eidos.geometry.warp_affine_translation_nearest,neon32,gap,no kernel on this backend yet,
 eidos,eidos.geometry.warp_affine_translation_nearest,rvv,gap,no kernel on this backend yet,
 eidos,eidos.geometry.warp_affine_translation_nearest,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.warp_affine_translation_nearest,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.geometry.warp_affine_translation_nearest,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.geometry.warp_affine_translation_nearest,wired,pass,,1 call site(s)
 eidos,eidos.geometry.warp_perspective_cubic,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.geometry.warp_perspective_cubic,portable_simd,gap,no portable-SIMD kernel,
@@ -1827,7 +1827,7 @@ eidos,eidos.geometry.warp_perspective_linear,neon64+fp16,gap,could use fp16; no 
 eidos,eidos.geometry.warp_perspective_linear,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.geometry.warp_perspective_linear,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.geometry.warp_perspective_linear,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.geometry.warp_perspective_linear,fixed_function,gap,"K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; owner: styx-pisp, k230-2d",
+eidos,eidos.geometry.warp_perspective_linear,fixed_function,gap,"K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-k230",
 eidos,eidos.geometry.warp_perspective_linear,wired,pass,,1 call site(s)
 eidos,eidos.mapping.guided_template_align,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mapping.guided_template_align,portable_simd,gap,no portable-SIMD kernel,
@@ -1877,7 +1877,7 @@ eidos,eidos.mask.clear_border,neon64,gap,no kernel on this backend yet,
 eidos,eidos.mask.clear_border,neon32,gap,no kernel on this backend yet,
 eidos,eidos.mask.clear_border,rvv,gap,no kernel on this backend yet,
 eidos,eidos.mask.clear_border,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.mask.clear_border,fixed_function,gap,"RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks; owner: daedalus-rga, k230-2d",
+eidos,eidos.mask.clear_border,fixed_function,gap,"RGA background fill (mainline rockchip-rga, RK35xx) for mask fill, border clear and window masks; K230D 2.5D rectangle fill (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.mask.clear_border,wired,pass,,1 call site(s)
 eidos,eidos.mask.combine,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.combine,portable_simd,gap,no portable-SIMD kernel,
@@ -1887,7 +1887,7 @@ eidos,eidos.mask.combine,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.mask.combine,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.combine,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.mask.combine,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.mask.combine,fixed_function,gap,"RGA raster operations (AND, OR) on 8-bit masks: RK3576 and RK3562 (ROP), RK3588 through RGA2-Enhance; not listed for RK3566; owner: daedalus-rga",
+eidos,eidos.mask.combine,fixed_function,gap,"RGA raster operations (AND, OR) on 8-bit masks: vendor kernel only (librga, /dev/rga), per SoC; owner: daedalus-rga",
 eidos,eidos.mask.combine,wired,pass,,2 call site(s)
 eidos,eidos.mask.component_stats_block2x2_run_length,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.component_stats_block2x2_run_length,portable_simd,gap,no portable-SIMD kernel,
@@ -1957,7 +1957,7 @@ eidos,eidos.mask.copy,neon64,gap,"rows go through the platform memcpy, already v
 eidos,eidos.mask.copy,neon32,gap,"rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
 eidos,eidos.mask.copy,rvv,gap,"rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls",
 eidos,eidos.mask.copy,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.mask.copy,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.mask.copy,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.mask.copy,wired,pass,,1 call site(s)
 eidos,eidos.mask.distance_transform,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.distance_transform,portable_simd,gap,no portable-SIMD kernel,
@@ -2017,7 +2017,7 @@ eidos,eidos.mask.downscale,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.mask.downscale,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.downscale,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.mask.downscale,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.mask.downscale,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.mask.downscale,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.mask.downscale,wired,pass,,2 call site(s)
 eidos,eidos.mask.fill,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.fill,portable_simd,gap,no portable-SIMD kernel,
@@ -2027,7 +2027,7 @@ eidos,eidos.mask.fill,neon64,gap,kernel exists (crates/mask/src/ops/baseline/mor
 eidos,eidos.mask.fill,neon32,gap,kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar,
 eidos,eidos.mask.fill,rvv,gap,"fills go through eidos-frame's fill rows (x86/NEON stores, the platform memset elsewhere): a vector-layer fill or a memset check",
 eidos,eidos.mask.fill,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.mask.fill,fixed_function,gap,"RGA solid fill (RK3576, RK3566, RK3562) and K230D 2.5D rectangle fill, for mask fill, border clear and window masks; owner: daedalus-rga, k230-2d",
+eidos,eidos.mask.fill,fixed_function,gap,"RGA background fill (mainline rockchip-rga, RK35xx) for mask fill, border clear and window masks; K230D 2.5D rectangle fill (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.mask.fill,wired,pass,,2 call site(s)
 eidos,eidos.mask.fill_holes,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.fill_holes,portable_simd,untested,no CI run of eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value,
@@ -2097,7 +2097,7 @@ eidos,eidos.mask.invert,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.mask.invert,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.invert,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.mask.invert,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
-eidos,eidos.mask.invert,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+eidos,eidos.mask.invert,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
 eidos,eidos.mask.invert,wired,pass,,2 call site(s)
 eidos,eidos.mask.morphology,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.morphology,portable_simd,untested,no CI run of eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count,
@@ -2212,7 +2212,7 @@ eidos,eidos.mask.threshold,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 
 eidos,eidos.mask.threshold,rvv+zbb,gap,could use zbb; no kernel,
 eidos,eidos.mask.threshold,rvv+zbs,gap,could use zbs; no kernel,
 eidos,eidos.mask.threshold,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.mask.threshold,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices (RK35xx); owner: styx-pisp, daedalus-rga",
+eidos,eidos.mask.threshold,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
 eidos,eidos.mask.threshold,wired,pass,,3 call site(s)
 eidos,eidos.mask.threshold_adaptive_gaussian,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.threshold_adaptive_gaussian,portable_simd,untested,no CI run of eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows,
@@ -2460,7 +2460,7 @@ eidos,eidos.motion.heat_map_fade,neon64,gap,kernel exists (crates/motion/src/lan
 eidos,eidos.motion.heat_map_fade,neon32,gap,kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar,
 eidos,eidos.motion.heat_map_fade,rvv,gap,the fade's saturating-subtract rows are eidos-frame's row_kernels::simd (wide) and its x86/NEON kernels: port those rows to the vector layer,
 eidos,eidos.motion.heat_map_fade,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.motion.heat_map_fade,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+eidos,eidos.motion.heat_map_fade,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.motion.heat_map_fade,wired,pass,,1 call site(s)
 eidos,eidos.motion.highlight_motion,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.motion.highlight_motion,portable_simd,gap,no portable-SIMD kernel,
@@ -2470,7 +2470,7 @@ eidos,eidos.motion.highlight_motion,neon64,pass,,aarch64-unknown-linux-musl qemu
 eidos,eidos.motion.highlight_motion,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.motion.highlight_motion,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.motion.highlight_motion,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.motion.highlight_motion,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+eidos,eidos.motion.highlight_motion,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.motion.highlight_motion,wired,pass,,1 call site(s)
 eidos,eidos.motion.lucas_kanade_driver,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.motion.lucas_kanade_driver,portable_simd,gap,no portable-SIMD kernel,
@@ -2493,7 +2493,7 @@ eidos,eidos.motion.running_average_background,neon64,pass,,aarch64-unknown-linux
 eidos,eidos.motion.running_average_background,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.motion.running_average_background,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.motion.running_average_background,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.motion.running_average_background,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+eidos,eidos.motion.running_average_background,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.motion.running_average_background,wired,pass,,1 call site(s)
 eidos,eidos.motion.running_variance_background,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.motion.running_variance_background,portable_simd,untested,no CI run of eidos_motion::background::baseline::average_variance::vector::model_rows_match_the_scalar_updates_bit_for_bit,
@@ -2548,7 +2548,7 @@ eidos,eidos.motion.trail_motion,neon64,gap,kernel exists (crates/motion/src/lane
 eidos,eidos.motion.trail_motion,neon32,gap,kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar,
 eidos,eidos.motion.trail_motion,rvv,gap,"the trail's masked saturating rows are eidos-frame's row_kernels::simd (wide, and only where wide has hardware SIMD) and its x86/NEON kernels: port those rows to the vector layer",
 eidos,eidos.motion.trail_motion,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.motion.trail_motion,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane (RK35xx); K230D 2.5D alpha blending; owner: daedalus-rga, k230-2d",
+eidos,eidos.motion.trail_motion,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.motion.trail_motion,wired,pass,,1 call site(s)
 eidos,eidos.reconstruction.marching_cubes,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.reconstruction.marching_cubes,portable_simd,gap,no portable-SIMD kernel,
@@ -2600,7 +2600,7 @@ eidos,eidos.sampling.extract_patch,neon64,gap,no kernel on this backend yet,
 eidos,eidos.sampling.extract_patch,neon32,gap,no kernel on this backend yet,
 eidos,eidos.sampling.extract_patch,rvv,gap,no kernel on this backend yet,
 eidos,eidos.sampling.extract_patch,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.sampling.extract_patch,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; owner: daedalus-rga, styx-pisp, k230-2d",
+eidos,eidos.sampling.extract_patch,fixed_function,gap,"RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230",
 eidos,eidos.sampling.extract_patch,wired,pass,,1 call site(s)
 eidos,eidos.sampling.sample_cell_grid_direct,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.sampling.sample_cell_grid_direct,portable_simd,untested,no CI run of eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes,
@@ -2610,7 +2610,7 @@ eidos,eidos.sampling.sample_cell_grid_direct,neon64,pass,,aarch64-unknown-linux-
 eidos,eidos.sampling.sample_cell_grid_direct,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.sampling.sample_cell_grid_direct,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.sampling.sample_cell_grid_direct,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.sampling.sample_cell_grid_direct,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA average downscale and bicubic or bilinear upscale (RK35xx, upscale only on some parts); K230D Image 2D resize, 2.5D bilinear and point sampling; owner: styx-pisp, daedalus-rga, k230-2d",
+eidos,eidos.sampling.sample_cell_grid_direct,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.sampling.sample_cell_grid_direct,wired,pass,,1 call site(s)
 eidos,eidos.sampling.sample_grid,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.sampling.sample_grid,portable_simd,untested,no CI run of eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes,
@@ -2640,7 +2640,7 @@ eidos,eidos.sampling.sample_homography_grid_direct,neon64,pass,,aarch64-unknown-
 eidos,eidos.sampling.sample_homography_grid_direct,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.sampling.sample_homography_grid_direct,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.sampling.sample_homography_grid_direct,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.sampling.sample_homography_grid_direct,fixed_function,gap,"K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; owner: styx-pisp, k230-2d",
+eidos,eidos.sampling.sample_homography_grid_direct,fixed_function,gap,"K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-k230",
 eidos,eidos.sampling.sample_homography_grid_direct,wired,pass,,1 call site(s)
 eidos,eidos.sampling.sample_remap,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.sampling.sample_remap,portable_simd,gap,no portable-SIMD kernel,
