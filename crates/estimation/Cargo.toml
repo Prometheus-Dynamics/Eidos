@@ -11,12 +11,19 @@ description = "Sparse nonlinear least squares, factor graphs, bundle adjustment 
 [dependencies]
 eidos-calibration.workspace = true
 eidos-core.workspace = true
+eidos-frame = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+# Conformance evidence for the acceleration inventory (eidos-accel-registry).
+daedalus-accel.workspace = true
 
 [features]
 default = ["std"]
 std = ["eidos-calibration/std", "eidos-core/std"]
 serde = ["std", "dep:serde", "eidos-calibration/serde"]
+# RVV 1.0 lanes for the solver's Schur complement (riscv64; scalar without V).
+rvv = ["dep:eidos-frame", "eidos-frame/rvv", "eidos-calibration/rvv"]
 
 [lints.rust]
 # `deny`, not the workspace's `forbid`: the allocation-counting test installs

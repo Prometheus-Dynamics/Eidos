@@ -33,6 +33,9 @@
 //! every buffer is reused, so repeated solves of a problem of the same
 //! shape allocate nothing.
 
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
+
 use crate::factors::{Linearization, Reprojected, linearize, linearize_reprojection};
 use crate::graph::{FactorGraph, FactorKind, Variable};
 use crate::linalg::Ordering;
@@ -1639,6 +1642,19 @@ impl Solver {
                     self.system.values_mut()
                 };
                 let t = &mut values[slot.offset..slot.offset + 36];
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                if rvv::available() {
+                    // The same rows in lanes (see `rvv`).
+                    if slot.transposed && ea != eb {
+                        let (yat, hb) = (&self.landmark_yt[ea - start], &self.edge_h[eb]);
+                        rvv::rank3_block(t, yat, hb, sign, false);
+                    } else {
+                        let (ya, hbt) =
+                            (&self.landmark_y[ea - start], &self.landmark_ht[eb - start]);
+                        rvv::rank3_block(t, hbt, ya, sign, ea == eb);
+                    }
+                    continue;
+                }
                 if ea == eb {
                     // A diagonal block: its lower triangle, which is
                     // all the factorization reads.

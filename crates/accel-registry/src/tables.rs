@@ -224,6 +224,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.reconstruction.tsdf_raycast", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/integrate.rs").wired_at(&[CallSite::new("crates/reconstruction/src/raycast.rs", "march(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.calibration.pnp_normal_equations", "PnP pose refinement: the robust normal equations and the robust cost over the points", "crates/calibration/src/pnp/mod.rs").wired_at(&[CallSite::new("crates/calibration/src/pnp/mod.rs", "normal_equations(object, image, calibration, &pose, config.loss, weights)")]),
     Op::new("eidos.calibration.pnp_robust_cost", "PnP pose refinement: the robust normal equations and the robust cost over the points", "crates/calibration/src/pnp/mod.rs").wired_at(&[CallSite::new("crates/calibration/src/pnp/mod.rs", "robust_cost(object, image, calibration, &pose, config.loss, weights)")]),
+    Op::new("eidos.estimation.schur_eliminate", "the sparse least-squares solver: the Schur complement that eliminates landmarks from the pose system", "crates/estimation/src/solver.rs").wired_at(&[CallSite::new("crates/estimation/src/solver.rs", "self.eliminate(l, lambda, true, 1.0, false)")]),
     Op::new("eidos.mapping.guided_template_build", "guided template tracking: the reference template build and its inverse-compositional alignment per level", "crates/mapping/src/guided.rs").wired_at(&[CallSite::new("crates/mapping/src/guided.rs", "Template::build(&patch.levels[0], inverse)")]),
     Op::new("eidos.mapping.guided_template_align", "guided template tracking: the reference template build and its inverse-compositional alignment per level", "crates/mapping/src/guided.rs").wired_at(&[CallSite::new("crates/mapping/src/guided.rs", "align_level(")]),
     Op::new("eidos.detectors.tracked_window_masks", "the tracked tag detector's search windows: window masks over the level", "crates/detectors/src/aruco/tracked.rs").wired_at(&[CallSite::new("crates/detectors/src/aruco/tracked.rs", "apply_windows_mask_into(")]),
@@ -11952,6 +11953,55 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
     ),
     Kernel::implemented(
+        "eidos.estimation.schur_eliminate",
+        Backend::Scalar,
+        "crates/estimation/src/solver.rs",
+        "eidos_estimation::tests::bundle::stereo_rig_bundle_adjustment_recovers_the_scene",
+    ),
+    Kernel::missing(
+        "eidos.estimation.schur_eliminate",
+        Backend::FixedFunction,
+        Status::Impossible(
+            "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
+        ),
+    ),
+    Kernel::missing(
+        "eidos.estimation.schur_eliminate",
+        Backend::X86Avx2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.estimation.schur_eliminate",
+        Backend::X86Sse2,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.estimation.schur_eliminate",
+        Backend::PortableSimd,
+        Status::Gap("no portable-SIMD kernel"),
+    ),
+    Kernel::missing(
+        "eidos.estimation.schur_eliminate",
+        Backend::Neon64,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::missing(
+        "eidos.estimation.schur_eliminate",
+        Backend::Neon32,
+        Status::Gap("no kernel on this backend yet"),
+    ),
+    Kernel::implemented(
+        "eidos.estimation.schur_eliminate",
+        Backend::Rvv,
+        "crates/estimation/src/solver/rvv.rs",
+        "eidos_estimation::solver::rvv::rvv_rank3_block_matches_scalar_exactly",
+    ),
+    Kernel::missing(
+        "eidos.estimation.schur_eliminate",
+        Backend::Gpu,
+        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+    ),
+    Kernel::implemented(
         "eidos.mapping.guided_template_build",
         Backend::Scalar,
         "crates/mapping/src/guided.rs",
@@ -12185,10 +12235,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.aruco.aruco_decode",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/aruco/src/detect/luma_plane/rvv.rs",
+        "eidos_aruco::detect::luma_plane::rvv::rvv_grid_rows_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.aruco.aruco_decode",
@@ -12233,10 +12284,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.aruco.aruco_corner_refine",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/aruco/src/detect/luma_plane/rvv.rs",
+        "eidos_aruco::detect::luma_plane::rvv::rvv_profile_samples_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.aruco.aruco_corner_refine",

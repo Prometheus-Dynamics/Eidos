@@ -167,6 +167,15 @@ fn tight() -> SolverConfig {
 
 #[test]
 fn stereo_rig_bundle_adjustment_recovers_the_scene() {
+    crate::accel::conform_scalar(
+        &["eidos.estimation.schur_eliminate"],
+        stereo_rig_bundle_adjustment,
+    );
+}
+
+/// The scalar lane's evidence for estimation.schur_eliminate: a stereo
+/// rig's bundle adjustment with the landmarks eliminated.
+fn stereo_rig_bundle_adjustment() {
     let mut rng = Rng::new(2024);
     let scene = scene(&mut rng, 15, 300, stereo_rig());
     let sigma = 0.5;

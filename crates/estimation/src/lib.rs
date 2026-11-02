@@ -45,6 +45,8 @@
 
 extern crate alloc;
 
+#[cfg(test)]
+mod accel;
 mod constraints;
 mod covariance;
 mod factors;

@@ -5,7 +5,7 @@ eidos,eidos.aruco.aruco_corner_refine,x86_sse2,gap,no kernel on this backend yet
 eidos,eidos.aruco.aruco_corner_refine,x86_avx2,gap,no kernel on this backend yet,
 eidos,eidos.aruco.aruco_corner_refine,neon64,gap,no kernel on this backend yet,
 eidos,eidos.aruco.aruco_corner_refine,neon32,gap,no kernel on this backend yet,
-eidos,eidos.aruco.aruco_corner_refine,rvv,gap,no kernel on this backend yet,
+eidos,eidos.aruco.aruco_corner_refine,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.aruco.aruco_corner_refine,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.aruco.aruco_corner_refine,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.aruco.aruco_corner_refine,wired,pass,,1 call site(s)
@@ -15,7 +15,7 @@ eidos,eidos.aruco.aruco_decode,x86_sse2,gap,no kernel on this backend yet,
 eidos,eidos.aruco.aruco_decode,x86_avx2,gap,no kernel on this backend yet,
 eidos,eidos.aruco.aruco_decode,neon64,gap,no kernel on this backend yet,
 eidos,eidos.aruco.aruco_decode,neon32,gap,no kernel on this backend yet,
-eidos,eidos.aruco.aruco_decode,rvv,gap,no kernel on this backend yet,
+eidos,eidos.aruco.aruco_decode,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.aruco.aruco_decode,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.aruco.aruco_decode,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.aruco.aruco_decode,wired,pass,,1 call site(s)
@@ -863,6 +863,16 @@ eidos,eidos.draw.overlay_mask_source_over,rvv,pass,,"riscv64gc-unknown-linux-mus
 eidos,eidos.draw.overlay_mask_source_over,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.draw.overlay_mask_source_over,fixed_function,gap,"RGA alpha blend (SRC, SRC_OVER, DST_OVER with premultiply) with the mask as the alpha plane: vendor kernel only (librga, /dev/rga), per SoC; K230D 2.5D alpha blending (owner Daedalus, design pending); owner: daedalus-rga, daedalus-k230",
 eidos,eidos.draw.overlay_mask_source_over,wired,pass,,1 call site(s)
+eidos,eidos.estimation.schur_eliminate,scalar,pass,,x86_64-unknown-linux-gnu native
+eidos,eidos.estimation.schur_eliminate,portable_simd,gap,no portable-SIMD kernel,
+eidos,eidos.estimation.schur_eliminate,x86_sse2,gap,no kernel on this backend yet,
+eidos,eidos.estimation.schur_eliminate,x86_avx2,gap,no kernel on this backend yet,
+eidos,eidos.estimation.schur_eliminate,neon64,gap,no kernel on this backend yet,
+eidos,eidos.estimation.schur_eliminate,neon32,gap,no kernel on this backend yet,
+eidos,eidos.estimation.schur_eliminate,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.estimation.schur_eliminate,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.estimation.schur_eliminate,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
+eidos,eidos.estimation.schur_eliminate,wired,pass,,1 call site(s)
 eidos,eidos.features.brief,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.features.brief,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.features.brief,x86_sse2,untested,no CI run of eidos_features::orb::x86::avx2_brief_matches_scalar_words,

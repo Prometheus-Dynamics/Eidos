@@ -38,6 +38,7 @@ neon = [
     "eidos-motion/neon",
 ]
 rvv = [
+    "eidos-estimation/rvv",
     "simd",
     "eidos-aruco/rvv",
     "eidos-detectors/rvv",

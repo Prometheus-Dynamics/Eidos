@@ -5,6 +5,9 @@ use crate::EidosResult;
 use eidos_core::FrameLease;
 use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
 
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
+
 /// One-byte luma plane read in place, with its row stride.
 #[derive(Clone, Copy)]
 pub(crate) struct StridedLuma<'a> {
@@ -68,6 +71,39 @@ impl<'a> StridedLuma<'a> {
             + u16::from(data[y2 + x1])
             + u16::from(data[y2 + x2]);
         ((sum + 4) / 9) as u8
+    }
+
+    /// The interior samples of a decode grid with RVV lanes, a row at a
+    /// time (`rvv::mean3x3_grid_row`): cell `(gx, gy)` of the `n x n`
+    /// grid (`n` the rows' length) into `out[gy n + gx]`. False, with
+    /// nothing promised in `out`, when the lanes do not run here.
+    #[inline(always)]
+    pub(crate) fn mean3x3_grid_rows(
+        &self,
+        x: (&[f32], &[f32]),
+        y: (&[f32], &[f32]),
+        out: &mut [u8],
+    ) -> bool {
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if rvv::available() {
+            let n = x.0.len();
+            for gy in 0..n {
+                let v = (gy as f32 + 0.5) / n as f32;
+                if !rvv::mean3x3_grid_row(
+                    self.data,
+                    self.stride,
+                    x,
+                    y,
+                    v,
+                    &mut out[gy * n..(gy + 1) * n],
+                ) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        let _ = (x, y, out);
+        false
     }
 
     /// Whether every pixel within one of the box `[x0, x1] x [y0, y1]` is in
@@ -143,11 +179,27 @@ impl<'a> StridedLuma<'a> {
         out: &mut [f32],
     ) {
         const ONE: f32 = 65536.0;
-        const INV_ONE: f32 = 1.0 / 65536.0;
-        let mut x = (start.0 * ONE).round() as i64;
-        let mut y = (start.1 * ONE).round() as i64;
+        let x = (start.0 * ONE).round() as i64;
+        let y = (start.1 * ONE).round() as i64;
         let dx = (step.0 * ONE).round() as i64;
         let dy = (step.1 * ONE).round() as i64;
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if rvv::available() {
+            return rvv::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out);
+        }
+        self.bilinear_steps_scalar((x, y), (dx, dy), out);
+    }
+
+    /// [`Self::bilinear_interior_steps`]' walk from the 16.16 position
+    /// `(x, y)` in 16.16 steps `(dx, dy)`.
+    #[inline(always)]
+    fn bilinear_steps_scalar(
+        &self,
+        (mut x, mut y): (i64, i64),
+        (dx, dy): (i64, i64),
+        out: &mut [f32],
+    ) {
+        const INV_ONE: f32 = 1.0 / 65536.0;
         for value in out {
             let x0 = (x >> 16) as usize;
             let y0 = (y >> 16) as usize;

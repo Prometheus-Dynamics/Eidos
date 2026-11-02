@@ -735,6 +735,15 @@ wired_ops.pnp_normal_equations = [["crates/calibration/src/pnp/mod.rs", "normal_
 wired_ops.pnp_robust_cost = [["crates/calibration/src/pnp/mod.rs", "robust_cost(object, image, calibration, &pose, config.loss, weights)"]]
 
 [[family]]
+id = "estimation.solver"
+crate = "estimation"
+summary = "the sparse least-squares solver: the Schur complement that eliminates landmarks from the pose system"
+claims = ["estimation/src/solver.rs", "estimation/src/solver/**"]
+ops = ["schur_eliminate"]
+rvv_ops = ["schur_eliminate"]
+wired_ops.schur_eliminate = [["crates/estimation/src/solver.rs", "self.eliminate(l, lambda, true, 1.0, false)"]]
+
+[[family]]
 id = "mapping.guided"
 crate = "mapping"
 summary = "guided template tracking: the reference template build and its inverse-compositional alignment per level"
@@ -769,8 +778,9 @@ wired_ops.run_quad_tracer = [["crates/contour/src/candidate_quads.rs", "trace_ru
 id = "aruco.decode"
 crate = "aruco"
 summary = "marker decode (grid sampling and dictionary lookup) and corner refinement"
-claims = ["aruco/src/detect/decode_quad/**", "aruco/src/detect/corner_refine.rs"]
+claims = ["aruco/src/detect/decode_quad/**", "aruco/src/detect/corner_refine.rs", "aruco/src/detect/luma_plane.rs", "aruco/src/detect/luma_plane/**"]
 ops = ["aruco_decode", "aruco_corner_refine"]
+rvv_ops = ["aruco_decode", "aruco_corner_refine"]
 wired_ops.aruco_decode = [["crates/aruco/src/detect/decode_quad/detection.rs", "decode_quads_into("]]
 wired_ops.aruco_corner_refine = [["crates/aruco/src/detect/corner_refine.rs", "refine_pass_timed("]]
 
@@ -1805,10 +1815,16 @@ armv7 = ["scratch/src/neon.rs::neon_bitset_row_queries_match_scalar_oracles_for_
 neon = ["scratch/src/neon.rs::neon_bitset_row_queries_match_scalar_oracles_for_tail_widths"]
 scalar = ["scratch/src/tests/mod.rs::bitset_frame_row_occupancy_handles_vector_tail_widths"]
 
+[op_tests."eidos.estimation.schur_eliminate"]
+rvv = ["estimation/src/solver/rvv.rs::rvv_rank3_block_matches_scalar_exactly"]
+scalar = ["estimation/src/tests/bundle.rs::stereo_rig_bundle_adjustment_recovers_the_scene"]
+
 [op_tests."eidos.aruco.aruco_corner_refine"]
+rvv = ["aruco/src/detect/luma_plane/rvv.rs::rvv_profile_samples_match_scalar_exactly"]
 scalar = ["aruco/src/tests/corner_refine.rs::small_tilted_square_corners_are_accurate_and_steady_under_noise"]
 
 [op_tests."eidos.aruco.aruco_decode"]
+rvv = ["aruco/src/detect/luma_plane/rvv.rs::rvv_grid_rows_match_scalar_exactly"]
 scalar = ["aruco/src/tests/decode_policy.rs::default_decoder_reads_tight_and_strided_frames_alike"]
 
 [op_tests."eidos.calibration.pnp_normal_equations"]
@@ -2017,4 +2033,4 @@ ops = ["draw.overlay_frame_additive", "draw.overlay_mask_additive"]
 [[fixed_function.class]]
 verdict = "impossible"
 reason = "no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state"
-ops = ["calibration.pnp_normal_equations", "calibration.pnp_robust_cost", "mapping.guided_template_build", "mapping.guided_template_align", "aruco.aruco_decode", "aruco.aruco_corner_refine", "features.fast", "features.good_features", "features.orb", "features.brief", "features.corner_subpix", "features.response_reach_scan", "features.response_box_sums", "features.match", "motion.sparse_lucas_kanade", "motion.lucas_kanade_driver", "motion.dense_block_matching", "depth.census_transform", "depth.depth_consistency", "depth.depth_temporal_filter", "depth.depth_downsample_remap", "depth.fill_planes", "depth.plane_sweep", "depth.semidense_depth", "depth.sgm_aggregate", "depth.stereo_block_matching", "depth.stereo_sgbm", "filter.filter_bilateral", "filter.filter_fast_guided", "filter.convolve_luma_f32", "reconstruction.tsdf_integrate", "reconstruction.marching_cubes", "reconstruction.tsdf_raycast", "scratch.bitset_row_scan", "frame.window_stats_rows", "frame.vector_layer"]
+ops = ["calibration.pnp_normal_equations", "calibration.pnp_robust_cost", "estimation.schur_eliminate", "mapping.guided_template_build", "mapping.guided_template_align", "aruco.aruco_decode", "aruco.aruco_corner_refine", "features.fast", "features.good_features", "features.orb", "features.brief", "features.corner_subpix", "features.response_reach_scan", "features.response_box_sums", "features.match", "motion.sparse_lucas_kanade", "motion.lucas_kanade_driver", "motion.dense_block_matching", "depth.census_transform", "depth.depth_consistency", "depth.depth_temporal_filter", "depth.depth_downsample_remap", "depth.fill_planes", "depth.plane_sweep", "depth.semidense_depth", "depth.sgm_aggregate", "depth.stereo_block_matching", "depth.stereo_sgbm", "filter.filter_bilateral", "filter.filter_fast_guided", "filter.convolve_luma_f32", "reconstruction.tsdf_integrate", "reconstruction.marching_cubes", "reconstruction.tsdf_raycast", "scratch.bitset_row_scan", "frame.window_stats_rows", "frame.vector_layer"]

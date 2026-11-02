@@ -131,6 +131,13 @@ pub(crate) fn sample_full_grid_mean3x3_at(
                 y1.ceil() as i32 + 1,
             )
         {
+            if plane.mean3x3_grid_rows(
+                (&top_x[..sample_size], &bottom_x[..sample_size]),
+                (&top_y[..sample_size], &bottom_y[..sample_size]),
+                &mut values[..count],
+            ) {
+                return Ok(count);
+            }
             let mut index = 0usize;
             for gy in 0..sample_size {
                 let v = (gy as f32 + 0.5) / sample_size as f32;

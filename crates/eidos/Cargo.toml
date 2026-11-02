@@ -129,6 +129,7 @@ neon = [
     "eidos-sampling/neon",
 ]
 rvv = [
+    "eidos-estimation/rvv",
     "simd",
     "eidos-reconstruction/rvv",
     "eidos-depth/rvv",

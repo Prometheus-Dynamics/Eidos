@@ -22,7 +22,6 @@ threshold = 0.5
 [waived]
 "calibration/src/lens/mod.rs" = "lens projection and its Jacobian, inlined into the PnP normal equations and cost (calibration.pnp); it is vectorized with those ops, not as an op of its own"
 "calibration/src/camera/mod.rs" = "camera-point projection, inlined into the PnP normal equations and cost (calibration.pnp) like the lens model"
-"estimation/src/solver.rs" = "the mapper's sparse Levenberg-Marquardt solve (Schur complement, block Cholesky); no op covers it yet"
 
 [files]
 "motion/src/flow/lucas_kanade/scalar.rs" = 18.24
