@@ -1514,7 +1514,7 @@ eidos,eidos.frame.vector_layer,neon64,pass,,aarch64-unknown-linux-musl qemu-aarc
 eidos,eidos.frame.vector_layer,neon64+sve2,gap,could use sve2; no kernel,
 eidos,eidos.frame.vector_layer,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.frame.vector_layer,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.frame.vector_layer,gpu,gap,"a WGSL form of the lane traits (bytes packed four to a u32, vec4<u32> registers) so vector-layer kernels compile to shaders",
+eidos,eidos.frame.vector_layer,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.frame.vector_layer,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.frame.vector_layer,wired,pass,,4 call site(s)
 eidos,eidos.frame.window_stats_rows,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -2681,6 +2681,6 @@ eidos,eidos.scratch.bitset_row_scan,neon64,pass,,aarch64-unknown-linux-musl qemu
 eidos,eidos.scratch.bitset_row_scan,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.scratch.bitset_row_scan,rvv,gap,no kernel on this backend yet,
 eidos,eidos.scratch.bitset_row_scan,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.scratch.bitset_row_scan,gpu,gap,"a GPU bitset (u32 words, atomicOr sets, workgroup reductions for any/all/first) for the GPU traversals",
+eidos,eidos.scratch.bitset_row_scan,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.scratch.bitset_row_scan,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.scratch.bitset_row_scan,wired,pass,,2 call site(s)

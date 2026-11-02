@@ -282,12 +282,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/frame/src/vector/rvv.rs",
         "eidos_frame::tests::vector::rvv_lanes_match_the_scalar_arrays",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.vector_layer",
         Backend::Gpu,
-        Status::Gap(
-            "a WGSL form of the lane traits (bytes packed four to a u32, vec4<u32> registers) so vector-layer kernels compile to shaders",
-        ),
+        "crates/daedalus/src/gpu/shaders/lanes.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
@@ -850,12 +849,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Rvv,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.scratch.bitset_row_scan",
         Backend::Gpu,
-        Status::Gap(
-            "a GPU bitset (u32 words, atomicOr sets, workgroup reductions for any/all/first) for the GPU traversals",
-        ),
+        "crates/daedalus/src/gpu/bitset.rs",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.color.adjust_color",
@@ -12368,6 +12366,14 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of depth.sweep; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/daedalus/src/gpu/shaders/bitset.wgsl",
+        reason: "dispatch or helper code of scratch.bitset; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/bitset_check.wgsl",
+        reason: "dispatch or helper code of scratch.bitset; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/daedalus/src/gpu/shaders/camera.wgsl",
         reason: "backend plumbing (GPU device, readback and the dense node's GPU dispatch (host side of the kernels above))",
     },
@@ -12386,6 +12392,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/invert.wgsl",
         reason: "dispatch or helper code of mask.ops; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/daedalus/src/gpu/shaders/lanes_check.wgsl",
+        reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
     },
     Exempt {
         path: "crates/daedalus/src/gpu/shaders/mesh.wgsl",

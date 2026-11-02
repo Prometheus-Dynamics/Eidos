@@ -1,7 +1,7 @@
 op,kind,backend,candidate,gain_rank,hardware,detail
 eidos.frame.vector_layer,extension,neon,sve2,2,none of the targets (newer Arm cores only),a vector-length-agnostic form of the lane traits (newer cores only)
 eidos.frame.vector_layer,extension,x86,avx512bw,2,desktop and server x86 (runtime-detected),a 64-lane form of the lane traits
-eidos.frame.vector_layer,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.frame.vector_layer,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.frame.luma_threshold_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.frame.luma_difference_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.frame.packed_pixel_io_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
@@ -13,7 +13,7 @@ eidos.frame.window_stats_rows,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",
 eidos.frame.source_stats,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.scratch.bitset_row_scan,extension,x86,bmi1 tzcnt,5,desktop and server x86 (runtime-detected),
 eidos.scratch.bitset_row_scan,extension,rvv,zbb ctz,5,K230D (C908),
-eidos.scratch.bitset_row_scan,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.scratch.bitset_row_scan,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.color.adjust_color,extension,neon,dotprod,3,"CM5, RK3588S (A76); RK3566 (A55)","udot for weighted channel sums (RGB to luma, YCbCr)"
 eidos.color.adjust_color,extension,neon,i8mm,3,none of the targets (newer Arm cores only),3x3 colour matrices (newer cores only)
 eidos.color.adjust_color,extension,x86,avx512bw/vnni,3,desktop and server x86 (runtime-detected),weighted channel sums

@@ -88,7 +88,11 @@ armv7_ops = ["vector_layer"]
 # The RVV lanes (frame/src/vector/rvv.rs) give every vector-layer family
 # below an RVV path.
 rvv_ops = ["vector_layer"]
-plan.gpu = "a WGSL form of the lane traits (bytes packed four to a u32, vec4<u32> registers) so vector-layer kernels compile to shaders"
+# The WGSL lanes (daedalus/src/gpu/shaders/lanes.wgsl): the lane traits as
+# packed vec4<u32> registers for GPU kernels.
+gpu_claims = ["daedalus/src/gpu/lanes.rs", "daedalus/src/gpu/shaders/lanes*.wgsl"]
+gpu_ops = ["vector_layer"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.vector_layer = [["crates/frame/src/vector/mod.rs", "x86::dispatch"], ["crates/frame/src/vector/mod.rs", "neon::run"], ["crates/frame/src/vector/mod.rs", "armv7::run"], ["crates/frame/src/vector/mod.rs", "rvv::run"]]
 
 [[family]]
@@ -160,7 +164,9 @@ ops = ["bitset_row_scan"]
 x86_ops = ["bitset_row_scan"]
 neon_ops = ["bitset_row_scan"]
 armv7_ops = ["bitset_row_scan"]
-plan.gpu = "a GPU bitset (u32 words, atomicOr sets, workgroup reductions for any/all/first) for the GPU traversals"
+gpu_claims = ["daedalus/src/gpu/bitset.rs", "daedalus/src/gpu/shaders/bitset*.wgsl"]
+gpu_ops = ["bitset_row_scan"]
+named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- color
 wired_ops.bitset_row_scan = [["crates/scratch/src/types/mod.rs", "neon::bitset_row_has_any_set"], ["crates/scratch/src/types/mod.rs", "x86::bitset_row_has_any_set"]]

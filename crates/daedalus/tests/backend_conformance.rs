@@ -1326,6 +1326,196 @@ fn sgbm_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
     }))
 }
 
+/// Two byte rows in which every byte pair appears (the vector layer's own
+/// operands, as eidos-frame's tests make them).
+fn lane_inputs() -> Vec<Input> {
+    let len = 65536;
+    let lhs = (0..len).map(|i| (i % 256) as u8).collect();
+    let rhs = (0..len)
+        .map(|i| ((i / 256) as u8).wrapping_add((i % 3) as u8))
+        .collect();
+    let mut input = Input::grey("every byte pair".into(), len, 1, lhs);
+    input.others = vec![rhs];
+    vec![input]
+}
+
+/// The scalar form of every lane operation (see
+/// `eidos_daedalus::gpu::LANE_BYTE_OPS` and `LANE_FLOAT_OPS`).
+fn lane_reference(input: &Input) -> Output {
+    let mask = |c: bool| 0u8.wrapping_sub(u8::from(c));
+    let clamp = |v: i32| v.clamp(0, 255) as u8;
+    let byte = |op: usize, a: u8, b: u8| -> u8 {
+        let (x, y) = (i32::from(a), i32::from(b));
+        match op {
+            0 => a.min(b),
+            1 => a.max(b),
+            2 => a.saturating_add(b),
+            3 => a.saturating_sub(b),
+            4 => a & b,
+            5 => a | b,
+            6 => a ^ b,
+            7 => mask(a == b),
+            8 => mask(a > b),
+            9 => a.abs_diff(b),
+            10 => {
+                if a > b {
+                    a
+                } else {
+                    b.saturating_add(7)
+                }
+            }
+            11 => clamp(x + y),
+            12 => clamp(x - y),
+            13 => clamp((((x - 128) * (y - 128)) >> 7) + 128),
+            14 => clamp(x.min(y) << 1),
+            15 => clamp((19_595 * x + 38_470 * y + 32_768) >> 16),
+            16 => clamp(((((x - 128) * (y - 128)).wrapping_mul(-7)) >> 8) + 128),
+            _ => clamp((x - y).clamp(-40, 40) + 128),
+        }
+    };
+    let float = |op: usize, a: u8, b: u8| -> f32 {
+        let (fa, fb) = ((f32::from(a) - 128.0) * 0.37, (f32::from(b) + 1.0) * 1.3);
+        match op {
+            0 => fa + fb,
+            1 => fa - fb,
+            2 => fa * fb,
+            3 => fa.min(fb),
+            4 => fa.max(fb),
+            5 => fa.abs(),
+            _ => {
+                if fa > fb {
+                    fa
+                } else {
+                    fb
+                }
+            }
+        }
+    };
+    let (lhs, rhs) = (&input.grey, &input.others[0]);
+    let mut out = Vec::new();
+    for op in 0..18 {
+        out.extend(
+            lhs.iter()
+                .zip(rhs)
+                .map(|(&a, &b)| f32::from(byte(op, a, b))),
+        );
+    }
+    for op in 0..7 {
+        out.extend(lhs.iter().zip(rhs).map(|(&a, &b)| float(op, a, b)));
+    }
+    Output::Floats(out)
+}
+
+#[cfg(feature = "gpu")]
+fn lane_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let rows = eidos_daedalus::gpu::GpuLaneCheck::new(device)
+        .expect("kernel")
+        .run(device, &input.grey, &input.others[0])
+        .expect("lanes");
+    let mut out: Vec<f32> = rows.bytes.iter().flatten().map(|&b| f32::from(b)).collect();
+    out.extend(rows.floats.iter().flatten());
+    Output::Floats(out)
+}
+
+/// Bitset shapes around the word and byte edges.
+fn bitset_inputs() -> Vec<Input> {
+    [
+        (1, 3),
+        (7, 5),
+        (8, 4),
+        (9, 6),
+        (31, 7),
+        (32, 8),
+        (33, 9),
+        (100, 12),
+        (257, 16),
+    ]
+    .into_iter()
+    .map(|(w, h)| Input::grey(format!("bitset {w}x{h}"), w, h, vec![0; w * h]))
+    .collect()
+}
+
+/// A bitset scene per shape: per row in four, the whole row, nothing, a
+/// range, or a few points.
+fn bitset_scene(width: usize, height: usize) -> (Vec<[u32; 2]>, Vec<[u32; 3]>) {
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64 ^ (width * 131 + height) as u64;
+    let mut next = move |n: usize| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed % n as u64) as u32
+    };
+    let (mut points, mut ranges) = (Vec::new(), Vec::new());
+    for y in 0..height as u32 {
+        match y % 4 {
+            0 => ranges.push([y, 0, width as u32 - 1]),
+            1 => {}
+            2 => {
+                let a = next(width);
+                let b = a + next(width - a as usize);
+                ranges.push([y, a, b]);
+            }
+            _ => {
+                for _ in 0..1 + y % 5 {
+                    points.push([next(width), y]);
+                }
+            }
+        }
+    }
+    (points, ranges)
+}
+
+/// The bitset's bytes (eidos_scratch's layout) then per row any, all and
+/// the first set bit (-1 for none).
+fn bitset_output(bytes: &[u8], scans: &[(bool, bool, Option<usize>)]) -> Output {
+    let mut out: Vec<f32> = bytes.iter().map(|&b| f32::from(b)).collect();
+    for &(any, all, first) in scans {
+        out.extend([
+            f32::from(u8::from(any)),
+            f32::from(u8::from(all)),
+            first.map_or(-1.0, |f| f as f32),
+        ]);
+    }
+    Output::Floats(out)
+}
+
+/// The CPU bitset frame's semantics (eidos_scratch::BitsetFrameMut: set,
+/// set_row_range and the row scans) on its byte rows.
+fn bitset_cpu(input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let (points, ranges) = bitset_scene(w, h);
+    let stride = w.div_ceil(8);
+    let mut bytes = vec![0u8; stride * h];
+    for &[x, y] in &points {
+        bytes[y as usize * stride + (x as usize >> 3)] |= 1 << (x & 7);
+    }
+    for &[y, a, b] in &ranges {
+        for x in a..=b {
+            bytes[y as usize * stride + (x as usize >> 3)] |= 1 << (x & 7);
+        }
+    }
+    let scans: Vec<_> = (0..h)
+        .map(|y| {
+            let bit = |x: usize| bytes[y * stride + (x >> 3)] >> (x & 7) & 1 == 1;
+            let first = (0..w).find(|&x| bit(x));
+            (first.is_some(), (0..w).all(bit), first)
+        })
+        .collect();
+    bitset_output(&bytes, &scans)
+}
+
+#[cfg(feature = "gpu")]
+fn bitset_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let (points, ranges) = bitset_scene(w, h);
+    let (bytes, scans) = eidos_daedalus::gpu::GpuBitsetCheck::new(device)
+        .expect("kernel")
+        .run(device, w, h, &points, &ranges)
+        .expect("bitset");
+    let scans: Vec<_> = scans.iter().map(|s| (s.any, s.all, s.first)).collect();
+    bitset_output(&bytes, &scans)
+}
+
 /// One plane step of the dense sweep in inverse depth.
 const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 
@@ -1464,6 +1654,24 @@ const CASES: &[Case] = &[
         cpu: sgbm_cpu,
         #[cfg(feature = "gpu")]
         gpu: &[("gpu", sgbm_gpu)],
+    },
+    Case {
+        op: "frame.vector_layer",
+        tolerance: Tolerance::Exact,
+        inputs: lane_inputs,
+        reference: lane_reference,
+        cpu: lane_reference,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", lane_gpu)],
+    },
+    Case {
+        op: "scratch.bitset_row_scan",
+        tolerance: Tolerance::Exact,
+        inputs: bitset_inputs,
+        reference: bitset_cpu,
+        cpu: bitset_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", bitset_gpu)],
     },
     Case {
         op: "gpu.invert",
@@ -1648,6 +1856,8 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "reconstruction.marching_cubes" => &["eidos.reconstruction.marching_cubes"],
         "depth.stereo_block_matching" => &["eidos.depth.stereo_block_matching"],
         "depth.stereo_sgbm" => &["eidos.depth.stereo_sgbm"],
+        "frame.vector_layer" => &["eidos.frame.vector_layer"],
+        "scratch.bitset_row_scan" => &["eidos.scratch.bitset_row_scan"],
         "depth.downsample_half" | "depth.remap_bilinear" => &["eidos.depth.depth_downsample_remap"],
         "depth.plane_sweep" => &[
             "eidos.depth.plane_sweep",

@@ -13,6 +13,7 @@
 //! except in the whole-keyframe mode that has no budget.
 
 mod audit;
+mod bitset;
 mod consistency;
 mod device;
 mod fill;
@@ -21,6 +22,7 @@ mod frame_ref;
 mod image;
 pub(crate) mod invert;
 mod kernel;
+mod lanes;
 mod mesh;
 pub mod probe;
 mod raycast;
@@ -33,11 +35,13 @@ mod tsdf;
 
 pub(crate) use audit::mark_warm;
 pub use audit::{copy_report, creates, creates_after_warm, reset as reset_audit};
+pub use bitset::{BITSET_WGSL, GpuBitsetCheck, RowScan};
 pub use consistency::{CONSISTENCY_MAX_OTHERS, GpuConsistency};
 pub use device::{GpuClass, GpuDevice};
 pub use fill::{FILL_MAX_VIEWS, GpuPlaneFill};
 pub use image::GpuDepthImage;
 pub use invert::GpuInvert;
+pub use lanes::{GpuLaneCheck, LANE_BYTE_OPS, LANE_FLOAT_OPS, LANES_WGSL, LaneRows};
 pub use mesh::GpuMeshExtractor;
 pub use raycast::GpuRaycaster;
 pub use readback::{ReadState, Readback};
