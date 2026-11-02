@@ -209,10 +209,10 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.features.response_box_sums", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "row_sums3(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.response_reach_scan", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/gftt.rs", "min_eigen_reach(sub")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.match", "descriptor Hamming distance and brute-force matching", "crates/features/src/distance/mod.rs").wired_at(&[CallSite::new("crates/features/src/distance/mod.rs", "neon::hamming_to_all")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::Rvv, &[Ext::Zbb])]),
-    Op::new("eidos.depth.census_transform", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/census.rs", "vector::census_distances")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
-    Op::new("eidos.depth.plane_sweep", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes("), CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes_rows(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
-    Op::new("eidos.depth.sgm_aggregate", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/sgm.rs", "vector::aggregate_band_rows")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
-    Op::new("eidos.depth.fill_planes", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", ".begin(&self.half, reference, &job.map)"), CallSite::new("crates/depth/src/sweep/fill.rs", "rvv::gradient_row("), CallSite::new("crates/depth/src/sweep/fill.rs", "rvv::textureless_row(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.depth.census_transform", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/census.rs", "vector::census_distances")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.depth.plane_sweep", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes("), CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes_rows(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.depth.sgm_aggregate", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/sgm.rs", "vector::aggregate_band_rows")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.depth.fill_planes", "plane fill of textureless regions: gradient and textureless rows, band gather, RANSAC plane, photometric check", "crates/depth/src/sweep/fill.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", ".begin(&self.half, reference, &job.map)"), CallSite::new("crates/depth/src/sweep/fill.rs", "rvv::gradient_row("), CallSite::new("crates/depth/src/sweep/fill.rs", "rvv::textureless_row(")]),
     Op::new("eidos.depth.depth_consistency", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/depth/src/consistency.rs", "project_camera_point_checked(")]),
     Op::new("eidos.depth.depth_temporal_filter", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/depth/src/temporal.rs", "carry(")]),
     Op::new("eidos.depth.semidense_depth", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/depth/src/semidense/mod.rs", "refine(")]),
@@ -11215,7 +11215,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.census_transform",
         Backend::Rvv,
-        "crates/depth/src/sweep/fill/rvv.rs",
+        "crates/depth/src/sweep/mod.rs",
         "eidos_depth::vector::census_distances_match_scalar",
     ),
     Kernel::implemented(
@@ -11284,7 +11284,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.plane_sweep",
         Backend::Rvv,
-        "crates/depth/src/sweep/fill/rvv.rs",
+        "crates/depth/src/sweep/mod.rs",
         "eidos_depth::vector::merge_matches_scalar",
     ),
     Kernel::implemented(
@@ -11353,7 +11353,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.sgm_aggregate",
         Backend::Rvv,
-        "crates/depth/src/sweep/fill/rvv.rs",
+        "crates/depth/src/sweep/mod.rs",
         "eidos_depth::sgm::vector_bands_match_the_scalar_bands",
     ),
     Kernel::implemented(
@@ -11380,7 +11380,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.fill_planes",
         Backend::Scalar,
-        "crates/depth/src/sweep/spans.rs",
+        "crates/depth/src/sweep/fill.rs",
         "eidos_depth::tests::sweep_directions::fill_recovers_a_textureless_plane",
     ),
     Kernel::missing(
@@ -11405,10 +11405,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.fill_planes",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/sweep/fill/neon.rs",
+        "eidos_depth::sweep::fill::neon::fill_rows_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.depth.fill_planes",
@@ -12666,18 +12667,6 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.features.response_reach_scan",
         Backend::Rvv,
         Status::Impossible(EXT_REASON_2),
-    )
-    .with_extensions(&[Ext::Zbb]),
-    Kernel::missing(
-        "eidos.depth.census_transform",
-        Backend::Rvv,
-        Status::Impossible(EXT_REASON_3),
-    )
-    .with_extensions(&[Ext::Zbb]),
-    Kernel::missing(
-        "eidos.depth.sgm_aggregate",
-        Backend::Rvv,
-        Status::Impossible(EXT_REASON_3),
     )
     .with_extensions(&[Ext::Zbb]),
     Kernel::missing(

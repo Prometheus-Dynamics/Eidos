@@ -23,6 +23,8 @@ use crate::DepthMap;
 use crate::EidosResult;
 use crate::depth_map::Rays;
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 
@@ -93,7 +95,10 @@ pub struct FillReport {
 pub struct PlaneFill {
     config: PlaneFillConfig,
     rays: Rays,
-    gradient: Vec<f32>,
+    /// `|dx| + |dy|` per pixel: twice the mean absolute grey gradient.
+    gradient: Vec<u16>,
+    /// A textureless row's 5-row column sums of `gradient`.
+    columns: Vec<u16>,
     textureless: Vec<bool>,
     label: Vec<u32>,
     stamp: Vec<u32>,
@@ -315,7 +320,7 @@ impl PlaneFill {
                 FillStage::Prepare => {
                     units -= 1;
                     self.gradient.clear();
-                    self.gradient.resize(pixels, 0.0);
+                    self.gradient.resize(pixels, 0);
                     self.textureless.clear();
                     self.textureless.resize(pixels, false);
                     self.run.row = 1;
@@ -333,14 +338,8 @@ impl PlaneFill {
                     // Gradient energy, a band of image rows a unit.
                     let end = (self.run.row + PREP_ROWS).min(height - 1);
                     for y in self.run.row..end {
-                        let (up, row, down) = (image.line(y - 1), image.line(y), image.line(y + 1));
-                        let out = &mut self.gradient[y * width..(y + 1) * width];
-                        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-                        if rvv::available() {
-                            rvv::gradient_row(up, row, down, out);
-                            continue;
-                        }
-                        gradient_row(up, row, down, out);
+                        let lines = [image.line(y - 1), image.line(y), image.line(y + 1)];
+                        gradient_row(lines, &mut self.gradient[y * width..(y + 1) * width]);
                     }
                     self.run.row = end;
                     if end == height - 1 {
@@ -352,17 +351,18 @@ impl PlaneFill {
                     units -= 1;
                     // The textureless pixels (5x5 windows), a band of rows a unit.
                     let end = (self.run.row + PREP_ROWS).min(height - 2);
+                    let limit = textureless_limit(config.max_gradient);
+                    self.columns.resize(width, 0);
                     for y in self.run.row..end {
-                        let window = &self.gradient[(y - 2) * width..(y + 3) * width];
-                        let out = &mut self.textureless[y * width..(y + 1) * width];
-                        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-                        if rvv::available() {
-                            self.run.report.textureless +=
-                                rvv::textureless_row(window, width, config.max_gradient, out);
-                            continue;
-                        }
-                        self.run.report.textureless +=
-                            textureless_row(window, width, config.max_gradient, out);
+                        let rows = core::array::from_fn(|i| {
+                            &self.gradient[(y + i - 2) * width..(y + i - 1) * width]
+                        });
+                        self.run.report.textureless += textureless_row(
+                            rows,
+                            &mut self.columns,
+                            limit,
+                            &mut self.textureless[y * width..(y + 1) * width],
+                        );
                     }
                     self.run.row = end;
                     if end == height - 2 {
@@ -496,17 +496,27 @@ impl PlaneFill {
                 for idx in fit.cursor..end {
                     let p = self.region[idx];
                     let (x, y) = ((p % width) as isize, (p / width) as isize);
+                    // The band row segment around `x`, clipped to the image.
+                    let (x0, x1) = (
+                        (x - band).max(0) as usize,
+                        ((x + band) as usize).min(width - 1),
+                    );
                     for dy in -band..=band {
-                        for dx in -band..=band {
-                            let (nx, ny) = (x + dx, y + dy);
-                            if nx < 0 || ny < 0 || nx >= width as isize || ny >= height as isize {
-                                continue;
-                            }
-                            let q = ny as usize * width + nx as usize;
-                            if self.label[q] == fit.id || self.stamp[q] == fit.id {
-                                continue;
-                            }
-                            self.stamp[q] = fit.id;
+                        let ny = y + dy;
+                        if ny < 0 || ny >= height as isize {
+                            continue;
+                        }
+                        let row = ny as usize * width;
+                        // The segment's pixels outside the region and not
+                        // stamped yet, stamped now, in increasing x.
+                        let mut fresh = stamp_segment(
+                            &self.label[row + x0..=row + x1],
+                            &mut self.stamp[row + x0..=row + x1],
+                            fit.id,
+                        );
+                        while fresh != 0 {
+                            let q = row + x0 + fresh.trailing_zeros() as usize;
+                            fresh &= fresh - 1;
                             let z = f64::from(out.depth[q]);
                             if z > 0.0 && out.confidence[q] >= config.min_confidence {
                                 let r = self.rays.rays[q];
@@ -724,42 +734,144 @@ impl PlaneFill {
     }
 }
 
+/// The 5x5 window sum of `gradient` below which a pixel is textureless:
+/// the smallest sum `s` with `!((s * 0.5) / 25 < max_gradient)` in `f32`,
+/// the mean absolute gradient test on exact half-level sums. The test is
+/// monotone in `s` (sums reach `25 * 510`), so a binary search finds it.
+fn textureless_limit(max_gradient: f32) -> u16 {
+    let textureless = |sum: u16| f32::from(sum) * 0.5 / 25.0 < max_gradient;
+    let (mut low, mut high) = (0u16, 25 * 510 + 1);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if textureless(mid) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
+/// `|dx| + |dy|` of the middle row of `lines` (above, row, below) at
+/// `1..width - 1`, into `out`.
+fn gradient_row(lines: [&[u8]; 3], out: &mut [u16]) {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return neon::gradient_row(lines, out);
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if rvv::available() {
+        return rvv::gradient_row(lines, out);
+    }
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    scalar::gradient_row(lines, out)
+}
+
+/// Marks the pixels `2..width - 2` of a row textureless where the 5x5 sum of
+/// `rows` (the gradient rows `y - 2..=y + 2`) is below `limit`; returns how
+/// many. `columns` is scratch of the row's width.
+fn textureless_row(rows: [&[u16]; 5], columns: &mut [u16], limit: u16, out: &mut [bool]) -> usize {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return neon::textureless_row(rows, columns, limit, out);
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if rvv::available() {
+        return rvv::textureless_row(rows, columns, limit, out);
+    }
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    scalar::textureless_row(rows, columns, limit, out)
+}
+
+/// Stamps `id` on each pixel of a band row segment (at most 32 pixels)
+/// that is neither in the region (`label == id`) nor stamped yet; returns
+/// those pixels as bits (bit `i` for pixel `i`).
+fn stamp_segment(label: &[u32], stamp: &mut [u32], id: u32) -> u32 {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return neon::stamp_segment(label, stamp, id);
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    scalar::stamp_segment(label, stamp, id)
+}
+
+/// The row kernels in plain Rust: the portable build's, and the reference
+/// the NEON forms are tested against.
+#[cfg_attr(
+    all(feature = "neon", target_arch = "aarch64", not(test)),
+    allow(dead_code)
+)]
+mod scalar {
+    pub(super) fn gradient_row([up, row, down]: [&[u8]; 3], out: &mut [u16]) {
+        for x in 1..out.len() - 1 {
+            out[x] =
+                u16::from(row[x + 1].abs_diff(row[x - 1])) + u16::from(down[x].abs_diff(up[x]));
+        }
+    }
+
+    pub(super) fn textureless_row(
+        rows: [&[u16]; 5],
+        columns: &mut [u16],
+        limit: u16,
+        out: &mut [bool],
+    ) -> usize {
+        let width = out.len();
+        for x in 0..width {
+            columns[x] = rows[0][x] + rows[1][x] + rows[2][x] + rows[3][x] + rows[4][x];
+        }
+        let mut count = 0;
+        for x in 2..width - 2 {
+            let sum: u16 = columns[x - 2..x + 3].iter().sum();
+            if sum < limit {
+                out[x] = true;
+                count += 1;
+            }
+        }
+        count
+    }
+
+    pub(super) fn stamp_segment(label: &[u32], stamp: &mut [u32], id: u32) -> u32 {
+        let mut bits = 0u32;
+        for i in 0..label.len().min(stamp.len()).min(32) {
+            if label[i] != id && stamp[i] != id {
+                stamp[i] = id;
+                bits |= 1 << i;
+            }
+        }
+        bits
+    }
+}
+
 /// A uniform index below `len` from a xorshift state.
-/// The gradient energy of an image row: `out[x] = (|dx| + |dy|) / 2` with
-/// central differences from the rows above (`up`) and below (`down`), for
-/// `x` in `1..width - 1` (the ends are left as they are).
-fn gradient_row(up: &[u8], row: &[u8], down: &[u8], out: &mut [f32]) {
-    let width = row.len();
-    for x in 1..width - 1 {
-        let dx = (i32::from(row[x + 1]) - i32::from(row[x - 1])).abs();
-        let dy = (i32::from(down[x]) - i32::from(up[x])).abs();
-        out[x] = (dx + dy) as f32 * 0.5;
-    }
-}
-
-/// The textureless pixels of an image row: `out[x]` is set where the mean
-/// gradient energy over the 5x5 window at `x` is below `max_gradient`, for
-/// `x` in `2..width - 2`. `window` holds the five gradient rows centred on
-/// the row (`width` values each). Returns how many pixels were set.
-fn textureless_row(window: &[f32], width: usize, max_gradient: f32, out: &mut [bool]) -> usize {
-    let mut count = 0;
-    for x in 2..width - 2 {
-        let mut sum = 0.0;
-        for dy in 0..5 {
-            let row = dy * width + x - 2;
-            sum += window[row..row + 5].iter().sum::<f32>();
-        }
-        if sum / 25.0 < max_gradient {
-            out[x] = true;
-            count += 1;
-        }
-    }
-    count
-}
-
 fn next_index(state: &mut u64, len: usize) -> usize {
     *state ^= *state << 13;
     *state ^= *state >> 7;
     *state ^= *state << 17;
     (*state % len as u64) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::textureless_limit;
+
+    /// The integer limit decides every reachable window sum exactly as the
+    /// mean gradient test in `f32` does.
+    #[test]
+    fn textureless_limit_matches_the_mean_gradient_test() {
+        for max_gradient in [
+            3.0f32,
+            0.0,
+            -1.0,
+            0.02,
+            0.04,
+            1.0 / 3.0,
+            2.5,
+            7.77,
+            254.9,
+            255.0,
+            1e9,
+            f32::INFINITY,
+            f32::NAN,
+        ] {
+            let limit = textureless_limit(max_gradient);
+            for sum in 0..=25 * 510u16 {
+                let textureless = f32::from(sum) * 0.5 / 25.0 < max_gradient;
+                assert_eq!(sum < limit, textureless, "{max_gradient} {sum}");
+            }
+        }
+    }
 }

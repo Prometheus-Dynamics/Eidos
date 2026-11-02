@@ -112,6 +112,17 @@ sends it (mean absolute difference within `max_photometric` levels, over at
 least half the region), in at least `min_views` neighbours. Filled depths get
 `confidence`. The fill never overwrites a sweep depth.
 
+The textureless test runs on integers: `|dx| + |dy|` per pixel in 16 bits,
+5-row column sums, then 5-column sums against the smallest window sum that
+fails `(sum / 2) / 25 < max_gradient` in `f32` (the test is monotone in the
+sum, so one binary search per fill finds it; the decisions are the `f32`
+test's, for every reachable sum). The band gather tests a band row segment
+at a time and stamps the pixels it takes, so the points and their order are
+the same however the segment is scanned. With the `neon` feature on aarch64
+the gradient rows, the window sums and the segment tests run in NEON lanes
+(`sweep/fill/neon.rs`); the RANSAC inlier count is already vectorised by
+the compiler (`ld3` over eight points) in both builds.
+
 ## Semi-global aggregation
 
 `sgm.rs` is the one SGM kernel the sweep and `StereoSgbm` share. Along each
@@ -259,3 +270,20 @@ Measured on the release build, `-cpu max`, `-one-insn-per-tb -d exec` trace line
 | Hand NEON `udot` batch (`cnt`, `udot` against ones, `addp`, 4 pairs per step) | 7.0 per pair | dropped |
 
 The batch restructure's x86 run (callgrind with cache simulation over six keyframes) was stopped before it finished; it does not change the verdict. The dropped patch is kept at `$S/arm/depth-census-batch.patch`.
+
+## Plane fill on Arm (2026-11-02, qemu-aarch64 instruction counts)
+
+Retired guest instructions in the fill's code (`sweep/fill.rs` and
+`sweep/fill/neon.rs`, inlined stages included), two fills of the 320x240 synthetic textureless patch with two
+neighbour views, release build. Output identical in every build (digest of the
+depth map, and `dense_map_replay` JSON and PLY on the recorded video).
+
+| Build | Instructions | Stages that moved |
+|---|---|---|
+| Before (scalar, `f32` window sums, a full 13x13 test per region pixel) | 83.4 M | gather 51.9 M, textureless 14.2 M, gradient 2.7 M |
+| Scalar rows (integer sums, clipped segments) | 39.3 M | |
+| NEON rows | 30.5 M | textureless 5.4 M, gradient 0.2 M |
+
+Not done: the flood and the region-start scan (3.2 M) stay scalar; the
+photometric check (3.6 M, and `project_camera_point_checked`, 1.8 M in the
+calibration crate) runs per pixel through the lens model.
