@@ -10991,10 +10991,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_box_sums",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/response/rvv.rs",
+        "eidos_features::response::rvv::rvv_row_sum_differences_match_scalar",
     ),
     Kernel::missing(
         "eidos.features.response_box_sums",
@@ -11045,10 +11046,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_reach_scan",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/response/rvv.rs",
+        "eidos_features::response::rvv::rvv_reach_matches_scalar",
     ),
     Kernel::missing(
         "eidos.features.response_reach_scan",

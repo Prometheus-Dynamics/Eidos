@@ -590,7 +590,7 @@ claims = [
   "features/src/pyramid/**", "features/src/route.rs",
 ]
 ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums", "response_reach_scan"]
-rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features"]
+rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
@@ -1818,9 +1818,11 @@ scalar = ["contour/src/tests/run_candidate_quads.rs::run_outer_contours_match_ma
 scalar = ["detectors/tests/tracked_tag_detector.rs::tracked_frames_report_what_full_search_reports_without_allocating"]
 
 [op_tests."eidos.features.response_box_sums"]
+rvv = ["features/src/response/rvv.rs::rvv_row_sum_differences_match_scalar"]
 scalar = ["features/src/tests/corners.rs::response_maps_match_opencv"]
 
 [op_tests."eidos.features.response_reach_scan"]
+rvv = ["features/src/response/rvv.rs::rvv_reach_matches_scalar"]
 scalar = ["features/src/tests/corners.rs::bounded_region_corners_match_the_whole_rectangles"]
 
 [op_tests."eidos.mapping.guided_template_align"]

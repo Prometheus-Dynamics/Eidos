@@ -156,6 +156,19 @@ pub(crate) fn min_eigen_reach(
         let ReachScratch {
             cov, column, bound, ..
         } = &mut *scratch;
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if matches!(route, Route::Rvv) {
+            let [c0, c1, c2] = column;
+            let rows = [&cov[0][..], &cov[1][..], &cov[2][..]];
+            let lanes = [&mut c0[..], &mut c1[..], &mut c2[..]];
+            if let Ok(last) = rvv::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes) {
+                if let Some(last) = last {
+                    let column = x0 + last;
+                    reach = Some((reach.map_or(column, |r| r.0.max(column)), y));
+                }
+                continue;
+            }
+        }
         // Vertical sums of the columns `x0 - 1 ..= x1`, at 0 ..= n + 1.
         for c in 0..3 {
             let out = &mut column[c][..n + 2];
@@ -454,7 +467,12 @@ fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) {
         }
         d[0] = s;
         let (leaving, entering) = (&e[..n - 1], &e[bs..n - 1 + bs]);
-        for ((d, &l), &r) in d[1..].iter_mut().zip(leaving).zip(entering) {
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        let done = rvv::widen_differences(leaving, entering, &mut d[1..]);
+        #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+        let done = 0;
+        let (leaving, entering) = (&leaving[done..], &entering[done..]);
+        for ((d, &l), &r) in d[1 + done..].iter_mut().zip(leaving).zip(entering) {
             *d = f64::from(r) - f64::from(l);
         }
     }

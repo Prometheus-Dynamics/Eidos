@@ -254,6 +254,205 @@ pub(crate) fn column_response(
     n
 }
 
+/// The running row sums' differences, `entering[i] - leaving[i]` widened to
+/// `f64` (both exactly) into `out`; returns the values written (0 without
+/// V).
+pub(crate) fn widen_differences(leaving: &[f32], entering: &[f32], out: &mut [f64]) -> usize {
+    let n = out.len();
+    if n == 0 || leaving.len() < n || entering.len() < n || !available() {
+        return 0;
+    }
+    // SAFETY: V is present; `leaving` and `entering` hold `n` values, `out`
+    // `n`.
+    unsafe {
+        asm!(
+            ".option push",
+            ".option arch, +v",
+            "frrm {rm}",
+            "fsrmi 0",
+            "1:",
+            "vsetvli {vl}, {n}, e32, m1, ta, ma",
+            "vle32.v v1, ({l})",
+            "vle32.v v2, ({r})",
+            "vfwcvt.f.f.v v4, v2",
+            "vfwcvt.f.f.v v6, v1",
+            "vsetvli zero, {vl}, e64, m2, ta, ma",
+            "vfsub.vv v4, v4, v6",
+            "vse64.v v4, ({o})",
+            "slli {t}, {vl}, 2",
+            "add {l}, {l}, {t}",
+            "add {r}, {r}, {t}",
+            "slli {t}, {vl}, 3",
+            "add {o}, {o}, {t}",
+            "sub {n}, {n}, {vl}",
+            "bnez {n}, 1b",
+            "fsrm {rm}",
+            ".option pop",
+            vl = out(reg) _,
+            t = out(reg) _,
+            rm = out(reg) _,
+            n = inout(reg) n => _,
+            l = inout(reg) leaving.as_ptr() => _,
+            r = inout(reg) entering.as_ptr() => _,
+            o = inout(reg) out.as_mut_ptr() => _,
+            out("v1") _, out("v2") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
+            options(nostack),
+        );
+    }
+    n
+}
+
+/// One row of the reach scan: the vertical 3-sums of the three product
+/// planes `cov` (rows `width` apart) at row `y`, columns `x0 - 1 ..= x0 +
+/// n`, into `column`, then the bound of each of the `n` pixels (the scalar
+/// code's test, `f32` in its order); the last pixel that passes, `None`
+/// when none does. `Err(())` without V (the scalar code runs).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn reach_row(
+    cov: [&[f32]; 3],
+    width: usize,
+    x0: usize,
+    y: usize,
+    n: usize,
+    level: f32,
+    trace: f32,
+    column: [&mut [f32]; 3],
+) -> Result<Option<usize>, ()> {
+    if n == 0 || !available() {
+        return Err(());
+    }
+    let mut sums: [*mut f32; 3] = [core::ptr::null_mut(); 3];
+    for (c, out) in column.into_iter().enumerate() {
+        let out = &mut out[..n + 2];
+        let at = |r: usize| &cov[c][r * width + x0 - 1..][..n + 2];
+        let (a, m, b) = (at(y - 1), at(y), at(y + 1));
+        // SAFETY: V is present; `a`, `m`, `b` and `out` hold `n + 2` values.
+        unsafe {
+            asm!(
+                ".option push",
+                ".option arch, +v",
+                "frrm {rm}",
+                "fsrmi 0",
+                "1:",
+                "vsetvli {vl}, {k}, e32, m2, ta, ma",
+                "vle32.v v2, ({a})",
+                "vle32.v v4, ({m})",
+                "vfadd.vv v2, v2, v4",
+                "vle32.v v4, ({b})",
+                "vfadd.vv v2, v2, v4",
+                "vse32.v v2, ({o})",
+                "slli {t}, {vl}, 2",
+                "add {a}, {a}, {t}",
+                "add {m}, {m}, {t}",
+                "add {b}, {b}, {t}",
+                "add {o}, {o}, {t}",
+                "sub {k}, {k}, {vl}",
+                "bnez {k}, 1b",
+                "fsrm {rm}",
+                ".option pop",
+                vl = out(reg) _,
+                t = out(reg) _,
+                rm = out(reg) _,
+                k = inout(reg) n + 2 => _,
+                a = inout(reg) a.as_ptr() => _,
+                m = inout(reg) m.as_ptr() => _,
+                b = inout(reg) b.as_ptr() => _,
+                o = inout(reg) out.as_mut_ptr() => _,
+                out("v2") _, out("v3") _, out("v4") _, out("v5") _,
+                options(nostack),
+            );
+        }
+        sums[c] = out.as_mut_ptr();
+    }
+    let last: isize;
+    // SAFETY: V is present; each of `sums` points at `n + 2` values.
+    unsafe {
+        asm!(
+            ".option push",
+            ".option arch, +v",
+            "frrm {rm}",
+            "fsrmi 0",
+            "li {last}, -1",
+            "li {i}, 0",
+            "1:",
+            "vsetvli {vl}, {k}, e32, m2, ta, ma",
+            // a, b, c: the 3-sums of the column sums along the row
+            "vle32.v v2, ({xx})",
+            "addi {t}, {xx}, 4",
+            "vle32.v v4, ({t})",
+            "vfadd.vv v2, v2, v4",
+            "addi {t}, {xx}, 8",
+            "vle32.v v4, ({t})",
+            "vfadd.vv v2, v2, v4",
+            "vle32.v v6, ({xy})",
+            "addi {t}, {xy}, 4",
+            "vle32.v v4, ({t})",
+            "vfadd.vv v6, v6, v4",
+            "addi {t}, {xy}, 8",
+            "vle32.v v4, ({t})",
+            "vfadd.vv v6, v6, v4",
+            "vle32.v v8, ({yy})",
+            "addi {t}, {yy}, 4",
+            "vle32.v v4, ({t})",
+            "vfadd.vv v8, v8, v4",
+            "addi {t}, {yy}, 8",
+            "vle32.v v4, ({t})",
+            "vfadd.vv v8, v8, v4",
+            // t = level - (a + c) trace; p = a - t; q = c - t
+            "vfadd.vv v10, v2, v8",
+            "vfmul.vf v10, v10, {trace}",
+            "vfrsub.vf v10, v10, {level}",
+            "vfsub.vv v12, v2, v10",
+            "vfsub.vv v14, v8, v10",
+            // p > 0, q > 0, (p q) (1 + trace) >= b b
+            "vmfgt.vf v1, v12, {zero}",
+            "vmfgt.vf v16, v14, {zero}",
+            "vmand.mm v1, v1, v16",
+            "vfmul.vv v12, v12, v14",
+            "vfmul.vf v12, v12, {grow}",
+            "vfmul.vv v6, v6, v6",
+            "vmfge.vv v16, v12, v6",
+            "vmand.mm v0, v1, v16",
+            "vcpop.m {t}, v0",
+            "beqz {t}, 2f",
+            "vid.v v18",
+            "vmv.s.x v20, zero",
+            "vredmaxu.vs v20, v18, v20, v0.t",
+            "vmv.x.s {t}, v20",
+            "add {last}, {i}, {t}",
+            "2:",
+            "slli {t}, {vl}, 2",
+            "add {xx}, {xx}, {t}",
+            "add {xy}, {xy}, {t}",
+            "add {yy}, {yy}, {t}",
+            "add {i}, {i}, {vl}",
+            "sub {k}, {k}, {vl}",
+            "bnez {k}, 1b",
+            "fsrm {rm}",
+            ".option pop",
+            vl = out(reg) _,
+            t = out(reg) _,
+            i = out(reg) _,
+            rm = out(reg) _,
+            last = out(reg) last,
+            k = inout(reg) n => _,
+            xx = inout(reg) sums[0] => _,
+            xy = inout(reg) sums[1] => _,
+            yy = inout(reg) sums[2] => _,
+            level = in(freg) level,
+            trace = in(freg) trace,
+            grow = in(freg) 1.0f32 + trace,
+            zero = in(freg) 0.0f32,
+            out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _,
+            out("v6") _, out("v7") _, out("v8") _, out("v9") _, out("v10") _, out("v11") _,
+            out("v12") _, out("v13") _, out("v14") _, out("v15") _, out("v16") _, out("v18") _,
+            out("v19") _, out("v20") _,
+            options(nostack),
+        );
+    }
+    Ok((last >= 0).then_some(last as usize))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -381,6 +580,81 @@ mod tests {
                         }
                     }
                 }
+            },
+        );
+    }
+
+    #[test]
+    fn rvv_row_sum_differences_match_scalar() {
+        crate::accel::conform(
+            "eidos.features.response_box_sums",
+            daedalus_accel::Backend::Rvv,
+            || {
+                let mut state = 7u64;
+                let mut next = || {
+                    state ^= state << 13;
+                    state ^= state >> 7;
+                    state ^= state << 17;
+                    // Products of scaled derivatives, both signs, some tiny.
+                    let v = (state % 2_000_001) as f32 / 1_000_000.0 - 1.0;
+                    if state.is_multiple_of(7) { v * 1e-6 } else { v }
+                };
+                for n in [1usize, 2, 3, 7, 8, 15, 16, 17, 63, 64, 65, 640, 1279] {
+                    let leaving: Vec<f32> = (0..n).map(|_| next()).collect();
+                    let entering: Vec<f32> = (0..n).map(|_| next()).collect();
+                    let want: Vec<u64> = leaving
+                        .iter()
+                        .zip(&entering)
+                        .map(|(&l, &r)| (f64::from(r) - f64::from(l)).to_bits())
+                        .collect();
+                    let mut got = vec![0f64; n];
+                    let done = widen_differences(&leaving, &entering, &mut got);
+                    assert_eq!(done, if available() { n } else { 0 }, "n {n}");
+                    for i in done..n {
+                        got[i] = f64::from(entering[i]) - f64::from(leaving[i]);
+                    }
+                    let got: Vec<u64> = got.iter().map(|v| v.to_bits()).collect();
+                    assert_eq!(got, want, "n {n}");
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn rvv_reach_matches_scalar() {
+        use crate::response::{ReachScratch, min_eigen_reach};
+        use crate::route::Route;
+        use eidos_frame::BorrowedLuma;
+        crate::accel::conform(
+            "eidos.features.response_reach_scan",
+            daedalus_accel::Backend::Rvv,
+            || {
+                let mut found = 0;
+                for (w, h) in [(9usize, 7usize), (24, 17), (41, 33), (70, 21)] {
+                    for seed in 0..12u64 {
+                        let data = rows(w * h, seed * 31 + w as u64);
+                        let mut img = data[0].clone();
+                        // Flat patches too, where the bound fails.
+                        if seed.is_multiple_of(3) {
+                            for (i, p) in img.iter_mut().enumerate() {
+                                if (i % w) < w / 2 {
+                                    *p = 100;
+                                }
+                            }
+                        }
+                        let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+                        let window = (1 + seed as usize % 3, 1, w - 1 - seed as usize % 2, h - 1);
+                        for threshold in [0.0f32, 1e-4, 1e-3, 0.01, 0.05] {
+                            let (mut a, mut b) = (ReachScratch::default(), ReachScratch::default());
+                            let want =
+                                min_eigen_reach(image, window, threshold, &mut a, Route::Scalar);
+                            let got = min_eigen_reach(image, window, threshold, &mut b, Route::Rvv);
+                            assert_eq!(got, want, "{w}x{h} seed {seed} threshold {threshold}");
+                            found += usize::from(want.is_some());
+                        }
+                    }
+                }
+                assert!(found > 20, "{found} windows with a reach");
             },
         );
     }
