@@ -572,7 +572,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
     (
         "eidos:dense.map",
         &[
-            ("backend", r#"{"type":"String","value":"cpu"}"#),
+            ("backend", r#"{"type":"String","value":"auto"}"#),
             ("budget_ms", r#"{"type":"Float","value":2.0}"#),
             ("budget_steps", r#"{"type":"Int","value":0}"#),
             ("depth_hz", r#"{"type":"Float","value":0.5}"#),

@@ -1703,7 +1703,7 @@ impl DenseMapper {
         }
     }
 
-    /// The plane sweep's config (what [`crate::gpu::probe::choose_variant`]
+    /// The plane sweep's config (what `gpu::probe::choose_variant`
     /// takes for this node).
     pub fn sweep_config(&self) -> PlaneSweepConfig {
         *self.sweep.config()

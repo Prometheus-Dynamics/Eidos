@@ -6,7 +6,7 @@
 //! [`ComputeBackend::Auto`]: the node measures. Without the feature, without a
 //! device on the engine (its `EngineConfig::gpu` is off, or the machine has no
 //! adapter) or on a software adapter it runs the CPU path; otherwise it runs
-//! its real kernels on both backends once per device ([`crate::gpu::probe`])
+//! its real kernels on both backends once per device (`gpu::probe`, with the `gpu` feature)
 //! and takes the GPU if that holds the CPU's keyframe rate at less of the
 //! vision core, and falls back to the CPU if the GPU later stops doing so
 //! ([`BackendStatus::CpuFallback`]). The measurement does not see the tick

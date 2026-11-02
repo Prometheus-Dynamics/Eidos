@@ -7,7 +7,7 @@
 //! level: the planes a pixel searches in a real coarse-to-fine sweep (18 of 96
 //! on the recorded scenes), so it stands for a whole sweep without scaling.
 //! The volume update runs on a scattered depth, scaled by its visited blocks to
-//! a real keyframe's [`NOMINAL_VISITS`]. Mesh costs are left out: they are
+//! a real keyframe's `NOMINAL_VISITS`. Mesh costs are left out: they are
 //! about the same on both paths (70-78 ms against 88 ms on the CM5).
 //!
 //! This says nothing of the tick tail, which only a board A/B can tell.
@@ -19,9 +19,9 @@
 //! consumer calls it (or `gpu_probe --mode dense-variants`) once per device
 //! outside its real-time path, and the node reads what it stored.
 //!
-//! Every measure is repeated: repeats further apart than [`NOISE_RATIO`] (a
+//! Every measure is repeated: repeats further apart than `NOISE_RATIO` (a
 //! job beside it on the GPU or the core) still decide this run, but are not
-//! stored. A stored CPU pick lasts [`CPU_PICK_SECS`], then is measured again;
+//! stored. A stored CPU pick lasts `CPU_PICK_SECS`, then is measured again;
 //! a new driver or new kernels change the key.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -495,7 +495,7 @@ pub fn choose_variant(
     Ok((variant, agreed))
 }
 
-/// [`REPEATS`] GPU sweeps of the probe's planes, after one that builds the
+/// `REPEATS` GPU sweeps of the probe's planes, after one that builds the
 /// kernels (a cold compile can be seconds) and touches the buffers: each one's
 /// submit to ready and the vision core's time in it.
 fn gpu_sweeps(
