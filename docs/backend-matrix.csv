@@ -813,7 +813,7 @@ eidos,eidos.features.brief,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.features.brief,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.brief,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.brief,neon32,gap,no kernel on this backend yet,
-eidos,eidos.features.brief,rvv,gap,no kernel on this backend yet,
+eidos,eidos.features.brief,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.brief,rvv+zbb,gap,could use zbb; no kernel,
 eidos,eidos.features.brief,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.features.brief,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
@@ -843,7 +843,7 @@ eidos,eidos.features.fast,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.features.fast,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.fast,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.fast,neon32,gap,no kernel on this backend yet,
-eidos,eidos.features.fast,rvv,gap,no kernel on this backend yet,
+eidos,eidos.features.fast,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.fast,rvv+zbb,gap,could use zbb; no kernel,
 eidos,eidos.features.fast,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.features.fast,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
@@ -858,7 +858,7 @@ eidos,eidos.features.feature_pyramid,neon64,pass,,aarch64-unknown-linux-musl qem
 eidos,eidos.features.feature_pyramid,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.feature_pyramid,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.feature_pyramid,neon32,gap,no kernel on this backend yet,
-eidos,eidos.features.feature_pyramid,rvv,gap,no kernel on this backend yet,
+eidos,eidos.features.feature_pyramid,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.feature_pyramid,rvv+zbb,gap,could use zbb; no kernel,
 eidos,eidos.features.feature_pyramid,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.features.feature_pyramid,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
@@ -873,7 +873,7 @@ eidos,eidos.features.good_features,neon64,pass,,aarch64-unknown-linux-musl qemu-
 eidos,eidos.features.good_features,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.good_features,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.good_features,neon32,gap,no kernel on this backend yet,
-eidos,eidos.features.good_features,rvv,gap,no kernel on this backend yet,
+eidos,eidos.features.good_features,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.good_features,rvv+zbb,gap,could use zbb; no kernel,
 eidos,eidos.features.good_features,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.features.good_features,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
@@ -889,7 +889,7 @@ eidos,eidos.features.match,neon64[a53],pass,,a53: aarch64-unknown-linux-musl qem
 eidos,eidos.features.match,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.match,neon64+dotprod[a55],pass,,a55: aarch64-unknown-linux-musl qemu-aarch64 cpu=cortex-a55
 eidos,eidos.features.match,neon32,gap,no kernel on this backend yet,
-eidos,eidos.features.match,rvv,gap,no kernel on this backend yet,
+eidos,eidos.features.match,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.match,rvv+zbb,gap,could use zbb; no kernel,
 eidos,eidos.features.match,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.features.match,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
@@ -904,7 +904,7 @@ eidos,eidos.features.orb,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.features.orb,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.orb,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.orb,neon32,gap,no kernel on this backend yet,
-eidos,eidos.features.orb,rvv,gap,no kernel on this backend yet,
+eidos,eidos.features.orb,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.orb,rvv+zbb,gap,could use zbb; no kernel,
 eidos,eidos.features.orb,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.features.orb,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
@@ -2403,7 +2403,7 @@ eidos,eidos.motion.sparse_lucas_kanade,neon64[a55],pass,,a55: aarch64-unknown-li
 eidos,eidos.motion.sparse_lucas_kanade,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.motion.sparse_lucas_kanade,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.motion.sparse_lucas_kanade,neon32,gap,no kernel on this backend yet,
-eidos,eidos.motion.sparse_lucas_kanade,rvv,gap,no kernel on this backend yet,
+eidos,eidos.motion.sparse_lucas_kanade,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.motion.sparse_lucas_kanade,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.motion.sparse_lucas_kanade,fixed_function,impossible,"no fixed-function unit on the target SoCs (CM5, RK35xx, K230D) computes this op",
 eidos,eidos.motion.sparse_lucas_kanade,wired,pass,,1 call site(s)
