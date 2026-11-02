@@ -6902,9 +6902,9 @@ impl StoredSighting {
 /// while they are kept (see `drop_temporary_keyframes`).
 #[derive(Debug, Default)]
 struct TagViews {
-    frames: Vec<usize>,
-    starts: Vec<u32>,
-    log: Vec<StoredSighting>,
+    frames: BlockLog<usize>,
+    starts: BlockLog<u32>,
+    log: BlockLog<StoredSighting>,
 }
 
 impl TagViews {
@@ -6913,7 +6913,9 @@ impl TagViews {
     fn add(&mut self, frame: usize, sightings: &[Sighting]) {
         self.frames.push(frame);
         self.starts.push(self.log.len() as u32);
-        self.log.extend(sightings.iter().map(StoredSighting::of));
+        for s in sightings {
+            self.log.push(StoredSighting::of(s));
+        }
     }
 
     /// Calls `view` for the sightings of every `len / target`-th logged
@@ -6921,14 +6923,61 @@ impl TagViews {
     fn sample(&self, target: usize, view: &mut impl FnMut(usize, &Sighting)) {
         let stride = (self.frames.len() / target).max(1);
         for n in (0..self.frames.len()).step_by(stride) {
-            let end = self
-                .starts
-                .get(n + 1)
-                .map_or(self.log.len(), |&e| e as usize);
-            for s in &self.log[self.starts[n] as usize..end] {
-                view(self.frames[n], &s.sighting());
+            let end = if n + 1 < self.starts.len() {
+                self.starts.get(n + 1) as usize
+            } else {
+                self.log.len()
+            };
+            for k in self.starts.get(n) as usize..end {
+                view(self.frames.get(n), &self.log.get(k).sighting());
             }
         }
+    }
+}
+
+/// An append-only log in fixed blocks of about `BLOCK_LOG_BYTES`: it grows a
+/// block at a time and never moves what it holds, so a long log has no 2x
+/// capacity steps (and no copy of the whole log when one would come).
+#[derive(Debug)]
+struct BlockLog<T> {
+    blocks: Vec<Vec<T>>,
+    len: usize,
+}
+
+/// The block size of a `BlockLog`, bytes.
+const BLOCK_LOG_BYTES: usize = 64 * 1024;
+
+impl<T> Default for BlockLog<T> {
+    fn default() -> Self {
+        Self {
+            blocks: Vec::new(),
+            len: 0,
+        }
+    }
+}
+
+impl<T: Copy> BlockLog<T> {
+    const PER_BLOCK: usize = {
+        let n = BLOCK_LOG_BYTES / std::mem::size_of::<T>();
+        if n == 0 { 1 } else { n }
+    };
+
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn push(&mut self, value: T) {
+        if self.len.is_multiple_of(Self::PER_BLOCK) {
+            self.blocks.push(Vec::with_capacity(Self::PER_BLOCK));
+        }
+        if let Some(block) = self.blocks.last_mut() {
+            block.push(value);
+        }
+        self.len += 1;
+    }
+
+    fn get(&self, index: usize) -> T {
+        self.blocks[index / Self::PER_BLOCK][index % Self::PER_BLOCK]
     }
 }
 
@@ -7912,6 +7961,30 @@ mod tests {
 #[cfg(test)]
 mod admission_tests {
     use super::*;
+
+    /// The block log holds what a flat Vec would, across block boundaries,
+    /// and never grows a block past its size.
+    #[test]
+    fn the_block_log_matches_a_flat_log() {
+        let mut log = BlockLog::<StoredSighting>::default();
+        let mut flat = Vec::new();
+        let per = BlockLog::<StoredSighting>::PER_BLOCK;
+        for i in 0..(3 * per + 7) {
+            let s = StoredSighting {
+                id: i as u32,
+                corners: [i as f32; 8],
+            };
+            log.push(s);
+            flat.push(s);
+        }
+        assert_eq!(log.len(), flat.len());
+        assert_eq!(log.blocks.len(), 4);
+        assert!(log.blocks.iter().all(|b| b.capacity() == per));
+        for (i, s) in flat.iter().enumerate() {
+            assert_eq!(log.get(i).id, s.id);
+            assert_eq!(log.get(i).corners, s.corners);
+        }
+    }
 
     /// A loop correction names the chain's ends and its map keyframes only;
     /// the temporary ones between are left out.
