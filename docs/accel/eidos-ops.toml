@@ -962,9 +962,12 @@ wired_ops.schur_eliminate = [["crates/estimation/src/solver.rs", "self.eliminate
 id = "mapping.guided"
 crate = "mapping"
 summary = "guided template tracking: the reference template build and its inverse-compositional alignment per level"
-claims = ["mapping/src/guided.rs", "mapping/src/guided/rvv.rs"]
+claims = ["mapping/src/guided.rs", "mapping/src/guided/rvv.rs", "mapping/src/guided/neon.rs"]
 ops = ["guided_template_build", "guided_template_align"]
 rvv_ops = ["guided_template_build", "guided_template_align"]
+# NEON (2026-11-02, qemu-aarch64 instructions, 200 template builds and 200 window and step sums):
+# 1.64 M scalar, 0.80 M NEON. The template taps loaded a byte at a time per lane lost (1.20 M).
+neon_ops = ["guided_template_build", "guided_template_align"]
 wired_ops.guided_template_build = [["crates/mapping/src/guided.rs", "Template::build(&patch.levels[0], inverse)"]]
 wired_ops.guided_template_align = [["crates/mapping/src/guided.rs", "align_level("]]
 
@@ -2129,10 +2132,12 @@ rvv = ["features/src/response/rvv.rs::rvv_reach_matches_scalar"]
 scalar = ["features/src/tests/corners.rs::bounded_region_corners_match_the_whole_rectangles"]
 
 [op_tests."eidos.mapping.guided_template_align"]
+neon = ["mapping/src/guided/neon.rs::window_and_step_sums_match_scalar_exactly"]
 rvv = ["mapping/src/guided/rvv.rs::window_and_step_sums_match_scalar_exactly"]
 scalar = ["mapping/src/guided.rs::a_shifted_scene_is_found_from_a_seed_two_pixels_off"]
 
 [op_tests."eidos.mapping.guided_template_build"]
+neon = ["mapping/src/guided/neon.rs::template_samples_match_scalar_exactly"]
 rvv = ["mapping/src/guided/rvv.rs::template_samples_match_scalar_exactly"]
 scalar = ["mapping/src/guided.rs::a_shifted_scene_is_found_from_a_seed_two_pixels_off"]
 
