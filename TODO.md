@@ -224,6 +224,17 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
   - Done when: the audit shows no new duplicates and the application compiles against the result.
   - Blocked by: nothing.
 
+## After the release
+
+Slated by the user on 2026-11-02, not started. Nothing here starts until the user says so. Eidos's place in the stack: vision ops as Daedalus nodes on every backend. Capture, buffers and devices stay out of Eidos.
+
+- **AI accelerators: the NPU as one more backend column**
+  - What: Eidos lowers its ops to a Daedalus accelerator interface (load program, import buffers, submit, fence), the same way it targets the CPU vector backends and the GPU. The NPU becomes a column in the backend matrix. Lemnos does the transports (USB, PCIe, on-chip blocks; firmware load; device ownership), and Daedalus does one thin driver per device: Coral, our own MCU accelerator, Hailo, the Rockchip NPU and the K230 KPU. The whole stack is our own, not vendor runtimes.
+  - Why: the target boards carry accelerators, and the stack keeps one owner per building block.
+  - Now: not started. No code.
+  - Done when: first a design doc, signed off by the user. Its done-when for code comes from that doc.
+  - Blocked by: the user's go. The known hard part is the closed vendor model compilers (Edge TPU, Hailo).
+
 ## What the user needs to provide
 
 Each of these needs the board on the network with root SSH. The code is already written unless the item above says otherwise.
