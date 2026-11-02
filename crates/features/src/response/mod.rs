@@ -30,6 +30,8 @@ use eidos_core::{CvBackendKind, EidosError};
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(feature = "simd")]
 mod simd;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -476,9 +478,8 @@ fn cov_row(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3], route: Route)
         Route::Scalar => 1,
         #[cfg(feature = "simd")]
         Route::Simd => simd::cov_row(rows, scale, [&mut *cxx, &mut *cxy, &mut *cyy]),
-        // Until its RVV kernel lands: the portable kernel.
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-        Route::Rvv => simd::cov_row(rows, scale, [&mut *cxx, &mut *cxy, &mut *cyy]),
+        Route::Rvv => rvv::cov_row(rows, scale, [&mut *cxx, &mut *cxy, &mut *cyy]),
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::cov_row(rows, scale, [&mut *cxx, &mut *cxy, &mut *cyy]),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -566,11 +567,10 @@ fn column_response(
             simd::column_response([&mut *s0, &mut *s1, &mut *s2], added, removed, measure, dst),
             route::portable_simd_backend(),
         ),
-        // Until its RVV kernel lands: the portable kernel.
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         Route::Rvv => (
-            simd::column_response([&mut *s0, &mut *s1, &mut *s2], added, removed, measure, dst),
-            route::portable_simd_backend(),
+            rvv::column_response([&mut *s0, &mut *s1, &mut *s2], added, removed, measure, dst),
+            CvBackendKind::Rvv,
         ),
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => {

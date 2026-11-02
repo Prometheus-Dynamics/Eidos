@@ -10671,10 +10671,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.good_features",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/response/rvv.rs",
+        "eidos_features::response::rvv::rvv_good_features_matches_scalar_cov_row",
     ),
     Kernel::missing(
         "eidos.features.good_features",

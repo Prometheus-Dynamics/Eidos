@@ -588,7 +588,7 @@ claims = [
   "features/src/pyramid/**", "features/src/route.rs",
 ]
 ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix"]
-rvv_ops = ["fast", "orb", "brief", "feature_pyramid"]
+rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
@@ -1029,6 +1029,7 @@ x86 = ["features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_blur_ro
 
 [op_tests."eidos.features.good_features"]
 neon = ["features/src/response/neon.rs::neon_good_features_matches_scalar_cov_row", "features/src/response/neon.rs::neon_good_features_matches_scalar_column_response"]
+rvv = ["features/src/response/rvv.rs::rvv_good_features_matches_scalar_cov_row", "features/src/response/rvv.rs::rvv_good_features_matches_scalar_column_response"]
 scalar = ["features/src/tests/corners.rs::good_features_match_opencv"]
 x86 = ["features/src/response/x86.rs::avx2_good_features_matches_scalar_cov_row", "features/src/response/x86.rs::sse2_good_features_matches_scalar_cov_row", "features/src/response/x86.rs::avx2_good_features_matches_scalar_column_response", "features/src/response/x86.rs::sse2_good_features_matches_scalar_column_response"]
 
