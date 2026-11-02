@@ -58,7 +58,11 @@
 //!   over the last `TRAJECTORY_LOG_TICKS` ticks (see [`MapTrajectory`]). The
 //!   mapper holds only its recent frames' and keyframes' poses; a consumer that
 //!   wants the whole trajectory keeps it from this stream (the snapshot
-//!   carries the keyframes' poses only).
+//!   carries the keyframes' poses only). A frame's `keyframe` flag only goes
+//!   from plain to keyframe, never back, and a promoted frame is re-sent under
+//!   the same `frame` number (today map keyframes are chosen when their frame
+//!   is posed, so the first record carries it; a revisit of a mapped place
+//!   adds no keyframes).
 //!
 //! The node is stateful and not `shareable`: the mapper owns its map.
 
@@ -335,7 +339,9 @@ pub struct MapSnapshot {
 ///
 /// A pose is `{frame, pose, sigma, keyframe, revision}`: the pose the map
 /// first held for the frame, in the reference frame, with its sigma then, and
-/// the corrections it already includes. A correction is `{epoch, from_seq,
+/// the corrections it already includes. `keyframe` only goes from false to
+/// true for a frame, never back; a promoted frame is re-sent under the same
+/// `frame`. A correction is `{epoch, from_seq,
 /// to_seq, transform, revision}`: every pose of frames `from_seq ..= to_seq`
 /// whose revision is below this one's moves by the similarity `transform`
 /// (`{scale, rotation, translation}`: the camera position `p` goes to

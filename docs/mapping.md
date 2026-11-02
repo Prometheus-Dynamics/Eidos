@@ -67,6 +67,10 @@ The live mapper's memory stays bounded where the camera revisits ground:
   adjustment or the tag map, every frame for a new alignment.
   `StreamedTrajectory` applies them and holds the trajectory the mapper used
   to hold. `MapSnapshot` carries the keyframes' poses only.
+  The `keyframe` flag of a frame only ever goes from plain to keyframe,
+  never back, and a frame promoted to keyframe is re-sent under the same
+  `frame` number. Today a map keyframe is chosen on the tick its frame is
+  posed, so its first record already carries the flag.
 
 ## Front end (every frame, one core)
 
@@ -123,9 +127,16 @@ The live mapper's memory stays bounded where the camera revisits ground:
    corners' rounding; across it the corners lead. The last pose, not the
    constant-velocity prediction, is the prior: the corners hardly correct the
    valley, so a velocity carried along it would never die out.
-   Every fifth posed frame is a keyframe, and a window bundle adjustment
-   refines the last 8 keyframes (16 in a feature-only stretch) with the oldest
-   fixed. A window keyframe that shares fewer than 6 points with the earlier
+   Every fifth posed frame is a window keyframe, and a window bundle
+   adjustment refines the last 8 of them (16 in a feature-only stretch) with
+   the oldest fixed. A window keyframe enters the map only when its view adds
+   something: a tag the map has not placed, a place and view direction no map
+   keyframe covers (0.5 m cubes, the optical axis rounded to halves), or a
+   pose at least twice as tight as that bin's best; and at least one every 300
+   frames. The others serve the window and are dropped once out of its reach
+   (160 frames) and before the last tag view (a loop closure re-poses the
+   keyframes after it). They are never announced, so revisits of a mapped
+   place leave the keyframe count flat. A window keyframe that shares fewer than 6 points with the earlier
    ones and sees no mapped tag (the first keyframes after a relocalization,
    whose tracks are new) is fixed too: it anchors the keyframes after it rather
    than floating free with its few points.

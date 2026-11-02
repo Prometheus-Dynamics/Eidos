@@ -200,8 +200,21 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
   - Now, x86, musl as the board's allocator, 2x the long input (73,512 frames, the scene revisited), written, untested on board:
     - Before the cuts: 35.6/46.7/55.6 MiB at 1k/36k/73k frames, peak 59.5, over budget from about 72k frames. Revisits add about 196 keyframes per 1k frames. That is the root cause; the cuts below only make each keyframe cheaper.
     - Cut 1, 336ac566: keyframe covariances outside the window stored as f32 upper triangles. `cov_of` growth on pass 2 drops from about 101 to 16.9 KiB per 1k frames.
-    - Cut 2 (old keyframes' tag sightings thinned, the last 32 kept): not landed. The first version failed the 20-seed gate (off400 median 2.847 to 2.85 cm); the retry is judged on runs long enough to thin.
-    - Next: measure keyframe admission (which keyframes on revisits add no new tags, structure or pose constraint), then retirement, then an incremental or shared snapshot.
+    - Cut 2 (old keyframes' tag sightings thinned in time, the last 32 kept): rejected. Cap 300: 20-seed gate FAIL (off400 2.847 to 2.85 cm). Cap 600: gate PASS only because nothing thins on 2,042 frames; seeded long input (8,168 frames, 20 seeds) FAIL, tags off error 2.104 to 2.158 cm (Holm-rejected). Full input posed 35,873 to 36,241, live error 2.00 to 2.09 cm; musl slope 0.081 (against 0.101).
+    - Keyframe admission plus compact sighting log: landed (see CHANGELOG). Keyframes announced over 73,512 frames 14,542 to 542; slope 0.101 to 0.055 MiB per 1k frames; peak 49.9 to 43.6 MiB; outputs identical to cut 1. Revisits add about 192 window keyframes per 1k frames, but only about 1 per 1k covers a new place/view bin.
+    - Pending, C: a bank of tag views per tag by viewpoint (bearing and distance bins, k best by quality) in place of the sighting log, flat on revisits. Against cut 1 (side branch `side/tag-view-bank`):
+
+      | | k=1 | k=2 |
+      |---|---|---|
+      | 20-seed gate | FAIL: synth error tail 1.029 vs 0.904 | FAIL: synth jumps 1 to 2 and error 0.682 to 0.771 cm (rejected), synth posed tail 1450 vs 1547 |
+      | gate error, all/off400/off1200 | 1.786/2.817/2.092 cm (n.s.) | 1.656/2.648/2.005 cm (better) |
+      | seeded long input | FAIL: tags off posed 7635 to 7592 (rejected); error -0.06 / -0.21 cm | FAIL: tags off posed 7635 to 7609 (rejected); error -0.14 / -0.30 cm |
+      | full input posed / tag relocs / live error | 36,428 / 1 / 1.67 cm | 36,347 / 5 / 1.42 cm |
+      | turnaway after-reloc | mixed | mixed |
+      | musl slope / peak | 0.037 / 42.8 MiB | 0.037 / 43.0 MiB |
+
+      Next: diagnose the synth tail and jumps (which views drop, which tag moves), where the tags-off posed loss is, and the turnaway; then keep frames that tie two or more tags, finer bins, a quality score that does not favour near views only.
+    - Then: point reuse on revisits (about 20% of surviving pass-2 points re-create a pass-1 point within 5 cm, against 2.6% by chance), then retirement, then an incremental or shared snapshot.
     - Earlier, glibc, 1x input:
     - RSS through the node at 1k/12k/24k/36k frames, three runs: 40.9-41.6/36.0-37.4/39.7-41.9/41.8-43.7 MiB, peak (`/usr/bin/time` max RSS) 44.6-45.2 MiB. The 55.4 MiB peak measured before was the bench's own packing of every output into a `Value` (now opt-in, `--packed-bytes 1`), which fragmented the heap: the live heap was the same (36.7 against 36.2 MiB at 36k), the free heap 13.7 against 4.0 MiB.
     - Mapper process (`live_map_replay`, without the bench's own records) at 1k/36k frames: 35.5/41.0 MiB.

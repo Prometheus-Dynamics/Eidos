@@ -46,7 +46,9 @@ translation metres (the convention of `PoseEstimate::covariance`).
 
 Sizes: the header is about 880 bytes plus the creator. A tag is 396 bytes, a
 keyframe 392, a point 140. A map of 400 keyframes and 5000 points is about
-0.9 MB.
+0.9 MB. Only map keyframes are saved (a revisit adds none, see
+[mapping.md](mapping.md)), so a long run over one place stays near its first
+pass's size.
 
 ## What a map holds, and what it leaves out
 

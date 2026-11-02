@@ -603,7 +603,8 @@ pub struct PosedFrame {
     pub pose: Se3Transform,
     /// Its standard deviations (position in metres, rotation in degrees).
     pub sigma: PoseSigma,
-    /// Whether the frame is a keyframe.
+    /// Whether the frame is a map keyframe. Never goes back to false for a
+    /// frame once sent true (see [`MapDelta::new_keyframes`]).
     pub keyframe: bool,
 }
 
@@ -628,7 +629,9 @@ pub struct LoopCorrection {
     pub to: usize,
     /// Distance between the motion's pose and the tags' pose, metres.
     pub miss_m: f64,
-    /// The chain's keyframes (and the closing frame), with what moved.
+    /// The chain's start (`from`), its map keyframes and the closing frame
+    /// (`to`), with what moved. Only announced keyframes are named; the
+    /// trajectory stream's corrections cover every frame of the chain.
     pub moved: Vec<KeyframeMove>,
 }
 
@@ -641,6 +644,10 @@ pub struct TrajectoryPose {
     /// `reference_from_camera`.
     pub pose: Se3Transform,
     pub sigma: PoseSigma,
+    /// Whether the frame is a map keyframe: a frame only goes from plain to
+    /// keyframe, never back, and a promoted frame is re-sent under the same
+    /// `frame`. Map keyframes are chosen when their frame is posed, so the
+    /// first record already carries it.
     pub keyframe: bool,
     /// The corrections issued before this pose: it already includes every
     /// correction up to this revision, and takes only the later ones.
@@ -790,7 +797,11 @@ pub struct MapDelta {
     /// Ids of points that were shown and no longer are (culled, or no longer
     /// well constrained).
     pub removed_point_ids: Vec<u32>,
-    /// Keyframes added, in order.
+    /// Map keyframes added, in order: window keyframes whose view adds
+    /// something to the map (a revisit of a mapped place adds none). A
+    /// keyframe is announced on the tick its frame is posed, with its pose
+    /// record in `poses` under the same frame number, and is never removed:
+    /// a frame's `keyframe` flag only goes from plain to keyframe.
     pub new_keyframes: Vec<usize>,
     /// Poses the mapper holds (the keyframes' and the recent frames') that
     /// are new or whose pose or sigma changed, including keyframes moved by

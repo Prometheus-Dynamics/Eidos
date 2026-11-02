@@ -2307,6 +2307,8 @@ struct FrontEnd {
     /// those of frames with a pending window apply (see `process`).
     live: VecDeque<TrajectoryRecord>,
     keyframe_sightings: BTreeMap<usize, Vec<Sighting>>,
+    /// The tag sightings the tag map's refit samples (see `TagViews`).
+    tag_views: TagViews,
     prev: Option<Arc<FrameLease>>,
     corners_buf: Vec<KeyPoint>,
     alive_idx: Vec<usize>,
@@ -2637,7 +2639,17 @@ struct MapState {
     /// `budget_points`).
     in_use: Vec<bool>,
     poses: FrameVec<Se3Transform>,
+    /// The keyframes: those the map keeps, and the window's temporary ones
+    /// (`keyframe_temp`) until they leave it (see `admit_keyframe`).
     keyframes: Vec<usize>,
+    /// The temporary keyframes, ascending: window keyframes that add nothing
+    /// to the map. They are never announced and are dropped once out of reach.
+    keyframe_temp: Vec<usize>,
+    /// The kept keyframes' bins of place and view direction (see
+    /// `keyframe_bin`), each with the smallest position sigma among them (m).
+    keyframe_bins: HashMap<u64, f64>,
+    /// The last kept keyframe.
+    last_kept_keyframe: Option<usize>,
     map_desc: BinaryDescriptors,
     desc_point: Vec<usize>,
     ba_graph: FactorGraph,
@@ -2813,6 +2825,7 @@ impl LiveMapper {
                 map_drift: [0.0; 6],
                 observed: Vec::new(),
                 keyframe_sightings: BTreeMap::new(),
+                tag_views: TagViews::default(),
                 prev: None,
                 corners_buf: Vec::new(),
                 alive_idx: Vec::new(),
@@ -2879,6 +2892,9 @@ impl LiveMapper {
                 in_use: Vec::new(),
                 poses: FrameVec::default(),
                 keyframes: Vec::new(),
+                keyframe_temp: Vec::new(),
+                keyframe_bins: HashMap::new(),
+                last_kept_keyframe: None,
                 map_desc: BinaryDescriptors::new(32),
                 desc_point: Vec::new(),
                 ba_graph: FactorGraph::new(),
@@ -3149,6 +3165,7 @@ impl LiveMapper {
             ref mut points,
             ref mut poses,
             ref mut keyframes,
+            ref keyframe_temp,
             ref mut map_desc,
             ref mut desc_point,
             ref mut delta,
@@ -3940,7 +3957,10 @@ impl LiveMapper {
                         from: last,
                         to: frame,
                         miss_m: miss,
-                        moved: (0..nodes.len())
+                        // The chain's ends and its map keyframes: the
+                        // window's temporary keyframes are never announced
+                        // (the stream below still corrects every frame).
+                        moved: announced_chain(&nodes, keyframe_temp)
                             .map(|k| KeyframeMove {
                                 frame: nodes[k],
                                 from: old[k],
@@ -4842,6 +4862,7 @@ impl LiveMapper {
             ref mut points,
             ref mut poses,
             ref mut keyframes,
+            ref keyframe_temp,
             ref mut cov_of,
             ref mut delta,
             ref mut dirty_poses,
@@ -5061,7 +5082,8 @@ impl LiveMapper {
         for &f in dirty_poses.iter() {
             if let Some(&pose) = poses.get(&f) {
                 let sigma = posed_sigma(&to_ref, &align, &pose, cov_of.get(&f).as_ref());
-                let keyframe = keyframes.binary_search(&f).is_ok();
+                let keyframe =
+                    keyframes.binary_search(&f).is_ok() && keyframe_temp.binary_search(&f).is_err();
                 delta.poses.push(PosedFrame {
                     frame: f,
                     pose: to_reference(&to_ref, &pose),
@@ -5339,6 +5361,8 @@ impl LiveMapper {
             map.keyframes.push(frame);
             map.poses.insert(frame, k.pose);
             map.cov_of.insert(frame, k.covariance);
+            keep_keyframe_bin(&mut map.keyframe_bins, &k.pose, &k.covariance);
+            map.last_kept_keyframe = Some(frame);
         }
         for p in file.points {
             let id = map.points.len();
@@ -5402,6 +5426,7 @@ impl LiveMapper {
         let keyframes = map
             .keyframes
             .iter()
+            .filter(|f| map.keyframe_temp.binary_search(f).is_err())
             .filter_map(|&frame| {
                 Some(FileKeyframe {
                     frame: frame as u64,
@@ -5442,9 +5467,14 @@ impl LiveMapper {
 
     pub fn snapshot(&self) -> MapSnapshot {
         let to_ref = self.map.reference_from_map;
-        let keyframe_poses = self
+        let kept: Vec<usize> = self
             .map
             .keyframes
+            .iter()
+            .copied()
+            .filter(|f| self.map.keyframe_temp.binary_search(f).is_err())
+            .collect();
+        let keyframe_poses = kept
             .iter()
             .filter_map(|&frame| Some((frame, *self.map.poses.get(&frame)?)))
             .map(|(frame, pose)| PosedFrame {
@@ -5478,7 +5508,7 @@ impl LiveMapper {
             camera: self.calibration,
             tag_size_m: self.side,
             alignment: self.map.alignment,
-            keyframes: self.map.keyframes.clone(),
+            keyframes: kept,
             keyframe_poses,
             points,
             tags: self
@@ -5887,6 +5917,7 @@ fn run_map_jobs(
             MapJob::WindowApply { frame } => {
                 window_apply(map, front, ctx, frame)?;
                 budget_points(map, front, frame)?;
+                drop_temporary_keyframes(map, front, frame);
                 bound_history(map, front, frame);
             }
             MapJob::TagMap { frame } => {
@@ -5937,6 +5968,7 @@ fn commit_job(
     let FrontEnd {
         ref mut tracks,
         ref mut keyframe_sightings,
+        ref mut tag_views,
         ref mut stages,
         ref mut brief,
         ref mut pending_desc,
@@ -5954,6 +5986,9 @@ fn commit_job(
         ref mut free,
         ref mut poses,
         ref mut keyframes,
+        ref mut keyframe_temp,
+        ref mut keyframe_bins,
+        ref mut last_kept_keyframe,
         ref mut map_desc,
         ref mut desc_point,
         ref mut cov_of,
@@ -5999,6 +6034,16 @@ fn commit_job(
         }
     }
     cov_of.insert(frame, local);
+    let keyframe = frame.is_multiple_of(KEYFRAME_EVERY);
+    let kept = keyframe
+        && admit_keyframe(
+            keyframe_bins,
+            last_kept_keyframe,
+            frame,
+            &pose,
+            &local,
+            sightings.iter().any(|s| !tags.contains_key(&s.id)),
+        );
     stream_pose(
         stream,
         revision,
@@ -6007,7 +6052,7 @@ fn commit_job(
         frame,
         &pose,
         cov_of.get(&frame).as_ref(),
-        frame.is_multiple_of(KEYFRAME_EVERY),
+        kept,
     );
     // New tags: placed from six posed sightings at once. Each
     // sighting's camera is one camera of a "rig" whose frame is the
@@ -6206,9 +6251,14 @@ fn commit_job(
     }
 
     stages.add(frame, "map update", t_map);
-    if frame.is_multiple_of(KEYFRAME_EVERY) {
+    if keyframe {
         keyframes.push(frame);
-        delta.new_keyframes.push(frame);
+        if kept {
+            delta.new_keyframes.push(frame);
+        } else {
+            keyframe_temp.push(frame);
+        }
+        tag_views.add(frame, &sightings);
         keyframe_sightings.insert(frame, sightings);
     }
     Ok(())
@@ -6815,6 +6865,177 @@ const POSE_REACH: usize = 2 * KEYFRAME_EVERY * FEATURE_WINDOW_KEYFRAMES;
 /// covariance is kept only for a keyframe (saved maps carry them). The
 /// consumer holds the whole trajectory from the stream (see
 /// [`TrajectoryDelta`]).
+/// One stored tag sighting: its id and corners as the detector gave them
+/// (f32, so widening them back is exact).
+#[derive(Clone, Copy, Debug)]
+struct StoredSighting {
+    id: u32,
+    corners: [f32; 8],
+}
+
+impl StoredSighting {
+    fn of(s: &Sighting) -> Self {
+        let mut corners = [0.0f32; 8];
+        for (k, c) in s.corners.iter().enumerate() {
+            corners[2 * k] = c.u as f32;
+            corners[2 * k + 1] = c.v as f32;
+        }
+        Self { id: s.id, corners }
+    }
+
+    fn sighting(&self) -> Sighting {
+        Sighting {
+            id: self.id,
+            corners: std::array::from_fn(|k| PixelCoordinate {
+                u: f64::from(self.corners[2 * k]),
+                v: f64::from(self.corners[2 * k + 1]),
+            }),
+        }
+    }
+}
+
+/// The tag sightings of every keyframe ever made, the window's temporary ones
+/// included, for the tag map's refit: one flat log, frames ascending,
+/// `starts[n]` the first of frame `n`'s sightings in `log`. The refit samples
+/// it by stride, as it sampled the keyframes before keyframe admission, so it
+/// sees the same views; the keyframes themselves keep their sightings only
+/// while they are kept (see `drop_temporary_keyframes`).
+#[derive(Debug, Default)]
+struct TagViews {
+    frames: Vec<usize>,
+    starts: Vec<u32>,
+    log: Vec<StoredSighting>,
+}
+
+impl TagViews {
+    /// Logs a keyframe's sightings (an empty list too: the refit's stride
+    /// counts every keyframe).
+    fn add(&mut self, frame: usize, sightings: &[Sighting]) {
+        self.frames.push(frame);
+        self.starts.push(self.log.len() as u32);
+        self.log.extend(sightings.iter().map(StoredSighting::of));
+    }
+
+    /// Calls `view` for the sightings of every `len / target`-th logged
+    /// keyframe (every one when fewer than `2 * target`).
+    fn sample(&self, target: usize, view: &mut impl FnMut(usize, &Sighting)) {
+        let stride = (self.frames.len() / target).max(1);
+        for n in (0..self.frames.len()).step_by(stride) {
+            let end = self
+                .starts
+                .get(n + 1)
+                .map_or(self.log.len(), |&e| e as usize);
+            for s in &self.log[self.starts[n] as usize..end] {
+                view(self.frames[n], &s.sighting());
+            }
+        }
+    }
+}
+
+/// The indices of a loop chain's nodes that a loop correction names: its
+/// start and its closing frame, and the map keyframes between them (not the
+/// window's temporary ones, which consumers never hear of).
+fn announced_chain<'a>(nodes: &'a [usize], temp: &'a [usize]) -> impl Iterator<Item = usize> + 'a {
+    (0..nodes.len())
+        .filter(move |&k| k == 0 || k + 1 == nodes.len() || temp.binary_search(&nodes[k]).is_err())
+}
+
+/// The size of a keyframe bin of place, m (see `keyframe_bin`).
+const KEYFRAME_BIN_M: f64 = 0.5;
+/// A kept keyframe at least this often, in frames, whatever the bins say: a
+/// sparse skeleton of the path.
+const KEYFRAME_KEEP_EVERY: usize = 300;
+/// A keyframe in a covered bin is kept when its position sigma is below this
+/// share of the bin's best: it constrains a place the map holds loosely.
+const KEYFRAME_SIGMA_GAIN: f64 = 0.5;
+
+/// A keyframe's bin of place (`KEYFRAME_BIN_M` cubes in the map frame) and
+/// view direction (the optical axis, its components rounded to halves).
+fn keyframe_bin(pose: &Se3Transform) -> u64 {
+    let t = pose.translation;
+    let m = pose.rotation.m;
+    let q = |x: f64| ((x / KEYFRAME_BIN_M).floor() as i64 as u64) & 0xffff;
+    let d = |x: f64| ((x * 2.0).round() as i64 + 2) as u64 & 0x7;
+    (q(t.x) << 48)
+        | (q(t.y) << 32)
+        | (q(t.z) << 16)
+        | (d(m[0][2]) << 6)
+        | (d(m[1][2]) << 3)
+        | d(m[2][2])
+}
+
+/// The position sigma of a pose covariance in the library's convention
+/// (translation in rows 3..6), m.
+fn position_sigma(cov: &[[f64; 6]; 6]) -> f64 {
+    (cov[3][3] + cov[4][4] + cov[5][5]).max(0.0).sqrt()
+}
+
+fn keep_keyframe_bin(bins: &mut HashMap<u64, f64>, pose: &Se3Transform, cov: &[[f64; 6]; 6]) {
+    let sigma = position_sigma(cov);
+    bins.entry(keyframe_bin(pose))
+        .and_modify(|best| *best = best.min(sigma))
+        .or_insert(sigma);
+}
+
+/// Whether a new keyframe enters the map, or stays a temporary one of the
+/// window: it is kept when its view adds something, a tag the map has not
+/// placed, a place and view direction no kept keyframe covers, or a pose
+/// the map constrains only loosely there (`KEYFRAME_SIGMA_GAIN`), and at
+/// least every `KEYFRAME_KEEP_EVERY` frames. Revisits of a mapped place
+/// add temporary keyframes only, so the map stops growing with time spent.
+fn admit_keyframe(
+    bins: &mut HashMap<u64, f64>,
+    last_kept: &mut Option<usize>,
+    frame: usize,
+    pose: &Se3Transform,
+    cov: &[[f64; 6]; 6],
+    new_tag: bool,
+) -> bool {
+    let sigma = position_sigma(cov);
+    let covered = bins
+        .get(&keyframe_bin(pose))
+        .is_some_and(|&best| sigma >= KEYFRAME_SIGMA_GAIN * best);
+    let due = last_kept.is_none_or(|k| frame >= k + KEYFRAME_KEEP_EVERY);
+    if covered && !new_tag && !due {
+        return false;
+    }
+    keep_keyframe_bin(bins, pose, cov);
+    *last_kept = Some(frame);
+    true
+}
+
+/// Drops the temporary keyframes that left the pose history's reach
+/// (`POSE_REACH`) and the longest window (its last `FEATURE_WINDOW_KEYFRAMES`
+/// keyframes, which a gap in tracking spreads past the reach), and lie before
+/// the last tag view:
+/// a loop closure re-poses only the keyframes after it. Their poses and
+/// covariances then go with the history (see `bound_history`).
+fn drop_temporary_keyframes(map: &mut MapState, front: &mut FrontEnd, frame: usize) {
+    let before = frame.saturating_sub(POSE_REACH);
+    let last_tag = front.last_tag_frame;
+    let MapState {
+        ref mut keyframes,
+        ref mut keyframe_temp,
+        ..
+    } = *map;
+    // The window is the last keyframes whatever their age: after a gap in
+    // tracking it reaches back past `POSE_REACH`, so its keyframes stay too.
+    let window_start = keyframes
+        .len()
+        .checked_sub(FEATURE_WINDOW_KEYFRAMES)
+        .map_or(0, |i| keyframes[i]);
+    let n = keyframe_temp
+        .iter()
+        .take_while(|&&f| f < before && f < window_start && last_tag.is_none_or(|t| f < t))
+        .count();
+    for f in keyframe_temp.drain(..n) {
+        if let Ok(i) = keyframes.binary_search(&f) {
+            keyframes.remove(i);
+        }
+        front.keyframe_sightings.remove(&f);
+    }
+}
+
 fn bound_history(map: &mut MapState, front: &FrontEnd, frame: usize) {
     let before = frame.saturating_sub(POSE_REACH);
     let MapState {
@@ -6958,6 +7179,7 @@ fn tag_map(
     let FrontEnd {
         ref mut tracks,
         ref mut keyframe_sightings,
+        ref tag_views,
         ref mut stages,
         ..
     } = *front;
@@ -7009,24 +7231,19 @@ fn tag_map(
             })
             .collect();
         let object: Vec<Point3> = square_object_corners(side).to_vec();
-        let stride = (keyframes.len() / 150).max(1);
         let mut views = Vec::new();
-        for (n, &f) in keyframes.iter().enumerate() {
-            if n % stride != 0 {
-                continue;
+        let mut view = |f: usize, s: &Sighting| {
+            if let Ok(target) = ids.binary_search(&s.id) {
+                views.push(RigTargetView {
+                    frame: f,
+                    camera: 0,
+                    target,
+                    object: object.clone(),
+                    image: s.corners.to_vec(),
+                });
             }
-            for s in keyframe_sightings.get(&f).into_iter().flatten() {
-                if let Ok(target) = ids.binary_search(&s.id) {
-                    views.push(RigTargetView {
-                        frame: f,
-                        camera: 0,
-                        target,
-                        object: object.clone(),
-                        image: s.corners.to_vec(),
-                    });
-                }
-            }
-        }
+        };
+        tag_views.sample(150, &mut view);
         stages.add(frame, "map views", map_tick);
         // The last solution starts this one; the tags and frames it lacks
         // are initialised as a cold solve would.
@@ -7074,16 +7291,17 @@ fn tag_map(
             }
             if consistent {
                 for frame_pose in &fit.frame_poses {
-                    if let Some(old) = poses.get(&frame_pose.frame) {
-                        stream_move(
-                            stream,
-                            revision,
-                            reference_from_map,
-                            frame_pose.frame,
-                            old,
-                            &frame_pose.reference_from_rig,
-                        );
-                    }
+                    let Some(old) = poses.get(&frame_pose.frame) else {
+                        continue;
+                    };
+                    stream_move(
+                        stream,
+                        revision,
+                        reference_from_map,
+                        frame_pose.frame,
+                        old,
+                        &frame_pose.reference_from_rig,
+                    );
                     poses.insert(frame_pose.frame, frame_pose.reference_from_rig);
                     dirty_poses.push(frame_pose.frame);
                 }
@@ -7688,6 +7906,69 @@ mod tests {
 
     fn pose_sigma_position(c: &[[f64; 6]; 6]) -> f64 {
         (c[3][3] + c[4][4] + c[5][5]).sqrt()
+    }
+}
+
+#[cfg(test)]
+mod admission_tests {
+    use super::*;
+
+    /// A loop correction names the chain's ends and its map keyframes only;
+    /// the temporary ones between are left out.
+    #[test]
+    fn a_loop_correction_names_only_announced_keyframes() {
+        let nodes = [100, 105, 110, 115, 120, 123];
+        let temp = [105, 115, 123];
+        let named: Vec<usize> = announced_chain(&nodes, &temp).map(|k| nodes[k]).collect();
+        assert_eq!(named, [100, 110, 120, 123]);
+    }
+
+    /// A covered bin keeps a new keyframe out unless it sees a new tag, has a
+    /// much tighter pose, or the skeleton spacing is due.
+    #[test]
+    fn admission_keeps_only_views_that_add_something() {
+        let mut bins = HashMap::new();
+        let mut last = None;
+        let pose = se3_identity();
+        let mut cov = [[0.0; 6]; 6];
+        for (i, row) in cov.iter_mut().enumerate() {
+            row[i] = 0.01 * 0.01;
+        }
+        assert!(
+            admit_keyframe(&mut bins, &mut last, 0, &pose, &cov, false),
+            "a new bin"
+        );
+        assert!(
+            !admit_keyframe(&mut bins, &mut last, 5, &pose, &cov, false),
+            "covered"
+        );
+        assert!(
+            admit_keyframe(&mut bins, &mut last, 10, &pose, &cov, true),
+            "a new tag"
+        );
+        let mut tight = cov;
+        for (i, row) in tight.iter_mut().enumerate() {
+            row[i] = 0.004 * 0.004;
+        }
+        assert!(
+            admit_keyframe(&mut bins, &mut last, 15, &pose, &tight, false),
+            "tighter"
+        );
+        assert!(
+            !admit_keyframe(&mut bins, &mut last, 20, &pose, &tight, false),
+            "covered again"
+        );
+        assert!(
+            admit_keyframe(
+                &mut bins,
+                &mut last,
+                15 + KEYFRAME_KEEP_EVERY,
+                &pose,
+                &tight,
+                false
+            ),
+            "due"
+        );
     }
 }
 

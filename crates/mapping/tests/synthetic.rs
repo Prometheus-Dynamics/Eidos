@@ -120,7 +120,89 @@ fn deltas_apply_to_the_snapshot_and_the_pose_is_found() {
     }
     assert_eq!(replay, snapshot, "the deltas rebuild the snapshot");
     assert_eq!(snapshot.tags.len(), 1);
-    assert_eq!(snapshot.keyframe_poses.len(), 6);
+    // Six window keyframes (every fifth frame) along 0.9 m: those in a new
+    // place bin, or with a much tighter pose than the bin's, enter the map.
+    assert_eq!(snapshot.keyframe_poses.len(), 4);
+}
+
+/// Revisits of a mapped place add window keyframes only, never map
+/// keyframes, and the keyframe flag keeps its contract: a frame goes from
+/// plain to keyframe only (never back), and a keyframe's records carry its
+/// own frame number: the delta's pose record, the trajectory stream's and
+/// the snapshot's keyframe poses agree on it.
+#[test]
+fn revisits_add_no_map_keyframes_and_the_keyframe_flag_never_flips_back() {
+    let mut mapper = LiveMapper::new(
+        MapperConfig::new(TAG_SIDE, W, H),
+        CameraSetup::Known(camera()),
+    );
+    let pixels = blank();
+    // Four passes over the same 0.8 m, forth and back, 40 frames each.
+    let path = |k: usize| {
+        let s = (k % 40) as f64 * 0.02;
+        if (k / 40).is_multiple_of(2) {
+            -0.4 + s
+        } else {
+            0.4 - s
+        }
+    };
+    let mut flag: std::collections::BTreeMap<usize, bool> = std::collections::BTreeMap::new();
+    let mut announced = Vec::new();
+    let mut per_pass = [0usize; 4];
+    for k in 0..160usize {
+        let tags = detections(path(k), &[(7, 0.0), (8, 0.5)]);
+        let out = mapper
+            .process(
+                FrameInput::new(
+                    k as i64 * 33_333_333,
+                    BorrowedLuma::grey(&pixels, W, H, W).expect("grey view"),
+                )
+                .with_tags(&tags),
+            )
+            .expect("a valid frame");
+        let records = out
+            .delta
+            .poses
+            .iter()
+            .map(|p| (p.frame, p.keyframe))
+            .chain(out.trajectory.poses.iter().map(|p| (p.frame, p.keyframe)));
+        for (frame, keyframe) in records {
+            let was = flag.entry(frame).or_insert(keyframe);
+            assert!(
+                !(*was && !keyframe),
+                "frame {frame} went back from keyframe to plain"
+            );
+            *was |= keyframe;
+        }
+        for &f in &out.delta.new_keyframes {
+            let record = out
+                .delta
+                .poses
+                .iter()
+                .find(|p| p.frame == f)
+                .expect("a new keyframe comes with its pose record");
+            assert!(record.keyframe, "keyframe {f} sent as plain");
+            announced.push(f);
+            per_pass[k / 40] += 1;
+        }
+    }
+    assert!(
+        per_pass[0] >= 2,
+        "the first pass maps keyframes: {per_pass:?}"
+    );
+    assert_eq!(per_pass[2..], [0, 0], "revisits add none: {per_pass:?}");
+    let snapshot = mapper.snapshot();
+    assert_eq!(
+        snapshot.keyframes, announced,
+        "the map keeps what it announced"
+    );
+    for k in &snapshot.keyframe_poses {
+        assert!(
+            k.keyframe && flag.get(&k.frame) == Some(&true),
+            "keyframe {}",
+            k.frame
+        );
+    }
 }
 
 #[test]
@@ -460,9 +542,9 @@ fn a_saved_map_reloads_to_the_same_bytes_and_poses_on_its_tag() {
     }
     let snapshot = loaded.snapshot();
     assert_eq!(snapshot.tags.len(), 2);
-    // The saved keyframes stay, and the new run adds its own after them.
-    assert!(snapshot.keyframes.starts_with(&mapper.snapshot().keyframes));
-    assert_eq!(snapshot.keyframes.last(), Some(&65));
+    // The saved keyframes stay. The new run's keyframe (frame 65) revisits a
+    // mapped place: it serves the window but does not enter the map.
+    assert_eq!(snapshot.keyframes, mapper.snapshot().keyframes);
 }
 
 #[test]
