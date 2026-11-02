@@ -29,6 +29,8 @@ use eidos_core::prelude::*;
 
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(feature = "simd")]
 mod simd;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -722,6 +724,8 @@ fn resize_column(a: &[u8], b: &[u8], c0: u16, c1: u16, column: &mut [u16], route
         Route::X86 => x86::resize_column(a, b, c0, c1, column),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => neon::resize_column(a, b, c0, c1, column),
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => rvv::resize_column(a, b, c0, c1, column),
         _ => 0,
     }
 }
@@ -739,6 +743,8 @@ fn resize_row(
     match route {
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::resize_row(column, offsets, weights, out),
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => rvv::resize_row(column, offsets, weights, out),
         _ => 0,
     }
 }
@@ -749,9 +755,8 @@ fn blur_row(src: &[u8], dst: &mut [f32], route: Route) -> usize {
         Route::Scalar => 0,
         #[cfg(feature = "simd")]
         Route::Simd => simd::blur_row(src, dst),
-        // Until its RVV kernel lands: the portable kernel.
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-        Route::Rvv => simd::blur_row(src, dst),
+        Route::Rvv => rvv::blur_row(src, dst),
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::blur_row(src, dst),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
@@ -765,9 +770,8 @@ fn blur_column(rows: &[&[f32]; 7], dst: &mut [u8], route: Route) -> (usize, CvBa
         Route::Scalar => (0, CvBackendKind::Scalar),
         #[cfg(feature = "simd")]
         Route::Simd => (simd::blur_column(rows, dst), route::portable_simd_backend()),
-        // Until its RVV kernel lands: the portable kernel.
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
-        Route::Rvv => (simd::blur_column(rows, dst), route::portable_simd_backend()),
+        Route::Rvv => (rvv::blur_column(rows, dst), CvBackendKind::Rvv),
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         Route::X86 => x86::blur_column(rows, dst),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]

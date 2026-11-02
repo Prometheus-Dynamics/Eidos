@@ -588,7 +588,7 @@ claims = [
   "features/src/pyramid/**", "features/src/route.rs",
 ]
 ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix"]
-rvv_ops = ["fast", "orb", "brief"]
+rvv_ops = ["fast", "orb", "brief", "feature_pyramid"]
 op_dirs = { fast = "fast/", good_features = "response/", orb = "orb/", brief = "orb/", feature_pyramid = "pyramid/", corner_subpix = "subpix" }
 wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_row"], ["crates/features/src/pyramid/mod.rs", "blur_row("]]
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
@@ -1023,6 +1023,7 @@ x86 = ["features/src/fast/x86.rs::avx2_fast_matches_scalar_corners_before_tail",
 
 [op_tests."eidos.features.feature_pyramid"]
 neon = ["features/src/pyramid/neon.rs::neon_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/neon.rs::neon_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/neon.rs::neon_feature_pyramid_matches_scalar_resize_levels"]
+rvv = ["features/src/pyramid/rvv.rs::rvv_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/rvv.rs::rvv_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/rvv.rs::rvv_feature_pyramid_matches_scalar_resize_passes", "features/src/pyramid/rvv.rs::rvv_feature_pyramid_matches_scalar_resize_levels"]
 scalar = ["features/src/tests/orb.rs::pyramid_resize_matches_opencv_linear_exact"]
 x86 = ["features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/x86.rs::sse2_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/x86.rs::sse2_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_resize_levels"]
 

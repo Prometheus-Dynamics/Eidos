@@ -10826,10 +10826,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.feature_pyramid",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/pyramid/rvv.rs",
+        "eidos_features::pyramid::rvv::rvv_feature_pyramid_matches_scalar_blur_row",
     ),
     Kernel::missing(
         "eidos.features.feature_pyramid",
