@@ -133,7 +133,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **API dedup and review**
   - What: rerun the 2026-10-29 public-API audit (`$S/api-audit.md`) and merge duplicates.
   - Why: frozen-list items 7 and 9. The GPU, RVV and armv7 additions and the new ports came after it.
-  - Now: not rerun since 2026-10-29.
+  - Now: rerun on 2026-11-02 at dev 26ff2840 (same method; data in `$S/api-audit2/`). 14,302 pub definitions (13,693 before), 6,371 reachable; HeliOS still names the same items (54 counting one test import the old extractor missed). From the first audit, D5 and D7 are resolved, D1 mostly, D3, D4 and D15 partly; the rest are open. New duplicates N1 to N12 are proposed, and no API change is made yet. Non-breaking: ray tables (N1), half downscale and halving (N2), tight copies of a `BorrowedLuma` (N3), pyramid weights (N4), the backend label mapping (N6), node ids and port names as pub consts (N7), test conform helpers (N8), `AT_HWCAP` readers (N9), armv7 shims (N10), grey invert (N12). Breaking, needs the application's sign-off first: `gpu::SweepPoll` into `ReadState` (N5); `gpu::{PAGE_BLOCKS, WindowStats, GpuDepthImage}` renamed (N11); the benches' `backend_kind_label`. Also found: `frame::luma_strided_row` still floors `src.len() / stride` (the top-10 #1 sibling), and `dense.rs` leaks one string per backend fallback (`Box::leak`).
   - Done when: the audit shows no new duplicates and the application compiles against the result.
   - Blocked by: nothing.
 
