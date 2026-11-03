@@ -1862,10 +1862,10 @@ impl DenseMapper {
     }
 
     /// Whether the GPU node has a keyframe waiting already (see
-    /// `keyframe_due`; off with `EIDOS_GPU_SPACING=0`).
+    /// `keyframe_due`).
     fn gpu_queue_full(&self) -> bool {
         #[cfg(feature = "gpu")]
-        if self.gpu.is_some() && crate::gpu::gpu_spacing() {
+        if self.gpu.is_some() {
             return self.pending.len() + self.ready.len() >= 1;
         }
         false
@@ -1875,15 +1875,10 @@ impl DenseMapper {
     /// submission to ready plus the last volume update's GPU time: the node
     /// then accepts keyframes no faster than the GPU finishes them, rather
     /// than by the vision core's small share of the work (0 on the CPU, before
-    /// a GPU keyframe is measured, or with `EIDOS_GPU_SPACING=0`).
+    /// a GPU keyframe is measured).
     fn gpu_spacing(&self) -> u64 {
         #[cfg(feature = "gpu")]
-        if self.gpu.is_some()
-            && self.gpu_ms > 0.0
-            && self.frame_ms > 0.0
-            && crate::gpu::gpu_spacing()
-            && crate::gpu::gpu_spacing_time()
-        {
+        if self.gpu.is_some() && self.gpu_ms > 0.0 && self.frame_ms > 0.0 {
             let update = self.gpu_tsdf.as_ref().map_or(0.0, |t| t.gpu_ms());
             return ((self.gpu_ms + update) / self.frame_ms).ceil() as u64;
         }
@@ -2202,7 +2197,7 @@ impl DenseMapper {
         // steps on idle ticks: the update's first draws, bindings and
         // uploads before a keyframe's (the real volume's first update takes
         // every block fresh, so the pages it wrote do not matter).
-        if !did && self.gpu_tsdf.is_some() && !self.gpu_dry_done && crate::gpu::warm_dry_tsdf() {
+        if !did && self.gpu_tsdf.is_some() && !self.gpu_dry_done {
             did = self.dry_integrate_step(hw, hh)?;
             self.gpu_dry_done = !did;
         }

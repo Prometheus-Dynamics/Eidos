@@ -539,30 +539,8 @@ fn sgm_up(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
 // source is specialised to the sweep's plane count).
 const LINE_LABELS: u32 = 512u;
 
-// The aggregated costs two labels a word as i16 (`EIDOS_GPU_SUMS16=1`, with
-// the line aggregation; the source is specialised to it): half the sums'
-// memory traffic. Exact while 4 (p2 + 255) < 32768.
-const SUMS16: bool = false;
-
-fn sum_lo(w: u32) -> i32 {
-    return i32(w << 16u) >> 16u;
-}
-
-fn sum_hi(w: u32) -> i32 {
-    return i32(w) >> 16u;
-}
-
-fn with_half(w: u32, high: bool, v: i32) -> u32 {
-    let bits = u32(v) & 0xffffu;
-    return select((w & 0xffff0000u) | bits, (w & 0xffffu) | (bits << 16u), high);
-}
-
 // The aggregated cost at flat index `i` (pixel * planes + label).
 fn sum_at(i: u32) -> i32 {
-    if (SUMS16) {
-        let w = bitcast<u32>(sums[i >> 1u]);
-        return select(sum_lo(w), sum_hi(w), (i & 1u) == 1u);
-    }
     return sums[i];
 }
 
@@ -610,8 +588,6 @@ fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool) {
         }
         var word_of = 0xffffffffu;
         var word = 0u;
-        var word_at = 0xffffffffu;
-        var word_sums = 0u;
         var m = MAX_COST;
         for (var d = band.x; d <= band.y; d++) {
             var upper = MAX_COST;
@@ -640,20 +616,7 @@ fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool) {
             }
             let value = i32(c) + b - delta;
             let at = p * level.planes + du;
-            if (SUMS16) {
-                // Two labels a word: the word read once and written once.
-                let w = at >> 1u;
-                if (w != word_at) {
-                    if (word_at != 0xffffffffu) {
-                        sums[word_at] = bitcast<i32>(word_sums);
-                    }
-                    word_at = w;
-                    word_sums = select(bitcast<u32>(sums[w]), 0u, first);
-                }
-                let high = (at & 1u) == 1u;
-                let old = select(sum_lo(word_sums), sum_hi(word_sums), high);
-                word_sums = with_half(word_sums, high, select(old + value, value, first));
-            } else if (first) {
+            if (first) {
                 sums[at] = value;
             } else {
                 sums[at] = sums[at] + value;
@@ -662,9 +625,6 @@ fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool) {
             m = min(m, value);
             lower = same;
             same = upper;
-        }
-        if (SUMS16 && word_at != 0xffffffffu) {
-            sums[word_at] = bitcast<i32>(word_sums);
         }
         prev_min = m;
         prev_has = true;

@@ -152,14 +152,13 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 ### GPU backend
 
 - **GPU flags and dead variants**
-  - What: dev reads 22 `EIDOS_*` variables in the dense path. 5 stay (`TRACE`, `TRACE_MS`, `AUDIT`, `TIMELINE`, `THROTTLE`).
+  - What: dev read 22 `EIDOS_*` variables in the dense path. 5 stay (`TRACE`, `TRACE_MS`, `AUDIT`, `TIMELINE`, `THROTTLE`).
   - Why: no modes and no junk (user, 2026-11-01). Valid per-hardware paths stay; scaffolding and dead variants go, with their numbers logged first.
-  - Now: all 22 are still on dev.
-    - To remove: `SETUP`, `SPLIT_SUBMIT`, `SPACING`, `SPACING_TIME`, `WARM_DRY`, `WARM_DRY_TSDF`, `WARM_TOUCH`, `POOL_BLOCKS`, `DENSE_LOAD_PIECE`, `DENSE_LOAD_OVERLAP`, `BOX`, `SUMS16`, `PACK`, `FRAME_IMPORT`.
+  - Now: the board-settled part is done (`docs/gpu-dense-log.md`, "Flags and variants removed"): `BOX`, `SUMS16` and the packed sums, `PACK`, `WARM_DRY` and the blank sweep, `WARM_DRY_TSDF`, `WARM_TOUCH`, `SPACING`, `SPACING_TIME`, and `FRAME_IMPORT_CHECK` (a test hook now). Output unchanged.
+    - Still to remove: `SETUP`, `SPLIT_SUBMIT`, `POOL_BLOCKS`, `DENSE_LOAD_PIECE`, `DENSE_LOAD_OVERLAP`.
     - `MAPPED_UPLOADS` and `MAPPED_READS` go as flags, with the queue and staging path kept as the fallback where mapping isn't possible.
-    - Delete with their numbers: sums16 (V3D aggregate 522 → 583 ms, no gain on RADV) and the full box (77 ms against 52 ms separable). Lines or lanes, pack 4 or 16, and fragment or compute stay, chosen by the probe.
-  - Done when: those flags and variants are gone, `docs/gpu-dense-log.md` keeps their numbers and last commit, and output is unchanged.
-  - Blocked by: the v3d18 board A/B, so the variants it compares are still there.
+  - Done when: those flags are gone, `docs/gpu-dense-log.md` keeps their numbers and last commit, and output is unchanged.
+  - Blocked by: the v3d18 board run, whose tails (integrate, fill, mesh load) these flags bear on.
 
 - **GPU coverage: every op**
   - What: a GPU kernel for every op that can run on the GPU, so the matrix's GPU column has no unexplained blanks.

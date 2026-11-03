@@ -65,13 +65,6 @@ pub use sweep::{
 pub use temporal::GpuDepthFilter;
 pub use tsdf::{BLOCK_BYTES, GATHER_MAX_BLOCKS, GpuTsdf, PAGE_BLOCKS};
 
-/// Experiment flag (`docs/gpu-dense-log.md`, round 6b): whether the
-/// warm-up runs its blank sweep and blank update (`EIDOS_GPU_WARM_DRY=1`;
-/// off by default: on the CM5 it cost a keyframe or two and fixed nothing).
-pub(crate) fn warm_dry() -> bool {
-    std::env::var("EIDOS_GPU_WARM_DRY").is_ok_and(|v| v == "1")
-}
-
 /// Whether the GPU node builds its whole GPU state on its first tick, before
 /// any keyframe: every pipeline, buffer and texture of the sweep, the volume's
 /// pages for the map's whole block budget and the update's scratch, so no
@@ -115,38 +108,6 @@ pub(crate) fn split_submit() -> bool {
     *ON.get_or_init(|| std::env::var("EIDOS_GPU_SPLIT_SUBMIT").map_or(true, |v| v != "0"))
 }
 
-/// Whether the GPU node spaces keyframes by the GPU's own time per keyframe
-/// too (`EIDOS_GPU_SPACING=0` keeps the vision core's cost alone; on by
-/// default).
-pub(crate) fn gpu_spacing() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("EIDOS_GPU_SPACING").map_or(true, |v| v != "0"))
-}
-
-/// Whether the GPU node's spacing counts the GPU's own time per keyframe
-/// (`EIDOS_GPU_SPACING_TIME=0`: the vision core's cost alone, with the
-/// one-keyframe queue of `gpu_spacing` kept; on by default).
-pub(crate) fn gpu_spacing_time() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var("EIDOS_GPU_SPACING_TIME").map_or(true, |v| v != "0"))
-}
-
-/// Experiment flag (round 11): whether the warm-up runs its blank update
-/// (a small patch of a full-size image through the walk, the upload and
-/// the submit), so the first real update's first-use costs land on an
-/// idle tick (`EIDOS_GPU_WARM_DRY_TSDF=0` skips it; on by default).
-pub(crate) fn warm_dry_tsdf() -> bool {
-    std::env::var("EIDOS_GPU_WARM_DRY_TSDF").map_or(true, |v| v != "0")
-}
-
-/// Experiment flag (`docs/gpu-dense-log.md`, round 7): whether a buffer or
-/// texture the warm-up makes is also used once by the GPU right away
-/// (`EIDOS_GPU_WARM_TOUCH=0` skips it), so a driver that backs its memory
-/// at the first use does that on the warm-up's tick.
-pub(crate) fn warm_touch() -> bool {
-    std::env::var("EIDOS_GPU_WARM_TOUCH").map_or(true, |v| v != "0")
-}
-
 /// Diagnostics (`EIDOS_GPU_TRACE=1`): a GPU-path step or call over
 /// 1.5 ms, with its label, on stderr; for locating a board's long ticks.
 pub(crate) fn trace(label: &dyn std::fmt::Display, since: std::time::Instant) {
@@ -184,37 +145,33 @@ pub(crate) fn timeline(label: &dyn std::fmt::Display) {
     }
 }
 
-/// Uses `buffer` once on the GPU (a 4-byte clear), when the touch flag is
-/// on.
+/// Uses `buffer` once on the GPU (a 4-byte clear), so a driver that backs
+/// its memory at the first use does that on the warm-up's tick (the
+/// experiment log's round 7).
 pub(crate) fn touch_buffer(gpu: &GpuDevice, buffer: &daedalus::gpu::wgpu::Buffer) {
-    if warm_touch() {
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        encoder.clear_buffer(buffer, 0, Some(4));
-        gpu.queue.submit([encoder.finish()]);
-    }
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    encoder.clear_buffer(buffer, 0, Some(4));
+    gpu.queue.submit([encoder.finish()]);
 }
 
-/// Uses `texture` once on the GPU (one texel written), when the touch flag
-/// is on.
+/// Uses `texture` once on the GPU (one texel written), as `touch_buffer`.
 pub(crate) fn touch_texture(gpu: &GpuDevice, texture: &daedalus::gpu::GpuTexture) {
-    if warm_touch() {
-        let texel = vec![0u8; texture.texel_bytes()];
-        gpu.queue.write_texture(
-            texture.texture().as_image_copy(),
-            &texel,
-            daedalus::gpu::wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: None,
-                rows_per_image: None,
-            },
-            daedalus::gpu::wgpu::Extent3d {
-                width: 1,
-                height: 1,
-                depth_or_array_layers: 1,
-            },
-        );
-        gpu.queue.submit([]);
-    }
+    let texel = vec![0u8; texture.texel_bytes()];
+    gpu.queue.write_texture(
+        texture.texture().as_image_copy(),
+        &texel,
+        daedalus::gpu::wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: None,
+            rows_per_image: None,
+        },
+        daedalus::gpu::wgpu::Extent3d {
+            width: 1,
+            height: 1,
+            depth_or_array_layers: 1,
+        },
+    );
+    gpu.queue.submit([]);
 }
 
 /// Workgroup counts for `groups` workgroups in one dimension, split into two

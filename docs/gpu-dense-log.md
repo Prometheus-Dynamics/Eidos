@@ -664,3 +664,14 @@ sized by time rather than 64 blocks; let keyframes' sweeps run while a mesh load
 - **Block tables reserved at setup and after a freeze** (`TsdfVolume::reserve_blocks`): the walk's 2.5-6 ms steps on the GPU path are the likely map and table doublings. On the CPU path the board's integrate and fill units top out at 0.4-0.6 ms, so these are GPU-path costs.
 - **The voxel drop:** 512 blocks a push (2048 cost 1.03-1.35 ms, untimed, on top of whatever else the tick did).
 - **A warm start costs no probe:** a start that finds its probe stored runs no sweep (`tests/dense_map.rs` counts the probe's sweeps across two starts) and takes the variant `choose_variant` stored since. Before Daedalus 66698df the node never found the installed pipeline cache: Daedalus keyed it by the `wgpu::Device` handle's address, which the node's clone did not share, so neither its own pipelines used the cache nor did the probe store anything (v3d17's 27.5 s on every start). Daedalus now keys by the backend device, which clones share. `backend_detail` ends in `, stored` for a stored probe.
+
+## Flags and variants removed (2026-11-02)
+
+Settled by board runs already logged above; the v3d18 binary (dev 43599d6f) still has them all. Last commit with each: 6979bc25. The depth and mesh are unchanged (x86 RADV, `dense_map_replay` on the first recording chunk, fragment form, lines and lanes: identical `.ply` before and after).
+
+- **Packed i16 sums** (`EIDOS_GPU_SUMS16=1`, `GpuSweep::set_sums16`, cell `gpu-fragment-lines-sums16`): deleted. V3D aggregate 522 → 583 ms, RADV 29.1 → 30.6 ms (round 10).
+- **The blank warm-up sweep** (`EIDOS_GPU_WARM_DRY=1`, off since round 7): deleted. On the CM5 it cost a keyframe or two and fixed nothing (round 6b).
+- **The one-pass box:** the flag `EIDOS_GPU_BOX=full` is gone (CM5 77 ms against the separable box's 52, round 9). The kernel stays as the path for row sums that do not fit a byte (census or cost radii larger than the dense node's); `set_box_kernel` (hidden) keeps it in the conformance cell `gpu-fragment-fullbox`.
+- **`EIDOS_GPU_PACK=16`:** gone; 4 or 16 planes a cell is the probe's choice (`with_variant`), as are the form and the aggregation.
+- **Defaults kept, flags gone:** `EIDOS_GPU_SPACING` and `EIDOS_GPU_SPACING_TIME` (the GPU's own spacing; v3d15 at the CPU's spacing: latency p50 478 against 348-376), `EIDOS_GPU_WARM_TOUCH` (round 7) and `EIDOS_GPU_WARM_DRY_TSDF` (the blank update on an idle tick).
+- **Still there until the v3d18 run reads the tails:** `SETUP`, `POOL_BLOCKS`, `SPLIT_SUBMIT`, `DENSE_LOAD_PIECE`, `DENSE_LOAD_OVERLAP`, `MAPPED_UPLOADS`, `MAPPED_READS`.

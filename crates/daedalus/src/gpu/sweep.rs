@@ -351,9 +351,8 @@ struct Warm {
     /// the one in flight, and how many are done.
     readback: Option<Readback>,
     readbacks: usize,
-    /// The first submission went (an empty one); the blank sweep ran.
+    /// The first submission went (an empty one).
     submitted: bool,
-    dry_done: bool,
 }
 
 /// A node-owned storage buffer (Daedalus's `GpuStorage`) that grows to the
@@ -1014,10 +1013,8 @@ pub struct GpuSweep {
     sgm_kernel: SgmKernel,
     /// A sweep being submitted (before its job).
     start: Option<Start>,
-    /// The sweep in flight is the warm-up's blank one.
-    dry: bool,
     /// The keyframe reference made from the camera's frame on the GPU
-    /// (`frame_ref`; `EIDOS_GPU_FRAME_IMPORT=1`), whether this sweep uses
+    /// (`frame_ref`, for every dmabuf frame), whether this sweep uses
     /// it, and whether its copy into the reference texture is still to be
     /// encoded.
     #[cfg(target_os = "linux")]
@@ -1026,23 +1023,16 @@ pub struct GpuSweep {
     ref_from_frame: bool,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     ref_copy: bool,
-    /// The fragment form's box cost (`EIDOS_GPU_BOX=full` for the one-pass
-    /// box; the experiment log's round 8).
+    /// The fragment form's box cost (the experiment log's round 8): the
+    /// separable box, unless a test asks for the one-pass box.
     box_kernel: BoxKernel,
     /// Planes a fragment cell holds: 4 (rgba8 atlases), or 16 packed a byte
-    /// a plane in rgba32uint atlases (`EIDOS_GPU_PACK=16`; the experiment
-    /// log's round 9; the same output).
+    /// a plane in rgba32uint atlases (as the probe picks; the
+    /// experiment log's round 9; the same output).
     pack: usize,
     /// The line aggregation's pipelines per plane count (its source is
     /// specialised to it), made on first use.
-    line_kernels: Vec<(
-        usize,
-        [wgpu::ComputePipeline; 4],
-        Option<wgpu::ComputePipeline>,
-    )>,
-    /// The line aggregation's sums two labels a word as i16, with its own
-    /// pick (`EIDOS_GPU_SUMS16=1`; the experiment log's round 10).
-    sums16: bool,
+    line_kernels: Vec<(usize, [wgpu::ComputePipeline; 4])>,
     form: SweepForm,
     fragment: Option<FragmentKernels>,
     levels: [Level; 2],
@@ -1154,31 +1144,14 @@ impl GpuSweep {
             warm: Warm::default(),
             sgm_kernel: SgmKernel::for_device(gpu),
             start: None,
-            dry: false,
             #[cfg(target_os = "linux")]
             frame_ref: None,
             ref_from_frame: false,
             ref_copy: false,
-            pack: {
-                let bits = census_bits(config.census_radius);
-                let fits = bits * (2 * config.cost_radius as u32 + 1) <= 255;
-                if form == SweepForm::Fragment
-                    && fits
-                    && std::env::var("EIDOS_GPU_PACK").is_ok_and(|v| v == "16")
-                {
-                    16
-                } else {
-                    4
-                }
-            },
-            box_kernel: if std::env::var("EIDOS_GPU_BOX").is_ok_and(|v| v == "full") {
-                BoxKernel::Full
-            } else {
-                BoxKernel::Separable
-            },
+            // 16 only when the probe picks it (`with_variant`).
+            pack: 4,
+            box_kernel: BoxKernel::Separable,
             line_kernels: Vec::new(),
-            sums16: std::env::var("EIDOS_GPU_SUMS16").is_ok_and(|v| v == "1")
-                && 4 * (u32::from(config.p2) + 255) < 32768,
             form,
             fragment: None,
             levels: Default::default(),
@@ -1252,41 +1225,32 @@ impl GpuSweep {
     /// (with that kernel); false once they are there.
     fn warm_lines(&mut self, planes: usize) -> Result<bool, String> {
         if self.sgm_kernel != SgmKernel::Lines
-            || self.line_kernels.iter().any(|(p, _, _)| *p == planes)
+            || self.line_kernels.iter().any(|(p, _)| *p == planes)
         {
             return Ok(false);
         }
-        let sums16 = self.sums16 && planes.is_multiple_of(2);
-        let count = if sums16 { 5 } else { 4 };
-        const ENTRIES: [&str; 5] = [
+        const ENTRIES: [&str; 4] = [
             "sgm_line_left",
             "sgm_line_right",
             "sgm_line_down",
             "sgm_line_up",
-            "pick",
         ];
         match &mut self.warm.line {
             Some((p, module, pipelines)) if *p == planes => {
                 let entry = ENTRIES[pipelines.len()];
                 pipelines.push(self.gpu.pipeline_from("eidos.sweep", module, entry)?);
-                if pipelines.len() == count {
-                    let (_, _, mut pipelines) = self.warm.line.take().expect("matched");
-                    let pick = if sums16 { pipelines.pop() } else { None };
+                if pipelines.len() == ENTRIES.len() {
+                    let (_, _, pipelines) = self.warm.line.take().expect("matched");
                     let kernels: [wgpu::ComputePipeline; 4] =
                         pipelines.try_into().map_err(|_| "four line pipelines")?;
-                    self.line_kernels.push((planes, kernels, pick));
+                    self.line_kernels.push((planes, kernels));
                 }
             }
             _ => {
-                let source = format!("{SWEEP}\n{GREY_BUFFER}")
-                    .replace(
-                        "const LINE_LABELS: u32 = 512u;",
-                        &format!("const LINE_LABELS: u32 = {planes}u;"),
-                    )
-                    .replace(
-                        "const SUMS16: bool = false;",
-                        &format!("const SUMS16: bool = {sums16};"),
-                    );
+                let source = format!("{SWEEP}\n{GREY_BUFFER}").replace(
+                    "const LINE_LABELS: u32 = 512u;",
+                    &format!("const LINE_LABELS: u32 = {planes}u;"),
+                );
                 let module = self.gpu.module_checked("eidos.sweep.lines", &source)?;
                 self.warm.line = Some((planes, module, Vec::new()));
             }
@@ -1311,11 +1275,10 @@ impl GpuSweep {
         let result = self.warm_inner(calibration, width, height, coarse);
         super::trace(
             &format_args!(
-                "sweep warm (built {built}, lines {}, rays {}, readbacks {}, dry {})",
+                "sweep warm (built {built}, lines {}, rays {}, readbacks {})",
                 self.line_kernels.len(),
                 self.levels[1].rays_key.is_some(),
                 self.warm.readbacks,
-                self.dry
             ),
             tick,
         );
@@ -1329,18 +1292,6 @@ impl GpuSweep {
         height: usize,
         coarse: Option<CoarseToFine>,
     ) -> Result<bool, String> {
-        if self.dry {
-            // The blank sweep in flight: moved along, taken once done.
-            if self.poll_inner()? == SweepPoll::Ready {
-                let mut map = DepthMap::new();
-                if let Some(result) = self.take(&mut map) {
-                    result?;
-                }
-                self.dry = false;
-                self.warm.dry_done = true;
-            }
-            return Ok(true);
-        }
         if self.start.is_some() || self.job.is_some() {
             return Ok(false);
         }
@@ -1448,29 +1399,6 @@ impl GpuSweep {
             }
             return Ok(true);
         }
-        // A whole sweep of blank views, once, its steps on idle ticks: every
-        // first use (bindings, render passes, the shader variants a driver
-        // makes at a first draw, staging) before a keyframe's. A keyframe's
-        // submit abandons it.
-        if !self.warm.dry_done && super::warm_dry() {
-            let blank = vec![128u8; width * height];
-            let view = |x: f64| -> Result<SweepView<'_>, String> {
-                let mut pose = eidos_calibration::se3_identity();
-                pose.translation.x = x;
-                Ok(SweepView {
-                    image: BorrowedLuma::tight_grey(&blank, width, height)
-                        .map_err(|e| format!("{e:?}"))?,
-                    reference_from_camera: pose,
-                })
-            };
-            let neighbours: Vec<SweepView<'_>> = (1..=MAX_GPU_VIEWS)
-                .map(|i| view(0.05 * i as f64))
-                .collect::<Result<_, _>>()?;
-            let calibration = *calibration;
-            self.submit(&calibration, view(0.0)?, &neighbours, coarse)?;
-            self.dry = true;
-            return Ok(true);
-        }
         Ok(false)
     }
 
@@ -1512,15 +1440,10 @@ impl GpuSweep {
         &self.config
     }
 
-    /// The line aggregation's packed i16 sums (tests compare them; the same
-    /// values). Set before the first sweep.
-    #[doc(hidden)]
-    pub fn set_sums16(&mut self, on: bool) {
-        self.sums16 = on && 4 * (u32::from(self.config.p2) + 255) < 32768;
-        self.line_kernels.clear();
-    }
-
     /// The fragment form's box cost (tests compare them; the same values).
+    /// The one-pass box also runs, whatever is set, when a row sum does not
+    /// fit a byte (larger census or cost radii than the dense node's).
+    #[doc(hidden)]
     pub fn set_box_kernel(&mut self, kernel: BoxKernel) {
         self.box_kernel = kernel;
     }
@@ -1583,7 +1506,7 @@ impl GpuSweep {
 
     /// Whether a sweep is in flight (submitted, its depth not taken).
     pub fn is_pending(&self) -> bool {
-        (self.job.is_some() || self.start.is_some()) && !self.dry
+        self.job.is_some() || self.start.is_some()
     }
 
     /// Submits the sweep of `reference` from `neighbours` (images of the
@@ -1602,16 +1525,6 @@ impl GpuSweep {
     ) -> Result<(), String> {
         let tick = Instant::now();
         super::timeline(&"sweep keyframe submit");
-        if self.dry {
-            // The warm-up's blank sweep gives way (its GPU work, queued
-            // before this one's, runs out harmlessly).
-            self.job = None;
-            self.start = None;
-            self.readback = Readback::new();
-            self.dry = false;
-            // Once only: a warm-up never starts it again.
-            self.warm.dry_done = true;
-        }
         if self.job.is_some() || self.start.is_some() {
             return Err("a GPU sweep is already in flight".into());
         }
@@ -2246,13 +2159,6 @@ impl GpuSweep {
     }
 
     pub fn poll(&mut self) -> Result<SweepPoll, String> {
-        if self.dry {
-            return Ok(SweepPoll::Idle);
-        }
-        self.poll_inner()
-    }
-
-    fn poll_inner(&mut self) -> Result<SweepPoll, String> {
         if self.start.is_some() {
             self.cost.polls += 1;
             let tick = Instant::now();
@@ -2778,12 +2684,6 @@ impl GpuSweep {
                 }
             }
         }
-        if self.dry && index == 1 {
-            // The warm-up's blank sweep: one plane group, so its GPU work is
-            // small (it only has to touch the paths a first sweep uses).
-            lo.fill(0);
-            hi.fill(3.min(last));
-        }
         let bands: Vec<[f32; 2]> = lo
             .iter()
             .zip(&hi)
@@ -3258,17 +3158,13 @@ impl GpuSweep {
                     );
                 }
             }
-            let line_entry = self
+            let line_kernels = self
                 .line_kernels
                 .iter()
-                .find(|(p, _, _)| *p == dims.planes)
-                .filter(|_| self.sgm_kernel == SgmKernel::Lines);
-            let line_kernels = line_entry.map(|(_, k, _)| k);
-            // The packed sums' own pick, with the line aggregation that
-            // writes them.
-            let pick = line_entry
-                .and_then(|(_, _, pick)| pick.as_ref())
-                .unwrap_or(&k.pick);
+                .find(|(p, _)| *p == dims.planes)
+                .filter(|_| self.sgm_kernel == SgmKernel::Lines)
+                .map(|(_, k)| k);
+            let pick = &k.pick;
             for i in 0..4 {
                 let sgm = line_kernels.map_or(&k.sgm[i], |l| &l[i]);
                 let g = bind(gpu, sgm, params, &[(5, tiles), (7, cost), (8, sums)]);
