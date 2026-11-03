@@ -1090,6 +1090,19 @@ fn view_change(a: &Se3Transform, b: &Se3Transform) -> (f64, f64) {
     (baseline(a, b), cos.clamp(-1.0, 1.0).acos().to_degrees())
 }
 
+/// One imported reference checked by the frame import's test hook
+/// ([`DenseMapper::check_frame_imports`]).
+#[cfg(all(feature = "gpu", target_os = "linux"))]
+#[doc(hidden)]
+#[derive(Clone, Debug, PartialEq)]
+pub struct FrameImportCheck {
+    /// The keyframe (its frame index).
+    pub key: u64,
+    /// The pixels that differ from the CPU's half, and of how many; or the
+    /// readback's error.
+    pub differ: Result<(usize, usize), String>,
+}
+
 /// Posed frames this far apart (metres) are kept in the sparse neighbour ring,
 /// the newest `SPARSE_KEPT` of them.
 const SPARSE_M: f64 = 0.10;
@@ -1231,6 +1244,10 @@ pub struct DenseMapper {
     gpu_readback: crate::gpu::Readback,
     /// The GPU time of the last keyframe swept there, ms.
     gpu_ms: f64,
+    /// The frame import's test hook (see [`DenseMapper::check_frame_imports`]):
+    /// each imported reference against the CPU's half, when on.
+    #[cfg(all(feature = "gpu", target_os = "linux"))]
+    import_checks: Option<Vec<FrameImportCheck>>,
     /// Milliseconds the mesh load blocked on its readback since the last
     /// push's report.
     load_wait_ms: f64,
@@ -1473,6 +1490,8 @@ impl DenseMapper {
             #[cfg(feature = "gpu")]
             gpu_readback: crate::gpu::Readback::new(),
             gpu_ms: 0.0,
+            #[cfg(all(feature = "gpu", target_os = "linux"))]
+            import_checks: None,
             load_wait_ms: 0.0,
             last_t_ns: None,
             frame_ms: 0.0,
@@ -1519,6 +1538,23 @@ impl DenseMapper {
                 std::time::Instant::now(),
             );
         }
+    }
+
+    /// Test hook: from now on, each keyframe whose sweep takes its reference
+    /// from the imported frame first reads that reference back (blocking)
+    /// and compares it with the CPU's half ([`Self::frame_import_checks`]).
+    /// Never on in deployment.
+    #[cfg(all(feature = "gpu", target_os = "linux"))]
+    #[doc(hidden)]
+    pub fn check_frame_imports(&mut self) {
+        self.import_checks.get_or_insert_with(Vec::new);
+    }
+
+    /// The checks [`Self::check_frame_imports`] recorded, in keyframe order.
+    #[cfg(all(feature = "gpu", target_os = "linux"))]
+    #[doc(hidden)]
+    pub fn frame_import_checks(&self) -> &[FrameImportCheck] {
+        self.import_checks.as_deref().unwrap_or_default()
     }
 
     /// The GPU setup's time, ms (0 until it ran, and on the CPU).
@@ -2501,28 +2537,14 @@ impl DenseMapper {
                             let reference = view_of(&job.key_grey, job.key_pose, hw, hh)?;
                             #[cfg(all(feature = "gpu", target_os = "linux"))]
                             if gpu.use_imported_reference(job.key)
-                                && std::env::var("EIDOS_GPU_FRAME_IMPORT_CHECK")
-                                    .is_ok_and(|v| v == "1")
+                                && let Some(checks) = self.import_checks.as_mut()
                             {
-                                // A blocking check against the CPU's half
-                                // (the import's test, never in deployment).
-                                match gpu.check_imported_reference(&job.key_grey) {
-                                    Ok((off, n)) => {
-                                        #[allow(clippy::print_stderr)]
-                                        {
-                                            eprintln!(
-                                                "eidos frame import check: keyframe {} {off} of {n} pixels differ",
-                                                job.key
-                                            );
-                                        }
-                                    }
-                                    Err(e) => {
-                                        #[allow(clippy::print_stderr)]
-                                        {
-                                            eprintln!("eidos frame import check: {e}");
-                                        }
-                                    }
-                                }
+                                // The test hook's blocking check against the
+                                // CPU's half (never in deployment).
+                                checks.push(FrameImportCheck {
+                                    key: job.key,
+                                    differ: gpu.check_imported_reference(&job.key_grey),
+                                });
                             }
                             gpu.submit(&self.half, reference, &neighbours, coarse)?;
                             job.swept = true;

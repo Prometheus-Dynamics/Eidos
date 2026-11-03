@@ -149,7 +149,8 @@ daedalus = { workspace = true, features = ["engine", "plugins", "metrics"], opti
 eidos-daedalus = { workspace = true, optional = true }
 # `gpu` only, bench tooling (no library crate depends on it; already in the
 # lockfile): `dense_map_node_bench --dmabuf 1` allocates its frames from the
-# system dma-heap (`memfd`-free dmabufs) to feed the frame import.
+# system dma-heap (`memfd`-free dmabufs) to feed the frame import, and
+# `tests/gpu_frame_import.rs` checks the import with them.
 libc = { version = "0.2", optional = true }
 
 [features]

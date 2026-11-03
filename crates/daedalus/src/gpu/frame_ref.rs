@@ -183,7 +183,7 @@ impl FrameRef {
     }
 
     /// The output's pixels (tight rows), waited for: the import's check
-    /// against the CPU's half (`EIDOS_GPU_FRAME_IMPORT_CHECK=1`).
+    /// against the CPU's half (the test hook `DenseMapper::check_frame_imports`).
     pub(crate) fn read_blocking(&self) -> Result<Vec<u8>, String> {
         let (w, h) = self.size;
         let pitch = Self::pitch(w);

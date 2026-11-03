@@ -211,11 +211,16 @@ lane_gpu() {
     # Devices opened from many threads at once (the Vulkan loader unloads
     # drivers while enumerating): lavapipe, then radeon when present.
     run gpu eidos-daedalus test --features gpu --test gpu_concurrent_open -- --nocapture
+    # The frame import: keyframe references halved on the GPU from dmabuf
+    # frames, each equal to the CPU's half (skips without a dma-heap).
+    run gpu eidos-benches test --features gpu --test gpu_frame_import -- --nocapture
     local radeon
     radeon="$(ls /usr/share/vulkan/icd.d/radeon_icd.*x86_64*.json 2>/dev/null | head -1)"
     if [[ -n "$radeon" ]]; then
         VK_ICD_FILENAMES="$radeon" VK_DRIVER_FILES="$radeon" \
             run gpu eidos-daedalus test --features gpu --test gpu_concurrent_open -- --nocapture
+        VK_ICD_FILENAMES="$radeon" VK_DRIVER_FILES="$radeon" \
+            run gpu eidos-benches test --features gpu --test gpu_frame_import -- --nocapture
     fi
     # The conformance test passes without an adapter (it skips the GPU
     # variants, and records nothing for them).

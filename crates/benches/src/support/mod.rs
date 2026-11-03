@@ -24,3 +24,8 @@ mod backend_probe;
 pub use backend_probe::*;
 mod myra_sizes;
 pub use myra_sizes::*;
+#[cfg(all(feature = "gpu", target_os = "linux"))]
+#[allow(unsafe_code)]
+mod dmabuf;
+#[cfg(all(feature = "gpu", target_os = "linux"))]
+pub use dmabuf::*;

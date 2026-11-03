@@ -633,6 +633,8 @@ sized by time rather than 64 blocks; let keyframes' sweeps run while a mesh load
   - x86: `dense_map_node_bench --dmabuf 1` feeds frames from `/dev/dma_heap/system`;
     `EIDOS_GPU_FRAME_IMPORT_CHECK=1` compares each imported reference with the CPU's half: 0 of
     64000 pixels differ on RADV (4 keyframes) and lavapipe; no creation after the setup.
+    (2026-11-02: the variable is gone; the test hook `DenseMapper::check_frame_imports` and
+    `eidos-benches/tests/gpu_frame_import.rs` make the same check in the GPU lane.)
 
 ### Board (v3d15, v3d16)
 

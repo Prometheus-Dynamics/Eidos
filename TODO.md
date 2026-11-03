@@ -105,13 +105,6 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
   - Done when: landed; on the CM5 a warm start skips the measurement and picks the same backend; the fallback test passes. The CM5 only follows it once the application extends its GPU switch to `auto`, agreed for after the gate above passes. Today `wants_gpu` (`engine/src/execution/graph.rs:194`) fires on an explicit `backend: gpu` only.
   - Blocked by: the v3d18 slot.
 
-- **Frame import**
-  - What: a keyframe's camera frame imported from its dmabuf and halved on the GPU.
-  - Why: no CPU copy of the frame for a keyframe.
-  - Now: on dev, on for every dmabuf frame (f8d0ef8c); the flag goes with the cleanup below. Bit-exact with the CPU's half; v3d16, 700 frames, on against off: vision core 150.6-155.3 / 153.8-154.2 ms, p99 2.64-2.74 / 2.65-2.68 ms, so no measurable cost.
-  - Done when: `EIDOS_GPU_FRAME_IMPORT_CHECK` is replaced by a test hook.
-  - Blocked by: nothing.
-
 - **Mapper robustness to tag-placement timing**
   - What: a narrower spread across noise seeds.
   - Why: sub-0.1 px corner changes swing the mapper's output.
@@ -330,6 +323,7 @@ These only say what gets run when the user calls a release.
 
 ### 2026-11-02
 
+- **Frame import:** on for every dmabuf frame since f8d0ef8c, bit-exact with the CPU's half, no measurable cost on v3d16. `EIDOS_GPU_FRAME_IMPORT_CHECK` is replaced by the test hook `DenseMapper::check_frame_imports`, checked by `eidos-benches/tests/gpu_frame_import.rs` in the GPU lane (lavapipe and radeon).
 - **Dense chunks: the full-mesh port is deleted:** the commit before this one (the tracked detector template wires `dense_mesh_chunk`, `dense_transforms` and `dense_status`), and this commit: `mesh` and the frozen store are removed, so the geometry the node holds is the open volume's piece. Whole keyframes on x86, one core: peak RSS 224 to 195 MB with 11 submaps frozen. The application moves its `dense_mesh` readers to `dense_mesh_chunk`.
 
 ### 2026-11-01
