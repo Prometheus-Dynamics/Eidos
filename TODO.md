@@ -77,33 +77,32 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **GPU dense on V3D: the offload gate**
   - What: GPU dense as an offload on the CM5. V3D loses every sweep stage to one A76 core, so the gain is vision core freed, not speed.
   - Why: 170-186 ms of vision core a keyframe instead of about 700 ms.
-  - On dev: M0 to M2 and rounds 1 to 10b (46d61906 to ba008cf8). Local only: rounds 10d to 10f.
-  - Now, v3d17 (b2f7dca9, real frames, warm pipeline cache):
+  - On dev: M0 to M2 and rounds 1 to 10f (46d61906 to 43599d6f).
+  - Now, v3d18 (dev 43599d6f, real frames, warm pipeline cache; 2026-11-02, `$S/cm5-kit-2026-11-02/results/a_v3d18`):
 
-    | | Whole recording, CPU (2 runs) | Whole recording, GPU (2 runs) | 700 frames, CPU (2) | 700 frames, GPU (2) |
+    | | Whole recording, CPU (2 runs) | Whole recording, GPU (2 runs + audit) | 700 frames, CPU (2) | 700 frames, GPU (2) |
     |---|---|---|---|---|
-    | Keyframes processed | 6 | 7 | 2 | 2 |
-    | Mesh delivered | 5-6 | 6 | 2 | **1** |
-    | Depth latency p50, ticks | 346-384 | 377-408 | 312-320 | 267-268 |
-    | Tick p99 | 2.88-2.96 ms | 2.92-3.01 ms | 2.80 ms | 2.62-2.69 ms |
-    | Tick max | 3.51-3.75 ms | **4.45-6.36 ms** | 3.33-3.44 ms | 3.10-4.66 ms |
-    | Ticks over 4 ms | 0 | **3** | 0 | 0-1 |
+    | Keyframes processed | 5 | 6 | 2 | 2 |
+    | Mesh delivered | 5 | 5 | 1 | 1 |
+    | Depth latency p50, ticks | 335-362 | **400-439** | 333-344 | 268-269 |
+    | Tick p99 | 2.85-2.92 ms | 2.86-2.89 ms | 2.84-2.90 ms | 2.55-2.67 ms |
+    | Tick max | 3.64-3.72 ms | **3.86-7.03 ms** | 3.30-3.37 ms | 2.88-**4.84** ms |
+    | Ticks over 4 ms | 0 | **0-2** | 0 | 0-**2** |
     | Ticks over 8.33 ms | 0 | 0 | 0 | 0 |
-    | Vision core per keyframe | 704-708 ms | 183-186 ms | 587-636 ms | 160-165 ms |
+    | Vision core per keyframe | 726-737 ms | 182-187 ms | 557-568 ms | 159-166 ms |
 
-    Still failing, narrowly: tick max, ticks over 4 ms and latency on the whole recording, and mesh on 700 frames. The over-4 ms ticks are integrate at 4.0-4.2 ms, one fill at 4.45 ms and one mesh step at 5.88 ms. The same units take 0.4-0.6 ms on the CPU path, so the GPU path adds the cost. Round 10f targets them (block tables reserved at setup, mesh packing on its own tick, voxel drop 512 blocks a push). It has only run on x86.
+    Against v3d17: the integrate and fill tails are gone, and mesh on 700 frames is level with the CPU (1 and 1). Still failing: latency on the whole recording (the mesh load's GPU pieces queue behind the next keyframe's sweep, then the integration waits for the mesh), and the tick max. The over-4 ms ticks: two (7.03, 4.84 ms) whose time is outside every timed stage, with the bench's own outside time 2 to 4 times its usual, and mesh ticks of 3.4-3.65 ms whose steps start with little budget left (load steps 1.0-1.4 ms, the extraction's assemble 1.3-2.3 ms; the CPU path's mesh tick max is 3.38 ms).
+    - v3d17 (b2f7dca9), for the record: keyframes 6 / 7, mesh 5-6 / 6, latency 346-384 / 377-408, tick max 3.51-3.75 / 4.45-6.36 ms, over 4 ms 0 / 3 (whole recording, CPU / GPU); mesh on 700 frames 2 / 1.
   - Done when, on real frames: keyframes processed and mesh delivered at or above the CPU, depth latency at or below it, tick p99, max, over 8.33 ms and over 4 ms at or below it, and the vision core saved reported. The application then turns it on for the CM5.
-  - Blocked by: one CM5 slot for v3d18, built from dev 43599d6f (`$S/gpu/board`, entry "GPU round 10f (v3d18)" in `$S/cm5-pending.md`). Rounds 10d to 10f are on dev (f8d0ef8c).
+  - Blocked by: the fixes for the latency and the mesh tick (worker gpu), then a CM5 slot.
 
 - **Automatic backend (`ComputeBackend::Auto`)**
   - What: the default backend chosen by measuring the real kernels once per device, with explicit `cpu` and `gpu` overrides and a runtime fallback (`BackendStatus::CpuFallback`).
   - Why: user rule of 2026-11-01. One best path, no hand-set default.
-  - Now: on dev, f8d0ef8c and 43599d6f; the `dense.map` default is `auto`. 43599d6f locks Daedalus 6900b97, whose per-device cache key (66698df) lets a warm start find the stored probe; `auto_on_a_warm_start_runs_no_probe` checks it. Not yet run on the CM5.
-    - v3d17, 3 starts: picks the GPU, Fragment Lines pack 4, repeating within about 1%. t_cpu 559-566 ms, t_gpu 1354 ms, v_gpu 42.2 ms, against 155-186 ms measured.
-    - v3d17 setup is 27.5 s on every start, from running every variant's sweeps.
-    - The landed version runs one variant on the setup tick and `choose_variant` off the real-time path, and stores the result beside the pipeline cache with the driver in the key. It doesn't store noisy repeats, and a CPU pick lasts a week.
-  - Done when: landed; on the CM5 a warm start skips the measurement and picks the same backend; the fallback test passes. The CM5 only follows it once the application extends its GPU switch to `auto`, agreed for after the gate above passes. Today `wants_gpu` (`engine/src/execution/graph.rs:194`) fires on an explicit `backend: gpu` only.
-  - Blocked by: the v3d18 slot.
+  - Now: on dev, f8d0ef8c and 43599d6f; the `dense.map` default is `auto`. The CM5 done-when is met (v3d18, 2026-11-02): the cold start measured in 7.26 s (v3d17: 27.5 s on every start) and picked the GPU; warm starts 2 and 3 used the stored probe (setup 229-230 ms, no sweeps) and picked the same; the store sits beside the pipeline cache (`*.eidos-backends`). The fallback test passes (`tests/dense_map.rs`).
+    - Probe on the Raze: t_cpu 556.9 ms (sweep 375.9, fill 22.0, integrate 158.9), t_gpu 1365.5 ms (sweep 1204.3, update 161.2), v_gpu 42.6 ms; rate 0.43 against 0.73 keyframes a second.
+  - Done when: met. What remains is the application's: its GPU switch (`wants_gpu`, `engine/src/execution/graph.rs:194`, explicit `backend: gpu` only) extended to `auto`, agreed for after the offload gate above passes.
+  - Blocked by: the offload gate, for the application's switch only.
 
 - **Mapper robustness to tag-placement timing**
   - What: a narrower spread across noise seeds.
