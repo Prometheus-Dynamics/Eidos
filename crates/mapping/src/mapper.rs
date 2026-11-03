@@ -2626,6 +2626,10 @@ struct MapState {
     /// Slots of evicted or culled points no track holds, since the dead
     /// slots were last freed (see `free_dead_points`).
     dead: usize,
+    /// The dead slots are due to be freed: `budget_points` found them a
+    /// share of the table, and the next frame's map work frees them first
+    /// (see `free_dead_points`), off the keyframe's tick.
+    free_due: bool,
     /// Freed slots, which new points take before the table grows (a freed
     /// slot holds an invalid point with id `FREE_ID`).
     free: Vec<u32>,
@@ -2886,6 +2890,7 @@ impl LiveMapper {
                 cells: HashMap::new(),
                 unsettled: Vec::new(),
                 dead: 0,
+                free_due: false,
                 free: Vec::new(),
                 dying: Vec::new(),
                 regions: HashMap::new(),
@@ -5554,6 +5559,9 @@ impl LiveMapper {
         };
         self.front.revised.clear();
         self.map.stream.clear();
+        if self.map.free_due {
+            free_dead_points(&mut self.map);
+        }
         run_map_jobs(&mut self.map, &mut self.front, &ctx, None).expect("map work finishes");
         let snap = self.snapshot();
         let points = by_id(&self.map.points)
@@ -5859,6 +5867,15 @@ fn map_work(
         committed,
         ctx,
     } = inputs;
+    // Dead slots found on the last keyframe's tick are freed here, before
+    // this frame's commit can take a slot: nothing in between reads them
+    // (every reader skips invalid points), so the slots and outputs are the
+    // same as freeing them there.
+    if map.free_due {
+        let t_free = Instant::now();
+        free_dead_points(map);
+        front.stages.add(frame, "point free", t_free);
+    }
     if let Some(committed) = committed {
         map.jobs.push_back(MapJob::Commit {
             frame,
@@ -6846,9 +6863,7 @@ fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Resu
     // The table's length without the slots freed before: the dead slots are
     // freed once they are a share of it.
     if *dead >= COMPACT_MIN.max((n - map.free.len()) / 8) {
-        let t_free = Instant::now();
-        free_dead_points(map);
-        front.stages.add(frame, "point free", t_free);
+        map.free_due = true;
     }
     front.stages.add(frame, "point budget", t_budget);
     Ok(())
@@ -7190,6 +7205,7 @@ fn free_dead_points(map: &mut MapState) {
     free.sort_unstable_by(|a, b| b.cmp(a));
     ba_points.clear();
     *dead = 0;
+    map.free_due = false;
 }
 
 /// `fit` with its targets' indices moved from the tag ids `from` to the ids
