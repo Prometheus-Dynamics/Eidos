@@ -23,6 +23,9 @@ use crate::DepthMap;
 use crate::EidosResult;
 use crate::depth_map::Rays;
 
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
+
 /// RANSAC samples per region.
 const RANSAC_ROUNDS: usize = 128;
 
@@ -331,11 +334,13 @@ impl PlaneFill {
                     let end = (self.run.row + PREP_ROWS).min(height - 1);
                     for y in self.run.row..end {
                         let (up, row, down) = (image.line(y - 1), image.line(y), image.line(y + 1));
-                        for x in 1..width - 1 {
-                            let dx = (i32::from(row[x + 1]) - i32::from(row[x - 1])).abs();
-                            let dy = (i32::from(down[x]) - i32::from(up[x])).abs();
-                            self.gradient[y * width + x] = (dx + dy) as f32 * 0.5;
+                        let out = &mut self.gradient[y * width..(y + 1) * width];
+                        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                        if rvv::available() {
+                            rvv::gradient_row(up, row, down, out);
+                            continue;
                         }
+                        gradient_row(up, row, down, out);
                     }
                     self.run.row = end;
                     if end == height - 1 {
@@ -348,17 +353,16 @@ impl PlaneFill {
                     // The textureless pixels (5x5 windows), a band of rows a unit.
                     let end = (self.run.row + PREP_ROWS).min(height - 2);
                     for y in self.run.row..end {
-                        for x in 2..width - 2 {
-                            let mut sum = 0.0;
-                            for dy in 0..5 {
-                                let row = (y + dy - 2) * width + x - 2;
-                                sum += self.gradient[row..row + 5].iter().sum::<f32>();
-                            }
-                            if sum / 25.0 < config.max_gradient {
-                                self.textureless[y * width + x] = true;
-                                self.run.report.textureless += 1;
-                            }
+                        let window = &self.gradient[(y - 2) * width..(y + 3) * width];
+                        let out = &mut self.textureless[y * width..(y + 1) * width];
+                        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                        if rvv::available() {
+                            self.run.report.textureless +=
+                                rvv::textureless_row(window, width, config.max_gradient, out);
+                            continue;
                         }
+                        self.run.report.textureless +=
+                            textureless_row(window, width, config.max_gradient, out);
                     }
                     self.run.row = end;
                     if end == height - 2 {
@@ -721,6 +725,38 @@ impl PlaneFill {
 }
 
 /// A uniform index below `len` from a xorshift state.
+/// The gradient energy of an image row: `out[x] = (|dx| + |dy|) / 2` with
+/// central differences from the rows above (`up`) and below (`down`), for
+/// `x` in `1..width - 1` (the ends are left as they are).
+fn gradient_row(up: &[u8], row: &[u8], down: &[u8], out: &mut [f32]) {
+    let width = row.len();
+    for x in 1..width - 1 {
+        let dx = (i32::from(row[x + 1]) - i32::from(row[x - 1])).abs();
+        let dy = (i32::from(down[x]) - i32::from(up[x])).abs();
+        out[x] = (dx + dy) as f32 * 0.5;
+    }
+}
+
+/// The textureless pixels of an image row: `out[x]` is set where the mean
+/// gradient energy over the 5x5 window at `x` is below `max_gradient`, for
+/// `x` in `2..width - 2`. `window` holds the five gradient rows centred on
+/// the row (`width` values each). Returns how many pixels were set.
+fn textureless_row(window: &[f32], width: usize, max_gradient: f32, out: &mut [bool]) -> usize {
+    let mut count = 0;
+    for x in 2..width - 2 {
+        let mut sum = 0.0;
+        for dy in 0..5 {
+            let row = dy * width + x - 2;
+            sum += window[row..row + 5].iter().sum::<f32>();
+        }
+        if sum / 25.0 < max_gradient {
+            out[x] = true;
+            count += 1;
+        }
+    }
+    count
+}
+
 fn next_index(state: &mut u64, len: usize) -> usize {
     *state ^= *state << 13;
     *state ^= *state >> 7;

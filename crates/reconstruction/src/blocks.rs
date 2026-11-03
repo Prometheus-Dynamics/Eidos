@@ -10,6 +10,9 @@ use crate::volume::{
     BLOCK_SIDE, BLOCK_VOXELS, NO_BLOCK, TsdfVolume, decode_grey, decode_tsdf, neighbour_slot,
 };
 
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
+
 /// Padded side of a block: its voxels plus one on each side (local
 /// `-1..=9`), so every cube and every central difference of the block's
 /// cells and edges lies in the padded array.
@@ -83,6 +86,8 @@ impl Pad {
     ) {
         let neighbours = volume.neighbours[block];
         let weight_scale = volume.weight_scale();
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        let lanes = rvv::available();
         for pz in 0..PAD {
             let (dz, sz) = split(pz);
             for py in 0..PAD {
@@ -102,6 +107,25 @@ impl Pad {
                     let src = n as usize * BLOCK_VOXELS + sx + BLOCK_SIDE * sy + 64 * sz;
                     let weights = &volume.weight[src..src + len];
                     let values = &volume.tsdf[src..src + len];
+                    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                    if lanes {
+                        let (obs, neg) = rvv::decode_run(
+                            weights,
+                            values,
+                            weight_scale,
+                            min_weight,
+                            &mut self.tsdf[dst..dst + len],
+                        );
+                        obs_row |= obs << px;
+                        neg_row |= neg << px;
+                        if has_grey {
+                            rvv::decode_grey_run(
+                                &volume.grey[src..src + len],
+                                &mut self.grey[dst..dst + len],
+                            );
+                        }
+                        continue;
+                    }
                     for (i, ((out, &weight), &value)) in self.tsdf[dst..dst + len]
                         .iter_mut()
                         .zip(weights)

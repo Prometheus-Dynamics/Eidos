@@ -597,10 +597,10 @@ eidos,eidos.depth.depth_downsample_remap,x86_sse2,gap,no kernel on this backend 
 eidos,eidos.depth.depth_downsample_remap,x86_avx2,gap,no kernel on this backend yet,
 eidos,eidos.depth.depth_downsample_remap,neon64,gap,no kernel on this backend yet,
 eidos,eidos.depth.depth_downsample_remap,neon32,gap,no kernel on this backend yet,
-eidos,eidos.depth.depth_downsample_remap,rvv,gap,no kernel on this backend yet,
+eidos,eidos.depth.depth_downsample_remap,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.depth.depth_downsample_remap,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.depth_downsample_remap,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
-eidos,eidos.depth.depth_downsample_remap,wired,pass,,2 call site(s)
+eidos,eidos.depth.depth_downsample_remap,wired,pass,,4 call site(s)
 eidos,eidos.depth.depth_temporal_filter,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.depth.depth_temporal_filter,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.depth.depth_temporal_filter,x86_sse2,gap,no kernel on this backend yet,
@@ -621,12 +621,12 @@ eidos,eidos.depth.fill_planes,x86_avx2+popcnt,gap,could use popcnt; no kernel,
 eidos,eidos.depth.fill_planes,neon64,gap,no kernel on this backend yet,
 eidos,eidos.depth.fill_planes,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.depth.fill_planes,neon32,gap,no kernel on this backend yet,
-eidos,eidos.depth.fill_planes,rvv,gap,no kernel on this backend yet,
+eidos,eidos.depth.fill_planes,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.depth.fill_planes,rvv+zba,gap,could use zba; no kernel,
 eidos,eidos.depth.fill_planes,rvv+zbb,gap,could use zbb; no kernel,
 eidos,eidos.depth.fill_planes,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.fill_planes,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
-eidos,eidos.depth.fill_planes,wired,pass,,1 call site(s)
+eidos,eidos.depth.fill_planes,wired,pass,,3 call site(s)
 eidos,eidos.depth.plane_sweep,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.depth.plane_sweep,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.depth.plane_sweep,x86_sse2,pass,,x86_64-unknown-linux-gnu native
@@ -2565,11 +2565,11 @@ eidos,eidos.reconstruction.marching_cubes,neon64,gap,no kernel on this backend y
 eidos,eidos.reconstruction.marching_cubes,neon64+crc,gap,could use crc; no kernel,
 eidos,eidos.reconstruction.marching_cubes,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.reconstruction.marching_cubes,neon32,gap,no kernel on this backend yet,
-eidos,eidos.reconstruction.marching_cubes,rvv,gap,no kernel on this backend yet,
+eidos,eidos.reconstruction.marching_cubes,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.reconstruction.marching_cubes,rvv+zba,gap,could use zba; no kernel,
 eidos,eidos.reconstruction.marching_cubes,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.reconstruction.marching_cubes,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
-eidos,eidos.reconstruction.marching_cubes,wired,pass,,1 call site(s)
+eidos,eidos.reconstruction.marching_cubes,wired,pass,,2 call site(s)
 eidos,eidos.reconstruction.tsdf_integrate,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.reconstruction.tsdf_integrate,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.reconstruction.tsdf_integrate,x86_sse2,pass,,x86_64-unknown-linux-gnu native

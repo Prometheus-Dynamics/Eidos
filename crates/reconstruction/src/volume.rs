@@ -603,7 +603,7 @@ pub struct VoxelCodec {
 const TSDF_UNOBSERVED: i16 = i16::MAX;
 /// Stored signed distances: `[-1, 1]` in steps of `1 / TSDF_SCALE`. Voxels
 /// take two bytes instead of four.
-const TSDF_SCALE: f32 = 32767.0;
+pub(crate) const TSDF_SCALE: f32 = 32767.0;
 
 /// The stored form of a signed distance in `[-1, 1]`.
 #[inline]

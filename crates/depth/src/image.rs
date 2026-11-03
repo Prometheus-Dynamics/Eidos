@@ -9,6 +9,9 @@ use eidos_core::EidosError;
 use eidos_core::prelude::*;
 use eidos_frame::BorrowedLuma;
 
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
+
 /// `src` reduced 2x2 into `dst` (tight, `(width / 2) x (height / 2)`, odd
 /// trailing rows and columns dropped): each output pixel is the rounded mean
 /// of its four source pixels. Returns the output size.
@@ -23,6 +26,11 @@ pub fn downsample_half(src: BorrowedLuma<'_>, dst: &mut Vec<u8>) -> EidosResult<
     dst.resize(width * height, 0);
     for (y, out) in dst.chunks_exact_mut(width).enumerate() {
         let (a, b) = (src.line(2 * y), src.line(2 * y + 1));
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if rvv::available() {
+            rvv::half_row(a, b, out);
+            continue;
+        }
         // Each output pixel is the rounded mean of a 2x2 block; the pairs
         // are walked as chunks so the loop runs without bounds checks.
         for ((value, pa), pb) in out.iter_mut().zip(a.chunks_exact(2)).zip(b.chunks_exact(2)) {
@@ -55,6 +63,12 @@ pub fn half_calibration(calibration: &CameraCalibration) -> CameraCalibration {
 /// [`eidos_calibration::stereo_rectify_maps`] to rectify a stereo pair.
 pub fn remap_bilinear(src: BorrowedLuma<'_>, map: &UndistortRemap, border: u8, dst: &mut Vec<u8>) {
     dst.clear();
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if rvv::available() {
+        dst.resize(map.points.len(), 0);
+        rvv::remap_bilinear(src, &map.points, border, dst);
+        return;
+    }
     dst.reserve(map.points.len());
     let max_x = (src.width() - 1) as f32;
     let max_y = (src.height() - 1) as f32;

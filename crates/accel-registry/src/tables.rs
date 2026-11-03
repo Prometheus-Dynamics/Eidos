@@ -212,16 +212,16 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.depth.census_transform", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/census.rs", "vector::census_distances")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.depth.plane_sweep", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes("), CallSite::new("crates/depth/src/sweep/mod.rs", "census_planes_rows(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.depth.sgm_aggregate", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/depth/src/sgm.rs", "vector::aggregate_band_rows")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
-    Op::new("eidos.depth.fill_planes", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", ".begin(&self.half, reference, &job.map)")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.depth.fill_planes", "multi-view plane sweep: census, warped costs over planes, coarse band, SGM, pick, fill planes", "crates/depth/src/lib.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", ".begin(&self.half, reference, &job.map)"), CallSite::new("crates/depth/src/sweep/fill.rs", "rvv::gradient_row("), CallSite::new("crates/depth/src/sweep/fill.rs", "rvv::textureless_row(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::X86Avx2, &[Ext::Popcnt]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.depth.depth_consistency", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/depth/src/consistency.rs", "project_camera_point_checked(")]),
     Op::new("eidos.depth.depth_temporal_filter", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/depth/src/temporal.rs", "carry(")]),
     Op::new("eidos.depth.semidense_depth", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/depth/src/semidense/mod.rs", "refine(")]),
     Op::new("eidos.depth.stereo_block_matching", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/depth/src/stereo/bm.rs", "prefilter_xsobel(")]),
     Op::new("eidos.depth.stereo_sgbm", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/depth/src/stereo/sgbm.rs", "block_costs(")]),
-    Op::new("eidos.depth.depth_downsample_remap", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", "downsample_half("), CallSite::new("crates/depth/src/stereo/rectified.rs", "remap_bilinear(left")]),
-    Op::new("eidos.reconstruction.tsdf_integrate", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/integrate.rs").wired_at(&[CallSite::new("crates/reconstruction/src/integrate.rs", "atan_reduced_lanes(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
-    Op::new("eidos.reconstruction.marching_cubes", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/integrate.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", "self.extractor.begin(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
-    Op::new("eidos.reconstruction.tsdf_raycast", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/integrate.rs").wired_at(&[CallSite::new("crates/reconstruction/src/raycast.rs", "march(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.depth.depth_downsample_remap", "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM", "crates/depth/src/consistency.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", "downsample_half("), CallSite::new("crates/depth/src/stereo/rectified.rs", "remap_bilinear(left"), CallSite::new("crates/depth/src/image.rs", "rvv::half_row("), CallSite::new("crates/depth/src/image.rs", "rvv::remap_bilinear(")]),
+    Op::new("eidos.reconstruction.tsdf_integrate", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/blocks.rs").wired_at(&[CallSite::new("crates/reconstruction/src/integrate.rs", "atan_reduced_lanes(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.reconstruction.marching_cubes", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/blocks.rs").wired_at(&[CallSite::new("crates/daedalus/src/dense.rs", "self.extractor.begin("), CallSite::new("crates/reconstruction/src/blocks.rs", "rvv::decode_run(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.reconstruction.tsdf_raycast", "TSDF integration, marching cubes, raycast", "crates/reconstruction/src/blocks.rs").wired_at(&[CallSite::new("crates/reconstruction/src/raycast.rs", "march(")]).could_use(&[(Backend::Neon64, &[Ext::Crc32]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512f]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.calibration.pnp_normal_equations", "PnP pose refinement: the robust normal equations and the robust cost over the points", "crates/calibration/src/pnp/mod.rs").wired_at(&[CallSite::new("crates/calibration/src/pnp/mod.rs", "normal_equations(object, image, calibration, &pose, config.loss, weights)")]),
     Op::new("eidos.calibration.pnp_robust_cost", "PnP pose refinement: the robust normal equations and the robust cost over the points", "crates/calibration/src/pnp/mod.rs").wired_at(&[CallSite::new("crates/calibration/src/pnp/mod.rs", "robust_cost(object, image, calibration, &pose, config.loss, weights)")]),
     Op::new("eidos.estimation.schur_eliminate", "the sparse least-squares solver: the Schur complement that eliminates landmarks from the pose system", "crates/estimation/src/solver.rs").wired_at(&[CallSite::new("crates/estimation/src/solver.rs", "self.eliminate(l, lambda, true, 1.0, false)")]),
@@ -11155,7 +11155,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.census_transform",
         Backend::Scalar,
-        "crates/depth/src/sweep/fill.rs",
+        "crates/depth/src/sweep/spans.rs",
         "eidos_depth::census::span_box_sums_match_the_clamped_window",
     ),
     Kernel::missing(
@@ -11197,7 +11197,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.census_transform",
         Backend::Rvv,
-        "crates/depth/src/sgm.rs",
+        "crates/depth/src/sweep/fill/rvv.rs",
         "eidos_depth::vector::census_distances_match_scalar",
     ),
     Kernel::implemented(
@@ -11224,7 +11224,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.plane_sweep",
         Backend::Scalar,
-        "crates/depth/src/sweep/fill.rs",
+        "crates/depth/src/sweep/spans.rs",
         "eidos_depth::sgm::vector_bands_match_the_scalar_bands",
     ),
     Kernel::missing(
@@ -11266,7 +11266,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.plane_sweep",
         Backend::Rvv,
-        "crates/depth/src/sgm.rs",
+        "crates/depth/src/sweep/fill/rvv.rs",
         "eidos_depth::vector::merge_matches_scalar",
     ),
     Kernel::implemented(
@@ -11293,7 +11293,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.sgm_aggregate",
         Backend::Scalar,
-        "crates/depth/src/sweep/fill.rs",
+        "crates/depth/src/sweep/spans.rs",
         "eidos_depth::sgm::vector_bands_match_the_scalar_bands",
     ),
     Kernel::missing(
@@ -11335,7 +11335,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.sgm_aggregate",
         Backend::Rvv,
-        "crates/depth/src/sgm.rs",
+        "crates/depth/src/sweep/fill/rvv.rs",
         "eidos_depth::sgm::vector_bands_match_the_scalar_bands",
     ),
     Kernel::implemented(
@@ -11362,7 +11362,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.depth.fill_planes",
         Backend::Scalar,
-        "crates/depth/src/sweep/fill.rs",
+        "crates/depth/src/sweep/spans.rs",
         "eidos_depth::tests::sweep_directions::fill_recovers_a_textureless_plane",
     ),
     Kernel::missing(
@@ -11397,10 +11397,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.fill_planes",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/sweep/fill/rvv.rs",
+        "eidos_depth::sweep::fill::rvv::rvv_fill_rows_match_scalar_exactly",
     ),
     Kernel::implemented(
         "eidos.depth.fill_planes",
@@ -11691,10 +11692,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.depth.depth_downsample_remap",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/depth/src/image/rvv.rs",
+        "eidos_depth::image::rvv::rvv_downsample_and_remap_match_scalar_exactly",
     ),
     Kernel::implemented(
         "eidos.depth.depth_downsample_remap",
@@ -11747,7 +11749,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.reconstruction.tsdf_integrate",
         Backend::Rvv,
-        "crates/reconstruction/src/integrate.rs",
+        "crates/reconstruction/src/blocks/rvv.rs",
         "eidos_reconstruction::integrate::fisheye_block_matches_f64_projection_and_scalar",
     ),
     Kernel::implemented(
@@ -11816,10 +11818,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.reconstruction.marching_cubes",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/reconstruction/src/blocks/rvv.rs",
+        "eidos_reconstruction::blocks::rvv::rvv_pad_runs_match_scalar_exactly",
     ),
     Kernel::implemented(
         "eidos.reconstruction.marching_cubes",

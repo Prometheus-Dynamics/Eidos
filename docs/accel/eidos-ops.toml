@@ -685,13 +685,14 @@ ops = ["census_transform", "plane_sweep", "sgm_aggregate", "fill_planes"]
 x86_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 neon_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
 armv7_ops = ["census_transform", "plane_sweep", "sgm_aggregate"]
+rvv_ops = ["fill_planes"]
 gpu_claims = ["daedalus/src/gpu/sweep.rs", "daedalus/src/gpu/frame_ref.rs", "daedalus/src/gpu/shaders/sweep*.wgsl", "daedalus/src/gpu/shaders/grey_buffer.wgsl", "daedalus/src/gpu/fill.rs", "daedalus/src/gpu/shaders/fill.wgsl"]
 gpu_ops = ["census_transform", "plane_sweep", "sgm_aggregate", "fill_planes"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.census_transform = [["crates/depth/src/census.rs", "vector::census_distances"]]
 wired_ops.plane_sweep = [["crates/depth/src/sweep/mod.rs", "census_planes("], ["crates/depth/src/sweep/mod.rs", "census_planes_rows("]]
 wired_ops.sgm_aggregate = [["crates/depth/src/sgm.rs", "vector::aggregate_band_rows"]]
-wired_ops.fill_planes = [["crates/daedalus/src/dense.rs", ".begin(&self.half, reference, &job.map)"]]
+wired_ops.fill_planes = [["crates/daedalus/src/dense.rs", ".begin(&self.half, reference, &job.map)"], ["crates/depth/src/sweep/fill.rs", "rvv::gradient_row("], ["crates/depth/src/sweep/fill.rs", "rvv::textureless_row("]]
 
 [[family]]
 id = "depth.filters"
@@ -699,17 +700,18 @@ crate = "depth"
 summary = "depth consistency, temporal depth filter, semi-dense depth, stereo block matching and SGBM"
 claims = [
   "depth/src/consistency.rs", "depth/src/temporal.rs", "depth/src/semidense/**",
-  "depth/src/stereo/**", "depth/src/image.rs",
+  "depth/src/stereo/**", "depth/src/image.rs", "depth/src/image/**",
 ]
 tests = ["depth/src/tests/**"]
 ops = ["depth_consistency", "depth_temporal_filter", "semidense_depth", "stereo_block_matching", "stereo_sgbm", "depth_downsample_remap"]
+rvv_ops = ["depth_downsample_remap"]
 gpu_claims = ["daedalus/src/gpu/consistency.rs", "daedalus/src/gpu/shaders/consistency.wgsl", "daedalus/src/gpu/temporal.rs", "daedalus/src/gpu/shaders/temporal.wgsl", "daedalus/src/gpu/image.rs", "daedalus/src/gpu/shaders/image.wgsl", "daedalus/src/gpu/semidense.rs", "daedalus/src/gpu/shaders/semidense.wgsl", "daedalus/src/gpu/stereo.rs", "daedalus/src/gpu/shaders/stereo*.wgsl"]
 gpu_ops = ["depth_consistency", "depth_temporal_filter", "depth_downsample_remap", "semidense_depth", "stereo_block_matching", "stereo_sgbm"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- reconstruction
 wired_ops.depth_consistency = [["crates/depth/src/consistency.rs", "project_camera_point_checked("]]
-wired_ops.depth_downsample_remap = [["crates/daedalus/src/dense.rs", "downsample_half("], ["crates/depth/src/stereo/rectified.rs", "remap_bilinear(left"]]
+wired_ops.depth_downsample_remap = [["crates/daedalus/src/dense.rs", "downsample_half("], ["crates/depth/src/stereo/rectified.rs", "remap_bilinear(left"], ["crates/depth/src/image.rs", "rvv::half_row("], ["crates/depth/src/image.rs", "rvv::remap_bilinear("]]
 wired_ops.depth_temporal_filter = [["crates/depth/src/temporal.rs", "carry("]]
 wired_ops.semidense_depth = [["crates/depth/src/semidense/mod.rs", "refine("]]
 wired_ops.stereo_block_matching = [["crates/depth/src/stereo/bm.rs", "prefilter_xsobel("]]
@@ -727,19 +729,21 @@ summary = "TSDF integration, marching cubes, raycast"
 claims = [
   "reconstruction/src/integrate.rs", "reconstruction/src/mesh.rs",
   "reconstruction/src/raycast.rs", "reconstruction/src/volume.rs",
+  "reconstruction/src/blocks.rs", "reconstruction/src/blocks/**",
 ]
 tests = ["reconstruction/src/tests/**"]
 ops = ["tsdf_integrate", "marching_cubes", "tsdf_raycast"]
 x86_ops = ["tsdf_integrate"]
 neon_ops = ["tsdf_integrate"]
 armv7_ops = ["tsdf_integrate"]
+rvv_ops = ["marching_cubes"]
 gpu_claims = ["daedalus/src/gpu/tsdf.rs", "daedalus/src/gpu/shaders/tsdf*.wgsl", "daedalus/src/gpu/raycast.rs", "daedalus/src/gpu/shaders/raycast.wgsl", "daedalus/src/gpu/mesh.rs", "daedalus/src/gpu/shaders/mesh.wgsl"]
 gpu_ops = ["tsdf_integrate", "marching_cubes", "tsdf_raycast"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- GPU host
 wired_ops.tsdf_integrate = [["crates/reconstruction/src/integrate.rs", "atan_reduced_lanes("]]
-wired_ops.marching_cubes = [["crates/daedalus/src/dense.rs", "self.extractor.begin("]]
+wired_ops.marching_cubes = [["crates/daedalus/src/dense.rs", "self.extractor.begin("], ["crates/reconstruction/src/blocks.rs", "rvv::decode_run("]]
 wired_ops.tsdf_raycast = [["crates/reconstruction/src/raycast.rs", "march("]]
 
 [[family]]
@@ -1012,12 +1016,14 @@ x86 = ["depth/src/vector.rs::census_distances_match_scalar"]
 scalar = ["depth/src/tests/consistency.rs::consistent_depths_survive_and_wrong_ones_go"]
 
 [op_tests."eidos.depth.depth_downsample_remap"]
+rvv = ["depth/src/image/rvv.rs::rvv_downsample_and_remap_match_scalar_exactly"]
 scalar = ["depth/src/tests/stereo.rs::rectified_fisheye_pair_gives_depth"]
 
 [op_tests."eidos.depth.depth_temporal_filter"]
 scalar = ["depth/src/temporal.rs::converges_on_a_steady_depth_and_ignores_one_outlier"]
 
 [op_tests."eidos.depth.fill_planes"]
+rvv = ["depth/src/sweep/fill/rvv.rs::rvv_fill_rows_match_scalar_exactly"]
 scalar = ["depth/src/tests/sweep_directions.rs::fill_recovers_a_textureless_plane"]
 
 [op_tests."eidos.depth.plane_sweep"]
@@ -1803,6 +1809,7 @@ x86 = ["motion/src/lanes/tests.rs::pair_rows_match_scalar_for_every_layout_pair_
 scalar = ["motion/src/tests/difference/mod.rs::motion_trail_accepts_every_nonzero_mask_byte_and_preserves_both_paddings"]
 
 [op_tests."eidos.reconstruction.marching_cubes"]
+rvv = ["reconstruction/src/blocks/rvv.rs::rvv_pad_runs_match_scalar_exactly"]
 scalar = ["reconstruction/src/tests/surface.rs::block_kernels_match_the_previous_revision_on_random_volumes"]
 
 [op_tests."eidos.reconstruction.tsdf_integrate"]
