@@ -368,6 +368,11 @@ wired_ops.warp_perspective_lanczos3 = [["crates/geometry/src/warp/api/mod.rs", "
 
 [[family]]
 id = "mask.threshold"
+# dotprod measured 2026-11-02 and lost: the column sums are rolling (one widening add a byte row),
+# and the 7-tap box over the u16 sums as udot (byte planes, four ext alignments, two udots an
+# alignment, hi * 256 + lo, a 4x4 transpose back to pixel order) took 87.0 qemu-aarch64
+# instructions per 16 pixels against 49.0 for the seven loads and six adds a vector (micro in
+# $S/arm/maskdot). The cell stays a gap.
 extensions.neon = ["dotprod: udot for the adaptive window column sums"]
 extensions.x86 = ["bmi2 pext/pdep and tzcnt: bitmask run extraction", "avx512bw: window sums and byte-to-bit packing"]
 extensions.rvv = ["zbb ctz/clz/cpop: bitmask runs", "zbs: bit sets"]
@@ -825,6 +830,10 @@ ops = ["run_quad_tracer"]
 # codes over the whole painted rows 1.36/0.85/0.22 M -> 1.60/1.18/0.41 M (c1, c3, wall); codes
 # only inside the kept components' boxes 1.37/0.848/0.217/0.309 M -> 1.43/0.856/0.230/0.317 M
 # (c1, c3, wall, c5). The rest of the tracer is the serial run join and border walk.
+# Backlog, untried: NEON run extraction instead of neighbour codes (16 bytes compared against the
+# painted value, transitions narrowed to a 64-bit mask with shrn #4, run starts and ends walked
+# with clz/ctz) in place of the per-pixel run scan feeding the union-find. After the queue, or
+# earlier if the board profile shows the tracer hot.
 rvv_ops = ["run_quad_tracer"]
 wired_ops.run_quad_tracer = [["crates/contour/src/candidate_quads.rs", "trace_run_outer_contours("]]
 
@@ -834,6 +843,10 @@ crate = "aruco"
 summary = "marker decode (grid sampling and dictionary lookup) and corner refinement"
 claims = ["aruco/src/detect/decode_quad/**", "aruco/src/detect/corner_refine.rs", "aruco/src/detect/luma_plane.rs", "aruco/src/detect/luma_plane/**"]
 ops = ["aruco_decode", "aruco_corner_refine"]
+# neon64 (2026-11-02), qemu-aarch64 instructions per call against the compiled scalar: an 8x8
+# decode grid 2975 -> 2056, a 24-sample refine profile 955 -> 569. Lost first: grid rows a call
+# with padded copies and stack-built lanes 3844, profiles with per-byte checks and lane arrays 1142.
+neon_ops = ["aruco_decode", "aruco_corner_refine"]
 rvv_ops = ["aruco_decode", "aruco_corner_refine"]
 wired_ops.aruco_decode = [["crates/aruco/src/detect/decode_quad/detection.rs", "decode_quads_into("]]
 wired_ops.aruco_corner_refine = [["crates/aruco/src/detect/corner_refine.rs", "refine_pass_timed("]]
@@ -1880,10 +1893,12 @@ rvv = ["estimation/src/solver/rvv.rs::rvv_rank3_block_matches_scalar_exactly"]
 scalar = ["estimation/src/tests/bundle.rs::stereo_rig_bundle_adjustment_recovers_the_scene"]
 
 [op_tests."eidos.aruco.aruco_corner_refine"]
+neon = ["aruco/src/detect/luma_plane/neon.rs::neon_profile_samples_match_scalar_exactly"]
 rvv = ["aruco/src/detect/luma_plane/rvv.rs::rvv_profile_samples_match_scalar_exactly"]
 scalar = ["aruco/src/tests/corner_refine.rs::small_tilted_square_corners_are_accurate_and_steady_under_noise"]
 
 [op_tests."eidos.aruco.aruco_decode"]
+neon = ["aruco/src/detect/luma_plane/neon.rs::neon_grids_match_scalar_exactly"]
 rvv = ["aruco/src/detect/luma_plane/rvv.rs::rvv_grid_rows_match_scalar_exactly"]
 scalar = ["aruco/src/tests/decode_policy.rs::default_decoder_reads_tight_and_strided_frames_alike"]
 
