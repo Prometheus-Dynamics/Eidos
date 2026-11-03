@@ -10005,19 +10005,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/lanes/mod.rs",
         "eidos_motion::lanes::tests::hysteresis_rows_match_scalar_for_every_width",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.heat_map_fade",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::tests::difference::neon_fade_and_trail_rows_match_byte_oracles",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.heat_map_fade",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::tests::difference::neon_fade_and_trail_rows_match_byte_oracles",
     ),
     Kernel::missing(
         "eidos.motion.heat_map_fade",
@@ -10064,19 +10062,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/lanes/mod.rs",
         "eidos_motion::lanes::tests::hysteresis_rows_match_scalar_for_every_width",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.trail_motion",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::tests::difference::neon_fade_and_trail_rows_match_byte_oracles",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.trail_motion",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/motion/src/lanes/mod.rs",
+        "eidos_motion::tests::difference::neon_fade_and_trail_rows_match_byte_oracles",
     ),
     Kernel::missing(
         "eidos.motion.trail_motion",
