@@ -10145,10 +10145,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.extract_regions",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/motion/src/summary/runs.rs",
+        "eidos_motion::summary::runs::neon_row_runs_match_the_byte_scan",
     ),
     Kernel::missing(
         "eidos.motion.extract_regions",
