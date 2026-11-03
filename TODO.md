@@ -323,6 +323,7 @@ These only say what gets run when the user calls a release.
 
 ### 2026-11-02
 
+- **GPU submit lock:** Daedalus dev 700be30, Styx 12b63eb, Lemnos 01939e9 taken together (one Lemnos source). Every Eidos queue submit goes through the context's submit lock (`GpuDevice::submit`, `submit_ticket`); `clippy.toml` forbids a direct `wgpu::Queue::submit`, `on_submitted_work_done` and `BufferSlice::map_async`.
 - **Frame import:** on for every dmabuf frame since f8d0ef8c, bit-exact with the CPU's half, no measurable cost on v3d16. `EIDOS_GPU_FRAME_IMPORT_CHECK` is replaced by the test hook `DenseMapper::check_frame_imports`, checked by `eidos-benches/tests/gpu_frame_import.rs` in the GPU lane (lavapipe and radeon).
 - **Dense chunks: the full-mesh port is deleted:** the commit before this one (the tracked detector template wires `dense_mesh_chunk`, `dense_transforms` and `dense_status`), and this commit: `mesh` and the frozen store are removed, so the geometry the node holds is the open volume's piece. Whole keyframes on x86, one core: peak RSS 224 to 195 MB with 11 submaps frozen. The application moves its `dense_mesh` readers to `dense_mesh_chunk`.
 

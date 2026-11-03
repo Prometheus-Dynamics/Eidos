@@ -151,7 +151,7 @@ pub(crate) fn timeline(label: &dyn std::fmt::Display) {
 pub(crate) fn touch_buffer(gpu: &GpuDevice, buffer: &daedalus::gpu::wgpu::Buffer) {
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     encoder.clear_buffer(buffer, 0, Some(4));
-    gpu.queue.submit([encoder.finish()]);
+    gpu.submit([encoder.finish()]);
 }
 
 /// Uses `texture` once on the GPU (one texel written), as `touch_buffer`.
@@ -171,7 +171,7 @@ pub(crate) fn touch_texture(gpu: &GpuDevice, texture: &daedalus::gpu::GpuTexture
             depth_or_array_layers: 1,
         },
     );
-    gpu.queue.submit([]);
+    gpu.submit([]);
 }
 
 /// Workgroup counts for `groups` workgroups in one dimension, split into two

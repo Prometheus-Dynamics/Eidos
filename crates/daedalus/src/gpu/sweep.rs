@@ -1298,7 +1298,7 @@ impl GpuSweep {
         if !self.warm.submitted {
             // A first submission, on its own (a driver's first one is slow).
             let encoder = self.gpu.device.create_command_encoder(&Default::default());
-            self.gpu.queue.submit([encoder.finish()]);
+            self.gpu.submit([encoder.finish()]);
             super::timeline(&format_args!("sweep submit (sweep.rs:1190)"));
             self.warm.submitted = true;
             return Ok(true);
@@ -1939,7 +1939,7 @@ impl GpuSweep {
                 }
                 self.profiler = profiler;
                 result?;
-                self.gpu.queue.submit([encoder.finish()]);
+                self.gpu.submit([encoder.finish()]);
                 super::timeline(&format_args!("sweep submit (sweep.rs:1811)"));
                 start.step = StartStep::CoarseSubmit { f: 0 };
             }
@@ -1960,7 +1960,7 @@ impl GpuSweep {
                 }
                 self.profiler = profiler;
                 result?;
-                self.gpu.queue.submit([encoder.finish()]);
+                self.gpu.submit([encoder.finish()]);
                 super::timeline(&format_args!("sweep submit (sweep.rs:1831)"));
                 start.step = if f + 1 < start.families {
                     StartStep::CoarseSubmit { f: f + 1 }
@@ -2000,7 +2000,7 @@ impl GpuSweep {
                 }
                 self.profiler = profiler;
                 result?;
-                self.gpu.queue.submit([encoder.finish()]);
+                self.gpu.submit([encoder.finish()]);
                 super::timeline(&format_args!("sweep submit (sweep.rs:1870)"));
                 // The coarse depth, read back for the fine bands and the grid
                 // nodes they need; without a coarse pass the bands come next.
@@ -2244,7 +2244,7 @@ impl GpuSweep {
         self.profiler = profiler;
         result?;
         let encoded = Instant::now();
-        self.gpu.queue.submit([encoder.finish()]);
+        self.gpu.submit([encoder.finish()]);
         super::timeline(&format_args!("sweep submit (sweep.rs:2069)"));
         let submitted = Instant::now();
         let started = if f + 1 == dims.families {

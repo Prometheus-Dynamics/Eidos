@@ -111,7 +111,7 @@ impl GpuInvert {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         self.record(&mut encoder);
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         self.readback.start(&self.dst, self.len)
     }
 

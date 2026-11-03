@@ -143,7 +143,7 @@ fn main() {
         let t = Instant::now();
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
         kernel.record_noop(&mut encoder);
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         gpu.wait_idle();
         if i >= warm {
             samples.push(t.elapsed().as_secs_f64() * 1e6);
@@ -156,7 +156,7 @@ fn main() {
     for i in 0..warm + runs {
         let t = Instant::now();
         kernel.upload(&gpu, &frame);
-        gpu.queue.submit([]);
+        gpu.submit([]);
         gpu.wait_idle();
         if i >= warm {
             samples.push(t.elapsed().as_secs_f64() * 1e6);
@@ -264,7 +264,7 @@ fn median_of(mut v: Vec<f64>) -> f64 {
 fn copy_wait(gpu: &GpuDevice, src: &wgpu::Buffer, dst: &wgpu::Buffer, size: u64) {
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
     encoder.copy_buffer_to_buffer(src, 0, dst, 0, size);
-    gpu.queue.submit([encoder.finish()]);
+    gpu.submit([encoder.finish()]);
     gpu.wait_idle();
 }
 
@@ -356,7 +356,7 @@ fn audit(gpu: &GpuDevice, runs: usize, iters: u32) {
                     depth_or_array_layers: 1,
                 },
             );
-            gpu.queue.submit([]);
+            gpu.submit([]);
             gpu.wait_idle();
             first.push(ms(t));
             kept.push(tex);
@@ -409,7 +409,7 @@ fn audit(gpu: &GpuDevice, runs: usize, iters: u32) {
         for _ in 0..runs {
             let t = Instant::now();
             device_buf.write(0, &bytes).expect("write");
-            gpu.queue.submit([]);
+            gpu.submit([]);
             gpu.wait_idle();
             staged.push(ms(t));
         }

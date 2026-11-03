@@ -159,7 +159,7 @@ impl FrameRef {
             let (x, y) = super::workgroups(invocations.div_ceil(64));
             pass.dispatch_workgroups(x, y, 1);
         }
-        let ticket = GpuTicket::submit_on(&gpu.device, &gpu.queue, [encoder.finish()]);
+        let ticket = gpu.submit_ticket([encoder.finish()]);
         self.key = Some(key);
         self.ticket = Some(Arc::new(ticket));
         self.input = Some(input);

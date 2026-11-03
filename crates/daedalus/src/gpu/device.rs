@@ -3,7 +3,7 @@
 //! share one device and its buffers.
 
 use daedalus::gpu::{
-    GpuBackendKind, GpuContextHandle, GpuOptions, GpuStorage, select_backend, wgpu,
+    GpuBackendKind, GpuContextHandle, GpuOptions, GpuStorage, GpuTicket, select_backend, wgpu,
 };
 
 /// The GPU families the dense path picks its forms and kernels for (by
@@ -75,6 +75,31 @@ impl GpuDevice {
         })
         .map_err(|e| format!("no GPU backend: {e}"))?;
         Self::from_context(&handle).ok_or_else(|| "no wgpu adapter".to_string())
+    }
+
+    /// Submits `commands` on the queue through the context's submit lock
+    /// (Daedalus's `GpuContextHandle::submit`), so every submit on the device
+    /// (the engine's, a plugin's, these nodes') is serialized by the one
+    /// lock. Every Eidos submit goes through here or through
+    /// [`submit_ticket`](Self::submit_ticket); a direct
+    /// `wgpu::Queue::submit` is a clippy error (`clippy.toml`).
+    pub fn submit(
+        &self,
+        commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+    ) -> wgpu::SubmissionIndex {
+        self.context
+            .submit(commands)
+            .expect("a GpuDevice is made only from a context with a wgpu device")
+    }
+
+    /// [`submit`](Self::submit), returning the submission's ticket
+    /// (Daedalus's `GpuTicket::submit`, under the same lock).
+    pub fn submit_ticket(
+        &self,
+        commands: impl IntoIterator<Item = wgpu::CommandBuffer>,
+    ) -> GpuTicket {
+        GpuTicket::submit(&self.context, commands)
+            .expect("a GpuDevice is made only from a context with a wgpu device")
     }
 
     /// A compute pipeline from WGSL source, entry point `entry`, with the

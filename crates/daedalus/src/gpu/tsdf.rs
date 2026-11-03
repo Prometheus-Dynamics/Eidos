@@ -1032,7 +1032,7 @@ impl GpuTsdf {
     /// Gives an encoded update to the queue.
     fn queue_submit(&mut self, commands: wgpu::CommandBuffer) {
         let tick = Instant::now();
-        let ticket = GpuTicket::submit_on(&self.gpu.device, &self.gpu.queue, [commands]);
+        let ticket = self.gpu.submit_ticket([commands]);
         super::trace(&"tsdf queue submit", tick);
         super::timeline(&"tsdf update submit");
         self.ticket = Some((ticket, Instant::now()));
@@ -1049,7 +1049,7 @@ impl GpuTsdf {
             false
         } else {
             let tick = Instant::now();
-            self.gpu.queue.submit([commands]);
+            self.gpu.submit([commands]);
             super::trace(&"tsdf queue submit (part)", tick);
             true
         }
@@ -1241,7 +1241,7 @@ impl GpuTsdf {
                 pass.dispatch_workgroups(x, y, 1);
             }
         }
-        let ticket = GpuTicket::submit_on(&gpu.device, &gpu.queue, [encoder.finish()]);
+        let ticket = gpu.submit_ticket([encoder.finish()]);
         self.gather_ticket = cached.is_some().then(|| std::sync::Arc::new(ticket));
         super::timeline(&format_args!("tsdf gather submit"));
         Ok(len)

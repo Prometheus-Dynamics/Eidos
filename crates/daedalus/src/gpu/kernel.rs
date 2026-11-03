@@ -143,7 +143,7 @@ impl ComputeKernel {
             0,
             old,
         );
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         self.slots[slot] = Slot { storage, capacity };
         self.rebind(gpu)
     }
@@ -270,7 +270,7 @@ impl ComputeKernel {
             let (x, y) = workgroups(dispatch.groups);
             pass.dispatch_workgroups(x, y, 1);
         }
-        gpu.queue.submit([encoder.finish()]);
+        gpu.submit([encoder.finish()]);
         if let Some(error) = super::device::block_on(scope.pop()) {
             return Err(format!("{}: {error}", self.label));
         }
