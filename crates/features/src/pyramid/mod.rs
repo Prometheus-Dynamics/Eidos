@@ -97,6 +97,29 @@ fn set_bits(row: &mut [u64], lo: usize, hi: usize) {
 /// The first set bit at or after `from` (`None` past the row), or with
 /// `set` false the first clear bit (`bits` past the row).
 fn next_bit(row: &[u64], from: usize, bits: usize, set: bool) -> Option<usize> {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if eidos_frame::rvv::zbb() {
+        // SAFETY: the core implements Zbb (checked).
+        #[allow(unsafe_code)]
+        return unsafe { next_bit_zbb(row, from, bits, set) };
+    }
+    next_bit_words(row, from, bits, set)
+}
+
+/// [`next_bit`] with Zbb's `ctz` (one instruction where the base ISA needs
+/// about a dozen). Written, untested on board.
+///
+/// # Safety
+/// The core implements Zbb.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[allow(unsafe_code)]
+#[target_feature(enable = "zbb")]
+unsafe fn next_bit_zbb(row: &[u64], from: usize, bits: usize, set: bool) -> Option<usize> {
+    next_bit_words(row, from, bits, set)
+}
+
+#[inline(always)]
+fn next_bit_words(row: &[u64], from: usize, bits: usize, set: bool) -> Option<usize> {
     let mut i = from;
     while i < bits {
         let word = if set { row[i / 64] } else { !row[i / 64] } >> (i % 64);
@@ -816,5 +839,56 @@ fn blur_column(rows: &[&[f32]; 7], dst: &mut [u8], route: Route) -> (usize, CvBa
         Route::X86 => x86::blur_column(rows, dst),
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         Route::Neon => (neon::blur_column(rows, dst), CvBackendKind::Neon),
+    }
+}
+
+#[cfg(all(test, feature = "rvv", target_arch = "riscv64"))]
+mod zbb_tests {
+    use super::*;
+
+    /// The Zbb bit scan against the plain one on rows of every density,
+    /// from every start (recorded as the `rvv+zbb` evidence).
+    #[test]
+    fn zbb_next_bit_matches_the_plain_scan() {
+        let zbb = eidos_frame::rvv::zbb();
+        crate::accel::conform_variant(
+            "eidos.features.feature_pyramid",
+            daedalus_accel::Backend::Rvv,
+            "zbb",
+            &[daedalus_accel::Ext::Zbb],
+            zbb && eidos_frame::rvv::available(),
+            || {
+                if !zbb {
+                    return;
+                }
+                let mut seed = 0x1234_5678_9abc_def1u64;
+                for bits in [1usize, 7, 63, 64, 65, 130, 640] {
+                    for density in [0u64, 1, 8, 32, 63] {
+                        let row: Vec<u64> = (0..bits.div_ceil(64))
+                            .map(|_| {
+                                let mut word = 0u64;
+                                for b in 0..64 {
+                                    seed ^= seed << 13;
+                                    seed ^= seed >> 7;
+                                    seed ^= seed << 17;
+                                    if seed % 64 < density {
+                                        word |= 1 << b;
+                                    }
+                                }
+                                word
+                            })
+                            .collect();
+                        for from in 0..=bits {
+                            for set in [true, false] {
+                                // SAFETY: Zbb is present (checked above).
+                                #[allow(unsafe_code)]
+                                let lanes = unsafe { next_bit_zbb(&row, from, bits, set) };
+                                assert_eq!(lanes, next_bit_words(&row, from, bits, set));
+                            }
+                        }
+                    }
+                }
+            },
+        );
     }
 }

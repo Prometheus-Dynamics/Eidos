@@ -22,6 +22,8 @@ mod armv7;
 ))]
 mod neon;
 mod owners;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 /// `alloc`'s names for the `no_std` build (this crate does not depend on
 /// `eidos-core`, which has the shared prelude).
 mod prelude {

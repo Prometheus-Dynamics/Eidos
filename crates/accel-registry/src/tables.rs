@@ -14,7 +14,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.frame.speckle_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/row_kernels/speckle.rs", "neon::speckle_3x3_row_pair_interior"), CallSite::new("crates/frame/src/row_kernels/speckle.rs", "x86::select_speckle_3x3_row_pair_interior")]),
     Op::new("eidos.frame.window_stats_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/window_stats.rs", "dispatch(Interior {")]),
     Op::new("eidos.frame.source_stats", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/sources/stats.rs", "sum_abs_diff_native_row(")]),
-    Op::new("eidos.scratch.bitset_row_scan", "bitset row scans (any/all/first set) for scratch label and visit maps", "crates/scratch/src/lib.rs").not_per_element().wired_at(&[CallSite::new("crates/scratch/src/types/mod.rs", "neon::bitset_row_has_any_set"), CallSite::new("crates/scratch/src/types/mod.rs", "x86::bitset_row_has_any_set")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.scratch.bitset_row_scan", "bitset row scans (any/all/first set) for scratch label and visit maps", "crates/scratch/src/lib.rs").not_per_element().wired_at(&[CallSite::new("crates/scratch/src/types/mod.rs", "neon::bitset_row_has_any_set"), CallSite::new("crates/scratch/src/types/mod.rs", "x86::bitset_row_has_any_set"), CallSite::new("crates/scratch/src/types/mod.rs", "rvv::bitset_row_has_any_set")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.color.adjust_color", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/rows/packed_rows/mod.rs", "adjust_vector::affine_bytes_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.color.alpha_premultiply", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/baseline/alpha/mod.rs", "rows::alpha_premultiply_row"), CallSite::new("crates/color/src/ops/baseline/alpha/mod.rs", "rows::alpha_unpremultiply_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.color.alpha_unpremultiply", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/baseline/alpha/mod.rs", "rows::alpha_premultiply_row"), CallSite::new("crates/color/src/ops/baseline/alpha/mod.rs", "rows::alpha_unpremultiply_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
@@ -149,10 +149,10 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.mask.apply_sparse", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/ops/baseline/basic/mod.rs", "sparse_apply_row(")]),
     Op::new("eidos.mask.prune_sparse", "distance transforms, skeletons, hole fill, border clear, majority, gradient gate, downscale, watershed prep, flood fill", "crates/mask/src/filters/mod.rs").wired_at(&[CallSite::new("crates/mask/src/filters/majority/mod.rs", "neighborhood_mask(")]),
     Op::new("eidos.mask.connected_components", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::first_nonzero_u8"), CallSite::new("crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::first_nonzero_u8")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
-    Op::new("eidos.mask.component_stats_run_length", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
-    Op::new("eidos.mask.component_stats_run_length_release_workspace", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
-    Op::new("eidos.mask.component_stats_block2x2_run_length", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/api.rs", "apply_block2x2_run_length_rows(")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
-    Op::new("eidos.mask.component_stats_quad_like_candidates", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.mask.component_stats_run_length", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"), CallSite::new("crates/mask/src/components/foreground.rs", "rvv::next_foreground_run(")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.mask.component_stats_run_length_release_workspace", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"), CallSite::new("crates/mask/src/components/foreground.rs", "rvv::next_foreground_run(")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.mask.component_stats_block2x2_run_length", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/api.rs", "apply_block2x2_run_length_rows("), CallSite::new("crates/mask/src/components/run_label.rs", "rvv::next_foreground_run(")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.mask.component_stats_quad_like_candidates", "connected components and component statistics (run labelling, quad candidates)", "crates/mask/src/components/mod.rs").wired_at(&[CallSite::new("crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"), CallSite::new("crates/mask/src/components/foreground.rs", "rvv::next_foreground_run(")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.contour.raster_boundary_scan", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").wired_at(&[CallSite::new("crates/contour/src/find_contours/api/raster_boundary/mod.rs", "rows::boundary_flags")]),
     Op::new("eidos.contour.suzuki_abe_external_border_following", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_external_borders(")]),
     Op::new("eidos.contour.suzuki_abe_ccomp_border_following", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_suzuki_abe_ccomp_borders(")]),
@@ -232,6 +232,14 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.aruco.aruco_decode", "marker decode (grid sampling and dictionary lookup) and corner refinement", "crates/aruco/src/detect/corner_refine.rs").wired_at(&[CallSite::new("crates/aruco/src/detect/decode_quad/detection.rs", "decode_quads_into(")]),
     Op::new("eidos.aruco.aruco_corner_refine", "marker decode (grid sampling and dictionary lookup) and corner refinement", "crates/aruco/src/detect/corner_refine.rs").wired_at(&[CallSite::new("crates/aruco/src/detect/corner_refine.rs", "refine_pass_timed(")]),
 ];
+
+const EXT_REASON_0: &str = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)";
+
+const EXT_REASON_1: &str = "Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time";
+
+const EXT_REASON_2: &str = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no bit count or scan (its arithmetic and min/max run in the RVV lanes, its descriptor bits are packed by vector mask stores)";
+
+const EXT_REASON_3: &str = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no packed bit count: the census distances sum one byte per census bit across the vector lanes, SGM aggregation and the plane fill are adds, minima and compares already in the lanes (the word census Hamming of plane_sweep is the Zbb variant)";
 
 pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
@@ -853,10 +861,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/scratch/src/armv7.rs",
         "eidos_scratch::neon::neon_bitset_row_queries_match_scalar_oracles_for_tail_widths",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.scratch.bitset_row_scan",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/scratch/src/rvv.rs",
+        "eidos_scratch::rvv::rvv_row_scans_match_the_bit_oracle",
     ),
     Kernel::implemented(
         "eidos.scratch.bitset_row_scan",
@@ -7973,10 +7982,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/mask/src/mask_candidates.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/components/rvv.rs",
+        "eidos_mask::components::rvv::rvv_foreground_runs_match_the_scalar_scan",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_run_length",
@@ -8029,10 +8039,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/mask/src/mask_candidates.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length_release_workspace",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/components/rvv.rs",
+        "eidos_mask::components::rvv::rvv_foreground_runs_match_the_scalar_scan",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_run_length_release_workspace",
@@ -8077,10 +8088,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::Neon32,
         Status::Gap("no kernel on this backend yet"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_block2x2_run_length",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/components/rvv.rs",
+        "eidos_mask::components::rvv::rvv_foreground_runs_match_the_scalar_scan",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_block2x2_run_length",
@@ -8133,10 +8145,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/mask/src/mask_candidates.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_quad_like_candidates",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/mask/src/components/rvv.rs",
+        "eidos_mask::components::rvv::rvv_foreground_runs_match_the_scalar_scan",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_quad_like_candidates",
@@ -12343,6 +12356,70 @@ pub(crate) static KERNELS: &[Kernel] = &[
     .with_core("a55")
     .with_extensions(&[Ext::Dotprod]),
     Kernel::implemented(
+        "eidos.scratch.bitset_row_scan",
+        Backend::Rvv,
+        "crates/scratch/src/rvv.rs",
+        "eidos_scratch::rvv::zbb_row_scans_match_the_bit_oracle",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::implemented(
+        "eidos.mask.threshold_adaptive_mean",
+        Backend::Rvv,
+        "crates/mask/src/types/runs.rs",
+        "eidos_mask::types::runs::zbb_bit_runs_match_the_plain_scan",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::implemented(
+        "eidos.mask.threshold_adaptive_mean_radius5",
+        Backend::Rvv,
+        "crates/mask/src/types/runs.rs",
+        "eidos_mask::types::runs::zbb_bit_runs_match_the_plain_scan",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::implemented(
+        "eidos.mask.threshold_adaptive_mean_radius8",
+        Backend::Rvv,
+        "crates/mask/src/types/runs.rs",
+        "eidos_mask::types::runs::zbb_bit_runs_match_the_plain_scan",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::implemented(
+        "eidos.mask.component_stats_run_length",
+        Backend::Rvv,
+        "crates/mask/src/components/rvv.rs",
+        "eidos_mask::components::rvv::zbb_foreground_runs_match_the_scalar_scan",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::implemented(
+        "eidos.mask.component_stats_run_length_release_workspace",
+        Backend::Rvv,
+        "crates/mask/src/components/rvv.rs",
+        "eidos_mask::components::rvv::zbb_foreground_runs_match_the_scalar_scan",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::implemented(
+        "eidos.mask.component_stats_block2x2_run_length",
+        Backend::Rvv,
+        "crates/mask/src/components/rvv.rs",
+        "eidos_mask::components::rvv::zbb_foreground_runs_match_the_scalar_scan",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::implemented(
+        "eidos.mask.component_stats_quad_like_candidates",
+        Backend::Rvv,
+        "crates/mask/src/components/rvv.rs",
+        "eidos_mask::components::rvv::zbb_foreground_runs_match_the_scalar_scan",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
         Backend::Neon64,
         "crates/motion/src/flow/lucas_kanade/inorder.rs",
@@ -12356,6 +12433,30 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos_motion::flow::lucas_kanade::inorder::window_kernels_match_scalar_exactly",
     )
     .with_core("a55"),
+    Kernel::implemented(
+        "eidos.features.fast",
+        Backend::Rvv,
+        "crates/features/src/fast/rvv.rs",
+        "eidos_features::fast::rvv::zbb_fast_matches_scalar_corners_before_tail",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::implemented(
+        "eidos.features.good_features",
+        Backend::Rvv,
+        "crates/features/src/gftt.rs",
+        "eidos_features::tests::corners::zbb_good_features_match_the_plain_flags",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::implemented(
+        "eidos.features.feature_pyramid",
+        Backend::Rvv,
+        "crates/features/src/pyramid/mod.rs",
+        "eidos_features::pyramid::zbb_next_bit_matches_the_plain_scan",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
     Kernel::implemented(
         "eidos.features.match",
         Backend::Neon64,
@@ -12371,6 +12472,220 @@ pub(crate) static KERNELS: &[Kernel] = &[
     )
     .with_core("a55")
     .with_extensions(&[Ext::Dotprod]),
+    Kernel::implemented(
+        "eidos.features.match",
+        Backend::Rvv,
+        "crates/features/src/distance/rvv.rs",
+        "eidos_features::distance::rvv::zbb_top2_matches_the_scalar_scan",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::implemented(
+        "eidos.depth.plane_sweep",
+        Backend::Rvv,
+        "crates/depth/src/sweep/mod.rs",
+        "eidos_depth::tests::sweep::zbb_word_costs_match_the_plain_build",
+    )
+    .with_variant("zbb")
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_0),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold_otsu",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_0),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold_triangle",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_0),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold_adaptive_gaussian",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_0),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold_bradley_roth",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_0),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold_sauvola",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_0),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold_niblack",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_0),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold_integral_sauvola",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_0),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold_integral_niblack",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_0),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold_mean_sauvola_cascade",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_0),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold_hysteresis",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_0),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.mask.threshold",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_otsu",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_triangle",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_adaptive_mean",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_adaptive_mean_radius5",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_adaptive_mean_radius8",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_adaptive_gaussian",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_bradley_roth",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_sauvola",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_niblack",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_integral_sauvola",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_integral_niblack",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_mean_sauvola_cascade",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.mask.threshold_hysteresis",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_1),
+    )
+    .with_extensions(&[Ext::Zbs]),
+    Kernel::missing(
+        "eidos.features.orb",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_2),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.features.brief",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_2),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.features.corner_subpix",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_2),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.features.response_box_sums",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_2),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.features.response_reach_scan",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_2),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.depth.census_transform",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_3),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.depth.sgm_aggregate",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_3),
+    )
+    .with_extensions(&[Ext::Zbb]),
+    Kernel::missing(
+        "eidos.depth.fill_planes",
+        Backend::Rvv,
+        Status::Impossible(EXT_REASON_3),
+    )
+    .with_extensions(&[Ext::Zbb]),
 ];
 
 pub(crate) static EXEMPT: &[Exempt] = &[
@@ -12529,6 +12844,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/frame/src/row_kernels/x86.rs",
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/frame/src/rvv.rs",
+        reason: "backend plumbing (backend runtime support: armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
     },
     Exempt {
         path: "crates/mask/src/byte_mask_pixel_count.rs",

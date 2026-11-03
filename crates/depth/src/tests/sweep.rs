@@ -186,6 +186,53 @@ fn census_word_costs_find_the_planes_and_box() {
     }
 }
 
+/// The census word costs compiled with Zbb (`cpop`) against the plain build
+/// on the same core: the same depth maps, bit for bit.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[test]
+fn zbb_word_costs_match_the_plain_build() {
+    if !eidos_frame::rvv::zbb() {
+        return;
+    }
+    let camera = pinhole();
+    let rendered = render(&camera, &planes_and_box());
+    let evidence =
+        daedalus_accel::Evidence::new("eidos.depth.plane_sweep", daedalus_accel::Backend::Rvv)
+            .variant("zbb")
+            .extensions(&[daedalus_accel::Ext::Zbb]);
+    let check = || {
+        for census_cost in [
+            CensusCost::Nearest,
+            CensusCost::Blend,
+            CensusCost::Upsampled,
+        ] {
+            let run = |off: bool| {
+                crate::sweep::ZBB_OFF.store(off, core::sync::atomic::Ordering::Relaxed);
+                sweep_view(
+                    &camera,
+                    &rendered,
+                    0,
+                    PlaneSweepConfig {
+                        census_cost,
+                        ..config()
+                    },
+                )
+            };
+            let (zbb, plain) = (run(false), run(true));
+            crate::sweep::ZBB_OFF.store(false, core::sync::atomic::Ordering::Relaxed);
+            if zbb != plain {
+                return Err(std::format!("{census_cost:?}: the Zbb depth map differs"));
+            }
+        }
+        Ok(())
+    };
+    if std::env::var_os("ACCEL_SCALAR_LANE").is_some()
+        || !daedalus_accel::conform_with(evidence, check)
+    {
+        check().unwrap();
+    }
+}
+
 #[test]
 fn interpolated_warps_match_exact_warps() {
     // The grid and plane interpolation of the warps against projecting

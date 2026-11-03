@@ -275,6 +275,10 @@ impl<'a> BitsetFrameMut<'a> {
         if let Some(has_any) = crate::x86::bitset_row_has_any_set(self.width, row) {
             return has_any;
         }
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if let Some(has_any) = crate::rvv::bitset_row_has_any_set(self.width, row) {
+            return has_any;
+        }
         let last = row.len() - 1;
         row[..last].iter().any(|byte| *byte != 0) || (row[last] & bitset_tail_mask(self.width)) != 0
     }
@@ -297,6 +301,10 @@ impl<'a> BitsetFrameMut<'a> {
         if let Some(all_set) = crate::x86::bitset_row_all_set(self.width, row) {
             return all_set;
         }
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if let Some(all_set) = crate::rvv::bitset_row_all_set(self.width, row) {
+            return all_set;
+        }
         let last = row.len() - 1;
         row[..last].iter().all(|byte| *byte == u8::MAX)
             && (row[last] & bitset_tail_mask(self.width)) == bitset_tail_mask(self.width)
@@ -316,6 +324,10 @@ impl<'a> BitsetFrameMut<'a> {
         }
         #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
         if let Some(first_set) = crate::x86::bitset_row_first_set(self.width, row) {
+            return first_set;
+        }
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if let Some(first_set) = crate::rvv::bitset_row_first_set(self.width, row) {
             return first_set;
         }
         for (byte_index, byte) in row.iter().copied().enumerate() {

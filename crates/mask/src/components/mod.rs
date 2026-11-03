@@ -84,6 +84,8 @@ mod neon;
 mod row_source;
 mod run_label;
 mod run_online;
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+mod rvv;
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 mod x86;
 

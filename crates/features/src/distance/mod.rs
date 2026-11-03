@@ -37,6 +37,9 @@ pub(crate) fn top2_words4(
         #[cfg(all(feature = "neon", target_arch = "aarch64"))]
         // SAFETY: NEON is part of the AArch64 baseline.
         Route::Neon => Some((neon::top2_words4(query, train), CvBackendKind::Neon)),
+        // Zbb's scalar `cpop` (eidos labels have no Zbb tier).
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        Route::Rvv => rvv::top2_words4(query, train).map(|t| (t, CvBackendKind::Rvv)),
         _ => {
             let _ = (query, train);
             None

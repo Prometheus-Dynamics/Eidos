@@ -653,19 +653,37 @@ impl ConnectedComponents {
             let mut x = 0usize;
             let mut previous_index = 0usize;
             while x < width {
-                while x < width && block_pair_is_background(row, x, width) {
-                    x = x.saturating_add(2);
-                }
-                if x >= width {
-                    break;
-                }
-                let mut start_x = x;
-                if row[start_x] == 0 && start_x + 1 < width && row[start_x + 1] != 0 {
-                    start_x += 1;
-                }
-                x = start_x;
-                while x < width && row[x] != 0 {
-                    x += 1;
+                // The pair skip stops on the even step before the first set
+                // byte and `start_x` lands on it, so the run is the plain
+                // foreground run from `x`.
+                #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+                let lanes = super::rvv::pick()
+                    .map(|scan| super::rvv::next_foreground_run(scan, row, x, width));
+                #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+                let lanes: Option<Option<(usize, usize)>> = None;
+                let start_x;
+                if let Some(run) = lanes {
+                    let Some((start, end)) = run else {
+                        break;
+                    };
+                    start_x = start;
+                    x = end;
+                } else {
+                    while x < width && block_pair_is_background(row, x, width) {
+                        x = x.saturating_add(2);
+                    }
+                    if x >= width {
+                        break;
+                    }
+                    let mut start = x;
+                    if row[start] == 0 && start + 1 < width && row[start + 1] != 0 {
+                        start += 1;
+                    }
+                    x = start;
+                    while x < width && row[x] != 0 {
+                        x += 1;
+                    }
+                    start_x = start;
                 }
                 let end_x = x - 1;
                 let label = next_label;

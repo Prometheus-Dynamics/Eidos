@@ -134,6 +134,49 @@ const NO_LINK: u32 = u32::MAX;
 
 /// A candidate's sort key: `value`'s bits mapped so that unsigned order is
 /// `f32::total_cmp` order, above the pixel index.
+/// Pushes the candidates of row `y` whose flag bytes are set (`flags[x]`
+/// for column `x + 1`), read eight flags a word, lowest column first.
+#[inline(always)]
+fn push_flagged(flags: &[u8], values: &[f32], base: usize, candidates: &mut Vec<u64>) {
+    for (k, word) in flags.chunks_exact(8).enumerate() {
+        let mut bits = u64::from_le_bytes(word.try_into().expect("8 flags"));
+        while bits != 0 {
+            let x = 1 + 8 * k + bits.trailing_zeros() as usize / 8;
+            candidates.push(sort_key(values[x - 1], (base + x) as u32));
+            bits &= bits - 1;
+        }
+    }
+}
+
+/// [`push_flagged`] with Zbb's `ctz` (one instruction where the base ISA
+/// needs about a dozen). Written, untested on board.
+///
+/// # Safety
+/// The core implements Zbb.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[allow(unsafe_code)]
+#[target_feature(enable = "zbb")]
+unsafe fn push_flagged_zbb(flags: &[u8], values: &[f32], base: usize, candidates: &mut Vec<u64>) {
+    push_flagged(flags, values, base, candidates);
+}
+
+/// Whether the candidate flags are read with Zbb (a test can turn it off on
+/// its thread through `ZBB_OFF`, so one process checks both forms).
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+fn zbb_flags() -> bool {
+    #[cfg(test)]
+    if ZBB_OFF.with(|off| off.get()) {
+        return false;
+    }
+    eidos_frame::rvv::zbb()
+}
+
+#[cfg(all(test, feature = "rvv", target_arch = "riscv64"))]
+std::thread_local! {
+    /// Test switch: read the flags without Zbb on this thread.
+    pub(crate) static ZBB_OFF: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
 fn sort_key(value: f32, index: u32) -> u64 {
     let bits = value.to_bits();
     let ordered = if bits >> 31 == 1 {
@@ -404,6 +447,8 @@ fn good_features(
     // flag byte per pixel (a loop the compiler vectorizes), and the flags are
     // read eight at a time.
     candidates.clear();
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    let zbb = zbb_flags();
     let peaks = width >= 3 && height >= 3;
     let n = width.saturating_sub(2);
     map.clear();
@@ -444,14 +489,18 @@ fn good_features(
             let peak = (value > floor) & (value == above[x].max(centre[x]).max(below[x]));
             marks[x] = u8::from(peak);
         }
-        for (k, word) in flags.chunks_exact(8).enumerate() {
-            let mut bits = u64::from_le_bytes(word.try_into().expect("8 flags"));
-            while bits != 0 {
-                let x = 1 + 8 * k + bits.trailing_zeros() as usize / 8;
-                candidates.push(sort_key(values[x - 1], (c * width + x) as u32));
-                bits &= bits - 1;
-            }
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if zbb {
+            // SAFETY: `zbb` is set only where the core has Zbb.
+            #[allow(unsafe_code)]
+            unsafe {
+                push_flagged_zbb(flags, values, c * width, candidates)
+            };
+        } else {
+            push_flagged(flags, values, c * width, candidates);
         }
+        #[cfg(not(all(feature = "rvv", target_arch = "riscv64")))]
+        push_flagged(flags, values, c * width, candidates);
         // Keep the list near the peaks that can still pass.
         if candidates.len() >= prune_at {
             candidates.retain(|&key| key_value(key) > floor);

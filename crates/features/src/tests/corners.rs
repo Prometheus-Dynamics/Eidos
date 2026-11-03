@@ -153,6 +153,43 @@ fn good_features_match_opencv() {
     });
 }
 
+/// The candidate flags read through Zbb's `ctz` give the same corners as
+/// without it, on every route (recorded as the `rvv+zbb` evidence).
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[test]
+fn zbb_good_features_match_the_plain_flags() {
+    let zbb = eidos_frame::rvv::zbb();
+    crate::accel::conform_variant(
+        "eidos.features.good_features",
+        daedalus_accel::Backend::Rvv,
+        "zbb",
+        &[daedalus_accel::Ext::Zbb],
+        zbb && eidos_frame::rvv::available(),
+        || {
+            for (w, h, seed) in [(320usize, 240usize, 1u32), (97, 61, 2), (640, 480, 3)] {
+                let img = scene(w, h, seed);
+                let image = BorrowedLuma::tight_grey(&img, w, h).unwrap();
+                for (config, _) in gftt_configs() {
+                    for route in Route::all() {
+                        let run = |off: bool| {
+                            crate::gftt::ZBB_OFF.with(|z| z.set(off));
+                            let mut out = Vec::new();
+                            GoodFeatures::new(config)
+                                .detect_routed(image, eidos_core::FourCc::R8, &mut out, route)
+                                .unwrap();
+                            crate::gftt::ZBB_OFF.with(|z| z.set(false));
+                            out.iter()
+                                .map(|k| (k.x.to_bits(), k.y.to_bits(), k.response.to_bits()))
+                                .collect::<Vec<_>>()
+                        };
+                        assert_eq!(run(false), run(true), "{w}x{h} {config:?} ({route:?})");
+                    }
+                }
+            }
+        },
+    );
+}
+
 /// Two crossing edges (a bright quadrant) give one corner at the crossing.
 #[test]
 fn good_features_finds_a_quadrant_corner() {

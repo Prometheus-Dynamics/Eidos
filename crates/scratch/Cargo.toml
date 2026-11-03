@@ -19,6 +19,8 @@ default = ["std"]
 std = []
 neon = []
 x86 = []
+# RVV 1.0 byte scans and Zbb word scans, picked at run time (riscv64).
+rvv = []
 
 [lints.rust]
 unsafe_code = "deny"

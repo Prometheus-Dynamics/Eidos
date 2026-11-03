@@ -1143,7 +1143,45 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
                     k += ".with_extensions(&[" + ", ".join("Ext::" + e for e in v["extensions"]) + "])"
                 kernels.append(f"    {k},")
                 used.add("crates/" + spec)
+    # Extension candidates no kernel can use (`impossible_ext` /
+    # `impossible_ext_ops`): an impossible entry in that extension column.
+    for fam in load_manifest()["family"]:
+        for backend, exts in fam.get("impossible_ext", {}).items():
+            for ext, reason in exts.items():
+                for opname in fam["ops"]:
+                    if fam.get("impossible_ext_ops", {}).get(opname, {}).get(backend, {}).get(ext):
+                        continue
+                    # An op with a variant kernel in the column is not impossible there.
+                    if any(v["backend"] == backend and opname in v["ops"]
+                           and EXT_SETS[ext] == v.get("extensions", [])
+                           for v in fam.get("variants", [])):
+                        continue
+                    kernels.append(impossible_ext_row(fam, opname, backend, ext, reason))
+        for opname, backends in fam.get("impossible_ext_ops", {}).items():
+            if opname not in fam["ops"]:
+                raise SystemExit(f"{fam['id']}: impossible_ext_ops names unknown op {opname}")
+            for backend, exts in backends.items():
+                for ext, reason in exts.items():
+                    kernels.append(impossible_ext_row(fam, opname, backend, ext, reason))
     return kernels, sorted(used)
+
+
+# The reasons of impossible extension cells, as constants: a chained call
+# with a string longer than a line would stop rustfmt formatting the table.
+EXT_REASONS: list[str] = []
+
+
+def impossible_ext_row(fam: dict, opname: str, backend: str, ext: str, reason: str) -> str:
+    """An impossible `Kernel` row for `op` in the `backend`+`ext` column."""
+    if ext not in EXT_SETS:
+        raise SystemExit(f"{fam['id']}: impossible_ext names unknown extension {ext}")
+    op = f"{REPO}.{fam['crate']}.{opname}"
+    exts = ", ".join("Ext::" + e for e in EXT_SETS[ext])
+    if reason not in EXT_REASONS:
+        EXT_REASONS.append(reason)
+    name = f"EXT_REASON_{EXT_REASONS.index(reason)}"
+    return (f"    Kernel::missing({rust_str(op)}, Backend::{EXT_BACKEND[backend]}, "
+            f"Status::Impossible({name})).with_extensions(&[{exts}]),")
 
 
 def marker_files() -> list[str]:
@@ -1234,7 +1272,8 @@ def render_tables(cells: list[Cell], ops: list[dict], files: dict[str, SourceFil
         "// code; do not edit. Regenerate with `scripts/accel_inventory.py write`.\n\n"
         "use daedalus_accel::{Backend, CallSite, Exempt, Ext, Kernel, Op, Status};\n\n"
         f"pub(crate) static OPS: &[Op] = &[\n" + "\n".join(op_lines) + "\n];\n\n"
-        f"pub(crate) static KERNELS: &[Kernel] = &[\n" + "\n".join(kernels) + "\n];\n\n"
+        + "".join(f"const EXT_REASON_{i}: &str = {rust_str(r)};\n\n" for i, r in enumerate(EXT_REASONS))
+        + f"pub(crate) static KERNELS: &[Kernel] = &[\n" + "\n".join(kernels) + "\n];\n\n"
         f"pub(crate) static EXEMPT: &[Exempt] = &[\n" + "\n".join(exempt) + "\n];\n"
     )
 

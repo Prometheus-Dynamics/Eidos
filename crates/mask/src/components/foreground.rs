@@ -24,6 +24,10 @@ pub(in crate::components) fn next_foreground_run(
     if eidos_frame::neon_ready() {
         return neon::next_foreground_run(row, x, width);
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if let Some(scan) = super::rvv::pick() {
+        return super::rvv::next_foreground_run(scan, row, x, width);
+    }
     #[allow(unreachable_code)]
     next_foreground_run_scalar(row, x, width)
 }
@@ -48,6 +52,10 @@ pub(in crate::components) fn next_foreground_run_backend() -> eidos_core::CvBack
         any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
     )))]
     let neon = false;
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if super::rvv::pick() == Some(super::rvv::Scan::Lanes) {
+        return eidos_core::CvBackendKind::Rvv;
+    }
     if neon {
         eidos_frame::NEON_BACKEND
     } else {

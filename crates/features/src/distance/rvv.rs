@@ -97,6 +97,41 @@ unsafe fn hamming_rows(query: *const u8, train: *const u8, n: usize, out: *mut u
     );
 }
 
+/// The two nearest four-word rows of `train` to `query` with Zbb's `cpop`
+/// (one instruction per word, where the base ISA needs a dozen), as
+/// `(distance, row)` pairs, nearest first, ties in row order: the pairs a
+/// scan of every distance gives. `None` without Zbb (the caller then counts
+/// every distance in the vector lanes). Written, untested on board.
+pub(crate) fn top2_words4(query: &[u64], train: &[u64]) -> Option<[(u32, u32); 2]> {
+    if !eidos_frame::rvv::zbb() || query.len() != 4 {
+        return None;
+    }
+    // SAFETY: Zbb is present (checked above).
+    Some(unsafe { top2_words4_zbb(query, train) })
+}
+
+#[target_feature(enable = "zbb")]
+unsafe fn top2_words4_zbb(query: &[u64], train: &[u64]) -> [(u32, u32); 2] {
+    const NONE: (u32, u32) = (u32::MAX, u32::MAX);
+    let q: [u64; 4] = query.try_into().expect("4 words");
+    let (mut first, mut second) = (NONE, NONE);
+    for (row, t) in train.chunks_exact(4).enumerate() {
+        let d = (q[0] ^ t[0]).count_ones()
+            + (q[1] ^ t[1]).count_ones()
+            + (q[2] ^ t[2]).count_ones()
+            + (q[3] ^ t[3]).count_ones();
+        if d < second.0 {
+            if d < first.0 {
+                second = first;
+                first = (d, row as u32);
+            } else {
+                second = (d, row as u32);
+            }
+        }
+    }
+    [first, second]
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -143,5 +178,53 @@ mod tests {
                 }
             }
         });
+    }
+
+    /// The Zbb top-two scan against a scan of the scalar distances, ties
+    /// included (recorded as the `rvv+zbb` evidence of the match op).
+    #[test]
+    fn zbb_top2_matches_the_scalar_scan() {
+        crate::accel::conform_variant(
+            "eidos.features.match",
+            daedalus_accel::Backend::Rvv,
+            "zbb",
+            &[daedalus_accel::Ext::Zbb],
+            eidos_frame::rvv::zbb(),
+            || {
+                for rows in [0usize, 1, 2, 3, 5, 8, 17, 64, 301] {
+                    let q = words(4, 5 + rows as u64);
+                    let mut t = words(4 * rows, 99 + rows as u64);
+                    // Repeated rows make ties; the query itself makes a zero.
+                    for r in (0..rows).step_by(7) {
+                        let (a, b) = t.split_at_mut(4 * r + 4);
+                        if let Some(next) = b.get_mut(..4) {
+                            next.copy_from_slice(&a[4 * r..]);
+                        }
+                    }
+                    if rows > 4 {
+                        t[16..20].copy_from_slice(&q);
+                    }
+                    const NONE: (u32, u32) = (u32::MAX, u32::MAX);
+                    let (mut first, mut second) = (NONE, NONE);
+                    for r in 0..rows {
+                        let d = hamming_scalar(&q, &t[4 * r..4 * r + 4]);
+                        if d < second.0 {
+                            if d < first.0 {
+                                second = first;
+                                first = (d, r as u32);
+                            } else {
+                                second = (d, r as u32);
+                            }
+                        }
+                    }
+                    let got = top2_words4(&q, &t);
+                    if eidos_frame::rvv::zbb() {
+                        assert_eq!(got, Some([first, second]), "rows {rows}");
+                    } else {
+                        assert_eq!(got, None);
+                    }
+                }
+            },
+        );
     }
 }

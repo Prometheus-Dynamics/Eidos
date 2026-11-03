@@ -1768,6 +1768,30 @@ impl PlaneSweep {
             unsafe { self.view_cost_words_popcnt(image, v, grid_len, t, config, mode, k) };
             return;
         }
+        // On riscv64 with Zbb, `cpop` (a SWAR sequence otherwise).
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if eidos_frame::rvv::zbb() && !zbb_off() {
+            // SAFETY: riscv_hwprobe reported Zbb.
+            unsafe { self.view_cost_words_zbb(image, v, grid_len, t, config, mode, k) };
+            return;
+        }
+        self.view_cost_words_body(image, v, grid_len, t, config, mode, k);
+    }
+
+    /// [`Self::view_cost_words_body`] compiled with Zbb (`cpop`).
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    #[allow(unsafe_code)]
+    #[target_feature(enable = "zbb")]
+    unsafe fn view_cost_words_zbb(
+        &mut self,
+        image: BorrowedLuma<'_>,
+        v: usize,
+        grid_len: usize,
+        t: f32,
+        config: &PlaneSweepConfig,
+        mode: CensusCost,
+        k: usize,
+    ) {
         self.view_cost_words_body(image, v, grid_len, t, config, mode, k);
     }
 
@@ -2015,6 +2039,22 @@ fn family_cost(config: &PlaneSweepConfig, family: usize) -> CensusCost {
 
 /// Whether some family takes census words. Then every family's cost is in
 /// 1/16 of a census bit, so the warp costs are scaled to match.
+/// Test switch: the plain word costs on a Zbb core (an atomic, not a thread
+/// local, so sweep workers on other threads see it; the outputs are equal
+/// either way, so concurrent tests are unaffected).
+#[cfg(all(test, feature = "rvv", target_arch = "riscv64"))]
+pub(crate) static ZBB_OFF: core::sync::atomic::AtomicBool =
+    core::sync::atomic::AtomicBool::new(false);
+
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[inline(always)]
+fn zbb_off() -> bool {
+    #[cfg(test)]
+    return ZBB_OFF.load(core::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(test))]
+    false
+}
+
 fn census_words_used(config: &PlaneSweepConfig) -> bool {
     config.census_cost != CensusCost::Warp
         || config.slanted_cost.is_some_and(|m| m != CensusCost::Warp)

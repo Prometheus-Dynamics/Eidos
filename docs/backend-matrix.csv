@@ -3,7 +3,7 @@ eidos,eidos.aruco.aruco_corner_refine,scalar,pass,,x86_64-unknown-linux-gnu nati
 eidos,eidos.aruco.aruco_corner_refine,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.aruco.aruco_corner_refine,x86_sse2,gap,no kernel on this backend yet,
 eidos,eidos.aruco.aruco_corner_refine,x86_avx2,gap,no kernel on this backend yet,
-eidos,eidos.aruco.aruco_corner_refine,neon64,gap,no kernel on this backend yet,
+eidos,eidos.aruco.aruco_corner_refine,neon64,untested,no CI run of eidos_aruco::detect::luma_plane::neon::neon_profile_samples_match_scalar_exactly,
 eidos,eidos.aruco.aruco_corner_refine,neon32,gap,no kernel on this backend yet,
 eidos,eidos.aruco.aruco_corner_refine,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.aruco.aruco_corner_refine,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
@@ -13,7 +13,7 @@ eidos,eidos.aruco.aruco_decode,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.aruco.aruco_decode,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.aruco.aruco_decode,x86_sse2,gap,no kernel on this backend yet,
 eidos,eidos.aruco.aruco_decode,x86_avx2,gap,no kernel on this backend yet,
-eidos,eidos.aruco.aruco_decode,neon64,gap,no kernel on this backend yet,
+eidos,eidos.aruco.aruco_decode,neon64,untested,no CI run of eidos_aruco::detect::luma_plane::neon::neon_grids_match_scalar_exactly,
 eidos,eidos.aruco.aruco_decode,neon32,gap,no kernel on this backend yet,
 eidos,eidos.aruco.aruco_decode,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.aruco.aruco_decode,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
@@ -449,12 +449,12 @@ eidos,eidos.contour.approximate_douglas_peucker,scalar,pass,,x86_64-unknown-linu
 eidos,eidos.contour.approximate_douglas_peucker,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.contour.approximate_douglas_peucker,x86_sse2,gap,no kernel on this backend yet,
 eidos,eidos.contour.approximate_douglas_peucker,x86_avx2,gap,no kernel on this backend yet,
-eidos,eidos.contour.approximate_douglas_peucker,neon64,gap,no kernel on this backend yet,
+eidos,eidos.contour.approximate_douglas_peucker,neon64,untested,no CI run of eidos_contour::analysis::baseline::geometry_metrics::neon::neon_farthest_matches_the_scalar_scan,
 eidos,eidos.contour.approximate_douglas_peucker,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.contour.approximate_douglas_peucker,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.contour.approximate_douglas_peucker,gpu,gap,"hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area",
 eidos,eidos.contour.approximate_douglas_peucker,fixed_function,impossible,"no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
-eidos,eidos.contour.approximate_douglas_peucker,wired,pass,,1 call site(s)
+eidos,eidos.contour.approximate_douglas_peucker,wired,pass,,2 call site(s)
 eidos,eidos.contour.connected_component_boundaries,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.contour.connected_component_boundaries,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.contour.connected_component_boundaries,x86_sse2,gap,"hint, serial chain: SIMD the 8-neighbour probe of each step (the neighbourhood code in one register, a table for the next direction) and the row scans that find border starts",
@@ -479,22 +479,22 @@ eidos,eidos.contour.contour_area_and_hull,scalar,pass,,x86_64-unknown-linux-gnu 
 eidos,eidos.contour.contour_area_and_hull,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.contour.contour_area_and_hull,x86_sse2,gap,no kernel on this backend yet,
 eidos,eidos.contour.contour_area_and_hull,x86_avx2,gap,no kernel on this backend yet,
-eidos,eidos.contour.contour_area_and_hull,neon64,gap,no kernel on this backend yet,
+eidos,eidos.contour.contour_area_and_hull,neon64,untested,no CI run of eidos_contour::analysis::geometry::neon::neon_extreme_indices_match_the_scalar_passes,
 eidos,eidos.contour.contour_area_and_hull,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.contour.contour_area_and_hull,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.contour.contour_area_and_hull,gpu,gap,"hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area",
 eidos,eidos.contour.contour_area_and_hull,fixed_function,impossible,"no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
-eidos,eidos.contour.contour_area_and_hull,wired,pass,,1 call site(s)
+eidos,eidos.contour.contour_area_and_hull,wired,pass,,2 call site(s)
 eidos,eidos.contour.contour_perimeter,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.contour.contour_perimeter,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.contour.contour_perimeter,x86_sse2,gap,no kernel on this backend yet,
 eidos,eidos.contour.contour_perimeter,x86_avx2,gap,no kernel on this backend yet,
-eidos,eidos.contour.contour_perimeter,neon64,gap,no kernel on this backend yet,
+eidos,eidos.contour.contour_perimeter,neon64,untested,no CI run of eidos_contour::analysis::baseline::geometry_metrics::neon::neon_path_length_matches_the_ordered_scalar_sum,
 eidos,eidos.contour.contour_perimeter,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.contour.contour_perimeter,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.contour.contour_perimeter,gpu,gap,"hint, small inputs: a workgroup per contour, a parallel max reduction for the farthest point and prefix sums for length and area",
 eidos,eidos.contour.contour_perimeter,fixed_function,impossible,"no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
-eidos,eidos.contour.contour_perimeter,wired,pass,,1 call site(s)
+eidos,eidos.contour.contour_perimeter,wired,pass,,2 call site(s)
 eidos,eidos.contour.link_runs_ccomp_boundaries,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.contour.link_runs_ccomp_boundaries,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.contour.link_runs_ccomp_boundaries,x86_sse2,gap,"hint, serial chain: SIMD the 8-neighbour probe of each step (the neighbourhood code in one register, a table for the next direction) and the row scans that find border starts",
@@ -577,7 +577,7 @@ eidos,eidos.depth.census_transform,neon64+dotprod,gap,could use dotprod; no kern
 eidos,eidos.depth.census_transform,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.depth.census_transform,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.depth.census_transform,rvv+zba,gap,could use zba; no kernel,
-eidos,eidos.depth.census_transform,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.depth.census_transform,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no packed bit count: the census distances sum one byte per census bit across the vector lanes, SGM aggregation and the plane fill are adds, minima and compares already in the lanes (the word census Hamming of plane_sweep is the Zbb variant)",
 eidos,eidos.depth.census_transform,gpu,pass,,"fragment: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan)); compute: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan)); fragment-lines: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.census_transform,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.depth.census_transform,wired,pass,,1 call site(s)
@@ -623,7 +623,7 @@ eidos,eidos.depth.fill_planes,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.depth.fill_planes,neon32,gap,no kernel on this backend yet,
 eidos,eidos.depth.fill_planes,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.depth.fill_planes,rvv+zba,gap,could use zba; no kernel,
-eidos,eidos.depth.fill_planes,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.depth.fill_planes,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no packed bit count: the census distances sum one byte per census bit across the vector lanes, SGM aggregation and the plane fill are adds, minima and compares already in the lanes (the word census Hamming of plane_sweep is the Zbb variant)",
 eidos,eidos.depth.fill_planes,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.fill_planes,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.depth.fill_planes,wired,pass,,3 call site(s)
@@ -639,7 +639,7 @@ eidos,eidos.depth.plane_sweep,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.depth.plane_sweep,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.depth.plane_sweep,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.depth.plane_sweep,rvv+zba,gap,could use zba; no kernel,
-eidos,eidos.depth.plane_sweep,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.depth.plane_sweep,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.depth.plane_sweep,gpu,pass,,"fragment: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan)); compute: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan)); fragment-lines: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.plane_sweep,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.depth.plane_sweep,wired,pass,,2 call site(s)
@@ -665,7 +665,7 @@ eidos,eidos.depth.sgm_aggregate,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.depth.sgm_aggregate,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.depth.sgm_aggregate,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.depth.sgm_aggregate,rvv+zba,gap,could use zba; no kernel,
-eidos,eidos.depth.sgm_aggregate,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.depth.sgm_aggregate,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no packed bit count: the census distances sum one byte per census bit across the vector lanes, SGM aggregation and the plane fill are adds, minima and compares already in the lanes (the word census Hamming of plane_sweep is the Zbb variant)",
 eidos,eidos.depth.sgm_aggregate,gpu,pass,,"fragment: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan)); compute: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan)); fragment-lines: x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.depth.sgm_aggregate,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.depth.sgm_aggregate,wired,pass,,1 call site(s)
@@ -880,7 +880,7 @@ eidos,eidos.features.brief,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.brief,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.brief,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.brief,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.features.brief,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.features.brief,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no bit count or scan (its arithmetic and min/max run in the RVV lanes, its descriptor bits are packed by vector mask stores)",
 eidos,eidos.features.brief,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.brief,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.brief,wired,pass,,1 call site(s)
@@ -895,7 +895,7 @@ eidos,eidos.features.corner_subpix,neon64+dotprod,gap,could use dotprod; no kern
 eidos,eidos.features.corner_subpix,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.corner_subpix,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.corner_subpix,rvv,gap,no kernel on this backend yet,
-eidos,eidos.features.corner_subpix,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.features.corner_subpix,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no bit count or scan (its arithmetic and min/max run in the RVV lanes, its descriptor bits are packed by vector mask stores)",
 eidos,eidos.features.corner_subpix,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.corner_subpix,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.corner_subpix,wired,pass,,1 call site(s)
@@ -910,7 +910,7 @@ eidos,eidos.features.fast,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.fast,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.fast,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.fast,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.features.fast,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.features.fast,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.fast,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.fast,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.fast,wired,pass,,1 call site(s)
@@ -925,7 +925,7 @@ eidos,eidos.features.feature_pyramid,neon64+dotprod,gap,could use dotprod; no ke
 eidos,eidos.features.feature_pyramid,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.feature_pyramid,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.feature_pyramid,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.features.feature_pyramid,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.features.feature_pyramid,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.feature_pyramid,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.feature_pyramid,fixed_function,gap,"PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230",
 eidos,eidos.features.feature_pyramid,wired,pass,,2 call site(s)
@@ -940,7 +940,7 @@ eidos,eidos.features.good_features,neon64+dotprod,gap,could use dotprod; no kern
 eidos,eidos.features.good_features,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.good_features,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.good_features,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.features.good_features,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.features.good_features,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.good_features,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.features.good_features,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.good_features,wired,pass,,1 call site(s)
@@ -956,7 +956,7 @@ eidos,eidos.features.match,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.match,neon64+dotprod[a55],pass,,a55: aarch64-unknown-linux-musl qemu-aarch64 cpu=cortex-a55
 eidos,eidos.features.match,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.match,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.features.match,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.features.match,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.features.match,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.match,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.match,wired,pass,,1 call site(s)
@@ -971,7 +971,7 @@ eidos,eidos.features.orb,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.features.orb,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.orb,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.orb,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.features.orb,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.features.orb,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no bit count or scan (its arithmetic and min/max run in the RVV lanes, its descriptor bits are packed by vector mask stores)",
 eidos,eidos.features.orb,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.features.orb,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.orb,wired,pass,,1 call site(s)
@@ -986,7 +986,7 @@ eidos,eidos.features.response_box_sums,neon64+dotprod,gap,could use dotprod; no 
 eidos,eidos.features.response_box_sums,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.response_box_sums,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.response_box_sums,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.features.response_box_sums,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.features.response_box_sums,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no bit count or scan (its arithmetic and min/max run in the RVV lanes, its descriptor bits are packed by vector mask stores)",
 eidos,eidos.features.response_box_sums,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.features.response_box_sums,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.response_box_sums,wired,pass,,1 call site(s)
@@ -1001,7 +1001,7 @@ eidos,eidos.features.response_reach_scan,neon64+dotprod,gap,could use dotprod; n
 eidos,eidos.features.response_reach_scan,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.features.response_reach_scan,neon32,gap,no kernel on this backend yet,
 eidos,eidos.features.response_reach_scan,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.features.response_reach_scan,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.features.response_reach_scan,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no bit count or scan (its arithmetic and min/max run in the RVV lanes, its descriptor bits are packed by vector mask stores)",
 eidos,eidos.features.response_reach_scan,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.features.response_reach_scan,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.features.response_reach_scan,wired,pass,,1 call site(s)
@@ -1902,11 +1902,11 @@ eidos,eidos.mask.component_stats_block2x2_run_length,x86_avx2,gap,no kernel on t
 eidos,eidos.mask.component_stats_block2x2_run_length,x86_avx2+bmi2,gap,could use bmi2; no kernel,
 eidos,eidos.mask.component_stats_block2x2_run_length,neon64,gap,no kernel on this backend yet,
 eidos,eidos.mask.component_stats_block2x2_run_length,neon32,gap,no kernel on this backend yet,
-eidos,eidos.mask.component_stats_block2x2_run_length,rvv,gap,no kernel on this backend yet,
-eidos,eidos.mask.component_stats_block2x2_run_length,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.mask.component_stats_block2x2_run_length,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.mask.component_stats_block2x2_run_length,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.mask.component_stats_block2x2_run_length,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.component_stats_block2x2_run_length,fixed_function,impossible,"no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
-eidos,eidos.mask.component_stats_block2x2_run_length,wired,pass,,1 call site(s)
+eidos,eidos.mask.component_stats_block2x2_run_length,wired,pass,,2 call site(s)
 eidos,eidos.mask.component_stats_quad_like_candidates,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.component_stats_quad_like_candidates,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.mask.component_stats_quad_like_candidates,x86_sse2,gap,kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar,
@@ -1914,11 +1914,11 @@ eidos,eidos.mask.component_stats_quad_like_candidates,x86_avx2,gap,kernel exists
 eidos,eidos.mask.component_stats_quad_like_candidates,x86_avx2+bmi2,gap,could use bmi2; no kernel,
 eidos,eidos.mask.component_stats_quad_like_candidates,neon64,gap,kernel exists (crates/mask/src/components/neon.rs) but no test checks it against scalar,
 eidos,eidos.mask.component_stats_quad_like_candidates,neon32,gap,kernel exists (crates/mask/src/mask_candidates.rs) but no test checks it against scalar,
-eidos,eidos.mask.component_stats_quad_like_candidates,rvv,gap,no kernel on this backend yet,
-eidos,eidos.mask.component_stats_quad_like_candidates,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.mask.component_stats_quad_like_candidates,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.mask.component_stats_quad_like_candidates,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.mask.component_stats_quad_like_candidates,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.component_stats_quad_like_candidates,fixed_function,impossible,"no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
-eidos,eidos.mask.component_stats_quad_like_candidates,wired,pass,,1 call site(s)
+eidos,eidos.mask.component_stats_quad_like_candidates,wired,pass,,2 call site(s)
 eidos,eidos.mask.component_stats_run_length,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.component_stats_run_length,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.mask.component_stats_run_length,x86_sse2,gap,kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar,
@@ -1926,11 +1926,11 @@ eidos,eidos.mask.component_stats_run_length,x86_avx2,gap,kernel exists (crates/m
 eidos,eidos.mask.component_stats_run_length,x86_avx2+bmi2,gap,could use bmi2; no kernel,
 eidos,eidos.mask.component_stats_run_length,neon64,gap,kernel exists (crates/mask/src/components/neon.rs) but no test checks it against scalar,
 eidos,eidos.mask.component_stats_run_length,neon32,gap,kernel exists (crates/mask/src/mask_candidates.rs) but no test checks it against scalar,
-eidos,eidos.mask.component_stats_run_length,rvv,gap,no kernel on this backend yet,
-eidos,eidos.mask.component_stats_run_length,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.mask.component_stats_run_length,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.mask.component_stats_run_length,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.mask.component_stats_run_length,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.component_stats_run_length,fixed_function,impossible,"no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
-eidos,eidos.mask.component_stats_run_length,wired,pass,,1 call site(s)
+eidos,eidos.mask.component_stats_run_length,wired,pass,,2 call site(s)
 eidos,eidos.mask.component_stats_run_length_release_workspace,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.component_stats_run_length_release_workspace,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.mask.component_stats_run_length_release_workspace,x86_sse2,gap,kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar,
@@ -1938,11 +1938,11 @@ eidos,eidos.mask.component_stats_run_length_release_workspace,x86_avx2,gap,kerne
 eidos,eidos.mask.component_stats_run_length_release_workspace,x86_avx2+bmi2,gap,could use bmi2; no kernel,
 eidos,eidos.mask.component_stats_run_length_release_workspace,neon64,gap,kernel exists (crates/mask/src/components/neon.rs) but no test checks it against scalar,
 eidos,eidos.mask.component_stats_run_length_release_workspace,neon32,gap,kernel exists (crates/mask/src/mask_candidates.rs) but no test checks it against scalar,
-eidos,eidos.mask.component_stats_run_length_release_workspace,rvv,gap,no kernel on this backend yet,
-eidos,eidos.mask.component_stats_run_length_release_workspace,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.mask.component_stats_run_length_release_workspace,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.mask.component_stats_run_length_release_workspace,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.mask.component_stats_run_length_release_workspace,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.component_stats_run_length_release_workspace,fixed_function,impossible,"no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
-eidos,eidos.mask.component_stats_run_length_release_workspace,wired,pass,,1 call site(s)
+eidos,eidos.mask.component_stats_run_length_release_workspace,wired,pass,,2 call site(s)
 eidos,eidos.mask.connected_components,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.mask.connected_components,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.mask.connected_components,x86_sse2,gap,kernel exists (crates/mask/src/components/x86.rs) but no test checks it against scalar,
@@ -2215,8 +2215,8 @@ eidos,eidos.mask.threshold,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.mask.threshold,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)",
+eidos,eidos.mask.threshold,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold,fixed_function,gap,"PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga",
 eidos,eidos.mask.threshold,wired,pass,,3 call site(s)
@@ -2230,8 +2230,8 @@ eidos,eidos.mask.threshold_adaptive_gaussian,neon64,pass,,aarch64-unknown-linux-
 eidos,eidos.mask.threshold_adaptive_gaussian,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_adaptive_gaussian,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_adaptive_gaussian,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_adaptive_gaussian,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_adaptive_gaussian,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_adaptive_gaussian,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)",
+eidos,eidos.mask.threshold_adaptive_gaussian,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_adaptive_gaussian,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_adaptive_gaussian,fixed_function,gap,"NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
 eidos,eidos.mask.threshold_adaptive_gaussian,wired,pass,,2 call site(s)
@@ -2245,8 +2245,8 @@ eidos,eidos.mask.threshold_adaptive_mean,neon64,pass,,aarch64-unknown-linux-musl
 eidos,eidos.mask.threshold_adaptive_mean,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_adaptive_mean,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_adaptive_mean,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_adaptive_mean,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_adaptive_mean,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_adaptive_mean,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.mask.threshold_adaptive_mean,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_adaptive_mean,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_adaptive_mean,fixed_function,gap,"NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
 eidos,eidos.mask.threshold_adaptive_mean,wired,pass,,2 call site(s)
@@ -2260,8 +2260,8 @@ eidos,eidos.mask.threshold_adaptive_mean_radius5,neon64,pass,,aarch64-unknown-li
 eidos,eidos.mask.threshold_adaptive_mean_radius5,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_adaptive_mean_radius5,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_adaptive_mean_radius5,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_adaptive_mean_radius5,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_adaptive_mean_radius5,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_adaptive_mean_radius5,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.mask.threshold_adaptive_mean_radius5,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_adaptive_mean_radius5,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_adaptive_mean_radius5,fixed_function,gap,"NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
 eidos,eidos.mask.threshold_adaptive_mean_radius5,wired,pass,,2 call site(s)
@@ -2275,8 +2275,8 @@ eidos,eidos.mask.threshold_adaptive_mean_radius8,neon64,pass,,aarch64-unknown-li
 eidos,eidos.mask.threshold_adaptive_mean_radius8,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_adaptive_mean_radius8,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_adaptive_mean_radius8,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_adaptive_mean_radius8,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_adaptive_mean_radius8,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_adaptive_mean_radius8,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.mask.threshold_adaptive_mean_radius8,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_adaptive_mean_radius8,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_adaptive_mean_radius8,fixed_function,gap,"NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)",
 eidos,eidos.mask.threshold_adaptive_mean_radius8,wired,pass,,1 call site(s)
@@ -2290,8 +2290,8 @@ eidos,eidos.mask.threshold_bradley_roth,neon64,pass,,aarch64-unknown-linux-musl 
 eidos,eidos.mask.threshold_bradley_roth,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_bradley_roth,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_bradley_roth,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_bradley_roth,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_bradley_roth,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_bradley_roth,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)",
+eidos,eidos.mask.threshold_bradley_roth,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_bradley_roth,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_bradley_roth,fixed_function,impossible,"no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
 eidos,eidos.mask.threshold_bradley_roth,wired,pass,,3 call site(s)
@@ -2305,8 +2305,8 @@ eidos,eidos.mask.threshold_hysteresis,neon64,gap,kernel exists (crates/mask/src/
 eidos,eidos.mask.threshold_hysteresis,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_hysteresis,neon32,gap,kernel exists (crates/mask/src/threshold/baseline/neon_impl/gaussian_hysteresis.rs) but no test checks it against scalar,
 eidos,eidos.mask.threshold_hysteresis,rvv,gap,"hysteresis classification is hand-written x86/NEON rows, scalar elsewhere: write its vector-layer form",
-eidos,eidos.mask.threshold_hysteresis,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_hysteresis,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_hysteresis,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)",
+eidos,eidos.mask.threshold_hysteresis,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_hysteresis,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_hysteresis,fixed_function,impossible,"no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
 eidos,eidos.mask.threshold_hysteresis,wired,pass,,1 call site(s)
@@ -2320,8 +2320,8 @@ eidos,eidos.mask.threshold_integral_niblack,neon64,pass,,aarch64-unknown-linux-m
 eidos,eidos.mask.threshold_integral_niblack,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_integral_niblack,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_integral_niblack,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_integral_niblack,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_integral_niblack,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_integral_niblack,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)",
+eidos,eidos.mask.threshold_integral_niblack,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_integral_niblack,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_integral_niblack,fixed_function,impossible,"no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
 eidos,eidos.mask.threshold_integral_niblack,wired,pass,,3 call site(s)
@@ -2335,8 +2335,8 @@ eidos,eidos.mask.threshold_integral_sauvola,neon64,pass,,aarch64-unknown-linux-m
 eidos,eidos.mask.threshold_integral_sauvola,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_integral_sauvola,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_integral_sauvola,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_integral_sauvola,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_integral_sauvola,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_integral_sauvola,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)",
+eidos,eidos.mask.threshold_integral_sauvola,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_integral_sauvola,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_integral_sauvola,fixed_function,impossible,"no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
 eidos,eidos.mask.threshold_integral_sauvola,wired,pass,,3 call site(s)
@@ -2350,8 +2350,8 @@ eidos,eidos.mask.threshold_mean_sauvola_cascade,neon64,pass,,aarch64-unknown-lin
 eidos,eidos.mask.threshold_mean_sauvola_cascade,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_mean_sauvola_cascade,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_mean_sauvola_cascade,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_mean_sauvola_cascade,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_mean_sauvola_cascade,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_mean_sauvola_cascade,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)",
+eidos,eidos.mask.threshold_mean_sauvola_cascade,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_mean_sauvola_cascade,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_mean_sauvola_cascade,fixed_function,impossible,"no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
 eidos,eidos.mask.threshold_mean_sauvola_cascade,wired,pass,,2 call site(s)
@@ -2365,8 +2365,8 @@ eidos,eidos.mask.threshold_niblack,neon64,pass,,aarch64-unknown-linux-musl qemu-
 eidos,eidos.mask.threshold_niblack,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_niblack,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_niblack,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_niblack,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_niblack,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_niblack,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)",
+eidos,eidos.mask.threshold_niblack,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_niblack,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_niblack,fixed_function,impossible,"no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
 eidos,eidos.mask.threshold_niblack,wired,pass,,3 call site(s)
@@ -2380,8 +2380,8 @@ eidos,eidos.mask.threshold_otsu,neon64,pass,,aarch64-unknown-linux-musl qemu-aar
 eidos,eidos.mask.threshold_otsu,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_otsu,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_otsu,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_otsu,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_otsu,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_otsu,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)",
+eidos,eidos.mask.threshold_otsu,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_otsu,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_otsu,fixed_function,gap,"K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
 eidos,eidos.mask.threshold_otsu,wired,pass,,3 call site(s)
@@ -2395,8 +2395,8 @@ eidos,eidos.mask.threshold_sauvola,neon64,pass,,aarch64-unknown-linux-musl qemu-
 eidos,eidos.mask.threshold_sauvola,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_sauvola,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_sauvola,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_sauvola,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_sauvola,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_sauvola,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)",
+eidos,eidos.mask.threshold_sauvola,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_sauvola,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_sauvola,fixed_function,impossible,"no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt",
 eidos,eidos.mask.threshold_sauvola,wired,pass,,3 call site(s)
@@ -2410,8 +2410,8 @@ eidos,eidos.mask.threshold_triangle,neon64,pass,,aarch64-unknown-linux-musl qemu
 eidos,eidos.mask.threshold_triangle,neon64+dotprod,gap,could use dotprod; no kernel,
 eidos,eidos.mask.threshold_triangle,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.mask.threshold_triangle,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.mask.threshold_triangle,rvv+zbb,gap,could use zbb; no kernel,
-eidos,eidos.mask.threshold_triangle,rvv+zbs,gap,could use zbs; no kernel,
+eidos,eidos.mask.threshold_triangle,rvv+zbb,impossible,"Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)",
+eidos,eidos.mask.threshold_triangle,rvv+zbs,impossible,"Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time",
 eidos,eidos.mask.threshold_triangle,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
 eidos,eidos.mask.threshold_triangle,fixed_function,gap,"K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp",
 eidos,eidos.mask.threshold_triangle,wired,pass,,3 call site(s)
@@ -2452,7 +2452,7 @@ eidos,eidos.motion.extract_regions,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.motion.extract_regions,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.motion.extract_regions,x86_sse2,gap,no kernel on this backend yet,
 eidos,eidos.motion.extract_regions,x86_avx2,gap,no kernel on this backend yet,
-eidos,eidos.motion.extract_regions,neon64,gap,no kernel on this backend yet,
+eidos,eidos.motion.extract_regions,neon64,untested,no CI run of eidos_motion::summary::runs::neon_row_runs_match_the_byte_scan,
 eidos,eidos.motion.extract_regions,neon32,gap,no kernel on this backend yet,
 eidos,eidos.motion.extract_regions,rvv,gap,no kernel on this backend yet,
 eidos,eidos.motion.extract_regions,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
@@ -2602,7 +2602,7 @@ eidos,eidos.sampling.extract_patch,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.sampling.extract_patch,portable_simd,gap,no portable-SIMD kernel,
 eidos,eidos.sampling.extract_patch,x86_sse2,gap,no kernel on this backend yet,
 eidos,eidos.sampling.extract_patch,x86_avx2,gap,no kernel on this backend yet,
-eidos,eidos.sampling.extract_patch,neon64,gap,no kernel on this backend yet,
+eidos,eidos.sampling.extract_patch,neon64,untested,no CI run of eidos_sampling::luma_sampling::patch_rows::neon_patch_rows_copy_exactly,
 eidos,eidos.sampling.extract_patch,neon32,gap,no kernel on this backend yet,
 eidos,eidos.sampling.extract_patch,rvv,gap,no kernel on this backend yet,
 eidos,eidos.sampling.extract_patch,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
@@ -2675,8 +2675,8 @@ eidos,eidos.scratch.bitset_row_scan,x86_avx2,gap,no X86Avx2 form of the x86 kern
 eidos,eidos.scratch.bitset_row_scan,x86_avx2+bmi2,gap,could use bmi2; no kernel,
 eidos,eidos.scratch.bitset_row_scan,neon64,pass,,aarch64-unknown-linux-musl qemu-aarch64
 eidos,eidos.scratch.bitset_row_scan,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
-eidos,eidos.scratch.bitset_row_scan,rvv,gap,no kernel on this backend yet,
-eidos,eidos.scratch.bitset_row_scan,rvv+zbb,gap,could use zbb; no kernel,
+eidos,eidos.scratch.bitset_row_scan,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
+eidos,eidos.scratch.bitset_row_scan,rvv+zbb,pass,,"zbb: riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.scratch.bitset_row_scan,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.scratch.bitset_row_scan,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
-eidos,eidos.scratch.bitset_row_scan,wired,pass,,2 call site(s)
+eidos,eidos.scratch.bitset_row_scan,wired,pass,,3 call site(s)

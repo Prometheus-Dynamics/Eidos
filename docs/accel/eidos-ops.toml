@@ -41,7 +41,11 @@
 #   routes through, not the op's own call;
 # - `[[family.variants]]`: extra kernels of one backend picked at run time
 #   (backend, ops, variant, source, test as `file::fn`, extensions);
-# - `named_tests.<backend>`: tests outside the claimed files, as `file::fn`.
+# - `named_tests.<backend>`: tests outside the claimed files, as `file::fn`;
+# - `impossible_ext.<backend>.<ext>` / `impossible_ext_ops.<op>.<backend>.<ext>`:
+#   an ISA extension the family lists as a candidate (`extensions.<backend>`)
+#   that no kernel of the op can use, with the physical reason; its column's
+#   cell is impossible instead of a gap.
 #
 # Backends: scalar, x86, neon (aarch64), armv7 (32-bit NEON), rvv, gpu.
 #
@@ -178,12 +182,22 @@ ops = ["bitset_row_scan"]
 x86_ops = ["bitset_row_scan"]
 neon_ops = ["bitset_row_scan"]
 armv7_ops = ["bitset_row_scan"]
+rvv_ops = ["bitset_row_scan"]
 gpu_claims = ["daedalus/src/gpu/bitset.rs", "daedalus/src/gpu/shaders/bitset*.wgsl"]
 gpu_ops = ["bitset_row_scan"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 
 # ---------------------------------------------------------------- color
-wired_ops.bitset_row_scan = [["crates/scratch/src/types/mod.rs", "neon::bitset_row_has_any_set"], ["crates/scratch/src/types/mod.rs", "x86::bitset_row_has_any_set"]]
+wired_ops.bitset_row_scan = [["crates/scratch/src/types/mod.rs", "neon::bitset_row_has_any_set"], ["crates/scratch/src/types/mod.rs", "x86::bitset_row_has_any_set"], ["crates/scratch/src/types/mod.rs", "rvv::bitset_row_has_any_set"]]
+
+[[family.variants]]
+# Zbb `ctz` word scans on riscv64 (cores with Zbb and no V), picked by riscv_hwprobe.
+backend = "rvv"
+ops = ["bitset_row_scan"]
+variant = "zbb"
+extensions = ["Zbb"]
+source = "scratch/src/rvv.rs"
+test = "scratch/src/rvv.rs::zbb_row_scans_match_the_bit_oracle"
 
 [[family]]
 id = "color.conversions"
@@ -239,6 +253,12 @@ id = "filter.blur"
 extensions.neon = ["dotprod: udot for u8 box and binomial window sums", "fp16: bilateral and guided weights, if the gate allows"]
 extensions.x86 = ["avx512bw: byte window sums"]
 extensions.rvv = ["zba: row address arithmetic"]
+# Zba measured (2026-11-02, qemu-riscv64 v=true vlen=128, release +v, retired instructions of the
+# 3x3 box blur row pairs, 640 wide, 240 pairs): a runtime-selected Zba twin of the vector layer's
+# entry (`#[target_feature(enable = "zba")]`, as x86's run_avx2) 5.09 M against 4.68 M plain (+9%:
+# the feature boundary adds a frame and by-value lane copies); the whole build with
+# `-C target-feature=+zba` 4.059 M against 4.072 M (-0.3%), from sh1add/sh2add the compiler emits
+# in the scalar index arithmetic, with no Eidos code. Twin deleted; Zba stays a build flag.
 extension_gain = 2
 crate = "filter"
 summary = "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters"
@@ -384,6 +404,7 @@ summary = "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Nibla
 claims = [
   "mask/src/threshold/**", "mask/src/row_threshold_runs.rs", "mask/src/tile_mean.rs",
   "mask/src/tile_mean/**", "mask/src/luma_vector.rs", "mask/src/derived_luma_vector.rs",
+  "mask/src/types/runs.rs",
 ]
 rvv_wide_ops.threshold_hysteresis = "hysteresis classification is hand-written x86/NEON rows, scalar elsewhere: write its vector-layer form"
 ops = [
@@ -397,6 +418,18 @@ wired_ops.threshold_adaptive_mean = [["crates/mask/src/threshold/baseline/adapti
 wired_ops.threshold_adaptive_mean_radius5 = [["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16"], ["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16"]]
 wired_ops.threshold_adaptive_mean_radius8 = [["crates/mask/src/threshold/adaptive/adaptive_mean.rs", "luma_vector::native_lanes"]]
 wired_ops.threshold_mean_sauvola_cascade = [["crates/mask/src/threshold/baseline/local_stats/row_helpers/mod.rs", "neon::add_local_stats_radius3_row"], ["crates/mask/src/threshold/baseline/local_stats/row_helpers/mod.rs", "x86::add_local_stats_radius3_row"]]
+impossible_ext.rvv.zbb = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)"
+impossible_ext.rvv.zbs = "Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time"
+
+[[family.variants]]
+# Zbb `ctz` over the packed threshold bits when the adaptive mean rows emit
+# runs (riscv64), picked by riscv_hwprobe.
+backend = "rvv"
+ops = ["threshold_adaptive_mean", "threshold_adaptive_mean_radius5", "threshold_adaptive_mean_radius8"]
+variant = "zbb"
+extensions = ["Zbb"]
+source = "mask/src/types/runs.rs"
+test = "mask/src/types/runs.rs::zbb_bit_runs_match_the_plain_scan"
 
 [[family]]
 id = "mask.ops"
@@ -473,13 +506,30 @@ ops = [
 ]
 
 # ---------------------------------------------------------------- contour
-wired_ops.component_stats_quad_like_candidates = [["crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"]]
-wired_ops.component_stats_run_length = [["crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"]]
-wired_ops.component_stats_run_length_release_workspace = [["crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"]]
+wired_ops.component_stats_quad_like_candidates = [["crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"], ["crates/mask/src/components/foreground.rs", "rvv::next_foreground_run("]]
+wired_ops.component_stats_run_length = [["crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"], ["crates/mask/src/components/foreground.rs", "rvv::next_foreground_run("]]
+wired_ops.component_stats_run_length_release_workspace = [["crates/mask/src/components/run_label.rs", "x86::best_next_foreground_run"], ["crates/mask/src/components/foreground.rs", "rvv::next_foreground_run("]]
 wired_ops.connected_components = [["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::first_nonzero_u8"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::first_nonzero_u8"]]
 # The call site of these ops is a helper every op of the family routes through.
 wired_shared = ["component_stats_quad_like_candidates", "component_stats_run_length_release_workspace"]
-wired_ops.component_stats_block2x2_run_length = [["crates/mask/src/components/api.rs", "apply_block2x2_run_length_rows("]]
+wired_ops.component_stats_block2x2_run_length = [["crates/mask/src/components/api.rs", "apply_block2x2_run_length_rows("], ["crates/mask/src/components/run_label.rs", "rvv::next_foreground_run("]]
+rvv_ops = [
+  "component_stats_run_length", "component_stats_run_length_release_workspace",
+  "component_stats_block2x2_run_length", "component_stats_quad_like_candidates",
+]
+
+[[family.variants]]
+# Zbb `orc.b` and `ctz` word scans for the foreground runs on riscv64 cores
+# with Zbb and no V (V cores take the RVV lanes), picked by riscv_hwprobe.
+backend = "rvv"
+ops = [
+  "component_stats_run_length", "component_stats_run_length_release_workspace",
+  "component_stats_block2x2_run_length", "component_stats_quad_like_candidates",
+]
+variant = "zbb"
+extensions = ["Zbb"]
+source = "mask/src/components/rvv.rs"
+test = "mask/src/components/rvv.rs::zbb_foreground_runs_match_the_scalar_scan"
 
 [[family]]
 id = "contour.tracing"
@@ -644,7 +694,7 @@ crate = "features"
 summary = "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid"
 claims = [
   "features/src/fast/**", "features/src/response/**", "features/src/orb/**",
-  "features/src/pyramid/**", "features/src/route.rs",
+  "features/src/pyramid/**", "features/src/route.rs", "features/src/gftt.rs",
 ]
 ops = ["fast", "good_features", "orb", "brief", "feature_pyramid", "corner_subpix", "response_box_sums", "response_reach_scan"]
 rvv_ops = ["fast", "orb", "brief", "feature_pyramid", "good_features", "response_box_sums", "response_reach_scan"]
@@ -657,6 +707,34 @@ wired_ops.feature_pyramid = [["crates/features/src/pyramid/mod.rs", "neon::plan_
 wired_ops.corner_subpix = [["crates/features/src/subpix.rs", "refine_corners(image"]]
 wired_ops.response_box_sums = [["crates/features/src/response/mod.rs", "row_sums3("]]
 wired_ops.response_reach_scan = [["crates/features/src/gftt.rs", "min_eigen_reach(sub"]]
+impossible_ext.rvv.zbb = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no bit count or scan (its arithmetic and min/max run in the RVV lanes, its descriptor bits are packed by vector mask stores)"
+
+[[family.variants]]
+# Zbb `ctz` over the FAST strip masks (riscv64), picked by riscv_hwprobe.
+backend = "rvv"
+ops = ["fast"]
+variant = "zbb"
+extensions = ["Zbb"]
+source = "features/src/fast/rvv.rs"
+test = "features/src/fast/rvv.rs::zbb_fast_matches_scalar_corners_before_tail"
+
+[[family.variants]]
+# Zbb `ctz` over the Shi-Tomasi candidate flags (riscv64), picked by riscv_hwprobe.
+backend = "rvv"
+ops = ["good_features"]
+variant = "zbb"
+extensions = ["Zbb"]
+source = "features/src/gftt.rs"
+test = "features/src/tests/corners.rs::zbb_good_features_match_the_plain_flags"
+
+[[family.variants]]
+# Zbb `ctz` in the pyramid's masked-run scan (riscv64), picked by riscv_hwprobe.
+backend = "rvv"
+ops = ["feature_pyramid"]
+variant = "zbb"
+extensions = ["Zbb"]
+source = "features/src/pyramid/mod.rs"
+test = "features/src/pyramid/mod.rs::zbb_next_bit_matches_the_plain_scan"
 
 [[family]]
 id = "features.match"
@@ -692,6 +770,15 @@ variant = "a55"
 extensions = ["Dotprod"]
 source = "features/src/distance/inorder.rs"
 test = "features/src/distance/inorder.rs::hamming_matches_scalar"
+
+[[family.variants]]
+# Zbb `cpop` top-two scan on riscv64 (four-word descriptors), picked by riscv_hwprobe.
+backend = "rvv"
+ops = ["match"]
+variant = "zbb"
+extensions = ["Zbb"]
+source = "features/src/distance/rvv.rs"
+test = "features/src/distance/rvv.rs::zbb_top2_matches_the_scalar_scan"
 [[family]]
 id = "depth.sweep"
 # Measured and lost (2026-11-02, qemu-aarch64 -cpu max, release, instructions counted with
@@ -703,6 +790,7 @@ id = "depth.sweep"
 extensions.neon = ["dotprod: udot against ones over the census CNT popcounts (lost on qemu: 7.0 instr/pair against 6.1, see the comment above)", "5x5 cost box sums with dotprod, and fp16 half-precision costs, if the depth gate allows"]
 extensions.x86 = ["avx512 VPOPCNTDQ/BITALG: census Hamming", "popcnt", "avx512bw: cost sums"]
 extensions.rvv = ["zbb cpop: census Hamming on 64-bit words (no Zvbb on the C908)", "zba: plane and pixel address arithmetic"]
+# Zba: see the filter.blur measurement (a runtime twin loses, the +zba build flag gains ~0.3%).
 # Physically impossible extension cells (sgm_aggregate; list in $S/arm/impossible-ext.txt):
 # - dotprod: the extension adds only multiply-accumulate dot products; SGM path aggregation is
 #   add/min/compare with no products. Its i16 lanes already run on neon64.
@@ -729,6 +817,18 @@ wired_ops.census_transform = [["crates/depth/src/census.rs", "vector::census_dis
 wired_ops.plane_sweep = [["crates/depth/src/sweep/mod.rs", "census_planes("], ["crates/depth/src/sweep/mod.rs", "census_planes_rows("]]
 wired_ops.sgm_aggregate = [["crates/depth/src/sgm.rs", "vector::aggregate_band_rows"]]
 wired_ops.fill_planes = [["crates/daedalus/src/dense.rs", ".begin(&self.half, reference, &job.map)"], ["crates/depth/src/sweep/fill.rs", "rvv::gradient_row("], ["crates/depth/src/sweep/fill.rs", "rvv::textureless_row("]]
+impossible_ext.rvv.zbb = "Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op has no packed bit count: the census distances sum one byte per census bit across the vector lanes, SGM aggregation and the plane fill are adds, minima and compares already in the lanes (the word census Hamming of plane_sweep is the Zbb variant)"
+
+[[family.variants]]
+# Zbb `cpop` for the census word costs (`CensusCost::Nearest`, `Blend`,
+# `Upsampled`) on riscv64, picked by riscv_hwprobe (as x86's POPCNT twin).
+# Qemu VLEN 128, release: 88 retired instructions a blended lookup against 145 (SWAR count).
+backend = "rvv"
+ops = ["plane_sweep"]
+variant = "zbb"
+extensions = ["Zbb"]
+source = "depth/src/sweep/mod.rs"
+test = "depth/src/tests/sweep.rs::zbb_word_costs_match_the_plain_build"
 
 [[family]]
 id = "depth.filters"
@@ -758,6 +858,7 @@ id = "reconstruction.tsdf"
 extensions.neon = ["crc32: voxel block hashing", "fp16: TSDF voxel storage and the depth projection, if the mesh gate allows"]
 extensions.x86 = ["sse4.2 crc32: block hashing", "avx512: block voxel projection"]
 extensions.rvv = ["zba: voxel address arithmetic"]
+# Zba: see the filter.blur measurement (a runtime twin loses, the +zba build flag gains ~0.3%).
 extension_gain = 3
 v3d_today = ["tsdf_integrate"]
 crate = "reconstruction"
@@ -1594,15 +1695,19 @@ rvv = ["mask/src/ops/baseline/combine/mod.rs::combine_rows_match_the_scalar_rule
 x86 = ["mask/src/ops/baseline/combine/mod.rs::combine_rows_match_the_scalar_rule_for_every_op_and_tail"]
 
 [op_tests."eidos.mask.component_stats_block2x2_run_length"]
+rvv = ["mask/src/components/rvv.rs::rvv_foreground_runs_match_the_scalar_scan"]
 scalar = ["mask/src/tests/components/mod.rs::run_length_banded_without_label_image_matches_full_stats"]
 
 [op_tests."eidos.mask.component_stats_quad_like_candidates"]
+rvv = ["mask/src/components/rvv.rs::rvv_foreground_runs_match_the_scalar_scan"]
 scalar = ["mask/src/tests/components/roi_features.rs::connected_components_can_handoff_stats_and_release_workspace"]
 
 [op_tests."eidos.mask.component_stats_run_length"]
+rvv = ["mask/src/components/rvv.rs::rvv_foreground_runs_match_the_scalar_scan"]
 scalar = ["mask/src/tests/components/mod.rs::run_length_banded_without_label_image_matches_full_stats"]
 
 [op_tests."eidos.mask.component_stats_run_length_release_workspace"]
+rvv = ["mask/src/components/rvv.rs::rvv_foreground_runs_match_the_scalar_scan"]
 scalar = ["mask/src/tests/components/roi_features.rs::connected_components_can_handoff_stats_and_release_workspace"]
 
 [op_tests."eidos.mask.connected_components"]
@@ -1915,6 +2020,7 @@ x86 = ["sampling/src/luma_sampling/vector.rs::bilinear_rows_match_the_scalar_row
 [op_tests."eidos.scratch.bitset_row_scan"]
 armv7 = ["scratch/src/neon.rs::neon_bitset_row_queries_match_scalar_oracles_for_tail_widths"]
 neon = ["scratch/src/neon.rs::neon_bitset_row_queries_match_scalar_oracles_for_tail_widths"]
+rvv = ["scratch/src/rvv.rs::rvv_row_scans_match_the_bit_oracle"]
 scalar = ["scratch/src/tests/mod.rs::bitset_frame_row_occupancy_handles_vector_tail_widths"]
 
 [op_tests."eidos.estimation.schur_eliminate"]

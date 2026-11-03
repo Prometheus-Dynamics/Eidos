@@ -94,3 +94,33 @@ pub(crate) fn conform_in_order(op: &str, a55_extensions: &[daedalus_accel::Ext],
         check();
     }
 }
+
+/// Runs `check` (a test comparing a runtime-picked variant with the scalar
+/// code) and, where the variant runs in this process (`runs`), records it
+/// as the evidence of `op` on `backend` with `variant` and `extensions`.
+/// Elsewhere (or in the scalar lane) it runs as a plain test.
+#[allow(dead_code)]
+pub(crate) fn conform_variant(
+    op: &str,
+    backend: daedalus_accel::Backend,
+    variant: &str,
+    extensions: &[daedalus_accel::Ext],
+    runs: bool,
+    check: impl Fn(),
+) {
+    if !runs || scalar_lane() {
+        return check();
+    }
+    let recorded = daedalus_accel::conform_with(
+        daedalus_accel::Evidence::new(op, backend)
+            .variant(variant)
+            .extensions(extensions),
+        || {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(&check))
+                .map_err(|_| std::string::String::from("output differs from scalar"))
+        },
+    );
+    if !recorded {
+        check();
+    }
+}

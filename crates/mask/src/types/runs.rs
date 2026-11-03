@@ -393,6 +393,59 @@ pub(crate) fn append_bit_runs(
     run_start: &mut usize,
     runs: &mut CompactRunImage,
 ) {
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if zbb_runs() {
+        // SAFETY: the core implements Zbb (checked).
+        #[allow(unsafe_code)]
+        return unsafe { append_bit_runs_zbb(bits, lanes, base_x, run_start, runs) };
+    }
+    append_bit_runs_words(bits, lanes, base_x, run_start, runs);
+}
+
+/// [`append_bit_runs`] with Zbb's `ctz` per flip (one instruction where the
+/// base ISA needs about a dozen). Written, untested on board.
+///
+/// # Safety
+/// The core implements Zbb.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[allow(unsafe_code)]
+#[target_feature(enable = "zbb")]
+unsafe fn append_bit_runs_zbb(
+    bits: u64,
+    lanes: usize,
+    base_x: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
+    append_bit_runs_words(bits, lanes, base_x, run_start, runs);
+}
+
+/// Whether the bit runs are read with Zbb (a test can turn it off on its
+/// thread through `ZBB_OFF`, so one process checks both forms).
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[inline]
+fn zbb_runs() -> bool {
+    #[cfg(test)]
+    if ZBB_OFF.with(|off| off.get()) {
+        return false;
+    }
+    eidos_frame::rvv::zbb()
+}
+
+#[cfg(all(test, feature = "rvv", target_arch = "riscv64"))]
+std::thread_local! {
+    /// Test switch: read the bit runs without Zbb on this thread.
+    pub(crate) static ZBB_OFF: core::cell::Cell<bool> = const { core::cell::Cell::new(false) };
+}
+
+#[inline(always)]
+fn append_bit_runs_words(
+    bits: u64,
+    lanes: usize,
+    base_x: usize,
+    run_start: &mut usize,
+    runs: &mut CompactRunImage,
+) {
     const NO_RUN: usize = usize::MAX;
     if lanes == 0 {
         return;
@@ -630,5 +683,106 @@ impl RunImage {
             });
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "rvv", target_arch = "riscv64"))]
+mod zbb_tests {
+    use super::*;
+
+    /// One row's runs from a sequence of words, through `append_bit_runs`.
+    fn runs_of(words: &[(u64, usize)], zbb_off: bool) -> Vec<(u16, u16)> {
+        ZBB_OFF.with(|off| off.set(zbb_off));
+        let width: usize = words.iter().map(|&(_, lanes)| lanes).sum();
+        let mut runs = CompactRunImage::new(width as u32, 1);
+        runs.reserve_runs(width + 1);
+        runs.begin_row(0);
+        let mut run_start = usize::MAX;
+        let mut x = 0;
+        for &(bits, lanes) in words {
+            append_bit_runs(bits, lanes, x, &mut run_start, &mut runs);
+            x += lanes;
+        }
+        if run_start != usize::MAX {
+            runs.push_run_reserved(RowRun {
+                start_x: run_start as u16,
+                end_x: x as u16,
+            });
+        }
+        runs.end_row(0);
+        runs.finish_rows();
+        ZBB_OFF.with(|off| off.set(false));
+        runs.row_runs(0)
+            .iter()
+            .map(|r| (r.start_x, r.end_x))
+            .collect()
+    }
+
+    /// The bit runs read with Zbb's `ctz` against the plain scan, over words
+    /// of every density and partial lane counts (recorded as the `rvv+zbb`
+    /// evidence of the run-producing adaptive mean thresholds).
+    #[test]
+    fn zbb_bit_runs_match_the_plain_scan() {
+        let zbb = eidos_frame::rvv::zbb();
+        let check = || {
+            if !zbb {
+                return;
+            }
+            let mut seed = 0x0bad_5eed_1234_5678u64;
+            let mut next = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            for round in 0..300 {
+                let count = 1 + (next() % 12) as usize;
+                let words: Vec<(u64, usize)> = (0..count)
+                    .map(|_| {
+                        let bits = match round % 5 {
+                            0 => 0,
+                            1 => u64::MAX,
+                            2 => next() & next(),
+                            3 => next() | next(),
+                            _ => next(),
+                        };
+                        let lanes = if next() % 4 == 0 {
+                            1 + (next() % 64) as usize
+                        } else {
+                            64
+                        };
+                        (bits, lanes)
+                    })
+                    .collect();
+                assert_eq!(
+                    runs_of(&words, false),
+                    runs_of(&words, true),
+                    "round {round}"
+                );
+            }
+        };
+        if !zbb || std::env::var_os("ACCEL_SCALAR_LANE").is_some() {
+            return check();
+        }
+        // One check, recorded for each op whose runs it extracts.
+        let ops = [
+            "eidos.mask.threshold_adaptive_mean",
+            "eidos.mask.threshold_adaptive_mean_radius5",
+            "eidos.mask.threshold_adaptive_mean_radius8",
+        ];
+        for op in ops {
+            let recorded = daedalus_accel::conform_with(
+                daedalus_accel::Evidence::new(op, daedalus_accel::Backend::Rvv)
+                    .variant("zbb")
+                    .extensions(&[daedalus_accel::Ext::Zbb]),
+                || {
+                    std::panic::catch_unwind(std::panic::AssertUnwindSafe(&check))
+                        .map_err(|_| std::string::String::from("runs differ from the plain scan"))
+                },
+            );
+            if !recorded {
+                check();
+            }
+        }
     }
 }

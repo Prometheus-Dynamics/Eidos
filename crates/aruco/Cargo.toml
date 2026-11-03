@@ -37,7 +37,7 @@ threshold-substage-timing = ["eidos-mask/threshold-substage-timing"]
 stage-timing = ["eidos-mask/stage-timing", "eidos-contour/stage-timing"]
 simd = ["eidos-contour/simd", "eidos-frame/simd", "eidos-geometry/simd", "eidos-mask/simd", "eidos-sampling/simd"]
 neon = ["eidos-contour/neon", "eidos-frame/neon", "eidos-geometry/neon", "eidos-mask/neon", "eidos-sampling/neon", "eidos-scratch/neon"]
-rvv = ["simd", "eidos-contour/rvv", "eidos-frame/rvv", "eidos-geometry/rvv", "eidos-mask/rvv", "eidos-sampling/rvv"]
+rvv = ["simd", "eidos-contour/rvv", "eidos-frame/rvv", "eidos-geometry/rvv", "eidos-mask/rvv", "eidos-sampling/rvv", "eidos-scratch/rvv"]
 x86 = ["eidos-contour/x86", "eidos-frame/x86", "eidos-geometry/x86", "eidos-mask/x86", "eidos-sampling/x86", "eidos-scratch/x86"]
 
 [lints.rust]

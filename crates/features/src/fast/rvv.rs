@@ -38,6 +38,38 @@ pub(crate) fn row_candidates(
     kind: FastType,
     out: &mut Vec<u32>,
 ) -> usize {
+    row_candidates_with(rows, width, threshold, kind, out, eidos_frame::rvv::zbb())
+}
+
+/// The corner columns of a strip's mask, lowest first.
+#[inline(always)]
+fn push_lanes(out: &mut Vec<u32>, x: usize, mut mask: u64) {
+    while mask != 0 {
+        out.push((x + mask.trailing_zeros() as usize) as u32);
+        mask &= mask - 1;
+    }
+}
+
+/// [`push_lanes`] with Zbb: `ctz` is one instruction (about a dozen
+/// without it). Written, untested on board.
+///
+/// # Safety
+/// The core implements Zbb.
+#[target_feature(enable = "zbb")]
+unsafe fn push_lanes_zbb(out: &mut Vec<u32>, x: usize, mask: u64) {
+    push_lanes(out, x, mask);
+}
+
+/// [`row_candidates`], reading the strip masks with Zbb's `ctz` when `zbb`
+/// (the core must implement it).
+pub(crate) fn row_candidates_with(
+    rows: &[&[u8]; 7],
+    width: usize,
+    threshold: u8,
+    kind: FastType,
+    out: &mut Vec<u32>,
+    zbb: bool,
+) -> usize {
     let end = width.saturating_sub(3);
     if end <= 3 || !available() {
         return 3;
@@ -88,9 +120,11 @@ pub(crate) fn row_candidates(
         if vl < STRIP {
             mask &= (1u64 << vl) - 1;
         }
-        while mask != 0 {
-            out.push((x + mask.trailing_zeros() as usize) as u32);
-            mask &= mask - 1;
+        if zbb {
+            // SAFETY: the caller passes `zbb` only where the core has Zbb.
+            unsafe { push_lanes_zbb(out, x, mask) };
+        } else {
+            push_lanes(out, x, mask);
         }
         x += vl;
     }
@@ -270,12 +304,35 @@ mod tests {
     #[test]
     fn rvv_fast_matches_scalar_corners_before_tail() {
         crate::accel::conform("eidos.features.fast", daedalus_accel::Backend::Rvv, || {
-            let covered = kernel_matches_scalar_before_its_tail(&row_candidates);
+            let covered = kernel_matches_scalar_before_its_tail(&|r, w, t, k, o| {
+                row_candidates_with(r, w, t, k, o, false)
+            });
             assert_eq!(
                 covered > 0,
                 available(),
                 "the RVV kernel covers columns with V only"
             );
         });
+    }
+
+    /// The same with the strip masks read through Zbb's `ctz` (recorded as
+    /// the `rvv+zbb` evidence).
+    #[test]
+    fn zbb_fast_matches_scalar_corners_before_tail() {
+        let zbb = eidos_frame::rvv::zbb();
+        crate::accel::conform_variant(
+            "eidos.features.fast",
+            daedalus_accel::Backend::Rvv,
+            "zbb",
+            &[daedalus_accel::Ext::Zbb],
+            zbb && available(),
+            || {
+                if zbb {
+                    kernel_matches_scalar_before_its_tail(&|r, w, t, k, o| {
+                        row_candidates_with(r, w, t, k, o, true)
+                    });
+                }
+            },
+        );
     }
 }
