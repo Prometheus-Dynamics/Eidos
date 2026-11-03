@@ -1,7 +1,7 @@
 use super::{
     MYRA_OPERATION_VARIANTS, MyraMatrixCell, SupportBackendAxis, SupportExecutorAxis,
-    SupportRouteContractError, SupportRouteTelemetry, backend_kind_label, parallelism_kind_label,
-    path_kind_label, registered_support_route_contracts, route_fourcc_label,
+    SupportRouteContractError, SupportRouteTelemetry, parallelism_kind_label, path_kind_label,
+    registered_support_route_contracts, route_fourcc_label,
 };
 use eidos_core::{
     CvBackendKind, CvOperationId, CvOperationMetrics, CvParallelismKind, CvPathKind, FourCc,
@@ -729,7 +729,7 @@ impl RouteSidecarCollector {
                     declaration.route_contract_variant.to_owned(),
                     (telemetry.operation_id as u16).to_string(),
                     path_kind_label(telemetry.selected_path).to_owned(),
-                    backend_kind_label(telemetry.selected_backend).to_owned(),
+                    telemetry.selected_backend.label().to_owned(),
                     backend_axis.label().to_owned(),
                     parallelism_kind_label(telemetry.selected_executor).to_owned(),
                     telemetry.worker_threads.to_string(),

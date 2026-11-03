@@ -26,14 +26,14 @@ const POINTS: usize = 2;
 
 /// The matchers' image steps on the GPU, with their buffers kept across
 /// calls (a remap map is uploaded again only when it changes).
-pub struct GpuDepthImage {
+pub struct GpuDownsampleRemap {
     kernel: ComputeKernel,
     tight: Vec<u8>,
     /// The map's points last uploaded.
     points: Vec<[f32; 2]>,
 }
 
-impl GpuDepthImage {
+impl GpuDownsampleRemap {
     pub fn new(gpu: &GpuDevice) -> Result<Self, String> {
         Ok(Self {
             kernel: ComputeKernel::new(

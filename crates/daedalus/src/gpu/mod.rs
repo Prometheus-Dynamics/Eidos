@@ -46,8 +46,8 @@ pub use consistency::{CONSISTENCY_MAX_OTHERS, GpuConsistency};
 pub use device::{GpuClass, GpuDevice};
 pub use fast::GpuFast;
 pub use fill::{FILL_MAX_VIEWS, GpuPlaneFill};
-pub use frame_rows::{GpuFrameRows, WindowStats};
-pub use image::GpuDepthImage;
+pub use frame_rows::{GpuFrameRows, WindowStatsPlanes};
+pub use image::GpuDownsampleRemap;
 pub use invert::GpuInvert;
 pub use lanes::{EXACT_WGSL, GpuLaneCheck, LANE_BYTE_OPS, LANE_FLOAT_OPS, LANES_WGSL, LaneRows};
 pub use lucas_kanade::{GPU_LK_MAX_RADIUS, GpuSparseLucasKanade};
@@ -59,11 +59,9 @@ pub use readback::{ReadState, Readback};
 pub use semidense::{GpuSemiDense, SEMIDENSE_MAX_PIXELS};
 pub use stereo::{GpuStereoBm, GpuStereoSgbm};
 pub use subpix::{GPU_SUBPIX_MAX_HALF_WINDOW, GpuCornerSubPix};
-pub use sweep::{
-    BoxKernel, GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, SweepForm, SweepPoll,
-};
+pub use sweep::{BoxKernel, GpuSweep, MAX_GPU_PLANES, MAX_GPU_VIEWS, SgmKernel, SweepForm};
 pub use temporal::GpuDepthFilter;
-pub use tsdf::{BLOCK_BYTES, GATHER_MAX_BLOCKS, GpuTsdf, PAGE_BLOCKS};
+pub use tsdf::{BLOCK_BYTES, GATHER_MAX_BLOCKS, GpuTsdf, TSDF_PAGE_BLOCKS};
 
 /// Whether the GPU node builds its whole GPU state on its first tick, before
 /// any keyframe: every pipeline, buffer and texture of the sweep, the volume's
