@@ -1778,18 +1778,26 @@ rvv = ["mask/src/components/rvv.rs::rvv_foreground_runs_match_the_scalar_scan"]
 scalar = ["mask/src/tests/components/mod.rs::run_length_banded_without_label_image_matches_full_stats"]
 
 [op_tests."eidos.mask.component_stats_quad_like_candidates"]
+armv7 = ["mask/src/components/neon.rs::neon_foreground_runs_match_scalar"]
+neon = ["mask/src/components/neon.rs::neon_foreground_runs_match_scalar"]
 rvv = ["mask/src/components/rvv.rs::rvv_foreground_runs_match_the_scalar_scan"]
 scalar = ["mask/src/tests/components/roi_features.rs::connected_components_can_handoff_stats_and_release_workspace"]
 
 [op_tests."eidos.mask.component_stats_run_length"]
+armv7 = ["mask/src/components/neon.rs::neon_foreground_runs_match_scalar"]
+neon = ["mask/src/components/neon.rs::neon_foreground_runs_match_scalar"]
 rvv = ["mask/src/components/rvv.rs::rvv_foreground_runs_match_the_scalar_scan"]
 scalar = ["mask/src/tests/components/mod.rs::run_length_banded_without_label_image_matches_full_stats"]
 
 [op_tests."eidos.mask.component_stats_run_length_release_workspace"]
+armv7 = ["mask/src/components/neon.rs::neon_foreground_runs_match_scalar"]
+neon = ["mask/src/components/neon.rs::neon_foreground_runs_match_scalar"]
 rvv = ["mask/src/components/rvv.rs::rvv_foreground_runs_match_the_scalar_scan"]
 scalar = ["mask/src/tests/components/roi_features.rs::connected_components_can_handoff_stats_and_release_workspace"]
 
 [op_tests."eidos.mask.connected_components"]
+armv7 = ["mask/src/components/neon.rs::neon_foreground_runs_match_scalar"]
+neon = ["mask/src/components/neon.rs::neon_foreground_runs_match_scalar"]
 scalar = ["mask/src/tests/components/mod.rs::connected_components_match_independent_label_oracle_for_connectivity_modes"]
 
 [op_tests."eidos.mask.copy"]
