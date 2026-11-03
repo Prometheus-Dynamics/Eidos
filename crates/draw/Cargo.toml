@@ -32,7 +32,7 @@ aruco = ["std", "dep:eidos-aruco"]
 std = ["eidos-core/std", "eidos-frame/std", "eidos-geometry/std", "eidos-mask/std", "eidos-contour/std", "eidos-motion/std", "eidos-calibration/std", "eidos-test-fixtures/std"]
 rayon = ["std", "eidos-frame/rayon", "eidos-geometry/rayon", "eidos-mask/rayon", "eidos-motion/rayon"]
 simd = ["eidos-frame/simd", "eidos-geometry/simd", "eidos-mask/simd", "eidos-motion/simd"]
-neon = ["eidos-frame/neon", "eidos-geometry/neon", "eidos-mask/neon", "eidos-motion/neon"]
+neon = ["eidos-frame/neon", "eidos-geometry/neon", "eidos-mask/neon", "eidos-motion/neon", "eidos-calibration/neon"]
 rvv = ["simd", "eidos-frame/rvv", "eidos-geometry/rvv", "eidos-mask/rvv", "eidos-motion/rvv"]
 x86 = ["eidos-frame/x86", "eidos-geometry/x86", "eidos-mask/x86", "eidos-motion/x86"]
 

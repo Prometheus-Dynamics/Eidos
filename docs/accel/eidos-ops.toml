@@ -946,6 +946,10 @@ summary = "PnP pose refinement: the robust normal equations and the robust cost 
 claims = ["calibration/src/pnp/**"]
 ops = ["pnp_normal_equations", "pnp_robust_cost"]
 rvv_ops = ["pnp_normal_equations", "pnp_robust_cost"]
+# NEON (2026-11-02): the normal equations' sums two entries a register (qemu-aarch64, 500 passes over
+# 40 points with the projection: 4.86 M scalar, 4.35 M NEON; the sums kept in 18 registers 4.77 M,
+# dropped). The robust cost's lens model in f64x2 lanes is not written yet.
+neon_ops = ["pnp_normal_equations"]
 wired_ops.pnp_normal_equations = [["crates/calibration/src/pnp/mod.rs", "normal_equations(object, image, calibration, &pose, config.loss, weights)"]]
 wired_ops.pnp_robust_cost = [["crates/calibration/src/pnp/mod.rs", "robust_cost(object, image, calibration, &pose, config.loss, weights)"]]
 
@@ -2106,6 +2110,7 @@ rvv = ["aruco/src/detect/luma_plane/rvv.rs::rvv_grid_rows_match_scalar_exactly"]
 scalar = ["aruco/src/tests/decode_policy.rs::default_decoder_reads_tight_and_strided_frames_alike"]
 
 [op_tests."eidos.calibration.pnp_normal_equations"]
+neon = ["calibration/src/pnp/neon.rs::normal_equations_match_scalar_exactly"]
 rvv = ["calibration/src/pnp/rvv.rs::normal_equations_match_scalar_exactly"]
 scalar = ["calibration/src/tests/pnp_synthetic.rs::refinement_in_the_distorted_image_beats_the_undistorted_solve"]
 

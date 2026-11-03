@@ -36,7 +36,7 @@ threshold-substage-timing = ["eidos-mask/threshold-substage-timing"]
 # reported in the stage reports and `stage_record`; zero cost when off.
 stage-timing = ["eidos-mask/stage-timing", "eidos-contour/stage-timing"]
 simd = ["eidos-contour/simd", "eidos-frame/simd", "eidos-geometry/simd", "eidos-mask/simd", "eidos-sampling/simd"]
-neon = ["eidos-contour/neon", "eidos-frame/neon", "eidos-geometry/neon", "eidos-mask/neon", "eidos-sampling/neon", "eidos-scratch/neon"]
+neon = ["eidos-contour/neon", "eidos-frame/neon", "eidos-geometry/neon", "eidos-mask/neon", "eidos-sampling/neon", "eidos-scratch/neon", "eidos-calibration/neon"]
 rvv = ["simd", "eidos-contour/rvv", "eidos-frame/rvv", "eidos-geometry/rvv", "eidos-mask/rvv", "eidos-sampling/rvv", "eidos-scratch/rvv"]
 x86 = ["eidos-contour/x86", "eidos-frame/x86", "eidos-geometry/x86", "eidos-mask/x86", "eidos-sampling/x86", "eidos-scratch/x86"]
 

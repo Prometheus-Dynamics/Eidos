@@ -23,6 +23,8 @@ daedalus-accel.workspace = true
 default = ["std"]
 std = ["eidos-core/std"]
 serde = ["std", "dep:serde", "dep:serde_json"]
+# NEON kernels on aarch64 (the PnP normal equations' sums).
+neon = []
 # RVV 1.0 kernels on riscv64 (the V bit read at run time; scalar without it).
 rvv = ["dep:eidos-frame", "eidos-frame/rvv"]
 

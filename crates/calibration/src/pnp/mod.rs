@@ -33,6 +33,8 @@ use crate::{
 use eidos_core::prelude::*;
 
 mod general;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 
@@ -790,10 +792,17 @@ fn normal_equations(
     if rvv::available() {
         return normal_equations_rvv(object, image, calibration, pose, loss, weights);
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return normal_equations_neon(object, image, calibration, pose, loss, weights);
+    #[allow(unreachable_code)]
     normal_equations_scalar(object, image, calibration, pose, loss, weights)
 }
 
 /// [`normal_equations`] point by point in scalar code.
+#[cfg_attr(
+    all(feature = "neon", target_arch = "aarch64", not(test)),
+    allow(dead_code)
+)]
 fn normal_equations_scalar(
     object: &[Point3],
     image: &[PixelCoordinate],
@@ -851,6 +860,34 @@ fn normal_equations_rvv(
     for g in &mut gradient {
         *g = sums[entry];
         entry += 1;
+    }
+    Some((normal, gradient))
+}
+
+/// [`normal_equations`] with each row of the sums two entries a NEON
+/// register (`neon::accumulate`), bit for bit the scalar sums.
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+fn normal_equations_neon(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: &Se3Transform,
+    loss: RobustLoss,
+    weights: Option<&[f64]>,
+) -> Option<([[f64; 6]; 6], [f64; 6])> {
+    let mut sums: neon::Sums = [[0.0; 8]; 6];
+    for (n, (o, i)) in object.iter().zip(image).enumerate() {
+        let (jac, weight) = point_rows(o, i, calibration, pose, loss, weights, n)?;
+        neon::accumulate(&mut sums, &jac, weight);
+    }
+    let mut normal = [[0.0f64; 6]; 6];
+    let mut gradient = [0.0f64; 6];
+    for a in 0..6 {
+        for b in a..6 {
+            normal[a][b] = sums[a][b];
+            normal[b][a] = sums[a][b];
+        }
+        gradient[a] = sums[a][6];
     }
     Some((normal, gradient))
 }
