@@ -504,7 +504,7 @@ eidos.motion.extract_regions,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",n
 eidos.motion.sparse_lucas_kanade,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)",u8 patch sums in the dense block matching (SAD)
 eidos.motion.sparse_lucas_kanade,extension,neon,fp16,1,"CM5, RK3588S (A76); RK3566 (A55)","LK gradients and residuals, if the mapper gate allows (it is chaotic: 20-seed gate)"
 eidos.motion.sparse_lucas_kanade,extension,x86,avx512bw,1,desktop and server x86 (runtime-detected),SAD and patch sums
-eidos.motion.sparse_lucas_kanade,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.motion.sparse_lucas_kanade,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.motion.dense_block_matching,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)",u8 patch sums in the dense block matching (SAD)
 eidos.motion.dense_block_matching,extension,neon,fp16,1,"CM5, RK3588S (A76); RK3566 (A55)","LK gradients and residuals, if the mapper gate allows (it is chaotic: 20-seed gate)"
 eidos.motion.dense_block_matching,extension,x86,avx512bw,1,desktop and server x86 (runtime-detected),SAD and patch sums
@@ -512,7 +512,7 @@ eidos.motion.dense_block_matching,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3d
 eidos.motion.lucas_kanade_driver,extension,neon,dotprod,1,"CM5, RK3588S (A76); RK3566 (A55)",u8 patch sums in the dense block matching (SAD)
 eidos.motion.lucas_kanade_driver,extension,neon,fp16,1,"CM5, RK3588S (A76); RK3566 (A55)","LK gradients and residuals, if the mapper gate allows (it is chaotic: 20-seed gate)"
 eidos.motion.lucas_kanade_driver,extension,x86,avx512bw,1,desktop and server x86 (runtime-detected),SAD and patch sums
-eidos.motion.lucas_kanade_driver,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
+eidos.motion.lucas_kanade_driver,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",GPU kernel exists; not run on V3D yet
 eidos.sampling.sample_grid,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.sampling.sample_grid_direct,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass
 eidos.sampling.sample_cell_grid_direct,v3d,gpu,possible,,"CM5 (Broadcom V3D, Mesa v3dv)",no GPU kernel yet; a V3D form would be a fragment pass

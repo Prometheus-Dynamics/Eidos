@@ -2488,7 +2488,7 @@ eidos,eidos.motion.lucas_kanade_driver,neon64+dotprod,gap,could use dotprod; no 
 eidos,eidos.motion.lucas_kanade_driver,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.motion.lucas_kanade_driver,neon32,gap,no kernel on this backend yet,
 eidos,eidos.motion.lucas_kanade_driver,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.motion.lucas_kanade_driver,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.motion.lucas_kanade_driver,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.motion.lucas_kanade_driver,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.motion.lucas_kanade_driver,wired,pass,,2 call site(s)
 eidos,eidos.motion.running_average_background,scalar,pass,,x86_64-unknown-linux-gnu native
@@ -2533,7 +2533,7 @@ eidos,eidos.motion.sparse_lucas_kanade,neon64+dotprod,gap,could use dotprod; no 
 eidos,eidos.motion.sparse_lucas_kanade,neon64+fp16,gap,could use fp16; no kernel,
 eidos,eidos.motion.sparse_lucas_kanade,neon32,gap,no kernel on this backend yet,
 eidos,eidos.motion.sparse_lucas_kanade,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
-eidos,eidos.motion.sparse_lucas_kanade,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
+eidos,eidos.motion.sparse_lucas_kanade,gpu,pass,,"x86_64-unknown-linux-gnu native (llvmpipe (LLVM 22.1.8, 256 bits) (Vulkan))"
 eidos,eidos.motion.sparse_lucas_kanade,fixed_function,impossible,"no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state",
 eidos,eidos.motion.sparse_lucas_kanade,wired,pass,,1 call site(s)
 eidos,eidos.motion.threshold_difference,scalar,pass,,x86_64-unknown-linux-gnu native

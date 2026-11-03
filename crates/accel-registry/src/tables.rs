@@ -10226,10 +10226,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/flow/lucas_kanade/rvv.rs",
         "eidos_motion::flow::lucas_kanade::rvv::window_kernels_match_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.sparse_lucas_kanade",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/lucas_kanade.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.motion.dense_block_matching",
@@ -10323,10 +10324,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/motion/src/flow/lucas_kanade/rvv.rs",
         "eidos_motion::flow::lucas_kanade::rvv::border_gathers_match_scalar_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.lucas_kanade_driver",
         Backend::Gpu,
-        Status::Gap("per-pixel or per-element work: possible on the GPU, no kernel yet"),
+        "crates/daedalus/src/gpu/shaders/lucas_kanade.wgsl",
+        "eidos_daedalus::tests/backend_conformance.rs::every_backend_matches_the_reference",
     ),
     Kernel::implemented(
         "eidos.sampling.sample_grid",

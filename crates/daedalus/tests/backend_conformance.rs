@@ -35,6 +35,10 @@ use eidos_features::{
 };
 use eidos_filter::{BorderMode, FrameToFrameArgs, LumaFrame, SpeckleDenoise, SpeckleDenoiseConfig};
 use eidos_frame::{BorrowedLuma, LumaDifferenceMode, PackedChannels};
+use eidos_motion::{
+    MotionPoint, SparseFlowObservation, SparseFlowStatus, SparseLucasKanade, SparseLucasKanadeArgs,
+    SparseLucasKanadeConfig,
+};
 use eidos_reconstruction::{
     BLOCK_VOXELS, DepthImage, ExtractionConfig, IntegrationConfig, MeshExtractor, RaycastConfig,
     Raycaster, RenderedView, TriangleMesh, TsdfConfig, TsdfIntegrator, TsdfVolume,
@@ -2413,6 +2417,169 @@ fn subpix_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output 
     }))
 }
 
+/// The sweep's pairs, a textured image moved by a sub-pixel shift, and a
+/// small noise pair (levels dropped, windows over every border).
+fn lk_inputs() -> Vec<Input> {
+    let mut out: Vec<Input> = sweep_inputs()
+        .into_iter()
+        .filter(|input| !input.others.is_empty())
+        .take(2)
+        .collect();
+    let (w, h) = (173usize, 121usize);
+    let render = |dx: f64, dy: f64| -> Vec<u8> {
+        (0..w * h)
+            .map(|i| texture((i % w) as f64 + dx, (i / w) as f64 + dy).round() as u8)
+            .collect()
+    };
+    let mut moved = Input::grey(format!("shifted texture {w}x{h}"), w, h, render(0.0, 0.0));
+    moved.others.push(render(2.3, -1.7));
+    out.push(moved);
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut noise = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 24) as u8
+    };
+    let (w, h) = (23usize, 17usize);
+    let grey: Vec<u8> = (0..w * h).map(|_| noise()).collect();
+    let next: Vec<u8> = (0..w * h).map(|_| noise()).collect();
+    let mut small = Input::grey(format!("noise {w}x{h}"), w, h, grey);
+    small.others.push(next);
+    out.push(small);
+    out
+}
+
+/// Points on a 7-pixel grid over the whole image, edges included, a few off
+/// the pixel centres.
+fn lk_points(input: &Input) -> Vec<MotionPoint> {
+    let mut points = Vec::new();
+    for y in (0..input.height).step_by(7) {
+        for x in (0..input.width).step_by(7) {
+            let i = points.len();
+            points.push(MotionPoint {
+                x: (x as f32 + 0.37 * (i % 3) as f32).min(input.width as f32 - 0.25),
+                y: (y as f32 + 0.21 * (i % 4) as f32).min(input.height as f32 - 0.25),
+            });
+        }
+    }
+    points
+}
+
+fn lk_configs() -> [SparseLucasKanadeConfig; 4] {
+    let default = SparseLucasKanadeConfig::default();
+    [
+        default,
+        SparseLucasKanadeConfig {
+            window_radius: 2,
+            pyramid_levels: 1,
+            max_iterations: 30,
+            epsilon: 0.001,
+            ..default
+        },
+        SparseLucasKanadeConfig {
+            window_radius: 15,
+            pyramid_levels: 5,
+            ..default
+        },
+        SparseLucasKanadeConfig::opencv(21, 3, 30, 0.01, 1.0e-4),
+    ]
+}
+
+/// The guesses of the guessed run: each point moved by (3, 0.5).
+fn lk_guesses(points: &[MotionPoint]) -> Vec<MotionPoint> {
+    points
+        .iter()
+        .map(|p| MotionPoint {
+            x: p.x + 3.0,
+            y: p.y + 0.5,
+        })
+        .collect()
+}
+
+/// Per observation: end x, end y (-1 when not finite), status, error.
+fn lk_output(runs: impl Iterator<Item = Vec<SparseFlowObservation>>) -> Output {
+    let mut out = Vec::new();
+    for run in runs {
+        for o in run {
+            let finite = |v: f32| if v.is_finite() { v } else { -1.0 };
+            let status = match o.status {
+                SparseFlowStatus::Pending => 0.0,
+                SparseFlowStatus::Tracked => 1.0,
+                SparseFlowStatus::OutOfBounds => 2.0,
+                SparseFlowStatus::LowTexture => 3.0,
+                SparseFlowStatus::NotConverged => 4.0,
+            };
+            out.extend([finite(o.flow.end.x), finite(o.flow.end.y), status, o.error]);
+        }
+    }
+    Output::Floats(out)
+}
+
+fn lk_cpu(input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let prev = grey_frame(&input.grey, w, h);
+    let current = grey_frame(&input.others[0], w, h);
+    let points = lk_points(input);
+    let args = || SparseLucasKanadeArgs {
+        prev: &prev,
+        current: &current,
+        points: &points,
+    };
+    let mut runs: Vec<Vec<SparseFlowObservation>> = lk_configs()
+        .into_iter()
+        .map(|config| {
+            let mut out = Vec::new();
+            SparseLucasKanade::new(config)
+                .track_into(args(), &mut out)
+                .expect("track");
+            out
+        })
+        .collect();
+    let mut tracker = SparseLucasKanade::new(SparseLucasKanadeConfig::default());
+    tracker.set_guess_levels(2);
+    let mut out = Vec::new();
+    tracker
+        .track_from_guesses_into(args(), &lk_guesses(&points), &mut out)
+        .expect("track");
+    runs.push(out);
+    lk_output(runs.into_iter())
+}
+
+#[cfg(feature = "gpu")]
+fn lk_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    let (w, h) = (input.width, input.height);
+    let prev = BorrowedLuma::tight_grey(&input.grey, w, h).expect("prev");
+    let current = BorrowedLuma::tight_grey(&input.others[0], w, h).expect("current");
+    let points = lk_points(input);
+    let mut kernel = eidos_daedalus::gpu::GpuSparseLucasKanade::new(device).expect("kernel");
+    let mut runs: Vec<Vec<SparseFlowObservation>> = lk_configs()
+        .into_iter()
+        .map(|config| {
+            let mut out = Vec::new();
+            kernel
+                .track(device, prev, current, config, &points, &mut out)
+                .expect("track");
+            out
+        })
+        .collect();
+    let mut out = Vec::new();
+    kernel
+        .track_from_guesses(
+            device,
+            prev,
+            current,
+            SparseLucasKanadeConfig::default(),
+            &points,
+            &lk_guesses(&points),
+            2,
+            &mut out,
+        )
+        .expect("track");
+    runs.push(out);
+    lk_output(runs.into_iter())
+}
+
 /// One plane step of the dense sweep in inverse depth.
 const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 
@@ -2728,6 +2895,24 @@ const CASES: &[Case] = &[
         gpu: &[("gpu", subpix_gpu)],
     },
     Case {
+        op: "motion.sparse_lucas_kanade",
+        // Integer windows and sums as the CPU's (lavapipe matches bit for
+        // bit); a driver that contracts the f32 solve into fused
+        // multiply-adds moves a point by a few thousandths of a pixel, and
+        // one at a stopping or texture limit lands a step apart or changes
+        // status (radeon: 99.9 % within 0.01, worst 9.8 px).
+        tolerance: Tolerance::MostlyEqual {
+            fraction: 0.995,
+            close: 1.0e-2,
+            max_abs: 32.0,
+        },
+        inputs: lk_inputs,
+        reference: lk_cpu,
+        cpu: lk_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", lk_gpu)],
+    },
+    Case {
         op: "gpu.invert",
         tolerance: Tolerance::Exact,
         inputs: grey_inputs,
@@ -2915,6 +3100,10 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "features.fast" => &["eidos.features.fast"],
         "features.match" => &["eidos.features.match"],
         "features.corner_subpix" => &["eidos.features.corner_subpix"],
+        "motion.sparse_lucas_kanade" => &[
+            "eidos.motion.sparse_lucas_kanade",
+            "eidos.motion.lucas_kanade_driver",
+        ],
         "features.brief" => &["eidos.features.brief"],
         "features.orb" => &["eidos.features.orb"],
         "features.feature_pyramid" | "features.feature_pyramid_smoothed" => {
