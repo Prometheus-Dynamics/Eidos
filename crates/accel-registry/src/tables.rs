@@ -10660,10 +10660,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.extract_patch",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/sampling/src/luma_sampling/patch_rows.rs",
+        "eidos_sampling::luma_sampling::patch_rows::neon_patch_rows_copy_exactly",
     ),
     Kernel::missing(
         "eidos.sampling.extract_patch",

@@ -752,7 +752,13 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
                     dedicated = listed is not None and op in listed
                     if dedicated and not evidence[b]:
                         errors.append(f"{op_id}: listed in {b}_ops but the family has no {b} kernel file")
-                    vector = impl.get("neon", False) and any(sf.vector_layer for sf in evidence[b])
+                    # `neon_own_ops`: ops whose NEON cell is a NEON-only kernel, not the
+                    # vector layer, so it implies no RVV (or armv7) form.
+                    vector = (
+                        impl.get("neon", False)
+                        and op not in fam.get("neon_own_ops", [])
+                        and any(sf.vector_layer for sf in evidence[b])
+                    )
                     # `rvv_wide_ops`: ops whose vector form in an rvv build is
                     # `wide` (eidos_frame::row_kernels::simd), not the RVV lanes.
                     if op in fam.get("rvv_wide_ops", {}):
@@ -765,7 +771,11 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
                 elif b in LEDGER_AXIS and led.get(LEDGER_AXIS[b]):
                     impl[b] = "covered" in led[LEDGER_AXIS[b]] and bool(evidence[b])
                 elif b == "armv7":
-                    impl[b] = impl.get("neon", False) and bool(evidence["armv7"])
+                    impl[b] = (
+                        impl.get("neon", False)
+                        and op not in fam.get("neon_own_ops", [])
+                        and bool(evidence["armv7"])
+                    )
                 elif b in ("rvv", "gpu"):
                     impl[b] = False
                 else:
@@ -1056,6 +1066,7 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
     FF = fixed_function_table()
     by_path = {f"crates/{p}": sf for p, sf in files.items()}
     ledger = load_ledger()
+    families = {f["id"]: f for f in load_manifest()["family"]}
     for c in cells:
         op = c.op
         status_missing = None
@@ -1075,9 +1086,13 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
             if c.backend == "x86" and name not in x86_flavours(srcs):
                 kernels.append(f"    Kernel::missing({rust_str(op)}, {backend}, Status::Gap(\"no {name} form of the x86 kernel\")),")
                 continue
-            # The dedicated backend file, else the largest kernel file.
+            # The op's own file where the family names it (`op_dirs`, ranked
+            # first), else the dedicated backend file, else the largest
+            # kernel file.
             ded = [sf for sf in srcs if re.search(rf"/({c.backend}|{c.backend}_impl|x86_impl|neon_impl|armv7|rvv)[./]", "/" + sf.path)]
-            primary = (ded or sorted(srcs, key=lambda sf: -sf.lines) or [None])[0]
+            hint = families.get(c.family, {}).get("op_dirs", {}).get(op.rsplit(".", 1)[-1])
+            own = [sf for sf in srcs[:1] if hint and hint in sf.path]
+            primary = (own or ded or sorted(srcs, key=lambda sf: -sf.lines) or [None])[0]
             source = f"crates/{primary.path}" if primary else (c.sources[0] if c.sources else "")
             used.update(c.sources)
             test = test_path(c.tests[0]) if c.tests else ""
