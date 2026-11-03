@@ -1606,9 +1606,10 @@ struct Solution {
 }
 
 /// The stages that are map work (run inside `process`).
-const MAP_STAGES: [&str; 8] = [
+const MAP_STAGES: [&str; 9] = [
     "map update",
     "point budget",
+    "point free",
     "BA graph",
     "BA solve",
     "window BA",
