@@ -7,8 +7,15 @@
 //! live_map_replay RAW[,RAW...] WIDTH HEIGHT --tag-size METRES
 //!     [--dict 16h5|36h11] [--lens auto|pinhole|fisheye] [--calib-frames N]
 //!     [--frames N] [--intrinsics FILE] [--prior FILE] [--reference LAYOUT.json]
-//!     [--out live.json]
+//!     [--out live.json] [--stage-csv STAGES.csv]
 //! ```
+//!
+//! `--stage-csv FILE` writes the stage times per `process` call, in long
+//! form: `call,frame,stage,ms`, one row per stage that ran in the call
+//! (`frame` is the frame the stage is labelled with: a map step can run for
+//! an earlier frame) and a `total` row with the call's time in `process`.
+//! `window BA` is the whole window step and overlaps the `BA solve` steps of
+//! its run. The output is unchanged.
 //!
 //! `--intrinsics FILE` holds a fixed camera (`fx`, `fy`, `cx`, `cy`, `k`:
 //! four distortion terms, as a live output's `camera` object) and skips the
@@ -53,6 +60,8 @@ struct Args {
     raws: Vec<String>,
     /// CSV of each frame's kept tags and corners (synth studies): frame, id, u0 v0 .. u3 v3.
     tag_log: Option<String>,
+    /// Per-call stage times in long CSV form (see the module docs).
+    stage_csv: Option<String>,
     width: usize,
     height: usize,
     tag_size: f64,
@@ -154,6 +163,7 @@ fn parse() -> Result<Args, BoxError> {
         frames: usize::MAX,
         out: "live_map.json".into(),
         tag_log: None,
+        stage_csv: None,
         // 11x11 windows and 250 tracks pose as many frames as 21x21 and 350
         // on the test video, as close to the offline path, in half the time.
         lk_window: 11,
@@ -186,6 +196,7 @@ fn parse() -> Result<Args, BoxError> {
             "--prior" => args.prior = Some(value),
             "--out" => args.out = value,
             "--tag-log" => args.tag_log = Some(value),
+            "--stage-csv" => args.stage_csv = Some(value),
             "--lk-window" => args.lk_window = value.parse()?,
             "--lk-levels" => args.lk_levels = value.parse()?,
             "--tracks" => args.target_tracks = value.parse()?,
@@ -595,6 +606,14 @@ fn run(args: Args) -> Result<(), BoxError> {
         Some(path) => Some(std::io::BufWriter::new(File::create(path)?)),
         None => None,
     };
+    let mut stage_csv = match &args.stage_csv {
+        Some(path) => {
+            let mut csv = std::io::BufWriter::new(File::create(path)?);
+            writeln!(csv, "call,frame,stage,ms")?;
+            Some(csv)
+        }
+        None => None,
+    };
     // Tags are the mapper's own detections, or none (an empty detector output).
     let no_tags = TrackedTagOutput::default();
     while frame < args.frames && reader.next(&mut pixels) {
@@ -681,6 +700,12 @@ fn run(args: Args) -> Result<(), BoxError> {
         let aligned = output.alignment.aligned;
         let estimate = output.pose;
         frame_ms.push(output.total_ms);
+        if let Some(csv) = stage_csv.as_mut() {
+            for ((name, ms), stage_frame) in output.stage_ms.iter().zip(output.stage_frames) {
+                writeln!(csv, "{frame},{stage_frame},{name},{ms:.4}")?;
+            }
+            writeln!(csv, "{frame},{mapped},total,{:.4}", output.total_ms)?;
+        }
         for ((name, ms), stage_frame) in output.stage_ms.iter().zip(output.stage_frames) {
             stages.record(*stage_frame, name, *ms);
         }
@@ -950,6 +975,10 @@ fn run(args: Args) -> Result<(), BoxError> {
     serde_json::to_writer(&mut out, &args.width)?;
     out.write_all(b"}")?;
     out.flush()?;
+    if let (Some(mut csv), Some(path)) = (stage_csv, &args.stage_csv) {
+        csv.flush()?;
+        eprintln!("wrote {path}");
+    }
     if let (Some(mut log), Some(path)) = (tag_log, &args.tag_log) {
         log.flush()?;
         eprintln!("wrote {path}");
