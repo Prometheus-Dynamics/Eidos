@@ -1,6 +1,6 @@
 # TODO
 
-Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest board runs; updated 2026-11-02 against dev 5a884137.
+Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest board runs; updated 2026-11-02 against dev e0f63e3a.
 
 - **Releases:** the user alone decides when and what blocks one. Nothing here is a release plan. Versions stay on the dev scheme (`1.0.1-dev`).
 - **Boards:** board work gets tested on boards before anything ships, unless the user says otherwise. **Written, untested on board** means the code exists and has passed only under qemu or on another machine.
@@ -14,9 +14,9 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
 |---|---|---|---|
 | `$S/ram2/keyframe_budget.patch` | Patch, measured | Tagless keyframe budget for the K230D | Not landing as it stands. Keeping every tag-seeing keyframe retires only 5% of them on the long input. |
 
-## Open
+## Alpha (Raze)
 
-### Speed on the CM5
+The next release is an alpha for the Raze hardware only (CM5, OV9782), set by the user on 2026-11-02. These items come first. CM5 runs go through the coordinator's board slots. Other boards follow right after it and stay under Open.
 
 - **Tags + live_map + dense at 120 fps on one core**
   - What: the whole vision graph on one A76 core, every frame.
@@ -57,8 +57,6 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
   - Done when: a quiet x86 run and a CM5 run give the `max per tick` of `point budget` and `point free`, and any real over-budget step is split.
   - Blocked by: nothing.
 
-### GPU backend
-
 - **GPU dense on V3D: the offload gate**
   - What: GPU dense as an offload on the CM5. V3D loses every sweep stage to one A76 core, so the gain is vision core freed, not speed.
   - Why: 170-186 ms of vision core a keyframe instead of about 700 ms.
@@ -96,6 +94,52 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
   - Now: on dev, on for every dmabuf frame (f8d0ef8c); the flag goes with the cleanup below. Bit-exact with the CPU's half; v3d16, 700 frames, on against off: vision core 150.6-155.3 / 153.8-154.2 ms, p99 2.64-2.74 / 2.65-2.68 ms, so no measurable cost.
   - Done when: `EIDOS_GPU_FRAME_IMPORT_CHECK` is replaced by a test hook.
   - Blocked by: nothing.
+
+- **Mapper robustness to tag-placement timing**
+  - What: a narrower spread across noise seeds.
+  - Why: sub-0.1 px corner changes swing the mapper's output.
+  - Now, 20 seeds at ec721356 (FP1), median and second-worst:
+
+    | Run | Posed | Error, cm |
+    |---|---|---|
+    | all | 1979, 1979 | 1.782, 1.828 |
+    | off400 | 1769, 1769 | 2.847, 3.15 |
+    | off1200 | 1582, 1581 | 2.101, 2.308 |
+    | t300 | 1250, 1250 | 6.787, 12.34 |
+    | synth | 1564, 1560 | 0.682, 0.761 |
+
+    Not started. Small-tag point sampling is waiting on this.
+  - Done when: the second-worst narrows on these runs without a worse median, and the CHANGELOG records before and after.
+  - Blocked by: nothing.
+
+- **Lone-tag pose ambiguity**
+  - What: a lone tag's pose taking the wrong branch of its two-fold ambiguity.
+  - Why: a wrong branch sends the pose 50 cm or more off.
+  - Now:
+    - On dev: fe385046 fuses a lone small tag with the last pose after a relocalisation. Over 6 seeds, flips 2, 3, 0, 0, 0, 0 → 0 and max 71.9 → 22.4 cm on seed 0.
+    - On dev: the hold of a lone tag under 30 px below 4 points. Over 30 turnaway seeds, wrong-branch commits 78 of 20,216 → 1 of 19,965, worst position 211.2 → 59.6 cm, worst rotation 30.7° → 9.1°; the room is identical.
+    - On dev: a lone tag of any size on fewer than 4 points is held when its pose fits worse than 1.5 px. Without the far-point rule, seed 27 goes from 75.0 to 38.9 cm; with it, nothing changes on these inputs.
+    - All on x86. fe385046 is not timed on the CM5.
+  - Done when: a lone-tag one-point commit that fits its corners well (under 1.5 px) is shown to take the wrong branch on some input, or the item closes.
+  - Blocked by: nothing.
+
+- **Map save/load plus relocalize on the Raze**
+  - What: the closed save/load (a1fa3976) and relocalization after loss (2cfe86a9, 4b5d5dc2), checked on the Raze CM5 with its OV9782 camera: save a map, restart, load, relocalize at the start and after a forced loss.
+  - Why: alpha scope (Raze only). Both landed and pass on recorded input; neither has run on the Raze with live frames.
+  - Now: x86 and recorded input only.
+  - Done when: on the Raze, a saved map reloads and relocalizes at the start and after a forced loss, with timing per frame from `--track-log`.
+  - Blocked by: a coordinator board slot.
+
+- **API dedup and review**
+  - What: rerun the 2026-10-29 public-API audit (`$S/api-audit.md`) and merge duplicates.
+  - Why: frozen-list items 7 and 9. The GPU, RVV and armv7 additions and the new ports came after it.
+  - Now: not rerun since 2026-10-29.
+  - Done when: the audit shows no new duplicates and the application compiles against the result.
+  - Blocked by: nothing.
+
+## Open (after the alpha: RVV, Rockchip, Mali, armv7, K230D and the rest)
+
+### GPU backend
 
 - **GPU flags and dead variants**
   - What: dev reads 22 `EIDOS_*` variables in the dense path. 5 stay (`TRACE`, `TRACE_MS`, `AUDIT`, `TIMELINE`, `THROTTLE`).
@@ -172,34 +216,6 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
 
 ### Mapping
 
-- **Mapper robustness to tag-placement timing**
-  - What: a narrower spread across noise seeds.
-  - Why: sub-0.1 px corner changes swing the mapper's output.
-  - Now, 20 seeds at ec721356 (FP1), median and second-worst:
-
-    | Run | Posed | Error, cm |
-    |---|---|---|
-    | all | 1979, 1979 | 1.782, 1.828 |
-    | off400 | 1769, 1769 | 2.847, 3.15 |
-    | off1200 | 1582, 1581 | 2.101, 2.308 |
-    | t300 | 1250, 1250 | 6.787, 12.34 |
-    | synth | 1564, 1560 | 0.682, 0.761 |
-
-    Not started. Small-tag point sampling is waiting on this.
-  - Done when: the second-worst narrows on these runs without a worse median, and the CHANGELOG records before and after.
-  - Blocked by: nothing.
-
-- **Lone-tag pose ambiguity**
-  - What: a lone tag's pose taking the wrong branch of its two-fold ambiguity.
-  - Why: a wrong branch sends the pose 50 cm or more off.
-  - Now:
-    - On dev: fe385046 fuses a lone small tag with the last pose after a relocalisation. Over 6 seeds, flips 2, 3, 0, 0, 0, 0 → 0 and max 71.9 → 22.4 cm on seed 0.
-    - On dev: the hold of a lone tag under 30 px below 4 points. Over 30 turnaway seeds, wrong-branch commits 78 of 20,216 → 1 of 19,965, worst position 211.2 → 59.6 cm, worst rotation 30.7° → 9.1°; the room is identical.
-    - On dev: a lone tag of any size on fewer than 4 points is held when its pose fits worse than 1.5 px. Without the far-point rule, seed 27 goes from 75.0 to 38.9 cm; with it, nothing changes on these inputs.
-    - All on x86. fe385046 is not timed on the CM5.
-  - Done when: a lone-tag one-point commit that fits its corners well (under 1.5 px) is shown to take the wrong branch on some input, or the item closes.
-  - Blocked by: nothing.
-
 - **K230D RAM fit**
   - What: tags and live_map inside the K230D's memory.
   - Why: about 55 MiB is available to Eidos on a 128 MB system.
@@ -238,15 +254,6 @@ Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest bo
     - Not landed: the tagless keyframe budget.
   - Done when: a session of at least 20 minutes on the K230D stays under budget with a flat RSS slope on revisits.
   - Blocked by: **[board: K230D]** for the curve (`live_map_node_bench --rss-every 1000`). Reducing it further isn't blocked.
-
-### Interfaces
-
-- **API dedup and review**
-  - What: rerun the 2026-10-29 public-API audit (`$S/api-audit.md`) and merge duplicates.
-  - Why: frozen-list items 7 and 9. The GPU, RVV and armv7 additions and the new ports came after it.
-  - Now: not rerun since 2026-10-29.
-  - Done when: the audit shows no new duplicates and the application compiles against the result.
-  - Blocked by: nothing.
 
 ## After the release
 
