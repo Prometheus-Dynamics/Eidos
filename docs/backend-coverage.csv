@@ -587,29 +587,29 @@ color,convert_to_luma,RGBA,R8,converted,portable-simd,covered,
 color,convert_to_luma,RGBA,R8,converted,x86,covered,
 color,convert_to_luma,RGBA,R8,converted,neon,covered,
 color,convert_to_luma,RGBA,R8,converted,rayon,covered,
-color,histogram_color,BG24,BG24,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,BG24,BG24,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,BG24,BG24,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,histogram_color,BG24,BG24,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,BG24,BG24,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,BG24,BG24,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,histogram_color,BG24,BG24,native,rayon,covered,
-color,histogram_color,BGR3,BGR3,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,BGR3,BGR3,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,BGR3,BGR3,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,histogram_color,BGR3,BGR3,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,BGR3,BGR3,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,BGR3,BGR3,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,histogram_color,BGR3,BGR3,native,rayon,covered,
-color,histogram_color,BGRA,BGRA,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,BGRA,BGRA,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,BGRA,BGRA,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,histogram_color,BGRA,BGRA,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,BGRA,BGRA,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,BGRA,BGRA,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,histogram_color,BGRA,BGRA,native,rayon,covered,
-color,histogram_color,RG24,RG24,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,RG24,RG24,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,RG24,RG24,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,histogram_color,RG24,RG24,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,RG24,RG24,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,RG24,RG24,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,histogram_color,RG24,RG24,native,rayon,covered,
-color,histogram_color,RGB3,RGB3,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,RGB3,RGB3,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,RGB3,RGB3,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,histogram_color,RGB3,RGB3,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,RGB3,RGB3,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,RGB3,RGB3,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,histogram_color,RGB3,RGB3,native,rayon,covered,
-color,histogram_color,RGBA,RGBA,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,RGBA,RGBA,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,RGBA,RGBA,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,histogram_color,RGBA,RGBA,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,RGBA,RGBA,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,histogram_color,RGBA,RGBA,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,histogram_color,RGBA,RGBA,native,rayon,covered,
 color,hls_to_rgb,BG24,BG24,native,portable-simd,missing,
 color,hls_to_rgb,BG24,BG24,native,x86,missing,
@@ -923,173 +923,173 @@ color,in_place_channel_swap,RGBA,RGBA,native,portable-simd,covered,
 color,in_place_channel_swap,RGBA,RGBA,native,x86,covered,
 color,in_place_channel_swap,RGBA,RGBA,native,neon,covered,
 color,in_place_channel_swap,RGBA,RGBA,native,rayon,covered,
-color,joint_histogram,BG24,BG24,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,BG24,BG24,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,BG24,BG24,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,joint_histogram,BG24,BG24,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,BG24,BG24,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,BG24,BG24,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,joint_histogram,BG24,BG24,native,rayon,covered,
-color,joint_histogram,BGR3,BGR3,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,BGR3,BGR3,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,BGR3,BGR3,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,joint_histogram,BGR3,BGR3,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,BGR3,BGR3,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,BGR3,BGR3,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,joint_histogram,BGR3,BGR3,native,rayon,covered,
-color,joint_histogram,BGRA,BGRA,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,BGRA,BGRA,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,BGRA,BGRA,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,joint_histogram,BGRA,BGRA,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,BGRA,BGRA,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,BGRA,BGRA,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,joint_histogram,BGRA,BGRA,native,rayon,covered,
-color,joint_histogram,RG24,RG24,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,RG24,RG24,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,RG24,RG24,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,joint_histogram,RG24,RG24,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,RG24,RG24,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,RG24,RG24,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,joint_histogram,RG24,RG24,native,rayon,covered,
-color,joint_histogram,RGB3,RGB3,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,RGB3,RGB3,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,RGB3,RGB3,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,joint_histogram,RGB3,RGB3,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,RGB3,RGB3,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,RGB3,RGB3,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,joint_histogram,RGB3,RGB3,native,rayon,covered,
-color,joint_histogram,RGBA,RGBA,native,portable-simd,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,RGBA,RGBA,native,x86,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,RGBA,RGBA,native,neon,inapplicable,each pixel increments a data-dependent bin; needs scatter with conflict detection
+color,joint_histogram,RGBA,RGBA,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,RGBA,RGBA,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,joint_histogram,RGBA,RGBA,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,joint_histogram,RGBA,RGBA,native,rayon,covered,
 color,lab_to_rgb,BG24,BG24,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,BG24,native,x86,covered,
-color,lab_to_rgb,BG24,BG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BG24,BG24,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BG24,BG24,native,rayon,covered,
 color,lab_to_rgb,BG24,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,BGR3,converted,x86,covered,
-color,lab_to_rgb,BG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BG24,BGR3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BG24,BGR3,converted,rayon,covered,
 color,lab_to_rgb,BG24,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,BGRA,converted,x86,covered,
-color,lab_to_rgb,BG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BG24,BGRA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BG24,BGRA,converted,rayon,covered,
 color,lab_to_rgb,BG24,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,RG24,converted,x86,covered,
-color,lab_to_rgb,BG24,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BG24,RG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BG24,RG24,converted,rayon,covered,
 color,lab_to_rgb,BG24,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,RGB3,converted,x86,covered,
-color,lab_to_rgb,BG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BG24,RGB3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BG24,RGB3,converted,rayon,covered,
 color,lab_to_rgb,BG24,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BG24,RGBA,converted,x86,covered,
-color,lab_to_rgb,BG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BG24,RGBA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BG24,RGBA,converted,rayon,covered,
 color,lab_to_rgb,BGR3,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,BG24,converted,x86,covered,
-color,lab_to_rgb,BGR3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGR3,BG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGR3,BG24,converted,rayon,covered,
 color,lab_to_rgb,BGR3,BGR3,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,BGR3,native,x86,covered,
-color,lab_to_rgb,BGR3,BGR3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGR3,BGR3,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGR3,BGR3,native,rayon,covered,
 color,lab_to_rgb,BGR3,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,BGRA,converted,x86,covered,
-color,lab_to_rgb,BGR3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGR3,BGRA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGR3,BGRA,converted,rayon,covered,
 color,lab_to_rgb,BGR3,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,RG24,converted,x86,covered,
-color,lab_to_rgb,BGR3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGR3,RG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGR3,RG24,converted,rayon,covered,
 color,lab_to_rgb,BGR3,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,RGB3,converted,x86,covered,
-color,lab_to_rgb,BGR3,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGR3,RGB3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGR3,RGB3,converted,rayon,covered,
 color,lab_to_rgb,BGR3,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGR3,RGBA,converted,x86,covered,
-color,lab_to_rgb,BGR3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGR3,RGBA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGR3,RGBA,converted,rayon,covered,
 color,lab_to_rgb,BGRA,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,BG24,converted,x86,covered,
-color,lab_to_rgb,BGRA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGRA,BG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGRA,BG24,converted,rayon,covered,
 color,lab_to_rgb,BGRA,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,BGR3,converted,x86,covered,
-color,lab_to_rgb,BGRA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGRA,BGR3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGRA,BGR3,converted,rayon,covered,
 color,lab_to_rgb,BGRA,BGRA,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,BGRA,native,x86,covered,
-color,lab_to_rgb,BGRA,BGRA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGRA,BGRA,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGRA,BGRA,native,rayon,covered,
 color,lab_to_rgb,BGRA,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,RG24,converted,x86,covered,
-color,lab_to_rgb,BGRA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGRA,RG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGRA,RG24,converted,rayon,covered,
 color,lab_to_rgb,BGRA,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,RGB3,converted,x86,covered,
-color,lab_to_rgb,BGRA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGRA,RGB3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGRA,RGB3,converted,rayon,covered,
 color,lab_to_rgb,BGRA,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,BGRA,RGBA,converted,x86,covered,
-color,lab_to_rgb,BGRA,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,BGRA,RGBA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,BGRA,RGBA,converted,rayon,covered,
 color,lab_to_rgb,RG24,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,BG24,converted,x86,covered,
-color,lab_to_rgb,RG24,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RG24,BG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RG24,BG24,converted,rayon,covered,
 color,lab_to_rgb,RG24,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,BGR3,converted,x86,covered,
-color,lab_to_rgb,RG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RG24,BGR3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RG24,BGR3,converted,rayon,covered,
 color,lab_to_rgb,RG24,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,BGRA,converted,x86,covered,
-color,lab_to_rgb,RG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RG24,BGRA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RG24,BGRA,converted,rayon,covered,
 color,lab_to_rgb,RG24,RG24,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,RG24,native,x86,covered,
-color,lab_to_rgb,RG24,RG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RG24,RG24,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RG24,RG24,native,rayon,covered,
 color,lab_to_rgb,RG24,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,RGB3,converted,x86,covered,
-color,lab_to_rgb,RG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RG24,RGB3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RG24,RGB3,converted,rayon,covered,
 color,lab_to_rgb,RG24,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RG24,RGBA,converted,x86,covered,
-color,lab_to_rgb,RG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RG24,RGBA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RG24,RGBA,converted,rayon,covered,
 color,lab_to_rgb,RGB3,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,BG24,converted,x86,covered,
-color,lab_to_rgb,RGB3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGB3,BG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGB3,BG24,converted,rayon,covered,
 color,lab_to_rgb,RGB3,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,BGR3,converted,x86,covered,
-color,lab_to_rgb,RGB3,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGB3,BGR3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGB3,BGR3,converted,rayon,covered,
 color,lab_to_rgb,RGB3,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,BGRA,converted,x86,covered,
-color,lab_to_rgb,RGB3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGB3,BGRA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGB3,BGRA,converted,rayon,covered,
 color,lab_to_rgb,RGB3,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,RG24,converted,x86,covered,
-color,lab_to_rgb,RGB3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGB3,RG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGB3,RG24,converted,rayon,covered,
 color,lab_to_rgb,RGB3,RGB3,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,RGB3,native,x86,covered,
-color,lab_to_rgb,RGB3,RGB3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGB3,RGB3,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGB3,RGB3,native,rayon,covered,
 color,lab_to_rgb,RGB3,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGB3,RGBA,converted,x86,covered,
-color,lab_to_rgb,RGB3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGB3,RGBA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGB3,RGBA,converted,rayon,covered,
 color,lab_to_rgb,RGBA,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,BG24,converted,x86,covered,
-color,lab_to_rgb,RGBA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGBA,BG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGBA,BG24,converted,rayon,covered,
 color,lab_to_rgb,RGBA,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,BGR3,converted,x86,covered,
-color,lab_to_rgb,RGBA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGBA,BGR3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGBA,BGR3,converted,rayon,covered,
 color,lab_to_rgb,RGBA,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,BGRA,converted,x86,covered,
-color,lab_to_rgb,RGBA,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGBA,BGRA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGBA,BGRA,converted,rayon,covered,
 color,lab_to_rgb,RGBA,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,RG24,converted,x86,covered,
-color,lab_to_rgb,RGBA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGBA,RG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGBA,RG24,converted,rayon,covered,
 color,lab_to_rgb,RGBA,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,RGB3,converted,x86,covered,
-color,lab_to_rgb,RGBA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGBA,RGB3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGBA,RGB3,converted,rayon,covered,
 color,lab_to_rgb,RGBA,RGBA,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,RGBA,RGBA,native,x86,covered,
-color,lab_to_rgb,RGBA,RGBA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,lab_to_rgb,RGBA,RGBA,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,lab_to_rgb,RGBA,RGBA,native,rayon,covered,
 color,luv_to_rgb,BG24,BG24,native,portable-simd,missing,
 color,luv_to_rgb,BG24,BG24,native,x86,missing,
@@ -1235,29 +1235,29 @@ color,luv_to_rgb,RGBA,RGBA,native,portable-simd,missing,
 color,luv_to_rgb,RGBA,RGBA,native,x86,missing,
 color,luv_to_rgb,RGBA,RGBA,native,neon,missing,
 color,luv_to_rgb,RGBA,RGBA,native,rayon,covered,
-color,measure_color_percentiles,BG24,BG24,native,portable-simd,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,BG24,BG24,native,x86,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,BG24,BG24,native,neon,inapplicable,percentiles come from a data-dependent histogram scatter
+color,measure_color_percentiles,BG24,BG24,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,BG24,BG24,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,BG24,BG24,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,measure_color_percentiles,BG24,BG24,native,rayon,covered,
-color,measure_color_percentiles,BGR3,BGR3,native,portable-simd,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,BGR3,BGR3,native,x86,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,BGR3,BGR3,native,neon,inapplicable,percentiles come from a data-dependent histogram scatter
+color,measure_color_percentiles,BGR3,BGR3,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,BGR3,BGR3,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,BGR3,BGR3,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,measure_color_percentiles,BGR3,BGR3,native,rayon,covered,
-color,measure_color_percentiles,BGRA,BGRA,native,portable-simd,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,BGRA,BGRA,native,x86,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,BGRA,BGRA,native,neon,inapplicable,percentiles come from a data-dependent histogram scatter
+color,measure_color_percentiles,BGRA,BGRA,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,BGRA,BGRA,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,BGRA,BGRA,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,measure_color_percentiles,BGRA,BGRA,native,rayon,covered,
-color,measure_color_percentiles,RG24,RG24,native,portable-simd,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,RG24,RG24,native,x86,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,RG24,RG24,native,neon,inapplicable,percentiles come from a data-dependent histogram scatter
+color,measure_color_percentiles,RG24,RG24,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,RG24,RG24,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,RG24,RG24,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,measure_color_percentiles,RG24,RG24,native,rayon,covered,
-color,measure_color_percentiles,RGB3,RGB3,native,portable-simd,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,RGB3,RGB3,native,x86,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,RGB3,RGB3,native,neon,inapplicable,percentiles come from a data-dependent histogram scatter
+color,measure_color_percentiles,RGB3,RGB3,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,RGB3,RGB3,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,RGB3,RGB3,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,measure_color_percentiles,RGB3,RGB3,native,rayon,covered,
-color,measure_color_percentiles,RGBA,RGBA,native,portable-simd,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,RGBA,RGBA,native,x86,inapplicable,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,RGBA,RGBA,native,neon,inapplicable,percentiles come from a data-dependent histogram scatter
+color,measure_color_percentiles,RGBA,RGBA,native,portable-simd,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,RGBA,RGBA,native,x86,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
+color,measure_color_percentiles,RGBA,RGBA,native,neon,missing,"no kernel yet: split the counts over 4-8 sub-histograms so neighbouring pixels never hit one bin, then merge them with vector adds"
 color,measure_color_percentiles,RGBA,RGBA,native,rayon,covered,
 color,measure_color_stats,BG24,BG24,native,portable-simd,covered,
 color,measure_color_stats,BG24,BG24,native,x86,covered,
@@ -1581,147 +1581,147 @@ color,rgb_to_hsv,RGBA,RGBA,native,neon,covered,
 color,rgb_to_hsv,RGBA,RGBA,native,rayon,covered,
 color,rgb_to_lab,BG24,BG24,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,BG24,native,x86,covered,
-color,rgb_to_lab,BG24,BG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BG24,BG24,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BG24,BG24,native,rayon,covered,
 color,rgb_to_lab,BG24,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,BGR3,converted,x86,covered,
-color,rgb_to_lab,BG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BG24,BGR3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BG24,BGR3,converted,rayon,covered,
 color,rgb_to_lab,BG24,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,BGRA,converted,x86,covered,
-color,rgb_to_lab,BG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BG24,BGRA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BG24,BGRA,converted,rayon,covered,
 color,rgb_to_lab,BG24,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,RG24,converted,x86,covered,
-color,rgb_to_lab,BG24,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BG24,RG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BG24,RG24,converted,rayon,covered,
 color,rgb_to_lab,BG24,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,RGB3,converted,x86,covered,
-color,rgb_to_lab,BG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BG24,RGB3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BG24,RGB3,converted,rayon,covered,
 color,rgb_to_lab,BG24,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BG24,RGBA,converted,x86,covered,
-color,rgb_to_lab,BG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BG24,RGBA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BG24,RGBA,converted,rayon,covered,
 color,rgb_to_lab,BGR3,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,BG24,converted,x86,covered,
-color,rgb_to_lab,BGR3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGR3,BG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGR3,BG24,converted,rayon,covered,
 color,rgb_to_lab,BGR3,BGR3,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,BGR3,native,x86,covered,
-color,rgb_to_lab,BGR3,BGR3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGR3,BGR3,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGR3,BGR3,native,rayon,covered,
 color,rgb_to_lab,BGR3,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,BGRA,converted,x86,covered,
-color,rgb_to_lab,BGR3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGR3,BGRA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGR3,BGRA,converted,rayon,covered,
 color,rgb_to_lab,BGR3,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,RG24,converted,x86,covered,
-color,rgb_to_lab,BGR3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGR3,RG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGR3,RG24,converted,rayon,covered,
 color,rgb_to_lab,BGR3,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,RGB3,converted,x86,covered,
-color,rgb_to_lab,BGR3,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGR3,RGB3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGR3,RGB3,converted,rayon,covered,
 color,rgb_to_lab,BGR3,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGR3,RGBA,converted,x86,covered,
-color,rgb_to_lab,BGR3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGR3,RGBA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGR3,RGBA,converted,rayon,covered,
 color,rgb_to_lab,BGRA,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,BG24,converted,x86,covered,
-color,rgb_to_lab,BGRA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGRA,BG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGRA,BG24,converted,rayon,covered,
 color,rgb_to_lab,BGRA,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,BGR3,converted,x86,covered,
-color,rgb_to_lab,BGRA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGRA,BGR3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGRA,BGR3,converted,rayon,covered,
 color,rgb_to_lab,BGRA,BGRA,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,BGRA,native,x86,covered,
-color,rgb_to_lab,BGRA,BGRA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGRA,BGRA,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGRA,BGRA,native,rayon,covered,
 color,rgb_to_lab,BGRA,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,RG24,converted,x86,covered,
-color,rgb_to_lab,BGRA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGRA,RG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGRA,RG24,converted,rayon,covered,
 color,rgb_to_lab,BGRA,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,RGB3,converted,x86,covered,
-color,rgb_to_lab,BGRA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGRA,RGB3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGRA,RGB3,converted,rayon,covered,
 color,rgb_to_lab,BGRA,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,BGRA,RGBA,converted,x86,covered,
-color,rgb_to_lab,BGRA,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,BGRA,RGBA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,BGRA,RGBA,converted,rayon,covered,
 color,rgb_to_lab,RG24,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,BG24,converted,x86,covered,
-color,rgb_to_lab,RG24,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RG24,BG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RG24,BG24,converted,rayon,covered,
 color,rgb_to_lab,RG24,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,BGR3,converted,x86,covered,
-color,rgb_to_lab,RG24,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RG24,BGR3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RG24,BGR3,converted,rayon,covered,
 color,rgb_to_lab,RG24,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,BGRA,converted,x86,covered,
-color,rgb_to_lab,RG24,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RG24,BGRA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RG24,BGRA,converted,rayon,covered,
 color,rgb_to_lab,RG24,RG24,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,RG24,native,x86,covered,
-color,rgb_to_lab,RG24,RG24,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RG24,RG24,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RG24,RG24,native,rayon,covered,
 color,rgb_to_lab,RG24,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,RGB3,converted,x86,covered,
-color,rgb_to_lab,RG24,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RG24,RGB3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RG24,RGB3,converted,rayon,covered,
 color,rgb_to_lab,RG24,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RG24,RGBA,converted,x86,covered,
-color,rgb_to_lab,RG24,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RG24,RGBA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RG24,RGBA,converted,rayon,covered,
 color,rgb_to_lab,RGB3,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,BG24,converted,x86,covered,
-color,rgb_to_lab,RGB3,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGB3,BG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGB3,BG24,converted,rayon,covered,
 color,rgb_to_lab,RGB3,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,BGR3,converted,x86,covered,
-color,rgb_to_lab,RGB3,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGB3,BGR3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGB3,BGR3,converted,rayon,covered,
 color,rgb_to_lab,RGB3,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,BGRA,converted,x86,covered,
-color,rgb_to_lab,RGB3,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGB3,BGRA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGB3,BGRA,converted,rayon,covered,
 color,rgb_to_lab,RGB3,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,RG24,converted,x86,covered,
-color,rgb_to_lab,RGB3,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGB3,RG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGB3,RG24,converted,rayon,covered,
 color,rgb_to_lab,RGB3,RGB3,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,RGB3,native,x86,covered,
-color,rgb_to_lab,RGB3,RGB3,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGB3,RGB3,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGB3,RGB3,native,rayon,covered,
 color,rgb_to_lab,RGB3,RGBA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGB3,RGBA,converted,x86,covered,
-color,rgb_to_lab,RGB3,RGBA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGB3,RGBA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGB3,RGBA,converted,rayon,covered,
 color,rgb_to_lab,RGBA,BG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,BG24,converted,x86,covered,
-color,rgb_to_lab,RGBA,BG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGBA,BG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGBA,BG24,converted,rayon,covered,
 color,rgb_to_lab,RGBA,BGR3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,BGR3,converted,x86,covered,
-color,rgb_to_lab,RGBA,BGR3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGBA,BGR3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGBA,BGR3,converted,rayon,covered,
 color,rgb_to_lab,RGBA,BGRA,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,BGRA,converted,x86,covered,
-color,rgb_to_lab,RGBA,BGRA,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGBA,BGRA,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGBA,BGRA,converted,rayon,covered,
 color,rgb_to_lab,RGBA,RG24,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,RG24,converted,x86,covered,
-color,rgb_to_lab,RGBA,RG24,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGBA,RG24,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGBA,RG24,converted,rayon,covered,
 color,rgb_to_lab,RGBA,RGB3,converted,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,RGB3,converted,x86,covered,
-color,rgb_to_lab,RGBA,RGB3,converted,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGBA,RGB3,converted,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGBA,RGB3,converted,rayon,covered,
 color,rgb_to_lab,RGBA,RGBA,native,portable-simd,inapplicable,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,rgb_to_lab,RGBA,RGBA,native,x86,covered,
-color,rgb_to_lab,RGBA,RGBA,native,neon,inapplicable,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
+color,rgb_to_lab,RGBA,RGBA,native,neon,missing,"no kernel yet: the cube root and gamma as tbl lookups or a polynomial in lanes, then time it on the A76"
 color,rgb_to_lab,RGBA,RGBA,native,rayon,covered,
 color,rgb_to_luv,BG24,BG24,native,portable-simd,missing,
 color,rgb_to_luv,BG24,BG24,native,x86,missing,
@@ -2603,37 +2603,37 @@ color,yuv_to_rgb,YUYV,RGBA,converted,portable-simd,missing,
 color,yuv_to_rgb,YUYV,RGBA,converted,x86,missing,
 color,yuv_to_rgb,YUYV,RGBA,converted,neon,missing,
 color,yuv_to_rgb,YUYV,RGBA,converted,rayon,covered,
-contour,connected_component_boundaries,GREY,GREY,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_boundaries,GREY,GREY,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_boundaries,GREY,GREY,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,connected_component_boundaries,GREY,GREY,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,connected_component_boundaries,GREY,GREY,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,connected_component_boundaries,GREY,GREY,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,connected_component_boundaries,GREY,GREY,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,connected_component_boundaries,R8,R8,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_boundaries,R8,R8,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_boundaries,R8,R8,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,connected_component_boundaries,R8,R8,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,connected_component_boundaries,R8,R8,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,connected_component_boundaries,R8,R8,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,connected_component_boundaries,R8,R8,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,connected_component_external_boundaries,GREY,GREY,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_external_boundaries,GREY,GREY,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_external_boundaries,GREY,GREY,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,connected_component_external_boundaries,GREY,GREY,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,connected_component_external_boundaries,GREY,GREY,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,connected_component_external_boundaries,GREY,GREY,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,connected_component_external_boundaries,GREY,GREY,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,connected_component_external_boundaries,R8,R8,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_external_boundaries,R8,R8,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_external_boundaries,R8,R8,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,connected_component_external_boundaries,R8,R8,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,connected_component_external_boundaries,R8,R8,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,connected_component_external_boundaries,R8,R8,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,connected_component_external_boundaries,R8,R8,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,link_runs_ccomp_boundaries,GREY,GREY,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_ccomp_boundaries,GREY,GREY,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_ccomp_boundaries,GREY,GREY,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,link_runs_ccomp_boundaries,GREY,GREY,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,link_runs_ccomp_boundaries,GREY,GREY,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,link_runs_ccomp_boundaries,GREY,GREY,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,link_runs_ccomp_boundaries,GREY,GREY,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,link_runs_ccomp_boundaries,R8,R8,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_ccomp_boundaries,R8,R8,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_ccomp_boundaries,R8,R8,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,link_runs_ccomp_boundaries,R8,R8,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,link_runs_ccomp_boundaries,R8,R8,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,link_runs_ccomp_boundaries,R8,R8,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,link_runs_ccomp_boundaries,R8,R8,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,link_runs_external_boundaries,GREY,GREY,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_external_boundaries,GREY,GREY,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_external_boundaries,GREY,GREY,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,link_runs_external_boundaries,GREY,GREY,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,link_runs_external_boundaries,GREY,GREY,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,link_runs_external_boundaries,GREY,GREY,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,link_runs_external_boundaries,GREY,GREY,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,link_runs_external_boundaries,R8,R8,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_external_boundaries,R8,R8,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_external_boundaries,R8,R8,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,link_runs_external_boundaries,R8,R8,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,link_runs_external_boundaries,R8,R8,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,link_runs_external_boundaries,R8,R8,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,link_runs_external_boundaries,R8,R8,native,rayon,inapplicable,border following and run linking over a shared visited or label map
 contour,raster_boundary_scan,GREY,GREY,native,portable-simd,covered,
 contour,raster_boundary_scan,GREY,GREY,native,x86,covered,
@@ -2643,29 +2643,29 @@ contour,raster_boundary_scan,R8,R8,native,portable-simd,covered,
 contour,raster_boundary_scan,R8,R8,native,x86,covered,
 contour,raster_boundary_scan,R8,R8,native,neon,covered,
 contour,raster_boundary_scan,R8,R8,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,suzuki_abe_ccomp_border_following,GREY,GREY,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following,GREY,GREY,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following,GREY,GREY,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_ccomp_border_following,GREY,GREY,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_ccomp_border_following,GREY,GREY,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_ccomp_border_following,GREY,GREY,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,suzuki_abe_ccomp_border_following,GREY,GREY,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,suzuki_abe_ccomp_border_following,R8,R8,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following,R8,R8,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following,R8,R8,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_ccomp_border_following,R8,R8,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_ccomp_border_following,R8,R8,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_ccomp_border_following,R8,R8,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,suzuki_abe_ccomp_border_following,R8,R8,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,suzuki_abe_ccomp_border_following_release_scratch,GREY,GREY,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following_release_scratch,GREY,GREY,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following_release_scratch,GREY,GREY,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_ccomp_border_following_release_scratch,GREY,GREY,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_ccomp_border_following_release_scratch,GREY,GREY,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_ccomp_border_following_release_scratch,GREY,GREY,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,suzuki_abe_ccomp_border_following_release_scratch,GREY,GREY,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,suzuki_abe_ccomp_border_following_release_scratch,R8,R8,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following_release_scratch,R8,R8,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following_release_scratch,R8,R8,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_ccomp_border_following_release_scratch,R8,R8,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_ccomp_border_following_release_scratch,R8,R8,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_ccomp_border_following_release_scratch,R8,R8,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,suzuki_abe_ccomp_border_following_release_scratch,R8,R8,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,suzuki_abe_external_border_following,GREY,GREY,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_external_border_following,GREY,GREY,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_external_border_following,GREY,GREY,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_external_border_following,GREY,GREY,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_external_border_following,GREY,GREY,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_external_border_following,GREY,GREY,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,suzuki_abe_external_border_following,GREY,GREY,native,rayon,inapplicable,border following and run linking over a shared visited or label map
-contour,suzuki_abe_external_border_following,R8,R8,native,portable-simd,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_external_border_following,R8,R8,native,x86,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_external_border_following,R8,R8,native,neon,inapplicable,border following and run linking over a shared visited or label map; each step depends on the previous one
+contour,suzuki_abe_external_border_following,R8,R8,native,portable-simd,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_external_border_following,R8,R8,native,x86,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
+contour,suzuki_abe_external_border_following,R8,R8,native,neon,missing,"no kernel yet: row runs by byte mask and ctz (as motion summary/runs.rs), and neighbour codes for the border steps computed a row of lanes at a time"
 contour,suzuki_abe_external_border_following,R8,R8,native,rayon,inapplicable,border following and run linking over a shared visited or label map
 detectors,aruco_mask_prep,BG24,R8,derived-luma,portable-simd,inapplicable,composition of aruco and mask pipelines; pixel work is covered in the crates it calls
 detectors,aruco_mask_prep,BG24,R8,derived-luma,x86,inapplicable,composition of aruco and mask pipelines; pixel work is covered in the crates it calls
@@ -5763,13 +5763,13 @@ mask,apply_sparse,R8,R8,native,portable-simd,covered,
 mask,apply_sparse,R8,R8,native,x86,covered,
 mask,apply_sparse,R8,R8,native,neon,covered,
 mask,apply_sparse,R8,R8,native,rayon,covered,
-mask,clear_border,GREY,GREY,native,portable-simd,inapplicable,in-place scanline flood from the border; visit order follows connectivity
-mask,clear_border,GREY,GREY,native,x86,inapplicable,in-place scanline flood from the border; visit order follows connectivity
-mask,clear_border,GREY,GREY,native,neon,inapplicable,in-place scanline flood from the border; visit order follows connectivity
+mask,clear_border,GREY,GREY,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,clear_border,GREY,GREY,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,clear_border,GREY,GREY,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,clear_border,GREY,GREY,native,rayon,inapplicable,in-place scanline flood from the border; visit order follows connectivity
-mask,clear_border,R8,R8,native,portable-simd,inapplicable,in-place scanline flood from the border; visit order follows connectivity
-mask,clear_border,R8,R8,native,x86,inapplicable,in-place scanline flood from the border; visit order follows connectivity
-mask,clear_border,R8,R8,native,neon,inapplicable,in-place scanline flood from the border; visit order follows connectivity
+mask,clear_border,R8,R8,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,clear_border,R8,R8,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,clear_border,R8,R8,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,clear_border,R8,R8,native,rayon,inapplicable,in-place scanline flood from the border; visit order follows connectivity
 mask,combine,GREY,GREY,native,portable-simd,inapplicable,measured slower on wide (Ryzen 9 5900X): the combine rows ran 0.83-0.91x of the eidos-frame word rows (2160x2880)
 mask,combine,GREY,GREY,native,x86,covered,
@@ -5787,43 +5787,43 @@ mask,combine,R8,R8,native,portable-simd,inapplicable,measured slower on wide (Ry
 mask,combine,R8,R8,native,x86,covered,
 mask,combine,R8,R8,native,neon,covered,
 mask,combine,R8,R8,native,rayon,covered,
-mask,component_stats_block2x2_run_length,GREY,GREY,native,portable-simd,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_block2x2_run_length,GREY,GREY,native,x86,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_block2x2_run_length,GREY,GREY,native,neon,inapplicable,union-find run labeling with label merges across rows
+mask,component_stats_block2x2_run_length,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_block2x2_run_length,GREY,GREY,native,x86,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_block2x2_run_length,GREY,GREY,native,neon,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
 mask,component_stats_block2x2_run_length,GREY,GREY,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_block2x2_run_length,R8,R8,native,portable-simd,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_block2x2_run_length,R8,R8,native,x86,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_block2x2_run_length,R8,R8,native,neon,inapplicable,union-find run labeling with label merges across rows
+mask,component_stats_block2x2_run_length,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_block2x2_run_length,R8,R8,native,x86,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_block2x2_run_length,R8,R8,native,neon,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
 mask,component_stats_block2x2_run_length,R8,R8,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_quad_like_candidates,GREY,GREY,native,portable-simd,inapplicable,union-find run labeling with label merges across rows
+mask,component_stats_quad_like_candidates,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
 mask,component_stats_quad_like_candidates,GREY,GREY,native,x86,covered,
 mask,component_stats_quad_like_candidates,GREY,GREY,native,neon,covered,
 mask,component_stats_quad_like_candidates,GREY,GREY,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_quad_like_candidates,R8,R8,native,portable-simd,inapplicable,union-find run labeling with label merges across rows
+mask,component_stats_quad_like_candidates,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
 mask,component_stats_quad_like_candidates,R8,R8,native,x86,covered,
 mask,component_stats_quad_like_candidates,R8,R8,native,neon,covered,
 mask,component_stats_quad_like_candidates,R8,R8,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_run_length,GREY,GREY,native,portable-simd,inapplicable,union-find run labeling with label merges across rows
+mask,component_stats_run_length,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
 mask,component_stats_run_length,GREY,GREY,native,x86,covered,
 mask,component_stats_run_length,GREY,GREY,native,neon,covered,
 mask,component_stats_run_length,GREY,GREY,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_run_length,R8,R8,native,portable-simd,inapplicable,union-find run labeling with label merges across rows
+mask,component_stats_run_length,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
 mask,component_stats_run_length,R8,R8,native,x86,covered,
 mask,component_stats_run_length,R8,R8,native,neon,covered,
 mask,component_stats_run_length,R8,R8,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_run_length_release_workspace,GREY,GREY,native,portable-simd,inapplicable,union-find run labeling with label merges across rows
+mask,component_stats_run_length_release_workspace,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
 mask,component_stats_run_length_release_workspace,GREY,GREY,native,x86,covered,
 mask,component_stats_run_length_release_workspace,GREY,GREY,native,neon,covered,
 mask,component_stats_run_length_release_workspace,GREY,GREY,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_run_length_release_workspace,R8,R8,native,portable-simd,inapplicable,union-find run labeling with label merges across rows
+mask,component_stats_run_length_release_workspace,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
 mask,component_stats_run_length_release_workspace,R8,R8,native,x86,covered,
 mask,component_stats_run_length_release_workspace,R8,R8,native,neon,covered,
 mask,component_stats_run_length_release_workspace,R8,R8,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,connected_components,GREY,GREY,native,portable-simd,inapplicable,union-find run labeling with label merges across rows
+mask,connected_components,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
 mask,connected_components,GREY,GREY,native,x86,covered,
 mask,connected_components,GREY,GREY,native,neon,covered,
 mask,connected_components,GREY,GREY,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,connected_components,R8,R8,native,portable-simd,inapplicable,union-find run labeling with label merges across rows
+mask,connected_components,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
 mask,connected_components,R8,R8,native,x86,covered,
 mask,connected_components,R8,R8,native,neon,covered,
 mask,connected_components,R8,R8,native,rayon,inapplicable,union-find run labeling with label merges across rows
@@ -5835,45 +5835,45 @@ mask,copy,R8,R8,native,portable-simd,inapplicable,whole-row copy through the pla
 mask,copy,R8,R8,native,x86,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 mask,copy,R8,R8,native,neon,inapplicable,whole-row copy through the platform memcpy which is already vectorized
 mask,copy,R8,R8,native,rayon,covered,
-mask,distance_transform,GREY,GREY,native,portable-simd,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform,GREY,GREY,native,x86,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform,GREY,GREY,native,neon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform,GREY,GREY,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform,GREY,GREY,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform,GREY,GREY,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform,GREY,GREY,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform,R8,R8,native,portable-simd,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform,R8,R8,native,x86,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform,R8,R8,native,neon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform,R8,R8,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform,R8,R8,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform,R8,R8,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform,R8,R8,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_chessboard,GREY,GREY,native,portable-simd,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_chessboard,GREY,GREY,native,x86,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_chessboard,GREY,GREY,native,neon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_chessboard,GREY,GREY,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_chessboard,GREY,GREY,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_chessboard,GREY,GREY,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform_chessboard,GREY,GREY,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_chessboard,R8,R8,native,portable-simd,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_chessboard,R8,R8,native,x86,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_chessboard,R8,R8,native,neon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_chessboard,R8,R8,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_chessboard,R8,R8,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_chessboard,R8,R8,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform_chessboard,R8,R8,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_cityblock,GREY,GREY,native,portable-simd,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_cityblock,GREY,GREY,native,x86,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_cityblock,GREY,GREY,native,neon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_cityblock,GREY,GREY,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_cityblock,GREY,GREY,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_cityblock,GREY,GREY,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform_cityblock,GREY,GREY,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_cityblock,R8,R8,native,portable-simd,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_cityblock,R8,R8,native,x86,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_cityblock,R8,R8,native,neon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
+mask,distance_transform_cityblock,R8,R8,native,portable-simd,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_cityblock,R8,R8,native,x86,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
+mask,distance_transform_cityblock,R8,R8,native,neon,missing,no kernel yet: the pass against the row above is lane-parallel across the row; only the in-row sweep is serial
 mask,distance_transform_cityblock,R8,R8,native,rayon,inapplicable,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_l2,GREY,GREY,native,portable-simd,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_l2,GREY,GREY,native,x86,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_l2,GREY,GREY,native,neon,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,distance_transform_l2,GREY,GREY,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_l2,GREY,GREY,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_l2,GREY,GREY,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,distance_transform_l2,GREY,GREY,native,rayon,covered,
-mask,distance_transform_l2,R8,R8,native,portable-simd,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_l2,R8,R8,native,x86,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_l2,R8,R8,native,neon,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,distance_transform_l2,R8,R8,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_l2,R8,R8,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_l2,R8,R8,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,distance_transform_l2,R8,R8,native,rayon,covered,
-mask,distance_transform_signed_l2_bias128,GREY,GREY,native,portable-simd,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_signed_l2_bias128,GREY,GREY,native,x86,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_signed_l2_bias128,GREY,GREY,native,neon,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,distance_transform_signed_l2_bias128,GREY,GREY,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_signed_l2_bias128,GREY,GREY,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_signed_l2_bias128,GREY,GREY,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,distance_transform_signed_l2_bias128,GREY,GREY,native,rayon,covered,
-mask,distance_transform_signed_l2_bias128,R8,R8,native,portable-simd,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_signed_l2_bias128,R8,R8,native,x86,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_signed_l2_bias128,R8,R8,native,neon,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,distance_transform_signed_l2_bias128,R8,R8,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_signed_l2_bias128,R8,R8,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,distance_transform_signed_l2_bias128,R8,R8,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,distance_transform_signed_l2_bias128,R8,R8,native,rayon,covered,
 mask,downscale,GREY,GREY,native,portable-simd,covered,
 mask,downscale,GREY,GREY,native,x86,covered,
@@ -5907,93 +5907,93 @@ mask,filter_majority,R8,R8,native,portable-simd,covered,
 mask,filter_majority,R8,R8,native,x86,covered,
 mask,filter_majority,R8,R8,native,neon,covered,
 mask,filter_majority,R8,R8,native,rayon,covered,
-mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BG24,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BG24,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BGR3,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BGR3,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BGRA,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,BGRA,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,GREY,GREY,native,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,GREY,GREY,native,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,GREY,GREY,native,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,GREY,GREY,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,GREY,GREY,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,GREY,GREY,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,GREY,GREY,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,GREY,R8,native,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,GREY,R8,native,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,GREY,R8,native,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,GREY,R8,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,GREY,R8,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,GREY,R8,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,GREY,R8,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,NV12,GREY,native,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,NV12,GREY,native,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,NV12,GREY,native,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,NV12,GREY,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,NV12,GREY,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,NV12,GREY,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,NV12,GREY,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,NV12,R8,native,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,NV12,R8,native,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,NV12,R8,native,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,NV12,R8,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,NV12,R8,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,NV12,R8,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,NV12,R8,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,R8,GREY,native,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,R8,GREY,native,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,R8,GREY,native,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,R8,GREY,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,R8,GREY,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,R8,GREY,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,R8,GREY,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,R8,R8,native,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,R8,R8,native,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,R8,R8,native,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,R8,R8,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,R8,R8,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,R8,R8,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,R8,R8,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RG24,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RG24,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RGB3,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RGB3,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RGBA,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,RGBA,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,YUYV,GREY,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_luma_tolerance,YUYV,R8,derived-luma,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_seeded,GREY,GREY,native,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_seeded,GREY,GREY,native,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_seeded,GREY,GREY,native,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_seeded,GREY,GREY,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_seeded,GREY,GREY,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_seeded,GREY,GREY,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_seeded,GREY,GREY,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_seeded,R8,R8,native,portable-simd,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_seeded,R8,R8,native,x86,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_seeded,R8,R8,native,neon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
+mask,flood_fill_seeded,R8,R8,native,portable-simd,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_seeded,R8,R8,native,x86,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
+mask,flood_fill_seeded,R8,R8,native,neon,missing,no kernel yet: find each span's ends with a byte mask and ctz instead of per-pixel steps; the span queue stays
 mask,flood_fill_seeded,R8,R8,native,rayon,inapplicable,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,gate_by_gradient,GREY,GREY,native,portable-simd,inapplicable,the radius-1 gate clears row interiors through the platform memset which is already vectorized (as mask fill)
 mask,gate_by_gradient,GREY,GREY,native,x86,covered,
@@ -6067,13 +6067,13 @@ mask,morphology_erode_rect_radius2,R8,R8,native,portable-simd,covered,
 mask,morphology_erode_rect_radius2,R8,R8,native,x86,covered,
 mask,morphology_erode_rect_radius2,R8,R8,native,neon,covered,
 mask,morphology_erode_rect_radius2,R8,R8,native,rayon,covered,
-mask,prepare_watershed,GREY,GREY,native,portable-simd,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,prepare_watershed,GREY,GREY,native,x86,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,prepare_watershed,GREY,GREY,native,neon,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,prepare_watershed,GREY,GREY,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,prepare_watershed,GREY,GREY,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,prepare_watershed,GREY,GREY,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,prepare_watershed,GREY,GREY,native,rayon,covered,
-mask,prepare_watershed,R8,R8,native,portable-simd,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,prepare_watershed,R8,R8,native,x86,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,prepare_watershed,R8,R8,native,neon,inapplicable,Felzenszwalb lower-envelope scans with a data-dependent stack per line
+mask,prepare_watershed,R8,R8,native,portable-simd,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,prepare_watershed,R8,R8,native,x86,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
+mask,prepare_watershed,R8,R8,native,neon,missing,"no kernel yet: run the column pass with one column per lane (a lower-envelope stack each), then the rows on the transpose"
 mask,prepare_watershed,R8,R8,native,rayon,covered,
 mask,prune_sparse,GREY,GREY,native,portable-simd,covered,
 mask,prune_sparse,GREY,GREY,native,x86,covered,
@@ -6083,13 +6083,13 @@ mask,prune_sparse,R8,R8,native,portable-simd,covered,
 mask,prune_sparse,R8,R8,native,x86,covered,
 mask,prune_sparse,R8,R8,native,neon,covered,
 mask,prune_sparse,R8,R8,native,rayon,covered,
-mask,reconstruct_morphology,GREY,GREY,native,portable-simd,inapplicable,geodesic reconstruction by queue propagation from the marker until stable
-mask,reconstruct_morphology,GREY,GREY,native,x86,inapplicable,geodesic reconstruction by queue propagation from the marker until stable
-mask,reconstruct_morphology,GREY,GREY,native,neon,inapplicable,geodesic reconstruction by queue propagation from the marker until stable
+mask,reconstruct_morphology,GREY,GREY,native,portable-simd,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
+mask,reconstruct_morphology,GREY,GREY,native,x86,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
+mask,reconstruct_morphology,GREY,GREY,native,neon,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
 mask,reconstruct_morphology,GREY,GREY,native,rayon,inapplicable,geodesic reconstruction by queue propagation from the marker until stable
-mask,reconstruct_morphology,R8,R8,native,portable-simd,inapplicable,geodesic reconstruction by queue propagation from the marker until stable
-mask,reconstruct_morphology,R8,R8,native,x86,inapplicable,geodesic reconstruction by queue propagation from the marker until stable
-mask,reconstruct_morphology,R8,R8,native,neon,inapplicable,geodesic reconstruction by queue propagation from the marker until stable
+mask,reconstruct_morphology,R8,R8,native,portable-simd,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
+mask,reconstruct_morphology,R8,R8,native,x86,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
+mask,reconstruct_morphology,R8,R8,native,neon,missing,no kernel yet: raster and anti-raster sweeps with the vertical min/max in lanes before the queue (hybrid reconstruction)
 mask,reconstruct_morphology,R8,R8,native,rayon,inapplicable,geodesic reconstruction by queue propagation from the marker until stable
 mask,remove_small_holes,GREY,GREY,native,portable-simd,inapplicable,component labeling plus per-component area
 mask,remove_small_holes,GREY,GREY,native,x86,inapplicable,component labeling plus per-component area
@@ -7739,9 +7739,9 @@ motion,trail_motion,R8,R8,native,portable-simd,covered,
 motion,trail_motion,R8,R8,native,x86,covered,
 motion,trail_motion,R8,R8,native,neon,covered,
 motion,trail_motion,R8,R8,native,rayon,covered,
-sampling,extract_patch,R8,R8,native,portable-simd,inapplicable,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
-sampling,extract_patch,R8,R8,native,x86,inapplicable,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
-sampling,extract_patch,R8,R8,native,neon,inapplicable,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
+sampling,extract_patch,R8,R8,native,portable-simd,missing,no kernel yet: copy in-frame rows as overlapping 16-byte steps as the NEON patch rows do (sampling patch_rows.rs)
+sampling,extract_patch,R8,R8,native,x86,missing,no kernel yet: copy in-frame rows as overlapping 16-byte steps as the NEON patch rows do (sampling patch_rows.rs)
+sampling,extract_patch,R8,R8,native,neon,missing,"kernel written (sampling patch_rows.rs): covered once the board neon profile runs"
 sampling,extract_patch,R8,R8,native,rayon,inapplicable,about a thousand point samples or one small patch; too little output to split
 sampling,sample_cell_grid_direct,R8,R8,native,portable-simd,covered,
 sampling,sample_cell_grid_direct,R8,R8,native,x86,covered,

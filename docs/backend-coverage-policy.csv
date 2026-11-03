@@ -18,15 +18,6 @@ mask,copy,,,,portable-simd,whole-row copy through the platform memcpy which is a
 mask,copy,,,,x86,whole-row copy through the platform memcpy which is already vectorized
 mask,copy,,,,neon,whole-row copy through the platform memcpy which is already vectorized
 color,channel_swap,,,,portable-simd,pure byte permutation: wide has no native channel split on baseline targets and the scalar word kernel measured faster (2026-09-26)
-color,histogram_color,,,,portable-simd,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,,,,x86,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,histogram_color,,,,neon,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,,,,portable-simd,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,,,,x86,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,joint_histogram,,,,neon,each pixel increments a data-dependent bin; needs scatter with conflict detection
-color,measure_color_percentiles,,,,portable-simd,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,,,,x86,percentiles come from a data-dependent histogram scatter
-color,measure_color_percentiles,,,,neon,percentiles come from a data-dependent histogram scatter
 geometry,warp_affine_translation_nearest,,,,portable-simd,integer translation: whole-row copies through the platform memcpy plus a constant border fill
 geometry,remap_prepared_translation_nearest,,,,portable-simd,integer translation: whole-row copies through the platform memcpy plus a constant border fill
 draw,overlay_frame_replace,,,,portable-simd,same-layout row copy through the platform memcpy which is already vectorized
@@ -45,33 +36,14 @@ draw,overlay_frame_replace,,,,neon,same-layout row copy through the platform mem
 draw,draw_detections,,,,neon,dominated by per-pixel line
 draw,draw_flow_vectors,,,,neon,dominated by per-pixel line
 draw,draw_component_labels,,,,neon,dominated by per-pixel line
-mask,flood_fill_seeded,,,,portable-simd,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_seeded,,,,x86,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_seeded,,,,neon,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_seeded,,,,rayon,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,,,,portable-simd,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,,,,x86,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,flood_fill_luma_tolerance,,,,neon,seeded scanline flood fill; visit order follows connectivity found at runtime
 mask,flood_fill_luma_tolerance,,,,rayon,seeded scanline flood fill; visit order follows connectivity found at runtime
-mask,clear_border,,,,portable-simd,in-place scanline flood from the border; visit order follows connectivity
-mask,clear_border,,,,x86,in-place scanline flood from the border; visit order follows connectivity
-mask,clear_border,,,,neon,in-place scanline flood from the border; visit order follows connectivity
 mask,clear_border,,,,rayon,in-place scanline flood from the border; visit order follows connectivity
-mask,reconstruct_morphology,,,,portable-simd,geodesic reconstruction by queue propagation from the marker until stable
-mask,reconstruct_morphology,,,,x86,geodesic reconstruction by queue propagation from the marker until stable
-mask,reconstruct_morphology,,,,neon,geodesic reconstruction by queue propagation from the marker until stable
 mask,reconstruct_morphology,,,,rayon,geodesic reconstruction by queue propagation from the marker until stable
-mask,connected_components,,,,portable-simd,union-find run labeling with label merges across rows
 mask,connected_components,,,,rayon,union-find run labeling with label merges across rows
-mask,component_stats_run_length,,,,portable-simd,union-find run labeling with label merges across rows
 mask,component_stats_run_length,,,,rayon,union-find run labeling with label merges across rows
-mask,component_stats_run_length_release_workspace,,,,portable-simd,union-find run labeling with label merges across rows
 mask,component_stats_run_length_release_workspace,,,,rayon,union-find run labeling with label merges across rows
-mask,component_stats_block2x2_run_length,,,,portable-simd,union-find run labeling with label merges across rows
-mask,component_stats_block2x2_run_length,,,,x86,union-find run labeling with label merges across rows
-mask,component_stats_block2x2_run_length,,,,neon,union-find run labeling with label merges across rows
 mask,component_stats_block2x2_run_length,,,,rayon,union-find run labeling with label merges across rows
-mask,component_stats_quad_like_candidates,,,,portable-simd,union-find run labeling with label merges across rows
 mask,component_stats_quad_like_candidates,,,,rayon,union-find run labeling with label merges across rows
 mask,remove_small_holes,,,,portable-simd,component labeling plus per-component area
 mask,remove_small_holes,,,,x86,component labeling plus per-component area
@@ -79,27 +51,9 @@ mask,remove_small_holes,,,,neon,component labeling plus per-component area
 mask,remove_small_holes,,,,rayon,component labeling plus per-component area
 mask,remove_small_noise,,,,portable-simd,component labeling plus per-component area
 mask,remove_small_noise,,,,rayon,component labeling plus per-component area
-mask,distance_transform,,,,portable-simd,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform,,,,x86,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform,,,,neon,forward and backward chamfer raster scans with a row-to-row dependency
 mask,distance_transform,,,,rayon,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_cityblock,,,,portable-simd,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_cityblock,,,,x86,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_cityblock,,,,neon,forward and backward chamfer raster scans with a row-to-row dependency
 mask,distance_transform_cityblock,,,,rayon,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_chessboard,,,,portable-simd,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_chessboard,,,,x86,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_chessboard,,,,neon,forward and backward chamfer raster scans with a row-to-row dependency
 mask,distance_transform_chessboard,,,,rayon,forward and backward chamfer raster scans with a row-to-row dependency
-mask,distance_transform_l2,,,,portable-simd,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_l2,,,,x86,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_l2,,,,neon,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_signed_l2_bias128,,,,portable-simd,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_signed_l2_bias128,,,,x86,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,distance_transform_signed_l2_bias128,,,,neon,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,prepare_watershed,,,,portable-simd,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,prepare_watershed,,,,x86,Felzenszwalb lower-envelope scans with a data-dependent stack per line
-mask,prepare_watershed,,,,neon,Felzenszwalb lower-envelope scans with a data-dependent stack per line
 mask,fill_holes,,,,rayon,queue flood fill from the border
 mask,threshold_hysteresis,,,,rayon,queue flood fill from strong seeds
 mask,fill,,,,portable-simd,row fill through the platform memset which is already vectorized
@@ -123,27 +77,6 @@ sampling,sample_grid_direct,,,,rayon,about a thousand point samples or one small
 sampling,sample_homography_grid_direct,,,,rayon,about a thousand point samples or one small patch; too little output to split
 sampling,sample_cell_grid_direct,,,,rayon,about a thousand point samples or one small patch; too little output to split
 sampling,extract_patch,,,,rayon,about a thousand point samples or one small patch; too little output to split
-contour,connected_component_boundaries,,,,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_boundaries,,,,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_boundaries,,,,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_external_boundaries,,,,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_external_boundaries,,,,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,connected_component_external_boundaries,,,,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_ccomp_boundaries,,,,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_ccomp_boundaries,,,,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_ccomp_boundaries,,,,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_external_boundaries,,,,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_external_boundaries,,,,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,link_runs_external_boundaries,,,,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following,,,,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following,,,,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following,,,,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following_release_scratch,,,,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following_release_scratch,,,,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_ccomp_border_following_release_scratch,,,,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_external_border_following,,,,portable-simd,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_external_border_following,,,,x86,border following and run linking over a shared visited or label map; each step depends on the previous one
-contour,suzuki_abe_external_border_following,,,,neon,border following and run linking over a shared visited or label map; each step depends on the previous one
 color,channel_swap,,,native,x86,same byte layout (identical FourCC or BG24/BGR3 and RG24/RGB3 aliases) is a plain plane copy; no per-pixel work
 color,channel_swap,BG24,BGR3,,x86,same byte layout (identical FourCC or BG24/BGR3 and RG24/RGB3 aliases) is a plain plane copy; no per-pixel work
 color,channel_swap,BGR3,BG24,,x86,same byte layout (identical FourCC or BG24/BGR3 and RG24/RGB3 aliases) is a plain plane copy; no per-pixel work
@@ -165,9 +98,6 @@ draw,overlay_frame_source_over,,*24,,x86,plain copy for same-layout input withou
 draw,overlay_frame_source_over,,*3,,x86,plain copy for same-layout input without alpha: three-byte rows are copied whole
 draw,overlay_frame_source_over,,*24,,neon,plain copy for same-layout input without alpha: three-byte rows are copied whole
 draw,overlay_frame_source_over,,*3,,neon,plain copy for same-layout input without alpha: three-byte rows are copied whole
-sampling,extract_patch,,,,portable-simd,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
-sampling,extract_patch,,,,x86,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
-sampling,extract_patch,,,,neon,rectangular patch: rows inside the frame are copied whole through memcpy; only rows past an edge read border pixels one at a time
 sampling,sample_remap,,,,portable-simd,identity point maps are detected and copied row by row (memcpy); no per-pixel work
 sampling,sample_remap,,,,x86,identity point maps are detected and copied row by row (memcpy); no per-pixel work
 sampling,sample_remap,,,,neon,identity point maps are detected and copied row by row (memcpy); no per-pixel work
@@ -235,8 +165,6 @@ color,hsv_to_rgb,RGBA,RG24,,portable-simd,wide lanes measured 0.74-1.02x of the 
 color,hsv_to_rgb,RGBA,RGB3,,portable-simd,wide lanes measured 0.74-1.02x of the scalar kernel on x86-64 (2026-10-02)
 color,rgb_to_lab,,,,portable-simd,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
 color,lab_to_rgb,,,,portable-simd,wide lanes measured 0.57-0.93x of the scalar table kernel (no native gather) (2026-10-02)
-color,rgb_to_lab,,,,neon,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
-color,lab_to_rgb,,,,neon,table-driven lanes need a per-lane gather NEON lacks; kept scalar until timed on Cortex-A76 hardware
 motion,highlight_motion,,,,portable-simd,wide replace and source-over highlights measured 0.5-0.96x of the packed plans on x86-64; additive runs on wide (2026-10-02)
 color,apply_mask,,,,portable-simd,wide clear of unmasked pixels showed no consistent win: 0.87-1.38x on x86-64 across runs and 0.95x on the Cortex-A76
 color,adjust_color,,*A,,portable-simd,four-byte rows need a lane lookup256 that wide lacks; its byte gather measured 0.83x of the scalar table on x86-64 and 0.86x on the Cortex-A76
