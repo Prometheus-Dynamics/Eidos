@@ -2021,6 +2021,8 @@ scalar = ["motion/src/tests/summary/mod.rs::motion_regions_match_full_mask_four_
 x86 = ["motion/src/summary/runs.rs::x86_row_runs_match_the_byte_scan"]
 
 [op_tests."eidos.motion.heat_map_fade"]
+armv7 = ["motion/src/tests/difference/mod.rs::neon_fade_and_trail_rows_match_byte_oracles"]
+neon = ["motion/src/tests/difference/mod.rs::neon_fade_and_trail_rows_match_byte_oracles"]
 rvv = ["frame/src/pixels/rvv.rs::rvv_saturating_heat_rows_match_scalar"]
 scalar = ["motion/src/tests/difference/mod.rs::absolute_roi_threshold_and_heatmap_trail_primitives_work"]
 
@@ -2060,6 +2062,8 @@ rvv = ["motion/src/lanes/tests.rs::pair_rows_match_scalar_for_every_layout_pair_
 x86 = ["motion/src/lanes/tests.rs::pair_rows_match_scalar_for_every_layout_pair_width_and_edge_threshold", "motion/src/lanes/tests.rs::hysteresis_rows_match_scalar_for_every_width"]
 
 [op_tests."eidos.motion.trail_motion"]
+armv7 = ["motion/src/tests/difference/mod.rs::neon_fade_and_trail_rows_match_byte_oracles"]
+neon = ["motion/src/tests/difference/mod.rs::neon_fade_and_trail_rows_match_byte_oracles"]
 rvv = ["frame/src/pixels/rvv.rs::rvv_saturating_heat_rows_match_scalar"]
 scalar = ["motion/src/tests/difference/mod.rs::motion_trail_accepts_every_nonzero_mask_byte_and_preserves_both_paddings"]
 

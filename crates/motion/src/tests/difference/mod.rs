@@ -1226,3 +1226,61 @@ fn luma_pair_rows_and_rois_match_oracle_for_every_format_width_and_mode() {
         }
     }
 }
+
+/// The heat-map fade and the trail rows (eidos-frame's NEON rows in a
+/// `neon` build) against their byte oracles, over every tail width.
+#[cfg(all(
+    feature = "neon",
+    any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
+))]
+#[test]
+fn neon_fade_and_trail_rows_match_byte_oracles() {
+    let backend = if cfg!(target_arch = "aarch64") {
+        daedalus_accel::Backend::Neon64
+    } else {
+        daedalus_accel::Backend::Neon32
+    };
+    let pairs = [
+        ("eidos.motion.heat_map_fade", backend),
+        ("eidos.motion.trail_motion", backend),
+    ];
+    crate::accel::conform_all(&pairs, || {
+        let byte = |i: usize, seed: usize| ((i * 2_654_435_761 + seed * 40_503) >> 9) as u8;
+        for width in (0..70).chain([127, 128, 129, 1280]) {
+            for value in [1u8, 7, 128, 255] {
+                let row: Vec<u8> = (0..width).map(|i| byte(i, value as usize)).collect();
+                let mut got = row.clone();
+                eidos_frame::saturating_sub_constant_u8_row(width, &mut got, value);
+                let want: Vec<u8> = row.iter().map(|&v| v.saturating_sub(value)).collect();
+                assert_eq!(got, want, "fade width {width} value {value}");
+
+                let mask: Vec<u8> = (0..width)
+                    .map(|i| {
+                        if byte(i, 3).is_multiple_of(3) {
+                            0
+                        } else {
+                            byte(i, 5) | 1
+                        }
+                    })
+                    .collect();
+                let (add, sub) = (value, value.wrapping_mul(3) | 1);
+                let mut got = row.clone();
+                eidos_frame::masked_saturating_add_else_sub_u8_row(
+                    width, &mask, &mut got, add, sub,
+                );
+                let want: Vec<u8> = row
+                    .iter()
+                    .zip(&mask)
+                    .map(|(&v, &m)| {
+                        if m != 0 {
+                            v.saturating_add(add)
+                        } else {
+                            v.saturating_sub(sub)
+                        }
+                    })
+                    .collect();
+                assert_eq!(got, want, "trail width {width} value {value}");
+            }
+        }
+    });
+}
