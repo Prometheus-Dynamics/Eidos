@@ -8,6 +8,8 @@ use eidos_core::prelude::*;
 #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
 mod armv7;
 mod moments;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 
@@ -632,14 +634,19 @@ fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
     // the compiler vectorises across points (NEON has 32-bit lane min/max),
     // instead of a loop-carried compare-and-select chain per extreme.
     // On 32-bit ARM with NEON both passes are one asm kernel each
-    // (`armv7::extreme_indices`), and on RISC-V with V one RVV kernel each
+    // (`armv7::extreme_indices`), on AArch64 NEON intrinsics
+    // (`neon::extreme_indices`, fewer instructions than the compiler's
+    // vectorised passes), and on RISC-V with V one RVV kernel each
     // (`rvv::extreme_indices`), with the same indices.
     #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
     let first = armv7::extreme_indices(points).unwrap_or_else(|| extreme_indices_scalar(points));
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     let first = rvv::extreme_indices(points).unwrap_or_else(|| extreme_indices_scalar(points));
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let first = neon::extreme_indices(points);
     #[cfg(not(any(
         all(feature = "neon", target_arch = "arm", target_os = "linux"),
+        all(feature = "neon", target_arch = "aarch64"),
         all(feature = "rvv", target_arch = "riscv64")
     )))]
     let first = extreme_indices_scalar(points);
@@ -674,6 +681,10 @@ fn farthest_point_pair(points: &[PointI]) -> (usize, usize) {
 /// extreme of x, y, x + y and x - y (`[min x, max x, min y, max y, min x+y,
 /// max x+y, min x-y, max x-y]`).
 #[inline(always)]
+#[cfg_attr(
+    all(feature = "neon", target_arch = "aarch64", not(test)),
+    allow(dead_code)
+)]
 fn extreme_indices_scalar(points: &[PointI]) -> [u32; 8] {
     let sum = |point: &PointI| point.x.saturating_add(point.y);
     let difference = |point: &PointI| point.x.saturating_sub(point.y);
