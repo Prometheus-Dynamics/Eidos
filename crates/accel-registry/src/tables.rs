@@ -12468,6 +12468,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of reconstruction.tsdf; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/depth/src/sweep/warp_rows.rs",
+        reason: "dispatch or helper code of depth.sweep; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/frame/src/arm_core.rs",
         reason: "backend plumbing (backend runtime support: armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
     },

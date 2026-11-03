@@ -1028,7 +1028,7 @@ scalar = ["depth/src/tests/sweep_directions.rs::fill_recovers_a_textureless_plan
 
 [op_tests."eidos.depth.plane_sweep"]
 armv7 = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
-neon = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
+neon = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/sweep/warp_rows.rs::neon_interior_rows_match_scalar_exactly", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
 rvv = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
 x86 = ["depth/src/vector.rs::merge_matches_scalar", "depth/src/sgm.rs::vector_bands_match_the_scalar_bands"]
 

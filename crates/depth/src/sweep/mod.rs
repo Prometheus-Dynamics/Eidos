@@ -42,6 +42,7 @@ use eidos_frame::BorrowedLuma;
 
 mod fill;
 pub(crate) mod spans;
+mod warp_rows;
 pub use fill::{FillReport, PlaneFill, PlaneFillConfig};
 
 use spans::RowSpans;
@@ -1674,12 +1675,14 @@ impl PlaneSweep {
                         // are the positions above times 256, bit for bit.
                         let (ax, ay) = (a[0] * 256.0, a[1] * 256.0);
                         let (sx, sy) = (step[0] * 256.0, step[1] * 256.0);
-                        let mut t = (xa - cell_x0) as f32;
-                        let dst = &mut self.padded[warped_row + xa..warped_row + xb];
-                        for d in dst {
-                            *d = sample_interior(data, image_stride, ax + sx * t, ay + sy * t);
-                            t += 1.0;
-                        }
+                        warp_rows::interior_row(
+                            data,
+                            image_stride,
+                            (ax, ay),
+                            (sx, sy),
+                            (xa - cell_x0) as f32,
+                            &mut self.padded[warped_row + xa..warped_row + xb],
+                        );
                         self.seen[y * width + xa..y * width + xb].fill(true);
                         continue;
                     }
