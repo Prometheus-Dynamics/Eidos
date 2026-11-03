@@ -25,7 +25,7 @@ std = ["eidos-calibration/std", "eidos-core/std", "eidos-frame/std"]
 # and `neon`: the architecture backends). The default build stays scalar.
 simd = ["eidos-frame/simd"]
 x86 = ["eidos-frame/x86"]
-neon = ["eidos-frame/neon"]
+neon = ["eidos-frame/neon", "eidos-calibration/neon"]
 rvv = ["simd", "eidos-frame/rvv"]
 
 # The workspace lints, with `unsafe_code` at deny rather than forbid: the

@@ -127,6 +127,7 @@ neon = [
     "eidos-mask/neon",
     "eidos-motion/neon",
     "eidos-sampling/neon",
+    "eidos-calibration/neon",
 ]
 rvv = [
     "eidos-estimation/rvv",

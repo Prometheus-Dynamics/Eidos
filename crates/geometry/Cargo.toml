@@ -26,7 +26,7 @@ std = ["eidos-calibration/std", "eidos-core/std", "eidos-frame/std", "eidos-samp
 metrics = ["eidos-core/metrics"]
 rayon = ["std", "dep:rayon", "eidos-frame/rayon"]
 simd = ["eidos-frame/simd", "eidos-sampling/simd"]
-neon = ["eidos-frame/neon", "eidos-sampling/neon"]
+neon = ["eidos-frame/neon", "eidos-sampling/neon", "eidos-calibration/neon"]
 rvv = ["simd", "eidos-calibration/rvv", "eidos-frame/rvv", "eidos-sampling/rvv"]
 x86 = ["eidos-frame/x86", "eidos-sampling/x86"]
 
