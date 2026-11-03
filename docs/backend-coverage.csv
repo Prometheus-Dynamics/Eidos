@@ -5787,43 +5787,43 @@ mask,combine,R8,R8,native,portable-simd,inapplicable,measured slower on wide (Ry
 mask,combine,R8,R8,native,x86,covered,
 mask,combine,R8,R8,native,neon,covered,
 mask,combine,R8,R8,native,rayon,covered,
-mask,component_stats_block2x2_run_length,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
-mask,component_stats_block2x2_run_length,GREY,GREY,native,x86,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
-mask,component_stats_block2x2_run_length,GREY,GREY,native,neon,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_block2x2_run_length,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
+mask,component_stats_block2x2_run_length,GREY,GREY,native,x86,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
+mask,component_stats_block2x2_run_length,GREY,GREY,native,neon,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
 mask,component_stats_block2x2_run_length,GREY,GREY,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_block2x2_run_length,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
-mask,component_stats_block2x2_run_length,R8,R8,native,x86,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
-mask,component_stats_block2x2_run_length,R8,R8,native,neon,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_block2x2_run_length,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
+mask,component_stats_block2x2_run_length,R8,R8,native,x86,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
+mask,component_stats_block2x2_run_length,R8,R8,native,neon,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
 mask,component_stats_block2x2_run_length,R8,R8,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_quad_like_candidates,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_quad_like_candidates,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
 mask,component_stats_quad_like_candidates,GREY,GREY,native,x86,covered,
 mask,component_stats_quad_like_candidates,GREY,GREY,native,neon,covered,
 mask,component_stats_quad_like_candidates,GREY,GREY,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_quad_like_candidates,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_quad_like_candidates,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
 mask,component_stats_quad_like_candidates,R8,R8,native,x86,covered,
 mask,component_stats_quad_like_candidates,R8,R8,native,neon,covered,
 mask,component_stats_quad_like_candidates,R8,R8,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_run_length,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_run_length,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
 mask,component_stats_run_length,GREY,GREY,native,x86,covered,
 mask,component_stats_run_length,GREY,GREY,native,neon,covered,
 mask,component_stats_run_length,GREY,GREY,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_run_length,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_run_length,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
 mask,component_stats_run_length,R8,R8,native,x86,covered,
 mask,component_stats_run_length,R8,R8,native,neon,covered,
 mask,component_stats_run_length,R8,R8,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_run_length_release_workspace,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_run_length_release_workspace,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
 mask,component_stats_run_length_release_workspace,GREY,GREY,native,x86,covered,
 mask,component_stats_run_length_release_workspace,GREY,GREY,native,neon,covered,
 mask,component_stats_run_length_release_workspace,GREY,GREY,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,component_stats_run_length_release_workspace,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,component_stats_run_length_release_workspace,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
 mask,component_stats_run_length_release_workspace,R8,R8,native,x86,covered,
 mask,component_stats_run_length_release_workspace,R8,R8,native,neon,covered,
 mask,component_stats_run_length_release_workspace,R8,R8,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,connected_components,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,connected_components,GREY,GREY,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
 mask,connected_components,GREY,GREY,native,x86,covered,
 mask,connected_components,GREY,GREY,native,neon,covered,
 mask,connected_components,GREY,GREY,native,rayon,inapplicable,union-find run labeling with label merges across rows
-mask,connected_components,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs, as motion summary/runs.rs does) before the union-find
+mask,connected_components,R8,R8,native,portable-simd,missing,no kernel yet: take the row runs with the byte-mask run finder (mask components/neon.rs; as motion summary/runs.rs does) before the union-find
 mask,connected_components,R8,R8,native,x86,covered,
 mask,connected_components,R8,R8,native,neon,covered,
 mask,connected_components,R8,R8,native,rayon,inapplicable,union-find run labeling with label merges across rows
@@ -7365,11 +7365,11 @@ motion,difference,YUYV,R8,derived-luma,neon,covered,
 motion,difference,YUYV,R8,derived-luma,rayon,covered,
 motion,extract_regions,GREY,GREY,native,portable-simd,missing,"no kernel yet: the row runs vectorize as motion summary/runs.rs does on NEON (byte mask of the row, ctz walk of its edges)"
 motion,extract_regions,GREY,GREY,native,x86,missing,"no kernel yet: the row runs vectorize as motion summary/runs.rs does on NEON (byte mask of the row, ctz walk of its edges)"
-motion,extract_regions,GREY,GREY,native,neon,missing,"kernel written (motion summary/runs.rs): covered once the board neon profile runs"
+motion,extract_regions,GREY,GREY,native,neon,missing,kernel written (motion summary/runs.rs): covered once the board neon profile runs
 motion,extract_regions,GREY,GREY,native,rayon,inapplicable,run-length union-find region labeling
 motion,extract_regions,R8,R8,native,portable-simd,missing,"no kernel yet: the row runs vectorize as motion summary/runs.rs does on NEON (byte mask of the row, ctz walk of its edges)"
 motion,extract_regions,R8,R8,native,x86,missing,"no kernel yet: the row runs vectorize as motion summary/runs.rs does on NEON (byte mask of the row, ctz walk of its edges)"
-motion,extract_regions,R8,R8,native,neon,missing,"kernel written (motion summary/runs.rs): covered once the board neon profile runs"
+motion,extract_regions,R8,R8,native,neon,missing,kernel written (motion summary/runs.rs): covered once the board neon profile runs
 motion,extract_regions,R8,R8,native,rayon,inapplicable,run-length union-find region labeling
 motion,heat_map_fade,GREY,GREY,native,portable-simd,covered,
 motion,heat_map_fade,GREY,GREY,native,x86,covered,
@@ -7741,7 +7741,7 @@ motion,trail_motion,R8,R8,native,neon,covered,
 motion,trail_motion,R8,R8,native,rayon,covered,
 sampling,extract_patch,R8,R8,native,portable-simd,missing,no kernel yet: copy in-frame rows as overlapping 16-byte steps as the NEON patch rows do (sampling patch_rows.rs)
 sampling,extract_patch,R8,R8,native,x86,missing,no kernel yet: copy in-frame rows as overlapping 16-byte steps as the NEON patch rows do (sampling patch_rows.rs)
-sampling,extract_patch,R8,R8,native,neon,missing,"kernel written (sampling patch_rows.rs): covered once the board neon profile runs"
+sampling,extract_patch,R8,R8,native,neon,missing,kernel written (sampling patch_rows.rs): covered once the board neon profile runs
 sampling,extract_patch,R8,R8,native,rayon,inapplicable,about a thousand point samples or one small patch; too little output to split
 sampling,sample_cell_grid_direct,R8,R8,native,portable-simd,covered,
 sampling,sample_cell_grid_direct,R8,R8,native,x86,covered,
