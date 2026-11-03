@@ -94,7 +94,8 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
     Against v3d17: the integrate and fill tails are gone, and mesh on 700 frames is level with the CPU (1 and 1). Still failing: latency on the whole recording (the mesh load's GPU pieces queue behind the next keyframe's sweep, then the integration waits for the mesh), and the tick max. The over-4 ms ticks: two (7.03, 4.84 ms) whose time is outside every timed stage, with the bench's own outside time 2 to 4 times its usual, and mesh ticks of 3.4-3.65 ms whose steps start with little budget left (load steps 1.0-1.4 ms, the extraction's assemble 1.3-2.3 ms; the CPU path's mesh tick max is 3.38 ms).
     - v3d17 (b2f7dca9), for the record: keyframes 6 / 7, mesh 5-6 / 6, latency 346-384 / 377-408, tick max 3.51-3.75 / 4.45-6.36 ms, over 4 ms 0 / 3 (whole recording, CPU / GPU); mesh on 700 frames 2 / 1.
   - Done when, on real frames: keyframes processed and mesh delivered at or above the CPU, depth latency at or below it, tick p99, max, over 8.33 ms and over 4 ms at or below it, and the vision core saved reported. The application then turns it on for the CM5.
-  - Blocked by: the fixes for the latency and the mesh tick (worker gpu), then a CM5 slot.
+  - Next: round 11 (the mesh load read before the next sweep; steps over 1 ms past the deadline wait a tick), x86 only so far; `docs/gpu-dense-log.md`.
+  - Blocked by: one CM5 slot for v3d19 (`$S/cm5-pending.md`).
 
 - **Automatic backend (`ComputeBackend::Auto`)**
   - What: the default backend chosen by measuring the real kernels once per device, with explicit `cpu` and `gpu` overrides and a runtime fallback (`BackendStatus::CpuFallback`).

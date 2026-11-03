@@ -27,6 +27,11 @@ pub struct Readback {
     /// A read in place: the host-mapped buffer the GPU writes and the
     /// ticket of that work (see [`Readback::start_mapped`]).
     mapped: Option<(Arc<GpuStorage>, Arc<GpuTicket>)>,
+    /// A read in place left in its buffer once it arrived, read a range at
+    /// a time ([`Readback::start_mapped_in_place`], [`Readback::read_range`]).
+    in_place: Option<Arc<GpuStorage>>,
+    lazy: bool,
+    len_in_place: usize,
     bytes: Vec<u8>,
     state: Option<ReadState>,
 }
@@ -61,6 +66,9 @@ impl Readback {
         );
         self.bytes.resize(len, 0);
         self.pending = Some(readback);
+        self.mapped = None;
+        self.in_place = None;
+        self.lazy = false;
         self.state = Some(ReadState::Pending);
         Ok(())
     }
@@ -71,13 +79,65 @@ impl Readback {
     pub fn start_mapped(&mut self, storage: Arc<GpuStorage>, ticket: Arc<GpuTicket>, len: usize) {
         self.bytes.resize(len, 0);
         self.pending = None;
+        self.in_place = None;
+        self.lazy = false;
         self.mapped = Some((storage, ticket));
         self.state = Some(ReadState::Pending);
+    }
+
+    /// As [`start_mapped`](Self::start_mapped), but the bytes stay in
+    /// `storage` once they arrive: [`read_range`](Self::read_range) copies a
+    /// range out, so a large read costs the tick only what it takes (the
+    /// buffer is not written again until [`take`](Self::take)).
+    pub fn start_mapped_in_place(
+        &mut self,
+        storage: Arc<GpuStorage>,
+        ticket: Arc<GpuTicket>,
+        len: usize,
+    ) {
+        self.start_mapped(storage, ticket, 0);
+        self.bytes.clear();
+        self.lazy = true;
+        self.len_in_place = len;
+    }
+
+    /// Copies `out.len()` bytes from `offset` of the arrived read into
+    /// `out` (in place, or from [`bytes`](Self::bytes)).
+    pub fn read_range(&self, offset: usize, out: &mut [u8]) -> Result<(), String> {
+        if self.state() != ReadState::Ready {
+            return Err("no readback ready".into());
+        }
+        match &self.in_place {
+            Some(storage) => {
+                if offset + out.len() > self.len_in_place {
+                    return Err("read past the readback".into());
+                }
+                storage
+                    .read_mapped(offset as u64, out)
+                    .map_err(|e| e.to_string())
+            }
+            None => {
+                let from = self
+                    .bytes
+                    .get(offset..offset + out.len())
+                    .ok_or("read past the readback")?;
+                out.copy_from_slice(from);
+                Ok(())
+            }
+        }
     }
 
     /// The state after one non-blocking poll; once the copy has arrived its
     /// bytes are in [`bytes`](Self::bytes).
     pub fn poll(&mut self) -> ReadState {
+        if self.lazy
+            && let Some((_, ticket)) = self.mapped.as_ref()
+            && ticket.try_complete().is_some()
+        {
+            let (storage, _) = self.mapped.take().expect("matched");
+            self.in_place = Some(storage);
+            self.state = Some(ReadState::Ready);
+        }
         if let Some((storage, ticket)) = self.mapped.as_ref()
             && ticket.try_complete().is_some()
         {
@@ -143,6 +203,7 @@ impl Readback {
         if ready {
             self.state = Some(ReadState::Idle);
         }
+        self.in_place = None;
         ready
     }
 }

@@ -191,6 +191,10 @@ fn load_overlap() -> bool {
 const MAX_PENDING: u32 = 16;
 const ADAPTIVE_SPACING: bool = true;
 
+/// How far past a tick's wall-clock deadline a step may end (see
+/// [`Deadline::admits_not`]): the budget plus this bounds a tick's work.
+const OVERRUN: std::time::Duration = std::time::Duration::from_micros(1000);
+
 /// Where a tick's work stops: at a wall-clock instant (`budget_ms`) or at a
 /// step count (`budget_steps`, the same on every machine).
 #[derive(Clone, Copy, Debug)]
@@ -200,6 +204,18 @@ enum Deadline {
 }
 
 impl Deadline {
+    /// Whether another step, expected to take `expected` (its kind's last
+    /// time), should not start: the tick is over, or the step would end more
+    /// than [`OVERRUN`] past the deadline. Steps under [`OVERRUN`] (every CPU
+    /// unit) run as with [`passed`](Self::passed); a longer one waits for
+    /// the next tick rather than starting with little budget left.
+    fn admits_not(self, steps: u64, expected: std::time::Duration) -> bool {
+        self.passed_after(
+            steps,
+            std::time::Instant::now() + expected.saturating_sub(OVERRUN),
+        )
+    }
+
     /// Whether the tick is over, `steps` run so far.
     fn passed(self, steps: u64) -> bool {
         match self {
@@ -210,7 +226,6 @@ impl Deadline {
 
     /// Whether the tick would be over at `then` (the wall clock), or after
     /// another step.
-    #[cfg(feature = "gpu")]
     fn passed_after(self, steps: u64, then: std::time::Instant) -> bool {
         match self {
             Self::Wall(at) => then >= at,
@@ -950,6 +965,8 @@ enum MeshStage {
     /// The voxels the GPU updated since the last mesh read back into the
     /// CPU volume (with the volume on the GPU), then the extraction begins.
     Load,
+    /// The extraction's plan (the blocks to rebuild), a step of its own.
+    Begin,
     Extract,
     Assemble,
     Clean,
@@ -957,6 +974,9 @@ enum MeshStage {
     Store,
     Done,
 }
+
+const MESH_STAGES: usize = 9;
+const JOB_STAGES: usize = 4;
 
 /// A mesh job in progress: its stages run in steps, and the volume does not
 /// change until it is done (keyframes wait).
@@ -969,12 +989,16 @@ struct MeshJob {
 
 /// Volume blocks rebuilt per mesh step (with a budget).
 const MESH_BLOCKS: usize = 8;
-/// Entries (blocks or seams) of the GPU volume a mesh job's load reads back
-/// and writes into the CPU volume in its first piece; later pieces are sized
-/// by their cost.
+/// Entries (blocks or seams) of the GPU volume a mesh job's load writes
+/// into the CPU volume in its first step; later steps are sized by their
+/// cost.
 #[cfg(feature = "gpu")]
 const LOAD_PIECE: usize = 64;
-/// A piece's bytes at most (the packed reads' host-cached buffer).
+/// A step's piece at most, entries.
+#[cfg(feature = "gpu")]
+const LOAD_PIECE_MAX: usize = 1024;
+/// A read's bytes at most (the packed reads' host-cached buffer): a load
+/// reads its entries in as few reads as fit, and writes them a piece a step.
 #[cfg(feature = "gpu")]
 const LOAD_MAX_BYTES: usize = crate::gpu::GATHER_MAX_BLOCKS * crate::gpu::BLOCK_BYTES as usize;
 
@@ -1003,11 +1027,15 @@ fn extraction_config() -> ExtractionConfig {
 
 /// A mesh job's read of the GPU volume: the voxels the extraction reads,
 /// each entry's first byte in the packed reads (and the end), the entries
-/// of the piece in flight (`entry..end`), and scratch kept between loads.
+/// of the read in flight or arrived (`entry..read_end`, from `read_start`),
+/// the piece written into the CPU volume a step (`entry..end`), and
+/// scratch kept between loads.
 #[cfg(feature = "gpu")]
 impl GpuLoad {
-    /// Starts reading the next piece: whole entries from `entry`, at least
-    /// one, up to [`LOAD_PIECE`] entries.
+    /// Starts the next read on the GPU: whole entries from `entry`, at
+    /// least one, as many as fit [`LOAD_MAX_BYTES`]. One read is the whole
+    /// load unless it is larger: it is packed and copied before the next
+    /// keyframe's sweep reaches the GPU's queue, not behind it.
     fn issue(
         &mut self,
         gpu: &mut crate::gpu::GpuTsdf,
@@ -1015,22 +1043,11 @@ impl GpuLoad {
     ) -> Result<(), String> {
         let entries = self.offsets.len() - 1;
         let start = self.offsets[self.entry];
-        let mut end = self.entry + 1;
-        let piece = if self.piece == 0 {
-            LOAD_PIECE
-        } else {
-            self.piece
-        };
-        // In entries, not bytes: a seam's few voxels make a whole block's
-        // pages in the CPU volume, as a whole block does.
-        while end < entries
-            && end - self.entry < piece
-            && self.offsets[end + 1] - start <= LOAD_MAX_BYTES
-        {
-            end += 1;
-        }
-        self.end = end;
-        // The piece's entries, packed and read on their own.
+        let fit = self.offsets[self.entry + 1..].partition_point(|&o| o - start <= LOAD_MAX_BYTES);
+        let end = self.entry + fit.max(1);
+        debug_assert!(end <= entries);
+        self.read_start = self.entry;
+        self.read_end = end;
         let blocks = self.reads.blocks.len();
         let (b0, b1) = (self.entry.min(blocks), end.min(blocks));
         let (s0, s1) = (self.entry.max(blocks) - blocks, end.max(blocks) - blocks);
@@ -1054,6 +1071,9 @@ struct GpuLoad {
     cache: std::collections::HashMap<u32, u32>,
     entry: usize,
     end: usize,
+    read_start: usize,
+    read_end: usize,
+    bytes: Vec<u8>,
     words: Vec<u32>,
     local: Vec<u16>,
     ids: Vec<u32>,
@@ -1257,6 +1277,10 @@ pub struct DenseMapper {
     frame_ms: f64,
     /// The mesh job's last step ended waiting on the GPU (its load).
     mesh_waiting: bool,
+    /// The last time a step of each mesh stage and keyframe stage took
+    /// (see [`Deadline::admits_not`]).
+    mesh_step_time: [std::time::Duration; MESH_STAGES],
+    job_step_time: [std::time::Duration; JOB_STAGES],
     /// The GPU setup's time, ms (0 until it ran; see `gpu_setup`).
     setup_ms: f64,
     /// The voxels a mesh read back are still being dropped, a step a push
@@ -1496,6 +1520,8 @@ impl DenseMapper {
             last_t_ns: None,
             frame_ms: 0.0,
             mesh_waiting: false,
+            mesh_step_time: [std::time::Duration::ZERO; MESH_STAGES],
+            job_step_time: [std::time::Duration::ZERO; JOB_STAGES],
             setup_ms: 0.0,
             voxels_to_drop: false,
         })
@@ -1985,10 +2011,13 @@ impl DenseMapper {
     ) -> Result<PushReport, String> {
         let frame = self.frames;
         self.frames += 1;
+        // The voxel drop's step counts as mesh work (the tick's report).
+        let mut drop_ms = 0.0;
         if self.voxels_to_drop {
             let tick = std::time::Instant::now();
             self.voxels_to_drop = !self.volume.drop_voxels_step(DROP_BLOCKS);
             stage_trace(&"mesh drop voxels (step)", tick);
+            drop_ms = tick.elapsed().as_secs_f64() * 1e3;
         }
         #[cfg(all(feature = "gpu", target_os = "linux"))]
         if let Some(gpu) = self.gpu.as_mut() {
@@ -2067,7 +2096,10 @@ impl DenseMapper {
         self.drop_overflow();
 
         self.apply_pending_calibration();
-        let mut report = PushReport::default();
+        let mut report = PushReport {
+            mesh_ms: drop_ms,
+            ..PushReport::default()
+        };
         let mut counted = 0.0;
         // The stream's last frame runs every keyframe still waiting, whatever
         // the budget: no later frame comes to share the core with.
@@ -2492,16 +2524,23 @@ impl DenseMapper {
             return Ok(true);
         };
         let mut first = true;
+        // The step before this one: its stage and start, timed at the top of
+        // the next (a step that ends the call is not timed).
+        let mut last: Option<(JobStage, std::time::Instant)> = None;
         loop {
+            if let Some((stage, at)) = last.take() {
+                self.job_step_time[stage as usize] = at.elapsed();
+            }
             if !first
                 && let Some(deadline) = deadline
-                && deadline.passed(self.steps)
+                && deadline.admits_not(self.steps, self.job_step_time[job.stage as usize])
             {
                 return Ok(false);
             }
             first = false;
             self.steps += 1;
             let tick = std::time::Instant::now();
+            last = Some((job.stage, tick));
             let traced = step_trace_on().then(|| {
                 let unit = match job.stage {
                     JobStage::Sweep => self.sweep.unit_name(),
@@ -2833,8 +2872,7 @@ impl DenseMapper {
         let stage = if self.volume_on_gpu() {
             MeshStage::Load
         } else {
-            self.begin_extraction();
-            MeshStage::Extract
+            MeshStage::Begin
         };
         self.mesh_job = Some(MeshJob { kind, t_ns, stage });
     }
@@ -2864,6 +2902,8 @@ impl DenseMapper {
                 load.offsets.clear();
                 load.entry = 0;
                 load.end = 0;
+                load.read_start = 0;
+                load.read_end = 0;
                 self.extractor
                     .reads(&self.volume, &extraction_config(), &mut load.reads);
                 // Each entry's first byte: the blocks, then the seams (a
@@ -2894,10 +2934,10 @@ impl DenseMapper {
             }
         };
         let entries = load.offsets.len() - 1;
-        if load.end == load.entry {
+        if load.read_end == load.entry {
             load.issue(gpu, &mut self.gpu_readback)?;
             if !wait {
-                // The tick ends while the GPU copies.
+                // The tick ends while the GPU packs and copies.
                 return Ok(LoadStep::Waiting);
             }
         }
@@ -2919,8 +2959,21 @@ impl DenseMapper {
             }
             _ => return Ok(LoadStep::Waiting),
         }
-        let bytes = self.gpu_readback.bytes();
+        // This step's piece of the arrived read: whole entries.
+        let piece = if wait {
+            usize::MAX
+        } else if load.piece == 0 {
+            LOAD_PIECE
+        } else {
+            load.piece
+        };
+        load.end = load.read_end.min(load.entry.saturating_add(piece));
+        let read_base = load.offsets[load.read_start];
         let start = load.offsets[load.entry];
+        load.bytes.resize(load.offsets[load.end] - start, 0);
+        self.gpu_readback
+            .read_range(start - read_base, &mut load.bytes)?;
+        let bytes = &load.bytes;
         let blocks = load.reads.blocks.len();
         for e in load.entry..load.end {
             let (from, to) = (load.offsets[e] - start, load.offsets[e + 1] - start);
@@ -2944,7 +2997,9 @@ impl DenseMapper {
                 self.volume.set_voxel_words(&load.ids, &load.words);
             }
         }
-        self.gpu_readback.take();
+        if load.end == load.read_end {
+            self.gpu_readback.take();
+        }
         let done = load.end - load.entry;
         stage_trace(
             &format_args!(
@@ -2974,7 +3029,7 @@ impl DenseMapper {
             let cap = if took > 1.0 { last / 2 } else { 2 * last };
             load.piece = ((done as f64 * LOAD_TARGET_MS / took) as usize)
                 .min(cap)
-                .clamp(16, crate::gpu::GATHER_MAX_BLOCKS);
+                .clamp(16, LOAD_PIECE_MAX);
         }
         Ok(LoadStep::Waiting)
     }
@@ -3001,7 +3056,7 @@ impl DenseMapper {
         loop {
             if !first
                 && let Some(deadline) = deadline
-                && deadline.passed(self.steps)
+                && deadline.admits_not(self.steps, self.mesh_step_time[job.stage as usize])
             {
                 self.mesh_job = Some(job);
                 return Ok(false);
@@ -3009,6 +3064,7 @@ impl DenseMapper {
             first = false;
             self.steps += 1;
             let tick = std::time::Instant::now();
+            let stage = job.stage;
             match job.stage {
                 MeshStage::Load => {
                     #[cfg(feature = "gpu")]
@@ -3017,6 +3073,7 @@ impl DenseMapper {
                     crate::gpu::trace(&"mesh load", tick);
                     #[cfg(not(feature = "gpu"))]
                     let step = LoadStep::Done;
+                    self.mesh_step_time[stage as usize] = tick.elapsed();
                     report.mesh_ms += tick.elapsed().as_secs_f64() * 1e3;
                     match step {
                         LoadStep::Waiting if deadline.is_some() => {
@@ -3028,9 +3085,12 @@ impl DenseMapper {
                         LoadStep::Waiting => continue,
                         LoadStep::Done => {}
                     }
+                    job.stage = MeshStage::Begin;
+                    continue;
+                }
+                MeshStage::Begin => {
                     self.begin_extraction();
                     job.stage = MeshStage::Extract;
-                    continue;
                 }
                 MeshStage::Extract => {
                     if self.extractor.advance(&self.volume, blocks) {
@@ -3103,6 +3163,7 @@ impl DenseMapper {
                 MeshStage::Done => {}
             }
             stage_trace(&format_args!("mesh stage, now {:?}", job.stage), tick);
+            self.mesh_step_time[stage as usize] = tick.elapsed();
             report.mesh_ms += tick.elapsed().as_secs_f64() * 1e3;
             if job.stage == MeshStage::Done {
                 // With the voxels on the GPU the ones read back go again.

@@ -53,10 +53,11 @@ const WARM_VISITS: usize = 8192;
 /// (4096 blocks and their seams).
 const LIST_BYTES: usize = 256 << 10;
 
-/// The largest piece of a mesh's reads, blocks (the dense node's mesh load
-/// sizes its pieces up to this), and the packed reads' buffer for it (a
-/// block's slack: a piece holds whole entries).
-pub const GATHER_MAX_BLOCKS: usize = 1024;
+/// The largest read of a mesh's voxels, blocks (the dense node's mesh load
+/// reads a whole load in one when it fits: 16 MiB, so it is packed before
+/// the next sweep queues on the GPU), and the packed reads' buffer for it (a
+/// block's slack: a read holds whole entries).
+pub const GATHER_MAX_BLOCKS: usize = 4096;
 const GATHER_MAX: usize = (GATHER_MAX_BLOCKS + 1) * BLOCK_VOXELS * 8;
 
 /// Bytes the mesher's read buffer is warmed for: a dense node's load piece
@@ -1259,7 +1260,9 @@ impl GpuTsdf {
         let len = self.start_gather(blocks, seams, seam_lens)?;
         if len > 0 {
             match (self.gather_ticket.take(), &self.gathered_cached) {
-                (Some(ticket), Some(cached)) => readback.start_mapped(cached.clone(), ticket, len),
+                (Some(ticket), Some(cached)) => {
+                    readback.start_mapped_in_place(cached.clone(), ticket, len);
+                }
                 _ => readback.start(self.gathered.as_ref().expect("gathered"), len)?,
             }
         }
