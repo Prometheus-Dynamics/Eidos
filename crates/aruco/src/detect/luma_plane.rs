@@ -5,6 +5,8 @@ use crate::EidosResult;
 use eidos_core::FrameLease;
 use eidos_frame::{LumaPolicy, LumaSourceKind, luma_source};
 
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 
@@ -74,7 +76,8 @@ impl<'a> StridedLuma<'a> {
     }
 
     /// The interior samples of a decode grid with RVV lanes, a row at a
-    /// time (`rvv::mean3x3_grid_row`): cell `(gx, gy)` of the `n x n`
+    /// time (`rvv::mean3x3_grid_row`), or NEON lanes, the whole grid
+    /// (`neon::mean3x3_grid`): cell `(gx, gy)` of the `n x n`
     /// grid (`n` the rows' length) into `out[gy n + gx]`. False, with
     /// nothing promised in `out`, when the lanes do not run here.
     #[inline(always)]
@@ -102,6 +105,9 @@ impl<'a> StridedLuma<'a> {
             }
             return true;
         }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        return neon::mean3x3_grid(self.data, self.stride, x, y, out);
+        #[allow(unreachable_code)]
         let _ = (x, y, out);
         false
     }
@@ -187,6 +193,9 @@ impl<'a> StridedLuma<'a> {
         if rvv::available() {
             return rvv::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out);
         }
+        #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+        return neon::bilinear_steps(self.data, self.stride, (x, y), (dx, dy), out);
+        #[allow(unreachable_code)]
         self.bilinear_steps_scalar((x, y), (dx, dy), out);
     }
 
