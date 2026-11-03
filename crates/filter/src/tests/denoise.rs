@@ -141,7 +141,7 @@ fn median_3x3_matches_luma_oracle_for_every_declared_source_layout() {
 
 #[test]
 fn speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases() {
-    crate::accel::conform_scalar(
+    crate::accel::conform_scalar_and_neon(
         &["eidos.filter.denoise_speckles", "eidos.frame.speckle_rows"],
         speckle_3x3_row_pair_cases,
     );
@@ -831,6 +831,35 @@ fn median_blur_radius_two_matches_clamp_oracle() {
             median_blur_oracle(&source, 5, 5, 2)
         );
         assert!(blur.scratch_capacity_pixels() <= 256);
+    });
+}
+
+/// A 5x5 median over rows wide enough for the row-pair kernels (the NEON
+/// pair in a `neon` build), against the clamp oracle.
+#[test]
+fn median_blur_radius_two_wide_rows_match_clamp_oracle() {
+    crate::accel::conform_scalar_and_neon(&["eidos.filter.blur_median_radius2"], || {
+        for (width, height) in [(16usize, 4usize), (37, 9), (64, 5), (97, 7)] {
+            let source: Vec<u8> = (0..width * height)
+                .map(|i| ((i * 2_654_435_761) >> 11) as u8)
+                .collect();
+            let src = luma_src(width as u32, height as u32, 1, &source);
+            let mut dst = luma_dst(width as u32, height as u32, 2);
+            let mut blur = MedianBlur::new(BlurConfig {
+                radius: 2,
+                border: BorderMode::Clamp,
+            });
+            blur.apply(FrameToFrameArgs {
+                src: &src,
+                dst: &mut dst,
+            })
+            .expect("median blur");
+            assert_eq!(
+                visible_luma_bytes(dst.as_frame(), width, height),
+                median_blur_oracle(&source, width, height, 2),
+                "{width}x{height}"
+            );
+        }
     });
 }
 
