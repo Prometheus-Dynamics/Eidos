@@ -245,7 +245,22 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 
       Every variant improves error on the real long input but loses tracking with tags off and the turnaway seed 2 feature relocalisation. Parked because the log it replaces is only about 12 KiB per 1k frames once counted by length.
     - Pass-2 attribution of the doubled input (counting allocator, every block over 1 MB with its owner): the measured 48.8 KiB per 1k frames was the bench's own tick-time `Vec` (about 14), the sighting log's capacity step (16, about 12 by length) and the rest under 1 MB (poses, covariances, descriptors, logs, snapshot; about 19). Three changes from it, each with the same output: the bench preallocates its records, the sighting log grows in 64 KiB blocks, good features streams its response map (4 MB) through three rows. Counted live-heap slope on pass 2: 0.047, 0.033, 0.026, 0.026 MiB per 1k frames; peak (max RSS) 43.6, 43.1, 42.3, 41.2 MiB. The musl RSS curve rises faster than the live heap (about 0.05 MiB per 1k frames on pass 2 against 0.026) and drops when the allocator returns memory, so it is noisy; judge the live heap and the peak.
-    - Then: point reuse on revisits (about 20% of surviving pass-2 points re-create a pass-1 point within 5 cm, against 2.6% by chance), then retirement, then an incremental or shared snapshot.
+    - Point reuse on revisits, parked 2026-11-02 for the Raze alpha (branch `side/point-reuse`: the knob experiments, then the landing candidate). A track that would triangulate a new point near a settled one no track holds, with a matching descriptor, re-observes that point. Doubled long input, one run each; duplicates are surviving pass-2 points within 5 cm of a pass-1-end point (chance 2.3-2.6%), "both kept" when the pass-1 point also survives:
+
+      | Variant | Reused / new | Duplicates | Both kept | Points at end | Posed / tag relocs |
+      |---|---|---|---|---|---|
+      | none | 0 / 255,554 | 23.0% | 6.3% | 13,842 | 71,037 / 68 |
+      | fixed 5 cm, 64 bits | 20,662 / 243,660 | 20.8% | 5.5% | 13,260 | 71,474 / 49 |
+      | covariance bound + 2 cm, 64 bits | 68,168 / 217,197 | 18.3% | 4.6% | 12,560 | 72,342 / 22 |
+      | same, 80 bits | 90,992 / 203,032 | 16.4% | 3.6% | 12,008 | 72,704 / 7 |
+      | fixed 5 cm + reprojection 3 px | 6,259 / 253,635 | 21.3% | 5.9% | 13,129 | 72,291 / 23 |
+      | covariance + reprojection 3 px | 13,447 / 246,350 | 22.3% | 6.5% | 13,141 | 72,724 / 5 |
+      | reprojection in this frame 3 px, 80 / 100 bits | 32,322 / 29,750 reused | 19.9% / 17.0% | 5.5% / 4.7% | 12,864 | 72,345 / 19 |
+      | budget evicts the newest of equals (no reuse) | 0 / 260,636 | 18.9% | 14.7% | 13,357 | 72,547 / 11 |
+      | covariance 64 bits + evict newest | 73,640 / 212,997 | 16.5% | 8.1% | 12,798 | 72,864 / 5 |
+
+      Gate, 20 seeds: covariance 64 bits PASS (gate and seeded long input, tags on and off; TF/TL unchanged; turnaway on 16 seeds median posed 1147 to 1138.5, n.s., feature relocs 1 to 0); 80 bits FAIL (posed tails on `all` and synth). Counted live-heap slope 0.0255 to 0.0250 MiB per 1k frames: points are bounded by the cell budget, so reuse is consistency, not memory. Why reuse at triangulation stops near 16%: of the fresh pass-2 points with a point within 5 cm, the nearest was born on pass 2 in 74% (churn within the visit), held by a track in 27%, and its descriptor median is 78 bits away (upright BRIEF across viewpoints); most "duplicates" re-create a pass-1 point the budget already evicted. Next if resumed: attach new tracks to projected map points when they spawn (guided matching at refill), and an eviction rule that keeps first-visit points.
+    - Then: retirement, then an incremental or shared snapshot.
     - Earlier, glibc, 1x input:
     - RSS through the node at 1k/12k/24k/36k frames, three runs: 40.9-41.6/36.0-37.4/39.7-41.9/41.8-43.7 MiB, peak (`/usr/bin/time` max RSS) 44.6-45.2 MiB. The 55.4 MiB peak measured before was the bench's own packing of every output into a `Value` (now opt-in, `--packed-bytes 1`), which fragmented the heap: the live heap was the same (36.7 against 36.2 MiB at 36k), the free heap 13.7 against 4.0 MiB.
     - Mapper process (`live_map_replay`, without the bench's own records) at 1k/36k frames: 35.5/41.0 MiB.
