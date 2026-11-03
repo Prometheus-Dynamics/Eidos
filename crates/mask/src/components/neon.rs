@@ -77,3 +77,60 @@ fn next_foreground_run_scalar(row: &[u8], mut x: usize, width: usize) -> Option<
     }
     Some((start, x))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{next_foreground_run, next_foreground_run_scalar};
+
+    /// The NEON run finder gives the scalar runs from every start, over rows
+    /// of random runs (single pixels to whole rows) and every tail width.
+    #[test]
+    fn neon_foreground_runs_match_scalar() {
+        let backend = if cfg!(target_arch = "aarch64") {
+            daedalus_accel::Backend::Neon64
+        } else {
+            daedalus_accel::Backend::Neon32
+        };
+        let pairs = [
+            "eidos.mask.connected_components",
+            "eidos.mask.component_stats_run_length",
+            "eidos.mask.component_stats_run_length_release_workspace",
+            "eidos.mask.component_stats_quad_like_candidates",
+        ]
+        .map(|op| (op, backend));
+        crate::accel::conform_all(&pairs, || {
+            let mut state = 0x2545_f491_u32;
+            let mut next = || {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                state
+            };
+            for len in [0usize, 1, 15, 16, 17, 31, 32, 33, 47, 64, 100, 257] {
+                for _ in 0..20 {
+                    let mut row = alloc::vec![0u8; len];
+                    let mut x = 0;
+                    let scale = [1u32, 4, 20, 300][(next() % 4) as usize];
+                    while x < len {
+                        let gap = (next() % scale) as usize;
+                        let run = 1 + (next() % scale) as usize;
+                        x += gap;
+                        for p in row.iter_mut().skip(x).take(run) {
+                            *p = 1 + (next() % 255) as u8;
+                        }
+                        x += run;
+                    }
+                    for start in 0..=len {
+                        for width in [len, len.saturating_sub(3)] {
+                            assert_eq!(
+                                next_foreground_run(&row, start.min(width), width),
+                                next_foreground_run_scalar(&row, start.min(width), width),
+                                "len {len} start {start} width {width}"
+                            );
+                        }
+                    }
+                }
+            }
+        });
+    }
+}

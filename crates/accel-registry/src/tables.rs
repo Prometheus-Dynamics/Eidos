@@ -7891,19 +7891,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.connected_components",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/neon.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.connected_components",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/mask_candidates.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/mask_candidates.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.connected_components",
@@ -7947,19 +7945,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/neon.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/mask_candidates.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/mask_candidates.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_run_length",
@@ -8003,19 +7999,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length_release_workspace",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/neon.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_run_length_release_workspace",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/mask_candidates.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/mask_candidates.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_run_length_release_workspace",
@@ -8107,19 +8101,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_quad_like_candidates",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/mask/src/components/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/components/neon.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.component_stats_quad_like_candidates",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/mask/src/mask_candidates.rs) but no test checks it against scalar",
-        ),
+        "crates/mask/src/mask_candidates.rs",
+        "eidos_mask::components::neon::neon_foreground_runs_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.component_stats_quad_like_candidates",
@@ -12512,15 +12504,7 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of mask.ops; its kernels are registered under the family's ops",
     },
     Exempt {
-        path: "crates/mask/src/components/neon.rs",
-        reason: "dispatch or helper code of mask.components; its kernels are registered under the family's ops",
-    },
-    Exempt {
         path: "crates/mask/src/components/x86.rs",
-        reason: "dispatch or helper code of mask.components; its kernels are registered under the family's ops",
-    },
-    Exempt {
-        path: "crates/mask/src/mask_candidates.rs",
         reason: "dispatch or helper code of mask.components; its kernels are registered under the family's ops",
     },
     Exempt {
