@@ -12253,10 +12253,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.aruco.aruco_decode",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/aruco/src/detect/luma_plane/neon.rs",
+        "eidos_aruco::detect::luma_plane::neon::neon_grids_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.aruco.aruco_decode",
@@ -12302,10 +12303,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.aruco.aruco_corner_refine",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/aruco/src/detect/luma_plane/neon.rs",
+        "eidos_aruco::detect::luma_plane::neon::neon_profile_samples_match_scalar_exactly",
     ),
     Kernel::missing(
         "eidos.aruco.aruco_corner_refine",
