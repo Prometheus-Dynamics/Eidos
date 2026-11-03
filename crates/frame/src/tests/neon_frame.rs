@@ -140,7 +140,7 @@ fn neon_frame_rows_match_scalar_oracles_across_fixture_shapes() {
 
 #[test]
 fn downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths() {
-    crate::accel::conform_scalar(&["eidos.frame.color_downscale_rows"], || {
+    crate::accel::conform_scalar_and_neon(&["eidos.frame.color_downscale_rows"], || {
         for width in [1usize, 2, 7, 15, 16, 17, 31, 32, 33] {
             let row0: Vec<u8> = (0..width * 2)
                 .map(|index| ((index * 17 + 9) & 0xff) as u8)

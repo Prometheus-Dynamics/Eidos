@@ -184,7 +184,7 @@ fn fixed_median_row_oracle<const ROWS: usize>(
 
 #[test]
 fn fill_rows_match_expected_values_for_tail_widths() {
-    crate::accel::conform_scalar(&["eidos.frame.packed_pixel_io_rows"], || {
+    crate::accel::conform_scalar_and_neon(&["eidos.frame.packed_pixel_io_rows"], || {
         let color = Rgba8 {
             r: 0x11,
             g: 0x22,

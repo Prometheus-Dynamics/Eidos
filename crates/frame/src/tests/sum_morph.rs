@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths() {
-    crate::accel::conform_scalar(&["eidos.frame.source_stats"], || {
+    crate::accel::conform_scalar_and_neon(&["eidos.frame.source_stats"], || {
         let prev: Vec<u8> = (0..45)
             .map(|index| ((index * 31 + 13) & 0xff) as u8)
             .collect();

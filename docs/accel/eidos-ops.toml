@@ -1376,6 +1376,8 @@ rvv = ["filter/src/adjustments/blend_vector.rs::vector_blend_rows_match_the_scal
 x86 = ["filter/src/adjustments/blend_vector.rs::vector_blend_rows_match_the_scalar_rules_for_every_tail_and_edge_value"]
 
 [op_tests."eidos.frame.color_downscale_rows"]
+armv7 = ["frame/src/tests/neon_frame.rs::downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths"]
+neon = ["frame/src/tests/neon_frame.rs::downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths"]
 scalar = ["frame/src/tests/neon_frame.rs::downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths"]
 
 [op_tests."eidos.frame.luma_difference_rows"]
@@ -1383,18 +1385,28 @@ neon = ["frame/src/pixels/neon_sad.rs::native_sums_match_the_scalar_oracle"]
 scalar = ["frame/src/tests/luma_motion.rs::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs"]
 
 [op_tests."eidos.frame.luma_threshold_rows"]
+armv7 = ["frame/src/tests/luma_motion.rs::threshold_luma_native_row_matches_scalar_oracle_for_tail_widths"]
+neon = ["frame/src/tests/luma_motion.rs::threshold_luma_native_row_matches_scalar_oracle_for_tail_widths"]
 scalar = ["frame/src/tests/luma_motion.rs::threshold_luma_native_row_matches_scalar_oracle_for_tail_widths"]
 
 [op_tests."eidos.frame.median_rows"]
+armv7 = ["frame/src/row_kernels/median5_backend.rs::neon_median5_pair_matches_oracle"]
+neon = ["frame/src/row_kernels/median5_backend.rs::neon_median5_pair_matches_oracle"]
 scalar = ["frame/src/tests/row_core.rs::median_5x5_u8_clamp_row_matches_oracle_for_borders_blocks_and_tails"]
 
 [op_tests."eidos.frame.packed_luma_alpha_rows"]
+armv7 = ["frame/src/tests/luma_motion.rs::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs"]
+neon = ["frame/src/tests/luma_motion.rs::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs"]
 scalar = ["frame/src/tests/luma_motion.rs::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs"]
 
 [op_tests."eidos.frame.packed_pixel_io_rows"]
+armv7 = ["frame/src/tests/row_core.rs::fill_rows_match_expected_values_for_tail_widths"]
+neon = ["frame/src/tests/row_core.rs::fill_rows_match_expected_values_for_tail_widths"]
 scalar = ["frame/src/tests/row_core.rs::fill_rows_match_expected_values_for_tail_widths"]
 
 [op_tests."eidos.frame.source_stats"]
+armv7 = ["frame/src/tests/sum_morph.rs::sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths"]
+neon = ["frame/src/tests/sum_morph.rs::sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths"]
 scalar = ["frame/src/tests/sum_morph.rs::sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths"]
 
 [op_tests."eidos.frame.speckle_rows"]
