@@ -1190,6 +1190,8 @@ rvv = ["filter/src/blur/baseline/median_speckle/median3_vector.rs::median_rows_a
 x86 = ["filter/src/blur/baseline/median_speckle/median3_vector.rs::median_rows_and_frames_match_the_sorting_oracle"]
 
 [op_tests."eidos.filter.blur_median_radius2"]
+armv7 = ["filter/src/tests/denoise.rs::median_blur_radius_two_wide_rows_match_clamp_oracle"]
+neon = ["filter/src/tests/denoise.rs::median_blur_radius_two_wide_rows_match_clamp_oracle"]
 scalar = ["filter/src/tests/denoise.rs::median_blur_radius_two_matches_clamp_oracle"]
 
 [op_tests."eidos.filter.build_pyramid"]
@@ -1235,6 +1237,8 @@ rvv = ["filter/src/convolution/f32_vector.rs::vector_interiors_match_the_scalar_
 x86 = ["filter/src/convolution/f32_vector.rs::vector_interiors_match_the_scalar_f32_sum_for_every_tail", "filter/src/convolution/f32_vector.rs::yuyv_interiors_match_the_scalar_f32_sum_for_every_tail"]
 
 [op_tests."eidos.filter.denoise_speckles"]
+armv7 = ["filter/src/tests/denoise.rs::speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases"]
+neon = ["filter/src/tests/denoise.rs::speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases"]
 scalar = ["filter/src/tests/denoise.rs::speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases"]
 
 [op_tests."eidos.filter.difference_of_gaussians"]

@@ -2536,19 +2536,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/blur/baseline/median_speckle/median3_vector.rs",
         "eidos_filter::blur::baseline::median_speckle::median3_vector::time_median_lanes_against_the_frame_rows",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.blur_median_radius2",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/filter/src/blur/baseline/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/blur/baseline/neon.rs",
+        "eidos_filter::tests::denoise::median_blur_radius_two_wide_rows_match_clamp_oracle",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.blur_median_radius2",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/filter/src/blur/baseline/median_speckle/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/blur/baseline/median_speckle/mod.rs",
+        "eidos_filter::tests::denoise::median_blur_radius_two_wide_rows_match_clamp_oracle",
     ),
     Kernel::missing(
         "eidos.filter.blur_median_radius2",
@@ -2595,19 +2593,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/filter/src/blur/baseline/box_blur/vector.rs",
         "eidos_filter::blur::baseline::bilateral::vector::interior_row_matches_scalar_rows_for_every_support_and_width",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.denoise_speckles",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/filter/src/blur/baseline/neon.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/blur/baseline/neon.rs",
+        "eidos_filter::tests::denoise::speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.denoise_speckles",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/filter/src/blur/baseline/median_speckle/mod.rs) but no test checks it against scalar",
-        ),
+        "crates/filter/src/blur/baseline/median_speckle/mod.rs",
+        "eidos_filter::tests::denoise::speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases",
     ),
     Kernel::missing(
         "eidos.filter.denoise_speckles",
