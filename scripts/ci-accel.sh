@@ -208,6 +208,15 @@ lane_gpu() {
     fi
     export ACCEL_TARGET=x86_64-unknown-linux-gnu ACCEL_RUNNER=native
     run gpu eidos-daedalus test --features gpu --test backend_conformance -- --nocapture
+    # Devices opened from many threads at once (the Vulkan loader unloads
+    # drivers while enumerating): lavapipe, then radeon when present.
+    run gpu eidos-daedalus test --features gpu --test gpu_concurrent_open -- --nocapture
+    local radeon
+    radeon="$(ls /usr/share/vulkan/icd.d/radeon_icd.*x86_64*.json 2>/dev/null | head -1)"
+    if [[ -n "$radeon" ]]; then
+        VK_ICD_FILENAMES="$radeon" VK_DRIVER_FILES="$radeon" \
+            run gpu eidos-daedalus test --features gpu --test gpu_concurrent_open -- --nocapture
+    fi
     # The conformance test passes without an adapter (it skips the GPU
     # variants, and records nothing for them).
     grep -q '^conformance gpu adapter' "$out/gpu.log" || echo "LANE-SKIPPED gpu: no Vulkan adapter" | tee -a "$out/gpu.log"

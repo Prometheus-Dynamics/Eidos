@@ -60,6 +60,13 @@ impl GpuDevice {
     /// (llvmpipe) only when nothing else is there. The Vulkan loader's
     /// `VK_DRIVER_FILES` picks the driver (`radeon_icd`, `nvidia_icd`,
     /// `lvp_icd`, ...); `WGPU_BACKEND` the API.
+    ///
+    /// This (or [`from_context`](Self::from_context)) must stay the only way
+    /// Eidos acquires a device: Daedalus's `select_backend` holds its driver
+    /// lock around instance creation, adapter enumeration and the device
+    /// request, and the Vulkan loader (1.4.341) unloads drivers during
+    /// enumeration, racing any device created outside that lock
+    /// (`tests/gpu_concurrent_open.rs`).
     pub fn open() -> Result<Self, String> {
         let handle = select_backend(&GpuOptions {
             preferred_backend: Some(GpuBackendKind::Wgpu),
