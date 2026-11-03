@@ -11,8 +11,8 @@
 // workgroup sums the halves of those (16 bits each) in i32, and the 64-bit
 // total is rounded to f32 once, as the CPU's `i64 as f32`. The 2x2 solve,
 // the eigenvalue and the error are the CPU's f32 operations in its order,
-// kept from fused multiply-adds (`product`), with the divisions and the
-// square root corrected from a fused residual (`quotient`, `root`), so a
+// kept exact with `exact.wgsl` (prepended): products unfused, the
+// divisions and the square root correctly rounded, so a
 // driver's contraction or division does not move a track.
 //
 // Slots (binding = slot + 1): 0 the pyramids (bytes, four a word: every
@@ -28,7 +28,7 @@ struct Params {
     // lk_reduce: destination width, height, 0, 0
     // lk_track: top level of a guessed point, whether points carry guesses, 0, 0
     extra: vec4<u32>,
-    // lk_track: squared epsilon, minimum eigenvalue, 0, zero (see `product`)
+    // lk_track: squared epsilon, minimum eigenvalue, 0, 0 (`exact_zero`)
     limits: vec4<f32>,
 }
 
@@ -306,32 +306,6 @@ fn step_or_end(index: u32) {
     phase = DIFFERENCE;
 }
 
-// `a * b` rounded on its own, whether or not the driver fuses it into a
-// following add: the uniform zero added here (params.limits.w) can only be
-// fused into this product (a fused multiply-add of a zero rounds the product
-// once, as a multiply does), so the CPU's unfused f32 arithmetic is kept.
-fn product(a: f32, b: f32) -> f32 {
-    return a * b + params.limits.w;
-}
-
-// `a / b` correctly rounded where the driver's division is within an ulp
-// or two: one correction from the fused residual (exact with a fused `fma`).
-fn quotient(a: f32, b: f32) -> f32 {
-    let q = a / b;
-    let r = fma(-q, b, a);
-    return fma(r, 1.0 / b, q);
-}
-
-// `sqrt(a)` correctly rounded the same way: one correction from the fused
-// residual.
-fn root(a: f32) -> f32 {
-    let s = sqrt(a);
-    if (s == 0.0) {
-        return s;
-    }
-    return fma(fma(-s, s, a), 0.5 / s, s);
-}
-
 // Invocation 0: the gradient matrix from the sampling stage's sums.
 fn after_sample(index: u32, xx: f32, xy: f32, yy: f32) {
     let size = 2u * params.size.y + 1u;
@@ -339,9 +313,9 @@ fn after_sample(index: u32, xx: f32, xy: f32, yy: f32) {
     let a11 = xx * GRADIENT_SCALE;
     let a12 = xy * GRADIENT_SCALE;
     let a22 = yy * GRADIENT_SCALE;
-    let determinant = product(a11, a22) - product(a12, a12);
+    let determinant = exact_mul(a11, a22) - exact_mul(a12, a12);
     let spread = a11 - a22;
-    let min_eigenvalue = quotient(a22 + a11 - root(product(spread, spread) + product(4.0 * a12, a12)), 2.0 * area);
+    let min_eigenvalue = exact_div(a22 + a11 - exact_sqrt(exact_mul(spread, spread) + exact_mul(4.0 * a12, a12)), 2.0 * area);
     if (min_eigenvalue < params.limits.y || determinant < DETERMINANT_MIN) {
         if (track.level == 0) {
             track.status = LOW_TEXTURE;
@@ -351,7 +325,7 @@ fn after_sample(index: u32, xx: f32, xy: f32, yy: f32) {
         return;
     }
     track.gradient = vec3<f32>(a11, a12, a22);
-    track.inverse = quotient(1.0, determinant);
+    track.inverse = exact_div(1.0, determinant);
     track.pos = track.next - f32(params.size.y);
     track.previous_step = vec2<f32>(0.0);
     track.iteration = 0u;
@@ -364,7 +338,7 @@ fn after_difference(index: u32, d1: f32, d2: f32, absolute: f32) {
         let size = 2u * params.size.y + 1u;
         // (absolute / 32) / area: 32 * area is exact, so one rounded
         // division gives the CPU's two.
-        track.error = quotient(absolute, 32.0 * f32(size * size));
+        track.error = exact_div(absolute, 32.0 * f32(size * size));
         finish(index);
         return;
     }
@@ -372,13 +346,13 @@ fn after_difference(index: u32, d1: f32, d2: f32, absolute: f32) {
     let b1 = d1 * GRADIENT_SCALE;
     let b2 = d2 * GRADIENT_SCALE;
     let step = vec2<f32>(
-        product(product(a.y, b2) - product(a.z, b1), track.inverse),
-        product(product(a.y, b1) - product(a.x, b2), track.inverse),
+        exact_mul(exact_mul(a.y, b2) - exact_mul(a.z, b1), track.inverse),
+        exact_mul(exact_mul(a.y, b1) - exact_mul(a.x, b2), track.inverse),
     );
     track.pos += step;
     let first = track.iteration == 0u;
     track.iteration += 1u;
-    if (product(step.x, step.x) + product(step.y, step.y) <= params.limits.x) {
+    if (exact_mul(step.x, step.x) + exact_mul(step.y, step.y) <= params.limits.x) {
         end_level(index);
         return;
     }
@@ -412,6 +386,7 @@ fn lk_track(@builtin(workgroup_id) wid: vec3<u32>, @builtin(local_invocation_id)
     let radius = params.size.y;
     let size = 2u * radius + 1u;
     let area = size * size;
+    exact_zero = params.limits.w;
     if (lid.x == 0u) {
         if (index < params.size.x) {
             let p = points[index];

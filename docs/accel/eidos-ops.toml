@@ -95,8 +95,9 @@ armv7_ops = ["vector_layer"]
 # below an RVV path.
 rvv_ops = ["vector_layer"]
 # The WGSL lanes (daedalus/src/gpu/shaders/lanes.wgsl): the lane traits as
-# packed vec4<u32> registers for GPU kernels.
-gpu_claims = ["daedalus/src/gpu/lanes.rs", "daedalus/src/gpu/shaders/lanes*.wgsl"]
+# packed vec4<u32> registers for GPU kernels; and exact.wgsl, the CPU's
+# unfused f32 arithmetic for GPU kernels.
+gpu_claims = ["daedalus/src/gpu/lanes.rs", "daedalus/src/gpu/shaders/lanes*.wgsl", "daedalus/src/gpu/shaders/exact.wgsl"]
 gpu_ops = ["vector_layer"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
 wired_ops.vector_layer = [["crates/frame/src/vector/mod.rs", "x86::dispatch"], ["crates/frame/src/vector/mod.rs", "neon::run"], ["crates/frame/src/vector/mod.rs", "armv7::run"], ["crates/frame/src/vector/mod.rs", "rvv::run"]]

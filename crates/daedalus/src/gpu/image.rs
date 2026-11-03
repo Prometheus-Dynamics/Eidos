@@ -2,9 +2,9 @@
 //! and [`eidos_depth::remap_bilinear`] (see `shaders/image.wgsl`).
 //!
 //! The halving is integer and matches the CPU byte for byte. The remap's
-//! bilinear sample is the CPU's f32 arithmetic, but a GPU may fuse its
-//! multiply-adds, so a sample at a rounding edge can come out one level
-//! apart: `tests/backend_conformance.rs` holds it to the CPU's.
+//! bilinear sample is the CPU's f32 arithmetic with its products kept
+//! unfused ([`EXACT_WGSL`](super::EXACT_WGSL)), so it matches byte for byte
+//! too.
 
 use eidos_calibration::UndistortRemap;
 use eidos_frame::BorrowedLuma;
@@ -12,7 +12,10 @@ use eidos_frame::BorrowedLuma;
 use super::GpuDevice;
 use super::kernel::{ComputeKernel, Dispatch};
 
-const SOURCE: &str = include_str!("shaders/image.wgsl");
+const SOURCE: &str = concat!(
+    include_str!("shaders/exact.wgsl"),
+    include_str!("shaders/image.wgsl")
+);
 
 const HALVE: usize = 0;
 const REMAP: usize = 1;

@@ -12728,6 +12728,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
         reason: "dispatch or helper code of depth.filters; its kernels are registered under the family's ops",
     },
     Exempt {
+        path: "crates/daedalus/src/gpu/shaders/exact.wgsl",
+        reason: "dispatch or helper code of frame.vector_layer; its kernels are registered under the family's ops",
+    },
+    Exempt {
         path: "crates/daedalus/src/gpu/shaders/frame_rows.wgsl",
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
     },

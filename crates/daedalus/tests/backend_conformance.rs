@@ -2644,30 +2644,6 @@ fn lk_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
     lk_output(lk_runs_gpu(device, input).into_iter())
 }
 
-fn lk_status_output(runs: Vec<Vec<SparseFlowObservation>>) -> Output {
-    Output::Bytes(
-        runs.iter()
-            .flatten()
-            .map(|o| match o.status {
-                SparseFlowStatus::Pending => 0,
-                SparseFlowStatus::Tracked => 1,
-                SparseFlowStatus::OutOfBounds => 2,
-                SparseFlowStatus::LowTexture => 3,
-                SparseFlowStatus::NotConverged => 4,
-            })
-            .collect(),
-    )
-}
-
-fn lk_status_cpu(input: &Input) -> Output {
-    lk_status_output(lk_runs_cpu(input))
-}
-
-#[cfg(feature = "gpu")]
-fn lk_status_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    lk_status_output(lk_runs_gpu(device, input))
-}
-
 /// One plane step of the dense sweep in inverse depth.
 const SWEEP_STEP: f64 = (1.0 / 0.3 - 1.0 / 8.0) / 95.0;
 
@@ -2715,13 +2691,8 @@ const CASES: &[Case] = &[
     },
     Case {
         op: "depth.remap_bilinear",
-        // The CPU's f32 sample; a GPU may fuse its multiply-adds, which
-        // moves a sample at a rounding edge by one level.
-        tolerance: Tolerance::MostlyEqual {
-            fraction: 0.999,
-            close: 0.0,
-            max_abs: 1.0,
-        },
+        // The CPU's f32 sample, its products kept unfused.
+        tolerance: Tolerance::Exact,
         inputs: grey_inputs,
         reference: remap_cpu,
         cpu: remap_cpu,
@@ -2730,8 +2701,9 @@ const CASES: &[Case] = &[
     },
     Case {
         op: "depth.fill_planes",
-        // Band points in scan order (the CPU's in flood order) and an f32
-        // fit: the same plane within the fit's 2 % tolerance.
+        // Algorithmic, not rounding: band points in scan order (the CPU's in
+        // flood order) feed an f32 fit, so the same plane within the fit's
+        // 2 % tolerance.
         tolerance: Tolerance::DepthAgree {
             inverse_step: 0.01,
             fraction: 0.995,
@@ -2775,14 +2747,9 @@ const CASES: &[Case] = &[
     },
     Case {
         op: "reconstruction.marching_cubes",
-        // The CPU's topology exactly (the triangles' indices); positions and
-        // normals within a GPU's division and square root rounding, grey a
-        // level off where it rounds at a half.
-        tolerance: Tolerance::MostlyEqual {
-            fraction: 0.999,
-            close: 1.0e-5,
-            max_abs: 1.0,
-        },
+        // The CPU's f32 vertex formulas, kept exact (`gpu::EXACT_WGSL`:
+        // products unfused, divisions and square roots correctly rounded).
+        tolerance: Tolerance::Exact,
         inputs: sweep_inputs,
         reference: mesh_cpu,
         cpu: mesh_cpu,
@@ -2926,13 +2893,8 @@ const CASES: &[Case] = &[
     },
     Case {
         op: "features.feature_pyramid_smoothed",
-        // The Gaussian in f32: a GPU may fuse its multiply-adds, which
-        // moves a pixel at a rounding edge by one level.
-        tolerance: Tolerance::MostlyEqual {
-            fraction: 0.999,
-            close: 0.0,
-            max_abs: 1.0,
-        },
+        // The Gaussian's f32 products kept unfused (`gpu::EXACT_WGSL`).
+        tolerance: Tolerance::Exact,
         inputs: grey_inputs,
         reference: pyramid_smoothed_cpu,
         cpu: pyramid_smoothed_cpu,
@@ -2985,40 +2947,13 @@ const CASES: &[Case] = &[
     Case {
         op: "motion.sparse_lucas_kanade",
         // Integer windows and sums as the CPU's, and the f32 solve kept
-        // unfused (each product rounded on its own, the inverse and the
-        // error's division corrected from a fused residual): lavapipe
-        // matches bit for bit, radeon in every position and status, its
-        // errors within two ulps. A driver with a looser division or no
-        // fused residual moves a converged track by a few thousandths of a
-        // pixel, and a track the CPU fits badly (the 5x5 single-level run on
-        // matches 5 to 60 grey levels off) may wander further. Statuses are
-        // their own case.
-        tolerance: Tolerance::MostlyEqual {
-            fraction: 0.995,
-            close: 1.0e-4,
-            max_abs: 32.0,
-        },
+        // exact (`gpu::EXACT_WGSL`): positions, statuses and errors equal.
+        tolerance: Tolerance::Exact,
         inputs: lk_inputs,
         reference: lk_cpu,
         cpu: lk_cpu,
         #[cfg(feature = "gpu")]
         gpu: &[("gpu", lk_gpu)],
-    },
-    Case {
-        op: "motion.sparse_lucas_kanade.status",
-        // The tracks' statuses alone (equal on lavapipe and radeon): only
-        // a point whose eigenvalue or window sits exactly at a limit could
-        // flip on a driver that rounds the solve otherwise.
-        tolerance: Tolerance::MostlyEqual {
-            fraction: 0.999,
-            close: 0.0,
-            max_abs: 4.0,
-        },
-        inputs: lk_inputs,
-        reference: lk_status_cpu,
-        cpu: lk_status_cpu,
-        #[cfg(feature = "gpu")]
-        gpu: &[("gpu", lk_status_gpu)],
     },
     Case {
         op: "gpu.invert",
@@ -3208,7 +3143,7 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "features.fast" => &["eidos.features.fast"],
         "features.match" => &["eidos.features.match"],
         "features.corner_subpix" => &["eidos.features.corner_subpix"],
-        "motion.sparse_lucas_kanade" | "motion.sparse_lucas_kanade.status" => &[
+        "motion.sparse_lucas_kanade" => &[
             "eidos.motion.sparse_lucas_kanade",
             "eidos.motion.lucas_kanade_driver",
         ],

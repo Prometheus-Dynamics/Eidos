@@ -21,6 +21,8 @@ struct Params {
     source: vec4<u32>,
     // border, x table start, y table start, level index
     misc: vec4<u32>,
+    // 0, 0, 0, 0 (`exact_zero`)
+    zero: vec4<f32>,
 }
 
 @group(0) @binding(0) var<uniform> params: Params;
@@ -133,13 +135,13 @@ const K3: f32 = 2.161059380e-01;
 // The row taps of padded row `py` centred on padded column `px`.
 fn row_taps(start: u32, px: u32, py: u32) -> f32 {
     let at = start + py * params.level.z + px - 3u;
-    var s = K0 * f32(data_byte(at));
-    s += K1 * f32(data_byte(at + 1u));
-    s += K2 * f32(data_byte(at + 2u));
-    s += K3 * f32(data_byte(at + 3u));
-    s += K2 * f32(data_byte(at + 4u));
-    s += K1 * f32(data_byte(at + 5u));
-    s += K0 * f32(data_byte(at + 6u));
+    var s = exact_mul(K0, f32(data_byte(at)));
+    s += exact_mul(K1, f32(data_byte(at + 1u)));
+    s += exact_mul(K2, f32(data_byte(at + 2u)));
+    s += exact_mul(K3, f32(data_byte(at + 3u)));
+    s += exact_mul(K2, f32(data_byte(at + 4u)));
+    s += exact_mul(K1, f32(data_byte(at + 5u)));
+    s += exact_mul(K0, f32(data_byte(at + 6u)));
     return s;
 }
 
@@ -152,16 +154,17 @@ fn smoothed_at(p: u32) -> u32 {
     if (px < b || px >= b + params.level.x || py < b || py >= b + params.level.y) {
         return data_byte(start + p);
     }
-    var s = K3 * row_taps(start, px, py);
-    s += K2 * (row_taps(start, px, py + 1u) + row_taps(start, px, py - 1u));
-    s += K1 * (row_taps(start, px, py + 2u) + row_taps(start, px, py - 2u));
-    s += K0 * (row_taps(start, px, py + 3u) + row_taps(start, px, py - 3u));
+    var s = exact_mul(K3, row_taps(start, px, py));
+    s += exact_mul(K2, row_taps(start, px, py + 1u) + row_taps(start, px, py - 1u));
+    s += exact_mul(K1, row_taps(start, px, py + 2u) + row_taps(start, px, py - 2u));
+    s += exact_mul(K0, row_taps(start, px, py + 3u) + row_taps(start, px, py - 3u));
     return u32(clamp(round(s), 0.0, 255.0));
 }
 
 @compute @workgroup_size(64)
 fn pyramid_smooth(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
     let word = id.x + id.y * groups.x * 64u;
+    exact_zero = params.zero.x;
     let len = block_len();
     let first = word * 4u;
     if (first >= len) {
@@ -189,6 +192,7 @@ fn describe(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroup
     let i = id.x + id.y * groups.x * 64u;
     let point = i / 8u;
     let word = i % 8u;
+    exact_zero = params.zero.x;
     if (point >= params.level.x) {
         return;
     }
@@ -204,8 +208,8 @@ fn describe(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroup
         var value: array<u32, 2>;
         for (var side = 0u; side < 2u; side++) {
             let p = vec2<f32>(pattern[2u * t + side]);
-            let x = p.x * a - p.y * b;
-            let y = p.x * b + p.y * a;
+            let x = exact_mul(p.x, a) - exact_mul(p.y, b);
+            let y = exact_mul(p.x, b) + exact_mul(p.y, a);
             value[side] = smoothed_byte(u32(centre + i32(round(y)) * stride + i32(round(x))));
         }
         bits |= select(0u, 1u << k, value[0] < value[1]);

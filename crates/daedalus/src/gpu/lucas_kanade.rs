@@ -16,7 +16,10 @@ use eidos_motion::{
 use super::GpuDevice;
 use super::kernel::{ComputeKernel, Dispatch, bytes_u32, f32_bytes};
 
-const SOURCE: &str = include_str!("shaders/lucas_kanade.wgsl");
+const SOURCE: &str = concat!(
+    include_str!("shaders/exact.wgsl"),
+    include_str!("shaders/lucas_kanade.wgsl")
+);
 
 /// The largest window radius of [`GpuSparseLucasKanade`] (a window lives in
 /// workgroup memory).

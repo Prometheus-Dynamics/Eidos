@@ -21,7 +21,10 @@ use eidos_frame::BorrowedLuma;
 use super::GpuDevice;
 use super::kernel::{ComputeKernel, Dispatch};
 
-const SOURCE: &str = include_str!("shaders/pyramid.wgsl");
+const SOURCE: &str = concat!(
+    include_str!("shaders/exact.wgsl"),
+    include_str!("shaders/pyramid.wgsl")
+);
 
 const IMAGE: usize = 0;
 const DATA: usize = 1;
@@ -112,7 +115,7 @@ impl GpuPyramid {
                         &[SMOOTHED, LEVELS, KEYPOINTS, PATTERN, DESCRIPTORS],
                     ),
                 ],
-                48,
+                64,
                 9,
             )?,
             tight: Vec::new(),

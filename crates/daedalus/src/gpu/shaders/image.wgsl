@@ -8,7 +8,7 @@
 struct Params {
     // source width, source height, output width, output height
     size: vec4<u32>,
-    // border value, 0, 0, 0
+    // border value, 0 (`exact_zero`), 0, 0
     extra: vec4<u32>,
 }
 
@@ -63,9 +63,9 @@ fn sample_bilinear(x: f32, y: f32) -> u32 {
     let b = f32(byte_at(y0 * w + x1));
     let c = f32(byte_at(y1 * w + x0));
     let d = f32(byte_at(y1 * w + x1));
-    let top = a + (b - a) * fx;
-    let bottom = c + (d - c) * fx;
-    return min(u32(top + (bottom - top) * fy + 0.5), 255u);
+    let top = a + exact_mul(b - a, fx);
+    let bottom = c + exact_mul(d - c, fx);
+    return min(u32(top + exact_mul(bottom - top, fy) + 0.5), 255u);
 }
 
 // Each output pixel the bilinear sample of its source point, or the border
@@ -73,6 +73,7 @@ fn sample_bilinear(x: f32, y: f32) -> u32 {
 @compute @workgroup_size(64)
 fn remap(@builtin(global_invocation_id) id: vec3<u32>, @builtin(num_workgroups) groups: vec3<u32>) {
     let k = word_index(id, groups);
+    exact_zero = bitcast<f32>(params.extra.y);
     let len = params.size.z * params.size.w;
     if (4u * k >= len) {
         return;

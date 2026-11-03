@@ -65,6 +65,33 @@ The Vulkan loader's `VK_DRIVER_FILES` picks the driver, e.g.
 `VK_DRIVER_FILES=/usr/share/vulkan/icd.d/lvp_icd.x86_64.json` for llvmpipe, which runs the GPU
 tests on any machine.
 
+## Exact f32 arithmetic
+
+A float kernel can equal its CPU path bit for bit when it does the CPU's IEEE `f32` operations in
+the CPU's order. Two things in WGSL get in the way, and `gpu::EXACT_WGSL` (`shaders/exact.wgsl`,
+prepended to a kernel's source) handles both:
+
+- **Contraction.** WGSL lets a driver fuse a multiply and a following add into one fused
+  multiply-add, which skips the product's rounding (radeon does, lavapipe does not). The CPU never
+  fuses (Eidos's CPU paths are unfused by policy). `exact_mul(a, b)` is `a * b + exact_zero`,
+  where `exact_zero` is a private copy of a uniform the host fills with 0.0. The compiler cannot
+  see that the value is zero, so the add stays. A driver may still fuse the product, but only into
+  that add, and a fused multiply-add of a zero rounds the product once, exactly as a multiply
+  does. Products that feed an add or a subtract go through `exact_mul`; a product by a power of
+  two is exact either way.
+- **Division and square root.** WGSL allows 2.5 ulp for `a / b` and less for `sqrt`.
+  `exact_div` and `exact_sqrt` take one correction from the residual: `r = fma(-q, b, a)` is the
+  exact remainder when `fma` is fused, and `q + r / b` rounds to the correctly rounded quotient
+  (the square root likewise).
+
+What it assumes: a real fused `fma` (WGSL's `fma` may be unfused; then the correction is only
+approximate), division and square root within the ulps WGSL allows, and f32 adds and multiplies
+correctly rounded with denormals kept or flushed as on the CPU. On lavapipe and radeon these
+hold. With it, `motion.sparse_lucas_kanade` equals the CPU in every position and status on radeon
+(it moved badly fitted tracks by up to 4.3 px before), and bit for bit on lavapipe. On V3D and
+Mali it is written, untested on board: if their `fma` is not fused or their division is looser,
+the results fall back to within the ops' documented tolerances.
+
 ## Per-device forms and kernels
 
 The dense path picks its sweep form, TSDF form and aggregation kernel from

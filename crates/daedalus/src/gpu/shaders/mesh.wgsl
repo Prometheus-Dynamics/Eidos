@@ -41,7 +41,7 @@ const BIG: f32 = 3.0e38;
 struct Params {
     // blocks, the lowest observed weight code (at least 1), has grey, hash mask
     size: vec4<u32>,
-    // voxel size, tsdf scale, grey scale, 0
+    // voxel size, tsdf scale, grey scale, 0 (`exact_zero`)
     scale: vec4<f32>,
     // listed blocks, 0, 0, 0
     extra: vec4<u32>,
@@ -144,10 +144,10 @@ fn load_pad(b: u32, lid: u32) {
             let at = n * 512u + u32(sx.y + 8 * sy.y + 64 * sz.y);
             let w0 = words[2u * at];
             if ((w0 >> 16u) >= params.size.y) {
-                v = f32(i32(w0 << 16u) >> 16u) / params.scale.y;
+                v = exact_div(f32(i32(w0 << 16u) >> 16u), params.scale.y);
             }
             if (params.size.z != 0u) {
-                g = f32(words[2u * at + 1u] & 0xffffu) / params.scale.z;
+                g = exact_div(f32(words[2u * at + 1u] & 0xffffu), params.scale.z);
             }
         }
         pad_tsdf[i] = v;
@@ -345,6 +345,7 @@ fn build(
     @builtin(num_workgroups) groups: vec3<u32>,
     @builtin(local_invocation_index) lid: u32,
 ) {
+    exact_zero = params.scale.w;
     let b = listed_of(wid, groups);
     if (b == NO_BLOCK) {
         return;
@@ -368,23 +369,25 @@ fn build(
         let v1 = pad_tsdf[p1];
         var t = 0.5;
         if (v0 != v1) {
-            t = clamp(v0 / (v0 - v1), 0.0, 1.0);
+            t = clamp(exact_div(v0, v0 - v1), 0.0, 1.0);
         }
-        var position = (vec3<f32>(origin + vec3<i32>(at)) + vec3<f32>(0.5)) * voxel;
-        position[axis] = position[axis] + t * voxel;
+        let lower = vec3<f32>(origin + vec3<i32>(at)) + vec3<f32>(0.5);
+        var position = vec3<f32>(exact_mul(lower.x, voxel), exact_mul(lower.y, voxel), exact_mul(lower.z, voxel));
+        position[axis] = position[axis] + exact_mul(t, voxel);
         let ga = gradient(p0);
         let gb = gradient(p1);
-        let g = ga + (gb - ga) * t;
-        let norm = sqrt(dot(g, g));
+        let d = gb - ga;
+        let g = vec3<f32>(ga.x + exact_mul(d.x, t), ga.y + exact_mul(d.y, t), ga.z + exact_mul(d.z, t));
+        let norm = exact_sqrt(exact_mul(g.x, g.x) + exact_mul(g.y, g.y) + exact_mul(g.z, g.z));
         var normal = vec3<f32>(0.0);
         if (norm > 0.0 && norm < BIG) {
-            normal = g / norm;
+            normal = vec3<f32>(exact_div(g.x, norm), exact_div(g.y, norm), exact_div(g.z, norm));
         }
         var grey = 0.0;
         if (params.size.z != 0u) {
             let ia = pad_grey[p0];
             let ib = pad_grey[p1];
-            grey = grey_byte(ia + (ib - ia) * t);
+            grey = grey_byte(ia + exact_mul(ib - ia, t));
         }
         let id = vertex_at + vertex_rank(b, s);
         cache_vertices[2u * id] = vec4<f32>(position, grey);

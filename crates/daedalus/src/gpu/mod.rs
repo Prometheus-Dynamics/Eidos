@@ -49,7 +49,7 @@ pub use fill::{FILL_MAX_VIEWS, GpuPlaneFill};
 pub use frame_rows::{GpuFrameRows, WindowStats};
 pub use image::GpuDepthImage;
 pub use invert::GpuInvert;
-pub use lanes::{GpuLaneCheck, LANE_BYTE_OPS, LANE_FLOAT_OPS, LANES_WGSL, LaneRows};
+pub use lanes::{EXACT_WGSL, GpuLaneCheck, LANE_BYTE_OPS, LANE_FLOAT_OPS, LANES_WGSL, LaneRows};
 pub use lucas_kanade::{GPU_LK_MAX_RADIUS, GpuSparseLucasKanade};
 pub use matcher::{GPU_KNN_MAX, GpuMatcher};
 pub use mesh::GpuMeshExtractor;

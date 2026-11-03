@@ -25,7 +25,10 @@ use super::GpuDevice;
 use super::kernel::{ComputeKernel, Dispatch, bytes_u32, f32_bytes};
 use super::raycast::block_hash;
 
-const SOURCE: &str = include_str!("shaders/mesh.wgsl");
+const SOURCE: &str = concat!(
+    include_str!("shaders/exact.wgsl"),
+    include_str!("shaders/mesh.wgsl")
+);
 
 const PARAMS_LEN: usize = 48;
 

@@ -10,6 +10,14 @@ use super::kernel::{ComputeKernel, Dispatch, bytes_u32};
 /// The WGSL lane library: prepend it to a kernel's source.
 pub const LANES_WGSL: &str = include_str!("shaders/lanes.wgsl");
 
+/// Exact f32 for WGSL kernels (`shaders/exact.wgsl`): `exact_mul`, a
+/// product no driver can fuse into a following add, and `exact_div` and
+/// `exact_sqrt`, correctly rounded by one fused-residual correction, so a
+/// float kernel computes the CPU's unfused IEEE f32 results. Prepend it to a
+/// kernel's source and set its `exact_zero` from a uniform holding 0.0 at
+/// each entry point (docs/gpu.md, "Exact f32 arithmetic").
+pub const EXACT_WGSL: &str = include_str!("shaders/exact.wgsl");
+
 const SOURCE: &str = concat!(
     include_str!("shaders/lanes.wgsl"),
     include_str!("shaders/lanes_check.wgsl")
