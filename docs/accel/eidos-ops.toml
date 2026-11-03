@@ -618,8 +618,8 @@ ops = [
   "sample_grid", "sample_grid_direct", "sample_cell_grid_direct",
   "sample_homography_grid_direct", "sample_remap", "sample_remap_linear", "extract_patch",
 ]
-# Listed rather than read from the route ledger, which marks extract_patch inapplicable on neon
-# (memcpy rows). Its patch rows now copy as overlapping NEON steps, measured 2026-11-02 under
+# Listed rather than read from the route ledger, which shows extract_patch missing on neon
+# until the board profile runs again. Its patch rows now copy as overlapping NEON steps, measured 2026-11-02 under
 # qemu-aarch64 against the memcpy rows, per patch (8, 13, 16, 21, 32, 48, 64 square): 451 -> 274,
 # 713 -> 409, 831 -> 531, 1082 -> 676, 1616 -> 1006, 2783 -> 1772, 1293 -> 1170. A 16-byte loop lost
 # (LLVM turned it back into a memcpy call: 921 at 16, 1783 at 32).
