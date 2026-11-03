@@ -26,6 +26,8 @@
 #   its pinned rvv test checks the composed output against the scalar one;
 # - `x86_ops` / `neon_ops` / `armv7_ops`: the same, for families that the
 #   telemetry ledger does not observe;
+# - `neon_own_ops`: ops whose NEON cell is a NEON-only kernel rather than the
+#   family's vector layer, so it implies no armv7 or RVV form;
 # - `gpu_claims`: the GPU host files and shaders (in eidos-daedalus) of the
 #   family's GPU kernels;
 # - `op_dirs`: a path fragment naming the op's own files, where the op name
@@ -603,6 +605,17 @@ ops = [
   "sample_grid", "sample_grid_direct", "sample_cell_grid_direct",
   "sample_homography_grid_direct", "sample_remap", "sample_remap_linear", "extract_patch",
 ]
+# Listed rather than read from the route ledger, which marks extract_patch inapplicable on neon
+# (memcpy rows). Its patch rows now copy as overlapping NEON steps, measured 2026-11-02 under
+# qemu-aarch64 against the memcpy rows, per patch (8, 13, 16, 21, 32, 48, 64 square): 451 -> 274,
+# 713 -> 409, 831 -> 531, 1082 -> 676, 1616 -> 1006, 2783 -> 1772, 1293 -> 1170. A 16-byte loop lost
+# (LLVM turned it back into a memcpy call: 921 at 16, 1783 at 32).
+neon_ops = [
+  "sample_grid", "sample_grid_direct", "sample_cell_grid_direct",
+  "sample_homography_grid_direct", "sample_remap_linear", "extract_patch",
+]
+neon_own_ops = ["extract_patch"]
+op_dirs = { extract_patch = "patch_rows" }
 
 # ---------------------------------------------------------------- features
 wired_ops.extract_patch = [["crates/sampling/src/luma_sampling/mod.rs", "fill_luma_patch(border"]]
@@ -1848,6 +1861,7 @@ x86 = ["reconstruction/src/integrate.rs::fisheye_block_matches_f64_projection_an
 scalar = ["reconstruction/tests/shapes.rs::raycasting_from_a_new_pose_matches_the_scene"]
 
 [op_tests."eidos.sampling.extract_patch"]
+neon = ["sampling/src/luma_sampling/patch_rows.rs::neon_patch_rows_copy_exactly"]
 scalar = ["sampling/src/tests/color_patches.rs::packed_patch_extraction_covers_rgb_bgr_rgba_and_bgra_formats"]
 
 [op_tests."eidos.sampling.sample_cell_grid_direct"]

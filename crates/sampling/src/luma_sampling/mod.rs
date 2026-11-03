@@ -4,6 +4,7 @@ use eidos_core::CvBackendKind;
 use eidos_core::prelude::*;
 use eidos_frame::LumaSourceKind;
 
+mod patch_rows;
 mod vector;
 
 pub fn sample_luma(
@@ -181,7 +182,8 @@ pub fn fill_luma_patch(
                 .data()
                 .get(left as usize..right as usize)
         {
-            dst[yy * patch.width..(yy + 1) * patch.width].copy_from_slice(row);
+            let out = &mut dst[yy * patch.width..(yy + 1) * patch.width];
+            patch_rows::copy_row(out, row);
             continue;
         }
         for xx in 0..patch.width {
