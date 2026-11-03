@@ -20,14 +20,14 @@ use eidos_calibration::{
     CameraCalibrationFit, CameraPrior, LensModel, Point2, calibrate_camera, calibrate_camera_from,
     estimate_homography, fit_view_pose, square_object_corners,
 };
-use eidos_core::BufferPool;
 use eidos_core::catalog::OpParams;
 use eidos_detectors::aruco::TrackedTagOutput;
 use eidos_detectors::catalog::TrackedDetectorParams;
 
 use crate::api::{FitQuality, MapError, SelfCalibration};
 use crate::mapper::{
-    MAX_CALIBRATION_VIEWS, Sighting, calibration_views, detect_tags, lease, sightings_of,
+    LevelPools, MAX_CALIBRATION_VIEWS, Sighting, calibration_views, detect_tags, lease,
+    sightings_of,
 };
 
 /// Every this-th view is held out of the fit to choose the lens model.
@@ -147,7 +147,7 @@ pub struct TagCalibrator {
     /// Each sighting with its time in seconds from the first observed frame.
     sightings: Vec<(f64, Sighting)>,
     observed: usize,
-    pool: BufferPool,
+    pools: LevelPools,
     /// Timestamps of the first and last observed frames, nanoseconds.
     first_ns: Option<i64>,
     last_ns: i64,
@@ -173,13 +173,12 @@ impl TagCalibrator {
     pub fn new(config: CalibrationConfig) -> Self {
         let mut params = TrackedDetectorParams::from_params(&[]);
         params.dictionary = config.dictionary;
-        let size = config.width * config.height;
         Self {
             detector: params.detector(),
             out: TrackedTagOutput::default(),
             sightings: Vec::new(),
             observed: 0,
-            pool: BufferPool::with_limits(6, size, 6),
+            pools: LevelPools::new(config.width, config.height, 6),
             first_ns: None,
             last_ns: 0,
             diversity: Diversity::default(),
@@ -212,7 +211,7 @@ impl TagCalibrator {
             )));
         }
         let frame = self.observed;
-        let image = lease(grey, &self.pool, frame, None).map_err(MapError::internal)?;
+        let image = lease(grey, &self.pools, frame, None).map_err(MapError::internal)?;
         let found: Vec<Sighting> = match tags {
             Some(out) => sightings_of(out),
             None => detect_tags(&mut self.detector, &mut self.out, &image)

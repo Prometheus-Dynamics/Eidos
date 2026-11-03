@@ -229,17 +229,45 @@ pub(crate) struct Provided<'a> {
     pub trusted: bool,
 }
 
+/// Frame buffers, one pool per pyramid level (level 0 the frame). A pool
+/// holds buffers of one size, so a buffer is never regrown, and zero-filled,
+/// from one level's size to another's on every frame.
+pub(crate) struct LevelPools(Vec<BufferPool>);
+
+/// The levels [`LevelPools`] keeps apart; deeper ones share the last pool.
+const POOLED_LEVELS: usize = 4;
+
+impl LevelPools {
+    /// Pools for `width` x `height` frames: `frames` buffers of the frame
+    /// made up front, the levels' buffers on first use.
+    pub(crate) fn new(width: usize, height: usize, frames: usize) -> Self {
+        let size = |k: usize| (width >> k) * (height >> k);
+        Self(
+            (0..POOLED_LEVELS)
+                .map(|k| match k {
+                    0 => BufferPool::with_limits(frames, size(0), frames),
+                    _ => BufferPool::lazy(size(k), frames),
+                })
+                .collect(),
+        )
+    }
+
+    fn level(&self, k: usize) -> &BufferPool {
+        &self.0[k.min(POOLED_LEVELS - 1)]
+    }
+}
+
 /// Copies one strided grey view into a pooled frame (the one copy per frame)
 /// and wraps it with its pyramid: the provided levels that are exact (or
 /// trusted), then level 1 built from the frame if none was provided. The
 /// view must be validated.
 pub(crate) fn lease(
     view: BorrowedLuma<'_>,
-    pool: &BufferPool,
+    pools: &LevelPools,
     frame: usize,
     provided: Option<Provided<'_>>,
 ) -> Result<FrameLease, BoxError> {
-    let mut lease = copy_grey(view, pool, frame)?;
+    let mut lease = copy_grey(view, pools.level(0), frame)?;
     if let Some(provided) = provided {
         let mut parent = view;
         for (k, level) in provided.views.iter().enumerate() {
@@ -252,12 +280,12 @@ pub(crate) fn lease(
             }
             lease = lease.with_companion(
                 CompanionKind::Pyramid { level: index },
-                copy_grey(*level, pool, frame)?,
+                copy_grey(*level, pools.level(k + 1), frame)?,
             )?;
             parent = *level;
         }
     }
-    Ok(lease.with_box_pyramid(1, 1)?)
+    Ok(lease.with_box_pyramid_in(1, 1, pools.level(1))?)
 }
 
 /// A copy of a strided grey view as a pooled frame, tight rows.
@@ -2288,7 +2316,7 @@ struct FrontEnd {
     map_drift: [f64; 6],
     /// This frame's kept tags, for the output.
     observed: Vec<ObservedTag>,
-    pool: BufferPool,
+    pools: LevelPools,
     detector: eidos_detectors::aruco::TrackedTagDetector,
     out: TrackedTagOutput,
     tag_solver: RigPoseSolver,
@@ -2787,7 +2815,6 @@ impl LiveMapper {
         let camera = rig.camera(0).copied().expect("the rig has one camera");
         let mut params = TrackedDetectorParams::from_params(&[]);
         params.dictionary = config.tracker.dictionary;
-        let size = config.width * config.height;
         Self {
             calibration,
             calibration_info: camera_setup.info(),
@@ -2806,7 +2833,7 @@ impl LiveMapper {
             camera_from_rig: config.rig_from_camera.map(se3_inverse),
             map_budget: config.map_budget_us.map(Duration::from_micros),
             front: FrontEnd {
-                pool: BufferPool::with_limits(6, size, 6),
+                pools: LevelPools::new(config.width, config.height, 6),
                 detector: params.detector(),
                 out: TrackedTagOutput::default(),
                 tag_solver: RigPoseSolver::new(RigPoseConfig::default()),
@@ -3107,7 +3134,7 @@ impl LiveMapper {
             ..
         } = *self;
         let FrontEnd {
-            ref mut pool,
+            ref pools,
             ref mut detector,
             ref mut out,
             ref mut tag_solver,
@@ -3184,7 +3211,7 @@ impl LiveMapper {
         } = *map;
         let tick = Instant::now();
         let t = Instant::now();
-        let current = lease(grey, pool, frame, provided)?;
+        let current = lease(grey, pools, frame, provided)?;
         stages.add(frame, "frame+level", t);
         let t = Instant::now();
         let sightings: Vec<Sighting> = match external {
@@ -8130,10 +8157,10 @@ mod pyramid_tests {
             BorrowedLuma::grey(&half, 32, 24, 32).expect("grey view"),
             BorrowedLuma::grey(&quarter, 16, 12, 16).expect("grey view"),
         ];
-        let pool = BufferPool::lazy(0, 8);
+        let pools = LevelPools::new(64, 48, 2);
         let frame = lease(
             view,
-            &pool,
+            &pools,
             3,
             Some(Provided {
                 views: &levels,
@@ -8154,10 +8181,10 @@ mod pyramid_tests {
         let mut approx = exact.clone();
         approx[0] = approx[0].wrapping_add(1);
         let levels = [BorrowedLuma::grey(&approx, 32, 24, 32).expect("grey view")];
-        let pool = BufferPool::lazy(0, 8);
+        let pools = LevelPools::new(64, 48, 2);
         let checked = lease(
             view,
-            &pool,
+            &pools,
             0,
             Some(Provided {
                 views: &levels,
@@ -8168,7 +8195,7 @@ mod pyramid_tests {
         assert_eq!(level_data(&checked, 1), exact, "rebuilt by the mapper");
         let trusted = lease(
             view,
-            &pool,
+            &pools,
             0,
             Some(Provided {
                 views: &levels,
@@ -8190,10 +8217,10 @@ mod pyramid_tests {
             BorrowedLuma::grey(&half, 32, 24, 32).expect("grey view"),
             BorrowedLuma::grey(&quarter, 16, 12, 16).expect("grey view"),
         ];
-        let pool = BufferPool::lazy(0, 8);
+        let pools = LevelPools::new(64, 48, 2);
         let frame = lease(
             view,
-            &pool,
+            &pools,
             0,
             Some(Provided {
                 views: &levels,
