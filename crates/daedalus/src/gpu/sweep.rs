@@ -106,6 +106,15 @@ pub(crate) fn kernels_hash() -> u64 {
     hash
 }
 
+/// A line kernel's pipelines for one plane count: its passes in dispatch
+/// order, and the pick that adds the sums' parts (when in parts).
+struct LineKernels {
+    planes: usize,
+    kernel: SgmKernel,
+    passes: Vec<wgpu::ComputePipeline>,
+    pick: Option<wgpu::ComputePipeline>,
+}
+
 /// The compute kernels.
 struct Kernels {
     census_ref: wgpu::ComputePipeline,
@@ -344,7 +353,7 @@ struct Warm {
     module: Option<wgpu::ShaderModule>,
     compute: Vec<wgpu::ComputePipeline>,
     passes: Vec<FragmentPass>,
-    line: Option<(usize, wgpu::ShaderModule, Vec<wgpu::ComputePipeline>)>,
+    line: Option<(usize, SgmKernel, wgpu::ShaderModule, Vec<wgpu::ComputePipeline>)>,
     /// The coarse level's size for the views warmed for, once known.
     coarse_size: Option<((usize, usize), (usize, usize))>,
     /// The levels whose depth readback has run once (its staging made):
@@ -708,9 +717,39 @@ pub enum SgmKernel {
     /// desktop GPU). [`SgmKernel::for_device`] picks one per device.
     #[default]
     Lanes,
+    /// `Lines`, two paths at a time: left and right in one dispatch, then
+    /// down and up, each pair into its own half of a sums buffer twice the
+    /// size; the pick adds the halves. Twice the lines in flight a dispatch.
+    LinePairs,
+    /// `Lines`, the four paths at once in one dispatch, each into its own
+    /// quarter of a sums buffer four times the size; the pick adds them.
+    LineQuads,
 }
 
 impl SgmKernel {
+    /// Every kernel, in the probe's stored order.
+    pub const ALL: [Self; 4] = [Self::Lanes, Self::Lines, Self::LinePairs, Self::LineQuads];
+
+    /// The parts of the sums buffer the paths are kept in (1, 2 or 4).
+    pub fn sum_parts(self) -> usize {
+        match self {
+            Self::Lanes | Self::Lines => 1,
+            Self::LinePairs => 2,
+            Self::LineQuads => 4,
+        }
+    }
+
+    /// The line kernels' entry points (with the pick, from the same
+    /// specialised module, when the sums are in parts), or none (`Lanes`).
+    fn line_entries(self) -> &'static [&'static str] {
+        match self {
+            Self::Lanes => &[],
+            Self::Lines => &["sgm_line_left", "sgm_line_right", "sgm_line_down", "sgm_line_up"],
+            Self::LinePairs => &["sgm_pair_rows", "sgm_pair_columns", "pick"],
+            Self::LineQuads => &["sgm_quad", "pick"],
+        }
+    }
+
     /// The faster kernel on `gpu`, by its measured cost (the same values
     /// either way): `Lines` on V3D (CM5: 0.77 s against 2.86 s a keyframe)
     /// and on Mali (written, untested on a board: lavapipe, the closest
@@ -1030,9 +1069,9 @@ pub struct GpuSweep {
     /// a plane in rgba32uint atlases (as the probe picks; the
     /// experiment log's round 9; the same output).
     pack: usize,
-    /// The line aggregation's pipelines per plane count (its source is
-    /// specialised to it), made on first use.
-    line_kernels: Vec<(usize, [wgpu::ComputePipeline; 4])>,
+    /// The line aggregation's pipelines per plane count and kernel (its
+    /// source is specialised to them), made on first use.
+    line_kernels: Vec<LineKernels>,
     form: SweepForm,
     fragment: Option<FragmentKernels>,
     levels: [Level; 2],
@@ -1224,35 +1263,43 @@ impl GpuSweep {
     /// One piece of the line aggregation's pipelines for `planes` planes
     /// (with that kernel); false once they are there.
     fn warm_lines(&mut self, planes: usize) -> Result<bool, String> {
-        if self.sgm_kernel != SgmKernel::Lines
-            || self.line_kernels.iter().any(|(p, _)| *p == planes)
+        let kernel = self.sgm_kernel;
+        let entries = kernel.line_entries();
+        if entries.is_empty()
+            || self
+                .line_kernels
+                .iter()
+                .any(|l| l.planes == planes && l.kernel == kernel)
         {
             return Ok(false);
         }
-        const ENTRIES: [&str; 4] = [
-            "sgm_line_left",
-            "sgm_line_right",
-            "sgm_line_down",
-            "sgm_line_up",
-        ];
         match &mut self.warm.line {
-            Some((p, module, pipelines)) if *p == planes => {
-                let entry = ENTRIES[pipelines.len()];
+            Some((p, k, module, pipelines)) if *p == planes && *k == kernel => {
+                let entry = entries[pipelines.len()];
                 pipelines.push(self.gpu.pipeline_from("eidos.sweep", module, entry)?);
-                if pipelines.len() == ENTRIES.len() {
-                    let (_, _, pipelines) = self.warm.line.take().expect("matched");
-                    let kernels: [wgpu::ComputePipeline; 4] =
-                        pipelines.try_into().map_err(|_| "four line pipelines")?;
-                    self.line_kernels.push((planes, kernels));
+                if pipelines.len() == entries.len() {
+                    let (_, _, _, mut passes) = self.warm.line.take().expect("matched");
+                    let pick = (kernel.sum_parts() > 1).then(|| passes.pop().expect("the pick"));
+                    self.line_kernels.push(LineKernels {
+                        planes,
+                        kernel,
+                        passes,
+                        pick,
+                    });
                 }
             }
             _ => {
-                let source = format!("{SWEEP}\n{GREY_BUFFER}").replace(
-                    "const LINE_LABELS: u32 = 512u;",
-                    &format!("const LINE_LABELS: u32 = {planes}u;"),
-                );
+                let source = format!("{SWEEP}\n{GREY_BUFFER}")
+                    .replace(
+                        "const LINE_LABELS: u32 = 512u;",
+                        &format!("const LINE_LABELS: u32 = {planes}u;"),
+                    )
+                    .replace(
+                        "const SUM_PARTS: u32 = 1u;",
+                        &format!("const SUM_PARTS: u32 = {}u;", kernel.sum_parts()),
+                    );
                 let module = self.gpu.module_checked("eidos.sweep.lines", &source)?;
-                self.warm.line = Some((planes, module, Vec::new()));
+                self.warm.line = Some((planes, kernel, module, Vec::new()));
             }
         }
         Ok(true)
@@ -1642,7 +1689,11 @@ impl GpuSweep {
             (&mut level.rays_buffer, "eidos.sweep.rays", n * 8),
             (&mut level.refcen, "eidos.sweep.refcen", n * 8),
             (&mut level.cost, "eidos.sweep.cost", cost_bytes),
-            (&mut level.sums, "eidos.sweep.sums", n * dims.planes * 4),
+            (
+                &mut level.sums,
+                "eidos.sweep.sums",
+                n * dims.planes * 4 * self.sgm_kernel.sum_parts(),
+            ),
             (&mut level.cand, "eidos.sweep.cand", n * 16),
             (&mut level.out, "eidos.sweep.out", 3 * n * 4),
         ];
@@ -2624,7 +2675,11 @@ impl GpuSweep {
                 dims.planes * dims.h * dims.row_words * 4
             },
         )?;
-        gpu_sized(&mut level.sums, "eidos.sweep.sums", n * dims.planes * 4)?;
+        gpu_sized(
+            &mut level.sums,
+            "eidos.sweep.sums",
+            n * dims.planes * 4 * self.sgm_kernel.sum_parts(),
+        )?;
         gpu_sized(&mut level.cand, "eidos.sweep.cand", n * 16)?;
         gpu_sized(&mut level.out, "eidos.sweep.out", 3 * n * 4)?;
         Ok(())
@@ -3158,24 +3213,31 @@ impl GpuSweep {
                     );
                 }
             }
-            let line_kernels = self
+            let lines = self
                 .line_kernels
                 .iter()
-                .find(|(p, _)| *p == dims.planes)
-                .filter(|_| self.sgm_kernel == SgmKernel::Lines)
-                .map(|(_, k)| k);
-            let pick = &k.pick;
-            for i in 0..4 {
-                let sgm = line_kernels.map_or(&k.sgm[i], |l| &l[i]);
+                .find(|l| l.planes == dims.planes && l.kernel == self.sgm_kernel);
+            let pick = lines.and_then(|l| l.pick.as_ref()).unwrap_or(&k.pick);
+            // Each pass's lines: rows for the horizontal paths, columns for
+            // the vertical (a workgroup a line for `Lanes`, else an
+            // invocation a line, 16 a group).
+            let (h, w) = (dims.h, dims.w);
+            let passes: Vec<(&wgpu::ComputePipeline, usize)> = match lines {
+                None => k.sgm.iter().zip([h, h, w, w]).collect(),
+                Some(l) => {
+                    let counts: &[usize] = match l.kernel {
+                        SgmKernel::LinePairs => &[2 * h, 2 * w],
+                        SgmKernel::LineQuads => &[2 * (h + w)],
+                        _ => &[h, h, w, w],
+                    };
+                    l.passes
+                        .iter()
+                        .zip(counts.iter().map(|c| c.div_ceil(16)))
+                        .collect()
+                }
+            };
+            for (sgm, groups) in passes {
                 let g = bind(gpu, sgm, params, &[(5, tiles), (7, cost), (8, sums)]);
-                // Rows for the horizontal paths, columns for the vertical:
-                // a workgroup a line, or an invocation a line (16 a group).
-                let lines = if i < 2 { dims.h } else { dims.w };
-                let groups = if line_kernels.is_some() {
-                    lines.div_ceil(16)
-                } else {
-                    lines
-                };
                 dispatch(
                     encoder,
                     sgm,

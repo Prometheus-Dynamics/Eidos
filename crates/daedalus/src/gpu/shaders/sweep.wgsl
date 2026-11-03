@@ -539,9 +539,24 @@ fn sgm_up(@builtin(workgroup_id) wg: vec3<u32>, @builtin(local_invocation_index)
 // source is specialised to the sweep's plane count).
 const LINE_LABELS: u32 = 512u;
 
+// The parts of `sums` the paths are kept in until the pick (the source is
+// specialised to the kernel's): 1 when each path adds to the one before,
+// 2 or 4 when the paths run at once, each into its own part (`sgm_pair_*`,
+// `sgm_quad`), the pick adding the parts. Integer sums: the same values.
+const SUM_PARTS: u32 = 1u;
+
+// The elements of one part of `sums`.
+fn part_stride() -> u32 {
+    return level.width * level.height * level.planes;
+}
+
 // The aggregated cost at flat index `i` (pixel * planes + label).
 fn sum_at(i: u32) -> i32 {
-    return sums[i];
+    var s = sums[i];
+    for (var k = 1u; k < SUM_PARTS; k++) {
+        s = s + sums[i + k * part_stride()];
+    }
+    return s;
 }
 
 // The path values of the previous and the current pixel, relative to each
@@ -552,7 +567,10 @@ var<private> line_path: array<i32, 2u * LINE_LABELS>;
 // invocation, the path values in private memory: the same values as
 // `aggregate`, with no workgroup memory and no barrier (V3D's shared memory
 // is general memory, and a barrier per pixel serialises the line).
-fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool) {
+// `part` is the part of `sums` the path goes to (0 unless the paths run at
+// once).
+fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool, part: u32) {
+    let base = part * part_stride();
     let len = select(level.height, level.width, horizontal);
     var prev_min = 0;
     var prev_has = false;
@@ -615,7 +633,7 @@ fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool) {
                 c = cost_at(du, x, y);
             }
             let value = i32(c) + b - delta;
-            let at = p * level.planes + du;
+            let at = base + p * level.planes + du;
             if (first) {
                 sums[at] = value;
             } else {
@@ -636,28 +654,69 @@ fn aggregate_line(line: u32, horizontal: bool, forward: bool, first: bool) {
 @compute @workgroup_size(16)
 fn sgm_line_left(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x < level.height) {
-        aggregate_line(gid.x, true, true, true);
+        aggregate_line(gid.x, true, true, true, 0u);
     }
 }
 
 @compute @workgroup_size(16)
 fn sgm_line_right(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x < level.height) {
-        aggregate_line(gid.x, true, false, false);
+        aggregate_line(gid.x, true, false, false, 0u);
     }
 }
 
 @compute @workgroup_size(16)
 fn sgm_line_down(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x < level.width) {
-        aggregate_line(gid.x, false, true, false);
+        aggregate_line(gid.x, false, true, false, 0u);
     }
 }
 
 @compute @workgroup_size(16)
 fn sgm_line_up(@builtin(global_invocation_id) gid: vec3<u32>) {
     if (gid.x < level.width) {
-        aggregate_line(gid.x, false, false, false);
+        aggregate_line(gid.x, false, false, false, 0u);
+    }
+}
+
+// The paths two at a time (`SgmKernel::LinePairs`, SUM_PARTS 2): left
+// into part 0 and right into part 1 in one dispatch (2 x height lines), then
+// down adding to part 0 and up to part 1 (2 x width). Twice the lines in
+// flight a dispatch, for a GPU a line a direction leaves mostly idle.
+@compute @workgroup_size(16)
+fn sgm_pair_rows(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let h = level.height;
+    if (gid.x < h) {
+        aggregate_line(gid.x, true, true, true, 0u);
+    } else if (gid.x < 2u * h) {
+        aggregate_line(gid.x - h, true, false, true, 1u);
+    }
+}
+
+@compute @workgroup_size(16)
+fn sgm_pair_columns(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let w = level.width;
+    if (gid.x < w) {
+        aggregate_line(gid.x, false, true, false, 0u);
+    } else if (gid.x < 2u * w) {
+        aggregate_line(gid.x - w, false, false, false, 1u);
+    }
+}
+
+// The four paths at once (`SgmKernel::LineQuads`, SUM_PARTS 4), each into
+// its own part: one dispatch of 2 x (height + width) lines.
+@compute @workgroup_size(16)
+fn sgm_quad(@builtin(global_invocation_id) gid: vec3<u32>) {
+    let h = level.height;
+    let w = level.width;
+    if (gid.x < h) {
+        aggregate_line(gid.x, true, true, true, 0u);
+    } else if (gid.x < 2u * h) {
+        aggregate_line(gid.x - h, true, false, true, 1u);
+    } else if (gid.x < 2u * h + w) {
+        aggregate_line(gid.x - 2u * h, false, true, true, 2u);
+    } else if (gid.x < 2u * (h + w)) {
+        aggregate_line(gid.x - 2u * h - w, false, false, true, 3u);
     }
 }
 

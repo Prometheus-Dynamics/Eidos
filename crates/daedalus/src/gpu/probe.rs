@@ -186,7 +186,7 @@ impl ProbeResult {
             t.gpu_sweep_core_ms,
             t.gpu_walk_ms,
             matches!(self.variant.form, SweepForm::Compute) as u8,
-            matches!(self.variant.sgm, SgmKernel::Lines) as u8,
+            sgm_index(self.variant.sgm),
             self.variant.pack,
         )
     }
@@ -216,11 +216,7 @@ impl ProbeResult {
                 } else {
                     SweepForm::Fragment
                 },
-                sgm: if *sgm == 1.0 {
-                    SgmKernel::Lines
-                } else {
-                    SgmKernel::Lanes
-                },
+                sgm: sgm_from(*sgm as usize)?,
                 pack: *pack as usize,
             },
             noisy: false,
@@ -281,6 +277,18 @@ fn shortest(values: &[f64]) -> f64 {
     values.iter().copied().fold(f64::INFINITY, f64::min)
 }
 
+/// A kernel's number in a stored probe (its place in `SgmKernel::ALL`).
+fn sgm_index(kernel: SgmKernel) -> usize {
+    SgmKernel::ALL
+        .iter()
+        .position(|&k| k == kernel)
+        .expect("every kernel is in ALL")
+}
+
+fn sgm_from(index: usize) -> Option<SgmKernel> {
+    SgmKernel::ALL.get(index).copied()
+}
+
 /// The device class's variant.
 fn class_variant(gpu: &GpuDevice) -> GpuVariant {
     GpuVariant {
@@ -316,11 +324,7 @@ fn stored_variant(
                 } else {
                     SweepForm::Fragment
                 },
-                sgm: if sgm == 1 {
-                    SgmKernel::Lines
-                } else {
-                    SgmKernel::Lanes
-                },
+                sgm: sgm_from(sgm)?,
                 pack,
             })
         })
@@ -445,20 +449,22 @@ pub fn choose_variant(
         SweepForm::Fragment => SweepForm::Compute,
         SweepForm::Compute => SweepForm::Fragment,
     };
-    let other_sgm = match variant.sgm {
-        SgmKernel::Lines => SgmKernel::Lanes,
-        SgmKernel::Lanes => SgmKernel::Lines,
-    };
-    for change in 0..3 {
+    // The other form, then each other aggregation kernel, then the packed
+    // fragment cells, each against the best so far.
+    let sgm_changes = SgmKernel::ALL.len();
+    for change in 0..2 + sgm_changes {
         let candidate = match change {
             0 => GpuVariant {
                 form: other_form,
                 ..variant
             },
-            1 => GpuVariant {
-                sgm: other_sgm,
-                ..variant
-            },
+            c if c <= sgm_changes => {
+                let sgm = SgmKernel::ALL[c - 1];
+                if sgm == variant.sgm {
+                    continue;
+                }
+                GpuVariant { sgm, ..variant }
+            }
             _ if variant.form == SweepForm::Fragment => GpuVariant {
                 pack: 16,
                 ..variant
@@ -483,7 +489,7 @@ pub fn choose_variant(
             &format!(
                 "{} {} {}",
                 u8::from(variant.form == SweepForm::Compute),
-                u8::from(variant.sgm == SgmKernel::Lines),
+                sgm_index(variant.sgm),
                 variant.pack
             ),
         );
