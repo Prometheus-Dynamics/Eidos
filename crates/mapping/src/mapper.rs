@@ -1007,6 +1007,8 @@ fn lk_pass(
     if starts.is_empty() {
         return Ok(());
     }
+    #[cfg(feature = "stage-trace")]
+    let mut lk_counters = flow.stage_stats();
     flow.set_guess_levels(levels);
     // The previous frame's pyramid is reused when it was this tracker's last
     // current frame.
@@ -1054,6 +1056,14 @@ fn lk_pass(
     }
     let t_back = Instant::now();
     stages.add_ms(frame, labels[0], (t_back - t_track).as_secs_f64() * 1e3);
+    #[cfg(feature = "stage-trace")]
+    let traced = trace_lk(
+        stages,
+        frame,
+        labels[0],
+        &mut lk_counters,
+        flow.stage_stats(),
+    );
     let inside =
         |x: f32, y: f32| x >= 4.0 && y >= 4.0 && x < width as f32 - 4.0 && y < height as f32 - 4.0;
     let eligible = |o: &SparseFlowObservation| {
@@ -1125,9 +1135,61 @@ fn lk_pass(
     }
     if checked.iter().any(|&c| c) {
         stages.add(frame, labels[1], t_back);
+        #[cfg(feature = "stage-trace")]
+        trace_lk(
+            stages,
+            frame,
+            labels[1],
+            &mut { traced },
+            flow.stage_stats(),
+        );
     }
     flow.set_guess_levels(0);
     Ok(())
+}
+
+/// The Lucas-Kanade counters (`stage-timing` in eidos-motion) since `last`,
+/// as the finer stages of `pass`: pyramid build, window preparation,
+/// iterations and the error. Moves `last` to `now` and returns it.
+#[cfg(feature = "stage-trace")]
+fn trace_lk(
+    stages: &mut StageLog,
+    frame: usize,
+    pass: &'static str,
+    last: &mut eidos_motion::SparseLucasKanadeStages,
+    now: eidos_motion::SparseLucasKanadeStages,
+) -> eidos_motion::SparseLucasKanadeStages {
+    let names = match pass {
+        "LK scouts" => [
+            "LK scouts build",
+            "LK scouts prep",
+            "LK scouts iterate",
+            "LK scouts error",
+        ],
+        "LK forward" => [
+            "LK fwd build",
+            "LK fwd prep",
+            "LK fwd iterate",
+            "LK fwd error",
+        ],
+        _ => [
+            "LK bwd build",
+            "LK bwd prep",
+            "LK bwd iterate",
+            "LK bwd error",
+        ],
+    };
+    let ns = [
+        now.build_ns - last.build_ns,
+        now.prep_ns - last.prep_ns,
+        now.iterate_ns - last.iterate_ns,
+        now.error_ns - last.error_ns,
+    ];
+    for (name, ns) in names.into_iter().zip(ns) {
+        stages.trace(frame, name, ns as f64 * 1e-6);
+    }
+    *last = now;
+    now
 }
 
 /// The replenish grid's cell side (pixels), and the frames a searched cell
@@ -1197,9 +1259,10 @@ impl StageLog {
     }
 }
 
-/// The clock of the finer stages inside `pose solve` and `window BA`. Under
-/// the `stage-trace` feature it reads the time; without it, it is empty and
-/// reads zero, so the finer stages cost nothing and change nothing.
+/// The clock of the finer stages inside `pose solve`, `window BA` and `new
+/// corners`. Under the `stage-trace` feature it reads the time; without it,
+/// it is empty and reads zero, so the finer stages cost nothing and change
+/// nothing.
 #[derive(Clone, Copy)]
 struct TraceClock(#[cfg(feature = "stage-trace")] Instant);
 
@@ -5015,6 +5078,7 @@ impl LiveMapper {
                 .map(|t| t.obs.last().expect("observed").px()),
         );
         let t_new = Instant::now();
+        let t_detect = TraceClock::start();
         // The tracks' cells: a cell with `CELL_FULL` tracks needs no new
         // corner.
         let (cols, rows) = (
@@ -5097,6 +5161,8 @@ impl LiveMapper {
             };
             quiet.clear();
         }
+        stages.trace(frame, "corners detect", t_detect.ms());
+        let t_select = TraceClock::start();
         if taken.len() < target_tracks {
             let spacing = f64::from(MIN_TRACK_SPACING);
             for kp in &*corners_buf {
@@ -5133,6 +5199,7 @@ impl LiveMapper {
         // floor the frame no longer reaches (blur, a darker scene): the next
         // top-up detects the whole frame and takes a new floor.
         *floor_stale = cell_replenish && taken.len() < target_tracks * CELL_PERCENT / 100;
+        stages.trace(frame, "corners select", t_select.ms());
         stages.add(frame, "new corners", t_new);
         *prev = Some(current);
         *frame_ms = tick.elapsed().as_secs_f64() * 1e3;
