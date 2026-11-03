@@ -55,7 +55,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **Faster dense planes stage (CPU)**
   - What: the sweep's plane stage, with byte-identical output.
   - Why: it is the largest part of a CPU keyframe, and CPU dense is what limits the keyframe rate.
-  - Now: planes are 68-69% of the real-time step time on the whole recording, about 2.43 s of 3.5 s, then TSDF update 14-15% and aggregate 4% (`$S/gpu/boardrun/cpusteps`). A 150-frame callgrind profile is in `$S/cpufill`. No code yet.
+  - Now: planes are 68-69% of the real-time step time on the whole recording, about 2.43 s of 3.5 s, then TSDF update 14-15% and aggregate 4% (`$S/gpu/boardrun/cpusteps`). A 150-frame callgrind profile is in `$S/cpufill`. The node's defaults (census Warp, 96 planes, census radius 3, views 2, halvings 2) are what `dense_map_replay --sweep-dirs up --fill-planes --max-depth 8` runs. First candidate, not landed: a NEON interior warp (branch `arm-planes`, `sweep/warp_rows.rs`), byte-identical in its conformance test, 11.9 qemu-aarch64 instructions per sample against 36.2 for the compiled scalar; the full-keyframe planes count (`$S/arm/planes/measure.sh`) is still to run.
   - Done when: fewer instructions on the planes stage (`perf stat -e instructions:u`), the depth output byte-identical, and a CM5 run showing the lower vision core per keyframe.
   - Blocked by: nothing.
 
@@ -200,6 +200,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
   - What: every cell of the matrix passes or is impossible with a reason. A cell passes only on CI evidence.
   - Why: user rule of 2026-10-30. "Impossible" only where the hardware physically lacks the feature.
   - Now, at 5a884137: 1065 passes, no failures. By backend: scalar 215 and wired 215 of 215 (997d475c to 20352ffc), AVX2 125, SSE2 124, NEON64 126, NEON32 122, RVV 127, GPU 5 (see GPU coverage), portable SIMD 0.
+  - Arm lane, 2026-11-02 (inventory, not a render): NEON64 kernels landed for contour analysis (farthest point, perimeter, hull extremes), ArUco decode grids and corner refine, sampling patch rows, motion `extract_regions` row runs, the plane fill rows and the sub-pixel refiner; the inventory's neon gaps went 79 (8831d4f4) to 70. Not landed: the guided template, PnP normal equations and the frame/mask/filter/motion pins (branch `arm-map`, needs a rebase and CI), the x86 row runs (branch `arm-x86runs`). `run_quad_tracer` and `tracked_window_masks` stay neon gaps: the tracer's runs already come from the threshold's NEON rows, and neighbour codes lost.
   - Done when: `accel-matrix render --release` passes and the marker scan is clean.
   - Blocked by: the per-backend gaps below.
 
