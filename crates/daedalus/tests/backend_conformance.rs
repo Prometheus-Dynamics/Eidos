@@ -823,7 +823,7 @@ fn halve_cpu(input: &Input) -> Output {
 fn halve_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
     let src = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("view");
     let mut out = Vec::new();
-    let mut image = eidos_daedalus::gpu::GpuDepthImage::new(device).expect("kernel");
+    let mut image = eidos_daedalus::gpu::GpuDownsampleRemap::new(device).expect("kernel");
     if image.downsample_half(device, src, &mut out).is_err() {
         out.clear();
     }
@@ -875,7 +875,7 @@ fn remap_cpu(input: &Input) -> Output {
 fn remap_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
     let src = BorrowedLuma::tight_grey(&input.grey, input.width, input.height).expect("view");
     let mut out = Vec::new();
-    eidos_daedalus::gpu::GpuDepthImage::new(device)
+    eidos_daedalus::gpu::GpuDownsampleRemap::new(device)
         .expect("kernel")
         .remap_bilinear(device, src, &remap_map(input), 17, &mut out)
         .expect("remap");

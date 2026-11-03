@@ -1084,7 +1084,7 @@ pub fn support_route_validations_csv(
                 .map(|actual| path_kind_label(actual.selected_path).to_owned())
                 .unwrap_or_default(),
             telemetry
-                .map(|actual| backend_kind_label(actual.selected_backend).to_owned())
+                .map(|actual| actual.selected_backend.label().to_owned())
                 .unwrap_or_default(),
             selected_backend_axis
                 .map(|backend| backend.label().to_owned())
@@ -1145,22 +1145,6 @@ pub const fn path_kind_label(path: CvPathKind) -> &'static str {
         CvPathKind::DerivedLuma => "derived-luma",
         CvPathKind::Converted => "converted",
         CvPathKind::MaterializedIntermediate => "materialized-intermediate",
-    }
-}
-
-pub const fn backend_kind_label(backend: CvBackendKind) -> &'static str {
-    match backend {
-        CvBackendKind::Unknown => "unknown",
-        CvBackendKind::Scalar => "scalar",
-        CvBackendKind::ScalarSpecialized => "scalar-specialized",
-        CvBackendKind::X86Sse2 => "x86-sse2",
-        CvBackendKind::X86Ssse3 => "x86-ssse3",
-        CvBackendKind::X86Sse41 => "x86-sse4.1",
-        CvBackendKind::X86Avx2 => "x86-avx2",
-        CvBackendKind::Neon => "neon",
-        CvBackendKind::PortableSimd => "portable-simd",
-        CvBackendKind::Rvv => "rvv",
-        CvBackendKind::NeonArmv7 => "neon-armv7",
     }
 }
 

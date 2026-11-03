@@ -6,7 +6,7 @@
 //! sparse, serial work); [`GpuTsdf::submit`] then folds the image into the
 //! listed blocks' voxels on the GPU, with the CPU's rules and codes (two
 //! words a voxel: signed distance and weight codes, grey and grey weight
-//! codes). The volume is kept in pages of [`PAGE_BLOCKS`] blocks, indexed by
+//! codes). The volume is kept in pages of [`TSDF_PAGE_BLOCKS`] blocks, indexed by
 //! the CPU volume's block index, a page made whole as the volume reaches
 //! it, so every device holds any volume the CPU does. [`GpuTsdf::start_gather`] reads the blocks and
 //! single voxels the mesher needs back.
@@ -43,7 +43,7 @@ const ATLAS_COLS: usize = 64;
 /// Blocks per volume page: a 4096x128 atlas (64 tiles across, 16 down) or
 /// 4 MiB of storage buffer, within every target device's limits, and small
 /// enough to make in a tick (a 16 MiB page took 10 ms on V3D).
-pub const PAGE_BLOCKS: usize = ATLAS_COLS * 16;
+pub const TSDF_PAGE_BLOCKS: usize = ATLAS_COLS * 16;
 
 /// Visits a keyframe's update is warmed for (`GpuTsdf::warm`): the scratch
 /// atlas and the visit buffer start this large.
@@ -149,7 +149,7 @@ impl GpuTsdf {
         Ok(Self {
             gpu: gpu.clone(),
             form,
-            page_blocks: PAGE_BLOCKS,
+            page_blocks: TSDF_PAGE_BLOCKS,
             pages: Vec::new(),
             fragment: None,
             update_pass: None,
@@ -352,7 +352,7 @@ impl GpuTsdf {
         Ok(false)
     }
 
-    /// Pages of `blocks` blocks instead of [`PAGE_BLOCKS`] (a multiple of
+    /// Pages of `blocks` blocks instead of [`TSDF_PAGE_BLOCKS`] (a multiple of
     /// 64): tests reach several pages with a small volume. Set before the
     /// first submit.
     #[doc(hidden)]
@@ -361,7 +361,9 @@ impl GpuTsdf {
             self.pages.is_empty(),
             "set the page size on an empty volume"
         );
-        assert!(blocks >= ATLAS_COLS && blocks.is_multiple_of(ATLAS_COLS) && blocks <= PAGE_BLOCKS);
+        assert!(
+            blocks >= ATLAS_COLS && blocks.is_multiple_of(ATLAS_COLS) && blocks <= TSDF_PAGE_BLOCKS
+        );
         self.page_blocks = blocks;
     }
 

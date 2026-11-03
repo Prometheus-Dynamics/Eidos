@@ -724,17 +724,6 @@ impl SgmKernel {
     }
 }
 
-/// Where a submitted sweep is.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SweepPoll {
-    /// No sweep was submitted.
-    Idle,
-    /// The GPU is still at it.
-    Pending,
-    /// The depth can be taken ([`GpuSweep::take`]).
-    Ready,
-}
-
 /// The stages of a sweep in flight. Between the two submissions the CPU
 /// work the second one needs is cut by data: a family's bands (and the grid
 /// nodes they need) a poll, then its f64 grid nodes in slices of
@@ -2158,16 +2147,19 @@ impl GpuSweep {
         }
     }
 
-    pub fn poll(&mut self) -> Result<SweepPoll, String> {
+    /// Where the submitted sweep is: [`ReadState::Idle`] (none submitted),
+    /// `Pending`, or `Ready` (the depth can be taken, [`GpuSweep::take`]). A
+    /// failure is an `Err`, never [`ReadState::Failed`].
+    pub fn poll(&mut self) -> Result<ReadState, String> {
         if self.start.is_some() {
             self.cost.polls += 1;
             let tick = Instant::now();
             self.start_step()?;
             self.charge(tick);
-            return Ok(SweepPoll::Pending);
+            return Ok(ReadState::Pending);
         }
         let Some(job) = self.job.as_mut() else {
-            return Ok(SweepPoll::Idle);
+            return Ok(ReadState::Idle);
         };
         self.cost.polls += 1;
         let tick = Instant::now();
@@ -2178,12 +2170,12 @@ impl GpuSweep {
                     ReadState::Failed => return Err("GPU sweep coarse readback failed".into()),
                     _ => {}
                 }
-                Ok(SweepPoll::Pending)
+                Ok(ReadState::Pending)
             }
             Stage::Prep { .. } | Stage::Grid { .. } | Stage::Submit { .. } => {
                 self.step()?;
                 self.charge(tick);
-                Ok(SweepPoll::Pending)
+                Ok(ReadState::Pending)
             }
             Stage::Depth => match self.readback.poll() {
                 ReadState::Ready => {
@@ -2191,24 +2183,24 @@ impl GpuSweep {
                     if self.cost.gpu_ms == 0.0 {
                         self.cost.gpu_ms = job.start.elapsed().as_secs_f64() * 1e3;
                     }
-                    Ok(SweepPoll::Ready)
+                    Ok(ReadState::Ready)
                 }
                 ReadState::Failed => Err("GPU sweep readback failed".into()),
-                _ => Ok(SweepPoll::Pending),
+                _ => Ok(ReadState::Pending),
             },
         }
     }
 
     /// Blocks until the sweep in flight is done (the whole-keyframe mode,
     /// benches and tests).
-    pub fn wait(&mut self) -> Result<SweepPoll, String> {
+    pub fn wait(&mut self) -> Result<ReadState, String> {
         loop {
             if self.start.is_some() {
                 self.poll()?;
                 continue;
             }
             let Some(job) = self.job.as_mut() else {
-                return Ok(SweepPoll::Idle);
+                return Ok(ReadState::Idle);
             };
             match job.stage {
                 Stage::Bands => {
@@ -2219,8 +2211,8 @@ impl GpuSweep {
                     self.readback.wait();
                 }
             }
-            if self.poll()? == SweepPoll::Ready {
-                return Ok(SweepPoll::Ready);
+            if self.poll()? == ReadState::Ready {
+                return Ok(ReadState::Ready);
             }
         }
     }

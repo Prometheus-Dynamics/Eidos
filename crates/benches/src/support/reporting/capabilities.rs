@@ -264,7 +264,7 @@ pub fn support_capabilities_markdown(reports: &[SupportBenchmarkReport]) -> Stri
             fourcc_label(capability.input_format),
             fourcc_label(capability.output_format),
             path_kind_label(capability.path_kind),
-            backend_kind_label(capability.backend),
+            capability.backend.label(),
             capability.observations,
         ));
     }
@@ -299,7 +299,7 @@ pub fn support_capabilities_markdown(reports: &[SupportBenchmarkReport]) -> Stri
             fourcc_label(capability.input_format),
             fourcc_label(capability.output_format),
             path_kind_label(capability.path_kind),
-            backend_kind_label(capability.backend),
+            capability.backend.label(),
             parallelism_kind_label(capability.parallelism),
             capability.worker_threads,
             capability.observations,
@@ -328,7 +328,7 @@ pub fn support_capabilities_csv(reports: &[SupportBenchmarkReport]) -> String {
             fourcc_label(capability.input_format),
             fourcc_label(capability.output_format),
             path_kind_label(capability.path_kind),
-            backend_kind_label(capability.backend),
+            capability.backend.label(),
             parallelism_kind_label(capability.parallelism),
             capability.worker_threads,
             capability.observations,
@@ -364,7 +364,7 @@ pub fn support_route_observations_csv(reports: &[SupportBenchmarkReport]) -> Str
             .map(|metrics| path_kind_label(metrics.selected_path))
             .unwrap_or("-");
         let backend = metrics
-            .map(|metrics| backend_kind_label(metrics.selected_backend))
+            .map(|metrics| metrics.selected_backend.label())
             .unwrap_or("-");
         let executor = metrics
             .map(|metrics| parallelism_kind_label(metrics.selected_parallelism))
@@ -415,7 +415,7 @@ pub(crate) fn observed_backend_label(report: &SupportBenchmarkReport) -> &'stati
     if backend == CvBackendKind::Unknown {
         "unreported"
     } else if support_backend_is_available(backend) {
-        backend_kind_label(backend)
+        backend.label()
     } else {
         "rejected-unavailable"
     }
@@ -450,22 +450,6 @@ pub(crate) fn observed_worker_threads_label(report: &SupportBenchmarkReport) -> 
         "-".to_string()
     } else {
         metrics.worker_threads.to_string()
-    }
-}
-
-const fn backend_kind_label(backend: CvBackendKind) -> &'static str {
-    match backend {
-        CvBackendKind::Unknown => "unknown",
-        CvBackendKind::Scalar => "scalar",
-        CvBackendKind::ScalarSpecialized => "scalar-specialized",
-        CvBackendKind::PortableSimd => "portable-simd",
-        CvBackendKind::X86Sse2 => "x86-sse2",
-        CvBackendKind::X86Ssse3 => "x86-ssse3",
-        CvBackendKind::X86Sse41 => "x86-sse4.1",
-        CvBackendKind::X86Avx2 => "x86-avx2",
-        CvBackendKind::Neon => "neon",
-        CvBackendKind::Rvv => "rvv",
-        CvBackendKind::NeonArmv7 => "neon-armv7",
     }
 }
 

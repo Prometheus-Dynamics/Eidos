@@ -266,7 +266,7 @@ With `backend: gpu` the volume moves to the GPU too (`gpu::GpuTsdf`,
   is packed on the GPU and read back on its own, so no buffer or staging is
   larger than a piece.
 - **Pages, not a cap.** The GPU volume is kept in pages of 4096 blocks
-  (`gpu::PAGE_BLOCKS`): a 4096x512 atlas or 16 MiB of buffer, within every
+  (`gpu::TSDF_PAGE_BLOCKS`): a 4096x512 atlas or 16 MiB of buffer, within every
   target device's limits (V3D's 4096 included), each made whole on the tick
   a keyframe first reaches it (never grown or copied). The GPU holds any
   volume the CPU does, and the output never depends on the device.

@@ -47,7 +47,7 @@ const ROW_SAD: usize = 10;
 /// sum of squares of the luma in the window clipped to the image, and the
 /// rule's mask (255 where the luma is above the window's mean).
 #[derive(Clone, Debug, Default)]
-pub struct WindowStats {
+pub struct WindowStatsPlanes {
     pub sums: Vec<u32>,
     pub squares: Vec<u32>,
     pub above_mean: Vec<u8>,
@@ -329,11 +329,11 @@ impl GpuFrameRows {
         width: usize,
         height: usize,
         luma: &[u8],
-    ) -> Result<WindowStats, String> {
+    ) -> Result<WindowStatsPlanes, String> {
         check_len("luma", luma, width * height)?;
         let pixels = width * height;
         if pixels == 0 {
-            return Ok(WindowStats::default());
+            return Ok(WindowStatsPlanes::default());
         }
         let mut params = Params::new(width, height, pixels, 0);
         params.args[3] = radius as u32;
@@ -360,7 +360,7 @@ impl GpuFrameRows {
         )?;
         let mut above_mean = read[2].clone();
         above_mean.truncate(pixels);
-        Ok(WindowStats {
+        Ok(WindowStatsPlanes {
             sums: bytes_u32(&read[0]).take(pixels).collect(),
             squares: bytes_u32(&read[1]).take(pixels).collect(),
             above_mean,

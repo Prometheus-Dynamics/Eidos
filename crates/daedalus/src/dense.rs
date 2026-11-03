@@ -2194,7 +2194,7 @@ impl DenseMapper {
             {
                 let tick = std::time::Instant::now();
                 // Two pages ahead: a keyframe's new blocks seldom pass that.
-                tsdf.reserve_ahead(self.volume.block_count(), 2 * crate::gpu::PAGE_BLOCKS)?;
+                tsdf.reserve_ahead(self.volume.block_count(), 2 * crate::gpu::TSDF_PAGE_BLOCKS)?;
                 report.integrate_ms += tick.elapsed().as_secs_f64() * 1e3;
             }
         }
@@ -2584,10 +2584,10 @@ impl DenseMapper {
                             job.swept = true;
                         }
                         let ready = if deadline.is_some() {
-                            gpu.poll()? == crate::gpu::SweepPoll::Ready
+                            gpu.poll()? == crate::gpu::ReadState::Ready
                         } else {
                             let waited = std::time::Instant::now();
-                            let ready = gpu.wait()? == crate::gpu::SweepPoll::Ready;
+                            let ready = gpu.wait()? == crate::gpu::ReadState::Ready;
                             report.wait_ms += waited.elapsed().as_secs_f64() * 1e3;
                             ready
                         };
