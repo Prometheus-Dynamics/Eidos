@@ -1097,6 +1097,11 @@ fn semidense_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Outp
 
 /// The scene's volume: its views integrated on the CPU.
 fn scene_volume(input: &Input) -> TsdfVolume {
+    scene_volume_steps(input, |_| {})
+}
+
+/// [`scene_volume`], calling `after` with the volume after each view.
+fn scene_volume_steps(input: &Input, mut after: impl FnMut(&TsdfVolume)) -> TsdfVolume {
     let (volume_config, config) = integration();
     let mut volume = TsdfVolume::new(volume_config).expect("volume");
     let mut integrator = TsdfIntegrator::new(config).expect("integrator");
@@ -1112,6 +1117,7 @@ fn scene_volume(input: &Input) -> TsdfVolume {
         integrator
             .integrate(&mut volume, &image, &calibration, pose)
             .expect("integrate");
+        after(&volume);
     }
     volume
 }
@@ -1179,39 +1185,85 @@ fn raycast_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output
     })
 }
 
-/// The scene volume's mesh: positions, normals, grey, then the triangles'
-/// indices times 1000 (so an index one off is outside any position's
-/// tolerance).
-fn mesh_with(input: &Input, extract: impl FnOnce(&TsdfVolume, &mut TriangleMesh)) -> Output {
-    let volume = scene_volume(input);
+/// The scene volume's meshes, one extractor kept across them: after each
+/// view is integrated (the later ones rebuilding only the blocks the view
+/// changed) and once more unchanged. Per mesh: positions, normals, grey,
+/// then the triangles' indices times 1000 (so an index one off is outside
+/// any position's tolerance).
+fn mesh_with(input: &Input, mut extract: impl FnMut(&TsdfVolume, &mut TriangleMesh)) -> Output {
+    let mut out: Vec<f32> = Vec::new();
     let mut mesh = TriangleMesh::default();
+    let mut push = |mesh: &TriangleMesh| {
+        out.extend(mesh.positions.iter().flatten());
+        out.extend(mesh.normals.iter().flatten());
+        out.extend(mesh.grey.iter().map(|&g| f32::from(g)));
+        out.extend(mesh.triangles.iter().flatten().map(|&i| i as f32 * 1000.0));
+    };
+    let mut volume = scene_volume_steps(input, |volume| {
+        extract(volume, &mut mesh);
+        push(&mesh);
+    });
+    // The first view again over its left fifth only: a few blocks change.
+    let (_, config) = integration();
+    let pose = &input.poses[0];
+    let mut depth = scene_depth(input, pose.translation.x);
+    for (i, d) in depth.iter_mut().enumerate() {
+        if i % input.width >= input.width / 5 {
+            *d = 0.0;
+        }
+    }
+    let weight = vec![1.0f32; depth.len()];
+    let image = DepthImage::tight(&depth, input.width, input.height)
+        .and_then(|d| d.with_weight(&weight))
+        .and_then(|d| d.with_grey(&input.grey, input.width))
+        .expect("depth image");
+    TsdfIntegrator::new(config)
+        .expect("integrator")
+        .integrate(
+            &mut volume,
+            &image,
+            &input.calibration.expect("calibration"),
+            pose,
+        )
+        .expect("integrate");
+    extract(&volume, &mut mesh);
+    push(&mesh);
     extract(&volume, &mut mesh);
     assert!(
         mesh.triangle_count() > 1000,
         "{} triangles",
         mesh.triangle_count()
     );
-    let mut out: Vec<f32> = mesh.positions.iter().flatten().copied().collect();
-    out.extend(mesh.normals.iter().flatten());
-    out.extend(mesh.grey.iter().map(|&g| f32::from(g)));
-    out.extend(mesh.triangles.iter().flatten().map(|&i| i as f32 * 1000.0));
+    push(&mesh);
     Output::Floats(out)
 }
 
 fn mesh_cpu(input: &Input) -> Output {
+    let mut extractor = MeshExtractor::new();
     mesh_with(input, |volume, mesh| {
-        MeshExtractor::new().extract(volume, &ExtractionConfig::default(), mesh);
+        extractor.extract(volume, &ExtractionConfig::default(), mesh);
     })
 }
 
 #[cfg(feature = "gpu")]
 fn mesh_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
-    mesh_with(input, |volume, mesh| {
-        eidos_daedalus::gpu::GpuMeshExtractor::new(device)
-            .expect("kernel")
+    let mut extractor = eidos_daedalus::gpu::GpuMeshExtractor::new(device).expect("kernel");
+    let mut rebuilt = Vec::new();
+    let out = mesh_with(input, |volume, mesh| {
+        extractor
             .extract(device, volume, &ExtractionConfig::default(), mesh)
             .expect("extract");
-    })
+        rebuilt.push(extractor.rebuilt_blocks());
+    });
+    // The repeat of an unchanged volume rebuilds nothing.
+    assert_eq!(rebuilt.last(), Some(&0), "rebuilt blocks {rebuilt:?}");
+    // The partial view rebuilds some blocks, not all.
+    let partial = rebuilt[rebuilt.len() - 2];
+    assert!(
+        partial > 0 && partial < rebuilt[rebuilt.len() - 3],
+        "rebuilt blocks {rebuilt:?}"
+    );
+    out
 }
 
 /// The stereo matchers' pair: the scene from the reference camera and from
@@ -2516,7 +2568,7 @@ fn lk_output(runs: impl Iterator<Item = Vec<SparseFlowObservation>>) -> Output {
     Output::Floats(out)
 }
 
-fn lk_cpu(input: &Input) -> Output {
+fn lk_runs_cpu(input: &Input) -> Vec<Vec<SparseFlowObservation>> {
     let (w, h) = (input.width, input.height);
     let prev = grey_frame(&input.grey, w, h);
     let current = grey_frame(&input.others[0], w, h);
@@ -2543,11 +2595,14 @@ fn lk_cpu(input: &Input) -> Output {
         .track_from_guesses_into(args(), &lk_guesses(&points), &mut out)
         .expect("track");
     runs.push(out);
-    lk_output(runs.into_iter())
+    runs
 }
 
 #[cfg(feature = "gpu")]
-fn lk_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+fn lk_runs_gpu(
+    device: &eidos_daedalus::gpu::GpuDevice,
+    input: &Input,
+) -> Vec<Vec<SparseFlowObservation>> {
     let (w, h) = (input.width, input.height);
     let prev = BorrowedLuma::tight_grey(&input.grey, w, h).expect("prev");
     let current = BorrowedLuma::tight_grey(&input.others[0], w, h).expect("current");
@@ -2577,7 +2632,40 @@ fn lk_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
         )
         .expect("track");
     runs.push(out);
-    lk_output(runs.into_iter())
+    runs
+}
+
+fn lk_cpu(input: &Input) -> Output {
+    lk_output(lk_runs_cpu(input).into_iter())
+}
+
+#[cfg(feature = "gpu")]
+fn lk_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    lk_output(lk_runs_gpu(device, input).into_iter())
+}
+
+fn lk_status_output(runs: Vec<Vec<SparseFlowObservation>>) -> Output {
+    Output::Bytes(
+        runs.iter()
+            .flatten()
+            .map(|o| match o.status {
+                SparseFlowStatus::Pending => 0,
+                SparseFlowStatus::Tracked => 1,
+                SparseFlowStatus::OutOfBounds => 2,
+                SparseFlowStatus::LowTexture => 3,
+                SparseFlowStatus::NotConverged => 4,
+            })
+            .collect(),
+    )
+}
+
+fn lk_status_cpu(input: &Input) -> Output {
+    lk_status_output(lk_runs_cpu(input))
+}
+
+#[cfg(feature = "gpu")]
+fn lk_status_gpu(device: &eidos_daedalus::gpu::GpuDevice, input: &Input) -> Output {
+    lk_status_output(lk_runs_gpu(device, input))
 }
 
 /// One plane step of the dense sweep in inverse depth.
@@ -2897,10 +2985,14 @@ const CASES: &[Case] = &[
     Case {
         op: "motion.sparse_lucas_kanade",
         // Integer windows and sums as the CPU's (lavapipe matches bit for
-        // bit); a driver that contracts the f32 solve into fused
-        // multiply-adds moves a point by a few thousandths of a pixel, and
-        // one at a stopping or texture limit lands a step apart or changes
-        // status (radeon: 99.9 % within 0.01, worst 9.8 px).
+        // bit). A driver that contracts the f32 2x2 solve into fused
+        // multiply-adds moves a converged track by a few thousandths of a
+        // pixel (radeon: under 0.005 px where the CPU's error is under a
+        // grey level). The larger differences (radeon: worst 4.3 px, an
+        // error 9.8 levels apart) are all tracks the CPU itself fits badly:
+        // the 5x5 single-level run (30 steps, epsilon 0.001) on matches 5
+        // to 60 grey levels off, where any rounding takes another path.
+        // Statuses are their own case.
         tolerance: Tolerance::MostlyEqual {
             fraction: 0.995,
             close: 1.0e-2,
@@ -2911,6 +3003,22 @@ const CASES: &[Case] = &[
         cpu: lk_cpu,
         #[cfg(feature = "gpu")]
         gpu: &[("gpu", lk_gpu)],
+    },
+    Case {
+        op: "motion.sparse_lucas_kanade.status",
+        // The tracks' statuses alone (equal on lavapipe and radeon): only
+        // a point whose eigenvalue or window sits exactly at a limit could
+        // flip on a driver that rounds the solve otherwise.
+        tolerance: Tolerance::MostlyEqual {
+            fraction: 0.999,
+            close: 0.0,
+            max_abs: 4.0,
+        },
+        inputs: lk_inputs,
+        reference: lk_status_cpu,
+        cpu: lk_status_cpu,
+        #[cfg(feature = "gpu")]
+        gpu: &[("gpu", lk_status_gpu)],
     },
     Case {
         op: "gpu.invert",
@@ -3100,7 +3208,7 @@ fn inventory_ops(case_op: &str) -> &'static [&'static str] {
         "features.fast" => &["eidos.features.fast"],
         "features.match" => &["eidos.features.match"],
         "features.corner_subpix" => &["eidos.features.corner_subpix"],
-        "motion.sparse_lucas_kanade" => &[
+        "motion.sparse_lucas_kanade" | "motion.sparse_lucas_kanade.status" => &[
             "eidos.motion.sparse_lucas_kanade",
             "eidos.motion.lucas_kanade_driver",
         ],

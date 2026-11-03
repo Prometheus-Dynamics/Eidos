@@ -119,6 +119,58 @@ impl ComputeKernel {
         Ok(())
     }
 
+    /// Sizes slot `slot` to at least `bytes`, keeping its contents: a
+    /// grown buffer takes at least twice the old capacity and the old
+    /// contents are copied over (in a submission of its own, before any
+    /// later write).
+    pub(crate) fn grow(&mut self, gpu: &GpuDevice, slot: usize, bytes: u64) -> Result<(), String> {
+        let bytes = bytes.max(16).next_multiple_of(4);
+        let old = self.slots[slot].capacity;
+        if old >= bytes {
+            return Ok(());
+        }
+        let capacity = bytes.max(2 * old).next_multiple_of(4);
+        let storage = gpu.persistent(self.label, capacity)?;
+        let mut encoder = gpu
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some(self.label),
+            });
+        encoder.copy_buffer_to_buffer(
+            self.slots[slot].storage.buffer(),
+            0,
+            storage.buffer(),
+            0,
+            old,
+        );
+        gpu.queue.submit([encoder.finish()]);
+        self.slots[slot] = Slot { storage, capacity };
+        self.rebind(gpu)
+    }
+
+    /// Writes `bytes` (a multiple of 4) at byte `offset` (a multiple of 4)
+    /// of slot `slot`, which must already hold them (queued with the next
+    /// submission).
+    pub(crate) fn write_at(
+        &mut self,
+        gpu: &GpuDevice,
+        slot: usize,
+        offset: u64,
+        bytes: &[u8],
+    ) -> Result<(), String> {
+        if !offset.is_multiple_of(4) || !bytes.len().is_multiple_of(4) {
+            return Err(format!("{}: unaligned write", self.label));
+        }
+        if offset + bytes.len() as u64 > self.slots[slot].capacity {
+            return Err(format!("{}: write past slot {slot}", self.label));
+        }
+        if !bytes.is_empty() {
+            gpu.queue
+                .write_buffer(self.slots[slot].storage.buffer(), offset, bytes);
+        }
+        Ok(())
+    }
+
     /// Writes `bytes` at the start of slot `slot` (grown to fit; queued with
     /// the next submission). A length not a multiple of 4 is padded.
     pub(crate) fn write(

@@ -60,6 +60,7 @@ mod raycast;
 mod rays;
 mod volume;
 
+pub use blocks::ExtractionSync;
 pub use cleanup::remove_small_components;
 pub use depth::{DepthImage, ReconstructionError, ReconstructionResult};
 pub use export::{

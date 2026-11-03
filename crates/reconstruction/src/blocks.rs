@@ -239,6 +239,74 @@ pub(crate) fn plan(
     false
 }
 
+/// The dirty tracking of [`MeshExtractor`](crate::MeshExtractor) and
+/// [`CloudExtractor`](crate::CloudExtractor) for an extractor that keeps its
+/// per-block output elsewhere (such as on a GPU): which blocks of a volume
+/// changed since its last extraction, and which blocks' output reads them.
+/// Use one per extractor and volume.
+#[derive(Clone, Debug, Default)]
+pub struct ExtractionSync {
+    synced: Option<Synced>,
+    marks: Vec<bool>,
+}
+
+impl ExtractionSync {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn now(volume: &TsdfVolume, min_weight: f32) -> Synced {
+        Synced {
+            uid: volume.uid(),
+            pass: volume.pass,
+            min_weight: min_weight.max(f32::MIN_POSITIVE),
+            has_grey: volume.config().store_grey,
+        }
+    }
+
+    /// Plans an extraction of `volume` with `min_weight` (the extraction
+    /// config's) by an extractor holding the output of its first `cached`
+    /// blocks: `changed` gets the blocks whose voxels changed since the
+    /// last [`synced`](Self::synced) extraction or were allocated since,
+    /// `rebuild` the blocks whose output reads them (each changed block's
+    /// ring of neighbours), both ascending, as the CPU extractors plan.
+    /// Returns `true` when nothing from before is usable (another volume,
+    /// other settings, no extraction yet): then both are every block.
+    pub fn plan(
+        &mut self,
+        volume: &TsdfVolume,
+        min_weight: f32,
+        cached: usize,
+        changed: &mut Vec<u32>,
+        rebuild: &mut Vec<u32>,
+    ) -> bool {
+        let now = Self::now(volume, min_weight);
+        let all = plan(volume, self.synced, now, cached, &mut self.marks, rebuild);
+        changed.clear();
+        let n = volume.block_count();
+        match self.synced.filter(|_| !all) {
+            Some(synced) => changed.extend(
+                (0..n)
+                    .filter(|&b| b >= cached || volume.stamp[b] > synced.pass)
+                    .map(|b| b as u32),
+            ),
+            None => changed.extend(0..n as u32),
+        }
+        all
+    }
+
+    /// Records that the planned extraction of `volume` with `min_weight`
+    /// is done: the next plan is relative to it.
+    pub fn synced(&mut self, volume: &TsdfVolume, min_weight: f32) {
+        self.synced = Some(Self::now(volume, min_weight));
+    }
+
+    /// Forgets the last extraction: the next plan is every block.
+    pub fn reset(&mut self) {
+        self.synced = None;
+    }
+}
+
 /// The neighbour slot of an edge's owner block: the offset bits (`0` or `1`
 /// per axis, bit `k` for axis `k`) of its lower voxel beyond the cell's block.
 #[inline]
