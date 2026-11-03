@@ -563,8 +563,8 @@ ops = [
 rvv_wide_ops.trail_motion = "the trail's masked saturating rows are eidos-frame's row_kernels::simd (wide, and only where wide has hardware SIMD) and its x86/NEON kernels: port those rows to the vector layer"
 rvv_wide_ops.heat_map_fade = "the fade's saturating-subtract rows are eidos-frame's row_kernels::simd (wide) and its x86/NEON kernels: port those rows to the vector layer"
 wired_ops.extract_regions = [["crates/motion/src/summary/mod.rs", "motion_regions_into(mask"]]
-# Listed rather than read from the route ledger, which marks extract_regions inapplicable on
-# neon (run-length union-find). The labeller's row run scan is NEON now: sixteen bytes to a
+# Listed rather than read from the route ledger, which shows extract_regions missing on neon
+# until the board profile runs again. The labeller's row run scan is NEON now: sixteen bytes to a
 # nibble mask (cmtst + shrn #4), edges against the previous pixel, ctz walk. Measured
 # 2026-11-02 under qemu-aarch64 against the compiled scalar scan, 32 rows of 1280 a rep:
 # sparse blobs (~6% set) 206.5k -> 41.7k instructions, 1/3 speckle 351k -> 270k.
@@ -856,10 +856,11 @@ ops = ["run_quad_tracer"]
 # codes over the whole painted rows 1.36/0.85/0.22 M -> 1.60/1.18/0.41 M (c1, c3, wall); codes
 # only inside the kept components' boxes 1.37/0.848/0.217/0.309 M -> 1.43/0.856/0.230/0.317 M
 # (c1, c3, wall, c5). The rest of the tracer is the serial run join and border walk.
-# Backlog, untried: NEON run extraction instead of neighbour codes (16 bytes compared against the
-# painted value, transitions narrowed to a 64-bit mask with shrn #4, run starts and ends walked
-# with clz/ctz) in place of the per-pixel run scan feeding the union-find. After the queue, or
-# earlier if the board profile shows the tracer hot.
+# NEON run extraction (16 bytes to a 64-bit mask with shrn #4, edges walked with ctz) does not
+# apply here (checked 2026-11-02): the tracer has no per-pixel run scan. Its runs come from the
+# adaptive threshold, whose NEON rows already emit them that way (mask.threshold,
+# append_nibble_mask_compact_runs). What remains is the run join over runs (~25% of a c1 trace)
+# and the 3x3 border steps (~15%).
 rvv_ops = ["run_quad_tracer"]
 wired_ops.run_quad_tracer = [["crates/contour/src/candidate_quads.rs", "trace_run_outer_contours("]]
 

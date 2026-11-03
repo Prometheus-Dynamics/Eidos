@@ -6,9 +6,9 @@ cell on one axis.
 
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
-| portable-simd | 1092 | 312 | 0 | 544 |
-| x86 | 1384 | 304 | 0 | 260 |
-| neon | 1314 | 304 | 0 | 330 |
+| portable-simd | 1092 | 314 | 0 | 542 |
+| x86 | 1384 | 306 | 0 | 258 |
+| neon | 1314 | 306 | 0 | 328 |
 | rayon | 1692 | 25 | 0 | 231 |
 
 ## Operations not fully covered
@@ -36,3 +36,4 @@ cell on one axis.
 | geometry | warp_perspective_cubic | 0/8 | 0/8 | 0/8 | yes |
 | geometry | warp_perspective_lanczos3 | 0/8 | 0/8 | 0/8 | yes |
 | geometry | warp_perspective_linear | 0/8 | yes | yes | yes |
+| motion | extract_regions | 0/2 | 0/2 | 0/2 | n/a |

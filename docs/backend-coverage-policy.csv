@@ -27,9 +27,6 @@ color,joint_histogram,,,,neon,each pixel increments a data-dependent bin; needs 
 color,measure_color_percentiles,,,,portable-simd,percentiles come from a data-dependent histogram scatter
 color,measure_color_percentiles,,,,x86,percentiles come from a data-dependent histogram scatter
 color,measure_color_percentiles,,,,neon,percentiles come from a data-dependent histogram scatter
-motion,extract_regions,,,,portable-simd,output is run-length union-find labeling; inherently sequential
-motion,extract_regions,,,,x86,output is run-length union-find labeling; inherently sequential
-motion,extract_regions,,,,neon,output is run-length union-find labeling; inherently sequential
 geometry,warp_affine_translation_nearest,,,,portable-simd,integer translation: whole-row copies through the platform memcpy plus a constant border fill
 geometry,remap_prepared_translation_nearest,,,,portable-simd,integer translation: whole-row copies through the platform memcpy plus a constant border fill
 draw,overlay_frame_replace,,,,portable-simd,same-layout row copy through the platform memcpy which is already vectorized

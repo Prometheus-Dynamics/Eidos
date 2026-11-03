@@ -7363,13 +7363,13 @@ motion,difference,YUYV,R8,derived-luma,portable-simd,covered,
 motion,difference,YUYV,R8,derived-luma,x86,covered,
 motion,difference,YUYV,R8,derived-luma,neon,covered,
 motion,difference,YUYV,R8,derived-luma,rayon,covered,
-motion,extract_regions,GREY,GREY,native,portable-simd,inapplicable,output is run-length union-find labeling; inherently sequential
-motion,extract_regions,GREY,GREY,native,x86,inapplicable,output is run-length union-find labeling; inherently sequential
-motion,extract_regions,GREY,GREY,native,neon,inapplicable,output is run-length union-find labeling; inherently sequential
+motion,extract_regions,GREY,GREY,native,portable-simd,missing,"no kernel yet: the row runs vectorize as motion summary/runs.rs does on NEON (byte mask of the row, ctz walk of its edges)"
+motion,extract_regions,GREY,GREY,native,x86,missing,"no kernel yet: the row runs vectorize as motion summary/runs.rs does on NEON (byte mask of the row, ctz walk of its edges)"
+motion,extract_regions,GREY,GREY,native,neon,missing,"kernel written (motion summary/runs.rs): covered once the board neon profile runs"
 motion,extract_regions,GREY,GREY,native,rayon,inapplicable,run-length union-find region labeling
-motion,extract_regions,R8,R8,native,portable-simd,inapplicable,output is run-length union-find labeling; inherently sequential
-motion,extract_regions,R8,R8,native,x86,inapplicable,output is run-length union-find labeling; inherently sequential
-motion,extract_regions,R8,R8,native,neon,inapplicable,output is run-length union-find labeling; inherently sequential
+motion,extract_regions,R8,R8,native,portable-simd,missing,"no kernel yet: the row runs vectorize as motion summary/runs.rs does on NEON (byte mask of the row, ctz walk of its edges)"
+motion,extract_regions,R8,R8,native,x86,missing,"no kernel yet: the row runs vectorize as motion summary/runs.rs does on NEON (byte mask of the row, ctz walk of its edges)"
+motion,extract_regions,R8,R8,native,neon,missing,"kernel written (motion summary/runs.rs): covered once the board neon profile runs"
 motion,extract_regions,R8,R8,native,rayon,inapplicable,run-length union-find region labeling
 motion,heat_map_fade,GREY,GREY,native,portable-simd,covered,
 motion,heat_map_fade,GREY,GREY,native,x86,covered,
