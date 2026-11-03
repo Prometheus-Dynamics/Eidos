@@ -161,9 +161,9 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.contour.link_runs_ccomp_boundaries", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_link_runs_external_boundaries(")]),
     Op::new("eidos.contour.connected_component_boundaries", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_connected_component_boundaries_u8(")]),
     Op::new("eidos.contour.connected_component_external_boundaries", "boundary tracing (Suzuki-Abe, run linking) and the raster boundary scan", "crates/contour/src/find_contours/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/find_contours/api/apply/mod.rs", "self.trace_external_component_boundaries(")]),
-    Op::new("eidos.contour.approximate_douglas_peucker", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
-    Op::new("eidos.contour.contour_perimeter", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
-    Op::new("eidos.contour.contour_area_and_hull", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
+    Op::new("eidos.contour.approximate_douglas_peucker", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
+    Op::new("eidos.contour.contour_perimeter", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
+    Op::new("eidos.contour.contour_area_and_hull", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
     Op::new("eidos.draw.overlay_frame", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route")]),
     Op::new("eidos.draw.overlay_frame_additive", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route")]),
     Op::new("eidos.draw.overlay_frame_replace", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "write_frame_overlay_row(")]),
@@ -8645,10 +8645,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.approximate_douglas_peucker",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/contour/src/analysis/baseline/geometry_metrics/neon.rs",
+        "eidos_contour::analysis::baseline::geometry_metrics::neon::neon_farthest_matches_the_scalar_scan",
     ),
     Kernel::implemented(
         "eidos.contour.approximate_douglas_peucker",
@@ -8697,10 +8698,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.contour_perimeter",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/contour/src/analysis/baseline/geometry_metrics/neon.rs",
+        "eidos_contour::analysis::baseline::geometry_metrics::neon::neon_path_length_matches_the_ordered_scalar_sum",
     ),
     Kernel::implemented(
         "eidos.contour.contour_perimeter",
@@ -8749,10 +8751,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.contour.contour_area_and_hull",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/contour/src/analysis/baseline/geometry_metrics/neon.rs",
+        "eidos_contour::analysis::geometry::neon::neon_extreme_indices_match_the_scalar_passes",
     ),
     Kernel::implemented(
         "eidos.contour.contour_area_and_hull",
@@ -12369,6 +12372,10 @@ pub(crate) static KERNELS: &[Kernel] = &[
 pub(crate) static EXEMPT: &[Exempt] = &[
     Exempt {
         path: "crates/contour/src/analysis/geometry/armv7.rs",
+        reason: "dispatch or helper code of contour.analysis; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/contour/src/analysis/geometry/neon.rs",
         reason: "dispatch or helper code of contour.analysis; its kernels are registered under the family's ops",
     },
     Exempt {

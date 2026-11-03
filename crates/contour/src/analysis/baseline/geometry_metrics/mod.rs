@@ -1,5 +1,7 @@
 #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
 mod armv7;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
 mod rvv;
 use crate::analysis::geometry::analyze_contour;
@@ -178,21 +180,30 @@ fn farthest_from_line(points: &[PointI], dx: f32, dy: f32, line_term: f32) -> (f
     };
     let chunks = points.chunks_exact(LINE_LANES);
     let remainder = chunks.remainder();
-    let mut lane_max = [0.0f32; LINE_LANES];
-    let mut lane_index = [0u32; LINE_LANES];
-    for (chunk_index, chunk) in chunks.enumerate() {
-        let base = (chunk_index * LINE_LANES) as u32;
-        for lane in 0..LINE_LANES {
-            let value = numerator_sq(chunk[lane]);
-            let above = value > lane_max[lane];
-            lane_max[lane] = if above { value } else { lane_max[lane] };
-            lane_index[lane] = if above {
-                base + lane as u32
-            } else {
-                lane_index[lane]
-            };
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    let (lane_max, lane_index) = {
+        let _ = chunks;
+        neon::farthest_lanes(points, dx, dy, line_term)
+    };
+    #[cfg(not(all(feature = "neon", target_arch = "aarch64")))]
+    let (lane_max, lane_index) = {
+        let mut lane_max = [0.0f32; LINE_LANES];
+        let mut lane_index = [0u32; LINE_LANES];
+        for (chunk_index, chunk) in chunks.enumerate() {
+            let base = (chunk_index * LINE_LANES) as u32;
+            for lane in 0..LINE_LANES {
+                let value = numerator_sq(chunk[lane]);
+                let above = value > lane_max[lane];
+                lane_max[lane] = if above { value } else { lane_max[lane] };
+                lane_index[lane] = if above {
+                    base + lane as u32
+                } else {
+                    lane_index[lane]
+                };
+            }
         }
-    }
+        (lane_max, lane_index)
+    };
     let mut max = 0.0f32;
     let mut index = 0usize;
     for lane in 0..LINE_LANES {
@@ -255,8 +266,8 @@ pub(crate) fn signed_log_hu(hu: HuMoments) -> [f64; 7] {
 }
 
 /// The sum of the edge lengths of an open polyline, added in order from
-/// `0.0`. The RVV and armv7 NEON kernels give the same sum with the same
-/// order.
+/// `0.0`. The RVV, armv7 and AArch64 NEON kernels give the same sum with
+/// the same order.
 pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
     #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
     {
@@ -270,6 +281,9 @@ pub(crate) fn open_path_length(points: &[PointI]) -> f32 {
             return sum;
         }
     }
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    return neon::open_path_length(points);
+    #[allow(unreachable_code)]
     let mut sum = 0.0;
     for pair in points.windows(2) {
         sum += distance(pair[0], pair[1]);
