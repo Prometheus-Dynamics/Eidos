@@ -255,7 +255,8 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
       | same, 80 bits | 90,992 / 203,032 | 16.4% | 3.6% | 12,008 | 72,704 / 7 |
       | fixed 5 cm + reprojection 3 px | 6,259 / 253,635 | 21.3% | 5.9% | 13,129 | 72,291 / 23 |
       | covariance + reprojection 3 px | 13,447 / 246,350 | 22.3% | 6.5% | 13,141 | 72,724 / 5 |
-      | reprojection in this frame 3 px, 80 / 100 bits | 32,322 / 29,750 reused | 19.9% / 17.0% | 5.5% / 4.7% | 12,864 | 72,345 / 19 |
+      | reprojection in this frame 3 px, 80 bits | 32,322 / 227,444 | 19.9% | 5.5% | 12,864 | 72,345 / 19 |
+      | reprojection in this frame 3 px, 100 bits | 29,750 / 230,019 | 17.0% | 4.7% | 12,861 | 72,680 / 10 |
       | budget evicts the newest of equals (no reuse) | 0 / 260,636 | 18.9% | 14.7% | 13,357 | 72,547 / 11 |
       | covariance 64 bits + evict newest | 73,640 / 212,997 | 16.5% | 8.1% | 12,798 | 72,864 / 5 |
 
