@@ -715,9 +715,15 @@ mod tests {
     ))]
     #[test]
     fn neon_median5_pair_matches_oracle() {
-        exercise_backend(
-            super::super::neon::median_5x5_row_pair,
-            super::super::neon::U8_LANES,
+        crate::accel::conform(
+            "eidos.frame.median_rows",
+            crate::accel::neon_backend(),
+            || {
+                exercise_backend(
+                    super::super::neon::median_5x5_row_pair,
+                    super::super::neon::U8_LANES,
+                );
+            },
         );
     }
 }

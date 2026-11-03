@@ -328,19 +328,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
+        "eidos_frame::tests::luma_motion::threshold_luma_native_row_matches_scalar_oracle_for_tail_widths",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
+        "eidos_frame::tests::luma_motion::threshold_luma_native_row_matches_scalar_oracle_for_tail_widths",
     ),
     Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
@@ -443,19 +441,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
+        "eidos_frame::tests::row_core::fill_rows_match_expected_values_for_tail_widths",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
+        "eidos_frame::tests::row_core::fill_rows_match_expected_values_for_tail_widths",
     ),
     Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
@@ -501,19 +497,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.color_downscale_rows",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/morphology_downscale.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/neon_impl/morphology_downscale.rs",
+        "eidos_frame::tests::neon_frame::downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.color_downscale_rows",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/morphology_downscale.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/neon_impl/morphology_downscale.rs",
+        "eidos_frame::tests::neon_frame::downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths",
     ),
     Kernel::implemented(
         "eidos.frame.color_downscale_rows",
@@ -559,19 +553,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
+        "eidos_frame::tests::luma_motion::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/neon_impl/packed_luma_difference.rs",
+        "eidos_frame::tests::luma_motion::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs",
     ),
     Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
@@ -617,19 +609,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.median_rows",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/frame/src/row_kernels/median5_backend.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/row_kernels/median5_backend.rs",
+        "eidos_frame::row_kernels::median5_backend::neon_median5_pair_matches_oracle",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.median_rows",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/frame/src/row_kernels/median5_backend.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/row_kernels/median5_backend.rs",
+        "eidos_frame::row_kernels::median5_backend::neon_median5_pair_matches_oracle",
     ),
     Kernel::implemented(
         "eidos.frame.median_rows",
@@ -785,19 +775,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.source_stats",
         Backend::Neon64,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
+        "eidos_frame::tests::sum_morph::sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.source_stats",
         Backend::Neon32,
-        Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar",
-        ),
+        "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
+        "eidos_frame::tests::sum_morph::sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths",
     ),
     Kernel::implemented(
         "eidos.frame.source_stats",

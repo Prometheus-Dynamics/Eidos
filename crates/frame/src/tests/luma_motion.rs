@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn threshold_luma_native_row_matches_scalar_oracle_for_tail_widths() {
-    crate::accel::conform_scalar(&["eidos.frame.luma_threshold_rows"], || {
+    crate::accel::conform_scalar_and_neon(&["eidos.frame.luma_threshold_rows"], || {
         let src: Vec<u8> = (0..37)
             .map(|index| ((index * 19 + 7) & 0xff) as u8)
             .collect();
@@ -295,7 +295,7 @@ fn neon_threshold_packed_luma_row_matches_scalar_oracle_for_tail_widths() {
 
 #[test]
 fn packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs() {
-    crate::accel::conform_scalar(
+    crate::accel::conform_scalar_and_neon(
         &[
             "eidos.frame.luma_difference_rows",
             "eidos.frame.packed_luma_alpha_rows",
