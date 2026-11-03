@@ -1185,6 +1185,49 @@ impl StageLog {
         self.current.push((name, ms));
         self.frames.push(frame);
     }
+
+    /// A finer stage inside a timed one (see [`TraceClock`]): logged under
+    /// the `stage-trace` feature, dropped otherwise.
+    #[inline(always)]
+    fn trace(&mut self, frame: usize, name: &'static str, ms: f64) {
+        #[cfg(feature = "stage-trace")]
+        self.add_ms(frame, name, ms);
+        #[cfg(not(feature = "stage-trace"))]
+        let _ = (frame, name, ms);
+    }
+}
+
+/// The clock of the finer stages inside `pose solve` and `window BA`. Under
+/// the `stage-trace` feature it reads the time; without it, it is empty and
+/// reads zero, so the finer stages cost nothing and change nothing.
+#[derive(Clone, Copy)]
+struct TraceClock(#[cfg(feature = "stage-trace")] Instant);
+
+impl TraceClock {
+    #[inline(always)]
+    fn start() -> Self {
+        #[cfg(feature = "stage-trace")]
+        {
+            Self(Instant::now())
+        }
+        #[cfg(not(feature = "stage-trace"))]
+        {
+            Self()
+        }
+    }
+
+    /// Milliseconds since `start` (zero without `stage-trace`).
+    #[inline(always)]
+    fn ms(self) -> f64 {
+        #[cfg(feature = "stage-trace")]
+        {
+            self.0.elapsed().as_secs_f64() * 1e3
+        }
+        #[cfg(not(feature = "stage-trace"))]
+        {
+            0.0
+        }
+    }
 }
 
 /// Keyframe poses and scales after a loop correction.
@@ -3413,6 +3456,9 @@ impl LiveMapper {
         }
 
         let t_pose = Instant::now();
+        // The finer stages of the pose solve (`stage-trace` only): the tag
+        // solve, the pose refinements and their covariances.
+        let (mut refine_ms, mut covariance_ms) = (0.0, 0.0);
         // The pose: predicted at constant velocity, or from the tags when
         // there is no prediction; then refined on everything mapped in view.
         let last_pose = previous
@@ -3481,6 +3527,7 @@ impl LiveMapper {
         let mut anchored = false;
         // The precise tag-only pose and its covariance, when the frame is anchored.
         let mut anchor: Option<(Se3Transform, [[f64; 6]; 6])> = None;
+        let t_tags = TraceClock::start();
         if visible_count > 0 {
             observations.clear();
             observations.extend(
@@ -3703,6 +3750,7 @@ impl LiveMapper {
                 *boot_chains = next;
             }
         }
+        stages.trace(frame, "pose tags", t_tags.ms());
         let pending = reloc_candidate.is_some();
         // A pending tag candidate is checked by guided matching at its pose; the
         // global match is for the other candidates and for the search itself.
@@ -4165,8 +4213,10 @@ impl LiveMapper {
                         continue;
                     }
                     tried.push(start);
-                    let Some((pose, rms_px, keep)) = refine_start(&problem, start, &mut *gate)
-                    else {
+                    let t_refine = TraceClock::start();
+                    let refined = refine_start(&problem, start, &mut *gate);
+                    refine_ms += t_refine.ms();
+                    let Some((pose, rms_px, keep)) = refined else {
                         continue;
                     };
                     // Only acceptable fits compete: a closer pose that fits
@@ -4217,7 +4267,9 @@ impl LiveMapper {
                         .zip(keep)
                         .filter(|(o, k)| o.is_some() && **k)
                         .count();
+                    let t_cov = TraceClock::start();
                     let solution = solution_of(&problem, pose, rms, keep);
+                    covariance_ms += t_cov.ms();
                     // One mapped tag and few points since a relocalization: the
                     // pose is fused with the last live pose (see `fuse_prediction`).
                     let kept_points = (tag_points..keep.len()).filter(|&n| keep[n]).count();
@@ -4350,7 +4402,10 @@ impl LiveMapper {
                 // grows on frames with a committed pose to compare against.
                 let mut carried: Vec<Alternate> = Vec::new();
                 for mut a in std::mem::take(&mut *alternates_carried) {
-                    let Some((p, rms, keep)) = refine_start(&problem, a.pose, &mut *gate) else {
+                    let t_refine = TraceClock::start();
+                    let refined = refine_start(&problem, a.pose, &mut *gate);
+                    refine_ms += t_refine.ms();
+                    let Some((p, rms, keep)) = refined else {
                         continue;
                     };
                     if rms >= 4.0 {
@@ -4369,7 +4424,10 @@ impl LiveMapper {
                     // The covariance is read only by a takeover this frame,
                     // and a takeover needs the lead and frames checked here.
                     a.solution = if a.lead >= COMMIT_RATIO.ln() && a.frames >= SWITCH_FRAMES {
-                        solution_of(&problem, p, rms, &keep)
+                        let t_cov = TraceClock::start();
+                        let solution = solution_of(&problem, p, rms, &keep);
+                        covariance_ms += t_cov.ms();
+                        solution
                     } else {
                         kept_solution(&problem, rms, &keep)
                     };
@@ -4485,6 +4543,8 @@ impl LiveMapper {
                 *alternates_carried = carried;
             }
         }
+        stages.trace(frame, "pose refine", refine_ms);
+        stages.trace(frame, "pose covariance", covariance_ms);
         stages.add(frame, "pose solve", t_pose);
         let tags_in_view: Vec<u32> = sightings
             .iter()
@@ -6698,9 +6758,11 @@ fn window_apply(
     }
     *ba_built = false;
     *ba_left = 0;
-    let total = *ba_ms_run + apply_tick.elapsed().as_secs_f64() * 1e3;
+    let apply_ms = apply_tick.elapsed().as_secs_f64() * 1e3;
+    let total = *ba_ms_run + apply_ms;
     *ba_ms_run = 0.0;
     ba_ms.push(total);
+    stages.trace(frame, "BA apply", apply_ms);
     stages.add_ms(frame, "window BA", total);
     Ok(())
 }

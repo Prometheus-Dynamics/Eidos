@@ -156,6 +156,8 @@ libc = { version = "0.2", optional = true }
 default = []
 # `aruco_graph_overhead`: the ArUco stages in a Daedalus host graph.
 graph = ["dep:daedalus", "dep:eidos-daedalus"]
+# The live path's finer stages (see eidos-mapping's `stage-trace`).
+stage-trace = ["eidos-mapping/stage-trace"]
 # The GPU paths of the graph nodes (`eidos-daedalus/gpu`, wgpu): `gpu_probe`,
 # and `dense_map_replay --backend gpu`.
 gpu = ["graph", "eidos-daedalus/gpu", "dep:libc"]

@@ -25,6 +25,10 @@ daedalus-accel.workspace = true
 
 [features]
 default = []
+# The finer stages inside `pose solve` and `window BA` (`pose tags`,
+# `pose refine`, `pose covariance`, `BA apply`) and eidos-motion's own
+# stage clocks. Off by default: without it they cost nothing.
+stage-trace = ["eidos-motion/stage-timing"]
 simd = [
     "eidos-aruco/simd",
     "eidos-detectors/simd",
