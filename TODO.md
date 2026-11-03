@@ -31,7 +31,24 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 
     The live_map p99 is one frame away from 26.6-26.7 ms: on 600 frames ranks 594 and 595 are 2.6 ms apart. The 14.9 and 26.7 ms published earlier for a1a62140 read the sorted frames at `int(q * n)`, one rank high, and p99 26.4 to 26.7 looked like a regression only on that reading. The CHANGELOG entry now quotes the raw figures. The rest are in the percentile sweep under Done.
 
-    live_map alone is over 8.33 ms on 46% of frames. It has no CM5 run since a1a62140, so fe385046, 491d45d9, c38f5075, eb95955c, e90719a9 and a206ae4c are all untimed on the board.
+    live_map alone, CM5 at e0f63e3a (live_map_replay, whole 2042-frame recording, one core, 3 rounds): p50 8.52, p90 16.9, p99 27.1, max 33.2 ms; 1075 of 2042 frames over 8.33 ms, 212 over 16.67 ms. Where the time goes, all 3 rounds pooled (`$S/ram2/spd/rank.py` on `$S/cm5-kit-2026-11-02/results/b_live_ab/replay_tip_r*.json`; `window BA` includes `BA graph` and `BA solve`):
+
+    | Stage | Mean a frame | Mean, frames over 8.33 ms | Mean, frames over 16.67 ms | p50 / p99 when run | Max | Largest stage in frames over 16.67 ms |
+    |---|---|---|---|---|---|---|
+    | new corners | 1.99 ms | 3.71 | 11.50 | - / 17.70 | 19.75 | 576 of 636 |
+    | LK forward | 1.80 | 2.08 | 2.80 | 1.46 / 5.02 | 8.14 | 4 |
+    | pose solve | 1.62 | 1.61 | 1.26 | 1.68 / 3.23 | 4.37 | 0 |
+    | LK backward | 1.52 | 1.73 | 2.07 | 1.25 / 3.53 | 7.00 | 0 |
+    | window BA | 0.67 | 1.25 | 1.33 | 3.52 / 6.91 | 15.34 | 26 |
+    | map track | 0.59 | 0.51 | 0.31 | 0.75 / 1.23 | 1.59 | 0 |
+    | frame+level | 0.58 | 0.59 | 0.59 | 0.56 / 0.94 | 3.10 | 0 |
+    | tag detect | 0.53 | 0.55 | 0.59 | 0.50 / 1.00 | 1.62 | 0 |
+    | LK scouts | 0.47 | 0.47 | 0.38 | 0.53 / 0.68 | 1.44 | 0 |
+    | map update | 0.41 | 0.43 | 0.35 | 0.49 / 0.75 | 1.55 | 0 |
+    | map optimize | 0.06 | 0.12 | 0.46 | 5.58 / 11.25 | 11.25 | 30 |
+    | point budget / point free | 0.01 | | | 0.02 / 0.16, 0.09 / 0.18 | 0.26, 0.19 | 0 |
+
+    The front end (good-features refill, then LK) sets the frames over 16.67 ms; the back end's every-frame cost is the pose solve, map track and map update (about 2.6 ms), and its spikes are the window solve and the map optimize. The `stage-trace` feature splits `pose solve` and `window BA` for the next board profile. On x86 a perf profile also puts 10.8% of the replay's time in memcpy (the replay's pyramid build and frame reader) and 4.2% in memset (zero-filling buffers leased from the frame pool), both front end or bench.
   - Done when: an interleaved CM5 run of the whole graph at 1280x800 holds a per-frame p99 of at most 8.33 ms on the vision core, and the mapper gate holds.
   - Blocked by: nothing. The next step is a CM5 run of live_map on current dev, then the whole graph.
 
@@ -53,9 +70,9 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **Point budget: worst tick**
   - What: the bound on the map point budget's per-tick cost.
   - Why: a slow tick costs the frame budget.
-  - Now, x86 under load 70-88: max 3.6 ms, p99 0.23 ms, 48 of 7,215 ticks over the 0.3 ms target. Most of the tail looks like preemption, which is not proven. Not timed on the CM5.
-  - Done when: a quiet x86 run and a CM5 run give the `max per tick` of `point budget` and `point free`, and any real over-budget step is split.
-  - Blocked by: nothing.
+  - Now, x86, pinned, minimum of 4 runs per tick (a single run's max, 5-7 ms, is preemption): point budget p50 0.063, p99 0.271, max 0.638 ms; 51 ticks over the 0.3 ms target, all of them ticks that freed; the free alone (101 calls) p50 0.137, max 0.279 ms; the budget without its free at most 0.359 ms (one tick over 0.3). Split: d2323830 moves the free to the next frame's map work, off the keyframe tick that runs the window solve (same output). CM5 at e0f63e3a, before the split: point budget max 0.26 ms, point free max 0.19 ms.
+  - Done when: a CM5 run at d2323830 or later gives the `max per tick` of both against the base (entry in `$S/cm5-pending.md`).
+  - Blocked by: a CM5 slot.
 
 - **GPU dense on V3D: the offload gate**
   - What: GPU dense as an offload on the CM5. V3D loses every sweep stage to one A76 core, so the gain is vision core freed, not speed.
