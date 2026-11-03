@@ -3,11 +3,10 @@
 //! eidos-motion's [`SparseLucasKanade`](eidos_motion::SparseLucasKanade)
 //! does (OpenCV `calcOpticalFlowPyrLK`). Both pyramids are 2x2 area
 //! reductions built on the device, then a workgroup tracks a point coarse
-//! to fine. The windows and their sums are the CPU's integers exactly; the
-//! 2x2 solve, the eigenvalue test and the error division are `f32`
-//! arithmetic a driver may contract, so `tests/backend_conformance.rs` holds
-//! the tracks to the CPU's within a small fraction of a pixel, a point at a
-//! stopping or texture limit allowed to land a step apart.
+//! to fine. The windows and their sums are the CPU's integers exactly, and
+//! the `f32` solve is kept from fused multiply-adds with its divisions
+//! corrected, so `tests/backend_conformance.rs` finds the tracks equal to
+//! the CPU's on lavapipe and radeon (radeon's errors within two ulps).
 
 use eidos_frame::BorrowedLuma;
 use eidos_motion::{

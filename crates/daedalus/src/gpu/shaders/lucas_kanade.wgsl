@@ -9,10 +9,11 @@
 // level's pixels around the window, zero outside the level), and their sums
 // are exact: each invocation sums at most 16 window pixels in an i32, the
 // workgroup sums the halves of those (16 bits each) in i32, and the 64-bit
-// total is rounded to f32 once, as the CPU's `i64 as f32`. Only the 2x2
-// solve, the eigenvalue and the error division are f32 arithmetic a driver
-// may contract or round differently, so a point at a stopping or texture
-// limit may stop a step apart or change status.
+// total is rounded to f32 once, as the CPU's `i64 as f32`. The 2x2 solve,
+// the eigenvalue and the error are the CPU's f32 operations in its order,
+// kept from fused multiply-adds (`product`), with the divisions and the
+// square root corrected from a fused residual (`quotient`, `root`), so a
+// driver's contraction or division does not move a track.
 //
 // Slots (binding = slot + 1): 0 the pyramids (bytes, four a word: every
 // level of the previous image, then every level of the current one, each
@@ -27,7 +28,7 @@ struct Params {
     // lk_reduce: destination width, height, 0, 0
     // lk_track: top level of a guessed point, whether points carry guesses, 0, 0
     extra: vec4<u32>,
-    // lk_track: squared epsilon, minimum eigenvalue, 0, 0
+    // lk_track: squared epsilon, minimum eigenvalue, 0, zero (see `product`)
     limits: vec4<f32>,
 }
 
@@ -305,6 +306,32 @@ fn step_or_end(index: u32) {
     phase = DIFFERENCE;
 }
 
+// `a * b` rounded on its own, whether or not the driver fuses it into a
+// following add: the uniform zero added here (params.limits.w) can only be
+// fused into this product (a fused multiply-add of a zero rounds the product
+// once, as a multiply does), so the CPU's unfused f32 arithmetic is kept.
+fn product(a: f32, b: f32) -> f32 {
+    return a * b + params.limits.w;
+}
+
+// `a / b` correctly rounded where the driver's division is within an ulp
+// or two: one correction from the fused residual (exact with a fused `fma`).
+fn quotient(a: f32, b: f32) -> f32 {
+    let q = a / b;
+    let r = fma(-q, b, a);
+    return fma(r, 1.0 / b, q);
+}
+
+// `sqrt(a)` correctly rounded the same way: one correction from the fused
+// residual.
+fn root(a: f32) -> f32 {
+    let s = sqrt(a);
+    if (s == 0.0) {
+        return s;
+    }
+    return fma(fma(-s, s, a), 0.5 / s, s);
+}
+
 // Invocation 0: the gradient matrix from the sampling stage's sums.
 fn after_sample(index: u32, xx: f32, xy: f32, yy: f32) {
     let size = 2u * params.size.y + 1u;
@@ -312,8 +339,9 @@ fn after_sample(index: u32, xx: f32, xy: f32, yy: f32) {
     let a11 = xx * GRADIENT_SCALE;
     let a12 = xy * GRADIENT_SCALE;
     let a22 = yy * GRADIENT_SCALE;
-    let determinant = a11 * a22 - a12 * a12;
-    let min_eigenvalue = (a22 + a11 - sqrt((a11 - a22) * (a11 - a22) + 4.0 * a12 * a12)) / (2.0 * area);
+    let determinant = product(a11, a22) - product(a12, a12);
+    let spread = a11 - a22;
+    let min_eigenvalue = quotient(a22 + a11 - root(product(spread, spread) + product(4.0 * a12, a12)), 2.0 * area);
     if (min_eigenvalue < params.limits.y || determinant < DETERMINANT_MIN) {
         if (track.level == 0) {
             track.status = LOW_TEXTURE;
@@ -323,7 +351,7 @@ fn after_sample(index: u32, xx: f32, xy: f32, yy: f32) {
         return;
     }
     track.gradient = vec3<f32>(a11, a12, a22);
-    track.inverse = 1.0 / determinant;
+    track.inverse = quotient(1.0, determinant);
     track.pos = track.next - f32(params.size.y);
     track.previous_step = vec2<f32>(0.0);
     track.iteration = 0u;
@@ -334,18 +362,23 @@ fn after_sample(index: u32, xx: f32, xy: f32, yy: f32) {
 fn after_difference(index: u32, d1: f32, d2: f32, absolute: f32) {
     if (track.measure != 0u) {
         let size = 2u * params.size.y + 1u;
-        track.error = absolute / 32.0 / f32(size * size);
+        // (absolute / 32) / area: 32 * area is exact, so one rounded
+        // division gives the CPU's two.
+        track.error = quotient(absolute, 32.0 * f32(size * size));
         finish(index);
         return;
     }
     let a = track.gradient;
     let b1 = d1 * GRADIENT_SCALE;
     let b2 = d2 * GRADIENT_SCALE;
-    let step = vec2<f32>((a.y * b2 - a.z * b1) * track.inverse, (a.y * b1 - a.x * b2) * track.inverse);
+    let step = vec2<f32>(
+        product(product(a.y, b2) - product(a.z, b1), track.inverse),
+        product(product(a.y, b1) - product(a.x, b2), track.inverse),
+    );
     track.pos += step;
     let first = track.iteration == 0u;
     track.iteration += 1u;
-    if (step.x * step.x + step.y * step.y <= params.limits.x) {
+    if (product(step.x, step.x) + product(step.y, step.y) <= params.limits.x) {
         end_level(index);
         return;
     }

@@ -2984,18 +2984,18 @@ const CASES: &[Case] = &[
     },
     Case {
         op: "motion.sparse_lucas_kanade",
-        // Integer windows and sums as the CPU's (lavapipe matches bit for
-        // bit). A driver that contracts the f32 2x2 solve into fused
-        // multiply-adds moves a converged track by a few thousandths of a
-        // pixel (radeon: under 0.005 px where the CPU's error is under a
-        // grey level). The larger differences (radeon: worst 4.3 px, an
-        // error 9.8 levels apart) are all tracks the CPU itself fits badly:
-        // the 5x5 single-level run (30 steps, epsilon 0.001) on matches 5
-        // to 60 grey levels off, where any rounding takes another path.
-        // Statuses are their own case.
+        // Integer windows and sums as the CPU's, and the f32 solve kept
+        // unfused (each product rounded on its own, the inverse and the
+        // error's division corrected from a fused residual): lavapipe
+        // matches bit for bit, radeon in every position and status, its
+        // errors within two ulps. A driver with a looser division or no
+        // fused residual moves a converged track by a few thousandths of a
+        // pixel, and a track the CPU fits badly (the 5x5 single-level run on
+        // matches 5 to 60 grey levels off) may wander further. Statuses are
+        // their own case.
         tolerance: Tolerance::MostlyEqual {
             fraction: 0.995,
-            close: 1.0e-2,
+            close: 1.0e-4,
             max_abs: 32.0,
         },
         inputs: lk_inputs,
