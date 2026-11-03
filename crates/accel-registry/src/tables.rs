@@ -10127,15 +10127,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.extract_regions",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/motion/src/summary/runs.rs",
+        "eidos_motion::summary::runs::x86_row_runs_match_the_byte_scan",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.extract_regions",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/motion/src/summary/runs.rs",
+        "eidos_motion::summary::runs::x86_row_runs_match_the_byte_scan",
     ),
     Kernel::missing(
         "eidos.motion.extract_regions",

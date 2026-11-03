@@ -618,6 +618,14 @@ neon_ops = [
   "trail_motion", "extract_regions",
 ]
 neon_own_ops = ["extract_regions"]
+# x86 listed for the same reason, so the list names every x86 op of the family. The row run scan
+# is SSE2 (four 16-byte masks) or AVX2 (two 32-byte masks) to a 64-bit mask, the same edge walk.
+# Measured 2026-11-06, x86 one core, 1280x800 masks: 456 -> 37 us/frame empty, 548 -> 55 at 10% blobs, 1212 -> 252 at 50% speckle.
+x86_ops = [
+  "absolute_difference", "difference", "threshold_difference", "running_average_background",
+  "running_variance_background", "scene_change", "highlight_motion", "heat_map_fade",
+  "trail_motion", "extract_regions",
+]
 op_dirs = { extract_regions = "summary/runs" }
 
 [[family]]
@@ -1967,6 +1975,7 @@ x86 = ["motion/src/lanes/tests.rs::pair_rows_match_scalar_for_every_layout_pair_
 [op_tests."eidos.motion.extract_regions"]
 neon = ["motion/src/summary/runs.rs::neon_row_runs_match_the_byte_scan"]
 scalar = ["motion/src/tests/summary/mod.rs::motion_regions_match_full_mask_four_connected_oracle"]
+x86 = ["motion/src/summary/runs.rs::x86_row_runs_match_the_byte_scan"]
 
 [op_tests."eidos.motion.heat_map_fade"]
 rvv = ["frame/src/pixels/rvv.rs::rvv_saturating_heat_rows_match_scalar"]
