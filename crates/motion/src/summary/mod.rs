@@ -9,6 +9,8 @@ use eidos_core::{
 };
 use eidos_mask::{Component, Components};
 
+mod runs;
+
 use crate::types::MotionRun;
 use crate::validation::validate_motion_dst;
 
@@ -162,20 +164,8 @@ pub fn motion_regions_into(
             reason: "motion region row is outside mask data",
         })?;
         workspace.current_row.clear();
-        let data = row.data();
-        let mut x = 0usize;
-        while x < width {
-            while x < width && data[x] == 0 {
-                x += 1;
-            }
-            if x == width {
-                break;
-            }
-            let start_x = x;
-            while x < width && data[x] != 0 {
-                x += 1;
-            }
-            let end_x = x - 1;
+        let data = &row.data()[..width];
+        runs::for_each_run(data, |start_x, end_x| {
             let label = next_label;
             next_label = next_label.saturating_add(1);
             let run = MotionRun {
@@ -192,7 +182,7 @@ pub fn motion_regions_into(
             }
             workspace.current_row.push(run);
             workspace.runs.push(run);
-        }
+        });
         core::mem::swap(&mut workspace.prev_row, &mut workspace.current_row);
     }
 

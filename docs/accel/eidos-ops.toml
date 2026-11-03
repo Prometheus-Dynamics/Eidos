@@ -553,6 +553,7 @@ summary = "frame difference, background models, scene change, motion highlight a
 claims = [
   "motion/src/difference/**", "motion/src/background/**", "motion/src/highlight/**",
   "motion/src/lanes/**", "motion/src/scene/**", "motion/src/luma_pair/**",
+  "motion/src/summary/runs.rs",
 ]
 ops = [
   "absolute_difference", "difference", "threshold_difference", "running_average_background",
@@ -562,6 +563,18 @@ ops = [
 rvv_wide_ops.trail_motion = "the trail's masked saturating rows are eidos-frame's row_kernels::simd (wide, and only where wide has hardware SIMD) and its x86/NEON kernels: port those rows to the vector layer"
 rvv_wide_ops.heat_map_fade = "the fade's saturating-subtract rows are eidos-frame's row_kernels::simd (wide) and its x86/NEON kernels: port those rows to the vector layer"
 wired_ops.extract_regions = [["crates/motion/src/summary/mod.rs", "motion_regions_into(mask"]]
+# Listed rather than read from the route ledger, which marks extract_regions inapplicable on
+# neon (run-length union-find). The labeller's row run scan is NEON now: sixteen bytes to a
+# nibble mask (cmtst + shrn #4), edges against the previous pixel, ctz walk. Measured
+# 2026-11-02 under qemu-aarch64 against the compiled scalar scan, 32 rows of 1280 a rep:
+# sparse blobs (~6% set) 206.5k -> 41.7k instructions, 1/3 speckle 351k -> 270k.
+neon_ops = [
+  "absolute_difference", "difference", "threshold_difference", "running_average_background",
+  "running_variance_background", "scene_change", "highlight_motion", "heat_map_fade",
+  "trail_motion", "extract_regions",
+]
+neon_own_ops = ["extract_regions"]
+op_dirs = { extract_regions = "summary/runs" }
 
 [[family]]
 id = "motion.flow"
@@ -1804,6 +1817,7 @@ rvv = ["motion/src/lanes/tests.rs::pair_rows_match_scalar_for_every_layout_pair_
 x86 = ["motion/src/lanes/tests.rs::pair_rows_match_scalar_for_every_layout_pair_width_and_edge_threshold"]
 
 [op_tests."eidos.motion.extract_regions"]
+neon = ["motion/src/summary/runs.rs::neon_row_runs_match_the_byte_scan"]
 scalar = ["motion/src/tests/summary/mod.rs::motion_regions_match_full_mask_four_connected_oracle"]
 
 [op_tests."eidos.motion.heat_map_fade"]
