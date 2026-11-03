@@ -94,7 +94,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
     Against v3d17: the integrate and fill tails are gone, and mesh on 700 frames is level with the CPU (1 and 1). Still failing: latency on the whole recording (the mesh load's GPU pieces queue behind the next keyframe's sweep, then the integration waits for the mesh), and the tick max. The over-4 ms ticks: two (7.03, 4.84 ms) whose time is outside every timed stage, with the bench's own outside time 2 to 4 times its usual, and mesh ticks of 3.4-3.65 ms whose steps start with little budget left (load steps 1.0-1.4 ms, the extraction's assemble 1.3-2.3 ms; the CPU path's mesh tick max is 3.38 ms).
     - v3d17 (b2f7dca9), for the record: keyframes 6 / 7, mesh 5-6 / 6, latency 346-384 / 377-408, tick max 3.51-3.75 / 4.45-6.36 ms, over 4 ms 0 / 3 (whole recording, CPU / GPU); mesh on 700 frames 2 / 1.
   - Done when, on real frames: keyframes processed and mesh delivered at or above the CPU, depth latency at or below it, tick p99, max, over 8.33 ms and over 4 ms at or below it, and the vision core saved reported. The application then turns it on for the CM5.
-  - Next: round 11 (the mesh load read before the next sweep; steps over 1 ms past the deadline wait a tick), x86 only so far; `docs/gpu-dense-log.md`.
+  - Next: round 11 (the mesh load read before the next sweep; steps over 1 ms past the deadline wait a tick) is on dev, measured on x86 only (throttled whole recording: latency 373-381 → 156-307 ticks, mesh 5 → 6-7); `docs/gpu-dense-log.md`. The v3d19 run compares it with v3d18 and the CPU, every arm twice pinned to core 3 and once unpinned, to tell preemption from the node's own work.
   - Blocked by: one CM5 slot for v3d19 (`$S/cm5-pending.md`).
 
 - **Automatic backend (`ComputeBackend::Auto`)**
@@ -158,7 +158,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
     - Still to remove: `SETUP`, `SPLIT_SUBMIT`, `POOL_BLOCKS`, `DENSE_LOAD_PIECE`, `DENSE_LOAD_OVERLAP`.
     - `MAPPED_UPLOADS` and `MAPPED_READS` go as flags, with the queue and staging path kept as the fallback where mapping isn't possible.
   - Done when: those flags are gone, `docs/gpu-dense-log.md` keeps their numbers and last commit, and output is unchanged.
-  - Blocked by: the v3d18 board run, whose tails (integrate, fill, mesh load) these flags bear on.
+  - Blocked by: the v3d19 board run, whose tails (mesh load, untimed ticks) these flags bear on.
 
 - **GPU coverage: every op**
   - What: a GPU kernel for every op that can run on the GPU, so the matrix's GPU column has no unexplained blanks.
@@ -169,7 +169,8 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
     3. Tracking path: the `frame` row ops (luma, downscale, window stats, median, speckle), `features` (FAST, pyramid, ORB, BRIEF, good features, corner subpix, match), `motion.sparse_lucas_kanade` and the 7 `sampling` ops. The probe decides per device whether each runs there; on V3D it is offload, not speed.
     4. Per-pixel image ops: `filter` (37), `mask` (45), `color` (29), `geometry` (24), the other `motion` ops (11), `draw` (16).
     5. The serial-looking ones: contour following and boundary linking (8, parallel boundary extraction), Douglas-Peucker, perimeter and hull (3, a workgroup per contour), seeded flood fill (2, label propagation). Built and measured like the rest.
-  - Now, matrix at 5a884137: 5 of 215 pass on the GPU (census, plane sweep, SGM aggregate, invert, TSDF integrate). 210 gaps: 196 per-pixel or per-element, 7 serial chain, 3 small inputs, 2 serial frontier, and the two shared pieces.
+  - Now, matrix on dev (2026-11-02): 33 of 227 ops pass on the GPU, conformance on lavapipe and radeon (V3D and Mali written, untested on board). Order items 1 and 2 are done, item 3 up to `features.good_features` and the `sampling` ops. 194 gaps: mask 47, filter 37, color 29, geometry 24, draw 16, contour 12, motion 11, sampling 7, features 3, and 8 more.
+  - Next, parked behind the alpha (coordinator, 2026-11-02): `features.good_features`, the 7 `sampling` ops, and a soft-f64 WGSL helper for the ops whose CPU form sums in `f64`.
   - Done when: every GPU cell passes conformance on lavapipe and V3D, or is impossible with a physical reason.
   - Blocked by: the K230D RAM fit, by order.
 
@@ -191,7 +192,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **Full backend coverage on the registry (daedalus-accel)**
   - What: every cell of the matrix passes or is impossible with a reason. A cell passes only on CI evidence.
   - Why: user rule of 2026-10-30. "Impossible" only where the hardware physically lacks the feature.
-  - Now, at 5a884137: 1065 passes, no failures. By backend: scalar 215 and wired 215 of 215 (997d475c to 20352ffc), AVX2 125, SSE2 124, NEON64 126, NEON32 122, RVV 127, GPU 5 (see GPU coverage), portable SIMD 0.
+  - Now, at 5a884137: 1065 passes, no failures. By backend: scalar 215 and wired 215 of 215 (997d475c to 20352ffc), AVX2 125, SSE2 124, NEON64 126, NEON32 122, RVV 127, GPU 33 on dev 2026-11-02 (see GPU coverage), portable SIMD 0.
   - Done when: `accel-matrix render --release` passes and the marker scan is clean.
   - Blocked by: the per-backend gaps below.
 
