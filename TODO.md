@@ -1,22 +1,31 @@
 # TODO
 
-Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest board runs; updated 2026-11-02 against dev e0f63e3a.
+Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest board runs; updated 2026-11-02 against dev e0f63e3a and 2026-11-03 against dev 3a09181c.
+
+**On hold since 2026-11-03.** No code, benches or board runs until the user reopens Eidos. Everything below, including each "Blocked by: nothing", waits on that. See [When Eidos reopens](#when-eidos-reopens).
 
 - **Releases:** the user alone decides when and what blocks one. Nothing here is a release plan. Versions stay on the dev scheme (`1.0.1-dev`).
 - **Boards:** board work gets tested on boards before anything ships, unless the user says otherwise. **Written, untested on board** means the code exists and has passed only under qemu or on another machine.
 - **Timings** are from the CM5 (one A76 core, 1280x800, 8.33 ms a frame at 120 fps) unless stated. x86 figures are labelled.
 - **`$S`** is the session directory, `/mnt/nvme-wd/eidos-session`. It is not in the repository. The mapper gate is `$S/seeds/gate10.py`.
-- **CM5 runs** go through the coordinator's slots, so the CM5 is not a blocker. Other boards are marked **[board: name]**.
+- **CM5 runs** go through the coordinator's slots and the shared device lock, so the CM5 is not a blocker. Other boards are marked **[board: name]**.
 
 ## Only on local commits, not on dev
 
 | Where | State | What it holds | What is left to land it |
 |---|---|---|---|
 | `$S/ram2/keyframe_budget.patch` | Patch, measured | Tagless keyframe budget for the K230D | Not landing as it stands. Keeping every tag-seeing keyframe retires only 5% of them on the long input. |
+| `wip/rvv-2026-11-02` e8a13f53 (`$S/wt-rvve`) | Clippy clean with the GPU feature; no targeted CI | The three breaking API renames and their CHANGELOG entry | The application's sign-off, then targeted CI |
+| `wip/front-alpha-2026-11-02` bece4eae (`$S/wt-front-alpha`) | Clippy clean, seen in a 400-frame replay; no targeted CI | Front-end `stage-trace` timers (corner detect and select, LK sub-stages) | Targeted CI |
+| `wip/gpu-2026-11-02` fe87630c (`$S/wt-gpu`) | Not built or tested | Paired and four-line SGM aggregate kernels; the startup probe times them against the existing two | Build, conformance, bench coverage, a V3D measurement |
+| `wip/arm-2026-11-02` a6a7461b (`$S/wt-arm2`) | Each part passed CI on an older base; the combined run was stopped | NEON fill and features, plus a TODO note | Rebase on dev, targeted CI |
+| `arm-map` 0fa81ee2 (`$S/wt-arm4`) | Old base, CI incomplete | Guided template, PnP normal equations, frame, mask, filter and motion conformance pins | Rebase, full CI |
+| `arm-planes` e5075422 (`$S/wt-arm7`) | Micro-measured only; matches scalar bytes in its conformance test | NEON interior warp for the planes stage: 11.9 instructions a sample against 36.2 for compiled scalar | Full-keyframe count, then a CM5 run |
+| `arm-x86runs` 827eb65f (`$S/wt-arm6`) | Tests pass, not measured | x86 version of the motion row runs | A measurement |
 
 ## Alpha (Raze)
 
-The next release is an alpha for the Raze hardware only (CM5, OV9782), set by the user on 2026-11-02. These items come first. CM5 runs go through the coordinator's board slots. Other boards follow right after it and stay under Open.
+The next release is an alpha for the Raze hardware only (CM5, OV9782), set by the user on 2026-11-02. When Eidos reopens, these items come first. CM5 runs go through the coordinator's board slots. Other boards follow right after it and stay under Open.
 
 - **Tags + live_map + dense at 120 fps on one core**
   - What: the whole vision graph on one A76 core, every frame.
@@ -55,7 +64,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **Faster dense planes stage (CPU)**
   - What: the sweep's plane stage, with byte-identical output.
   - Why: it is the largest part of a CPU keyframe, and CPU dense is what limits the keyframe rate.
-  - Now: planes are 68-69% of the real-time step time on the whole recording, about 2.43 s of 3.5 s, then TSDF update 14-15% and aggregate 4% (`$S/gpu/boardrun/cpusteps`). A 150-frame callgrind profile is in `$S/cpufill`. No code yet.
+  - Now: planes are 68-69% of the real-time step time on the whole recording, about 2.43 s of 3.5 s, then TSDF update 14-15% and aggregate 4% (`$S/gpu/boardrun/cpusteps`). A 150-frame callgrind profile is in `$S/cpufill`. Nothing on dev yet; a NEON interior warp is on local `arm-planes`, with no full-keyframe figure.
   - Done when: fewer instructions on the planes stage (`perf stat -e instructions:u`), the depth output byte-identical, and a CM5 run showing the lower vision core per keyframe.
   - Blocked by: nothing.
 
@@ -143,7 +152,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **API dedup and review**
   - What: rerun the 2026-10-29 public-API audit (`$S/api-audit.md`) and merge duplicates.
   - Why: frozen-list items 7 and 9. The GPU, RVV and armv7 additions and the new ports came after it.
-  - Now: rerun on 2026-11-02 at dev 26ff2840 (same method; data in `$S/api-audit2/`). 14,302 pub definitions (13,693 before), 6,371 reachable; HeliOS still names the same items (54 counting one test import the old extractor missed). From the first audit, D5 and D7 are resolved, D1 mostly, D3, D4 and D15 partly; the rest are open. New duplicates N1 to N12 are proposed, and no API change is made yet. Non-breaking: ray tables (N1), half downscale and halving (N2), tight copies of a `BorrowedLuma` (N3), pyramid weights (N4), the backend label mapping (N6), node ids and port names as pub consts (N7), test conform helpers (N8), `AT_HWCAP` readers (N9), armv7 shims (N10), grey invert (N12). Breaking, needs the application's sign-off first: `gpu::SweepPoll` into `ReadState` (N5); `gpu::{PAGE_BLOCKS, WindowStats, GpuDepthImage}` renamed (N11); the benches' `backend_kind_label`. Also found: `frame::luma_strided_row` still floors `src.len() / stride` (the top-10 #1 sibling), and `dense.rs` leaks one string per backend fallback (`Box::leak`).
+  - Now: rerun on 2026-11-02 at dev 26ff2840 (same method; data in `$S/api-audit2/`). 14,302 pub definitions (13,693 before), 6,371 reachable; the application still names the same items (54 counting one test import the old extractor missed). From the first audit, D5 and D7 are resolved, D1 mostly, D3, D4 and D15 partly; the rest are open. New duplicates N1 to N12 are proposed, and no API change is on dev. The three breaking renames are on local `wip/rvv-2026-11-02`, not applied. Non-breaking: ray tables (N1), half downscale and halving (N2), tight copies of a `BorrowedLuma` (N3), pyramid weights (N4), the backend label mapping (N6), node ids and port names as pub consts (N7), test conform helpers (N8), `AT_HWCAP` readers (N9), armv7 shims (N10), grey invert (N12). Breaking, needs the application's sign-off first: `gpu::SweepPoll` into `ReadState` (N5); `gpu::{PAGE_BLOCKS, WindowStats, GpuDepthImage}` renamed (N11); the benches' `backend_kind_label`. Also found: `frame::luma_strided_row` still floors `src.len() / stride` (the top-10 #1 sibling), and `dense.rs` leaks one string per backend fallback (`Box::leak`).
   - Done when: the audit shows no new duplicates and the application compiles against the result.
   - Blocked by: nothing.
 
@@ -199,7 +208,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 - **RVV kernels: what is left**
   - What: RVV kernels for the ops without one.
   - Why: the K230D has VLEN 128 RVV.
-  - Now: RVV passes 135 of 226 (rendered matrix, 2026-11-02). The K230D tracking path is covered (704ca967 to 07f3c3c2): FAST, Hamming match, ORB orientation and rBRIEF, pyramid, Harris and Shi-Tomasi response, the 9 sparse LK kernels; bit-exact at VLEN 128, 256 and 512 and with V off, tracked signature 3541/3501/150 unchanged. Radius-5 adaptive mean (2dd8d44d) and `farthest_point_pair` (b43cd136) are in; nothing shipped uses radius 5. Per-frame driver work (step 3, on dev): LK driver gathers and prefetch, PnP normal equations and robust cost, guided template, response box sums and reach scan, run quad tracer neighbour codes. Measured and dropped: a lane pass for the run tracer's join overlaps (each run's `[first, last)` range of touching runs above, one lane per run, `vlse16` over the `RowRun` fields): qemu retired instructions over two tracked frames at VLEN 128, base 27.45 M, codes alone 27.03 M (kept), overlaps alone 28.12 M (+0.68 M), both 27.78 M; rows hold few runs, so the per-run-above vector loop costs more than the scalar merge. Next: the remaining ops a K230D build runs per frame, most expensive first; dense and GPU-only ops after. Everything on RVV is written, untested on board.
+  - Now: RVV passes 135 of 226 (rendered matrix, 2026-11-02). The K230D tracking path is covered (704ca967 to 07f3c3c2): FAST, Hamming match, ORB orientation and rBRIEF, pyramid, Harris and Shi-Tomasi response, the 9 sparse LK kernels; bit-exact at VLEN 128, 256 and 512 and with V off, tracked signature 3541/3501/150 unchanged. Radius-5 adaptive mean (2dd8d44d) and `farthest_point_pair` (b43cd136) are in; nothing shipped uses radius 5. Per-frame driver work (step 3, on dev): LK driver gathers and prefetch, PnP normal equations and robust cost, guided template, response box sums and reach scan, run quad tracer neighbour codes. Measured and dropped: a lane pass for the run tracer's join overlaps (each run's `[first, last)` range of touching runs above, one lane per run, `vlse16` over the `RowRun` members): qemu retired instructions over two tracked frames at VLEN 128, base 27.45 M, codes alone 27.03 M (kept), overlaps alone 28.12 M (+0.68 M), both 27.78 M; rows hold few runs, so the per-run-above vector loop costs more than the scalar merge. Next: the remaining ops a K230D build runs per frame, most expensive first; dense and GPU-only ops after. Everything on RVV is written, untested on board.
   - Parked 2026-11-02 (below the Raze alpha). Landed before parking: the live-path gaps (168165d7: plane fill rows, half downsample and remap, marching-cubes pad) and the bitmanip columns (c092270f: Zbb kernels by riscv_hwprobe, RVV component runs, `impossible_ext` reasons; Zba twin measured +9% and deleted, `+zba` as a build flag gives -0.3%). Queue, in order:
     - The remaining RVV gaps, column by column (80 at the parking point; matrix at c092270f: pass 1148, impossible 159, untested 108, gap 1266): color.conversions 13, geometry.resample 13, mask.filters 11, frame.row_kernels 8, contour.tracing 7, draw.overlays 6, depth.filters 5 (consistency, temporal, semidense, stereo BM and SGBM), mask.ops 3, motion.pixels 3, filter.adjustments 2 (CLAHE), filter.blur 2 (median radius 2, speckles), sampling.grid 2, and one each: corner_subpix, connected_components (next: RVV `first_nonzero_u8`/`last_nonzero_u8` in eidos-frame, which also serve skeletonize and fill_holes), threshold_hysteresis, dense_block_matching, tsdf_raycast.
     - The Zba cells (filter.blur, depth.sweep, reconstruction.tsdf): open; a kernel only if one beats the compiler's `+zba` build.
@@ -286,14 +295,54 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
   - Done when: a session of at least 20 minutes on the K230D stays under budget with a flat RSS slope on revisits.
   - Blocked by: **[board: K230D]** for the curve (`live_map_node_bench --rss-every 1000`). Reducing it further isn't blocked.
 
-## After the release
+## When Eidos reopens
 
-Slated by the user on 2026-11-02, not started. Nothing here starts until the user says so. Eidos's place in the stack: vision ops as Daedalus nodes on every backend. Capture, buffers and devices stay out of Eidos.
+To carry into the work once the user reopens Eidos. The list comes from the coordinator's 2026-11-03 update.
+
+- **Serialization workaround:** drop it. The nearest thing in Eidos is the GPU submit lock (`GpuDevice::submit`, `submit_ticket`, the `clippy.toml` bans). Confirm that this is the one meant before removing it.
+- **GREY op input buffers:** size them 1.5x, because Grey rides the NV12 luma plane.
+- **`filter5x5`:** exact at unit gain only. Don't count other gains as exact.
+- **PiSP job cost:** Styx is dropping its `pisp_be` patch, so job setup returns to about 120 µs and region passes run one job at a time. Any plan or figure that relies on cheaper jobs or batched regions needs redoing.
+- **120 fps on one core:** the first [Alpha (Raze)](#alpha-raze) item, then the rest of that list in order.
+- **Raze #2 reboot:** on 2026-11-02 it rebooted uncleanly about a minute into a recording copy through the jump host. The cause isn't known; its pstore holds a kernel trace. Copy recordings in pieces and stop if it happens again.
+- **Backend matrix pin:** move `daedalus-accel` from 03cb4a8 to 5a1404c, add the fixed-function mappings and re-render.
+
+## Decided, starts when the user says
+
+Decided by the user, not started. Nothing here starts until the user says so. Eidos's place in the stack: vision ops as Daedalus nodes on every backend. Capture, buffers and devices stay out of Eidos. Lemnos is the single owner of hardware blocks, through a Lemnos kernel module with drivers in Rust in userspace.
+
+- **One real node on the Daedalus stable path**
+  - What: one real Eidos node moved to the Daedalus stable path as a trial.
+  - Why: it proves the path before the rest of Eidos moves.
+  - Now: not started.
+  - Done when: the node runs on the stable path.
+  - Blocked by: the user's go.
+
+- **Eidos as a `cdylib` plugin**
+  - What: Eidos loaded as a `cdylib` plugin with LTO on, after the trial node.
+  - Why: the shared-library decision, static and shared modes, with a core, surface and wrapper per dependency.
+  - Now: `crates/daedalus-plugin` already builds a `cdylib`. Its aarch64-musl test fails to link (no `-ldl` through `libloading`), and that failure has no owner yet.
+  - Done when: the plugin loads and runs with LTO on, on the Raze's target.
+  - Blocked by: the trial node, and the user's go.
+
+- **Static and shared build forms**
+  - What: Eidos builds in both forms.
+  - Why: the same decision.
+  - Now: not started.
+  - Done when: both forms build and pass the same tests.
+  - Blocked by: the user's go.
+
+- **Hardware blocks through one Lemnos interface**
+  - What: Eidos reaches hardware blocks through one Lemnos interface and never sees a device.
+  - Why: Lemnos is the single owner of hardware blocks.
+  - Now: not started.
+  - Done when: no Eidos code opens or names a device for a hardware block.
+  - Blocked by: the Lemnos interface, and the user's go.
 
 - **AI accelerators: the NPU as one more backend column**
-  - What: Eidos lowers its ops to a Daedalus accelerator interface (load program, import buffers, submit, fence), the same way it targets the CPU vector backends and the GPU. The NPU becomes a column in the backend matrix. Lemnos does the transports (USB, PCIe, on-chip blocks; firmware load; device ownership), and Daedalus does one thin driver per device: Coral, our own MCU accelerator, Hailo, the Rockchip NPU and the K230 KPU. The whole stack is our own, not vendor runtimes.
+  - What: Eidos lowers its ops to one accelerator interface (load program, import buffers, submit, fence), the same way it targets the CPU vector backends and the GPU, and never sees the device. The NPU becomes a column in the backend matrix. Lemnos owns the blocks and their drivers: transports (USB, PCIe, on-chip blocks), firmware load and device ownership, for Coral, our own MCU accelerator, Hailo, the Rockchip NPU and the K230 KPU. The whole stack is our own, not vendor runtimes.
   - Why: the target boards carry accelerators, and the stack keeps one owner per building block.
-  - Now: not started. No code.
+  - Now: not started. No code. Slated for after the release.
   - Done when: first a design doc, signed off by the user. Its done-when for code comes from that doc.
   - Blocked by: the user's go. The known hard part is the closed vendor model compilers (Edge TPU, Hailo).
 
