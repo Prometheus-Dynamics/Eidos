@@ -299,7 +299,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 
 To carry into the work once the user reopens Eidos. The list comes from the coordinator's 2026-11-03 update.
 
-- **Serialization workaround:** drop it. The nearest thing in Eidos is the GPU submit lock (`GpuDevice::submit`, `submit_ticket`, the `clippy.toml` bans). Confirm that this is the one meant before removing it.
+- **Serialization workaround:** drop whatever Eidos did to serialize executors around the shared `no_std` port buffer pool, the case that showed 15 of 80 runs allocating at cad62f3. Daedalus 38547e9 gave each executor its own `io::PortPool`, so it can go. Confirm the exact code on reopen. This is not the GPU submit lock, which stays.
 - **GREY op input buffers:** size them 1.5x, because Grey rides the NV12 luma plane.
 - **`filter5x5`:** exact at unit gain only. Don't count other gains as exact.
 - **PiSP job cost:** Styx is dropping its `pisp_be` patch, so job setup returns to about 120 µs and region passes run one job at a time. Any plan or figure that relies on cheaper jobs or batched regions needs redoing.
@@ -309,7 +309,7 @@ To carry into the work once the user reopens Eidos. The list comes from the coor
 
 ## Decided, starts when the user says
 
-Decided by the user, not started. Nothing here starts until the user says so. Eidos's place in the stack: vision ops as Daedalus nodes on every backend. Capture, buffers and devices stay out of Eidos. Lemnos is the single owner of hardware blocks, through a Lemnos kernel module with drivers in Rust in userspace.
+Decided by the user, not started. Nothing here starts until the user says so. The done-when lines are proposed, not the user's wording. Eidos's place in the stack: vision ops as Daedalus nodes on every backend. Capture, buffers and devices stay out of Eidos. Lemnos is the single owner of hardware blocks, through a Lemnos kernel module with drivers in Rust in userspace.
 
 - **One real node on the Daedalus stable path**
   - What: one real Eidos node moved to the Daedalus stable path as a trial.
@@ -321,7 +321,7 @@ Decided by the user, not started. Nothing here starts until the user says so. Ei
 - **Eidos as a `cdylib` plugin**
   - What: Eidos loaded as a `cdylib` plugin with LTO on, after the trial node.
   - Why: the shared-library decision, static and shared modes, with a core, surface and wrapper per dependency.
-  - Now: `crates/daedalus-plugin` already builds a `cdylib`. Its aarch64-musl test fails to link (no `-ldl` through `libloading`), and that failure has no owner yet.
+  - Now: `crates/daedalus-plugin` already builds a `cdylib`. Its aarch64-musl test fails to link (no `-ldl` through `libloading`); Eidos fixes that when this item starts.
   - Done when: the plugin loads and runs with LTO on, on the Raze's target.
   - Blocked by: the trial node, and the user's go.
 
