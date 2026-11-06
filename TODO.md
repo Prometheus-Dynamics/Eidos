@@ -306,7 +306,19 @@ To carry into the work once the user reopens Eidos. The list comes from the coor
 - **MCU and small-RAM footprint**
   - What: Eidos's exact memory for an MCU-style build, tags only and tags plus live_map, at 1280x800 and 640x400: static image, heap peak and stack.
   - Why: small-RAM targets. The K230D has 128 MB in total, about 55 MiB of it for Eidos. RV1106-class Linux boards aim for under 64 MB for the whole system, tags only. No-MMU MCUs like the ESP32-P4 have at most 32 MB of PSRAM and no RVV, tags only.
-  - Now: not measured.
+  - Now: parked (2026-11-06). Measured once with a counting allocator and a painted stack, on the 2042-frame 1280x800 recording and at 640x400. The bench code is kept outside the repo. Heap (64-bit; armv7 is 0.4-4% lower):
+
+    | Work | Size | Setup | Heap peak | End | Steady allocations (1021 frames) |
+    |---|---|---|---|---|---|
+    | Tags | 1280x800 | 0.40 MiB | 2.61 MiB | 2.61 MiB | 1 |
+    | Tags | 640x400 | 0.40 MiB | 1.47 MiB | 1.47 MiB | 9 |
+    | Tags + live_map | 1280x800 | 6.28 MiB | 23.89 MiB | 22.70 MiB | 168,650 |
+    | Tags + live_map | 640x400 | 1.89 MiB | 5.55 MiB | 5.04 MiB | 42,005 |
+
+    - Stack: tags 11.0 KiB on x86_64, 11.3 on aarch64, 10.9 on riscv64gc, 8.5 on armv7. Tags + live_map 79.3, 86.5, 88.4 and 63.1 KiB, reached at setup in `LiveMapper::new`.
+    - K230D: tags + live_map needs about 25.5 MiB here and fits in about 55 MiB. The gap is session length: from the long input's slope, a 20-minute session projects to about 47.5 MiB. The board curve is still open.
+    - RV1106-class: tags need about 3.1 MiB at 1280x800 and 1.9 MiB at 640x400, so there is no gap on Eidos's side.
+    - ESP32-P4: the tag heap fits in PSRAM, not in on-chip SRAM. The gap is the build: `eidos-aruco` and `eidos-detectors` need `std`, and there is no riscv32 std target, so nothing is measured on riscv32.
   - Done when: the numbers exist and the gap to each target is listed.
   - Blocked by: Eidos reopening.
 
