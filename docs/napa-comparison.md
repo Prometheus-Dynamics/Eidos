@@ -1072,6 +1072,47 @@ is larger than the best-case quad saving on those frames (0.01 to 0.05 ms). Reca
 on the real stills (0.6 to 5%) and on steep angles. No SIMD kernel and no board time were
 spent on it.
 
+### Quad pyramid, round 1: a point-sampled level and size bands (2026-11-06)
+
+There were two ideas, both meant to cut the work before the quad stage, and both prototyped
+on x86 only:
+
+- **Point-sampled level.** Build the level by taking one pixel every `s` pixels instead of a
+  2x2 box average, and choose the box only on noisy frames. The prototype gathers the level
+  in the bench. Detections do not depend on whether the sampling is fused into the mask
+  pass, so no mask kernel was written.
+- **Size bands.** Keep the half level for components whose smaller side is below a band, and
+  leave the bigger ones to the quarter-size coarse pass. The quads come from run extremes
+  (round 2 of this lane, still open), with the coarse minimum lowered so the two levels
+  overlap.
+
+Recall, napa-compare gates (corners unchanged throughout):
+
+| Measure | Dev | Stride 2 | Stride 3 | Band 120 / 50 | Band 80 / 34 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Corpus pooled found (wrong IDs 0 throughout) | 5309 (96.16%) | 5308 (96.14%) | 5301 (96.02%) | 5281 (95.65%) | 5286 (95.74%) |
+| Steep-angle found | 118 | 116 | 125 | 95 | 98 |
+| Range 640 found | 786 | 743 | 677 | 782 | 782 |
+| Small-tags found | 373 | 373 | 364 | 373 | 373 |
+| Real stills label recall, 640 / 720 / 1080 | 7735 / 14626 / 16991 | 6998 / 14040 / 16589 | 4791 / 10327 / 15511 | 8143 / 14822 / 16969 | 8146 / 14831 / 16997 |
+| Recording tracked sightings | 3651 | 3572 | 3163 | 3675 | 3675 |
+
+Cost, user instructions on the 1080p corpus and on the recording (tracked), compared with
+the same quads without bands: 120 / 50 gives -23% and -5%, and 80 / 34 gives -23% and -6%.
+The point-sampled arm was not costed, because its gather sits in the bench.
+
+Both lost:
+
+- **Point sampling.** At stride 2 it loses 43 range tags, 400 to 740 real-still labels and
+  79 recording sightings; stride 3 is far worse. The box average is what keeps borders 1 to
+  2 px wide visible on the level. A point sample can step over them, and on sensor frames
+  the averaging also takes out noise. A noise-floor choice would pick the box on nearly
+  every real frame, so the saving would not show up live. When the camera hardware builds
+  the level (Styx's `PreferHardware` source), the box costs no CPU anyway.
+- **Bands.** They save work, but they lose 23 to 28 corpus tags, mostly steep-angle ones,
+  and most of the run-extremes gain on the real stills. The band was tried on both the
+  larger and the smaller side; the larger side reached 95.63%.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
