@@ -456,7 +456,9 @@ v6 gates that failed:
   - The tags there are low contrast (floor about 50 grey levels, noise sigma 1.6).
   - Lobe floor 0.1 / 0.2 / 0.35 / 0.5 gives 0.591 / 0.550 / 0.519 / 0.504 px: the 0.05 lobe takes in noise.
 
-Nothing of this round is landed. The synth room's ground-truth corner score becomes a
+Nothing of this round is landed. The synth room's ground-truth corner score
+(`benches/napa-compare/synth_score.py SCENE_DIR DETS.jsonl`, on a `tag_compare_bench`
+tracked dump of the scene's frames; base 0.464 / 0.946 px median / p95) becomes a
 standing corner gate next to the corpus (no regression on either). The next attempt
 weights the edge by its measured contrast over noise, inside the one default
 estimator, and must keep the refine stage near the base's 0.039 ms on the board.
