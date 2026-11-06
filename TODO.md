@@ -306,6 +306,12 @@ To carry into the work once the user reopens Eidos. The list comes from the coor
 - **120 fps on one core:** the first [Alpha (Raze)](#alpha-raze) item, then the rest of that list in order.
 - **Raze #2 reboot:** on 2026-11-02 it rebooted uncleanly about a minute into a recording copy through the jump host. The cause isn't known; its pstore holds a kernel trace. Copy recordings in pieces and stop if it happens again.
 - **Backend matrix pin:** move `daedalus-accel` from 03cb4a8 to 5a1404c, add the fixed-function mappings and re-render.
+- **MCU and small-RAM footprint**
+  - What: Eidos's exact memory for an MCU-style build, tags only and tags plus live_map, at 1280x800 and 640x400: static image, heap peak and stack.
+  - Why: small-RAM targets. The K230D has 128 MB in total, about 55 MiB of it for Eidos. RV1106-class Linux boards aim for under 64 MB for the whole system, tags only. No-MMU MCUs like the ESP32-P4 have at most 32 MB of PSRAM and no RVV, tags only.
+  - Now: not measured.
+  - Done when: the numbers exist and the gap to each target is listed.
+  - Blocked by: Eidos reopening.
 
 ## Decided, starts when the user says
 
