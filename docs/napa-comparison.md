@@ -1152,7 +1152,7 @@ textured overexposed, noise, clutter, blur and jpeg frames.
 | --- | ---: | ---: | ---: |
 | Dev | 13.4 M | 3.42 M | 32.5 M |
 | Extremes | +9.8% | -1.9% | +70% |
-| Both | +59% | +29% | +144% |
+| Both | +59% | +29% | not measured |
 | Bothd | +58% | +24% | +144% |
 | Missed | +55% | +23% | +136% |
 | Missed 24 | +53% | +21% | +135% |
