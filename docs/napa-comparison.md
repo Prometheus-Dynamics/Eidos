@@ -27,7 +27,7 @@ All timing is on one Cortex-A76 core of Raze #1 (CM5, 2.4 GHz), board image 2026
 
 | Detector | Recording 1280x800 p50 / p99 ms | Sightings | Consensus found | Corpus 1920x1080 p50 / p99 ms | Live path (ISP companion) p50 / p99 ms: box2 companion, timing only | Corpus found | Worst corner median / p95 px | All found from |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Eidos tracked (shipping default) | 0.605 / 1.150 | 3651 | 95.39% | n/a (stills) | recording 0.445 / 0.952 | n/a | n/a | n/a |
+| Eidos tracked (shipping default) | 0.605 / 1.150 | 3615 (3590-3651) | 94.38% | n/a (stills) | recording 0.445 / 0.952 | n/a | n/a | n/a |
 | Eidos full | 1.253 / 1.947 | 3573 | 94.01% | 1.747 / 6.213 | 1920x1080 0.937 / 5.082 | 96.16% | 0.030 / 0.335 | 24 px |
 | NAPA | 0.671 / 1.020 | 3629 | 92.19% | 0.728 / 4.310 | n/a | 99.84% | 0.020 / 0.092 | 22 px |
 | NAPA m16 | 3.310 / 5.089 | 4119 | 98.91% | 2.676 / 14.598 | n/a | 99.96% | 0.020 / 0.092 | 12 px |
@@ -74,9 +74,10 @@ In plain terms:
 - **NAPA's corners are tighter.** The worst-corner median is 0.020 px against Eidos's
   0.030, and the p95 0.092 against 0.335.
 - **On the recording, Eidos's shipping tracked path has the fastest median frame here.**
-  NAPA's p99 is lower (1.02 vs 1.15 ms). Eidos's median frame takes 0.89x NAPA's (faster on 1253 of 2042 frames), with 22 more sightings
-  (3651 vs 3629) and a higher consensus share (95.4% vs 92.2%). Eidos's full search per
-  frame is 1.88x NAPA's.
+  NAPA's p99 is lower (1.02 vs 1.15 ms). Eidos's median frame takes 0.89x NAPA's (faster on 1253 of 2042 frames), with about
+  as many sightings (a median of 3615 over the tracked path's 12 sweep starts, 3590 to 3651,
+  vs 3629) and a higher consensus share (94.4% vs 92.2%). Eidos's full search per frame is
+  1.88x NAPA's.
 - **NAPA m16 finds the most** (4119 sightings, 98.9% of consensus tags), at 4.9x NAPA's
   default time.
 - **Every AprilTag and OpenCV configuration is 28x or more slower than NAPA** on the
@@ -154,6 +155,15 @@ Python there, see "Not measured").
   - "Sightings no other family has" counts detections that no other family confirms. They
     are real tags or false positives. Twelve sampled from NAPA m16 and twelve from Eidos
     tracked were all real tags on inspection.
+  - *Eidos tracked is quoted as a median.* Its full-resolution band sweep (12 overlapping
+    bands at 800 rows, one per light tracked frame) finds an entering tag when it reaches
+    the tag's band, so the band it starts on alone moves the recording's sightings by about
+    60 (Rounds, quad pyramid round 4). The recording is therefore run from every start
+    (`tag_compare_bench --fine-start B`, `eidos_tracked_pB` in `run_group.sh`), and its
+    sightings and consensus share are the median of the 12 runs, with the worst and best in
+    brackets. Every start's dump takes part in the consensus, so it has 3759 tags instead of
+    3754. The other detectors' shares below were scored against the 3754 tags of the board
+    run, and the start-0 run is still the timed one.
 
 ## Inputs
 
@@ -231,7 +241,7 @@ Recording 7d7ca24f (2042 frames, 1280x800), two rounds:
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Eidos, full search (single image) | 1.253 / 1.947 / 3.029 | 1.242 / 1.800 / 2.807 | 3573 | 1928 | 94.01% (3529/3754) | 44 |
 | Eidos, search (reset each frame) | 0.917 / 1.246 / 2.477 | 0.913 / 1.287 / 1.985 | 3541 | 1916 | 93.26% (3501/3754) | 40 |
-| Eidos, tracked (default stream path) | 0.605 / 1.150 / 1.786 | 0.599 / 1.135 / 1.873 | 3651 | 1940 | 95.39% (3581/3754) | 70 |
+| Eidos, tracked (default stream path) | 0.605 / 1.150 / 1.786 | 0.599 / 1.135 / 1.873 | 3615 (3590-3651, 12 starts) | 1940 | 94.38% (3548/3759, 12-start median) | 70 |
 | NAPA, defaults (min_tag_px 32) | 0.671 / 1.020 / 1.813 | 0.683 / 1.034 / 2.089 | 3629 | 1947 | 92.19% (3461/3754) | 168 |
 | NAPA, min_tag_px 16 | 3.310 / 5.089 / 9.693 | 3.369 / 4.964 / 6.397 | 4119 | 1998 | 98.91% (3713/3754) | 406 |
 | AprilTag 3.4.5, d2, cluster 300 px, 45° | 18.972 / 23.827 / 34.467 | 19.042 / 23.149 / 29.017 | 665 | 422 | 17.71% (665/3754) | 0 |

@@ -13,6 +13,10 @@ shift 5 2>/dev/null || shift $#
 HERE=$(cd "$(dirname "$0")" && pwd)
 STILL="eidos_full napa napa_m16 at_c300 at_d2 at_d1 ocv_subpix"
 VID="eidos_full eidos_search eidos_tracked napa napa_m16 at_c300 at_d2 at_d1 ocv_subpix"
+# The tracked count moves with the band sweep's starting band alone, so the recording
+# also runs every start (12 bands at 800 rows); score.py reports their median.
+PHASES="eidos_tracked_p1 eidos_tracked_p2 eidos_tracked_p3 eidos_tracked_p4 eidos_tracked_p5 eidos_tracked_p6"
+PHASES="$PHASES eidos_tracked_p7 eidos_tracked_p8 eidos_tracked_p9 eidos_tracked_p10 eidos_tracked_p11"
 jobs=$(mktemp)
 add() {  # GROUP RAW W H DETS
     for d in $5; do echo "$1 $2 $3 $4 $d" >> "$jobs"; done
@@ -22,7 +26,7 @@ for g in $SETS; do
     case $g in
         main-*|range-*) wh=${g#*-}; add "$g" "$IN/napa-corpus/$g/frames.raw" "${wh%x*}" "${wh#*x}" "$STILL" ;;
         real-*) wh=${g#real-}; add "$g" "$IN/$g/frames.raw" "${wh%x*}" "${wh#*x}" "$STILL" ;;
-        video-1280x800) add "$g" "$VIDEO" 1280 800 "$VID" ;;
+        video-1280x800) add "$g" "$VIDEO" 1280 800 "$VID $PHASES" ;;
         *) echo "unknown group $g"; exit 2 ;;
     esac
 done

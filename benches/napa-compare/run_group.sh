@@ -5,7 +5,9 @@
 #
 # BIN_DIR holds napa_detect_bench, apriltag_detect_bench, opencv_detect_bench and
 # tag_compare_bench (build.sh). DETECTORS is a space-separated subset of
-#   eidos_full eidos_search eidos_tracked napa napa_m16 at_c300 at_d2 at_d1 ocv_subpix ocv_none
+#   eidos_full eidos_search eidos_tracked eidos_tracked_pB napa napa_m16 at_c300 at_d2 at_d1 ocv_subpix ocv_none
+# (eidos_tracked_pB: tracked, with the full-resolution band sweep starting at band B;
+# eidos_tracked is band 0).
 # Every detector gets the same raw grey frames, one thread, one untimed warm-up call
 # on frame 0; only the detect call is timed. FRAMES 0 = all. ROUND (r1, r2, ...) names
 # the timing files OUT_DIR/<det>_<round>_ms.csv; the first round also writes
@@ -26,6 +28,8 @@ for d in $DETS; do
             --frames "$FRAMES" --warmup 1 --jsonl "$dets" --ms-csv "$ms" ;;
         eidos_tracked) $PIN "$BIN/tag_compare_bench" --raw "$RAW" --width "$W" --height "$H" --mode tracked \
             --frames "$FRAMES" --warmup 1 --jsonl "$dets" --ms-csv "$ms" ;;
+        eidos_tracked_p[0-9]*) $PIN "$BIN/tag_compare_bench" --raw "$RAW" --width "$W" --height "$H" --mode tracked \
+            --frames "$FRAMES" --warmup 1 --fine-start "${d#eidos_tracked_p}" --jsonl "$dets" --ms-csv "$ms" ;;
         napa) $PIN "$BIN/napa_detect_bench" "$RAW" "$W" "$H" "$FRAMES" 32 "$dets" "$ms" ;;
         napa_m16) $PIN "$BIN/napa_detect_bench" "$RAW" "$W" "$H" "$FRAMES" 16 "$dets" "$ms" ;;
         at_d2) $PIN "$BIN/apriltag_detect_bench" "$RAW" "$W" "$H" "$FRAMES" 2.0 "$dets" "$ms" ;;

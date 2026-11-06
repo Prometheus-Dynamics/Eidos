@@ -476,6 +476,17 @@ impl TrackedTagDetector {
         self.tracker.request_full_search();
     }
 
+    /// Starts the full-resolution band sweep at band `band` (taken modulo the
+    /// frame's [`fine_band_count`]) instead of band 0, until the next
+    /// [`Self::reset`]. Bench-only: the sweep's starting phase alone moves a
+    /// recording's tracked count, so the recording gate runs every start.
+    #[cfg(feature = "bench-hooks")]
+    pub fn start_fine_sweep_at(&mut self, band: usize) {
+        if let Some(fine) = self.fine.as_mut() {
+            fine.band = band;
+        }
+    }
+
     /// Drops every track and the change cue's previous frame; the next frame
     /// is a full search.
     pub fn reset(&mut self) {

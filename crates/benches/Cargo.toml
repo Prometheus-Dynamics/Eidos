@@ -127,7 +127,7 @@ eidos-frame = { workspace = true, features = ["std"] }
 eidos-color = { workspace = true, features = ["std", "metrics"] }
 eidos-contour = { workspace = true, features = ["std", "metrics"] }
 eidos-depth = { workspace = true, features = ["std"] }
-eidos-detectors.workspace = true
+eidos-detectors = { workspace = true, features = ["bench-hooks"] }
 eidos-estimation = { workspace = true, features = ["std"] }
 eidos-io = { workspace = true, features = ["png"] }
 eidos-mapping.workspace = true

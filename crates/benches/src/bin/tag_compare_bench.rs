@@ -20,7 +20,8 @@
 //!
 //! ```text
 //! tag_compare_bench --raw RAW --width W --height H --mode full|search|tracked
-//!     [--frames N] [--warmup N] [--companion on|off] --jsonl OUT.jsonl --ms-csv OUT.csv
+//!     [--frames N] [--warmup N] [--companion on|off] [--fine-start B]
+//!     --jsonl OUT.jsonl --ms-csv OUT.csv
 //! ```
 //!
 //! `--companion on` builds the half-size level before the timer starts and
@@ -31,6 +32,13 @@
 //! the detections are those of `--companion off` (the default).
 //!
 //! `--frames 0` (or none) reads every frame.
+//!
+//! `--fine-start B` starts the tracked detector's full-resolution band
+//! sweep at band `B` (0 by default; `fine_band_count` bands). Which band the
+//! sweep is on when a tag enters decides how soon it is found, so the
+//! recording's tracked count moves with the start alone: the comparison
+//! runs every start (`eidos_tracked_pB` in `benches/napa-compare`) and
+//! quotes the median.
 //!
 //! `OUT.jsonl` has one line per frame, `{"frame":i,"markers":[{"id":..,
 //! "corners":[[x,y] x4]}]}`, refined corners in the detector's own order
@@ -70,15 +78,17 @@ struct Args {
     companion: bool,
     jsonl: PathBuf,
     ms_csv: PathBuf,
+    fine_start: usize,
 }
 
 const USAGE: &str = "tag_compare_bench --raw RAW --width W --height H --mode full|search|tracked \
-[--frames N] [--warmup N] [--companion on|off] --jsonl OUT.jsonl --ms-csv OUT.csv";
+[--frames N] [--warmup N] [--companion on|off] [--fine-start B] --jsonl OUT.jsonl --ms-csv OUT.csv";
 
 fn parse_args() -> BoxResult<Args> {
     let (mut raw, mut width, mut height, mut mode) = (None, None, None, None);
     let (mut frames, mut warmup, mut jsonl, mut ms_csv) = (None, 0, None, None);
     let mut companion = false;
+    let mut fine_start = 0;
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
         let mut value = || iter.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -107,6 +117,7 @@ fn parse_args() -> BoxResult<Args> {
             }
             "--jsonl" => jsonl = Some(PathBuf::from(value()?)),
             "--ms-csv" => ms_csv = Some(PathBuf::from(value()?)),
+            "--fine-start" => fine_start = value()?.parse()?,
             "--help" | "-h" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -125,6 +136,7 @@ fn parse_args() -> BoxResult<Args> {
         companion,
         jsonl: jsonl.ok_or_else(|| missing("--jsonl"))?,
         ms_csv: ms_csv.ok_or_else(|| missing("--ms-csv"))?,
+        fine_start,
     })
 }
 
@@ -207,6 +219,7 @@ fn main() -> BoxResult<()> {
         mode: args.mode,
         companion: args.companion,
     };
+    runner.detector.start_fine_sweep_at(args.fine_start);
     // Frames are read one at a time (untimed), so a long recording never has
     // to fit in memory.
     let mut file = fs::File::open(&args.raw)?;
@@ -220,6 +233,7 @@ fn main() -> BoxResult<()> {
         runner.frame(index, &pixels)?;
     }
     runner.detector.reset();
+    runner.detector.start_fine_sweep_at(args.fine_start);
     file.seek(SeekFrom::Start(0))?;
 
     let mut jsonl = BufWriter::new(fs::File::create(&args.jsonl)?);

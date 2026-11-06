@@ -24,6 +24,9 @@ eidos-test-fixtures = { workspace = true, features = ["std"] }
 
 [features]
 default = []
+# Bench-only hooks (`tag_compare_bench --fine-start`): not part of the
+# detector's configuration.
+bench-hooks = []
 rayon = [
     "eidos-aruco/rayon",
     "eidos-contour/rayon",

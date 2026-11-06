@@ -167,9 +167,17 @@ def video_table(s):
             f"{f(t['p50_ms'])} / {f(t['p99_ms'])} / {f(t['max_ms'])}" for _, t in sorted(rounds.items())
         ] + ["n/a"] * (2 - len(rounds))
         a = g[d]["agreement"]
+        sightings = a["sightings"]
+        found = pct(a["consensus_found"], a["consensus_tags"])
+        if "phases" in g[d]:
+            # The median over the band sweep's starts, with the worst and best.
+            p = g[d]["phases"]
+            s = p["sightings"]
+            sightings = f"{s['median']:g} ({s['worst']}-{s['best']}, {p['starts']} starts)"
+            found = pct(p["consensus_found"]["median"], p["consensus_tags"])
         lines.append(
-            f"| {NAMES[d]} | {cells[0]} | {cells[1]} | {a['sightings']} | {a['frames_with_detection']} "
-            f"| {pct(a['consensus_found'], a['consensus_tags'])} | {a['unconfirmed_by_other_families']} |"
+            f"| {NAMES[d]} | {cells[0]} | {cells[1]} | {sightings} | {a['frames_with_detection']} "
+            f"| {found} | {a['unconfirmed_by_other_families']} |"
         )
     return "\n".join(lines)
 

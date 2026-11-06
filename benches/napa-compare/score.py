@@ -6,7 +6,11 @@
 RESULTS_DIR holds `<input>/<detector>_dets.jsonl` and `<input>/<detector>_rN_ms.csv`
 (what `run_group.sh` writes; the headline timing is round r1, every round is kept); INPUTS_DIR holds `<input>/truth.jsonl` for the
 inputs that have one (`export_napa_corpus.py`, `prep_real.py`). Inputs without
-truth (video) are scored by agreement between detectors.
+truth (video) are scored by agreement between detectors. When the recording also has
+`eidos_tracked_pB` runs (the tracked detector's band sweep started at band B),
+`eidos_tracked` gets `phases`: the median, mean, worst and best sightings and consensus
+tags found over every start, band 0 included. The start alone moves the tracked count
+(by about 60 sightings on the recording), so the median is the number to quote.
 
 Conventions, applied before any scoring:
 - Corners are compared in pixel-centre coordinates (a pixel's centre is integer).
@@ -33,6 +37,7 @@ import csv
 import json
 import math
 import re
+import statistics
 from collections import defaultdict
 from pathlib import Path
 
@@ -279,6 +284,23 @@ def main() -> int:
                 first = (group / f"{n}_dets.jsonl").read_bytes()
                 entry["later_rounds_identical"] = all(p.read_bytes() == first for p in later)
             out[n] = entry
+        phases = sorted(n for n in names if re.fullmatch(r"eidos_tracked_p[0-9]+", n))
+        if phases and "eidos_tracked" in out and "agreement" in out["eidos_tracked"]:
+            # eidos_tracked is the sweep's band 0; the other starts are eidos_tracked_pB.
+            runs = [out["eidos_tracked"]["agreement"]] + [out[n]["agreement"] for n in phases]
+            out["eidos_tracked"]["phases"] = {
+                "starts": len(runs),
+                **{
+                    key: {
+                        "median": statistics.median(r[key] for r in runs),
+                        "mean": statistics.fmean(r[key] for r in runs),
+                        "worst": min(r[key] for r in runs),
+                        "best": max(r[key] for r in runs),
+                    }
+                    for key in ("sightings", "consensus_found")
+                },
+                "consensus_tags": statistics.median(r["consensus_tags"] for r in runs),
+            }
         summary[group.name] = out
         print(f"{group.name}: {', '.join(names)}", flush=True)
     # Worst-corner error over the whole main corpus (all three sizes), per detector.
