@@ -395,6 +395,16 @@ bounds 0.28 and paint 0.25 ms.
 | Flat-block skip in the mask (uniform 16x16 blocks skip the threshold) | identical | lost | 1.714 / 6.225, 1.727 / 6.142 against 1.719 / 6.268, 1.722 / 6.410 | mask p50 0.420 to 0.445: empty frames 0.379 to 0.287, but busy ones slower (noise 0.597 to 0.640); the strip bookkeeping costs about 0.07 ms a frame. Three versions (generic chunks, strips with backoff, NEON loads) |
 | DP early exit (stop the farthest-point split once a contour cannot be a quad) | identical | lost | quads p50 0.257 to 0.253, p99 2.53 to 2.51 | within noise |
 | Tile min/max threshold in place of the radius-3 mean (AprilTag-style tiles on the level, 3x3-tile neighbourhood, contrast skip; desktop prototype, scored only) | changes | dropped | not timed | corpus found (the three main sizes) at tile 2 px 96.18%, 3 px 96.11%, 4 px 95.94-96.00%, 8 px 95.78-96.02%, against 96.16%; steep angles 111-116 of 317 against 118 at every tile size; worst-corner median 0.0297 against 0.0296 px; no wrong ids, false positives 1-2 against 2. Fails the steep-angle gate, and the mask is at most 0.42 ms of the 1.6 ms frame |
+| NEON neighbour codes for the run tracer (the RVV lanes' codes on AArch64: after the paint, one occupancy byte per plane pixel, so a trace step reads one byte instead of its 3x3 window) | identical | lost | 1.879 / 6.703, 1.890 / 6.683 against 1.632 / 6.575, 1.602 / 6.328 | the codes are a full pass over the painted rows (about 0.5 MB a 1080p frame), more than the shorter step saves; 720p 0.954 / 2.910, 0.927 / 2.886 against 0.895 / 2.850, 0.841 / 2.890; recording tracked 0.660 / 1.232, 0.650 / 1.240 against 0.616 / 1.176, 0.606 / 1.127 |
+
+Where lane work stands on the neon,simd build (the build the board numbers and the stream
+consumer use): the level's box halving (Styx, NEON), the adaptive-mean mask and its run
+emission, the contour perimeter, the farthest-point extremes and the farthest-from-line scan
+of Douglas-Peucker have NEON paths. The run join (union-find), the bounds gate, the paint and
+the border walk are scalar: each step depends on the one before. Building the half level
+inside the mask pass would not cut the 2 MB read of the frame, and the coarse level is built
+from the half level, which must still be written; the saving is the mask's read of a
+0.5 MB level from cache, so it was not built.
 
 The repeat skip takes the coarse refine from p50 0.078 / p99 0.489 ms to 0 / 0.002 on the
 1080p corpus. Dumps are byte-identical to the base on the corpus (all sizes and the range
