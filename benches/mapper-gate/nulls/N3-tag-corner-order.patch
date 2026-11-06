@@ -1,0 +1,14 @@
+diff --git a/crates/mapping/src/mapper.rs b/crates/mapping/src/mapper.rs
+index 408c37c1..f5e85ebb 100644
+--- a/crates/mapping/src/mapper.rs
++++ b/crates/mapping/src/mapper.rs
+@@ -4133,7 +4133,8 @@ impl LiveMapper {
+             let mut weight: Vec<f64> = Vec::new();
+             for s in &sightings {
+                 if let Some((reference_from_tag, _)) = tags.get(&s.id) {
+-                    for (corner, pixel) in square_object_corners(side).iter().zip(&s.corners) {
++                    // Null perturbation N3: the four equal-weight corners in reverse order.
++                    for (corner, pixel) in square_object_corners(side).iter().zip(&s.corners).rev() {
+                         object.push(apply(reference_from_tag, *corner));
+                         image.push(*pixel);
+                         owners.push(None);
