@@ -2638,6 +2638,8 @@ struct FrontEnd {
     /// The cell search's sort: an index list and the sorted corners.
     corner_order: Vec<u32>,
     corners_tmp: Vec<KeyPoint>,
+    /// The taken points by cell, for the new corners' spacing test.
+    spacing_grid: SpacingGrid,
     alive_idx: Vec<usize>,
     gate: GateScratch,
     solve: SolveScratch,
@@ -3176,6 +3178,7 @@ impl LiveMapper {
                 prev: None,
                 corners_buf: Vec::new(),
                 corner_order: Vec::new(),
+                spacing_grid: SpacingGrid::default(),
                 corners_tmp: Vec::new(),
                 alive_idx: Vec::new(),
                 gate: GateScratch::default(),
@@ -5389,6 +5392,7 @@ impl LiveMapper {
             ref mut corners_buf,
             ref mut corner_order,
             ref mut corners_tmp,
+            ref mut spacing_grid,
             ref mut taken,
             ref mut stages,
             ref mut frame_ms,
@@ -5563,6 +5567,7 @@ impl LiveMapper {
         let t_select = TraceClock::start();
         if taken.len() < target_tracks {
             let spacing = f64::from(MIN_TRACK_SPACING);
+            spacing_grid.reset(width, height, taken);
             for kp in &*corners_buf {
                 if taken.len() >= target_tracks + 100 {
                     break;
@@ -5571,10 +5576,8 @@ impl LiveMapper {
                     u: f64::from(kp.x),
                     v: f64::from(kp.y),
                 };
-                if taken
-                    .iter()
-                    .all(|q| (q.u - p.u).abs() > spacing || (q.v - p.v).abs() > spacing)
-                {
+                if !spacing_grid.near(p, taken, spacing) {
+                    spacing_grid.insert(taken.len(), p);
                     taken.push(p);
                     if let Some(q) = quiet.get_mut(cell_of(p)) {
                         *q = 0;
@@ -7862,6 +7865,82 @@ fn remap_fit(fit: &RigCalibrationFit, from: &[u32], to: &[u32]) -> RigCalibratio
             None => false,
         });
     start
+}
+
+/// Points by cell of `SPACING_CELL` pixels, for the test that no point
+/// lies within the track spacing of a new one (each axis apart by at most
+/// the spacing): only the 3x3 cells around it are read. The cells are wider
+/// than the spacing, so a point within it is at most one cell away whatever
+/// the rounding of the cell division; points off the image share the edge
+/// cells (clamping keeps neighbours within a cell).
+#[derive(Debug, Default)]
+struct SpacingGrid {
+    cols: usize,
+    rows: usize,
+    /// First point per cell, then a link per point (`u32::MAX` ends).
+    heads: Vec<u32>,
+    links: Vec<u32>,
+    /// A NaN point: the plain test finds every new point near it.
+    nan: bool,
+}
+
+/// The cell of [`SpacingGrid`], pixels; above `MIN_TRACK_SPACING`.
+const SPACING_CELL: f64 = 16.0;
+
+impl SpacingGrid {
+    fn reset(&mut self, width: usize, height: usize, points: &[PixelCoordinate]) {
+        self.cols = (width as f64 / SPACING_CELL).ceil().max(1.0) as usize;
+        self.rows = (height as f64 / SPACING_CELL).ceil().max(1.0) as usize;
+        self.heads.clear();
+        self.heads.resize(self.cols * self.rows, u32::MAX);
+        self.links.clear();
+        self.nan = false;
+        for (i, &p) in points.iter().enumerate() {
+            self.insert(i, p);
+        }
+    }
+
+    fn cell(&self, p: PixelCoordinate) -> (usize, usize) {
+        let axis = |x: f64, n: usize| ((x / SPACING_CELL).floor().max(0.0) as usize).min(n - 1);
+        (axis(p.u, self.cols), axis(p.v, self.rows))
+    }
+
+    /// Adds point `i` (the next index, in order).
+    fn insert(&mut self, i: usize, p: PixelCoordinate) {
+        debug_assert_eq!(i, self.links.len());
+        if p.u.is_nan() || p.v.is_nan() {
+            self.nan = true;
+            self.links.push(u32::MAX);
+            return;
+        }
+        let (cx, cy) = self.cell(p);
+        let head = &mut self.heads[cy * self.cols + cx];
+        self.links.push(*head);
+        *head = i as u32;
+    }
+
+    /// Whether a point of `points` lies within `spacing` of `p` on both
+    /// axes (`!(|du| > spacing || |dv| > spacing)`, as a scan of every
+    /// point decides it).
+    fn near(&self, p: PixelCoordinate, points: &[PixelCoordinate], spacing: f64) -> bool {
+        if self.nan {
+            return true;
+        }
+        let (cx, cy) = self.cell(p);
+        for y in cy.saturating_sub(1)..=(cy + 1).min(self.rows - 1) {
+            for x in cx.saturating_sub(1)..=(cx + 1).min(self.cols - 1) {
+                let mut link = self.heads[y * self.cols + x];
+                while link != u32::MAX {
+                    let q = points[link as usize];
+                    if !((q.u - p.u).abs() > spacing || (q.v - p.v).abs() > spacing) {
+                        return true;
+                    }
+                    link = self.links[link as usize];
+                }
+            }
+        }
+        false
+    }
 }
 
 /// The tag map's inputs and result, kept across solves (see `tag_map`).
