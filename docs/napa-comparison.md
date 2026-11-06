@@ -1,0 +1,387 @@
+# Eidos against NAPA: tag detection head to head
+
+This compares Eidos's AprilTag 36h11 detector with NAPA (github.com/zwatx/NAPA, GPLv3, a C
+core with a Python package), upstream AprilTag 3.4.5 and OpenCV ArUco. It covers:
+
+- speed on one Cortex-A76 core of a CM5;
+- tags found, worst-corner error, wrong IDs and false positives on NAPA's own rendered corpus;
+- agreement with the labels of a public real-image set;
+- sightings on a 2042-frame recording.
+
+Every number is from the harness in `benches/napa-compare/`, which contains no NAPA code: it
+clones NAPA at a pinned revision and compiles its C core next to our runner. Raw files are
+under `/mnt/ssd-samsung/napa-bench/results` (named per section below).
+
+Reproduce (host side; the environment each step needs is in the script's header):
+
+```sh
+VIDEO=.../recording_7d7ca24f_1280x800_gray.raw PINCPU=.../pincpu STOP_SERVICES=<vision unit> \
+APRILTAG_SRC=... APRILTAG_A76=... OPENCV_X86=... OPENCV_A76=... ZIG_A76_LINK=... \
+CARGO_TARGET_DIR=... benches/napa-compare/run.sh WORK_DIR
+```
+
+## Summary
+
+All timing is on one Cortex-A76 core of Raze #1 (CM5, 2.4 GHz), board image 2026.2.0-dev.931+3fde4b97
+(stock kernel modules, Styx 9d5a3bf), every group on that image. Accuracy is from the same dumps.
+
+| Detector | Recording 1280x800 p50 / p99 ms | Sightings | Consensus found | Corpus 1920x1080 p50 / p99 ms | Corpus found | Worst corner median / p95 px | All found from |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eidos tracked (shipping default) | 0.605 / 1.150 | 3651 | 95.39% | n/a (stills) | n/a | n/a | n/a |
+| Eidos full | 1.253 / 1.947 | 3573 | 94.01% | 1.747 / 6.213 | 96.16% | 0.030 / 0.335 | 24 px |
+| NAPA | 0.671 / 1.020 | 3629 | 92.19% | 0.728 / 4.310 | 99.84% | 0.020 / 0.092 | 22 px |
+| NAPA m16 | 3.310 / 5.089 | 4119 | 98.91% | 2.676 / 14.598 | 99.96% | 0.020 / 0.092 | 12 px |
+| AprilTag c300 | 18.97 / 23.83 | 665 | 17.71% | 68.05 / 106.7 | 86.49% | 0.044 / 0.314 | 80 px |
+| AprilTag d2 | 27.42 / 33.11 | 2821 | 75.01% | 92.77 / 141.8 | 99.67% | 0.043 / 0.305 | 24 px |
+| AprilTag d1 | 85.64 / 101.2 | 3126 | 83.08% | 376.5 / 565.6 | 99.93% | 0.042 / 0.247 | 14 px |
+| OpenCV | 46.74 / 73.68 | 3152 | 83.94% | 69.74 / 511.5 | 99.35% | 0.289 / 0.739 | never |
+
+In plain terms:
+
+- **On stills, NAPA beats Eidos on speed and accuracy.** Its full search is about 2-2.5x
+  faster on the median frame (per-frame ratio 2.09 at 640x480, 2.53 at 1280x720, 2.47 at
+  1920x1080). Eidos is faster on 14-21 frames in 1000.
+- **NAPA also finds more tags.** It finds 99.84% of the corpus's tags against Eidos's
+  96.16%, mostly through steep angles: Eidos finds 118 of 317 there.
+- **NAPA's corners are tighter.** The worst-corner median is 0.020 px against Eidos's
+  0.030, and the p95 0.092 against 0.335.
+- **On the recording, Eidos's shipping tracked path has the fastest median frame here.**
+  NAPA's p99 is lower (1.02 vs 1.15 ms). Eidos's median frame takes 0.89x NAPA's (faster on 1253 of 2042 frames), with 22 more sightings
+  (3651 vs 3629) and a higher consensus share (95.4% vs 92.2%). Eidos's full search per
+  frame is 1.88x NAPA's.
+- **NAPA m16 finds the most** (4119 sightings, 98.9% of consensus tags), at 4.9x NAPA's
+  default time.
+- **Every AprilTag and OpenCV configuration is 28x or more slower than NAPA** on the
+  median frame.
+
+## Detectors
+
+| Name | What runs |
+| --- | --- |
+| Eidos full | `TrackedDetectConfig { dictionary: AprilTag36h11, ..default() }.detector()` (the stream node's default), `apply_still_into`: a full search of every frame. |
+| Eidos search | the same detector, `reset` then `apply_into` each frame (video only). |
+| Eidos tracked | the same detector, `apply_into` on consecutive frames: the shipping stream path (video only). |
+| NAPA | `napa_detect` with the Python package's defaults: `min_tag_px` 32, the layout's recommended Hamming (3), `min_contrast` 20, `min_border_cells` 22, `sharpening_x100` 25, 64 outputs (never saturated). |
+| NAPA m16 | the same with `min_tag_px` 16. |
+| AprilTag c300 | AprilTag 3.4.5, decimate 2, quad thresholds min cluster 300 px and critical angle 45° (the configuration a widely shipped wrapper uses by default and NAPA's README compares against), one thread. |
+| AprilTag d2, d1 | AprilTag 3.4.5 with upstream defaults, decimate 2 and 1, one thread. |
+| OpenCV | OpenCV 5.0.0 ArUco, `DICT_APRILTAG_36h11`, default parameters, `CORNER_REFINE_SUBPIX`, one thread. |
+
+Eidos's time includes building the level it detects on (`with_box_pyramid_in(1, 1)`).
+
+Builds (`benches/napa-compare/build.sh`):
+
+- **NAPA** de613adcd5a047e0f9345b7cfebcfd879cac8d98. Its own flags: `-O3 -std=c99
+  -fvisibility=hidden -fno-wrapv`. SIMD is NAPA's default: SSE2 plus runtime SSSE3 on
+  x86-64, NEON on aarch64.
+- **AprilTag** 3.4.5 (94be783). CMake Release, `-O3`.
+- **OpenCV** 5.0.0 (40738fb1). Static, one thread pool; on aarch64 with KleidiCV and carotene.
+- **Eidos** from this commit's parent dev:
+  - aarch64: `--features graph,neon,simd`, `-C target-cpu=cortex-a76`.
+  - x86: `graph,simd,x86`.
+- **Compilers:** aarch64 builds use zig 0.15.2 (`aarch64-linux-musl`, `-mcpu=cortex_a76`).
+  x86 builds use gcc 16.2.1 and rustc 1.99.0.
+
+The C core of NAPA is timed directly. The Python wrapper could not be timed on the CM5 (no
+Python there, see "Not measured").
+
+## Method
+
+- **Same input for all.** Every runner reads the same 8-bit grey raw file (frames back to
+  back). It mmaps or reads one frame and times only the detect call. Loading, the first
+  (warm-up) call and output writing are outside the clock.
+- **Timing (CM5 only).**
+  - Raze #1 (CM5, Cortex-A76 at 2.4 GHz, performance governor).
+  - One core: CPU 3, pinned with `pincpu`.
+  - Each detector runs under `flock /run/lock/raze-gpu.lock`.
+  - The board's vision service is stopped for each group (under a trap that restarts it).
+  - Clock 2.4 GHz in every run, 35-39 °C, load average 0.6-1.9 (the runner itself counts
+    as 1). Clock, temperature and load are logged per run in
+    `env_*.txt`.
+  - p50/p99 interpolate at (n-1)q.
+  - Video ran two rounds in alternating detector order. The dumps of the two rounds are
+    identical.
+- **Desktop.** Accuracy also ran on the desktop (Ryzen 9 5900XT). Its dumps match the
+  board's: see "Board and desktop agree". No timing number below comes from the desktop.
+- **Corners.**
+  - Every output is converted to pixel-centre coordinates. NAPA, OpenCV and Eidos already
+    report them; AprilTag reports pixel-corner coordinates and is shifted by -0.5 px.
+  - Corner order is matched as the best of the 8 rotations and reflections.
+  - The error is the worst of the four corners' Euclidean distances to the truth.
+- **Matching.**
+  - *Found:* a detection with the truth tag's id whose centre is within one tag side of
+    the truth centre.
+  - *Wrong ID:* a detection whose centre is within half a side of a truth tag with another
+    id.
+  - *False positive:* any other detection.
+- **Range.**
+  - 18 tag sizes, 50 frames each, at 640x480.
+  - "All found from" is the smallest nominal side from which every larger size is also
+    found 50 of 50.
+- **Video.**
+  - No truth exists, so a tag (frame, id) counts as present when at least two detector
+    families report it.
+  - The families are Eidos, NAPA, AprilTag and OpenCV.
+  - "Consensus found" is the share of those a detector reports.
+  - "Sightings no other family has" counts detections that no other family confirms. They
+    are real tags or false positives. Twelve sampled from NAPA m16 and twelve from Eidos
+    tracked were all real tags on inspection.
+
+## Inputs
+
+- **NAPA corpus.**
+  - Rendered locally with NAPA's own renderer (`benchmarks/performance_matrix.py`,
+    `render_frame`, seed 2468), through `export_napa_corpus.py`: NAPA's link to a rendered
+    copy is not in its README.
+  - 20 scenarios x 50 frames at 640x480, 1280x720 and 1920x1080 (3000 frames, 5521 tags),
+    plus the 640x480 range sweep.
+  - Truth: the rendered black squares' corners in OpenCV order, pixel-centre coordinates.
+  - The harness reproduces NAPA's own script exactly. The script ran unmodified on the
+    desktop (`results/napa-own-x86/`) and gave NAPA 5512/5521 found, 1 false positive, and
+    a worst-corner median of 0.0205 px. The harness's runner and scorer give the same.
+- **Real images.**
+  - `wt200999/apriltag-dataset` at 527979f5, 9535 images, through `prep_real.py`.
+  - Each image is converted to grey (`cvtColor` BGR2GRAY) and fitted into the target size
+    with its aspect kept: INTER_AREA when shrinking, INTER_LINEAR when enlarging. It is
+    centred, and the border padded with grey 128.
+  - Labels are mapped with `(p + 0.5) s - 0.5 + offset`.
+  - `real-sub-*` is every 10th image (954), for board timing.
+  - **The labels are not ground truth.** Every detector's corners sit off the labels by the
+    same amount: -0.28 px at 640x480, -0.50 at 1280x720, -0.73 at 1920x1080. The offset
+    grows with the scale, which fits labels half a source pixel off our convention. The
+    labels also miss tags.
+  - So this set gives label recall and "not in labels" counts, not accuracy.
+- **Recording.**
+  - 7d7ca24f: 2042 frames at 1280x800, grey, sha256 116c24de….
+  - Only at its own size, since resizing a video would change the motion blur the
+    detectors see.
+
+## CM5 timing (one A76 core, dev.931)
+
+Raw: `/mnt/ssd-samsung/napa-bench/results/cm5/<group>/` (`*_r1_ms.csv`, `*_dets.jsonl`,
+`env_*.txt`), scored in `results/cm5.json`, tables in `results/tables.md`.
+
+NAPA's corpus, 1000 frames per size, p50 / p99 / max ms:
+
+| Detector | 640x480 | 1280x720 | 1920x1080 |
+| --- | ---: | ---: | ---: |
+| Eidos, full search (single image) | 0.462 / 1.056 / 1.571 | 0.951 / 2.965 / 3.910 | 1.747 / 6.213 / 8.616 |
+| NAPA, defaults (min_tag_px 32) | 0.237 / 0.620 / 0.747 | 0.383 / 1.752 / 2.498 | 0.728 / 4.310 / 5.289 |
+| NAPA, min_tag_px 16 | 0.591 / 2.050 / 2.834 | 1.273 / 6.637 / 9.779 | 2.676 / 14.598 / 23.575 |
+| AprilTag 3.4.5, d2, cluster 300 px, 45° | 8.520 / 13.972 / 15.539 | 27.475 / 43.646 / 49.727 | 68.049 / 106.717 / 116.193 |
+| AprilTag 3.4.5, decimate 2 | 12.092 / 19.780 / 21.259 | 39.057 / 61.559 / 66.101 | 92.766 / 141.768 / 153.164 |
+| AprilTag 3.4.5, decimate 1 | 47.139 / 76.300 / 82.270 | 156.510 / 242.708 / 252.016 | 376.530 / 565.614 / 576.588 |
+| OpenCV 5.0.0 ArUco, subpixel | 25.067 / 345.617 / 557.678 | 40.723 / 471.740 / 650.401 | 69.738 / 511.459 / 683.789 |
+
+Per-frame time ratios to NAPA (median over frames of detector ms / NAPA ms; the minimum in brackets):
+
+| Detector | 640x480 | 1280x720 | 1920x1080 | Recording 1280x800 |
+| --- | ---: | ---: | ---: | ---: |
+| Eidos full | 2.09 (0.71) | 2.53 (0.62) | 2.47 (0.63) | 1.88 |
+| Eidos search | n/a | n/a | n/a | 1.37 |
+| Eidos tracked | n/a | n/a | n/a | 0.89 |
+| NAPA m16 | n/a | n/a | n/a | 4.94 |
+| AprilTag c300 | 29.4 (6.5) | 51.4 (5.7) | 83.2 (7.0) | 28.1 |
+| AprilTag d2 | 42.4 (6.9) | 71.8 (7.6) | 108.9 (7.8) | 40.6 |
+| AprilTag d1 | 164.8 (18.9) | 308.0 (21.8) | 456.9 (25.4) | 126.1 |
+| OpenCV | 101.8 (16.4) | 85.4 (16.2) | 79.1 (14.0) | 69.1 |
+
+Median frame time of the frames with no tag, ms:
+
+| Size | Scene | NAPA | NAPA m16 | Eidos full |
+| --- | --- | ---: | ---: | ---: |
+| 640x480 | empty (uniform) | 0.026 | 0.111 | 0.133 |
+| 640x480 | clutter only | 0.204 | 0.778 | 0.518 |
+| 1280x720 | empty | 0.077 | 0.359 | 0.392 |
+| 1280x720 | clutter only | 0.504 | 2.259 | 1.600 |
+| 1920x1080 | empty | 0.234 | 1.093 | 0.915 |
+| 1920x1080 | clutter only | 0.586 | 2.818 | 1.993 |
+
+Recording 7d7ca24f (2042 frames, 1280x800), two rounds:
+
+| Detector | p50 / p99 / max ms (r1) | p50 / p99 / max ms (r2) | Sightings | Frames with a tag | Consensus tags found | Sightings no other family has |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eidos, full search (single image) | 1.253 / 1.947 / 3.029 | 1.242 / 1.800 / 2.807 | 3573 | 1928 | 94.01% (3529/3754) | 44 |
+| Eidos, search (reset each frame) | 0.917 / 1.246 / 2.477 | 0.913 / 1.287 / 1.985 | 3541 | 1916 | 93.26% (3501/3754) | 40 |
+| Eidos, tracked (default stream path) | 0.605 / 1.150 / 1.786 | 0.599 / 1.135 / 1.873 | 3651 | 1940 | 95.39% (3581/3754) | 70 |
+| NAPA, defaults (min_tag_px 32) | 0.671 / 1.020 / 1.813 | 0.683 / 1.034 / 2.089 | 3629 | 1947 | 92.19% (3461/3754) | 168 |
+| NAPA, min_tag_px 16 | 3.310 / 5.089 / 9.693 | 3.369 / 4.964 / 6.397 | 4119 | 1998 | 98.91% (3713/3754) | 406 |
+| AprilTag 3.4.5, d2, cluster 300 px, 45° | 18.972 / 23.827 / 34.467 | 19.042 / 23.149 / 29.017 | 665 | 422 | 17.71% (665/3754) | 0 |
+| AprilTag 3.4.5, decimate 2 | 27.417 / 33.113 / 37.227 | 27.330 / 33.019 / 38.340 | 2821 | 1689 | 75.01% (2816/3754) | 5 |
+| AprilTag 3.4.5, decimate 1 | 85.642 / 101.169 / 107.593 | 85.019 / 102.511 / 108.032 | 3126 | 1814 | 83.08% (3119/3754) | 7 |
+| OpenCV 5.0.0 ArUco, subpixel | 46.738 / 73.678 / 91.716 | 46.824 / 73.631 / 91.791 | 3152 | 1803 | 83.94% (3151/3754) | 1 |
+
+AprilTag d2 also reports id 262, which is not in the recording's tag set. The two rounds'
+dumps are identical for every detector.
+
+Real-image subset (954 images, every 10th), CM5 timing:
+
+| Detector | 640x480 p50 / p99 / max ms | 1280x720 p50 / p99 / max ms | 1920x1080 p50 / p99 / max ms |
+| --- | ---: | ---: | ---: |
+| Eidos, full search (single image) | 0.551 / 0.907 / 1.552 | 1.447 / 2.743 / 3.118 | 2.722 / 5.224 / 8.733 |
+| NAPA, defaults (min_tag_px 32) | 0.183 / 0.364 / 0.575 | 0.539 / 1.007 / 1.337 | 1.213 / 2.384 / 3.938 |
+| NAPA, min_tag_px 16 | 0.921 / 1.705 / 3.820 | 2.710 / 5.538 / 9.428 | 5.745 / 11.708 / 23.003 |
+| AprilTag 3.4.5, d2, cluster 300 px, 45° | 4.012 / 6.053 / 8.480 | 13.988 / 21.145 / 28.182 | 30.418 / 45.609 / 62.089 |
+| AprilTag 3.4.5, decimate 2 | 5.542 / 8.984 / 13.858 | 19.684 / 31.250 / 42.325 | 42.100 / 67.966 / 88.368 |
+| AprilTag 3.4.5, decimate 1 | 18.348 / 28.923 / 47.772 | 60.358 / 94.660 / 137.658 | 129.891 / 208.322 / 264.904 |
+| OpenCV 5.0.0 ArUco, subpixel | 43.426 / 129.435 / 268.511 | 81.272 / 234.824 / 604.568 | 104.568 / 250.990 / 680.058 |
+
+Its label agreement, from the board's dumps:
+
+| Detector | 640x480: label recall / not in labels | 1280x720: label recall / not in labels | 1920x1080: label recall / not in labels |
+| --- | ---: | ---: | ---: |
+| Eidos, full search (single image) | 44.53% (851/1911) / 14 | 79.54% (1520/1911) / 57 | 90.06% (1721/1911) / 107 |
+| NAPA, defaults (min_tag_px 32) | 32.29% (617/1911) / 8 | 67.82% (1296/1911) / 48 | 85.09% (1626/1911) / 69 |
+| NAPA, min_tag_px 16 | 76.56% (1463/1911) / 66 | 94.98% (1815/1911) / 119 | 98.38% (1880/1911) / 175 |
+| AprilTag 3.4.5, d2, cluster 300 px, 45° | 7.01% (134/1911) / 1 | 17.06% (326/1911) / 1 | 30.56% (584/1911) / 5 |
+| AprilTag 3.4.5, decimate 2 | 42.60% (814/1911) / 7 | 76.92% (1470/1911) / 22 | 89.06% (1702/1911) / 38 |
+| AprilTag 3.4.5, decimate 1 | 74.25% (1419/1911) / 15 | 92.52% (1768/1911) / 47 | 97.75% (1868/1911) / 57 |
+| OpenCV 5.0.0 ArUco, subpixel | 59.50% (1137/1911) / 18 | 79.85% (1526/1911) / 30 | 84.46% (1614/1911) / 46 |
+
+## Accuracy on NAPA's corpus (desktop dumps)
+
+Pooled over the three sizes (5521 tags). Worst-corner error in px.
+
+| Detector | Found | Wrong IDs | False pos. | Median | p95 | Max | All found from |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eidos, full search (single image) | 96.16% (5309/5521) | 0 | 2 | 0.030 | 0.335 | 16.33 | 24 px |
+| NAPA, defaults (min_tag_px 32) | 99.84% (5512/5521) | 0 | 1 | 0.020 | 0.092 | 3.39 | 22 px |
+| NAPA, min_tag_px 16 | 99.96% (5519/5521) | 0 | 1 | 0.020 | 0.092 | 3.69 | 12 px |
+| AprilTag 3.4.5, d2, cluster 300 px, 45° | 86.49% (4775/5521) | 0 | 0 | 0.045 | 0.314 | 0.92 | 80 px |
+| AprilTag 3.4.5, decimate 2 | 99.67% (5503/5521) | 0 | 2 | 0.043 | 0.305 | 2.09 | 24 px |
+| AprilTag 3.4.5, decimate 1 | 99.93% (5517/5521) | 0 | 2 | 0.042 | 0.247 | 2.39 | 14 px |
+| OpenCV 5.0.0 ArUco, subpixel | 99.35% (5485/5521) | 0 | 1 | 0.289 | 0.739 | 12.63 | never |
+
+The one false positive almost everyone shares is a decoy in NAPA's `decoys` scenario that
+decodes as a valid code. The "Max" column is the largest worst-corner error of any found
+tag. NAPA's is on motion blur. Eidos's 16.3 and 12.9 px are on steep angles: right id and
+centre, corners far off (not inspected further).
+
+Found per scenario, all three sizes (only rows where someone misses):
+
+| Scenario | Eidos, full search (single image) | NAPA, defaults (min_tag_px 32) | NAPA, min_tag_px 16 | AprilTag 3.4.5, d2, cluster 300 px, 45° | AprilTag 3.4.5, decimate 2 | AprilTag 3.4.5, decimate 1 | OpenCV 5.0.0 ArUco, subpixel |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| blur | 282/282 | 282/282 | 282/282 | 268/282 | 282/282 | 282/282 | 282/282 |
+| busy-background | 286/286 | 286/286 | 286/286 | 273/286 | 286/286 | 286/286 | 286/286 |
+| dark-background | 308/308 | 308/308 | 308/308 | 251/308 | 308/308 | 308/308 | 308/308 |
+| decoys | 0/0, 1 bad | 0/0, 1 bad | 0/0, 1 bad | 0/0 | 0/0, 1 bad | 0/0, 1 bad | 0/0, 1 bad |
+| frame-edge | 295/295 | 295/295 | 295/295 | 265/295 | 295/295 | 295/295 | 277/295 |
+| jpeg | 304/304 | 304/304 | 304/304 | 292/304 | 304/304 | 304/304 | 304/304 |
+| large-tags | 150/150 | 150/150 | 150/150 | 150/150 | 150/150, 1 bad | 150/150 | 149/150 |
+| low-contrast | 307/309 | 308/309 | 307/309 | 273/309 | 291/309 | 305/309 | 309/309 |
+| many-tags | 906/906 | 906/906 | 906/906 | 835/906 | 906/906 | 906/906 | 902/906 |
+| motion-blur | 296/299 | 298/299 | 299/299 | 275/299 | 299/299 | 299/299 | 288/299 |
+| noise | 314/314 | 314/314 | 314/314 | 297/314 | 314/314 | 314/314 | 313/314 |
+| noise-free | 310/310 | 310/310 | 310/310 | 295/310 | 310/310 | 310/310 | 309/310 |
+| one-tag | 150/150 | 150/150 | 150/150 | 146/150 | 150/150 | 150/150 | 150/150 |
+| overexposed | 312/312 | 312/312 | 312/312 | 294/312 | 312/312 | 312/312 | 312/312 |
+| small-tags | 373/373 | 371/373 | 373/373 | 0/373 | 373/373 | 373/373 | 373/373 |
+| steep-angle | 118/317 | 312/317 | 317/317 | 285/317 | 317/317 | 317/317 | 317/317 |
+| underexposed | 296/304, 1 bad | 304/304 | 304/304 | 290/304 | 304/304 | 304/304 | 304/304 |
+| uneven-light | 302/302 | 302/302 | 302/302 | 286/302 | 302/302 | 302/302, 1 bad | 302/302 |
+
+Worst-corner median per scenario where the detectors differ most, px (640x480 / 1280x720 / 1920x1080):
+
+| Scenario | Eidos, full search (single image) | NAPA, defaults (min_tag_px 32) | NAPA, min_tag_px 16 | AprilTag 3.4.5, d2, cluster 300 px, 45° | AprilTag 3.4.5, decimate 2 | AprilTag 3.4.5, decimate 1 | OpenCV 5.0.0 ArUco, subpixel |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| blur | 0.047/0.044/0.057 | 0.023/0.022/0.020 | 0.022/0.021/0.018 | 0.050/0.055/0.063 | 0.057/0.055/0.063 | 0.036/0.031/0.026 | 0.450/0.401/0.409 |
+| motion-blur | 0.365/0.155/0.273 | 0.028/0.018/0.017 | 0.028/0.020/0.017 | 0.187/0.087/0.124 | 0.223/0.087/0.124 | 0.078/0.052/0.047 | 1.117/0.516/0.588 |
+| noise-free | 0.020/0.019/0.018 | 0.014/0.012/0.011 | 0.014/0.012/0.012 | 0.036/0.038/0.025 | 0.037/0.038/0.025 | 0.036/0.038/0.023 | 0.267/0.278/0.245 |
+| overexposed | 0.313/0.313/0.306 | 0.066/0.092/0.173 | 0.065/0.094/0.176 | 0.334/0.299/0.303 | 0.336/0.299/0.303 | 0.348/0.307/0.305 | 0.618/0.540/0.550 |
+| steep-angle | 0.022/0.023/0.021 | 0.019/0.017/0.012 | 0.020/0.016/0.013 | 0.049/0.044/0.035 | 0.046/0.044/0.035 | 0.045/0.041/0.031 | 0.304/0.293/0.275 |
+
+Range sweep at 640x480, tags found of 50 per nominal side:
+
+| Detector (of 50 per size) | 12 px | 14 px | 16 px | 18 px | 20 px | 22 px | 24 px | 28 px | 32 px | 36 px | 40 px | 48 px | 56 px | 64 px | 72 px | 80 px | 88 px | 96 px |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eidos, full search (single image) | 2 | 9 | 31 | 45 | 50 | 49 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
+| NAPA, defaults (min_tag_px 32) | 0 | 0 | 14 | 37 | 47 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
+| NAPA, min_tag_px 16 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
+| AprilTag 3.4.5, d2, cluster 300 px, 45° | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 39 | 48 | 50 | 50 | 50 |
+| AprilTag 3.4.5, decimate 2 | 4 | 8 | 9 | 20 | 33 | 45 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
+| AprilTag 3.4.5, decimate 1 | 49 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
+| OpenCV 5.0.0 ArUco, subpixel | 40 | 44 | 49 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 49 |
+
+## Real images: agreement with the labels (desktop dumps, all 9535 images)
+
+Label recall, then detections with no matching label (wrong IDs plus unlabelled detections).
+The second number mixes tags the labels miss with false positives, which this set cannot
+separate, so it is not a false-positive count.
+
+| Detector | 640x480: label recall / not in labels | 1280x720: label recall / not in labels | 1920x1080: label recall / not in labels |
+| --- | ---: | ---: | ---: |
+| Eidos, full search (single image) | 40.40% (7735/19148) / 163 | 76.38% (14626/19148) / 627 | 88.74% (16991/19148) / 1072 |
+| NAPA, defaults (min_tag_px 32) | 29.29% (5608/19148) / 98 | 64.83% (12414/19148) / 468 | 82.10% (15721/19148) / 754 |
+| NAPA, min_tag_px 16 | 74.00% (14169/19148) / 695 | 93.84% (17969/19148) / 1218 | 97.96% (18757/19148) / 1836 |
+| AprilTag 3.4.5, d2, cluster 300 px, 45° | 6.38% (1222/19148) / 9 | 15.29% (2928/19148) / 18 | 28.71% (5498/19148) / 62 |
+| AprilTag 3.4.5, decimate 2 | 39.42% (7548/19148) / 89 | 73.74% (14120/19148) / 233 | 87.46% (16747/19148) / 419 |
+| AprilTag 3.4.5, decimate 1 | 71.28% (13648/19148) / 199 | 91.17% (17457/19148) / 461 | 97.81% (18728/19148) / 718 |
+| OpenCV 5.0.0 ArUco, subpixel | 55.35% (10599/19148) / 240 | 77.17% (14777/19148) / 405 | 83.11% (15914/19148) / 511 |
+
+## NAPA's published claims
+
+NAPA's README states these. The i7, Orin Nano and CUDA ones could not be rerun here: timing
+is CM5-only, and there is no Orin or CUDA detector. Each has a verdict on what was measured.
+
+| Claim | Measured here | Verdict |
+| --- | --- | --- |
+| About 25x faster than the widely shipped AprilTag configuration (c300) on one i7 core | CM5, median per-frame ratio: 29.4x at 640x480, 51.4x at 1280x720, 83.2x at 1920x1080; 28.1x on the recording | Supported on the CM5 (at least 25x everywhere); the i7 itself not tested |
+| 99.9% of tags found | 99.84% (5512 of 5521) on its own corpus, matching its own script; m16 99.96% | Supported to rounding (99.84% rounds to 99.8%) |
+| Median worst-corner error 0.020 px | 0.0205 px (p95 0.092, max 3.39 on motion blur) | Supported |
+| 1 wrong ID | 0 wrong IDs on a truth tag; 1 false positive, a decoy that decodes as a valid code (the same decoy fools every detector but c300) | Supported, if its "wrong ID" is that decoy |
+| Every tag from 22 px up; 12 px with `min_tag_px=16` | All 50 of 50 from 22 px (20 px: 47); m16 from 12 px | Supported |
+| 1080p in 0.48 ms on an i7 | Not tested on an i7; CM5 1920x1080 p50 0.728 ms, p99 4.31 | Not tested |
+| Pi 5 CM: 1080p empty frame in 0.49 ms | CM5, empty uniform 1920x1080 frames: median 0.234 ms; clutter without tags 0.586 ms | Supported (faster than claimed on this board) |
+| Orin Nano, 54k frames at 1280x800: 0.48 ms by default | Orin not available; CM5 on the 2042-frame recording: p50 0.671 ms | Not tested |
+| Orin Nano: 13% fewer sightings than a CUDA detector | No CUDA detector. On the recording NAPA has 11.9% fewer sightings than NAPA m16 and 0.6% fewer than Eidos tracked | Not tested |
+| `min_tag_px=16`: +12.8% sightings at 2.38 ms | +13.5% sightings (4119 vs 3629); CM5 p50 3.31 ms (Orin not available) | Sightings supported; time not tested |
+| Known weakness: heavy motion blur | Rendered motion blur: 298 of 299 found, median corner 0.017-0.028 px (the best here), but its largest corner error (3.39 px) is there | Partly supported: it still finds the tags, and its worst corners are there |
+
+## Board and desktop agree
+
+The same inputs on the CM5 and on the desktop give the same detections. Compared dump by
+dump (`main-*`, `range-640x480`, `video-1280x800`), no detection is found on one machine and
+not the other. The corners differ by at most:
+
+- Eidos: 0.0004 px.
+- NAPA and AprilTag: 0.0001 px.
+- OpenCV: up to 1.39 px, on 19 of 3152 recording corners and 1 of 882 range corners. This is
+  the aarch64 build with KleidiCV and carotene.
+
+So the desktop accuracy tables hold for the board.
+
+## Not measured, and why
+
+- **NAPA's `performance_matrix.py` on the CM5, and the Python wrapper's overhead.** The
+  board has no Python. No aarch64 Python or numpy exists on this machine, and installing one
+  was ruled out. The script ran unmodified on the desktop only, for accuracy
+  (`results/napa-own-x86/`). Its AprilTag backends through a third-party Python binding were skipped there: the binding is not
+  installed and installing nothing was a rule.
+- **NAPA's own rendered dataset.** Its link is not in the README, so the corpus was rendered
+  with NAPA's renderer at its seed. NAPA's script on that render gives exactly the numbers
+  above.
+- **i7, Orin Nano and CUDA figures.** No such hardware or detector is in this comparison.
+- **The real-image set's accuracy.** Its labels are offset and incomplete (see "Inputs"), so
+  only label recall is given.
+- **Board images.**
+  - The first run ended when another session's deploy rebooted the board into a new slot.
+  - Groups finished before that (the recording and 640x480) ran on the earlier image. They
+    are kept apart in `results/cm5-prev-image/` and are in no table here.
+  - Every number above is from a full rerun on 2026.2.0-dev.931+3fde4b97 (stock kernel
+    modules, Styx 9d5a3bf), recorded in each group's `env_*.txt`.
+  - The two images agree: the same detections, and p50s within 2%.
+
+## Notes
+
+- **A bug in an earlier comparison.** The OpenCV runner used before this harness
+  (`$S/compare`, v2) read OpenCV 5's marker ids as a column (`at<int>(i, 0)`), but OpenCV 5
+  returns them as one row. So every marker in a frame got the first marker's id. The v3
+  runner here reads a `std::vector<int>`. Earlier OpenCV misdecode counts from that runner
+  are invalid.
+- **Eidos's weak spots on this corpus:**
+  - steep angles: 118 of 317 found, where every other detector finds 285-317;
+  - motion-blur corners: median 0.16-0.37 px, against NAPA's 0.02-0.03;
+  - overexposure: 0.31 px, against NAPA's 0.07-0.17;
+  - the 22 px size: 49 of 50.
+
+  They are recorded here as measured; nothing in Eidos was changed for this comparison.

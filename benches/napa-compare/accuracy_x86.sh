@@ -1,0 +1,33 @@
+#!/bin/sh
+# Detections of every detector on every input, on the desktop (accuracy only: no timing
+# from these runs is published). One process per (input, detector), JOBS at a time.
+#
+#   accuracy_x86.sh BIN_DIR INPUTS_DIR VIDEO_RAW OUT_DIR [JOBS] [INPUTS...]
+#
+# INPUTS_DIR is what export_napa_corpus.py and prep_real.py wrote (napa-corpus/main-*,
+# napa-corpus/range-640x480, real-WxH); VIDEO_RAW is the 1280x800 recording. Set
+# CPUS to a taskset list to keep the runs off timing cores.
+set -eu
+BIN=$1; IN=$2; VIDEO=$3; OUT=$4; JOBS=${5:-6}
+shift 5 2>/dev/null || shift $#
+HERE=$(cd "$(dirname "$0")" && pwd)
+STILL="eidos_full napa napa_m16 at_c300 at_d2 at_d1 ocv_subpix"
+VID="eidos_full eidos_search eidos_tracked napa napa_m16 at_c300 at_d2 at_d1 ocv_subpix"
+jobs=$(mktemp)
+add() {  # GROUP RAW W H DETS
+    for d in $5; do echo "$1 $2 $3 $4 $d" >> "$jobs"; done
+}
+SETS=${*:-"main-640x480 main-1280x720 main-1920x1080 range-640x480 real-640x480 real-1280x720 real-1920x1080 video-1280x800"}
+for g in $SETS; do
+    case $g in
+        main-*|range-*) wh=${g#*-}; add "$g" "$IN/napa-corpus/$g/frames.raw" "${wh%x*}" "${wh#*x}" "$STILL" ;;
+        real-*) wh=${g#real-}; add "$g" "$IN/$g/frames.raw" "${wh%x*}" "${wh#*x}" "$STILL" ;;
+        video-1280x800) add "$g" "$VIDEO" 1280 800 "$VID" ;;
+        *) echo "unknown group $g"; exit 2 ;;
+    esac
+done
+CPUS=${CPUS:-}
+PIN=${CPUS:+taskset -c $CPUS}
+export HERE BIN OUT PIN
+xargs -P "$JOBS" -L 1 sh -c 'PIN="$PIN" sh "$HERE/run_group.sh" "$BIN" "$1" "$2" "$3" "$OUT/$0" "$4" 0 r1' < "$jobs"
+rm -f "$jobs"

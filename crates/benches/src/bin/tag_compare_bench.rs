@@ -1,0 +1,244 @@
+//! Per-frame timing and detections of the shipping tag detector, in the
+//! shape the external detector runners of `benches/napa-compare` write, so
+//! every detector is scored and timed the same way.
+//!
+//! The input is headerless 8-bit grey, `--height` rows of `--width` bytes per
+//! frame. Each frame is copied into a reused buffer before the timer starts,
+//! as the C runners do. The timed region is the half-size box level
+//! (`with_box_pyramid_in`, which the other detectors don't need) plus the
+//! detector call; the level's share is written separately.
+//!
+//! The detector is the tracked detector node's default
+//! (`eidos_daedalus::aruco::TrackedDetectConfig::default()`, tag36h11):
+//!
+//! - `--mode full`: every frame is a single image (`apply_still_into`: full
+//!   search and the coarse pass on the same frame, no tracks carried over);
+//! - `--mode search`: every frame is a plain full search (`reset`, then
+//!   `apply_into`), without the coarse pass a single image adds;
+//! - `--mode tracked`: every frame through `apply_into`, the stream path
+//!   (full search on its schedule, windows around predicted tags between).
+//!
+//! ```text
+//! tag_compare_bench --raw RAW --width W --height H --mode full|search|tracked
+//!     [--frames N] [--warmup N] --jsonl OUT.jsonl --ms-csv OUT.csv
+//! ```
+//!
+//! `--frames 0` (or none) reads every frame.
+//!
+//! `OUT.jsonl` has one line per frame, `{"frame":i,"markers":[{"id":..,
+//! "corners":[[x,y] x4]}]}`, refined corners in the detector's own order
+//! and pixel convention. `OUT.csv` has `frame,ms,detections,level_ms`.
+//! `--warmup N` runs the first N frames once, untimed, before the timed pass
+//! (in tracked mode the detector is reset afterwards). Prints one summary
+//! line: frames, p50, p99, max and the detection count.
+#![allow(clippy::print_stdout, clippy::print_stderr)]
+
+use std::{
+    fs,
+    io::{BufWriter, Read, Seek, SeekFrom, Write},
+    path::PathBuf,
+    time::Instant,
+};
+
+use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
+use eidos_daedalus::aruco::{Dictionary, TrackedDetectConfig};
+use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagDetector, TrackedTagOutput};
+
+type BoxResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Full,
+    Search,
+    Tracked,
+}
+
+struct Args {
+    raw: PathBuf,
+    width: usize,
+    height: usize,
+    mode: Mode,
+    frames: Option<usize>,
+    warmup: usize,
+    jsonl: PathBuf,
+    ms_csv: PathBuf,
+}
+
+const USAGE: &str = "tag_compare_bench --raw RAW --width W --height H --mode full|search|tracked \
+[--frames N] [--warmup N] --jsonl OUT.jsonl --ms-csv OUT.csv";
+
+fn parse_args() -> BoxResult<Args> {
+    let (mut raw, mut width, mut height, mut mode) = (None, None, None, None);
+    let (mut frames, mut warmup, mut jsonl, mut ms_csv) = (None, 0, None, None);
+    let mut iter = std::env::args().skip(1);
+    while let Some(arg) = iter.next() {
+        let mut value = || iter.next().ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--raw" => raw = Some(PathBuf::from(value()?)),
+            "--width" => width = Some(value()?.parse()?),
+            "--height" => height = Some(value()?.parse()?),
+            "--mode" => {
+                mode = Some(match value()?.as_str() {
+                    "full" => Mode::Full,
+                    "search" => Mode::Search,
+                    "tracked" => Mode::Tracked,
+                    other => {
+                        return Err(format!("--mode takes full|search|tracked, not {other}").into());
+                    }
+                })
+            }
+            "--frames" => frames = Some(value()?.parse()?),
+            "--warmup" => warmup = value()?.parse()?,
+            "--jsonl" => jsonl = Some(PathBuf::from(value()?)),
+            "--ms-csv" => ms_csv = Some(PathBuf::from(value()?)),
+            "--help" | "-h" => {
+                println!("{USAGE}");
+                std::process::exit(0);
+            }
+            other => return Err(format!("unknown argument {other}\n{USAGE}").into()),
+        }
+    }
+    let missing = |name: &str| format!("{name} is required\n{USAGE}");
+    Ok(Args {
+        raw: raw.ok_or_else(|| missing("--raw"))?,
+        width: width.ok_or_else(|| missing("--width"))?,
+        height: height.ok_or_else(|| missing("--height"))?,
+        mode: mode.ok_or_else(|| missing("--mode"))?,
+        frames,
+        warmup,
+        jsonl: jsonl.ok_or_else(|| missing("--jsonl"))?,
+        ms_csv: ms_csv.ok_or_else(|| missing("--ms-csv"))?,
+    })
+}
+
+fn detector() -> TrackedTagDetector {
+    TrackedDetectConfig {
+        dictionary: Dictionary::AprilTag36h11,
+        ..TrackedDetectConfig::default()
+    }
+    .detector()
+}
+
+/// The sample nearest to position `(n - 1) * q` of sorted `values`, as the
+/// other benches and the C runners print it (published percentiles come
+/// from `scripts/run_percentiles.py` on the CSV).
+fn percentile(sorted: &[f64], q: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    sorted[((sorted.len() - 1) as f64 * q).round() as usize]
+}
+
+struct Runner {
+    pool: BufferPool,
+    level_pool: BufferPool,
+    format: MediaFormat,
+    width: usize,
+    detector: TrackedTagDetector,
+    out: TrackedTagOutput,
+    mode: Mode,
+}
+
+impl Runner {
+    /// Copies `pixels` into a pooled frame (untimed), then times the level
+    /// and the detector call. Returns (total ms, level ms).
+    fn frame(&mut self, index: usize, pixels: &[u8]) -> BoxResult<(f64, f64)> {
+        let mut buffer = self.pool.lease();
+        buffer.resize(pixels.len());
+        buffer.as_mut_slice().copy_from_slice(pixels);
+        let meta = FrameMeta::new(self.format, index as u64);
+        let frame = FrameLease::single_plane(meta, buffer, pixels.len(), self.width);
+        let t0 = Instant::now();
+        let frame = frame.with_box_pyramid_in(1, 1, &self.level_pool)?;
+        let t1 = Instant::now();
+        let level = frame.pyramid_level(1).ok_or("frame has no pyramid level")?;
+        let args = TrackedTagArgs {
+            frame: &frame,
+            level,
+        };
+        match self.mode {
+            Mode::Full => self.detector.apply_still_into(args, &mut self.out)?,
+            Mode::Search => {
+                self.detector.reset();
+                self.detector.apply_into(args, &mut self.out)?
+            }
+            Mode::Tracked => self.detector.apply_into(args, &mut self.out)?,
+        };
+        let t2 = Instant::now();
+        Ok(((t2 - t0).as_secs_f64() * 1e3, (t1 - t0).as_secs_f64() * 1e3))
+    }
+}
+
+fn main() -> BoxResult<()> {
+    let args = parse_args()?;
+    let frame_bytes = args.width * args.height;
+    let resolution =
+        Resolution::new(args.width as u32, args.height as u32).ok_or("invalid resolution")?;
+    let mut runner = Runner {
+        pool: BufferPool::with_limits(2, frame_bytes, 2),
+        level_pool: BufferPool::lazy(0, 2),
+        format: MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown),
+        width: args.width,
+        detector: detector(),
+        out: TrackedTagOutput::default(),
+        mode: args.mode,
+    };
+    // Frames are read one at a time (untimed), so a long recording never has
+    // to fit in memory.
+    let mut file = fs::File::open(&args.raw)?;
+    let mut count = (file.metadata()?.len() as usize) / frame_bytes;
+    if let Some(limit) = args.frames.filter(|&limit| limit > 0) {
+        count = count.min(limit);
+    }
+    let mut pixels = vec![0u8; frame_bytes];
+    for index in 0..args.warmup.min(count) {
+        file.read_exact(&mut pixels)?;
+        runner.frame(index, &pixels)?;
+    }
+    runner.detector.reset();
+    file.seek(SeekFrom::Start(0))?;
+
+    let mut jsonl = BufWriter::new(fs::File::create(&args.jsonl)?);
+    let mut csv = BufWriter::new(fs::File::create(&args.ms_csv)?);
+    writeln!(csv, "frame,ms,detections,level_ms")?;
+    let mut times = Vec::with_capacity(count);
+    let mut total = 0usize;
+    for index in 0..count {
+        file.read_exact(&mut pixels)?;
+        let (ms, level_ms) = runner.frame(index, &pixels)?;
+        times.push(ms);
+        let kept = &runner.out.validated.kept.items;
+        total += kept.len();
+        writeln!(csv, "{index},{ms:.4},{},{level_ms:.4}", kept.len())?;
+        write!(jsonl, "{{\"frame\":{index},\"markers\":[")?;
+        for (i, (detection, quad)) in kept.iter().zip(&runner.out.refined.items).enumerate() {
+            if i > 0 {
+                write!(jsonl, ",")?;
+            }
+            write!(jsonl, "{{\"id\":{},\"corners\":[", detection.id)?;
+            for (j, corner) in quad.corners.iter().enumerate() {
+                if j > 0 {
+                    write!(jsonl, ",")?;
+                }
+                write!(jsonl, "[{:.4},{:.4}]", corner.x, corner.y)?;
+            }
+            write!(jsonl, "]}}")?;
+        }
+        writeln!(jsonl, "]}}")?;
+    }
+    jsonl.flush()?;
+    csv.flush()?;
+    times.sort_by(f64::total_cmp);
+    println!(
+        "frames {count} mode {} p50 {:.4} p99 {:.4} max {:.4} detections {total}",
+        match args.mode {
+            Mode::Full => "full",
+            Mode::Search => "search",
+            Mode::Tracked => "tracked",
+        },
+        percentile(&times, 0.50),
+        percentile(&times, 0.99),
+        times.last().copied().unwrap_or(0.0),
+    );
+    Ok(())
+}

@@ -83,6 +83,11 @@ path = "src/bin/live_map_node_bench.rs"
 required-features = ["graph"]
 
 [[bin]]
+name = "tag_compare_bench"
+path = "src/bin/tag_compare_bench.rs"
+required-features = ["graph"]
+
+[[bin]]
 name = "aruco_quad_stage"
 path = "src/bin/aruco_quad_stage.rs"
 
