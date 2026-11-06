@@ -765,7 +765,7 @@ fn run(args: Args) -> Result<(), BoxError> {
         }
         trajectory.apply(output.trajectory);
         let aligned = output.alignment.aligned;
-        let estimate = output.pose;
+        let estimate = output.pose.cloned();
         frame_ms.push(output.total_ms);
         if let Some(csv) = stage_csv.as_mut() {
             for ((name, ms), stage_frame) in output.stage_ms.iter().zip(output.stage_frames) {

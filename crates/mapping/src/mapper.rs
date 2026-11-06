@@ -9,7 +9,7 @@ pub(crate) struct Sighting {
 use crate::api::{
     AlignmentState, CalibrationInfo, CameraSetup, FrameInput, FrameOutput, FrameSource, HalfLevel,
     Hypothesis, KeyframeMove, LoopCorrection, MapDelta, MapError, MapSizes, MapSnapshot,
-    MapperConfig, ObservedTag, PointBuffer, PointRecord, PoseEstimate, PosePrior, PosedFrame,
+    MapperConfig, ObservedTag, PointRecord, PoseEstimate, PosePrior, PosedFrame,
     RigPose, Status, TagRecord, TrackingState, TrajectoryCorrection, TrajectoryDelta,
     TrajectoryPose, WeakPose,
 };
@@ -18,6 +18,7 @@ use crate::guided;
 use crate::mapfile::{FileKeyframe, FilePoint, FileTag, MapFile};
 use eidos_frame::BorrowedLuma;
 use std::collections::{BTreeMap, HashMap, VecDeque};
+use std::fmt::Write as _;
 use std::ops::{Index, RangeInclusive};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -25,14 +26,14 @@ use std::time::{Duration, Instant};
 use eidos_calibration::{
     CalibrationPointPair, CalibrationView, CameraCalibration, CameraIntrinsics, IntrinsicsSigma,
     KnownTag, KnownTagPoses, OnlineFrame, OnlineRefineConfig, OnlineRefinement, PixelCoordinate,
-    PnpRansacConfig, PnpRefineConfig, Point2, Point3, PoseCovarianceOptions, ProjectionMatrix3x4,
-    Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera, RigPoseConfig, RigPoseEstimate,
-    RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RigViewCache, RobustLoss,
-    RotationMatrix3, Se3Transform, TagCorners, Translation3, calibrate_rig_cached,
+    PnpRansacConfig, PnpRefineConfig, Point2, Point3, PoseCovarianceOptions, PoseCovarianceScratch,
+    ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera, RigPoseConfig,
+    RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RigViewCache,
+    RobustLoss, RotationMatrix3, Se3Transform, TagCorners, Translation3, calibrate_rig_cached,
     calibrate_rig_warm, project_camera_point, project_camera_point_checked, refine_online,
-    refine_online_from, refine_pose_covariance_with, refine_pose_lm, refine_pose_lm_weighted,
-    reprojection_rms, se3_adjoint_covariance, se3_compose, se3_identity, se3_inverse,
-    so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
+    refine_online_from, refine_pose_covariance_into, refine_pose_covariance_with, refine_pose_lm,
+    refine_pose_lm_weighted, reprojection_rms, se3_adjoint_covariance, se3_compose, se3_identity,
+    se3_inverse, so3_orthonormalize, solve_pnp_ransac, solve_square_pnp, square_object_corners,
     triangulate_point, unproject_pixel,
 };
 use eidos_core::catalog::OpParams;
@@ -218,19 +219,28 @@ fn detect_tags_on(
 /// The sightings of a detector output: its kept detections with their
 /// refined corners, in the detector's marker order.
 pub(crate) fn sightings_of(out: &TrackedTagOutput) -> Vec<Sighting> {
-    out.validated
-        .kept
-        .items
-        .iter()
-        .zip(&out.refined.items)
-        .map(|(d, r)| Sighting {
-            id: d.id,
-            corners: r.corners.map(|p| PixelCoordinate {
-                u: f64::from(p.x),
-                v: f64::from(p.y),
+    let mut sightings = Vec::new();
+    sightings_into(out, &mut sightings);
+    sightings
+}
+
+/// [`sightings_of`] into `sightings` (cleared first).
+fn sightings_into(out: &TrackedTagOutput, sightings: &mut Vec<Sighting>) {
+    sightings.clear();
+    sightings.extend(
+        out.validated
+            .kept
+            .items
+            .iter()
+            .zip(&out.refined.items)
+            .map(|(d, r)| Sighting {
+                id: d.id,
+                corners: r.corners.map(|p| PixelCoordinate {
+                    u: f64::from(p.x),
+                    v: f64::from(p.y),
+                }),
             }),
-        })
-        .collect()
+    );
 }
 
 /// Coarser levels the caller provided for a frame (see
@@ -1018,6 +1028,7 @@ fn lk_pass(
     idx: &[usize],
     checked: &[bool],
     lk: &mut LkScratch,
+    spares: &mut TrackSpares,
     stages: &mut StageLog,
     t_track: Instant,
     labels: [&'static str; 2],
@@ -1165,7 +1176,7 @@ fn lk_pass(
             (None, Some(p)) => tracks[i].obs.push(Obs::new(frame, p)),
             (None, None) => {
                 tracks[i].alive = false;
-                tracks[i].patch = None;
+                spares.drop_patch(&mut tracks[i].patch);
             }
         }
     }
@@ -1582,16 +1593,18 @@ fn pose_distance(a: &Se3Transform, b: &Se3Transform) -> f64 {
 /// are pushed in frame order, so a track's sightings in the window (its
 /// observations are in frame order too) are the tail of its list from the
 /// oldest window keyframe on, and a slot is a binary search away.
+#[derive(Default)]
 struct WindowSlots {
     frames: Vec<usize>,
     sorted: bool,
 }
 
 impl WindowSlots {
-    fn new(frames: impl IntoIterator<Item = usize>) -> Self {
-        let frames: Vec<usize> = frames.into_iter().collect();
-        let sorted = frames.windows(2).all(|w| w[0] < w[1]);
-        Self { frames, sorted }
+    /// Takes `frames` as the window, in this storage.
+    fn fill(&mut self, frames: impl IntoIterator<Item = usize>) {
+        self.frames.clear();
+        self.frames.extend(frames);
+        self.sorted = self.frames.windows(2).all(|w| w[0] < w[1]);
     }
 
     /// The slot of the window keyframe `frame`, if it is one.
@@ -1640,6 +1653,36 @@ impl GateScratch {
     }
 }
 
+/// Working storage of a frame's pose solve, kept across frames: the
+/// correspondences, the starts and their refinements, the alternates and
+/// the viewer's hypotheses.
+#[derive(Default)]
+struct SolveScratch {
+    object: Vec<Point3>,
+    image: Vec<PixelCoordinate>,
+    weight: Vec<f64>,
+    owners: Vec<Option<usize>>,
+    moved: Vec<f64>,
+    mapped: KnownTagPoses,
+    starts: Vec<(&'static str, Se3Transform)>,
+    tried: Vec<Se3Transform>,
+    cands: Vec<FrameCand>,
+    /// Keep flags of refinements no longer held.
+    keeps: Vec<Vec<bool>>,
+    carried: Vec<Alternate>,
+    leads: Vec<f64>,
+    hyps: Vec<Hypothesis>,
+    why: String,
+    tag_ids: Vec<u32>,
+    tags_in_view: Vec<u32>,
+    /// `frame_model`'s residuals and `solution_of`'s kept correspondences.
+    r2s: Vec<f64>,
+    radii: Vec<f64>,
+    kept_object: Vec<Point3>,
+    kept_image: Vec<PixelCoordinate>,
+    covariance_scratch: PoseCovarianceScratch,
+}
+
 /// One sighting of a tracked corner. Every pixel is an `f32` detection or
 /// flow result widened to `f64`, so storing the `f32` is exact and halves
 /// the memory of a long track.
@@ -1681,6 +1724,68 @@ struct Track {
     patch: Option<Box<guided::RefPatch>>,
 }
 
+/// The storage of pruned tracks, which new tracks take: their sighting lists
+/// (with the capacity they grew to) and reference patches. A steady run of
+/// tracks dying and starting then allocates nothing.
+#[derive(Default)]
+struct TrackSpares {
+    obs: Vec<Vec<Obs>>,
+    patches: Vec<Box<guided::RefPatch>>,
+}
+
+impl TrackSpares {
+    /// A new track at `p` in `frame`.
+    fn track(&mut self, frame: usize, p: PixelCoordinate, point: Option<usize>) -> Track {
+        // Eight sightings fit the first frames of a track without regrowing
+        // its list.
+        let mut obs = self.obs.pop().unwrap_or_else(|| Vec::with_capacity(8));
+        obs.clear();
+        obs.push(Obs::new(frame, p));
+        Track {
+            obs,
+            point,
+            alive: true,
+            candidate: false,
+            patch: None,
+        }
+    }
+
+    /// Drops a track's reference patch, keeping its storage.
+    fn drop_patch(&mut self, patch: &mut Option<Box<guided::RefPatch>>) {
+        if let Some(patch) = patch.take() {
+            self.patches.push(patch);
+        }
+    }
+
+    /// Sets a track's reference patch (`None` drops it), in the storage it
+    /// has or a spare one.
+    fn set_patch(
+        &mut self,
+        slot: &mut Option<Box<guided::RefPatch>>,
+        patch: Option<guided::RefPatch>,
+    ) {
+        match (slot.as_mut(), patch) {
+            (Some(held), Some(patch)) => **held = patch,
+            (None, Some(patch)) => {
+                *slot = Some(match self.patches.pop() {
+                    Some(mut spare) => {
+                        *spare = patch;
+                        spare
+                    }
+                    None => Box::new(patch),
+                });
+            }
+            (_, None) => self.drop_patch(slot),
+        }
+    }
+
+    /// Keeps a pruned track's storage.
+    fn retire(&mut self, mut track: Track) {
+        self.drop_patch(&mut track.patch);
+        self.obs.push(track.obs);
+    }
+}
+
 /// A relocalized pose that the frames after it must confirm before the
 /// mapper commits it (see `confirmation`).
 #[derive(Clone, Copy)]
@@ -1698,14 +1803,23 @@ struct RelocCandidate {
 /// Drops the tracks that are dead and whose last sighting has left the
 /// window bundle adjustment looks at: they can no longer change anything,
 /// and the rest keep their order, so the adjustment is unchanged.
-fn prune_tracks(tracks: &mut Vec<Track>, frame: usize) {
+fn prune_tracks(tracks: &mut Vec<Track>, spares: &mut TrackSpares, frame: usize) {
     let horizon = 2 * KEYFRAME_EVERY * WINDOW_KEYFRAMES;
-    tracks.retain(|t| {
-        t.alive
+    let mut kept = 0;
+    for i in 0..tracks.len() {
+        let t = &tracks[i];
+        if t.alive
             || t.obs
                 .last()
                 .is_some_and(|o| o.frame as usize + horizon > frame)
-    });
+        {
+            tracks.swap(kept, i);
+            kept += 1;
+        }
+    }
+    for t in tracks.drain(kept..) {
+        spares.retire(t);
+    }
 }
 
 /// One triangulated map point.
@@ -2189,7 +2303,8 @@ fn refine_start(
     problem: &PoseProblem,
     start: Se3Transform,
     gate: &mut GateScratch,
-) -> Option<(Se3Transform, f64, Vec<bool>)> {
+    keep: &mut Vec<bool>,
+) -> Option<(Se3Transform, f64)> {
     let (object, image, tag_points) = (problem.object, problem.image, problem.tag_points);
     let enough = |n: usize| n >= 6 || (tag_points >= 4 && n >= 4);
     let mut camera_from_reference = se3_inverse(start);
@@ -2231,11 +2346,8 @@ fn refine_start(
         problem.refine,
         &gate.weight,
     )?;
-    Some((
-        se3_inverse(result.camera_from_object),
-        result.rms_px,
-        gate.keep.clone(),
-    ))
+    keep.clone_from(&gate.keep);
+    Some((se3_inverse(result.camera_from_object), result.rms_px))
 }
 
 /// A frame's residual model: the inlier share of its correspondences and
@@ -2266,27 +2378,33 @@ fn student_density(r2: f64, scale_px: f64) -> f64 {
 /// The frame's model, from the residuals of `pose` over every
 /// correspondence: the scale starts from the median residual (a 2-D Gaussian's
 /// median radius is 1.177 sigma) and both are refined by EM.
-fn frame_model(problem: &PoseProblem, pose: &Se3Transform) -> FrameModel {
+fn frame_model(
+    problem: &PoseProblem,
+    pose: &Se3Transform,
+    (r2s, radii): (&mut Vec<f64>, &mut Vec<f64>),
+) -> FrameModel {
     let camera_from_reference = se3_inverse(*pose);
-    let r2s: Vec<f64> = (0..problem.object.len())
-        .filter_map(|n| {
-            problem
-                .camera
-                .project(apply(&camera_from_reference, problem.object[n]))
-                .map(|px| (px.u - problem.image[n].u).powi(2) + (px.v - problem.image[n].v).powi(2))
-        })
-        .collect();
+    r2s.clear();
+    r2s.extend((0..problem.object.len()).filter_map(|n| {
+        problem
+            .camera
+            .project(apply(&camera_from_reference, problem.object[n]))
+            .map(|px| (px.u - problem.image[n].u).powi(2) + (px.v - problem.image[n].v).powi(2))
+    }));
     if r2s.len() < 4 {
         return FrameModel::default();
     }
-    let mut radii: Vec<f64> = r2s.iter().map(|r2| r2.sqrt()).collect();
-    radii.sort_by(f64::total_cmp);
-    let mut scale = (radii[radii.len() / 2] / 1.177).clamp(0.5, 1.5);
+    radii.clear();
+    radii.extend(r2s.iter().map(|r2| r2.sqrt()));
+    // The median: the same value a full sort puts there.
+    let middle = radii.len() / 2;
+    let (_, &mut median, _) = radii.select_nth_unstable_by(middle, f64::total_cmp);
+    let mut scale = (median / 1.177).clamp(0.5, 1.5);
     let mut inlier = 0.8;
     let outlier = 1.0 / problem.area_px;
     for _ in 0..EM_ROUNDS {
         let (mut share, mut weighted) = (0.0, 0.0);
-        for &r2 in &r2s {
+        for &r2 in &*r2s {
             let a = inlier * student_density(r2, scale);
             let g = a / (a + (1.0 - inlier) * outlier);
             share += g;
@@ -2331,12 +2449,12 @@ fn point_loglik(problem: &PoseProblem, model: &FrameModel, pose: &Se3Transform) 
 }
 
 /// A short reading of a log-likelihood ratio: the odds, never inf.
-fn odds_text(lead: f64) -> String {
+fn write_odds(out: &mut String, lead: f64) {
     let odds = lead.exp();
     if odds.is_finite() && odds < 1000.0 {
-        format!("{odds:.0}x")
+        let _ = write!(out, "{odds:.0}x");
     } else {
-        ">999x".to_string()
+        out.push_str(">999x");
     }
 }
 
@@ -2383,12 +2501,24 @@ fn candidate_loglik(
 
 /// A pose's solution: its standard deviations from the normal matrix of the
 /// kept correspondences (a loud 1 m and 90 deg without one).
-fn solution_of(problem: &PoseProblem, pose: Se3Transform, rms_px: f64, keep: &[bool]) -> Solution {
+fn solution_of(
+    problem: &PoseProblem,
+    pose: Se3Transform,
+    rms_px: f64,
+    keep: &[bool],
+    (o, i, scratch): (
+        &mut Vec<Point3>,
+        &mut Vec<PixelCoordinate>,
+        &mut PoseCovarianceScratch,
+    ),
+) -> Solution {
     let mut solution = kept_solution(problem, rms_px, keep);
-    let (o, i): (Vec<Point3>, Vec<PixelCoordinate>) = (0..problem.object.len())
-        .filter(|&n| keep[n])
-        .map(|n| (problem.object[n], problem.image[n]))
-        .unzip();
+    o.clear();
+    i.clear();
+    for n in (0..problem.object.len()).filter(|&n| keep[n]) {
+        o.push(problem.object[n]);
+        i.push(problem.image[n]);
+    }
     // A frame of tag corners alone has the tags' placement as its only 3D
     // error (none for a tag the map placed at its origin); the library's
     // default 3 cm per point is for triangulated points, and would put a
@@ -2403,13 +2533,14 @@ fn solution_of(problem: &PoseProblem, pose: Se3Transform, rms_px: f64, keep: &[b
         intrinsics: Some(problem.intrinsics),
         ..PoseCovarianceOptions::default()
     };
-    let covariance = refine_pose_covariance_with(
-        &o,
-        &i,
+    let covariance = refine_pose_covariance_into(
+        o,
+        i,
         problem.calibration,
         se3_inverse(pose),
         problem.refine.loss,
         &options,
+        scratch,
     )
     .map(|cov| reference_pose_covariance(&cov.covariance, &pose));
     solution.sigma = Some(covariance.map_or(UNKNOWN_SIGMA, |c| pose_sigma(&c)));
@@ -2489,17 +2620,27 @@ struct FrontEnd {
     scout_px: Vec<Option<PixelCoordinate>>,
     lk_checked: Vec<bool>,
     tracks: Vec<Track>,
+    spares: TrackSpares,
     /// The trajectory records a window step may still edit: the last two, and
     /// those of frames with a pending window apply (see `process`).
     live: VecDeque<TrajectoryRecord>,
+    /// Records that left `live`, whose lists the next records reuse.
+    spare_records: Vec<TrajectoryRecord>,
     keyframe_sightings: BTreeMap<usize, Vec<Sighting>>,
+    /// Sighting lists of frames that are not, or no longer, keyframes: the
+    /// next frames' lists.
+    spare_sightings: Vec<Vec<Sighting>>,
     /// The tag sightings the tag map's refit samples (see `TagViews`).
     tag_views: TagViews,
     /// The copy kept of the last [`FrameInput::copied`] frame.
     prev: Option<FrameLease>,
     corners_buf: Vec<KeyPoint>,
+    /// The cell search's sort: an index list and the sorted corners.
+    corner_order: Vec<u32>,
+    corners_tmp: Vec<KeyPoint>,
     alive_idx: Vec<usize>,
     gate: GateScratch,
+    solve: SolveScratch,
     taken: Vec<PixelCoordinate>,
     observations: Vec<RigTagObservation>,
     alternates: Vec<(&'static str, Se3Transform)>,
@@ -2846,6 +2987,13 @@ struct MapState {
     ba_graph: FactorGraph,
     ba_poses: Vec<(usize, PoseId)>,
     ba_points: Vec<Option<LandmarkId>>,
+    window_scratch: WindowScratch,
+    /// Boxes of commits already run, for the next commits.
+    spare_committed: Vec<Box<Committed>>,
+    /// `bound_history`'s first posed sightings of the tracks.
+    first_seen: Vec<usize>,
+    /// `snapshot_into`'s point slots in id order.
+    snapshot_order: Vec<usize>,
     solver: Solver,
     cov_of: CovStore,
     /// Each placed tag's placement covariance, in the map frame (see
@@ -2925,6 +3073,8 @@ pub struct LiveMapper {
     map_budget: Option<Duration>,
     front: FrontEnd,
     map: MapState,
+    /// The last posed frame's output pose (see `pose_estimate`).
+    pose_out: Option<PoseEstimate>,
 }
 
 /// What the frame path hands the map work.
@@ -2952,6 +3102,7 @@ struct MapCtx {
 }
 
 /// A frame's committed pose with its covariance.
+#[derive(Clone, Copy)]
 struct Committed {
     pose: Se3Transform,
     cov: [[f64; 6]; 6],
@@ -3009,17 +3160,23 @@ impl LiveMapper {
                     ..SparseLucasKanadeConfig::default()
                 }),
                 tracks: Vec::new(),
+                spares: TrackSpares::default(),
                 live: VecDeque::new(),
+                spare_records: Vec::new(),
                 weak: None,
                 weak_last: None,
                 map_drift: [0.0; 6],
                 observed: Vec::new(),
                 keyframe_sightings: BTreeMap::new(),
+                spare_sightings: Vec::new(),
                 tag_views: TagViews::default(),
                 prev: None,
                 corners_buf: Vec::new(),
+                corner_order: Vec::new(),
+                corners_tmp: Vec::new(),
                 alive_idx: Vec::new(),
                 gate: GateScratch::default(),
+                solve: SolveScratch::default(),
                 taken: Vec::new(),
                 observations: Vec::new(),
                 alternates: Vec::new(),
@@ -3091,6 +3248,10 @@ impl LiveMapper {
                 ba_graph: FactorGraph::new(),
                 ba_poses: Vec::new(),
                 ba_points: Vec::new(),
+                window_scratch: WindowScratch::default(),
+                spare_committed: Vec::new(),
+                first_seen: Vec::new(),
+                snapshot_order: Vec::new(),
                 solver: Solver::new(),
                 cov_of: CovStore::default(),
                 tag_cov: BTreeMap::new(),
@@ -3132,6 +3293,7 @@ impl LiveMapper {
                 created_unix_ns: created_unix_ns(),
                 creator: format!("eidos-mapping {}", env!("CARGO_PKG_VERSION")),
             },
+            pose_out: None,
         }
     }
 
@@ -3198,7 +3360,12 @@ impl LiveMapper {
                 .front()
                 .is_some_and(|l| oldest_edit.is_none_or(|edit| l.frame < edit))
         {
-            self.front.live.pop_front();
+            if let Some(record) = self.front.live.pop_front() {
+                self.front.spare_records.push(record);
+            }
+        }
+        if let Some(l) = self.front.live.back().filter(|l| l.frame == frame) {
+            Self::pose_estimate(&self.map, self.camera_from_rig, l, &mut self.pose_out);
         }
         Ok(self.output(frame, input.t_ns))
     }
@@ -3375,12 +3542,16 @@ impl LiveMapper {
             ref mut scout_px,
             ref mut lk_checked,
             ref mut tracks,
+            ref mut spares,
             ref mut live,
+            ref mut spare_records,
+            ref mut spare_sightings,
             ref mut weak,
             ref mut weak_last,
             ref mut map_drift,
             ref mut alive_idx,
             ref mut gate,
+            ref mut solve,
             ref mut observations,
             ref mut alternates,
             ref mut stages,
@@ -3437,10 +3608,22 @@ impl LiveMapper {
             ..
         } = *map;
         let t = StageLog::start("tag detect");
-        let sightings: Vec<Sighting> = match external {
-            Some(found) => sightings_of(found),
-            None => detect_tags_on(detector, out, current, level)?,
-        };
+        // The list of a frame that is no keyframe's comes back (see
+        // `spare_sightings`).
+        let mut sightings = spare_sightings.pop().unwrap_or_default();
+        match external {
+            Some(found) => sightings_into(found, &mut sightings),
+            None => {
+                detector.apply_into(
+                    TrackedTagArgs {
+                        frame: current,
+                        level,
+                    },
+                    out,
+                )?;
+                sightings_into(out, &mut sightings);
+            }
+        }
         stages.add(frame, "tag detect", t);
         // Constant velocity from the last two live outputs (the poses the
         // front end published, which map optimization does not rewrite).
@@ -3484,7 +3667,7 @@ impl LiveMapper {
                     continue;
                 }
                 if t.point.is_none_or(|p| !points[p].valid) {
-                    t.patch = None;
+                    spares.drop_patch(&mut t.patch);
                 }
                 if t.patch.is_some() && predicted_cv.is_some() {
                     guided_idx.push(i);
@@ -3514,6 +3697,7 @@ impl LiveMapper {
                     &*scouts,
                     &*lk_checked,
                     lk,
+                    spares,
                     stages,
                     t_track,
                     ["LK scouts", "LK backward"],
@@ -3522,7 +3706,17 @@ impl LiveMapper {
                 let t_scout = StageLog::start("scout pose");
                 // The scouts' pose: the prediction refined on the scouts that
                 // tracked, gated as the frame's pose solve gates.
-                let (mut object, mut image, mut weight) = (Vec::new(), Vec::new(), Vec::new());
+                let SolveScratch {
+                    object,
+                    image,
+                    weight,
+                    moved,
+                    keeps,
+                    ..
+                } = &mut *solve;
+                object.clear();
+                image.clear();
+                weight.clear();
                 for (&i, px) in scouts.iter().zip(&*scout_px) {
                     if let Some(px) = px {
                         object.push(points[tracks[i].point.expect("mature")].p);
@@ -3531,9 +3725,9 @@ impl LiveMapper {
                     }
                 }
                 let problem = PoseProblem {
-                    object: &object,
-                    image: &image,
-                    weight: &weight,
+                    object,
+                    image,
+                    weight,
                     tag_points: 0,
                     camera,
                     calibration: &calibration,
@@ -3541,25 +3735,24 @@ impl LiveMapper {
                     area_px: (width * height) as f64,
                     intrinsics,
                 };
+                let mut keep = keeps.pop().unwrap_or_default();
                 scouted = predicted_cv
-                    .filter(|_| object.len() >= GUIDED_MIN_SCOUTS)
-                    .and_then(|start| refine_start(&problem, start, &mut *gate))
-                    .filter(|(_, rms, keep)| {
+                    .filter(|_| problem.object.len() >= GUIDED_MIN_SCOUTS)
+                    .and_then(|start| refine_start(&problem, start, &mut *gate, &mut keep))
+                    .filter(|(_, rms)| {
                         *rms < 3.0 && keep.iter().filter(|&&k| k).count() >= GUIDED_MIN_SCOUTS
                     })
-                    .map(|(pose, _, _)| pose);
+                    .map(|(pose, _)| pose);
+                keeps.push(keep);
                 stages.add(frame, "scout pose", t_scout);
                 // Fast motion: the scouts moved farther (median) than the
                 // map-guided search and the candidates' shorter pyramid are
                 // made for; the frame is tracked as when there is no map.
-                let mut moved: Vec<f64> = scouts
-                    .iter()
-                    .zip(&*scout_px)
-                    .filter_map(|(&i, px)| {
-                        let start = tracks[i].obs.last().expect("observed").px();
-                        px.map(|p| (p.u - start.u).hypot(p.v - start.v))
-                    })
-                    .collect();
+                moved.clear();
+                moved.extend(scouts.iter().zip(&*scout_px).filter_map(|(&i, px)| {
+                    let start = tracks[i].obs.last().expect("observed").px();
+                    px.map(|p| (p.u - start.u).hypot(p.v - start.v))
+                }));
                 moved.sort_by(f64::total_cmp);
                 if moved
                     .get(moved.len() / 2)
@@ -3600,7 +3793,7 @@ impl LiveMapper {
                         )),
                         None => {
                             t.alive = false;
-                            t.patch = None;
+                            spares.drop_patch(&mut t.patch);
                         }
                     }
                 }
@@ -3627,6 +3820,7 @@ impl LiveMapper {
                 &*alive_idx,
                 &*lk_checked,
                 lk,
+                spares,
                 stages,
                 Instant::now(),
                 ["LK forward", "LK backward"],
@@ -3650,16 +3844,16 @@ impl LiveMapper {
         if let Some(c) = reloc_candidate.as_ref() {
             predicted = Some(c.pose);
         }
-        let mapped = KnownTagPoses::new(
-            tags.iter()
-                .map(|(&id, &(reference_from_tag, _))| KnownTag {
-                    id,
-                    side,
-                    reference_from_tag,
-                    placement: None,
-                })
-                .collect(),
-        );
+        let mapped = &mut solve.mapped;
+        mapped.tags.clear();
+        mapped
+            .tags
+            .extend(tags.iter().map(|(&id, &(reference_from_tag, _))| KnownTag {
+                id,
+                side,
+                reference_from_tag,
+                placement: None,
+            }));
         let visible_count = sightings
             .iter()
             .filter(|s| tags.contains_key(&s.id))
@@ -3721,7 +3915,13 @@ impl LiveMapper {
                         },
                     }),
             );
-            if tag_solver.solve_into(observations, rig, &mapped, frame as u64, &mut *estimate) {
+            if tag_solver.solve_into(
+                observations,
+                rig,
+                &solve.mapped,
+                frame as u64,
+                &mut *estimate,
+            ) {
                 initial = Some(estimate.pose.reference_from_rig);
                 joint = initial;
                 // Precision, not the ambiguity label, decides a lone tag's
@@ -4041,11 +4241,8 @@ impl LiveMapper {
                         // The inliers become tracks of their points again.
                         for &i in &found.inliers {
                             tracks.push(Track {
-                                obs: vec![Obs::new(frame, image[i])],
-                                point: Some(owner[i]),
-                                alive: true,
                                 candidate: true,
-                                patch: None,
+                                ..spares.track(frame, image[i], Some(owner[i]))
                             });
                         }
                     }
@@ -4301,15 +4498,37 @@ impl LiveMapper {
         let mut frame_cov: Option<[[f64; 6]; 6]> = None;
         // The committed pose's hypotheses for the viewer, and the alternate
         // that took over this frame, if any.
-        let mut frame_hyps: Vec<Hypothesis> = Vec::new();
+        let SolveScratch {
+            object,
+            image,
+            weight,
+            owners,
+            starts,
+            tried,
+            cands,
+            keeps,
+            carried,
+            leads,
+            hyps: frame_hyps,
+            why: frame_why,
+            tag_ids,
+            tags_in_view,
+            r2s,
+            radii,
+            kept_object,
+            kept_image,
+            covariance_scratch,
+            ..
+        } = &mut *solve;
+        frame_hyps.clear();
+        frame_why.clear();
         let mut frame_chosen = 0usize;
-        let mut frame_why = String::new();
         if let Some(initial) = initial {
             // Correspondences: mapped tag corners and tracked points.
-            let mut object = Vec::new();
-            let mut image = Vec::new();
-            let mut owners: Vec<Option<usize>> = Vec::new();
-            let mut weight: Vec<f64> = Vec::new();
+            object.clear();
+            image.clear();
+            owners.clear();
+            weight.clear();
             for s in &sightings {
                 if let Some((reference_from_tag, _)) = tags.get(&s.id) {
                     for (corner, pixel) in square_object_corners(side).iter().zip(&s.corners) {
@@ -4347,9 +4566,9 @@ impl LiveMapper {
                 // points (then the smaller error) wins; only its rejects lose
                 // their 3D point. The other guesses are kept as alternates.
                 let problem = PoseProblem {
-                    object: &object,
-                    image: &image,
-                    weight: &weight,
+                    object,
+                    image,
+                    weight,
                     tag_points,
                     camera,
                     calibration: &calibration,
@@ -4373,60 +4592,66 @@ impl LiveMapper {
                 } else {
                     "prediction"
                 };
-                let starts: Vec<(&'static str, Se3Transform)> = [
-                    Some((initial_label, initial)),
-                    last_pose.map(|p| ("last", p)),
-                    predicted.map(|p| ("prediction", p)),
-                ]
-                .into_iter()
-                .flatten()
-                .chain(alternates.iter().copied())
-                .collect();
-                let mut raw: Vec<(&'static str, Se3Transform, f64, Vec<bool>)> = Vec::new();
+                starts.clear();
+                starts.extend(
+                    [
+                        Some((initial_label, initial)),
+                        last_pose.map(|p| ("last", p)),
+                        predicted.map(|p| ("prediction", p)),
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .chain(alternates.iter().copied()),
+                );
+                for c in cands.drain(..) {
+                    keeps.push(c.keep);
+                }
                 let mut best_index: Option<usize> = None;
-                let mut tried: Vec<Se3Transform> = Vec::new();
-                for (label, start) in starts {
+                tried.clear();
+                for &(label, start) in &*starts {
                     // A start equal to an earlier one refines to the same
                     // pose, which the earlier one already offers.
                     if tried.contains(&start) {
                         continue;
                     }
                     tried.push(start);
+                    let mut keep = keeps.pop().unwrap_or_default();
                     let t_refine = TraceClock::start();
-                    let refined = refine_start(&problem, start, &mut *gate);
+                    let refined = refine_start(&problem, start, &mut *gate, &mut keep);
                     refine_ms += t_refine.ms();
-                    let Some((pose, rms_px, keep)) = refined else {
+                    let Some((pose, rms_px)) = refined else {
+                        keeps.push(keep);
                         continue;
                     };
                     // Only acceptable fits compete: a closer pose that fits
                     // badly must not beat a good fit.
                     if rms_px < 4.0
                         && best_index.is_none_or(|b: usize| {
-                            score(&pose, rms_px, &keep) > score(&raw[b].1, raw[b].2, &raw[b].3)
+                            score(&pose, rms_px, &keep)
+                                > score(&cands[b].pose, cands[b].rms_px, &cands[b].keep)
                         })
                     {
-                        best_index = Some(raw.len());
+                        best_index = Some(cands.len());
                     }
-                    raw.push((label, pose, rms_px, keep));
+                    // The log-likelihood is scored below, once the frame's
+                    // model is known.
+                    cands.push(FrameCand {
+                        label,
+                        pose,
+                        rms_px,
+                        keep,
+                        loglik: 0.0,
+                        parts: [0.0; 3],
+                    });
                 }
                 // The frame's model comes from the committed pose's residuals.
-                let model =
-                    best_index.map_or(FrameModel::default(), |b| frame_model(&problem, &raw[b].1));
-                let cands: Vec<FrameCand> = raw
-                    .into_iter()
-                    .map(|(label, pose, rms_px, keep)| {
-                        let (loglik, parts) =
-                            candidate_loglik(&problem, &model, predicted, &pose, motion_sigma_m);
-                        FrameCand {
-                            label,
-                            pose,
-                            rms_px,
-                            keep,
-                            loglik,
-                            parts,
-                        }
-                    })
-                    .collect();
+                let model = best_index.map_or(FrameModel::default(), |b| {
+                    frame_model(&problem, &cands[b].pose, (&mut *r2s, &mut *radii))
+                });
+                for c in cands.iter_mut() {
+                    (c.loglik, c.parts) =
+                        candidate_loglik(&problem, &model, predicted, &c.pose, motion_sigma_m);
+                }
                 why = (
                     "error too large",
                     best_index.map_or(f64::INFINITY, |b| cands[b].rms_px),
@@ -4447,7 +4672,17 @@ impl LiveMapper {
                         .filter(|(o, k)| o.is_some() && **k)
                         .count();
                     let t_cov = TraceClock::start();
-                    let solution = solution_of(&problem, pose, rms, keep);
+                    let solution = solution_of(
+                        &problem,
+                        pose,
+                        rms,
+                        keep,
+                        (
+                            &mut *kept_object,
+                            &mut *kept_image,
+                            &mut *covariance_scratch,
+                        ),
+                    );
                     covariance_ms += t_cov.ms();
                     // One mapped tag and few points since a relocalization: the
                     // pose is fused with the last live pose (see `fuse_prediction`).
@@ -4499,11 +4734,13 @@ impl LiveMapper {
                         }
                         c
                     });
-                    let tag_ids: Vec<u32> = sightings
-                        .iter()
-                        .filter(|s| tags.contains_key(&s.id))
-                        .map(|s| s.id)
-                        .collect();
+                    tag_ids.clear();
+                    tag_ids.extend(
+                        sightings
+                            .iter()
+                            .filter(|s| tags.contains_key(&s.id))
+                            .map(|s| s.id),
+                    );
                     frame_cov = drifted;
                     let imprecise = match (drifted, tag_ids.first()) {
                         (Some(c), Some(id)) if tag_points >= 4 => {
@@ -4576,15 +4813,20 @@ impl LiveMapper {
                 // re-scored with this frame's evidence. Each accumulates its
                 // log-likelihood lead over the committed pose.
                 let main_ll = best_index.map(|bi| cands[bi].loglik);
+                // The frame's evidence record (`evidence_ranges` only).
+                let recorded = evidence_ranges
+                    .iter()
+                    .any(|&(a, b)| (a..=b).contains(&frame));
                 let mut frame_inc: Vec<serde_json::Value> = Vec::new();
                 // Carried alternates are re-scored every frame; their lead only
                 // grows on frames with a committed pose to compare against.
-                let mut carried: Vec<Alternate> = Vec::new();
-                for mut a in std::mem::take(&mut *alternates_carried) {
+                carried.clear();
+                let mut keep = keeps.pop().unwrap_or_default();
+                for mut a in alternates_carried.drain(..) {
                     let t_refine = TraceClock::start();
-                    let refined = refine_start(&problem, a.pose, &mut *gate);
+                    let refined = refine_start(&problem, a.pose, &mut *gate, &mut keep);
                     refine_ms += t_refine.ms();
-                    let Some((p, rms, keep)) = refined else {
+                    let Some((p, rms)) = refined else {
                         continue;
                     };
                     if rms >= 4.0 {
@@ -4594,8 +4836,11 @@ impl LiveMapper {
                         let (ll, _) =
                             candidate_loglik(&problem, &model, predicted, &p, motion_sigma_m);
                         let increment = (ll - main_ll).clamp(-LEAD_CAP, LEAD_CAP);
-                        frame_inc
-                            .push(serde_json::json!({"source": a.source, "increment": increment}));
+                        if recorded {
+                            frame_inc.push(
+                                serde_json::json!({"source": a.source, "increment": increment}),
+                            );
+                        }
                         a.lead += increment;
                         a.frames += 1;
                     }
@@ -4604,7 +4849,17 @@ impl LiveMapper {
                     // and a takeover needs the lead and frames checked here.
                     a.solution = if a.lead >= COMMIT_RATIO.ln() && a.frames >= SWITCH_FRAMES {
                         let t_cov = TraceClock::start();
-                        let solution = solution_of(&problem, p, rms, &keep);
+                        let solution = solution_of(
+                            &problem,
+                            p,
+                            rms,
+                            &keep,
+                            (
+                                &mut *kept_object,
+                                &mut *kept_image,
+                                &mut *covariance_scratch,
+                            ),
+                        );
                         covariance_ms += t_cov.ms();
                         solution
                     } else {
@@ -4614,6 +4869,7 @@ impl LiveMapper {
                         carried.push(a);
                     }
                 }
+                keeps.push(keep);
                 if let Some(bi) = best_index {
                     let main = &cands[bi];
                     let (main_pose, main_ll) = (main.pose, main.loglik);
@@ -4642,15 +4898,17 @@ impl LiveMapper {
                     let main_kept = (tag_points..cands[bi].keep.len())
                         .filter(|&n| cands[bi].keep[n])
                         .count();
-                    let mut leads = vec![0.0];
-                    let mut records = vec![Hypothesis {
+                    leads.clear();
+                    leads.push(0.0);
+                    let records = &mut *frame_hyps;
+                    records.push(Hypothesis {
                         pose: main_pose,
                         weight: 0.0,
                         rms_px: cands[bi].rms_px,
                         kept: main_kept,
                         source: cands[bi].label,
-                    }];
-                    for a in &carried {
+                    });
+                    for a in &*carried {
                         leads.push(a.lead);
                         records.push(Hypothesis {
                             pose: a.pose,
@@ -4662,40 +4920,41 @@ impl LiveMapper {
                     }
                     let top = leads.iter().copied().fold(f64::NEG_INFINITY, f64::max);
                     let total: f64 = leads.iter().map(|l| (l - top).exp()).sum();
-                    for (r, l) in records.iter_mut().zip(&leads) {
+                    for (r, l) in records.iter_mut().zip(&*leads) {
                         r.weight = (l - top).exp() / total;
                     }
                     if records.len() >= 2 {
-                        frame_hyps = records;
                         let mapped_in_view = sightings.iter().any(|s| tags.contains_key(&s.id));
                         if mapped_in_view {
-                            frame_why = "tags in view: committed pose kept".to_string();
+                            frame_why.push_str("tags in view: committed pose kept");
                         } else if let Some(a) =
                             carried.iter().max_by(|x, y| x.lead.total_cmp(&y.lead))
                         {
-                            frame_why = if same_pose(&a.pose, &cands[bi].pose) {
-                                "agrees with committed pose".to_string()
+                            if same_pose(&a.pose, &cands[bi].pose) {
+                                frame_why.push_str("agrees with committed pose");
                             } else if a.lead > 0.0 {
-                                format!(
-                                    "{} {} likelier over {} frames; {}",
-                                    a.source,
-                                    odds_text(a.lead),
+                                let _ = write!(frame_why, "{} ", a.source);
+                                write_odds(frame_why, a.lead);
+                                let _ = write!(
+                                    frame_why,
+                                    " likelier over {} frames; {}",
                                     a.frames,
                                     motion_text(&a.pose, predicted)
-                                )
+                                );
                             } else {
-                                format!(
+                                let _ = write!(
+                                    frame_why,
                                     "{} rejected: {:.1} px vs {:.1} px",
                                     a.source, a.solution.rms_px, cands[bi].rms_px
-                                )
-                            };
+                                );
+                            }
                         }
+                    } else {
+                        // One hypothesis is no choice: none are recorded.
+                        records.clear();
                     }
                 }
-                if evidence_ranges
-                    .iter()
-                    .any(|&(a, b)| (a..=b).contains(&frame))
-                {
+                if recorded {
                     evidence.push(serde_json::json!({
                         "frame": frame,
                         "model": {"inlier": model.inlier, "scale_px": model.scale_px},
@@ -4719,17 +4978,19 @@ impl LiveMapper {
                         })).collect::<Vec<_>>(),
                     }));
                 }
-                *alternates_carried = carried;
+                std::mem::swap(alternates_carried, carried);
             }
         }
         stages.trace(frame, "pose refine", refine_ms);
         stages.trace(frame, "pose covariance", covariance_ms);
         stages.add(frame, "pose solve", t_pose);
-        let tags_in_view: Vec<u32> = sightings
-            .iter()
-            .filter(|s| tags.contains_key(&s.id))
-            .map(|s| s.id)
-            .collect();
+        tags_in_view.clear();
+        tags_in_view.extend(
+            sightings
+                .iter()
+                .filter(|s| tags.contains_key(&s.id))
+                .map(|s| s.id),
+        );
         // A pose far from the prediction on weak evidence (at most one tag
         // and few points) is held back, and the camera coasts, unless the
         // next frames confirm it.
@@ -4885,10 +5146,12 @@ impl LiveMapper {
             solved = Some((a.pose, a.solution.rms_px, a.solution.kept));
             frame_cov = a.solution.covariance;
             frame_chosen = 1 + w;
-            frame_why = format!(
-                "switch to {}: {} likelier over {} frames; {}",
-                a.source,
-                odds_text(a.lead),
+            frame_why.clear();
+            let _ = write!(frame_why, "switch to {}: ", a.source);
+            write_odds(frame_why, a.lead);
+            let _ = write!(
+                frame_why,
+                " likelier over {} frames; {}",
                 a.frames,
                 motion_text(&a.pose, predicted)
             );
@@ -4984,7 +5247,7 @@ impl LiveMapper {
                     for t in tracks.iter_mut() {
                         if t.point.is_some_and(|p| !points[p].valid) {
                             t.point = None;
-                            t.patch = None;
+                            spares.drop_patch(&mut t.patch);
                         }
                     }
                     solved = None;
@@ -5037,10 +5300,18 @@ impl LiveMapper {
                     (true, _) => "features only",
                 };
             }
+            // A record that left the live window lends its lists.
+            let (mut record_tags, mut hyps, mut why) = spare_records
+                .pop()
+                .map(|r| (r.tags, r.hyps, r.why))
+                .unwrap_or_default();
+            record_tags.clone_from(tags_in_view);
+            hyps.clone_from(frame_hyps);
+            why.clone_from(frame_why);
             live.push_back(TrajectoryRecord {
                 frame,
                 pose,
-                tags: tags_in_view.clone(),
+                tags: record_tags,
                 points: used_points,
                 rms_px: rms,
                 source,
@@ -5051,9 +5322,9 @@ impl LiveMapper {
                     )),
                     &pose.translation,
                 ),
-                hyps: frame_hyps.clone(),
+                hyps,
                 chosen: frame_chosen,
-                why: frame_why.clone(),
+                why,
             });
         }
         *weak = held;
@@ -5077,14 +5348,9 @@ impl LiveMapper {
                 .iter()
                 .filter(|s| tags.contains_key(&s.id))
                 .all(|s| side_px(&s.corners) < LONE_KEYFRAME_TAG_PX);
-        let sightings = if lone_weak {
-            sightings
-                .into_iter()
-                .filter(|s| !tags.contains_key(&s.id))
-                .collect()
-        } else {
-            sightings
-        };
+        if lone_weak {
+            sightings.retain(|s| !tags.contains_key(&s.id));
+        }
         Ok(FrameSolve {
             sightings,
             tick,
@@ -5114,8 +5380,11 @@ impl LiveMapper {
         let FrontEnd {
             ref mut good,
             ref mut tracks,
+            ref mut spares,
             ref live,
             ref mut corners_buf,
+            ref mut corner_order,
+            ref mut corners_tmp,
             ref mut taken,
             ref mut stages,
             ref mut frame_ms,
@@ -5150,7 +5419,7 @@ impl LiveMapper {
             ..
         } = *map;
         if frame.is_multiple_of(10) {
-            prune_tracks(&mut *tracks, frame);
+            prune_tracks(&mut *tracks, &mut *spares, frame);
         }
         // Mature tracks seen this frame take their reference here, at the
         // frame's pose: new ones, and those whose warp has left the old one.
@@ -5171,15 +5440,15 @@ impl LiveMapper {
                     continue;
                 };
                 if t.patch.as_ref().is_none_or(|r| r.stale) {
-                    t.patch = guided::RefPatch::sample(
+                    let patch = guided::RefPatch::sample(
                         l0,
                         l1,
                         o.px(),
                         points[p].p,
                         &camera_from_map,
                         &calibration,
-                    )
-                    .map(Box::new);
+                    );
+                    spares.set_patch(&mut t.patch, patch);
                 }
             }
             stages.add(frame, "reference", t_ref);
@@ -5259,7 +5528,17 @@ impl LiveMapper {
                     }
                 }
             }
-            corners_buf.sort_by(|a, b| b.response.total_cmp(&a.response));
+            // Strongest first, ties in detection order (a stable sort,
+            // through an index list so that it needs no buffer of its own).
+            corner_order.clear();
+            corner_order.extend(0..corners_buf.len() as u32);
+            corner_order.sort_unstable_by(|&a, &b| {
+                let (ka, kb) = (&corners_buf[a as usize], &corners_buf[b as usize]);
+                kb.response.total_cmp(&ka.response).then(a.cmp(&b))
+            });
+            corners_tmp.clear();
+            corners_tmp.extend(corner_order.iter().map(|&i| corners_buf[i as usize]));
+            std::mem::swap(&mut *corners_buf, &mut *corners_tmp);
         } else if taken.len() < target_tracks {
             if *detected_frame == Some(frame) {
                 corners_buf.clone_from(&*detected);
@@ -5296,17 +5575,7 @@ impl LiveMapper {
                     if let Some(q) = quiet.get_mut(cell_of(p)) {
                         *q = 0;
                     }
-                    // Eight sightings fit the first frames of a track without
-                    // regrowing its list.
-                    let mut obs = Vec::with_capacity(8);
-                    obs.push(Obs::new(frame, p));
-                    tracks.push(Track {
-                        obs,
-                        point: None,
-                        alive: true,
-                        candidate: false,
-                        patch: None,
-                    });
+                    tracks.push(spares.track(frame, p, None));
                 }
             }
         }
@@ -5458,7 +5727,7 @@ impl LiveMapper {
             frame,
             t_ns,
             status,
-            pose: live.map(|l| self.pose_estimate(l)),
+            pose: live.and(self.pose_out.as_ref()),
             weak: weak
                 .filter(|w| w.frame == frame)
                 .map(|w| self.weak_estimate(&w)),
@@ -5499,43 +5768,54 @@ impl LiveMapper {
         }
     }
 
-    /// A trajectory record as the reference-frame pose output.
-    fn pose_estimate(&self, l: &TrajectoryRecord) -> PoseEstimate {
-        let to_ref = self.map.reference_from_map;
+    /// A trajectory record as the reference-frame pose output, written into
+    /// `out` (its lists keep their storage from frame to frame).
+    fn pose_estimate(
+        map: &MapState,
+        camera_from_rig: Option<Se3Transform>,
+        l: &TrajectoryRecord,
+        out: &mut Option<PoseEstimate>,
+    ) {
+        let to_ref = map.reference_from_map;
         let reference_from_camera = to_reference(&to_ref, &l.pose);
-        let stored = self
-            .map
-            .cov_of
-            .get(&l.frame)
-            .unwrap_or_else(unknown_covariance);
-        let covariance = reference_covariance(&to_ref, &self.map.alignment_cov, &stored);
+        let stored = map.cov_of.get(&l.frame).unwrap_or_else(unknown_covariance);
+        let covariance = reference_covariance(&to_ref, &map.alignment_cov, &stored);
         let sigma = sigma_of_covariance(&covariance, &reference_from_camera.translation);
-        let rig = self.camera_from_rig.map(|camera_from_rig| RigPose {
+        let rig = camera_from_rig.map(|camera_from_rig| RigPose {
             reference_from_rig: se3_compose(reference_from_camera, camera_from_rig),
             covariance,
         });
-        PoseEstimate {
+        let estimate = out.get_or_insert_with(|| PoseEstimate {
             reference_from_camera,
             covariance,
             sigma,
             source: l.source,
             rms_px: l.rms_px,
             points: l.points,
-            hypotheses: l
-                .hyps
-                .iter()
-                .map(|h| Hypothesis {
-                    pose: to_reference(&to_ref, &h.pose),
-                    weight: h.weight,
-                    rms_px: h.rms_px,
-                    kept: h.kept,
-                    source: h.source,
-                })
-                .collect(),
+            hypotheses: Vec::new(),
             chosen: l.chosen,
-            why: l.why.clone(),
-            rig,
-        }
+            why: String::new(),
+            rig: None,
+        });
+        estimate.reference_from_camera = reference_from_camera;
+        estimate.covariance = covariance;
+        estimate.sigma = sigma;
+        estimate.source = l.source;
+        estimate.rms_px = l.rms_px;
+        estimate.points = l.points;
+        estimate.hypotheses.clear();
+        estimate
+            .hypotheses
+            .extend(l.hyps.iter().map(|h| Hypothesis {
+                pose: to_reference(&to_ref, &h.pose),
+                weight: h.weight,
+                rms_px: h.rms_px,
+                kept: h.kept,
+                source: h.source,
+            }));
+        estimate.chosen = l.chosen;
+        estimate.why.clone_from(&l.why);
+        estimate.rig = rig;
     }
 
     /// The whole map now, in the reference frame: plain data, cheap to
@@ -5740,31 +6020,57 @@ impl LiveMapper {
     }
 
     pub fn snapshot(&self) -> MapSnapshot {
+        let mut out = MapSnapshot::empty(self.calibration_info, self.calibration, self.side);
+        self.snapshot_fill(&mut out, &mut Vec::new());
+        out
+    }
+
+    /// [`Self::snapshot`] into `out`, in the storage it has: a consumer that
+    /// keeps its snapshot from one call to the next allocates nothing once
+    /// the map stops growing.
+    pub fn snapshot_into(&mut self, out: &mut MapSnapshot) {
+        let mut order = std::mem::take(&mut self.map.snapshot_order);
+        self.snapshot_fill(out, &mut order);
+        self.map.snapshot_order = order;
+    }
+
+    fn snapshot_fill(&self, out: &mut MapSnapshot, order: &mut Vec<usize>) {
         let to_ref = self.map.reference_from_map;
-        let kept: Vec<usize> = self
-            .map
-            .keyframes
-            .iter()
-            .copied()
-            .filter(|f| self.map.keyframe_temp.binary_search(f).is_err())
-            .collect();
-        let keyframe_poses = kept
-            .iter()
-            .filter_map(|&frame| Some((frame, *self.map.poses.get(&frame)?)))
-            .map(|(frame, pose)| PosedFrame {
-                frame,
-                pose: to_reference(&to_ref, &pose),
-                sigma: posed_sigma(
-                    &to_ref,
-                    &self.map.alignment_cov,
-                    &pose,
-                    self.map.cov_of.get(&frame).as_ref(),
-                ),
-                keyframe: true,
-            })
-            .collect();
-        let mut points = PointBuffer::default();
-        for p in by_id(&self.map.points).map(|i| &self.map.points[i]) {
+        out.seq = self.map.seq;
+        out.run_id = self.map.run_id;
+        out.calibration = self.calibration_info;
+        out.camera = self.calibration;
+        out.tag_size_m = self.side;
+        out.alignment = self.map.alignment;
+        out.keyframes.clear();
+        out.keyframes.extend(
+            self.map
+                .keyframes
+                .iter()
+                .copied()
+                .filter(|f| self.map.keyframe_temp.binary_search(f).is_err()),
+        );
+        out.keyframe_poses.clear();
+        out.keyframe_poses.extend(
+            out.keyframes
+                .iter()
+                .filter_map(|&frame| Some((frame, *self.map.poses.get(&frame)?)))
+                .map(|(frame, pose)| PosedFrame {
+                    frame,
+                    pose: to_reference(&to_ref, &pose),
+                    sigma: posed_sigma(
+                        &to_ref,
+                        &self.map.alignment_cov,
+                        &pose,
+                        self.map.cov_of.get(&frame).as_ref(),
+                    ),
+                    keyframe: true,
+                }),
+        );
+        let points = &mut out.points;
+        points.clear();
+        by_id_into(&self.map.points, order);
+        for p in order.iter().map(|&i| &self.map.points[i]) {
             if p.shown() {
                 let xyz = point_to_reference(&to_ref, p.p);
                 points.ids.push(p.id);
@@ -5775,18 +6081,9 @@ impl LiveMapper {
                 points.grey.push(p.grey);
             }
         }
-        MapSnapshot {
-            seq: self.map.seq,
-            run_id: self.map.run_id,
-            calibration: self.calibration_info,
-            camera: self.calibration,
-            tag_size_m: self.side,
-            alignment: self.map.alignment,
-            keyframes: kept,
-            keyframe_poses,
-            points,
-            tags: self
-                .map
+        out.tags.clear();
+        out.tags.extend(
+            self.map
                 .tags
                 .iter()
                 .map(|(&id, &(pose, placed))| TagRecord {
@@ -5798,9 +6095,8 @@ impl LiveMapper {
                         &self.map.alignment_cov,
                         self.map.tag_cov.get(&id),
                     ),
-                })
-                .collect(),
-        }
+                }),
+        );
     }
 
     /// The intrinsics' sigma that pose covariances carry: see `pose_intrinsics_sigma`.
@@ -6149,9 +6445,16 @@ fn map_work(
         front.stages.add(frame, "point free", t_free);
     }
     if let Some(committed) = committed {
+        let committed = match map.spare_committed.pop() {
+            Some(mut spare) => {
+                *spare = committed;
+                spare
+            }
+            None => Box::new(committed),
+        };
         map.jobs.push_back(MapJob::Commit {
             frame,
-            committed: Box::new(committed),
+            committed,
             sightings,
             deferred: None,
         });
@@ -6162,6 +6465,8 @@ fn map_work(
             }
             map.jobs.push_back(MapJob::WindowApply { frame });
         }
+    } else {
+        front.spare_sightings.push(sightings);
     }
     map.jobs.push_back(MapJob::TagMap { frame });
     run_map_jobs(map, front, &ctx, budget, Some(current))?;
@@ -6216,7 +6521,9 @@ fn run_map_jobs(
                     .as_deref()
                     .or(tick_frame)
                     .ok_or("a queued commit without its frame")?;
-                commit_job(map, front, ctx, frame, *committed, sightings, current)?
+                let value = *committed;
+                map.spare_committed.push(committed);
+                commit_job(map, front, ctx, frame, value, sightings, current)?;
             }
             MapJob::WindowBuild { frame } => window_build(map, front, ctx, frame)?,
             MapJob::WindowSolve { frame } => window_solve(map, front, ctx, frame)?,
@@ -6566,6 +6873,8 @@ fn commit_job(
         }
         tag_views.add(frame, &sightings);
         keyframe_sightings.insert(frame, sightings);
+    } else {
+        front.spare_sightings.push(sightings);
     }
     Ok(())
 }
@@ -6598,11 +6907,19 @@ fn window_build(
         ref mut ba_built,
         ref mut ba_ms_run,
         ref tag_excess,
+        ref mut window_scratch,
         ..
     } = *map;
     let MapCtx {
         calibration, side, ..
     } = *ctx;
+    let WindowScratch {
+        window,
+        slots,
+        seen_by,
+        tag_corners: tag_corner_ids,
+        ..
+    } = window_scratch;
     let ba_start = StageLog::start("BA graph");
     let feature_only = last_tag_frame.is_none_or(|t| frame.saturating_sub(t) > FEATURE_ONLY_FRAMES);
     let window_keyframes = if feature_only {
@@ -6610,19 +6927,15 @@ fn window_build(
     } else {
         WINDOW_KEYFRAMES
     };
-    let window: Vec<usize> = keyframes
-        .iter()
-        .rev()
-        .take(window_keyframes)
-        .rev()
-        .copied()
-        .collect();
+    window.clear();
+    window.extend(keyframes.iter().rev().take(window_keyframes).rev().copied());
     *ba_built = window.len() >= 3;
     *ba_left = if *ba_built { BA_ITERATIONS } else { 0 };
     if *ba_built {
         // Which window keyframes see each adjusted point (a bit per keyframe).
-        let slots = WindowSlots::new(window.iter().copied());
-        let mut seen_by: HashMap<usize, u32> = HashMap::new();
+        slots.fill(window.iter().copied());
+        let slots = &*slots;
+        seen_by.clear();
         for t in tracks.iter() {
             let Some(p) = t.point else { continue };
             let mask = slots
@@ -6720,21 +7033,21 @@ fn window_build(
         // The tags' corners, seen from every keyframe of the window,
         // all fixed: they hold the window's frame and scale, and the
         // map optimization below refines them.
-        let mut tag_corner_ids = HashMap::new();
+        tag_corner_ids.clear();
         for (&id, (reference_from_tag, _)) in &*tags {
-            let mut ids = Vec::with_capacity(4);
-            for c in square_object_corners(side) {
+            let corners = square_object_corners(side);
+            let mut ids = [LandmarkId(0); 4];
+            for (c, l) in corners.into_iter().zip(&mut ids) {
                 let at = apply(reference_from_tag, c);
-                let l = graph.add_landmark(at);
+                *l = graph.add_landmark(at);
                 // Fixed: the multi-view placement and the map
                 // optimization are the tag's best estimate, and
                 // fixed tags hold the window's scale and frame.
-                graph.set_landmark_fixed(l, true)?;
-                ids.push(l);
+                graph.set_landmark_fixed(*l, true)?;
             }
             tag_corner_ids.insert(id, ids);
         }
-        for &f in &window {
+        for &f in &*window {
             let Some(seen) = keyframe_sightings.get(&f) else {
                 continue;
             };
@@ -6761,6 +7074,18 @@ fn window_build(
     }
     *ba_ms_run = ba_start.elapsed().as_secs_f64() * 1e3;
     Ok(())
+}
+
+/// Working storage of the window steps, kept across windows.
+#[derive(Default)]
+struct WindowScratch {
+    window: Vec<usize>,
+    slots: WindowSlots,
+    /// Which window keyframes see each adjusted point (a bit per keyframe).
+    seen_by: HashMap<usize, u32>,
+    /// Each tag's corner landmarks in the window graph.
+    tag_corners: HashMap<u32, [LandmarkId; 4]>,
+    inverses: Vec<Se3Transform>,
 }
 
 /// The window BA's solver settings: its iterations are the ones it runs
@@ -6883,9 +7208,13 @@ fn window_apply(
         ref mut ba_left,
         ref mut ba_built,
         ref mut ba_ms_run,
+        ref mut window_scratch,
         ..
     } = *map;
     let MapCtx { camera, side, .. } = *ctx;
+    let WindowScratch {
+        slots, inverses, ..
+    } = window_scratch;
     let apply_tick = Instant::now();
     if *ba_built {
         let graph = &*ba_graph;
@@ -6916,9 +7245,9 @@ fn window_apply(
         // Cull what the adjustment left behind a camera of the
         // window or more than 8 px off one of its sightings there;
         // anything more than 2 px off is no longer shown.
-        let slots = WindowSlots::new(ba_poses.iter().map(|&(f, _)| f));
-        let inverses: Vec<Se3Transform> =
-            slots.frames.iter().map(|f| se3_inverse(poses[f])).collect();
+        slots.fill(ba_poses.iter().map(|&(f, _)| f));
+        inverses.clear();
+        inverses.extend(slots.frames.iter().map(|f| se3_inverse(poses[f])));
         for t in tracks.iter_mut() {
             let Some(p) = t.point else { continue };
             if ba_points[p].is_none() {
@@ -7387,7 +7716,9 @@ fn drop_temporary_keyframes(map: &mut MapState, front: &mut FrontEnd, frame: usi
         if let Ok(i) = keyframes.binary_search(&f) {
             keyframes.remove(i);
         }
-        front.keyframe_sightings.remove(&f);
+        if let Some(sightings) = front.keyframe_sightings.remove(&f) {
+            front.spare_sightings.push(sightings);
+        }
     }
 }
 
@@ -7398,19 +7729,17 @@ fn bound_history(map: &mut MapState, front: &FrontEnd, frame: usize) {
         ref mut cov_of,
         ref keyframes,
         loaded_frames,
+        ref mut first_seen,
         ..
     } = *map;
-    let mut first_seen: Vec<usize> = front
-        .tracks
-        .iter()
-        .filter_map(|t| {
-            t.obs
-                .iter()
-                .map(|o| o.frame as usize)
-                .take_while(|&f| f < before.max(1))
-                .find(|f| poses.contains_key(f))
-        })
-        .collect();
+    first_seen.clear();
+    first_seen.extend(front.tracks.iter().filter_map(|t| {
+        t.obs
+            .iter()
+            .map(|o| o.frame as usize)
+            .take_while(|&f| f < before.max(1))
+            .find(|f| poses.contains_key(f))
+    }));
     first_seen.sort_unstable();
     first_seen.dedup();
     let last_tag = front.last_tag_frame;
@@ -7430,11 +7759,16 @@ fn bound_history(map: &mut MapState, front: &FrontEnd, frame: usize) {
 /// The slots of the points that hold one, in id order (creation order: freed
 /// slots are taken again, so slot order is not).
 fn by_id(points: &[MapPoint]) -> impl Iterator<Item = usize> {
-    let mut order: Vec<usize> = (0..points.len())
-        .filter(|&i| points[i].id != FREE_ID)
-        .collect();
-    order.sort_unstable_by_key(|&i| points[i].id);
+    let mut order = Vec::new();
+    by_id_into(points, &mut order);
     order.into_iter()
+}
+
+/// [`by_id`] into `order`.
+fn by_id_into(points: &[MapPoint], order: &mut Vec<usize>) {
+    order.clear();
+    order.extend((0..points.len()).filter(|&i| points[i].id != FREE_ID));
+    order.sort_unstable_by_key(|&i| points[i].id);
 }
 
 /// `MapPoint::id` of a freed slot.

@@ -1330,6 +1330,7 @@ pub struct MappingState {
     epoch: u64,
     trajectory_ticks: std::collections::VecDeque<(u64, mapping::TrajectoryDelta)>,
     trajectories: OutputPool<MapTrajectory>,
+    snapshots: OutputPool<MapSnapshot>,
     /// The frame and its levels as the mapper reads them: an uncached one
     /// as its host copy, made once per frame and shared with the other
     /// stages; read in place otherwise.
@@ -2037,8 +2038,12 @@ pub fn mapping_live_map(
             pose.frame = frame_index;
             pose.t_ns = t_ns;
             pose.state = state_name(out.status.state);
-            pose.reason = out.status.reason.to_owned();
-            pose.estimate = out.pose.clone();
+            pose.reason.clear();
+            pose.reason.push_str(out.status.reason);
+            match (&mut pose.estimate, out.pose) {
+                (Some(estimate), Some(source)) => estimate.clone_from(source),
+                (estimate, source) => *estimate = source.cloned(),
+            }
             pose.weak = out.weak.clone();
             pose.camera = Some(camera);
             pose.calibration = out.calibration;
@@ -2102,9 +2107,21 @@ pub fn mapping_live_map(
             .is_none_or(|last| (t_ns - last) as f64 >= 1e9 / config.snapshot_hz);
     let snapshot = if due {
         state.last_snapshot_ns = Some(t_ns);
-        Some(Arc::new(MapSnapshot {
-            snapshot: mapper.snapshot(),
-        }))
+        Some(state.snapshots.fill(
+            || {
+                Ok::<_, NodeError>(MapSnapshot {
+                    snapshot: mapping::MapSnapshot::empty(
+                        mapping::CalibrationInfo::default(),
+                        camera,
+                        0.0,
+                    ),
+                })
+            },
+            |out| {
+                mapper.snapshot_into(&mut out.snapshot);
+                Ok(())
+            },
+        )?)
     } else {
         None
     };

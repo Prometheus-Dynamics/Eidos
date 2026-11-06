@@ -574,15 +574,44 @@ pub fn refine_pose_covariance_with(
     loss: RobustLoss,
     options: &PoseCovarianceOptions,
 ) -> Option<PoseCovariance> {
+    refine_pose_covariance_into(
+        object,
+        image,
+        calibration,
+        pose,
+        loss,
+        options,
+        &mut PoseCovarianceScratch::default(),
+    )
+}
+
+/// Working storage of [`refine_pose_covariance_into`], kept by a caller that
+/// computes covariances repeatedly so that they allocate nothing.
+#[derive(Clone, Debug, Default)]
+pub struct PoseCovarianceScratch {
+    /// Per point: its robust weight, its camera-frame point, the pixel
+    /// Jacobian with respect to the pose increments (2 x 6, as
+    /// `normal_equations`) and with respect to the object point (2 x 3).
+    terms: Vec<(f64, Point3, [[f64; 6]; 2], [[f64; 3]; 2])>,
+}
+
+/// [`refine_pose_covariance_with`] in `scratch`'s storage.
+pub fn refine_pose_covariance_into(
+    object: &[Point3],
+    image: &[PixelCoordinate],
+    calibration: &CameraCalibration,
+    pose: Se3Transform,
+    loss: RobustLoss,
+    options: &PoseCovarianceOptions,
+    scratch: &mut PoseCovarianceScratch,
+) -> Option<PoseCovariance> {
     let n = object.len();
     if n < 4 || n != image.len() {
         return None;
     }
     let (normal, _) = normal_equations(object, image, calibration, &pose, loss, None)?;
-    // Per point: its robust weight, its camera-frame point, the pixel Jacobian
-    // with respect to the pose increments (2 x 6, as `normal_equations`) and
-    // with respect to the object point (2 x 3).
-    let mut terms = Vec::with_capacity(n);
+    let terms = &mut scratch.terms;
+    terms.clear();
     let mut weighted_sq = 0.0;
     for (o, i) in object.iter().zip(image) {
         let rotated = mat_vec(pose.rotation.m, [o.x, o.y, o.z]);
@@ -620,7 +649,7 @@ pub fn refine_pose_covariance_with(
     let corner_variance = residual_variance_px2 + options.corner_floor_px * options.corner_floor_px;
     let point_variance = options.point_sigma_m * options.point_sigma_m;
     let mut meat = [[0.0f64; 6]; 6];
-    for (weight, _, jac, point) in &terms {
+    for (weight, _, jac, point) in terms.iter() {
         let mut r2 = [[0.0f64; 2]; 2];
         for a in 0..2 {
             for b in 0..2 {
@@ -650,7 +679,7 @@ pub fn refine_pose_covariance_with(
         let step = intrinsic_step(param);
         let hi_cal = shift_intrinsic_parameter(calibration, param, step);
         let lo_cal = shift_intrinsic_parameter(calibration, param, -step);
-        for (weight, camera, jac, _) in &terms {
+        for (weight, camera, jac, _) in terms.iter() {
             let hi = project_camera_point_checked(*camera, &hi_cal)?;
             let lo = project_camera_point_checked(*camera, &lo_cal)?;
             let g = [(hi.u - lo.u) / (2.0 * step), (hi.v - lo.v) / (2.0 * step)];

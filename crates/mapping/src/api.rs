@@ -570,7 +570,7 @@ pub struct WeakPose {
 }
 
 /// The pose of one frame.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct PoseEstimate {
     /// `reference_from_camera`, in the reference frame.
     pub reference_from_camera: Se3Transform,
@@ -600,6 +600,37 @@ pub struct PoseEstimate {
     pub why: String,
     /// The rig's pose, when the rig's offset is configured.
     pub rig: Option<RigPose>,
+}
+
+/// `clone_from` keeps the hypotheses' and the reason's storage.
+impl Clone for PoseEstimate {
+    fn clone(&self) -> Self {
+        Self {
+            reference_from_camera: self.reference_from_camera,
+            covariance: self.covariance,
+            sigma: self.sigma,
+            source: self.source,
+            rms_px: self.rms_px,
+            points: self.points,
+            hypotheses: self.hypotheses.clone(),
+            chosen: self.chosen,
+            why: self.why.clone(),
+            rig: self.rig.clone(),
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        self.reference_from_camera = source.reference_from_camera;
+        self.covariance = source.covariance;
+        self.sigma = source.sigma;
+        self.source = source.source;
+        self.rms_px = source.rms_px;
+        self.points = source.points;
+        self.hypotheses.clone_from(&source.hypotheses);
+        self.chosen = source.chosen;
+        self.why.clone_from(&source.why);
+        self.rig.clone_from(&source.rig);
+    }
 }
 
 /// A packed set of map points, one row per point, in structure-of-arrays form.
@@ -645,6 +676,14 @@ impl PointBuffer {
                 self.grey.insert(i, grey);
             }
         }
+    }
+
+    /// Empties the buffer, keeping its storage.
+    pub(crate) fn clear(&mut self) {
+        self.ids.clear();
+        self.xyz.clear();
+        self.observations.clear();
+        self.grey.clear();
     }
 
     /// Removes the row of point `id`, if present.
@@ -801,10 +840,25 @@ impl TrajectoryCorrection {
 /// keeps the whole trajectory applies these in order (see
 /// [`StreamedTrajectory`]) and holds the same trajectory the mapper would
 /// have had in full.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct TrajectoryDelta {
     pub poses: Vec<TrajectoryPose>,
     pub corrections: Vec<TrajectoryCorrection>,
+}
+
+/// `clone_from` keeps the lists' storage.
+impl Clone for TrajectoryDelta {
+    fn clone(&self) -> Self {
+        Self {
+            poses: self.poses.clone(),
+            corrections: self.corrections.clone(),
+        }
+    }
+
+    fn clone_from(&mut self, source: &Self) {
+        self.poses.clone_from(&source.poses);
+        self.corrections.clone_from(&source.corrections);
+    }
 }
 
 impl TrajectoryDelta {
@@ -911,7 +965,7 @@ pub struct MapDelta {
 
 impl MapDelta {
     pub(crate) fn clear(&mut self) {
-        self.points = PointBuffer::default();
+        self.points.clear();
         self.removed_point_ids.clear();
         self.new_keyframes.clear();
         self.poses.clear();
@@ -938,7 +992,7 @@ pub struct FrameOutput<'a> {
     pub t_ns: i64,
     pub status: Status,
     /// The pose of this frame, if it has one.
-    pub pose: Option<PoseEstimate>,
+    pub pose: Option<&'a PoseEstimate>,
     /// The weak candidate of this frame, if any: a lone small or ambiguous tag
     /// that the main track holds. It is not part of the track, not in the map,
     /// and not used for any later frame; a consumer that wants it weights it by
