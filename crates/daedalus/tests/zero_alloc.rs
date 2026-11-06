@@ -9,14 +9,6 @@
 //! counting allocator tallies each graph's allocations per frame on the
 //! test thread (the serial executor runs every node there); in steady
 //! state the two counts must be equal, frame after frame.
-//!
-//! The tests take turns (`one_at_a_time`). This build's Daedalus runtime is
-//! `alloc`-only (see the dev-dependency), so its pool of port buffers is one
-//! process-wide pool behind a `try_lock`, not one per thread: a test ticking
-//! a graph on another thread swapped buffers of other capacities into the
-//! pool, or held its lock so a tick allocated a fresh buffer, and the counts
-//! of either graph moved by one to three on some frames (`cargo test` runs
-//! the tests of this file in parallel).
 #![allow(unsafe_code)]
 
 mod common;
@@ -101,15 +93,6 @@ unsafe impl GlobalAlloc for CountingAllocator {
 
 #[global_allocator]
 static GLOBAL: CountingAllocator = CountingAllocator;
-
-/// Held by each test for its whole run: the Daedalus runtime's port-buffer
-/// pool is shared by every thread in this build (see the module docs).
-fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
-    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    // A failed test poisons it; the next one still runs alone.
-    TURN.lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
 
 /// Heap allocation calls made by `call` on this thread.
 fn allocations_during(call: impl FnOnce()) -> u64 {
@@ -714,7 +697,6 @@ fn allocations_per_frame(
 
 #[test]
 fn detector_graph_allocates_nothing_in_eidos_nodes_per_frame() {
-    let _turn = one_at_a_time();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     let frames: Vec<Arc<FrameLease>> = (0..4)
         .map(|index| {
@@ -848,7 +830,6 @@ fn tracked_graph(registry: &PluginRegistry, every: u32) -> HostGraph<HandlerRegi
 
 #[test]
 fn tracked_detector_allocates_nothing_in_eidos_code_per_frame() {
-    let _turn = one_at_a_time();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, then a frame where two leave and the others move
     // (tracks lost and dropped, new tracks on the next full search): every
@@ -946,7 +927,6 @@ fn tracked_group_graph(
 
 #[test]
 fn tracked_stage_nodes_allocate_nothing_in_eidos_code_per_frame() {
-    let _turn = one_at_a_time();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, jumping (recovery windows, losses), and two
     // leaving: the passes cover full searches, tracked frames, recovery
@@ -1066,7 +1046,6 @@ struct ProbePlugin;
 
 #[test]
 fn derived_config_ports_allocate_nothing_per_frame() {
-    let _turn = one_at_a_time();
     let mut registry = PluginRegistry::new();
     registry
         .install(&StyxFramesPlugin::new())
@@ -1202,7 +1181,6 @@ fn tracked_pose_graph(
 /// pose tails), so that difference is not attributed to graph overhead here.
 #[test]
 fn pose_tails_allocate_nothing_per_tick_over_tracked_group() {
-    let _turn = one_at_a_time();
     let kind = ArucoDictionaryKind::Aruco4x4_50;
     // Markers drifting, jumping, and one frame where two leave: full
     // searches, tracked frames and lost tracks all run in the window.
