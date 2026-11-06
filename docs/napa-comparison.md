@@ -1229,6 +1229,42 @@ count does not separate tags from texture either. This agrees with the earlier h
 finding that a wider hull fallback adds cost. Its "false positives" are, at least in part,
 these real small tags.
 
+### Quad pyramid, round 4: the recording's tracked count depends on the fine sweep's phase (2026-11-06)
+
+Round 3's fill-checked arm from 12 px (+0.7% on the corpus mean, about 0 on the recording,
++0.7% on the tail; +29 / +20 / +9 real-still tags, 0 wrong IDs) failed only on recording
+tracked sightings, 3651 to 3626, while the full search rose. I traced frames 1176 to 1185 and
+1631 to 1684 with the per-frame tracked report:
+
+- The full-search schedule matches on those frames, and no spurious track takes a slot.
+  Nothing suppresses a re-detect.
+- The entering tags (2 and 11 at 1176) are first found by the full-resolution fine band, the
+  sweep of 12 overlapping bands that runs on light tracked frames. On dev the sweep reaches
+  their band (2) at frame 1176. With the arm it is at band 11 there.
+- The sweep moves one band per fine pass, and the arm runs 600 fine passes against dev's 588
+  (frames shift between light and heavy). So its phase drifts, and each entering tag is found
+  earlier or later.
+- Most of the remaining losses follow from that. A track picked up later re-finds its tag
+  later through its own window, at frames 1217 to 1229.
+
+The sweep's phase alone moves the count. Tracked sightings with the sweep started at each
+of its 12 bands (the gate always starts at band 0):
+
+| Start band | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | Median |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Dev | 3651 | 3606 | 3607 | 3623 | 3625 | 3643 | 3632 | 3596 | 3590 | 3590 | 3648 | 3602 | 3615 |
+| Fill from 12 px | 3626 | 3652 | 3647 | 3611 | 3623 | 3636 | 3638 | 3632 | 3635 | 3597 | 3623 | 3648 | 3633.5 |
+
+Dev's gate value (3651) is its best start of the 12. Over the starts, the arm is +18.5 on the
+median and +12.9 on the mean, its worst (3597) is above dev's worst (3590), and it is better
+at 8 of the 12 starts. So it does not pick up entering tags later on average. The single
+gate number moves by about 60 with the phase, so a change that adds or drops fine passes
+should be judged over the starts, as the mapper gate is judged over seeds.
+
+No scheduler defect was found, so no tracked-path fix was made. A sweep driven by the frame
+number would not drift, but it would trade the drift for aliasing with the full-search
+period. That is not a small change.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
