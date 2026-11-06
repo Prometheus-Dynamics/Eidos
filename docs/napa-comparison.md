@@ -693,6 +693,32 @@ RMW4 (renormalised per frame) and RMW5 (excess term only) were screened on two s
 calibration was approved. Those screens are not used for any decision. Both are rescored on
 ten seeds under v2.
 
+### Recording tracking layer, round 3: aligning the prediction before the direct decode (2026-11-06)
+
+Round 2's direct decode, with the predicted outline first aligned to the image: a
+coarse-to-fine shift search of the predicted quad (steps of 0.15, 0.05 and 0.017 side) that
+maximises the grey difference between a thin band just outside the four sides and one just
+inside (the black border), bilinear samples into fixed stack buffers, at most 8 tracks a
+frame, then the same decode and checks as round 2. No alignment below a contrast of 20 grey
+levels. Base dev 159e52db; CM5 one session per attempt, 6 alternating rounds. Mapper gate v2
+(`benches/mapper-gate/run.sh judge`, commit 6058f4cb), seeds 0-9 against the base runs and
+nulls N1-N3 of bd8b81c3 (the same `live_map_replay` as 159e52db: its seeds 0-9 judge identical
+to them), reference `video_map_v3.json`, synth scene `synth/room`.
+
+| Attempt | Output (x86, recording) | Result | Tracked p50 / p99 per round (median of 6) | Other |
+| --- | --- | --- | ---: | --- |
+| Base (dev 159e52db) | 3651 sightings, 3581/3754 consensus (95.39%) | - | 0.605 / 1.122 (ab5); 0.599 / 1.118 (ab6) | |
+| Align, 8 points a side, 7x7 then 5x5 shifts, every track in recovery | base plus 224 detections, none lost or moved: 3875, 3718/3857 (96.40%) | dropped (board) | 0.688 / 1.572 | recovery frames p50 0.555 to 0.915 ms |
+| Align, 4 points a side, 7x7 / 3x3 / 3x3 shifts, tracks missed at most one frame | base plus 141 detections, none lost or moved: 3792, 3673/3821 (96.13%) | lost (mapper gate) | 0.613 / 1.121 (1.095-1.132) | recovery frames p50 0.550 to 0.583 ms; min of rounds 0.587 / 1.041 (base 0.575 / 1.035). Of the 141, 63 match another family at the same place, none has another family's different id there, and all but 6 of the rest are seen by another family within 3 frames (the 6 within 4-10 frames, each continuing the track). gate v2 (6058f4cb) FAIL on 7 cells, each beyond the seed and the null spread: synth posed 1564 to 1536 (median and tail), synth error 0.682 to 0.750 cm, all error 1.782 to 1.882 cm and off1200 error 2.101 to 2.490 cm (median and tail each) |
+
+The alignment finds the tags (consensus recall +92 with no wrong id), and at the cheaper
+setting costs the board nothing measurable. The mapper loses more than in round 2, now also
+on the real runs: these reads' corners come from a refinement started on a shifted outline
+of a motion-blurred tag, and live_map weighs them like any detection. Parked with round 2's
+direct decode until detections carry per-corner uncertainty; direct reads then get
+max(refinement residual, a measured direct-read floor). Round 2's direct decode judged again on
+gate v2 (6058f4cb, seeds 0-9): FAIL on synth posed only, 1564 to 1538 (median and tail).
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
