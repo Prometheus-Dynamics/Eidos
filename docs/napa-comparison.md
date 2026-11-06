@@ -1624,6 +1624,71 @@ the sweep's pickup latency, not a misread quad, to be fixed by the pickup work.
 
 Landed.
 
+### Whole graph on one core, round 1: tags, live map and dense together (2026-11-06)
+
+This is the first measurement of the deployed graph as one graph: the tracked tag group, `mapping.live_map`
+on its tags and `dense.map` on the mapper's pose. `templates::tracked_detector_graph` builds it with
+every node config at its default (dense: CPU sweep, `budget_ms` 2, `key_every` 6), and it ticks
+once per frame on one thread. The bench is `whole_graph_bench` (new): the 2042-frame recording,
+frames stamped at 120 fps, and the camera that `live_map_node_bench` fits from the first 600 frames
+(`node_calibration.json`), as a graph constant. Eidos dev 59270d30 with this lock: Daedalus ce45a6a, Styx 925ae6b, Lemnos
+cf3a4ac. Build: aarch64 musl static, `target-cpu=cortex-a76`, `graph,neon,simd`; the
+consumer path enables the NEON kernels of every node crate. Runs are pinned to CPU 3 under
+`raze-gpu.lock`, with the board's vision service and its socket stopped. Each board ran three runs with
+`--metrics off`, then one with `--metrics detailed` (per-node handler times). Percentiles
+come from the per-frame `--ticks` CSVs, interpolated at (n - 1) q, frame 0 included. All runs
+posed 1965 frames.
+
+Whole graph per frame (push + tick + take), ms. The target is 8.33 ms (120 fps):
+
+| Board (image) | p50 | p99 | max | frames over 8.33 ms |
+| --- | --- | --- | --- | --- |
+| Raze #1 (dev.934+599c63cd) | 11.43 / 11.47 / 11.52 | 29.81 / 29.89 / 29.94 | 36.15 / 38.06 / 36.95 | 1988 / 1989 / 1989 of 2042 |
+| Raze #2 (dev.936+429a89d7) | 11.10 / 11.06 / 11.08 | 29.53 / 29.61 / 29.28 | 36.32 / 36.26 / 35.29 | 1979 / 1976 / 1981 of 2042 |
+
+Per stage, from the `detailed` run (handler times; the probe adds about 0.2 ms to the whole graph
+against the `off` runs). The p50 / p99 / max values are in ms. The two boards are in separate rows:
+
+| Stage | Raze #1 | Raze #2 |
+| --- | --- | --- |
+| tags (tracked group, every stage node) | 0.71 / 1.38 / 2.20 | 0.66 / 1.16 / 1.94 |
+| live_map | 8.15 / 26.47 / 32.60 | 7.78 / 26.04 / 32.36 |
+| dense.map (2 ms budget) | 2.47 / 2.98 / 4.32 | 2.43 / 2.85 / 3.58 |
+| runtime and host (tick minus handlers) | 0.34 / 0.56 / 1.40 | 0.33 / 0.43 / 0.53 |
+| whole graph | 11.70 / 30.22 / 36.08 | 11.24 / 29.51 / 35.63 |
+
+The live mapper's own stages, Raze #1 `off` run 1. The values are p50 / p99 / max in ms, and nested stages are listed too:
+- `new corners` 0.00 / 17.70 / 19.11;
+- `LK forward` 1.47 / 5.00 / 6.95;
+- `LK backward` 1.28 / 3.67 / 6.26;
+- `pose solve` 1.59 / 3.40 / 4.59;
+- `window BA` 0.00 / 5.54 / 17.62, which contains `BA solve` 0.00 / 4.35 / 14.32;
+- `map optimize` 0.00 / 2.07 / 12.08;
+- `map track` 0.64 / 1.27 / 1.97;
+- `map update` 0.49 / 1.04 / 3.60;
+- `LK scouts` 0.52 / 0.71 / 1.20;
+- `frame+level` 0.38 / 0.67 / 1.11.
+
+Dense spends its 2 ms slice on almost every tick, with the sweep at 2.01 / 2.43 / 2.80. At that slice it finishes only
+5 keyframes in 2042 frames (6 on Raze #2), against 1 per 6 posed frames asked.
+
+Top three p99 drivers. These are the mean ms per part over the 21 frames at or above the whole-graph p99, and they are the same on every run and on both boards:
+1. **`new corners` (the GFTT refill), 17.2-17.7 ms.** Each frame in the tail is a full refill.
+   The refill does more than 1 ms of work on 616 frames (median gap 2 frames, 4.8 ms there),
+   and 15% of the run's time.
+2. **LK forward and backward, 6.3-6.9 ms together**, against 2.75 ms at p50.
+3. **dense.map's slice, 2.0-2.5 ms.** That is 15% of the run's time on a tick that is already over the line.
+
+`window BA` (1.1-1.4) and `pose solve` (1.0-1.2) follow. Tags and the runtime together are
+1.4-1.6 ms in the tail and 1.05 ms at p50.
+
+The target fails by a wide margin. Even the p50 frame is 2.7-3.2 ms over 8.33. Without the
+dense slice the p50 is still 9.07-9.39 ms. 1365-1372 frames are over budget without a refill.
+The live mapper's steady per-frame cost (LK 2.75, pose 1.6, map track and update 1.1, scouts 0.5,
+frame 0.4) is the floor. No single stage closes the gap: at 120 fps, LK, the refill spikes and
+the dense slice all have to shrink. Raze #2 runs about 3% faster at p50 than Raze #1 on the same
+binary, so keep the two boards' tables apart.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
