@@ -1210,7 +1210,7 @@ on the recording, 32.56 M on the 20-frame tail):
 | From 8 px | +430 / +260 / +57 | 3627 | +12% | +1.9% | +36% |
 | From 4 px (1 px: the same output) | +476 / +292 / +71 | 3627 | +18% | +3.4% | +58% |
 | From 4 px, at most 5 vertices | not gated | not gated | +9.3% | +2.2% | +30% |
-| From 8 / 10 / 12 px, the contour filling 88% of the hull quad | +70 / +54 / +29 at 8 px (+29 / +20 / +9 at 12) | 3626 | +3.3% / +1.8% / +0.7% | ~0 | +8.4% / +3.6% / +0.7% |
+| From 8 / 10 / 12 px, the contour filling 88% of the hull quad | +70 / +38 / +12 at 8 px (+29 / +20 / +9 at 12) | 3626 | +3.3% / +1.8% / +0.7% | ~0 | +8.4% / +3.6% / +0.7% |
 
 The corpus stayed at 96.16% with 0 wrong IDs, and corners and real-still wrong IDs stayed
 the same in every arm. The new real-still "false positives" grow with the gain. Like the
