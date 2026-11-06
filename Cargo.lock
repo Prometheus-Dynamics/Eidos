@@ -2075,7 +2075,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 [[package]]
 name = "styx-core-rs"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#a8fa1b42cb65e7b594236d78e539e7a9ccd2c0d3"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#7cff38cc9163861f3d5be32b15022f0c4156da75"
 dependencies = [
  "critical-section",
  "crossbeam-queue",
@@ -2094,7 +2094,7 @@ dependencies = [
 [[package]]
 name = "styx-math"
 version = "2.0.1-dev"
-source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#a8fa1b42cb65e7b594236d78e539e7a9ccd2c0d3"
+source = "git+https://github.com/Prometheus-Dynamics/Styx.git?branch=dev#7cff38cc9163861f3d5be32b15022f0c4156da75"
 dependencies = [
  "libm",
 ]
