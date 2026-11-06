@@ -1347,6 +1347,34 @@ On the live path the ISP supplies the level, so this saving applies only to the 
 (stills, and cameras without an ISP level). There, the full-search frames are at 0.874 ms
 against the 0.85 target.
 
+### Full search front half, round 6: the PiSP's half-size level against box2 (2026-11-06)
+
+On the live path the PiSP back end supplies the half-size level. This round checks what its
+pixels cost the detector, using 300 live tagless frames from Raze #1's camera recorded by Styx.
+Each frame has the full luma, the PiSP level and Styx's CPU box2 level of the same luma. The
+level was attached as a companion, untimed. Raze #1 (dev.934), CPU 3, one session under the
+board lock per set, 6 alternating rounds. The per-frame counts were identical in every round,
+and identical to x86.
+
+| Per frame (mean), box2 → PiSP | Lanczos-3 resampler (66.5% of pixels identical, max diff 38) | 2x2 box (89.7% identical, max diff 2) |
+| --- | ---: | ---: |
+| Runs | 4951 → 5302 (+7.1%) | 4982 → 4978 (-0.1%) |
+| Components / traced | 435 → 515 (+18.4%) / 80 → 90 | 472.5 → 471.5 (-0.2%) / 77.5 → 77.5 |
+| Contours | 89.6 → 104.4 (+16.5%) | 87.2 → 87.3 (+0.1%) |
+| Candidate quads / decode attempts | 19.2 → 19.5 / 18.4 → 18.0 | 16.7 → 16.6 / 14.3 → 14.2 |
+| Detections (none expected) | 0 / 0 | 0 / 0 |
+| Quad stage p50, ms | 0.216 → 0.242 (+0.026, 6/6 rounds) | 0.212 → 0.210 (-0.001) |
+| Full search p50, ms | 0.510 → 0.537 (+0.027, 6/6 rounds) | 0.499 → 0.498 (-0.001) |
+| Mask p50, ms | 0.237 → 0.238 | 0.238 → 0.236 |
+
+The PiSP resampler ran Lanczos-3 at exactly 2x. Its edges gave the quad stage 18% more small
+components to trace, which cost 0.026 ms per full search but produced no extra candidates.
+Styx now configures the PiSP's half-size output as a 2x2 box (`NativeHalfFilter::Box`, the
+default from Styx 7cff38cc). With it, the counts and times match box2 within noise. The
+remaining differences are one grey level, because the back end rounds after averaging.
+Recall on PiSP levels waits for a tagged recording, so the live-path column above keeps its
+"box2 companion, timing only" label.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
