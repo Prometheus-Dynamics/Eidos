@@ -505,6 +505,30 @@ next attempt spreads the search over more, smaller parts and defers a part off f
 already run another pass, within a bounded delay. The retry needs a cheaper read of the
 dropped tag than a frame-window search and decode.
 
+
+### Recording tracking layer, round 2: direct decode of missed tracks (2026-11-06)
+
+A track the recovery pass still misses is read straight from its predicted corners: the
+full-search decode, validation and refinement on that frame, no quad search, at most 8 a
+frame. Kept only with the track's own id, converged refined corners inside the frame, the
+centre within a quarter side of the prediction and the side within 1.25x; merged after the
+tracks' update, so tracks and the search schedule are those of the base. Base dev bd8b81c3.
+CM5 as in round 1 (one session, 6 alternating rounds); x86 accuracy; mapper gate 20 seeds.
+
+| Attempt | Output (x86, recording) | Result | Tracked p50 / p99 per round (median of 6) | Other |
+| --- | --- | --- | ---: | --- |
+| Base (dev bd8b81c3) | 3651 sightings, 3581/3754 consensus (95.39%) | - | 0.602 / 1.133 (p99 1.120-1.152) | min of rounds 0.575 / 1.047 |
+| Direct decode, track's id, any Hamming distance the decoder accepts | identical plus 24 detections: 3675, 3594/3766 (95.43%); board dumps identical to x86 | lost (mapper gate) | 0.595 / 1.105 (1.085-1.127) | no cost on the board. Stills (corpus, range, real sets) byte-identical (no recovery pass). Of the 25 reads before the in-frame check, 17 match another family; two inspected are real tags (one motion-ghosted, one cut by the image edge: dropped by the in-frame check). gate10 FAIL on synth: posed 1564 to 1536, error 0.682 to 0.736 cm (both p < 0.001); real runs pass. On the synth room the 51 added reads have worst-corner error median 0.54 px (base detections 0.46), three near 3 px |
+| Same, Hamming distance 0 only | identical plus 2 detections | dropped | not timed | synth posed 1562 mean over 6 seeds against base 1566 (the any-distance version 1537): the gain is gone with the harm |
+| Same, plus every refined corner within 0.1 side of its prediction | - | dropped | not timed | synth posed 1530 mean over 6 seeds: worse |
+
+Why so few reads: over the recording, 752 direct decodes were tried and 34 decoded. The
+predicted centre is a median 0.41 sides (p75 0.77) from where another family sees the tag
+on the frames the track drops: the dropouts are the frames the motion model predicts worst.
+A direct decode needs the prediction aligned to the image first (a few Lucas-Kanade
+iterations of the tag's last appearance, or an edge snap of the predicted sides), and its
+corners must not be worse than a full search's, or the mapper loses posed frames.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
