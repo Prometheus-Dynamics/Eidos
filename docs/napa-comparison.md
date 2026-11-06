@@ -454,6 +454,21 @@ It is set by the tracked detector for its search level only
 recovers blurred small tags. The mapper consumes the same detections: live_map_replay outputs
 are identical to the base apart from timings for all five gate runs on seeds 0 and 3.
 
+Second pass, on dev 8d4efdb4 (the gate above landed), same session tooling. The recording
+target is the full-search frames inside the tracked run (304 of 2042; the tracked detector's
+`plan.full_search`), not the full-search mode. On them, per frame (probe build, CM5): level
+0.146, mask 0.279, quads 0.387 (join 0.092, bounds 0.012, paint 0.056, border walks 0.102,
+hole walks 0.017, extraction 0.087 for 117 contours of 41 points, the rest 0.016), decode
+0.077, refine 0.035; no coarse pass. A/B tables give their p50 / p99 as "tracked, full-search
+frames".
+
+| Attempt | Output | Result | 1080p p50 / p99 | Tracked, full-search frames p50 / p99 | Other rows |
+| --- | --- | --- | ---: | ---: | --- |
+| Base (dev 8d4efdb4), session 1 / session 2 | - | - | 1.625 / 5.907, 1.617 / 5.748; 1.641 / 5.784, 1.680 / 5.872 | 0.925 / 1.399, 0.929 / 1.357; 0.928 / 1.251, 0.918 / 1.178 | |
+| Farthest-pair extremes and the contour bounds kept by the border walk (packed value and first index, one min or max each per stored point), so extraction skips its extremes pass and the bounds loop | identical | lost | 1.629 / 5.953, 1.640 / 5.893 (session 1) | 0.944 / 1.191, 0.951 / 1.225 | microbench slowest frames 3.43 to 3.47-3.49 ms, median 0.343 to 0.364 ms: the walk takes several steps per stored point, so eight extremes a step cost more than one pass over the points |
+| The bit planes cleared only on the rows painted since the last reset (same size) | identical | no gain, not kept | 1.611 / 5.991, 1.648 / 5.818 (session 2) | 0.928 / 1.164, 0.925 / 1.352 | microbench 3.44-3.46 to 3.44-3.46 ms, median 0.343 both: about 140 KB a call, never a real cost |
+| A three-row window in one load (each pixel's three vertical bits side by side, the 3x3 window one 16-bit read) | - | not built | | | bound from the measured phases: the window's three loads already run in parallel, so one load shortens a step's dependency chain by two or three ALU steps and saves about four instructions; the walks are 0.18 ms of a median 1080p frame (0.12 on the recording's full-search frames), so a 10-15% faster walk gains at most 0.02 ms. Painting three spread bits per pixel into three rows' streams costs 1.5-3x the paint (0.06 ms on those frames), so the paint alone eats the gain |
+
 ### Corner refinement, round 1 (2026-11-06)
 
 The stage is `CornerRefiner` (`crates/aruco/src/detect/corner_refine.rs`), run by the
