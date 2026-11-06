@@ -1375,7 +1375,6 @@ impl DecodeStages {
             &mut out.validated,
             &mut out.corners,
         )?;
-        drop_repeated_tags(out);
         self.refiner.apply_corners_into(
             CornerRefineCornersArgs {
                 frame,
@@ -1897,39 +1896,6 @@ impl<'a> TrackedDetectionsMut<'a> {
             corners: &mut output.corners.items,
             refined: &mut output.refined.items,
             rejected: &mut output.validated.rejected,
-        }
-    }
-}
-
-/// Drops the second of two kept detections of one tag (same id, centres
-/// within half a side) from `out` before refinement, keeping the copy with
-/// fewer corrected bits (the first on a tie). Two candidate quads of one
-/// tag can both decode: its outline twice, or on a blurred tag its outline
-/// and a smaller inner one, whose corners are off by a fraction of the
-/// tag. No allocation.
-fn drop_repeated_tags(out: &mut TrackedTagOutput) {
-    let kept = &mut out.validated.kept.items;
-    let corners = &mut out.corners.items;
-    let mut k = 1;
-    while k < kept.len().min(corners.len()) {
-        let c = quad_centre(&corners[k].corners);
-        let side = quad_side(&corners[k].corners);
-        let twin = (0..k).find(|&j| {
-            let o = quad_centre(&corners[j].corners);
-            kept[j].id == kept[k].id
-                && ((o.0 - c.0).powi(2) + (o.1 - c.1).powi(2)).sqrt()
-                    < 0.5 * side.max(quad_side(&corners[j].corners))
-        });
-        match twin {
-            Some(j) => {
-                if kept[k].hamming_distance < kept[j].hamming_distance {
-                    kept[j] = kept[k];
-                    corners[j] = corners[k];
-                }
-                kept.remove(k);
-                corners.remove(k);
-            }
-            None => k += 1,
         }
     }
 }

@@ -26,7 +26,7 @@ use super::decode_quad::grid::{
 use crate::dictionary::packed_marker_bytes;
 use crate::{
     ArucoDetection2d, ArucoDetections, ArucoDictionary, ArucoQuad, EidosResult, PointF,
-    RefinedCorners,
+    RefinedCorners, RefinedQuad,
 };
 use eidos_core::FrameLease;
 
@@ -202,8 +202,13 @@ impl MarkerValidator {
 
     /// [`Self::apply_into`] sampling each detection's grid at its sub-pixel
     /// corners; the geometric gates read the detection's (rounded) quad.
-    /// `kept_corners.items[k]` are the corners of `out.kept.items[k]`. No
-    /// heap allocation once the outputs have grown.
+    /// `kept_corners.items[k]` are the corners of `out.kept.items[k]`. Of
+    /// two kept detections of one tag (same id, centres within half a side)
+    /// only the one with fewer corrected bits stays (the first on a tie):
+    /// two candidate quads of one tag can both decode, its outline twice or,
+    /// on a blurred tag, its outline and a smaller inner one, whose corners
+    /// are off by a fraction of the tag. No heap allocation once the outputs
+    /// have grown.
     pub fn apply_subpixel_into(
         &mut self,
         args: MarkerValidateSubpixelArgs<'_>,
@@ -255,7 +260,52 @@ impl MarkerValidator {
                 }),
             }
         }
+        drop_repeated_tags(&mut out.kept.items, &mut kept_corners.items);
         Ok(())
+    }
+}
+
+/// Drops the second of two detections of one tag (same id, centres within
+/// half a side), keeping the copy with fewer corrected bits (the first on a
+/// tie) in the first one's place; `corners[k]` belong to `kept[k]`. No
+/// allocation.
+fn drop_repeated_tags(kept: &mut Vec<ArucoDetection2d>, corners: &mut Vec<RefinedQuad>) {
+    fn centre(c: &[PointF; 4]) -> (f32, f32) {
+        (
+            c.iter().map(|p| p.x).sum::<f32>() * 0.25,
+            c.iter().map(|p| p.y).sum::<f32>() * 0.25,
+        )
+    }
+    fn side(c: &[PointF; 4]) -> f32 {
+        (0..4)
+            .map(|k| {
+                let (a, b) = (c[k], c[(k + 1) % 4]);
+                ((a.x - b.x).powi(2) + (a.y - b.y).powi(2)).sqrt()
+            })
+            .sum::<f32>()
+            * 0.25
+    }
+    let mut k = 1;
+    while k < kept.len().min(corners.len()) {
+        let c = centre(&corners[k].corners);
+        let s = side(&corners[k].corners);
+        let twin = (0..k).find(|&j| {
+            let o = centre(&corners[j].corners);
+            kept[j].id == kept[k].id
+                && ((o.0 - c.0).powi(2) + (o.1 - c.1).powi(2)).sqrt()
+                    < 0.5 * s.max(side(&corners[j].corners))
+        });
+        match twin {
+            Some(j) => {
+                if kept[k].hamming_distance < kept[j].hamming_distance {
+                    kept[j] = kept[k];
+                    corners[j] = corners[k];
+                }
+                kept.remove(k);
+                corners.remove(k);
+            }
+            None => k += 1,
+        }
     }
 }
 
