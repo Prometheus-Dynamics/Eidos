@@ -64,6 +64,11 @@ frames p50 / p99 0.554 / 1.054 ms, the 304 full-search frames p50 / p99 0.874 / 
 300 corpus 1920x1080 frames, full: p50 / p99 1.259 / 5.295. The detections are unchanged.
 See Rounds, "Full search front half, round 5".
 
+Accuracy is from that run too. On dev with the perspective retry and the 12 px hull fallback
+(Rounds, recall 4 and quad pyramid round 5), desktop dumps give Eidos tracked a 12-start
+median of 3677.5 sightings (3652-3710) with 3604 of 3790 consensus tags found, Eidos full
+3626, the corpus 99.44% with 0 wrong IDs, and real stills 8741 / 15179 / 17175.
+
 In plain terms:
 
 - **On stills, NAPA beats Eidos on speed and accuracy.** Its full search is about 2-2.5x
@@ -1565,6 +1570,59 @@ at 10 seeds (gate v2 against RCB) give `all` 3.01, `off400` 3.44, `off1200` 3.18
 reference tag: in the base, 43% of each refit's variables are unreached (with the retry 62%),
 because keyframes that share no tag with that component are joined only by the camera motion,
 which the refit does not see. Relative keyframe links from the live odometry are being added.
+
+### Quad pyramid, round 5: the 12 px fill-checked hull fallback, landed (2026-11-06)
+
+Round 3's fill-checked arm from 12 px is now the trace route's default
+(`hull_fallback_min_side` 12; from 12 to 15 px the re-fitted quad is kept only when the
+contour encloses at least 88% of it). It is judged over the 12 sweep starts (round 4) and on
+detector metrics only.
+
+| Gate (x86 unless noted) | Dev | Fill from 12 px |
+| --- | ---: | ---: |
+| NAPA corpus found, wrong IDs | 96.16%, 0 | 96.16%, 0 |
+| Real stills found, 640 / 720 / 1080 | 7735 / 14626 / 16991 | 7764 / 14646 / 17000 |
+| Real-still wrong IDs | 4 / 4 / 9 | 4 / 4 / 9 |
+| Corpus corner error, median / p95 (px) | 0.0296 / 0.3347 | 0.0296 / 0.3347 |
+| Synth room corners (600 frames, tracked, 1641 scored), median / p95 (px) | 0.2720 / 0.6901 | 0.2720 / 0.6901 (same dump) |
+| Recording tracked, 12-start median / mean | 3615 / 3617.8 | 3633.5 / 3630.7 |
+| Recording tracked, worst / best start | 3590 / 3651 | 3597 / 3652 |
+| Recording consensus, 12-start median / worst | 3548 / 3528 | 3569 / 3535 |
+| Instructions: 1080p corpus / recording per frame / 20-frame tail | 13.39 M / 3.43 M / 32.56 M per frame | +0.6% / -0.6% / +0.6% |
+| CM5 1080p p50 / p99 (ms; paired median diff) | 1.512 / 5.42 | 1.510 / 5.52 (+0.017 / +0.07) |
+| CM5 recording tracked p50 / p99 (ms; paired median diff) | 0.532 / 0.972 | 0.526 / 0.981 (-0.006 / +0.006) |
+| CM5 recording full-search frames p50 (ms) | 0.852 | 0.849 |
+
+CM5 is one A76 core on image dev.934, 6 alternating rounds, per-frame minimum over the
+rounds; the 1080p p99 moves by up to 0.38 ms between rounds. A unit test covers a 15 px
+marker outline whose Douglas-Peucker leaves 5 to 7 vertices: kept from 12 px and not from
+16, while a blob of the same size filling less than 88% is turned away and its 2x copy
+(above 16 px) is still re-fitted.
+
+On top of the perspective retry (recall 4, dev f0030ee8), the same change, x86 (retry base
+then with the fallback): corpus 99.44%, 0 wrong IDs, both; real stills 8707 / 15159 / 17166
+to 8741 / 15179 / 17175, wrong IDs 4 / 5 / 9 both; corpus corners 0.0293 / 0.3279 px both;
+instructions +0.76% on the 1080p corpus, -0.1% on the recording. Recording tracked per sweep
+start, against the retry base at the same start (lost and gained are frame-and-id
+sightings):
+
+| Start | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Retry base | 3672 | 3706 | 3687 | 3689 | 3693 | 3693 | 3682 | 3695 | 3682 | 3658 | 3669 | 3702 |
+| With the fallback | 3662 | 3710 | 3676 | 3681 | 3679 | 3701 | 3688 | 3663 | 3663 | 3652 | 3659 | 3706 |
+| Lost | 18 | 0 | 22 | 17 | 18 | 0 | 2 | 44 | 31 | 16 | 18 | 0 |
+| Gained | 8 | 4 | 11 | 9 | 4 | 8 | 8 | 12 | 12 | 10 | 8 | 4 |
+
+The median falls 3688 to 3677.5 (-0.3%). Against the phase null, the base against itself at
+two different starts: the recall lane's 132 pairs lose a median of 12 sightings, p95 55, max
+63; recomputed on the retry base, 13, p95 38, max 50, net p5 / p95 -33 / +33, and the
+12-start median difference moves -7.5 to +7.5 between start shifts. Every start's loss is
+within the first null and under the second's max (start 7 is over its p95). The losses are
+the same entering-tag runs at every losing start: tags 2 and 11 at frames 1172 to 1185, tags
+15 and 16 at 396 to 440, tag 16 at 1932 to 1934 (and tag 5 at 20 to 62 at start 7). That is
+the sweep's pickup latency, not a misread quad, to be fixed by the pickup work.
+
+Landed.
 
 ## Notes
 

@@ -154,10 +154,10 @@ pub struct TrackedDetectConfig {
     )]
     pub solid_max_side: u32,
     #[port(
-        default = 16,
+        default = 12,
         min = 0,
         max = 65535,
-        description = "Contours from this bounding-box side on that Douglas-Peucker leaves with 5 to 8 vertices are retried on the hull of those vertices; 0 turns it off.",
+        description = "Contours from this bounding-box side on that Douglas-Peucker leaves with 5 to 8 vertices are retried on the hull of those vertices (below 16 px only when the contour encloses at least 88% of that quad); 0 turns it off.",
         label = "Hull fallback from side",
         unit = "px",
         group = "Candidate quads",

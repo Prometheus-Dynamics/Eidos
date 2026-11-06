@@ -252,10 +252,48 @@ fn hull_quad_into(
     scratch.input_hull_quad = quad;
 }
 
-/// Whether the hull fallback runs for a contour with `measurement`: its
-/// larger bounding-box side reaches `min_side` (0 turns it off).
-fn hull_fallback_applies(min_side: u32, measurement: ContourMeasurement) -> bool {
-    min_side > 0 && measurement.bounds.width.max(measurement.bounds.height) >= min_side
+/// Contours whose larger bounding-box side is below this keep a hull
+/// fallback quad only when they fill [`SMALL_HULL_QUAD_MIN_FILL`] of it.
+/// Below this size a marker's traced outline steps at pixel scale, so
+/// Douglas-Peucker keeps five to eight vertices on a clean marker as well as
+/// on a texture blob, and the fill tells the two apart.
+pub(crate) const SMALL_HULL_FALLBACK_SIDE: u32 = 16;
+
+/// The least share of its hull fallback quad a small contour
+/// ([`SMALL_HULL_FALLBACK_SIDE`]) must enclose.
+pub(crate) const SMALL_HULL_QUAD_MIN_FILL: f32 = 0.88;
+
+/// How the hull fallback treats one contour.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HullFallback {
+    /// Below `min_side` (or `min_side` 0): no fallback.
+    Off,
+    /// The fallback quad stands as fitted.
+    On,
+    /// A small contour: the fallback quad stands when the contour fills
+    /// enough of it.
+    Filled,
+}
+
+/// The hull fallback for a contour with `measurement`: on when its larger
+/// bounding-box side reaches `min_side` (0 turns it off), with the fill check
+/// below [`SMALL_HULL_FALLBACK_SIDE`].
+fn hull_fallback_for(min_side: u32, measurement: ContourMeasurement) -> HullFallback {
+    let side = measurement.bounds.width.max(measurement.bounds.height);
+    if min_side == 0 || side < min_side {
+        HullFallback::Off
+    } else if side < SMALL_HULL_FALLBACK_SIDE {
+        HullFallback::Filled
+    } else {
+        HullFallback::On
+    }
+}
+
+/// Whether `contour` encloses less than [`SMALL_HULL_QUAD_MIN_FILL`] of
+/// `quad`.
+fn fills_too_little(contour: &[PointI], quad: &[PointI]) -> bool {
+    let enclosed = signed_area2(contour).unsigned_abs() as f32 * 0.5;
+    enclosed < SMALL_HULL_QUAD_MIN_FILL * polygon_area(quad)
 }
 
 fn signed_area2(points: &[PointI]) -> i64 {
@@ -278,13 +316,14 @@ pub fn approximate_quad_douglas_peucker(
     config: DouglasPeuckerConfig,
     scratch: &mut DouglasPeuckerQuadScratch,
 ) -> Option<QuadCandidate> {
-    approximate_quad_douglas_peucker_with_rejection(contour, config, false, scratch).candidate
+    approximate_quad_douglas_peucker_with_rejection(contour, config, HullFallback::Off, scratch)
+        .candidate
 }
 
 fn approximate_quad_douglas_peucker_with_rejection(
     contour: &Contour,
     config: DouglasPeuckerConfig,
-    hull_fallback: bool,
+    hull_fallback: HullFallback,
     scratch: &mut DouglasPeuckerQuadScratch,
 ) -> QuadExtraction {
     approximate_quad_douglas_peucker_timed(
@@ -302,7 +341,7 @@ fn approximate_quad_douglas_peucker_with_rejection(
 fn approximate_quad_douglas_peucker_timed<C: eidos_core::stage_timing::StageLap>(
     contour: &Contour,
     config: DouglasPeuckerConfig,
-    hull_fallback: bool,
+    hull_fallback: HullFallback,
     scratch: &mut DouglasPeuckerQuadScratch,
     clock: &mut C,
     phases: &mut crate::RunQuadsSubstageNs,
@@ -320,8 +359,14 @@ fn approximate_quad_douglas_peucker_timed<C: eidos_core::stage_timing::StageLap>
         &mut scratch.work,
     );
     clock.lap(&mut phases.douglas_peucker);
-    if hull_fallback && (5..=8).contains(&scratch.output.len()) {
+    if hull_fallback != HullFallback::Off && (5..=8).contains(&scratch.output.len()) {
         hull_quad_into(contour, config, scratch);
+        if hull_fallback == HullFallback::Filled
+            && scratch.output.len() == 4
+            && fills_too_little(&contour.points, &scratch.output)
+        {
+            scratch.output.clear();
+        }
         clock.lap(&mut phases.hull_fallback);
     }
     if scratch.output.len() != 4 {
@@ -409,7 +454,7 @@ impl ContourQuadExtractor {
                 approximate_quad_douglas_peucker_with_rejection(
                     contour,
                     config,
-                    hull_fallback_applies(self.config.hull_fallback_min_side, measurement),
+                    hull_fallback_for(self.config.hull_fallback_min_side, measurement),
                     &mut self.approximation_scratch,
                 )
                 .candidate
@@ -476,7 +521,7 @@ impl ContourQuadExtractor {
             approximate_quad_douglas_peucker_timed(
                 contour,
                 config,
-                hull_fallback_applies(self.config.hull_fallback_min_side, measurement),
+                hull_fallback_for(self.config.hull_fallback_min_side, measurement),
                 &mut self.approximation_scratch,
                 clock,
                 phases,
@@ -506,7 +551,7 @@ impl ContourQuadExtractor {
             approximate_quad_douglas_peucker_with_rejection(
                 contour,
                 config,
-                hull_fallback_applies(self.config.hull_fallback_min_side, measurement),
+                hull_fallback_for(self.config.hull_fallback_min_side, measurement),
                 &mut self.approximation_scratch,
             )
             .candidate
@@ -558,7 +603,7 @@ impl ContourQuadExtractor {
                 let extraction = approximate_quad_douglas_peucker_with_rejection(
                     contour,
                     config,
-                    hull_fallback_applies(self.config.hull_fallback_min_side, measurement),
+                    hull_fallback_for(self.config.hull_fallback_min_side, measurement),
                     &mut self.approximation_scratch,
                 );
                 if extraction.candidate.is_none() {

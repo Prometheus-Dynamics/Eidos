@@ -879,3 +879,88 @@ fn hull_fallback_recovers_a_quad_with_a_notched_side() {
         );
     }
 }
+
+/// A 15x15 px square outline whose top side dips `depth` px over
+/// `half_width` px either side of its middle.
+fn small_dipped_square(depth: i32, half_width: i32) -> Contours {
+    let mut points = Vec::new();
+    for x in 0..14 {
+        let dip = (depth * (half_width - (x - 7i32).abs())).max(0) / half_width;
+        points.push(PointI { x, y: dip });
+    }
+    for y in 0..14 {
+        points.push(PointI { x: 14, y });
+    }
+    for x in (1..=14).rev() {
+        points.push(PointI { x, y: 14 });
+    }
+    for y in (1..=14).rev() {
+        points.push(PointI { x: 0, y });
+    }
+    Contours {
+        items: vec![Contour { points }],
+    }
+}
+
+#[test]
+fn hull_fallback_keeps_a_small_marker_and_turns_away_a_small_blob() {
+    let douglas_peucker = DouglasPeuckerConfig {
+        epsilon: 0.0,
+        closed: true,
+        epsilon_policy: DouglasPeuckerEpsilonPolicy::PerimeterFraction {
+            fraction: 0.05,
+            min: 1.0,
+        },
+    };
+    let config = |hull_fallback_min_side| ContourQuadExtractionConfig {
+        min_width: 4,
+        min_height: 4,
+        min_points: 4,
+        douglas_peucker: Some(douglas_peucker),
+        hull_fallback_min_side,
+    };
+    // A small marker whose outline is bent 4 px on one side (blur, a
+    // pixel-scale step): Douglas-Peucker keeps five to seven vertices.
+    let marker = small_dipped_square(4, 4);
+    let mut vertices = Vec::new();
+    approximate_contour_douglas_peucker_into(
+        &marker.items[0].points,
+        douglas_peucker,
+        &mut vertices,
+    );
+    assert!((5..=7).contains(&vertices.len()), "{vertices:?}");
+    // From 16 px on only: no quad at 15 px.
+    let mut large_only = ContourQuadExtractor::new(config(16));
+    assert!(large_only.apply(&marker).0.items.is_empty());
+    // From 12 px: the four corners, the contour filling over 88% of them.
+    let mut fallback = ContourQuadExtractor::new(config(12));
+    let (candidates, report) = fallback.apply(&marker);
+    assert_eq!(report.accepted_count, 1);
+    for corner in candidates.items[0].quad.corners {
+        let near = |v: f32, a: f32| (v - a).abs() <= 1.0;
+        assert!(
+            (near(corner.x, 0.0) || near(corner.x, 14.0))
+                && (near(corner.y, 0.0) || near(corner.y, 14.0)),
+            "{:?}",
+            candidates.items[0].quad.corners
+        );
+    }
+    // A blob of the same size cut 9 px deep fills about 72% of its hull
+    // quad: turned away below 16 px, kept from 16 px on.
+    let blob = small_dipped_square(9, 6);
+    assert!(fallback.apply(&blob).0.items.is_empty());
+    let mut any_size = ContourQuadExtractor::new(config(12));
+    let scaled = Contours {
+        items: vec![Contour {
+            points: blob.items[0]
+                .points
+                .iter()
+                .map(|p| PointI {
+                    x: p.x * 2,
+                    y: p.y * 2,
+                })
+                .collect(),
+        }],
+    };
+    assert_eq!(any_size.apply(&scaled).1.accepted_count, 1);
+}

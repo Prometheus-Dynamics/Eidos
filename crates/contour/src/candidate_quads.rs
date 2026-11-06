@@ -60,8 +60,9 @@ pub struct ContourCandidateQuadFinderConfig {
     /// Douglas-Peucker leaves with five to eight vertices, are tried again on
     /// the convex hull of those vertices
     /// (`ContourQuadExtractionConfig::hull_fallback_min_side`): markers whose
-    /// outline touches clutter keep their quad. 0 turns it off.
-    #[param(default = 16, range(0, 65535))]
+    /// outline touches clutter keep their quad; below 16 px only a contour
+    /// enclosing at least 88% of its hull quad keeps it. 0 turns it off.
+    #[param(default = 12, range(0, 65535))]
     pub dp_hull_fallback_min_side: u32,
 }
 
@@ -77,7 +78,7 @@ impl Default for ContourCandidateQuadFinderConfig {
             preserve_contour_points: false,
             solid_max_side: 12,
             min_side: 0,
-            dp_hull_fallback_min_side: 16,
+            dp_hull_fallback_min_side: 12,
         }
     }
 }

@@ -6011,7 +6011,10 @@ pub struct ContourQuadExtractionConfig {
     /// larger bounding-box side reaches this, approximate the convex hull of
     /// those vertices with the same tolerance and keep a convex four-point
     /// result (in the contour's winding): a quad whose outline touches
-    /// clutter on one side keeps its four hull corners. 0 turns it off.
+    /// clutter on one side keeps its four hull corners. Below 16 px a
+    /// contour keeps that quad only when it encloses at least 88% of it
+    /// (small markers' outlines step at pixel scale; texture blobs fill
+    /// their hull less). 0 turns it off.
     pub hull_fallback_min_side: u32,
 }
 
