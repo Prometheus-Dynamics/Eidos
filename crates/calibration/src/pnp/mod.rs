@@ -592,8 +592,11 @@ pub struct PoseCovarianceScratch {
     /// Per point: its robust weight, its camera-frame point, the pixel
     /// Jacobian with respect to the pose increments (2 x 6, as
     /// `normal_equations`) and with respect to the object point (2 x 3).
-    terms: Vec<(f64, Point3, [[f64; 6]; 2], [[f64; 3]; 2])>,
+    terms: Vec<CovarianceTerm>,
 }
+
+/// One point's term of [`PoseCovarianceScratch`].
+type CovarianceTerm = (f64, Point3, [[f64; 6]; 2], [[f64; 3]; 2]);
 
 /// [`refine_pose_covariance_with`] in `scratch`'s storage.
 pub fn refine_pose_covariance_into(

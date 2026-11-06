@@ -424,7 +424,7 @@ struct RigWork {
     /// A view's undistorted points and plane pairs (see
     /// `initial_view_poses`).
     normalized: Vec<[f64; 2]>,
-    plane_pairs: Vec<([f64; 2], [f64; 2])>,
+    plane_pairs: Vec<PlanePair>,
 }
 
 /// [`calibrate_rig`] started from an earlier solution `start` instead of
@@ -757,12 +757,12 @@ fn solve_rig_into(
             #[cfg(not(test))]
             let walk = &related[related_ptr[variable]..related_ptr[variable + 1]];
             let views_of = || walk.iter().map(|&u| &used[u]);
-            let candidates = views_of().filter_map(|view| candidate_pose(view, variable, &poses));
+            let candidates = views_of().filter_map(|view| candidate_pose(view, variable, poses));
             let best = best_candidate(candidates, |candidate| {
                 views_of()
                     .filter_map(|view| {
                         let camera_from_target =
-                            chain_pose(view, &poses, Some((variable, candidate)))?;
+                            chain_pose(view, poses, Some((variable, candidate)))?;
                         let v = &views[view.index];
                         Some(view_cost(v, &cameras[v.camera], &camera_from_target))
                     })
@@ -990,13 +990,14 @@ fn solve_rig_into(
         }
     }
     out.camera_rms.clear();
-    out.camera_rms.extend(camera_sums.iter().map(|&(sum, count)| {
-        if count == 0 {
-            0.0
-        } else {
-            (sum / count as f64).sqrt()
-        }
-    }));
+    out.camera_rms
+        .extend(camera_sums.iter().map(|&(sum, count)| {
+            if count == 0 {
+                0.0
+            } else {
+                (sum / count as f64).sqrt()
+            }
+        }));
     out.rms = (total.0 / total.1.max(1) as f64).sqrt();
     out.used_views = used.len();
     out.rejected_points = rejected.iter().filter(|rejected| **rejected).count();
@@ -1512,7 +1513,12 @@ impl RigProblem<'_> {
 
     /// Levenberg-Marquardt from `state`; returns the accepted steps and
     /// whether it converged.
-    fn solve(&self, state: &mut RigState, max_iterations: u32, work: &mut SolveWork) -> (u32, bool) {
+    fn solve(
+        &self,
+        state: &mut RigState,
+        max_iterations: u32,
+        work: &mut SolveWork,
+    ) -> (u32, bool) {
         #[cfg(test)]
         if DENSE_REFERENCE.with(|dense| dense.get()) {
             return self.solve_dense(state, max_iterations);
@@ -2154,11 +2160,14 @@ fn lens_count(lens_model: LensModel) -> usize {
 /// Starting target poses in the camera from one view: a homography of the
 /// points' best plane, and the DLT for a non-planar target, on the
 /// undistorted normalised points.
+/// An object point in its plane's frame and its undistorted image point.
+type PlanePair = ([f64; 2], [f64; 2]);
+
 fn initial_view_poses(
     object: &[Point3],
     image: &[PixelCoordinate],
     calibration: &CameraCalibration,
-    (normalized, pairs): (&mut Vec<[f64; 2]>, &mut Vec<([f64; 2], [f64; 2])>),
+    (normalized, pairs): (&mut Vec<[f64; 2]>, &mut Vec<PlanePair>),
 ) -> Option<[Option<Se3Transform>; 2]> {
     normalized.clear();
     for pixel in image {
@@ -2203,7 +2212,10 @@ fn initial_view_poses(
     let dlt = (flatness > 1e-8 * spread && object.len() >= 6)
         .then(|| dlt_pose(object, normalized, centroid, spread / n))
         .flatten();
-    Some([planar_pose(object, normalized, centroid, normal, pairs), dlt])
+    Some([
+        planar_pose(object, normalized, centroid, normal, pairs),
+        dlt,
+    ])
 }
 
 /// The pose of a planar target: a homography from the plane's own 2D frame.
@@ -2212,7 +2224,7 @@ fn planar_pose(
     normalized: &[[f64; 2]],
     centroid: [f64; 3],
     normal: [f64; 3],
-    pairs: &mut Vec<([f64; 2], [f64; 2])>,
+    pairs: &mut Vec<PlanePair>,
 ) -> Option<Se3Transform> {
     // Plane frame: z along the normal, x along the axis least aligned with it.
     let mut axis = [0.0; 3];
@@ -2251,21 +2263,20 @@ fn planar_pose(
         },
     };
     pairs.clear();
-    pairs.extend(object.iter().zip(normalized)
-        .map(|(point, image)| {
-            let d = [
-                point.x - centroid[0],
-                point.y - centroid[1],
-                point.z - centroid[2],
-            ];
-            (
-                [
-                    d[0] * ex[0] + d[1] * ex[1] + d[2] * ex[2],
-                    d[0] * ey[0] + d[1] * ey[1] + d[2] * ey[2],
-                ],
-                *image,
-            )
-        }));
+    pairs.extend(object.iter().zip(normalized).map(|(point, image)| {
+        let d = [
+            point.x - centroid[0],
+            point.y - centroid[1],
+            point.z - centroid[2],
+        ];
+        (
+            [
+                d[0] * ex[0] + d[1] * ex[1] + d[2] * ex[2],
+                d[0] * ey[0] + d[1] * ey[1] + d[2] * ey[2],
+            ],
+            *image,
+        )
+    }));
     let h = dlt_homography(pairs)?;
     let pose = initial_pose(&h, &[1.0, 1.0, 0.0, 0.0]).ok()?;
     let camera_from_plane = Se3Transform {

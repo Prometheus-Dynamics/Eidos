@@ -1173,7 +1173,7 @@ fn lk_pass(
         });
         match (probe.as_mut(), end) {
             (Some(found), _) => found.push(end),
-            (None, Some(p)) => tracks[i].obs.push(Obs::new(frame, p)),
+            (None, Some(p)) => spares.push_obs(&mut tracks[i].obs, Obs::new(frame, p)),
             (None, None) => {
                 tracks[i].alive = false;
                 spares.drop_patch(&mut tracks[i].patch);
@@ -1730,6 +1730,8 @@ struct Track {
 #[derive(Default)]
 struct TrackSpares {
     obs: Vec<Vec<Obs>>,
+    // Boxes, so a spare moves into a track's `Option<Box<_>>` as it is.
+    #[allow(clippy::vec_box)]
     patches: Vec<Box<guided::RefPatch>>,
 }
 
@@ -1777,6 +1779,29 @@ impl TrackSpares {
             }
             (_, None) => self.drop_patch(slot),
         }
+    }
+
+    /// Appends `o` to a track's sightings. A full list moves into the
+    /// largest spare list that holds more (the full one becomes a spare),
+    /// so long tracks take the storage of retired ones and regrow only when
+    /// no spare is larger.
+    fn push_obs(&mut self, obs: &mut Vec<Obs>, o: Obs) {
+        if obs.len() == obs.capacity()
+            && let Some((k, _)) = self
+                .obs
+                .iter()
+                .enumerate()
+                .map(|(k, spare)| (k, spare.capacity()))
+                .filter(|&(_, capacity)| capacity > obs.len())
+                .max_by_key(|&(k, capacity)| (capacity, std::cmp::Reverse(k)))
+        {
+            let mut larger = self.obs.swap_remove(k);
+            larger.clear();
+            larger.extend_from_slice(obs);
+            std::mem::swap(obs, &mut larger);
+            self.obs.push(larger);
+        }
+        obs.push(o);
     }
 
     /// Keeps a pruned track's storage.
@@ -2991,6 +3016,8 @@ struct MapState {
     ba_points: Vec<Option<LandmarkId>>,
     window_scratch: WindowScratch,
     /// Boxes of commits already run, for the next commits.
+    // Boxes, so a spare moves into a commit job as it is.
+    #[allow(clippy::vec_box)]
     spare_committed: Vec<Box<Committed>>,
     /// `bound_history`'s first posed sightings of the tracks.
     first_seen: Vec<usize>,
@@ -3791,13 +3818,16 @@ impl LiveMapper {
                             })
                         });
                     match found {
-                        Some(a) => t.obs.push(Obs::new(
-                            frame,
-                            PixelCoordinate {
-                                u: f64::from(a.x),
-                                v: f64::from(a.y),
-                            },
-                        )),
+                        Some(a) => spares.push_obs(
+                            &mut t.obs,
+                            Obs::new(
+                                frame,
+                                PixelCoordinate {
+                                    u: f64::from(a.x),
+                                    v: f64::from(a.y),
+                                },
+                            ),
+                        ),
                         None => {
                             t.alive = false;
                             spares.drop_patch(&mut t.patch);
