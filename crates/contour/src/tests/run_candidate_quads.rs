@@ -119,6 +119,7 @@ fn run_outer_contours_match_mask_suzuki_external_contours() {
             min_width: 0,
             min_height: 0,
             solid_max_side: 0,
+            min_side: 0,
         };
         for case in 0..1500 {
             let width = 1 + rng.below(40) as usize;
@@ -232,6 +233,7 @@ fn rvv_run_quad_tracer_matches_scalar_exactly() {
                 min_width: 2,
                 min_height: 2,
                 solid_max_side: 0,
+                min_side: 0,
             };
             for case in 0..300 {
                 let width = 1 + rng.below(300) as usize;
@@ -277,4 +279,40 @@ fn rvv_run_quad_tracer_matches_scalar_exactly() {
             }
         },
     );
+}
+
+/// `min_side` drops a component whose larger box side is under it, and
+/// keeps the rest as they are.
+#[test]
+fn run_candidate_quads_min_side_drops_small_components() {
+    let (width, height) = (24usize, 12usize);
+    let mut data = vec![0u8; width * height];
+    // A 5x5 ring at (1, 1) and a 6x6 ring at (10, 2).
+    for (x0, y0, side) in [(1usize, 1usize, 5usize), (10, 2, 6)] {
+        for y in y0..y0 + side {
+            for x in x0..x0 + side {
+                let edge = x == x0 || y == y0 || x == x0 + side - 1 || y == y0 + side - 1;
+                data[y * width + x] = if edge { 255 } else { 0 };
+            }
+        }
+    }
+    let mask = mask_from_bytes(&data, width, height, 0);
+    let mut runs = CompactRunImage::default();
+    runs.rebuild_from_mask(&mask).expect("runs");
+    let quads_with = |min_side: u32| {
+        let mut finder = ContourCandidateQuadFinder::new(ContourCandidateQuadFinderConfig {
+            min_side,
+            ..ContourCandidateQuadFinderConfig::default()
+        });
+        let mut quads = Vec::new();
+        finder
+            .apply_runs_quads_into(&runs, &mut quads)
+            .expect("run quads");
+        quads
+    };
+    let all = quads_with(0);
+    assert_eq!(all.len(), 2);
+    assert_eq!(quads_with(5), all);
+    assert_eq!(quads_with(6), all[1..]);
+    assert!(quads_with(7).is_empty());
 }

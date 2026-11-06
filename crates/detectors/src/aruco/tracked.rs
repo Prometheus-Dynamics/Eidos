@@ -407,13 +407,28 @@ pub struct TrackedTagDetector {
     fine: Option<FineSearch>,
 }
 
+/// Smallest larger bounding-box side, in level pixels, of a component the
+/// level search traces (`CandidateQuadFinderConfig::min_side`): 6 on the
+/// half level is a 12 px component in the frame. Textured frames have
+/// thousands of small blobs that never decode; skipping the ones under this
+/// size takes them out of tracing, Douglas-Peucker and decode.
+/// Measured on the comparison corpus (all sizes and the range set), its
+/// real-image sets and the recording: no detection changes at 6; at 7 four
+/// tags of the 640x480 real set are lost. The coarse and full-resolution
+/// searches keep every component.
+const LEVEL_MIN_COMPONENT_SIDE: u32 = 6;
+
 impl TrackedTagDetector {
     pub fn new(stages: TrackedTagStages, config: TrackedTagConfig) -> Self {
         let max_tracks = config.tracking.max_tracks;
         let mut window_mask = stages.mask;
         window_mask.adaptive.offset = config.window_threshold_offset;
+        let level_quads = CandidateQuadFinderConfig {
+            min_side: stages.quads.min_side.max(LEVEL_MIN_COMPONENT_SIDE),
+            ..stages.quads
+        };
         Self {
-            search: TrackWindowSearch::new(stages.mask, window_mask, stages.quads, max_tracks),
+            search: TrackWindowSearch::new(stages.mask, window_mask, level_quads, max_tracks),
             full_window_pass: config.full_window_pass,
             window_only_margin: config.window_only_margin,
             stages: DecodeStages {

@@ -50,6 +50,12 @@ pub struct ContourCandidateQuadFinderConfig {
     /// two thirds of the traced contours and none of the markers.
     #[param(default = 12, range(0, 65535))]
     pub solid_max_side: u32,
+    /// Run route only: a foreground component whose larger bounding-box
+    /// side is below this many pixels is not traced (0 or anything up to
+    /// `min_width`/`min_height` changes nothing). Not a catalog parameter;
+    /// the tracked detector sets it for its search level.
+    #[param(skip = 0)]
+    pub min_side: u32,
     /// Contours whose larger bounding-box side reaches this, and which
     /// Douglas-Peucker leaves with five to eight vertices, are tried again on
     /// the convex hull of those vertices
@@ -70,6 +76,7 @@ impl Default for ContourCandidateQuadFinderConfig {
             douglas_peucker_min_x100: 100,
             preserve_contour_points: false,
             solid_max_side: 12,
+            min_side: 0,
             dp_hull_fallback_min_side: 16,
         }
     }
@@ -304,6 +311,7 @@ impl ContourCandidateQuadFinder {
                 min_width: config.min_width,
                 min_height: config.min_height,
                 solid_max_side: config.solid_max_side,
+                min_side: config.min_side,
             },
         };
         Self {

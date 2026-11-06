@@ -411,6 +411,49 @@ The repeat skip takes the coarse refine from p50 0.078 / p99 0.489 ms to 0 / 0.0
 set), the three real-image sets and the recording (full, search, tracked) on the desktop;
 the board's corpus and recording dumps are identical between base and the change.
 
+### Detector speed, round 2 (2026-11-06)
+
+Tools: a board profile with the A76's virtual counter read around each phase (a few cycles
+a read, so per-contour phases are no longer inflated as the `Instant` laps of round 1
+were), and a quad-stage microbench that replays the half and coarse run images of the 20
+slowest and the 100 median 1080p corpus frames through `apply_runs_quads_into` on CPU 3
+(stable to 0.5% between rounds, with a hash of every candidate). Per frame of the slowest
+2% (both levels): about 2700 contours of 16 chain points on average, 53.5k runs.
+
+| Phase, slowest 2% of 1080p frames | ms |
+| --- | ---: |
+| Run join (union-find) | 0.84 |
+| Bounds gate | 0.26 |
+| Gather and paint | 0.33 |
+| Border walks (emitted) | 0.77 |
+| Hole walks | 0.07 |
+| Extraction: perimeter 0.07, farthest pair 0.41, the two chains of Douglas-Peucker 0.76, the rest 0.22 | 1.46 |
+
+Counters (`daedalus-bench-counters`, microbench): extraction is 1253 cycles and 2649
+instructions a contour, 19 branch misses; the farthest pair alone 428 cycles (its eight
+extremes 200); the join 31 cycles and 67 instructions a run, 0.74 branch misses, 0.12 LLC
+misses.
+
+| Attempt | Output | Result | 1080p p50 / p99 | Other rows |
+| --- | --- | --- | ---: | --- |
+| Base (dev 2a159b40) | - | - | 1.667 / 6.353, 1.611 / 6.081 | 720p 0.881 / 2.826, 0.878 / 2.934; 640 0.417 / 0.987, 0.413 / 0.956; recording tracked 0.590 / 1.095, 0.596 / 1.101; recording full 1.210 / 1.729, 1.209 / 1.775 |
+| Smallest traced component on the half level: larger box side 6 px (12 px in the frame); coarse and full-resolution searches unchanged | identical on every input | **kept** | 1.613 / 5.909, 1.600 / 5.889 | 720p 0.877 / 2.576, 0.894 / 2.658; 640 0.411 / 0.894, 0.416 / 0.895; recording tracked 0.592 / 1.094, 0.594 / 1.084; recording full 1.207 / 1.635, 1.205 / 1.662. Slowest 2% of 1080p frames 6.32 to 5.67 ms (per-frame minimum of the runs); microbench quad stage of those frames 3.44 to 3.12 ms |
+| Same, 7 px | 4 tags lost on the 640x480 real set | dropped | | |
+| Same, 8 px | 35 frames lose a tag on the 640x480 real set, 4 on 1280x720 (corpus and recording unchanged) | dropped | | microbench 3.44 to 2.70 ms |
+| Same gate on the coarse level, 6 / 8 px | corpus found 6095 to 6092 / 6090 (of 6421 with the range set) | dropped | | |
+| Douglas-Peucker of the two chains with an explicit range stack, the wrapped chain read as two slices (no copy), and a plain scan for ranges under eight points | identical | lost | 1.636 / 6.039, 1.619 / 6.279 against 1.624 / 6.443, 1.608 / 6.009 | microbench 3.43 to 3.41 ms (-0.5%); slowest 2% 6.22 to 6.25 ms |
+| Farthest pair: the 28 extreme-pair distances as selects, the largest by reduction, the first pair reaching it from a bit mask | identical | lost | | microbench 3.43 to 3.46 ms; the pair alone 181 to 190 ns a contour |
+| Run join on dense set labels (one label per set; union-find, bounds and the gate on labels, so the gate reads its bounds front to back) | identical | lost | | microbench slowest frames 3.43 to 3.42 ms, median frames 0.342 to 0.346 ms |
+
+The kept gate: the half level's contours on the textured corpus frames are mostly small blobs
+(larger side 3 to 11 px), and a component whose larger side is under 6 px never became a
+detection on any input (corpus at all sizes and the range set, the three real sets, the
+recording in full, search and tracked modes; x86 and board dumps byte-identical to the base).
+It is set by the tracked detector for its search level only
+(`CandidateQuadFinderConfig::min_side`, 0 by default); the coarse pass keeps every size, as it
+recovers blurred small tags. The mapper consumes the same detections: live_map_replay outputs
+are identical to the base apart from timings for all five gate runs on seeds 0 and 3.
+
 ### Corner refinement, round 1 (2026-11-06)
 
 The stage is `CornerRefiner` (`crates/aruco/src/detect/corner_refine.rs`), run by the

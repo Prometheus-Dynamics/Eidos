@@ -33,8 +33,8 @@ const EAST: usize = 0;
 const WEST: usize = 4;
 const NO_DIRECTION: usize = usize::MAX;
 
-/// Gate applied before a component is traced: its bounding box, and with
-/// `solid_max_side` its holes.
+/// Gate applied before a component is traced: its bounding box (each side
+/// and the larger one), and with `solid_max_side` its holes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct RunComponentGate {
     pub(crate) min_width: u32,
@@ -42,6 +42,8 @@ pub(crate) struct RunComponentGate {
     /// When non-zero, a component without holes is traced only while its
     /// larger bounding-box side is below this.
     pub(crate) solid_max_side: u32,
+    /// Smallest larger bounding-box side of a traced component.
+    pub(crate) min_side: u32,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -289,7 +291,8 @@ where
         );
         let solid_too_large =
             (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
-        let traced = (box_width >= gate.min_width)
+        let traced = (box_width.max(box_height) >= gate.min_side)
+            & (box_width >= gate.min_width)
             & (box_height >= gate.min_height)
             & !(solid_too_large & !bounds.has_hole());
         report.components += 1;
@@ -489,6 +492,7 @@ where
         let solid_too_large =
             (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
         let traced = root
+            & (box_width.max(box_height) >= gate.min_side)
             & (box_width >= gate.min_width)
             & (box_height >= gate.min_height)
             & !(solid_too_large & !bounds.has_hole());
