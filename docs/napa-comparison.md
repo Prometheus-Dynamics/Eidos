@@ -469,6 +469,21 @@ frames".
 | The bit planes cleared only on the rows painted since the last reset (same size) | identical | no gain, not kept | 1.611 / 5.991, 1.648 / 5.818 (session 2) | 0.928 / 1.164, 0.925 / 1.352 | microbench 3.44-3.46 to 3.44-3.46 ms, median 0.343 both: about 140 KB a call, never a real cost |
 | A three-row window in one load (each pixel's three vertical bits side by side, the 3x3 window one 16-bit read) | - | not built | | | bound from the measured phases: the window's three loads already run in parallel, so one load shortens a step's dependency chain by two or three ALU steps and saves about four instructions; the walks are 0.18 ms of a median 1080p frame (0.12 on the recording's full-search frames), so a 10-15% faster walk gains at most 0.02 ms. Painting three spread bits per pixel into three rows' streams costs 1.5-3x the paint (0.06 ms on those frames), so the paint alone eats the gain |
 
+Board image dev.934 from here (Raze #1 was updated mid-round; base rerun in the same session,
+not comparable with the dev.931 rows above).
+
+| Attempt (dev.934) | Output | Result | 1080p p50 / p99 | Tracked, full-search frames p50 / p99 | Other rows |
+| --- | --- | --- | ---: | ---: | --- |
+| Base (dev 8d4efdb4) | - | - | 1.608 / 6.097, 1.603 / 6.053 | 0.928 / 1.368, 0.929 / 1.279 | microbench slowest frames 3.45 ms, median 0.343 ms |
+| Run join with fewer branches: the touching range in the row above moved by two branch-free steps each (a loop for longer moves), no-touch and touch cases as selects into one bounds update (root lookup always run, every run writes a root slot), the merge loop only for two or more touching runs | identical | lost | 1.669 / 6.239, 1.652 / 6.218 | 0.978 / 1.324, 0.988 / 1.388 | microbench 3.45 to 3.84-3.86 ms, median 0.343 to 0.390 ms: the join's branches predict better than their cost suggested (0.74 misses a run), and the always-run root lookup and stores cost more than the misses |
+
+Exact rejects before extraction (asked for the recording's full-search frames): none. On those
+frames 26% of the traced contours become candidates; the quad test has no area, perimeter or
+point-count rule of its own (a convex, non-degenerate four-point approximation is a candidate),
+and the accepted ones span 5 to 1315 points and area / perimeter² down to 0.0004, so no such
+threshold is exact. 35% of the rejects end at a two- or three-point approximation after one
+split scan; an early stop once a contour cannot be a quad lost in round 1.
+
 ### Corner refinement, round 1 (2026-11-06)
 
 The stage is `CornerRefiner` (`crates/aruco/src/detect/corner_refine.rs`), run by the
