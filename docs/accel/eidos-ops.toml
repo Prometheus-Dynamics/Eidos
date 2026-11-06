@@ -2117,13 +2117,13 @@ ops = ["geometry.resize_nearest", "geometry.resize_linear", "geometry.resize_are
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp", "daedalus-rga"]
-reason = "PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5); the RGA downscale on RK35xx; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
+reason = "PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5; the 5x5 filter is exact at unit gain only, and a smoothing kernel needs a lower gain, which is not exact); the RGA downscale on RK35xx; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["filter.build_pyramid"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp"]
-reason = "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
+reason = "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["filter.blur_box", "filter.blur_gaussian", "filter.convolve_luma", "filter.high_boost_sharpen", "filter.unsharp_mask"]
 
 [[fixed_function.class]]

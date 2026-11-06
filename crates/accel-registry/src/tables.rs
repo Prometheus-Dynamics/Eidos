@@ -2372,7 +2372,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.blur_box",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
+            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -2426,7 +2426,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.blur_gaussian",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
+            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -3353,7 +3353,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.convolve_luma",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
+            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -3779,7 +3779,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.high_boost_sharpen",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
+            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -3833,7 +3833,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.unsharp_mask",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
+            "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
         ),
     ),
     Kernel::implemented(
@@ -4307,7 +4307,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.filter.build_pyramid",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5); the RGA downscale on RK35xx; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga",
+            "PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5; the 5x5 filter is exact at unit gain only, and a smoothing kernel needs a lower gain, which is not exact); the RGA downscale on RK35xx; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga",
         ),
     ),
     Kernel::implemented(

@@ -49,10 +49,12 @@ mod tests {
     }
 
     /// The fixed-function gaps on the PiSP: every one names the GREY input
-    /// rule (an NV12-sized buffer).
+    /// rule (an NV12-sized buffer), and every one on the 5x5 filter of the
+    /// sharpen block claims exactness at unit gain only.
     #[test]
-    fn pisp_gaps_state_the_grey_input() {
+    fn pisp_gaps_state_the_grey_input_and_the_5x5_filter_gain() {
         use daedalus_accel::{Backend, Status};
+        let mut filter_rows = 0;
         for k in REGISTRY.kernels {
             let (Backend::FixedFunction, Status::Gap(reason)) = (k.backend, k.status) else {
                 continue;
@@ -65,6 +67,15 @@ mod tests {
                 "{}: no GREY input rule: {reason}",
                 k.op
             );
+            if reason.contains("5x5") && reason.contains("sharpen block") {
+                filter_rows += 1;
+                assert!(
+                    reason.contains("exact at unit gain only"),
+                    "{}: the 5x5 filter is exact at unit gain only: {reason}",
+                    k.op
+                );
+            }
         }
+        assert!(filter_rows > 0, "no 5x5 filter rows");
     }
 }

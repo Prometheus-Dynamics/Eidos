@@ -875,14 +875,14 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 634. `eidos.filter.blur_box` on neon64+fp16: could use fp16; no kernel
 635. `eidos.filter.blur_box` on rvv+zba: could use zba; no kernel
 636. `eidos.filter.blur_box` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-637. `eidos.filter.blur_box` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
+637. `eidos.filter.blur_box` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 638. `eidos.filter.blur_gaussian` on portable_simd: no CI run of eidos_filter::blur::baseline::gaussian::binomial::five_tap_rounding_is_exact_for_every_vertical_sum
 639. `eidos.filter.blur_gaussian` on x86_avx2+avx512bw: could use avx512bw; no kernel
 640. `eidos.filter.blur_gaussian` on neon64+dotprod: could use dotprod; no kernel
 641. `eidos.filter.blur_gaussian` on neon64+fp16: could use fp16; no kernel
 642. `eidos.filter.blur_gaussian` on rvv+zba: could use zba; no kernel
 643. `eidos.filter.blur_gaussian` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-644. `eidos.filter.blur_gaussian` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
+644. `eidos.filter.blur_gaussian` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 645. `eidos.filter.blur_median` on portable_simd: no CI run of eidos_filter::blur::baseline::median_speckle::median3_vector::time_median_lanes_against_the_frame_rows
 646. `eidos.filter.blur_median` on x86_avx2+avx512bw: could use avx512bw; no kernel
 647. `eidos.filter.blur_median` on neon64+dotprod: could use dotprod; no kernel
@@ -904,7 +904,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 663. `eidos.filter.blur_median_radius2` on fixed_function: no unit computes a median or a sorted rank: no fixed-function block selects the middle of a window
 664. `eidos.filter.build_pyramid` on portable_simd: no CI run of eidos_filter::pyramid::tests::every_level_matches_area_oracle_and_reports_reducing_backend
 665. `eidos.filter.build_pyramid` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-666. `eidos.filter.build_pyramid` on fixed_function: PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5); the RGA downscale on RK35xx; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga
+666. `eidos.filter.build_pyramid` on fixed_function: PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5; the 5x5 filter is exact at unit gain only, and a smoothing kernel needs a lower gain, which is not exact); the RGA downscale on RK35xx; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga
 667. `eidos.filter.canny` on portable_simd: no CI run of eidos_filter::edges::baseline::packed_gradient::four_lane_scalar_kernel_matches_independent_pixel_oracle
 668. `eidos.filter.canny` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
 669. `eidos.filter.canny` on fixed_function: no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find
@@ -936,7 +936,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 695. `eidos.filter.convolve_luma` on neon64+fp16: could use fp16; no kernel
 696. `eidos.filter.convolve_luma` on neon64+i8mm: could use i8mm; no kernel
 697. `eidos.filter.convolve_luma` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-698. `eidos.filter.convolve_luma` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
+698. `eidos.filter.convolve_luma` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 699. `eidos.filter.convolve_luma_f32` on portable_simd: no CI run of eidos_filter::convolution::detect::exact_integral_plans_match_frozen_f32_for_strong_random_neighborhoods
 700. `eidos.filter.convolve_luma_f32` on x86_avx2+avx512bw+avx512vnni: could use avx512bw+avx512vnni; no kernel
 701. `eidos.filter.convolve_luma_f32` on neon64+dotprod: could use dotprod; no kernel
@@ -998,7 +998,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 757. `eidos.filter.gamma_correction` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga
 758. `eidos.filter.high_boost_sharpen` on portable_simd: no CI run of eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length
 759. `eidos.filter.high_boost_sharpen` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-760. `eidos.filter.high_boost_sharpen` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
+760. `eidos.filter.high_boost_sharpen` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 761. `eidos.filter.integral_mean_stddev_normalize` on portable_simd: no CI run of eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length
 762. `eidos.filter.integral_mean_stddev_normalize` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
 763. `eidos.filter.integral_mean_stddev_normalize` on fixed_function: K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp
@@ -1040,7 +1040,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 799. `eidos.filter.tile_percentile_contrast_stretch` on fixed_function: no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt
 800. `eidos.filter.unsharp_mask` on portable_simd: no CI run of eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length
 801. `eidos.filter.unsharp_mask` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-802. `eidos.filter.unsharp_mask` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
+802. `eidos.filter.unsharp_mask` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 803. `eidos.frame.color_downscale_rows` on portable_simd: no portable-SIMD kernel
 804. `eidos.frame.color_downscale_rows` on x86_sse2: kernel exists (crates/frame/src/pixels/x86_impl/color_downscale_highlight.rs) but no test checks it against scalar
 805. `eidos.frame.color_downscale_rows` on x86_avx2: kernel exists (crates/frame/src/pixels/x86_impl/color_downscale_highlight.rs) but no test checks it against scalar

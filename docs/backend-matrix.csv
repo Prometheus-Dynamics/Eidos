@@ -1027,7 +1027,7 @@ eidos,eidos.filter.blur_box,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm
 eidos,eidos.filter.blur_box,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.filter.blur_box,rvv+zba,gap,could use zba; no kernel,
 eidos,eidos.filter.blur_box,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.filter.blur_box,fixed_function,gap,"PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
+eidos,eidos.filter.blur_box,fixed_function,gap,"PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
 eidos,eidos.filter.blur_box,wired,pass,,3 call site(s)
 eidos,eidos.filter.blur_gaussian,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.blur_gaussian,portable_simd,untested,no CI run of eidos_filter::blur::baseline::gaussian::binomial::five_tap_rounding_is_exact_for_every_vertical_sum,
@@ -1041,7 +1041,7 @@ eidos,eidos.filter.blur_gaussian,neon32,pass,,armv7-unknown-linux-musleabihf qem
 eidos,eidos.filter.blur_gaussian,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.filter.blur_gaussian,rvv+zba,gap,could use zba; no kernel,
 eidos,eidos.filter.blur_gaussian,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.filter.blur_gaussian,fixed_function,gap,"PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
+eidos,eidos.filter.blur_gaussian,fixed_function,gap,"PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
 eidos,eidos.filter.blur_gaussian,wired,pass,,3 call site(s)
 eidos,eidos.filter.blur_median,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.blur_median,portable_simd,untested,no CI run of eidos_filter::blur::baseline::median_speckle::median3_vector::time_median_lanes_against_the_frame_rows,
@@ -1079,7 +1079,7 @@ eidos,eidos.filter.build_pyramid,neon64,pass,,aarch64-unknown-linux-musl qemu-aa
 eidos,eidos.filter.build_pyramid,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.filter.build_pyramid,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.filter.build_pyramid,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.filter.build_pyramid,fixed_function,gap,"PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5); the RGA downscale on RK35xx; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga",
+eidos,eidos.filter.build_pyramid,fixed_function,gap,"PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5; the 5x5 filter is exact at unit gain only, and a smoothing kernel needs a lower gain, which is not exact); the RGA downscale on RK35xx; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga",
 eidos,eidos.filter.build_pyramid,wired,pass,,1 call site(s)
 eidos,eidos.filter.canny,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.canny,portable_simd,untested,no CI run of eidos_filter::edges::baseline::packed_gradient::four_lane_scalar_kernel_matches_independent_pixel_oracle,
@@ -1143,7 +1143,7 @@ eidos,eidos.filter.convolve_luma,neon64+i8mm,gap,could use i8mm; no kernel,
 eidos,eidos.filter.convolve_luma,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.filter.convolve_luma,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.filter.convolve_luma,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.filter.convolve_luma,fixed_function,gap,"PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
+eidos,eidos.filter.convolve_luma,fixed_function,gap,"PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
 eidos,eidos.filter.convolve_luma,wired,pass,,2 call site(s)
 eidos,eidos.filter.convolve_luma_f32,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.convolve_luma_f32,portable_simd,untested,no CI run of eidos_filter::convolution::detect::exact_integral_plans_match_frozen_f32_for_strong_random_neighborhoods,
@@ -1277,7 +1277,7 @@ eidos,eidos.filter.high_boost_sharpen,neon64,pass,,aarch64-unknown-linux-musl qe
 eidos,eidos.filter.high_boost_sharpen,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.filter.high_boost_sharpen,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.filter.high_boost_sharpen,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.filter.high_boost_sharpen,fixed_function,gap,"PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
+eidos,eidos.filter.high_boost_sharpen,fixed_function,gap,"PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
 eidos,eidos.filter.high_boost_sharpen,wired,pass,,2 call site(s)
 eidos,eidos.filter.integral_mean_stddev_normalize,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.filter.integral_mean_stddev_normalize,portable_simd,untested,no CI run of eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length,
@@ -1417,7 +1417,7 @@ eidos,eidos.filter.unsharp_mask,neon64,pass,,aarch64-unknown-linux-musl qemu-aar
 eidos,eidos.filter.unsharp_mask,neon32,pass,,armv7-unknown-linux-musleabihf qemu-arm cortex-a7
 eidos,eidos.filter.unsharp_mask,rvv,pass,,"riscv64gc-unknown-linux-musl qemu-riscv64 vlen=128 vlen 128, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=256 vlen 256, riscv64gc-unknown-linux-musl qemu-riscv64 vlen=512 vlen 512"
 eidos,eidos.filter.unsharp_mask,gpu,gap,"per-pixel or per-element work: possible on the GPU, no kernel yet",
-eidos,eidos.filter.unsharp_mask,fixed_function,gap,"PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
+eidos,eidos.filter.unsharp_mask,fixed_function,gap,"PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5), exact at unit gain only (a sample plus the kernel's whole-coefficient response, clamped); other gains are not exact; kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
 eidos,eidos.filter.unsharp_mask,wired,pass,,2 call site(s)
 eidos,eidos.frame.color_downscale_rows,scalar,pass,,x86_64-unknown-linux-gnu native
 eidos,eidos.frame.color_downscale_rows,portable_simd,gap,no portable-SIMD kernel,

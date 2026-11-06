@@ -300,7 +300,6 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 To carry into the work once the user reopens Eidos. The list comes from the coordinator's 2026-11-03 update.
 
 - **Serialization workaround:** drop whatever Eidos did to serialize executors around the shared `no_std` port buffer pool, the case that showed 15 of 80 runs allocating at cad62f3. Daedalus 38547e9 gave each executor its own `io::PortPool`, so it can go. Confirm the exact code on reopen. This is not the GPU submit lock, which stays.
-- **`filter5x5`:** exact at unit gain only. Don't count other gains as exact.
 - **PiSP job cost:** Styx is dropping its `pisp_be` patch, so job setup returns to about 120 µs and region passes run one job at a time. Any plan or figure that relies on cheaper jobs or batched regions needs redoing.
 - **120 fps on one core:** the first [Alpha (Raze)](#alpha-raze) item, then the rest of that list in order.
 - **Raze #2 reboot:** on 2026-11-02 it rebooted uncleanly about a minute into a recording copy through the jump host. The cause isn't known; its pstore holds a kernel trace. Copy recordings in pieces and stop if it happens again.
@@ -377,7 +376,8 @@ These only say what gets run when the user calls a release.
 
 ### 2026-11-06
 
-- **GREY input on an NV12-sized buffer:** Grey rides the NV12 luma plane of a PiSP op's input (Styx 7bd2970), so a GREY plane can run 1.5x the luma. This commit makes the test fixtures' GREY frames NV12-sized, with junk in the chroma rows. The filter, geometry, mask, motion and color tests pass on them; two motion tests had checked padding across the whole plane and now check the luma rows. The new test `eidos-detectors/tests/grey_on_nv12_buffer.rs` finds the same tags, bit for bit, on a tight and a strided NV12-sized GREY buffer as on the luma alone, and leaves the chroma rows untouched. No op read past the luma. The styx-pisp rows of the inventory, the audit and the matrix state the input rule, and `pisp_gaps_state_the_grey_input` checks them. The buffers themselves are allocated by Lemnos and Styx.
+- **`filter5x5` exact at unit gain only:** Styx's PiSP 5x5 filter adds the kernel's whole-coefficient response at unit gain, and only that gain is exact (Styx 2571ba4; lower gains came out up to 62 off). This commit makes the fixed-function rows on the sharpen block say so: the inventory, the audit's unit table and rows, and the matrix's notes for `filter.blur_box`, `blur_gaussian`, `convolve_luma`, `high_boost_sharpen`, `unsharp_mask` and `build_pyramid`. A normalised smoothing kernel needs a lower gain, so it is not counted as exact. `pisp_gaps_state_the_grey_input_and_the_5x5_filter_gain` checks every such row.
+- **GREY input on an NV12-sized buffer:** Grey rides the NV12 luma plane of a PiSP op's input (Styx 7bd2970), so a GREY plane can run 1.5x the luma. This commit makes the test fixtures' GREY frames NV12-sized, with junk in the chroma rows. The filter, geometry, mask, motion and color tests pass on them; two motion tests had checked padding across the whole plane and now check the luma rows. The new test `eidos-detectors/tests/grey_on_nv12_buffer.rs` finds the same tags, bit for bit, on a tight and a strided NV12-sized GREY buffer as on the luma alone, and leaves the chroma rows untouched. No op read past the luma. The styx-pisp rows of the inventory, the audit and the matrix state the input rule, and `pisp_gaps_state_the_grey_input_and_the_5x5_filter_gain` checks them. The buffers themselves are allocated by Lemnos and Styx.
 
 ### 2026-11-02
 
