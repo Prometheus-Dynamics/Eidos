@@ -156,6 +156,14 @@ impl<'a> StridedLuma<'a> {
         ((sum + 4) / 9) as u8
     }
 
+    /// The plane's bytes, row stride, width and height, for lane kernels
+    /// that walk it.
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    #[inline(always)]
+    pub(crate) fn parts(&self) -> (&'a [u8], usize, usize, usize) {
+        (self.data, self.stride, self.width, self.height)
+    }
+
     /// Bilinear sample at `(x, y)`, pixel centres at integer coordinates;
     /// positions outside the plane clamp to the edge. Not rounded.
     #[inline(always)]

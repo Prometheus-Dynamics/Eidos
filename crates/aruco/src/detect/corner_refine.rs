@@ -10,15 +10,31 @@
 //! pixels over the middle 70 % of the side) takes the strongest dark-to-light
 //! step of each profile, with parabolic sub-sample interpolation; it
 //! recovers corners that polygon approximation or a 2x-downscaled candidate
-//! search cut off. One or two polishing passes (two below 32 px of side)
-//! then sample a point every two pixels (at most `max_side_samples`) over
-//! the middle 90 % of the side, take the centroid of the positive gradient
-//! inside a window of a tenth of the side (1.5..3 px) and fit each line
-//! weighted by the gradient mass, as AprilTag's edge refinement does; the
-//! centroid uses the whole blurred edge instead of its peak and roughly
-//! halves the corner jitter on noisy frames.
+//! search cut off. The lobe polish follows. Each profile's edge is the
+//! centroid of the gradient lobe around its strongest step on a profile
+//! sampled a pixel apart (the lobe ends where the gradient falls under a
+//! twentieth of the peak), each line is
+//! fit weighted by the peak and refit once without points about a pixel off
+//! it. The first window is a tenth of the side (1.5..`polish_radius` px).
+//! Up to three passes of 8 profiles 1.5 px apart follow the measured ramp
+//! (window 1.25 ramp widths, at most 5 % of the side, the side's ends
+//! trimmed by a ramp width), then one pass of up to 64 profiles a pixel
+//! apart. A ramp wider than 0.6 cell that runs past its window (motion
+//! blur) is located at the crossing of the mid level between the plateaus
+//! half a cell either side.
+//!
+//! Decoded markers whose quiet zone or border reads clipped get the
+//! clipping correction ([`CornerRefiner::with_marker_cells`]): a clipped
+//! level moves every edge toward the clipped side alike, and the border's
+//! measured width against the quad's cell gives that shift.
+//!
+//! The gradient lobe, the mid-level crossing and the clipping correction
+//! are approaches studied in NAPA (github.com/zwatx/NAPA), written here
+//! from the idea.
 
 use crate::decode::luma_plane::StridedLuma;
+#[cfg(all(feature = "neon", target_arch = "aarch64"))]
+mod neon;
 use crate::{
     ArucoDetections, ArucoQuad, ArucoQuads, EidosResult, PointF, RefinedCorners, RefinedQuad,
 };
@@ -32,22 +48,28 @@ const MAX_PROFILE: usize = 64;
 const MAX_SIDE_SAMPLES: usize = 64;
 /// Shortest side the refiner accepts, in pixels.
 const MIN_SIDE_LENGTH: f32 = 8.0;
-/// Polishing passes after the first pass: two on small quads, whose few
-/// edge points leave the first polish noisier, one from
-/// [`ONE_POLISH_SIDE`] px of mean side up.
-const POLISH_PASSES: usize = 2;
-const ONE_POLISH_SIDE: f32 = 32.0;
 /// Polish window radius as a fraction of the side, and its smallest value.
 const POLISH_RATE: f32 = 0.1;
 const MIN_POLISH_RADIUS: f32 = 1.5;
 /// Radius of the decoder retry's single peak polish.
 const RETRY_POLISH_RADIUS: f32 = 1.5;
 /// Edge points per pixel of side: the stage's first pass, which the
-/// polish then corrects, the decoder retry's first pass, whose corners are
-/// read as they are, and the polishing passes.
+/// polish then corrects, and the decoder retry's first pass, whose corners
+/// are read as they are.
 const STAGE_WIDE_DENSITY: f32 = 0.25;
 const RETRY_WIDE_DENSITY: f32 = 0.5;
+/// Polishing passes of quads with cells under [`LOBE_MIN_CELL`]: two on
+/// small quads, whose few edge points leave the first polish noisier, one
+/// from [`ONE_POLISH_SIDE`] px of mean side up; edge points per pixel of side.
+const POLISH_PASSES: usize = 2;
+const ONE_POLISH_SIDE: f32 = 32.0;
 const POLISH_DENSITY: f32 = 0.5;
+/// Smallest cell (shortest side over 8), px, that gets the lobe polish. Under
+/// 5 px the lobe's window and ramp hold too few samples and the
+/// gradient-centroid polish is the more accurate; from 5 to 10 px the lobe is
+/// as accurate per image but its apparent tag size jitters more from frame
+/// to frame on video, which a map reads as depth noise.
+const LOBE_MIN_CELL: f32 = 10.0;
 
 /// Tuning of [`CornerRefiner`].
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
@@ -137,6 +159,9 @@ pub struct CornerRefineReport {
 pub struct CornerRefiner {
     config: CornerRefinerConfig,
     last_report: CornerRefineReport,
+    /// Cells across a marker's black square (border included) for the
+    /// clipping correction of decoded corners; 0 skips it.
+    marker_cells: u8,
 }
 
 impl CornerRefiner {
@@ -144,7 +169,20 @@ impl CornerRefiner {
         Self {
             config,
             last_report: CornerRefineReport::default(),
+            marker_cells: 0,
         }
+    }
+
+    /// Corrects the corners of decoded markers with `cells` cells across
+    /// their black square for clipped levels ([`Self::apply_corners_into`]).
+    pub fn with_marker_cells(mut self, cells: u8) -> Self {
+        self.marker_cells = cells;
+        self
+    }
+
+    /// [`Self::with_marker_cells`] in place.
+    pub fn set_marker_cells(&mut self, cells: u8) {
+        self.marker_cells = cells;
     }
 
     pub fn config(&self) -> CornerRefinerConfig {
@@ -211,7 +249,13 @@ impl CornerRefiner {
         out.items.clear();
         out.items.reserve(args.corners.items.len());
         for input in &args.corners.items {
-            let refined = refine_from(plane, *input, self.config, &mut self.last_report);
+            let mut refined = refine_from(plane, *input, self.config, &mut self.last_report);
+            if self.marker_cells > 2
+                && refined.refined
+                && let Some(corrected) = clip_correct(plane, refined.corners, self.marker_cells)
+            {
+                refined.corners = corrected;
+            }
             out.items.push(refined);
         }
         Ok(())
@@ -264,8 +308,15 @@ fn refine_from(
     }
     report.refined_count += 1;
     let corners = if config.polish_radius > 0.0 {
-        let phases = &mut report.substage_ns;
-        match polish(plane, first, config, &mut clock, phases) {
+        let min_side = (0..4)
+            .map(|k| distance(first[k], first[(k + 1) % 4]))
+            .fold(f32::MAX, f32::min);
+        let polished = if min_side >= 8.0 * LOBE_MIN_CELL {
+            lobe_polish(plane, first, config)
+        } else {
+            polish(plane, first, config, &mut clock, &mut report.substage_ns)
+        };
+        match polished {
             Some(polished) => polished,
             None => {
                 report.polish_fallback_count += 1;
@@ -279,6 +330,35 @@ fn refine_from(
         corners,
         refined: true,
     }
+}
+
+/// Polishing passes on the first pass's `corners`: one or
+/// [`POLISH_PASSES`] gradient-centroid line fits; `None` when the first of them fails, and a
+/// later failure keeps the pass before it.
+fn polish<C: StageLapLive>(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    config: CornerRefinerConfig,
+    clock: &mut C,
+    phases: &mut crate::RefineSubstageNs,
+) -> Option<[PointF; 4]> {
+    let pass = Pass::Centroid(config.polish_radius);
+    let mut current = refine_pass_timed(plane, corners, pass, config, clock, phases)?;
+    let perimeter = (0..4)
+        .map(|k| distance(current[k], current[(k + 1) % 4]))
+        .sum::<f32>();
+    let passes = if perimeter >= 4.0 * ONE_POLISH_SIDE {
+        1
+    } else {
+        POLISH_PASSES
+    };
+    for _ in 1..passes {
+        match refine_pass_timed(plane, current, pass, config, clock, phases) {
+            Some(next) => current = next,
+            None => break,
+        }
+    }
+    Some(current)
 }
 
 /// The decoder's corner retry: the first pass of [`CornerRefiner`] and,
@@ -311,35 +391,6 @@ enum Pass {
     Peak(f32),
     /// Gradient centroid within a tenth of the side, at most this radius.
     Centroid(f32),
-}
-
-/// Polishing passes on the first pass's `corners`: one or
-/// [`POLISH_PASSES`] gradient-centroid line fits; `None` when the first of them fails, and a
-/// later failure keeps the pass before it.
-fn polish<C: StageLapLive>(
-    plane: StridedLuma<'_>,
-    corners: [PointF; 4],
-    config: CornerRefinerConfig,
-    clock: &mut C,
-    phases: &mut crate::RefineSubstageNs,
-) -> Option<[PointF; 4]> {
-    let pass = Pass::Centroid(config.polish_radius);
-    let mut current = refine_pass_timed(plane, corners, pass, config, clock, phases)?;
-    let perimeter = (0..4)
-        .map(|k| distance(current[k], current[(k + 1) % 4]))
-        .sum::<f32>();
-    let passes = if perimeter >= 4.0 * ONE_POLISH_SIDE {
-        1
-    } else {
-        POLISH_PASSES
-    };
-    for _ in 1..passes {
-        match refine_pass_timed(plane, current, pass, config, clock, phases) {
-            Some(next) => current = next,
-            None => break,
-        }
-    }
-    Some(current)
 }
 
 /// A fitted line: a point on it and its unit direction.
@@ -762,4 +813,554 @@ fn band_pass(plane: StridedLuma<'_>, corners: [PointF; 4], radius: i32) -> Optio
         refined[corner] = point;
     }
     Some(refined)
+}
+
+/// One edge point of a lobe pass.
+#[derive(Clone, Copy, Default)]
+struct LobeEdge {
+    offset: f32,
+    weight: f32,
+    width: f32,
+}
+
+/// Lobe polish: centroid of the positive gradient lobe around the peak
+/// (it ends where the gradient falls under `floor` of the peak), in a
+/// window that follows the measured ramp width; a ramp wider than the
+/// window (motion blur) is located at the crossing of the mid level
+/// between the plateaus half a window either side.
+fn lobe_polish(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    config: CornerRefinerConfig,
+) -> Option<[PointF; 4]> {
+    let mut min_side = f32::MAX;
+    for k in 0..4 {
+        min_side = min_side.min(distance(corners[k], corners[(k + 1) % 4]));
+    }
+    let cap = (LOBE_CAP_RATE * min_side).max(MIN_POLISH_RADIUS);
+    let mut radius = ((POLISH_RATE * min_side).clamp(
+        MIN_POLISH_RADIUS,
+        config.polish_radius.max(MIN_POLISH_RADIUS),
+    ) / PROFILE_STEP)
+        .round()
+        * PROFILE_STEP;
+    let mut width = 0.0f32;
+    let mid = LOBE_SAMPLES;
+    let mut current = lobe_pass(
+        plane,
+        corners,
+        radius,
+        min_side,
+        width,
+        config,
+        mid,
+        LOBE_SPACING,
+    )?;
+    for _ in 1..LOBE_PASSES {
+        let w = current.1;
+        width = w;
+        let next = (1.25 * w).clamp(MIN_POLISH_RADIUS, cap);
+        let next = (next / PROFILE_STEP).round() * PROFILE_STEP;
+        let settled = (next - radius).abs() < 0.26;
+        radius = next;
+        match lobe_pass(
+            plane,
+            current.0,
+            radius,
+            min_side,
+            width,
+            config,
+            mid,
+            LOBE_SPACING,
+        ) {
+            Some(n) => current = n,
+            None => break,
+        }
+        if settled {
+            break;
+        }
+    }
+    match lobe_pass(
+        plane,
+        current.0,
+        radius,
+        min_side,
+        current.1,
+        config,
+        FINAL_SAMPLES,
+        1.0,
+    ) {
+        Some(n) => Some(n.0),
+        None => Some(current.0),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn lobe_pass(
+    plane: StridedLuma<'_>,
+    corners: [PointF; 4],
+    radius: f32,
+    min_side: f32,
+    blur: f32,
+    config: CornerRefinerConfig,
+    max_samples: usize,
+    spacing: f32,
+) -> Option<([PointF; 4], f32)> {
+    let centre = PointF {
+        x: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) * 0.25,
+        y: (corners[0].y + corners[1].y + corners[2].y + corners[3].y) * 0.25,
+    };
+    let radius = radius.min(((MAX_PROFILE - 1) as f32 * PROFILE_STEP) * 0.5);
+    let mut lines = [Line {
+        point: PointF::default(),
+        dir: PointF::default(),
+    }; 4];
+    let mut points = [PointF::default(); MAX_SIDE_SAMPLES];
+    let mut weights = [1.0f32; MAX_SIDE_SAMPLES];
+    let mut buffers = LobeBuffers::new();
+    let (mut width_sum, mut width_n) = (0.0f32, 0usize);
+    for side in 0..4 {
+        let (a, b) = (corners[side], corners[(side + 1) % 4]);
+        let length = distance(a, b);
+        if length.is_nan() || length < MIN_SIDE_LENGTH {
+            return None;
+        }
+        let dir = PointF {
+            x: (b.x - a.x) / length,
+            y: (b.y - a.y) / length,
+        };
+        let mut normal = PointF {
+            x: -dir.y,
+            y: dir.x,
+        };
+        let mid = PointF {
+            x: (a.x + b.x) * 0.5,
+            y: (a.y + b.y) * 0.5,
+        };
+        if (mid.x - centre.x) * normal.x + (mid.y - centre.y) * normal.y < 0.0 {
+            normal = PointF {
+                x: -normal.x,
+                y: -normal.y,
+            };
+        }
+        // Keep the blurred corner regions out: the side's ends lose a
+        // ramp width (at least 5 % of the side).
+        let margin = (blur / length).clamp(0.05, 0.2);
+        let span = 1.0 - 2.0 * margin;
+        let samples =
+            ((length * span / spacing) as usize).clamp(8, max_samples.min(MAX_SIDE_SAMPLES));
+        let mut count = 0usize;
+        let mut k = 0usize;
+        while k < samples {
+            let group = (samples - k).min(4);
+            let mut centres = [PointF::default(); 4];
+            for (i, centre) in centres.iter_mut().enumerate().take(group) {
+                let t = margin + span * ((k + i) as f32 + 0.5) / samples as f32;
+                *centre = PointF {
+                    x: (b.x - a.x) * t + a.x,
+                    y: (b.y - a.y) * t + a.y,
+                };
+            }
+            let edges = lobe_edges(
+                plane,
+                &centres[..group],
+                normal,
+                radius,
+                min_side,
+                config.min_step,
+                &mut buffers,
+            );
+            for (p, e) in centres.iter().zip(edges).take(group) {
+                let Some(e) = e else { continue };
+                points[count] = PointF {
+                    x: normal.x * e.offset + p.x,
+                    y: normal.y * e.offset + p.y,
+                };
+                weights[count] = e.weight;
+                width_sum += e.width;
+                width_n += 1;
+                count += 1;
+            }
+            k += group;
+        }
+        if count < samples / 2 + 1 {
+            return None;
+        }
+        let mut line = fit_line(&points[..count], &weights[..count]);
+        let limit = 1.0 + 0.1 * radius;
+        let mut kept = 0usize;
+        for i in 0..count {
+            let (dx, dy) = (points[i].x - line.point.x, points[i].y - line.point.y);
+            if (dx * -line.dir.y + dy * line.dir.x).abs() <= limit {
+                points[kept] = points[i];
+                weights[kept] = weights[i];
+                kept += 1;
+            }
+        }
+        if kept < count && kept >= 3 && 2 * kept >= count {
+            line = fit_line(&points[..kept], &weights[..kept]);
+        }
+        lines[side] = line;
+    }
+    let mut refined = [PointF::default(); 4];
+    for corner in 0..4 {
+        let point = intersect(lines[(corner + 3) % 4], lines[corner])?;
+        if distance(point, corners[corner]) > 2.0 * radius + 1.0 {
+            return None;
+        }
+        refined[corner] = point;
+    }
+    let width = if width_n > 0 {
+        width_sum / width_n as f32
+    } else {
+        0.0
+    };
+    Some((refined, width))
+}
+
+/// Reused profile storage of a lobe pass.
+struct LobeBuffers {
+    scalar: [f32; 2 * MAX_PROFILE],
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    lanes: neon::Lanes,
+}
+
+impl LobeBuffers {
+    fn new() -> Self {
+        Self {
+            scalar: [0.0; 2 * MAX_PROFILE],
+            #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+            lanes: [[0.0; 4]; 2 * MAX_PROFILE],
+        }
+    }
+}
+
+/// [`lobe_edge`] for up to four profiles of one window; a full group runs
+/// in NEON lanes where the build has them (bit for bit the scalar edges).
+fn lobe_edges(
+    plane: StridedLuma<'_>,
+    centres: &[PointF],
+    normal: PointF,
+    radius: f32,
+    min_side: f32,
+    min_step: f32,
+    buffers: &mut LobeBuffers,
+) -> [Option<LobeEdge>; 4] {
+    #[cfg(all(feature = "neon", target_arch = "aarch64"))]
+    if let Ok(four) = <&[PointF; 4]>::try_from(centres)
+        && let Some(edges) = neon::lobe_edges(
+            plane,
+            four,
+            normal,
+            radius,
+            min_side,
+            min_step,
+            &mut buffers.lanes,
+        )
+    {
+        return edges;
+    }
+    let mut edges = [None; 4];
+    for (edge, &p) in edges.iter_mut().zip(centres) {
+        *edge = lobe_edge(
+            plane,
+            p,
+            normal,
+            radius,
+            min_side,
+            min_step,
+            &mut buffers.scalar,
+        );
+    }
+    edges
+}
+
+fn lobe_edge(
+    plane: StridedLuma<'_>,
+    p: PointF,
+    normal: PointF,
+    radius: f32,
+    min_side: f32,
+    min_step: f32,
+    buffer: &mut [f32; 2 * MAX_PROFILE],
+) -> Option<LobeEdge> {
+    let cell = min_side / 8.0;
+    let n = ((2.0 * radius / LOBE_STEP) as usize + 1).min(MAX_PROFILE);
+    if n < 3 {
+        return None;
+    }
+    let (values, grads) = buffer.split_at_mut(MAX_PROFILE);
+    let values = &mut values[..n];
+    let start = PointF {
+        x: p.x - normal.x * radius,
+        y: p.y - normal.y * radius,
+    };
+    let step = PointF {
+        x: normal.x * LOBE_STEP,
+        y: normal.y * LOBE_STEP,
+    };
+    let last = (n - 1) as f32;
+    let end = (step.x * last + start.x, step.y * last + start.y);
+    if plane.segment_is_interior((start.x, start.y), end) {
+        plane.bilinear_interior_steps((start.x, start.y), (step.x, step.y), values);
+    } else {
+        for (j, value) in values.iter_mut().enumerate() {
+            let s = j as f32;
+            *value = plane.bilinear(step.x * s + start.x, step.y * s + start.y);
+        }
+    }
+    let values = &*values;
+    let len = n - 2;
+    let grads = &mut grads[..len];
+    for (g, w) in grads.iter_mut().zip(values.windows(3)) {
+        *g = w[2] - w[0];
+    }
+    let mut best = 0usize;
+    let mut peak = grads[0];
+    for (g, &value) in grads.iter().enumerate().skip(1) {
+        if value > peak {
+            peak = value;
+            best = g;
+        }
+    }
+    if peak.is_nan() || peak < min_step {
+        return None;
+    }
+    let floor = LOBE_FLOOR * peak;
+    let lo = best
+        - grads[..best]
+            .iter()
+            .rev()
+            .take_while(|&&v| v > floor)
+            .count();
+    let hi = best + grads[best + 1..].iter().take_while(|&&v| v > floor).count();
+    let (mut sum, mut moment) = (0.0f32, 0.0f32);
+    for (g, &value) in grads.iter().enumerate().take(hi + 1).skip(lo) {
+        sum += value;
+        moment += value * (g + 1) as f32;
+    }
+    let mut c = moment / sum;
+    let width = (hi - lo + 1) as f32 * LOBE_STEP;
+    let truncated = lo == 0 || hi + 1 == len;
+    if truncated && width > CROSSING_CELLS * cell {
+        // Mid level of the plateaus half a cell either side of the
+        // centroid; the crossing of that level nearest the centroid.
+        let at = -radius + c * LOBE_STEP;
+        let reach = 0.5 * cell;
+        let light = plane.bilinear(p.x + normal.x * (at + reach), p.y + normal.y * (at + reach));
+        let dark = plane.bilinear(p.x + normal.x * (at - reach), p.y + normal.y * (at - reach));
+        let level = 0.5 * (light + dark);
+        let mut found = None::<f32>;
+        for (j, w) in values.windows(2).enumerate() {
+            if w[0] < level && w[1] >= level {
+                let x = j as f32 + (level - w[0]) / (w[1] - w[0]);
+                if found.is_none_or(|f| (f - c).abs() > (x - c).abs()) {
+                    found = Some(x);
+                }
+            }
+        }
+        if let Some(x) = found {
+            c = x;
+        }
+    }
+    Some(LobeEdge {
+        offset: -radius + c * LOBE_STEP,
+        weight: peak,
+        width,
+    })
+}
+
+/// Projective map of the unit square onto `q` (corner 0 at (0, 0), then
+/// (1, 0), (1, 1), (0, 1)), row-major with `h[8] = 1`.
+fn unit_square_to_quad(q: [PointF; 4]) -> [f32; 9] {
+    let (x0, y0, x1, y1) = (q[0].x, q[0].y, q[1].x, q[1].y);
+    let (x2, y2, x3, y3) = (q[2].x, q[2].y, q[3].x, q[3].y);
+    let (sx, sy) = (x0 - x1 + x2 - x3, y0 - y1 + y2 - y3);
+    let (dx1, dx2, dy1, dy2) = (x1 - x2, x3 - x2, y1 - y2, y3 - y2);
+    let den = dx1 * dy2 - dx2 * dy1;
+    let (g, h) = if den.abs() > 1e-9 {
+        ((sx * dy2 - dx2 * sy) / den, (dx1 * sy - sx * dy1) / den)
+    } else {
+        (0.0, 0.0)
+    };
+    [
+        x1 - x0 + g * x1,
+        x3 - x0 + h * x3,
+        x0,
+        y1 - y0 + g * y1,
+        y3 - y0 + h * y3,
+        y0,
+        g,
+        h,
+        1.0,
+    ]
+}
+
+fn project(h: &[f32; 9], u: f32, v: f32) -> PointF {
+    let w = h[6] * u + h[7] * v + h[8];
+    PointF {
+        x: (h[0] * u + h[1] * v + h[2]) / w,
+        y: (h[3] * u + h[4] * v + h[5]) / w,
+    }
+}
+
+/// Clipping correction. A clipped white (or black) level moves every edge
+/// toward the clipped side by the same amount `delta`, so the black square
+/// shrinks by `delta` per side while its one-cell border shrinks by
+/// `2 delta`: from the border's measured width against the quad's cell,
+/// `cell - width = 2 delta (1 - 1 / cells)`. Applied only when the quiet
+/// zone or the border reads clipped and all four sides agree.
+fn clip_correct(plane: StridedLuma<'_>, corners: [PointF; 4], cells: u8) -> Option<[PointF; 4]> {
+    let mut side_len = f32::MAX;
+    for k in 0..4 {
+        side_len = side_len.min(distance(corners[k], corners[(k + 1) % 4]));
+    }
+    let n_cells = f32::from(cells);
+    let h = unit_square_to_quad(corners);
+    let unit = |side: usize, a: f32, t: f32| -> PointF {
+        let (a, t) = (a / n_cells, t / n_cells);
+        let (u, v) = match side {
+            0 => (a, t),
+            1 => (1.0 - t, a),
+            2 => (1.0 - a, 1.0 - t),
+            _ => (t, 1.0 - a),
+        };
+        project(&h, u, v)
+    };
+    let sample = |p: PointF| plane.bilinear(p.x, p.y);
+    // Levels: the quiet zone and the border, a half cell either side of
+    // the outline, at the middle of each side.
+    let (mut light, mut dark) = (0.0f32, 0.0f32);
+    for side in 0..4 {
+        let a = 0.5 * n_cells;
+        light += sample(unit(side, a, -0.5));
+        dark += sample(unit(side, a, 0.5));
+    }
+    let (light, dark) = (light * 0.25, dark * 0.25);
+    if light < CLIP_LIGHT && dark > CLIP_DARK {
+        return None;
+    }
+    let mid = 0.5 * (light + dark);
+    let mut side_sum = [0.0f32; 4];
+    let mut side_n = [0usize; 4];
+    let mut buffer = [0.0f32; 2 * MAX_PROFILE];
+    for side in 0..4 {
+        for k in 0..3 * usize::from(cells.saturating_sub(2)) {
+            let c = 1 + k / 3;
+            if sample(unit(side, c as f32 + 0.5, 1.5)) < mid {
+                continue;
+            }
+            let a = c as f32 + 0.25 * (1 + k % 3) as f32;
+            // Both border edges with the refinement's own edge estimator,
+            // on short profiles along the local inward direction.
+            let (p0, p1) = (unit(side, a, 0.0), unit(side, a, 1.0));
+            let cell = distance(p0, p1);
+            let inward = PointF {
+                x: (p1.x - p0.x) / cell,
+                y: (p1.y - p0.y) / cell,
+            };
+            let outward = PointF {
+                x: -inward.x,
+                y: -inward.y,
+            };
+            let radius =
+                ((0.4 * cell).clamp(MIN_POLISH_RADIUS, 3.0) / PROFILE_STEP).round() * PROFILE_STEP;
+            let (Some(outer), Some(inner)) = (
+                lobe_edge(plane, p0, outward, radius, side_len, 4.0, &mut buffer),
+                lobe_edge(plane, p1, inward, radius, side_len, 4.0, &mut buffer),
+            ) else {
+                continue;
+            };
+            let d = -(outer.offset + inner.offset) / (2.0 * (1.0 - 1.0 / n_cells));
+            side_sum[side] += d;
+            side_n[side] += 1;
+        }
+    }
+    let total: usize = side_n.iter().sum();
+    if total < 4 {
+        return None;
+    }
+    let delta = side_sum.iter().sum::<f32>() / total as f32;
+    for side in 0..4 {
+        if side_n[side] >= CLIP_SIDE_SAMPLES
+            && (side_sum[side] / side_n[side] as f32 - delta).abs()
+                > CLIP_SIDE_SLACK + 0.25 * delta.abs()
+        {
+            return None;
+        }
+    }
+    if delta.abs() < 0.02 || delta.abs() > 1.5 {
+        return None;
+    }
+    Some(grow_quad(corners, delta))
+}
+
+/// A quiet zone at or over this level, or a border at or under the dark
+/// one, reads clipped.
+const CLIP_LIGHT: f32 = 250.0;
+const CLIP_DARK: f32 = 5.0;
+/// A side with this many border-width samples must agree with the mean
+/// shift within `CLIP_SIDE_SLACK` px plus a quarter of the shift.
+const CLIP_SIDE_SAMPLES: usize = 4;
+const CLIP_SIDE_SLACK: f32 = 0.1;
+/// A gradient lobe ends where the gradient falls under this share of its
+/// peak.
+const LOBE_FLOOR: f32 = 0.05;
+/// A lobe wider than this many cells that runs past its window is located
+/// at the mid-level crossing instead.
+const CROSSING_CELLS: f32 = 0.6;
+/// Sample step along a lobe profile, px.
+const LOBE_STEP: f32 = 1.0;
+/// The lobe polish: first window [`POLISH_RATE`] of the side, up to
+/// `LOBE_PASSES` passes of `LOBE_SAMPLES` profiles `LOBE_SPACING` px apart in
+/// a window following the ramp (at most `LOBE_CAP_RATE` of the side), then
+/// one pass of up to `FINAL_SAMPLES` profiles a pixel apart.
+const LOBE_CAP_RATE: f32 = 0.05;
+const LOBE_PASSES: usize = 3;
+const LOBE_SAMPLES: usize = 8;
+const LOBE_SPACING: f32 = 1.5;
+const FINAL_SAMPLES: usize = 64;
+
+/// Moves every side of the convex quad outward by `d` pixels.
+fn grow_quad(q: [PointF; 4], d: f32) -> [PointF; 4] {
+    let centre = PointF {
+        x: (q[0].x + q[1].x + q[2].x + q[3].x) * 0.25,
+        y: (q[0].y + q[1].y + q[2].y + q[3].y) * 0.25,
+    };
+    let mut lines = [Line {
+        point: PointF::default(),
+        dir: PointF::default(),
+    }; 4];
+    for k in 0..4 {
+        let (a, b) = (q[k], q[(k + 1) % 4]);
+        let length = distance(a, b);
+        let dir = PointF {
+            x: (b.x - a.x) / length,
+            y: (b.y - a.y) / length,
+        };
+        let mut normal = PointF {
+            x: dir.y,
+            y: -dir.x,
+        };
+        if (a.x - centre.x) * normal.x + (a.y - centre.y) * normal.y < 0.0 {
+            normal = PointF {
+                x: -normal.x,
+                y: -normal.y,
+            };
+        }
+        lines[k] = Line {
+            point: PointF {
+                x: a.x + normal.x * d,
+                y: a.y + normal.y * d,
+            },
+            dir,
+        };
+    }
+    let mut out = q;
+    for k in 0..4 {
+        if let Some(p) = intersect(lines[(k + 3) % 4], lines[k]) {
+            out[k] = p;
+        }
+    }
+    out
 }

@@ -466,6 +466,7 @@ fn frame_inputs(
             subpixel: Default::default(),
             frame_width: camera.width,
             frame_height: camera.height,
+            marker_cells: 0,
         },
         RefinedCorners {
             corners: ArucoRefinedCorners { items: refined },

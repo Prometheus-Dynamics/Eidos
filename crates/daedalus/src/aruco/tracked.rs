@@ -842,11 +842,13 @@ pub fn tracked_detect(
             (placement.frame_width, placement.frame_height)
         }
     };
+    let marker_cells = detector.marker_cells();
     let kept = detections.fill::<NodeError>(
         || Ok(Detections::default()),
         |kept| {
             kept.frame_width = frame_width;
             kept.frame_height = frame_height;
+            kept.marker_cells = marker_cells;
             kept.detections.items.clear();
             kept.detections
                 .items

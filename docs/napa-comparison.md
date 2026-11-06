@@ -935,6 +935,47 @@ and cannot see it. `benches/mapper-gate/side_jitter.py` now screens for it in se
 base refinement up to 10 px cells, then the jitter's source in the lobe polish (window flips
 between frames, the final pass's profile set moving with pixel phase).
 
+### Corner refinement, round 4: C10 lands (2026-11-06)
+
+C10 is e2i (round 3) with the base refinement for every quad whose shortest side is under 80 px,
+that is, for cells under 10 px (`LOBE_MIN_CELL` 10). The lobe polish therefore runs only on cells
+of 10 px and up. On the recording that is 180 of 3651 sightings, so the recording keeps the base
+refinement for its mid-size tags: the lobe polish's frame-to-frame jitter there (round 3) is not
+fixed, only avoided. Base dev 066def6f; x86 accuracy, CM5 timing. The dumps are byte-identical
+before and after the rebase from 7452b778.
+
+| Metric | Base | C10 | NAPA |
+| --- | ---: | ---: | ---: |
+| Corpus worst corner, pooled median / p95 (px) | 0.0296 / 0.3347 | 0.0208 / 0.0730 | 0.020 / 0.092 |
+| Motion blur 640 / 1280 / 1920 median | 0.365 / 0.155 / 0.273 | 0.034 / 0.018 / 0.017 | 0.02 |
+| Overexposed 640 / 1280 / 1920 median | 0.313 / 0.313 / 0.306 | 0.041 / 0.029 / 0.033 | 0.07-0.17 |
+| Small tags 640 / 1280 / 1920 median | 0.022 / 0.025 / 0.023 | 0.022 / 0.025 / 0.023 | |
+| Found / wrong ids / false positives | 5309 / 0 / 1 | 5309 / 0 / 1 | |
+| Synth room-ss3, median / p95 | 0.272 / 0.690 | 0.272 / 0.690 | |
+| Recording side jitter, 40-80 px tags | 0.6628 | 0.6628 | |
+| Recording sightings | 3651 | 3651 | |
+| Mapper gate v2 (6058f4cb, 10 seeds, nulls N1-N3, against RCB) | | PASS | |
+
+The pooled median misses NAPA's 0.020 by 0.0008 px. The p95 and the motion-blur cells at 1280 and
+1920 beat NAPA. The 640x480 motion-blur median is 0.034 against 0.02.
+
+CM5 Raze #1, image 2026.2.0-dev.934+599c63cd, CPU 3, one session (`session.sh`, the lock held
+once), 6 rounds alternating base and C10. Each cell is the median of the rounds' bench p50 / p99,
+with the range over the rounds in brackets (ms).
+
+| Input | Base p50 | C10 p50 | Base p99 | C10 p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Recording 1280x800, tracked | 0.587 [0.584-0.605] | 0.593 [0.588-0.601] | 1.075 [1.058-1.132] | 1.089 [1.068-1.143] |
+| Corpus 640x480, full search | 0.411 [0.399-0.417] | 0.424 [0.415-0.435] | 0.887 [0.857-0.938] | 0.907 [0.884-1.000] |
+| Corpus 1920x1080, full search | 1.625 [1.608-1.631] | 1.673 [1.654-1.687] | 5.758 [5.723-5.795] | 5.841 [5.736-5.957] |
+
+The recording's tracked p99 stays inside the base's round range (+0.014 ms on the median; the
+paired round differences run -0.046 to +0.078), which is the landing rule. The still images pay
+for the better corners: the full-search p50 is 3.2% slower at 640x480 and 3.0% at 1920x1080, both
+outside the rounds' spread, and the p99 rises 2.3% and 1.4%. Next: win that cost back in the refine
+stage on stills (for example, skip the lobe polish where the base pass's line-fit residual is
+already small), and find the jitter's source so the lobe polish can run on cells under 10 px.
+
 ### Recording tracking layer, round 4: an adaptive full-search schedule (2026-11-06)
 
 What drives the base's 304 full-search frames on the recording:

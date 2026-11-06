@@ -142,6 +142,11 @@ pub struct Detections {
     pub subpixel: eidos_aruco::RefinedCorners,
     pub frame_width: u32,
     pub frame_height: u32,
+    /// Cells across the markers' black square, border included, for the
+    /// dictionary they were decoded with; 0 when unknown. Refinement sizes
+    /// its clipping correction from it. In-process only: not part of the
+    /// value's inspected shape.
+    pub marker_cells: u8,
 }
 
 impl Detections {

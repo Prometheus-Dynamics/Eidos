@@ -162,6 +162,7 @@ pub fn decode(
             |out| {
                 out.frame_width = quads.frame_width;
                 out.frame_height = quads.frame_height;
+                out.marker_cells = decoder.marker_cells();
                 match quads.subpixel_corners() {
                     Some(subpixel) => decoder.apply_subpixel_into(
                         DecodeSubpixelQuadsArgs {
@@ -360,6 +361,7 @@ pub fn validate(
         |out| {
             out.frame_width = detections.frame_width;
             out.frame_height = detections.frame_height;
+            out.marker_cells = detections.marker_cells;
             out.detections.items.clear();
             out.detections
                 .items
@@ -510,6 +512,7 @@ pub fn refine(
     } = state;
     let start = telemetry.start();
     let refiner = stage.get(config, |config| CornerRefiner::new(config.stage_config()));
+    refiner.set_marker_cells(detections.marker_cells);
     let out = outputs
         .fill(
             || Ok(RefinedCorners::default()),

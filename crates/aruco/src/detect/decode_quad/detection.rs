@@ -49,6 +49,13 @@ impl QuadDetectionDecoder {
         .with_dark_border_required(policy.require_dark_border)
     }
 
+    /// Cells across the marker's black square: the payload and the border
+    /// on both sides.
+    pub fn marker_cells(&self) -> u8 {
+        let config = self.sampler.config();
+        config.marker_size + 2 * config.border_bits
+    }
+
     /// See [`QuadDecodePolicy::require_dark_border`].
     pub fn with_dark_border_required(mut self, required: bool) -> Self {
         self.require_dark_border = required;

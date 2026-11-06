@@ -1329,11 +1329,13 @@ pub fn track_update(
                     .extend(tracked_pairs(&kept[before..], &refined[before..]));
             }
             let (frame_width, frame_height) = (detections.frame_width, detections.frame_height);
+            let marker_cells = detections.marker_cells;
             let merged = detections_pool.fill::<NodeError>(
                 || Ok(Detections::default()),
                 |out| {
                     out.frame_width = frame_width;
                     out.frame_height = frame_height;
+                    out.marker_cells = marker_cells;
                     out.detections.items.clear();
                     out.detections.items.extend_from_slice(kept);
                     out.subpixel.items.clear();

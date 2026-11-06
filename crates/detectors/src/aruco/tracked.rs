@@ -419,8 +419,15 @@ pub struct TrackedTagDetector {
 const LEVEL_MIN_COMPONENT_SIDE: u32 = 6;
 
 impl TrackedTagDetector {
+    /// Cells across the black square of the markers it decodes, border
+    /// included.
+    pub fn marker_cells(&self) -> u8 {
+        self.stages.decoder.marker_cells()
+    }
+
     pub fn new(stages: TrackedTagStages, config: TrackedTagConfig) -> Self {
         let max_tracks = config.tracking.max_tracks;
+        let marker_cells = stages.decoder.marker_cells();
         let mut window_mask = stages.mask;
         window_mask.adaptive.offset = config.window_threshold_offset;
         let level_quads = CandidateQuadFinderConfig {
@@ -434,7 +441,7 @@ impl TrackedTagDetector {
             stages: DecodeStages {
                 decoder: stages.decoder,
                 validator: stages.validator,
-                refiner: stages.refiner,
+                refiner: stages.refiner.with_marker_cells(marker_cells),
                 decoded: ArucoDetections::default(),
                 decoded_corners: RefinedCorners::default(),
             },
