@@ -1113,6 +1113,76 @@ Both lost:
   and most of the run-extremes gain on the real stills. The band was tried on both the
   larger and the smaller side; the larger side reached 95.63%.
 
+### Quad pyramid, round 2: quads from run extremes (2026-11-06)
+
+The idea: read each component's quad from the outermost pixels of its runs instead of
+tracing its border. One fold per row gives the component's extremes in 16 directions. The
+candidate is the largest quad on those points. It is accepted when no other hull point lies
+more than 5% of the perimeter outside it, and no row end lies more than 10% of the perimeter
+inside it (the row-end test catches concave outlines). With no trace, no bit planes and no
+Douglas-Peucker step, this should have been a cheaper quad stage.
+
+Arms, napa-compare gates on x86:
+
+- **Extremes:** the extremes quads replace the traced ones.
+- **Both:** trace every component and also decode every extremes quad.
+- **Bothd:** as both, but leave out an extremes quad that matches a traced quad within 1.5 px.
+- **Missed:** as bothd, but emit extremes quads only for components the trace kept no quad
+  for.
+- **Missed 24:** missed, with extremes quads only below 24 level pixels a side.
+
+| Measure | Dev | Extremes | Both | Bothd | Missed | Missed 24 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Corpus pooled found (wrong IDs 0 throughout) | 5309 (96.16%) | 5302 (96.03%) | 5309 | 5309 | 5309 | 5309 |
+| Steep-angle found | 118 | 111 | 118 | 118 | 118 | 118 |
+| Real stills label recall, 640 / 720 / 1080 | 7735 / 14626 / 16991 | 8230 / 14967 / 17140 | 8285 / 15005 / 17174 | 8229 / 14967 / 17134 | 8215 / 14957 / 17127 | 8204 / 14931 / 17072 |
+| Real stills wrong IDs, 640 / 720 / 1080 | 4 / 4 / 9 | 4 / 4 / 8 | 4 / 4 / 9 | 4 / 4 / 9 | 4 / 4 / 9 | 4 / 4 / 9 |
+| Recording tracked sightings (consensus) | 3651 (3581) | 3682 (3602) | 3690 (3606) | 3671 (3592) | 3666 (3588) | 3642 (3572) |
+
+Corners stayed the same, or within 0.002 px at the p95.
+
+The corpus loss with extremes alone is 7 steep-angle tags. In the one traced, the trace
+quad has a corner about 12 px off the truth and still decodes, at hamming 3. The extremes
+quad is within about 1 px of the truth but does not decode, so these are marginal decodes.
+
+Cost, user instructions per frame. "Tail" is the 20 slowest 1080p corpus frames:
+textured overexposed, noise, clutter, blur and jpeg frames.
+
+| Arm | 1080p corpus mean | Recording mean | Tail |
+| --- | ---: | ---: | ---: |
+| Dev | 13.4 M | 3.42 M | 32.5 M |
+| Extremes | +9.8% | -1.9% | +70% |
+| Both | +59% | +29% | +144% |
+| Bothd | +58% | +24% | +144% |
+| Missed | +55% | +23% | +136% |
+| Missed 24 | +53% | +21% | +135% |
+| Missed, no extremes quad emitted | +24% | +14% | +43% |
+
+A profile shows where the cost goes. Grid sampling for decode rises from 6% to 15% of
+instructions, and the Otsu level and dictionary lookup rise with it. The extremes quads let
+through many small convex texture blobs that the trace's Douglas-Peucker step turns away,
+and every one of them is decoded. The size cap barely helps because the blobs are small.
+The last row shows that even computing the extremes for every component costs more than the
+budget, before anything is decoded.
+
+A pre-decode check was also tried: the decoder's own border rule (at most 50% of the border
+ring bright at the grid's Otsu level) on one point per cell, before the 3x3 grid read. It
+added instructions: +7% on dev's corpus with no slack, and missed + check reached 23.1 M. The
+blobs have dark borders, so the check rejects almost nothing, and what turns them away is
+the dictionary lookup.
+
+Lost. The recall gain is real, but no arm met the cost budget: at most +10% on the tail and
++5% on the corpus and recording means. The best arm was +135% on the tail.
+
+**The real-still labels are incomplete.** The extremes arm found 80 new "false positives" on
+the 640 real stills, and 76 of them decode to IDs 0 to 32, the labels' own range. A random
+junk decode would land there about 6% of the time. 27 of them are found at the same place
+and ID by NAPA, OpenCV or the AprilTag detector. All 24 in a random sample of crops are real,
+unlabelled tags, most of them under 20 px a side. At 720 the picture is the same: 136 new,
+56 confirmed by another detector. So the "false positives" counts on the real-still sets
+include real tags the labels miss, and should be read that way. The label files are
+external and were not changed.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
