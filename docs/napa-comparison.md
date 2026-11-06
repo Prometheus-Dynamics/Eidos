@@ -476,6 +476,7 @@ not comparable with the dev.931 rows above).
 | --- | --- | --- | ---: | ---: | --- |
 | Base (dev 8d4efdb4) | - | - | 1.608 / 6.097, 1.603 / 6.053 | 0.928 / 1.368, 0.929 / 1.279 | microbench slowest frames 3.45 ms, median 0.343 ms |
 | Run join with fewer branches: the touching range in the row above moved by two branch-free steps each (a loop for longer moves), no-touch and touch cases as selects into one bounds update (root lookup always run, every run writes a root slot), the merge loop only for two or more touching runs | identical | lost | 1.669 / 6.239, 1.652 / 6.218 | 0.978 / 1.324, 0.988 / 1.388 | microbench 3.45 to 3.84-3.86 ms, median 0.343 to 0.390 ms: the join's branches predict better than their cost suggested (0.74 misses a run), and the always-run root lookup and stores cost more than the misses |
+| Straight horizontal stretches skipped in the chain walk: after an east (west) step, one 64-bit read of the row above (below) and one of the row itself give how many more steps go straight on (the stretch keeps the row above clear and the row set), the walk jumps to the stretch's end, marks its visited bits in one mask and keeps one point (a westward stretch stops one short of the walk's start, so the stop test still sees it) | identical (x86 all 10 inputs, board 12 run pairs) | lost | 6 paired rounds, base / candidate: 1.648 / 1.633, 1.652 / 1.650, 1.624 / 1.629, 1.692 / 1.631, 1.653 / 1.617, 1.655 / 1.591 (p50, median difference -0.026, faster in 5 of 6); p99 median difference +0.055, faster in 2 of 6 | p50 0.911 / 0.920, 0.913 / 0.919, 0.905 / 0.917, 0.915 / 0.918, 0.913 / 0.909, 0.912 / 0.919 (median difference +0.006, slower in 5 of 6); p99 median difference +0.035 | recording tracked p50 median difference -0.000, p99 +0.012 (slower in 5 of 6). Base dev 066def6f. On those frames 27% of emitted walk steps are straight horizontal continuations (19% on 1080p), so the ceiling was about 0.027 ms. Their stretches are short, though, and the two wide reads, the bit reversal for westward stretches and the extra branch on every east or west step cost more than the skipped steps. Only 1080p, with its longer straight borders, gains |
 
 Exact rejects before extraction (asked for the recording's full-search frames): none. On those
 frames 26% of the traced contours become candidates; the quad test has no area, perimeter or
@@ -483,6 +484,8 @@ point-count rule of its own (a convex, non-degenerate four-point approximation i
 and the accepted ones span 5 to 1315 points and area / perimeter² down to 0.0004, so no such
 threshold is exact. 35% of the rejects end at a two- or three-point approximation after one
 split scan; an early stop once a contour cannot be a quad lost in round 1.
+
+The quad stage (join, paint, walks, extraction) is closed for this round: every lever in reach is measured above. The run tracer was bounded before it was built. Its ceiling on the recording's full-search frames is about 0.05 ms, which is the paint's 0.02 ms plus the skippable 0.027 ms of walk; that is likely under 0.02 ms net, and the stretch skip took the walk half of it. The remaining distance to 0.85 ms on those frames has to come from the level and mask stages.
 
 ### Corner refinement, round 1 (2026-11-06)
 
