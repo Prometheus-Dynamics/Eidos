@@ -20,8 +20,15 @@
 //!
 //! ```text
 //! tag_compare_bench --raw RAW --width W --height H --mode full|search|tracked
-//!     [--frames N] [--warmup N] --jsonl OUT.jsonl --ms-csv OUT.csv
+//!     [--frames N] [--warmup N] [--companion on|off] --jsonl OUT.jsonl --ms-csv OUT.csv
 //! ```
+//!
+//! `--companion on` builds the half-size level before the timer starts and
+//! attaches it to the frame, as a camera ISP supplies it on the live path
+//! (the Daedalus mask node takes a companion level when the frame carries
+//! one). The timed region is then the detector call alone; `level_ms` still
+//! records the level's build, untimed. The level is the same box level, so
+//! the detections are those of `--companion off` (the default).
 //!
 //! `--frames 0` (or none) reads every frame.
 //!
@@ -60,16 +67,18 @@ struct Args {
     mode: Mode,
     frames: Option<usize>,
     warmup: usize,
+    companion: bool,
     jsonl: PathBuf,
     ms_csv: PathBuf,
 }
 
 const USAGE: &str = "tag_compare_bench --raw RAW --width W --height H --mode full|search|tracked \
-[--frames N] [--warmup N] --jsonl OUT.jsonl --ms-csv OUT.csv";
+[--frames N] [--warmup N] [--companion on|off] --jsonl OUT.jsonl --ms-csv OUT.csv";
 
 fn parse_args() -> BoxResult<Args> {
     let (mut raw, mut width, mut height, mut mode) = (None, None, None, None);
     let (mut frames, mut warmup, mut jsonl, mut ms_csv) = (None, 0, None, None);
+    let mut companion = false;
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
         let mut value = || iter.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -89,6 +98,13 @@ fn parse_args() -> BoxResult<Args> {
             }
             "--frames" => frames = Some(value()?.parse()?),
             "--warmup" => warmup = value()?.parse()?,
+            "--companion" => {
+                companion = match value()?.as_str() {
+                    "on" => true,
+                    "off" => false,
+                    other => return Err(format!("--companion takes on|off, not {other}").into()),
+                }
+            }
             "--jsonl" => jsonl = Some(PathBuf::from(value()?)),
             "--ms-csv" => ms_csv = Some(PathBuf::from(value()?)),
             "--help" | "-h" => {
@@ -106,6 +122,7 @@ fn parse_args() -> BoxResult<Args> {
         mode: mode.ok_or_else(|| missing("--mode"))?,
         frames,
         warmup,
+        companion,
         jsonl: jsonl.ok_or_else(|| missing("--jsonl"))?,
         ms_csv: ms_csv.ok_or_else(|| missing("--ms-csv"))?,
     })
@@ -137,11 +154,13 @@ struct Runner {
     detector: TrackedTagDetector,
     out: TrackedTagOutput,
     mode: Mode,
+    companion: bool,
 }
 
 impl Runner {
     /// Copies `pixels` into a pooled frame (untimed), then times the level
-    /// and the detector call. Returns (total ms, level ms).
+    /// and the detector call, or with `companion` the detector call alone.
+    /// Returns (timed ms, level ms).
     fn frame(&mut self, index: usize, pixels: &[u8]) -> BoxResult<(f64, f64)> {
         let mut buffer = self.pool.lease();
         buffer.resize(pixels.len());
@@ -165,7 +184,11 @@ impl Runner {
             Mode::Tracked => self.detector.apply_into(args, &mut self.out)?,
         };
         let t2 = Instant::now();
-        Ok(((t2 - t0).as_secs_f64() * 1e3, (t1 - t0).as_secs_f64() * 1e3))
+        let start = if self.companion { t1 } else { t0 };
+        Ok((
+            (t2 - start).as_secs_f64() * 1e3,
+            (t1 - t0).as_secs_f64() * 1e3,
+        ))
     }
 }
 
@@ -182,6 +205,7 @@ fn main() -> BoxResult<()> {
         detector: detector(),
         out: TrackedTagOutput::default(),
         mode: args.mode,
+        companion: args.companion,
     };
     // Frames are read one at a time (untimed), so a long recording never has
     // to fit in memory.
@@ -230,12 +254,13 @@ fn main() -> BoxResult<()> {
     csv.flush()?;
     times.sort_by(f64::total_cmp);
     println!(
-        "frames {count} mode {} p50 {:.4} p99 {:.4} max {:.4} detections {total}",
+        "frames {count} mode {} companion {} p50 {:.4} p99 {:.4} max {:.4} detections {total}",
         match args.mode {
             Mode::Full => "full",
             Mode::Search => "search",
             Mode::Tracked => "tracked",
         },
+        if args.companion { "on" } else { "off" },
         percentile(&times, 0.50),
         percentile(&times, 0.99),
         times.last().copied().unwrap_or(0.0),
