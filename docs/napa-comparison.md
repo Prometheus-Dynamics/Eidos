@@ -371,6 +371,35 @@ So the desktop accuracy tables hold for the board.
     modules, Styx 9d5a3bf), recorded in each group's `env_*.txt`.
   - The two images agree: the same detections, and p50s within 2%.
 
+## Rounds
+
+Speed rounds against the numbers above. CM5 Raze #1 (dev.931), one A76 core (CPU 3), the
+neon,simd build, under the board lock. A/B runs alternate A, B, B, A; p50 / p99 ms are the
+bench's own numbers, one per run. Losers are kept here too.
+
+### Detector speed, round 1 (2026-11-06)
+
+Profile of the full search on the 1080p corpus (p50 band of frames): level 0.34, mask 0.42,
+quads 0.26, decode/validate/refine about 0.20 ms; then the coarse pass (quarter level) with
+build 0.08, mask 0.13, quads 0.12 and decode/refine about 0.16. In the slowest 2% of frames,
+quad finding dominates: 2.57 ms full plus 1.05 ms coarse, for 40k runs, 12k components,
+2030 contours and 222 quads a frame. Of that, DP is 1.05, trace 0.78, run join 0.67,
+bounds 0.28 and paint 0.25 ms.
+
+| Attempt | Output | Result | 1080p p50 / p99 | Other rows |
+| --- | --- | --- | ---: | --- |
+| Base (dev 9c657765) | - | - | 1.723 / 6.262, 1.717 / 6.525 | 720p 0.952 / 2.939, 0.962 / 2.920; 640 0.461 / 1.022, 0.468 / 1.029; recording tracked 0.617 / 1.178, 0.604 / 1.136 |
+| Coarse repeat skip: a coarse quad whose four corners are a kept quad's corners (each within a quarter of the smaller side) is not decoded | identical | **kept** | 1.603 / 6.018, 1.584 / 6.287 | 720p 0.875 / 2.799, 0.876 / 2.820; 640 0.413 / 0.977, 0.410 / 0.962; recording tracked 0.597 / 1.145, 0.599 / 1.133 |
+| Coarse repeat skip, centre within half a side (as the merge tests) | 1 detection lost | dropped | 1.599 / 6.12, 1.608 / 6.28 | recording full search, frame 383: a 200 px tag cut by the image edge has its centre within half a side of a 85 px tag, and was skipped |
+| Same, half the smaller side | same detection lost | dropped | 1.589 / 6.513, 1.586 / 6.026 | the two centres are 35 px apart, under half of 85 |
+| Flat-block skip in the mask (uniform 16x16 blocks skip the threshold) | identical | lost | 1.714 / 6.225, 1.727 / 6.142 against 1.719 / 6.268, 1.722 / 6.410 | mask p50 0.420 to 0.445: empty frames 0.379 to 0.287, but busy ones slower (noise 0.597 to 0.640); the strip bookkeeping costs about 0.07 ms a frame. Three versions (generic chunks, strips with backoff, NEON loads) |
+| DP early exit (stop the farthest-point split once a contour cannot be a quad) | identical | lost | quads p50 0.257 to 0.253, p99 2.53 to 2.51 | within noise |
+
+The repeat skip takes the coarse refine from p50 0.078 / p99 0.489 ms to 0 / 0.002 on the
+1080p corpus. Dumps are byte-identical to the base on the corpus (all sizes and the range
+set), the three real-image sets and the recording (full, search, tracked) on the desktop;
+the board's corpus and recording dumps are identical between base and the change.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness

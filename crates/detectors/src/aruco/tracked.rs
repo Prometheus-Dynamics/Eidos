@@ -1011,11 +1011,19 @@ impl TrackedTagDetector {
                 &mut self.window_subpixel,
             )?,
         };
+        // A coarse quad over a tag the frame already holds would decode to
+        // it again, and the merge below would drop it (same id, centre
+        // within half a side): a coarse quad whose corners are a known
+        // quad's is not decoded at all.
+        let known = &out.refined.items;
+        self.window_subpixel
+            .items
+            .retain(|quad| !covers_known(known, &quad.corners));
         if self.window_subpixel.items.is_empty() {
             return Ok(());
         }
-        // Every coarse quad is decoded; the merge drops the detections the
-        // frame already has (same id, centre within half a side).
+        // The other coarse quads are decoded; the merge drops the detections
+        // the frame already has.
         core::mem::swap(&mut self.subpixel, &mut self.window_subpixel);
         let mut found = core::mem::take(&mut self.recovered);
         let result = self.decode_subpixel(args.frame, &mut found);
@@ -2306,6 +2314,24 @@ pub fn repeats_quad(known: &[RefinedQuad], corners: &[PointF; 4]) -> bool {
     known.iter().any(|k| {
         let (kx, ky) = quad_centre(&k.corners);
         ((kx - x).powi(2) + (ky - y).powi(2)).sqrt() < 0.5 * side
+    })
+}
+
+/// Whether a quad with `corners` is one of the `known` quads again: each
+/// corner, in some rotation of the order, within a quarter of the smaller
+/// of the two sides of the known quad's corner. A larger quad around a
+/// known one, or a smaller one inside it, is not.
+fn covers_known(known: &[RefinedQuad], corners: &[PointF; 4]) -> bool {
+    let side = quad_side(corners);
+    known.iter().any(|k| {
+        let reach = 0.25 * side.min(quad_side(&k.corners));
+        let reach2 = reach * reach;
+        (0..4).any(|r| {
+            (0..4).all(|c| {
+                let (a, b) = (corners[c], k.corners[(c + r) % 4]);
+                (a.x - b.x).powi(2) + (a.y - b.y).powi(2) < reach2
+            })
+        })
     })
 }
 
