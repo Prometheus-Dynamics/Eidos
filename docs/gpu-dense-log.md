@@ -477,7 +477,7 @@ x86, 700 frames real time, live frames only:
 
 (The throttled pair ran while a CI build loaded the other cores.)
 
-**The deferral HeliOS spotted is the spacing rule.** `DenseMapper::spacing_for`
+**The deferral the downstream application spotted is the spacing rule.** `DenseMapper::spacing_for`
 (`dense.rs:1449`) spaces keyframes by the measured CPU work per keyframe over the budget. On the
 GPU that work is ~10 ms, so the node accepts a keyframe every 6 posed frames while the GPU finishes
 one per 1.4 s on V3D: the queue grows (up to 9 sweeps on the throttled run), latency grows, and the

@@ -1,4 +1,4 @@
-//! The serde wire types of `daedalus::types` that HeliOS decodes as JSON. Each
+//! The serde wire types of `daedalus::types` that a downstream application decodes as JSON. Each
 //! sample serializes to the JSON pinned here and reads back to the same value,
 //! so a rename, a default or a serde attribute change shows up as a failure.
 

@@ -938,8 +938,9 @@ rate-limited snapshot of the whole map, and the tick's timing.
 
 Saved maps. A map is saved on the rising edge of `save`: the tick then gives
 `saved_map`, the whole map in the format of `docs/map-format.md`. The same
-bytes start a later run through `map`, so an FRC robot can build a field map in
-practice, keep the bytes, and localize at match start before it sees a tag. A
+bytes start a later run through `map`, so a camera can build a tag map in a
+first session, keep the bytes, and localize at the start of the next before it
+sees a tag. A
 loaded run relocalizes on its first frames (a visible tag of the map, else the
 frame's descriptors against the map's points); the pose is output once
 independent evidence confirms it (see `docs/map-format.md`), so the first frame
@@ -955,7 +956,7 @@ settled it is: `estimated` (the node self-calibrated it), `rms_px`, `views` and
 
 - `width` and `height` are the image size the intrinsics are for: the size of
   the frames the mapper calibrated on and runs on (0 until the mapper has seen a
-  frame). Store a calibration per frame size, as HeliOS does; a refit keeps the
+  frame). Store a calibration per frame size, as a downstream application does; a refit keeps the
   size of its frames, so `revision` and `converged` apply to that size only.
 
 - `revision` counts the refits the self-calibration accepted. The first fit is

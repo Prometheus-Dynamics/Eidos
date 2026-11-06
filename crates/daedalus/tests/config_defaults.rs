@@ -470,8 +470,8 @@ fn a_graph_still_setting_a_removed_config_port_loads() {
     common::compile(&registry, graph);
 }
 
-/// Graphs stored before the knob cleanup still set the folded ports (HeliOS
-/// sets most of them at their defaults): each such const input is skipped,
+/// Graphs stored before the knob cleanup still set the folded ports (a downstream
+/// application sets most of them at their defaults): each such const input is skipped,
 /// so the graph compiles and the value is ignored.
 #[test]
 fn graphs_still_setting_folded_ports_load() {

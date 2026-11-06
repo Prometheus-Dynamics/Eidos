@@ -6,7 +6,7 @@ This model predicts how fast tag detection runs on a given CPU and clock. It com
 
 - Board: CM5, Cortex-A76, 2026-10-30, Eidos dev `1782dc68`. Other camera and vision services were stopped for the runs.
 - Clock: pinned with the cpufreq `userspace` governor on policy0 to 1.5, 2.0 and 2.4 GHz. 1.5 GHz is this board's lowest step.
-- Workload: `aruco_video_staged --track` on the first 600 frames of the 1280x800 robot recording `7d7ca24f`, AprilTag 36h11, one thread (no `rayon`). One `--track` run times both modes:
+- Workload: `aruco_video_staged --track` on the first 600 frames of the 1280x800 recorded test video `7d7ca24f`, AprilTag 36h11, one thread (no `rayon`). One `--track` run times both modes:
   - the full staged search on every frame;
   - the tracked detector (windows around predicted tags, with a full search every N frames).
 - Builds: static aarch64-musl, `target-cpu=cortex-a76`.

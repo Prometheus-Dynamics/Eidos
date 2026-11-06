@@ -918,7 +918,7 @@ mod tests {
         );
     }
 
-    /// A short window (1.25 s at 120 fps, the HeliOS failure) is refused even
+    /// A short window (1.25 s at 120 fps, the downstream failure) is refused even
     /// with a fine view count: time and coverage are not there.
     #[test]
     fn a_short_window_is_not_closed() {
