@@ -329,7 +329,13 @@ Decided by the user, not started. Nothing here starts until the user says so. Th
 - **One real node on the Daedalus stable path**
   - What: one real Eidos node moved to the Daedalus stable path as a trial.
   - Why: it proves the path before the rest of Eidos moves.
-  - Now: not started.
+  - Now: not started. Daedalus surveyed the gap read-only on 2026-11-06: all 175 Eidos nodes have at least one port that cannot cross the stable ABI (37 types). Ask Daedalus for the survey details when this starts. Its suggested order:
+    1. Frames: payloads from `shared_frame_payload` have no foreign handle. `SharedFrame`/`FrameView` get published through `provide_foreign`, which needs the `FrameLease`-only features (`wait_complete`, pyramid levels) on that handle.
+    2. Catalog codecs: the 158 generated catalog nodes declare no stable port codecs and read `payload.get_ref::<Carrier>()`. Daedalus is adding per-port codec declarations for runtime-registered nodes.
+    3. `StablePod` derives (ABI 5, cheap).
+    4. `Local<T>` for `TrackState`, `TrackWindows` and `Runs`.
+    5. C codecs (ABI 7, coming), `from_value` for inputs, `Bytes` to `SharedBytes`, and serde for calibration types.
+  - Scope: this matters only for Eidos built as a separate plugin; a consumer that links Eidos statically is unaffected.
   - Done when: the node runs on the stable path.
   - Blocked by: the user's go.
 
