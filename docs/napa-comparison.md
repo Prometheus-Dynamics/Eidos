@@ -394,6 +394,7 @@ bounds 0.28 and paint 0.25 ms.
 | Same, half the smaller side | same detection lost | dropped | 1.589 / 6.513, 1.586 / 6.026 | the two centres are 35 px apart, under half of 85 |
 | Flat-block skip in the mask (uniform 16x16 blocks skip the threshold) | identical | lost | 1.714 / 6.225, 1.727 / 6.142 against 1.719 / 6.268, 1.722 / 6.410 | mask p50 0.420 to 0.445: empty frames 0.379 to 0.287, but busy ones slower (noise 0.597 to 0.640); the strip bookkeeping costs about 0.07 ms a frame. Three versions (generic chunks, strips with backoff, NEON loads) |
 | DP early exit (stop the farthest-point split once a contour cannot be a quad) | identical | lost | quads p50 0.257 to 0.253, p99 2.53 to 2.51 | within noise |
+| Tile min/max threshold in place of the radius-3 mean (AprilTag-style tiles on the level, 3x3-tile neighbourhood, contrast skip; desktop prototype, scored only) | changes | dropped | not timed | corpus found (the three main sizes) at tile 2 px 96.18%, 3 px 96.11%, 4 px 95.94-96.00%, 8 px 95.78-96.02%, against 96.16%; steep angles 111-116 of 317 against 118 at every tile size; worst-corner median 0.0297 against 0.0296 px; no wrong ids, false positives 1-2 against 2. Fails the steep-angle gate, and the mask is at most 0.42 ms of the 1.6 ms frame |
 
 The repeat skip takes the coarse refine from p50 0.078 / p99 0.489 ms to 0 / 0.002 on the
 1080p corpus. Dumps are byte-identical to the base on the corpus (all sizes and the range
