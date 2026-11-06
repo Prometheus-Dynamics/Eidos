@@ -529,6 +529,15 @@ A direct decode needs the prediction aligned to the image first (a few Lucas-Kan
 iterations of the tag's last appearance, or an edge snap of the predicted sides), and its
 corners must not be worse than a full search's, or the mapper loses posed frames.
 
+Skipping the full search's work on tags that tracks already hold, measured as an upper
+bound first: a full-search frame that drops every candidate quad at a track's prediction
+before decode (its output loses those tags, timing only). The recording's full-search frames
+hold 26.2 candidate quads and 2.2 tracks on average. CM5, one session, 6 alternating rounds
+against dev bd8b81c3: full-search frames p50 0.918 to 0.876 ms (per-frame minimum of the
+rounds); tracked p50 / p99 per round 0.606 / 1.140 against 0.614 / 1.125, within the rounds'
+spread. At most 0.04 ms of the full search is decode and refinement of held tags, before
+paying for the window pass that would have to stand in for them: not pursued.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
