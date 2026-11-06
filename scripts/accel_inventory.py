@@ -525,7 +525,13 @@ def rank_sources(srcs: list[SourceFile], op: str, fam: dict, backend: str | None
         path = "/" + sf.path
         dedicated = bool(backend and re.search(
             rf"/({backend}|{backend}_impl|{'x86_impl' if backend == 'x86' else 'neon_impl' if backend in ('neon', 'armv7') else backend})[./]", path))
-        return (-sum(t in path for t in toks), -dedicated, -sf.lines)
+        # A backend directory's files are often `include!`d into one module,
+        # so only some of them hold the entry points dispatch code calls; the
+        # rest are kernels those call. Rank a file with entry points (`pub
+        # fn`) ahead of a larger one without, or the op's wiring is lost when
+        # an inner kernel file outgrows the entry file.
+        entry = dedicated and backend in CPU_SIMD and bool(FN_DEF.search(code_of(sf.path)))
+        return (-sum(t in path for t in toks), -dedicated, -entry, -sf.lines)
 
     return sorted(srcs, key=score)
 
