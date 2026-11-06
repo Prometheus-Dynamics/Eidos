@@ -1245,6 +1245,7 @@ struct Args {
     fps: f64,
     checker: bool,
     walls_strong: bool,
+    supersample: usize,
 }
 
 fn parse() -> Result<Args, BoxError> {
@@ -1260,6 +1261,7 @@ fn parse() -> Result<Args, BoxError> {
         fps: FPS,
         checker: false,
         walls_strong: false,
+        supersample: 1,
     };
     while let Some(flag) = it.next() {
         let value = it.next().ok_or("flag value")?;
@@ -1272,6 +1274,7 @@ fn parse() -> Result<Args, BoxError> {
             "--noise" => args.noise = value.parse()?,
             "--fps" => args.fps = value.parse()?,
             "--checker" => args.checker = value == "1",
+            "--supersample" => args.supersample = value.parse::<usize>()?.max(1),
             "--walls" => {
                 args.walls_strong = match value.as_str() {
                     "strong" => true,
@@ -1331,10 +1334,20 @@ fn main() -> Result<(), BoxError> {
     } else {
         trajectory(frames)
     };
-    let mut rays = Vec::with_capacity(WIDTH * HEIGHT);
+    // `--supersample N` traces N x N rays per pixel on a regular grid over
+    // the pixel's square and averages them (area sampling); 1 is the one ray
+    // through the pixel centre, whose tag edges alias by up to half a pixel.
+    let ss = args.supersample;
+    let mut rays = Vec::with_capacity(WIDTH * HEIGHT * ss * ss);
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
-            rays.push(ray_dir(x as f64, y as f64));
+            for j in 0..ss {
+                for i in 0..ss {
+                    let du = (i as f64 + 0.5) / ss as f64 - 0.5;
+                    let dv = (j as f64 + 0.5) / ss as f64 - 0.5;
+                    rays.push(ray_dir(x as f64 + du, y as f64 + dv));
+                }
+            }
         }
     }
 
@@ -1346,11 +1359,15 @@ fn main() -> Result<(), BoxError> {
         let act = cull(&scene, pose);
         let mut image = vec![0.0f32; WIDTH * HEIGHT];
         let mut bits = 0u32;
-        for (idx, dc) in rays.iter().enumerate() {
-            let dw = mat_vec(&pose.r, *dc);
-            let (value, seen) = shade_pixel(&scene, &act, pose.c, dw);
-            image[idx] = value as f32;
-            bits |= seen;
+        for (idx, pixel_rays) in rays.chunks_exact(ss * ss).enumerate() {
+            let mut sum = 0.0f64;
+            for dc in pixel_rays {
+                let dw = mat_vec(&pose.r, *dc);
+                let (value, seen) = shade_pixel(&scene, &act, pose.c, dw);
+                sum += value;
+                bits |= seen;
+            }
+            image[idx] = (sum / (ss * ss) as f64) as f32;
         }
         let mut seen = Vec::new();
         for (t, tag) in scene.tags.iter().enumerate() {
@@ -1485,6 +1502,7 @@ fn main() -> Result<(), BoxError> {
             "floor_texture": if floor_strong { "strong" } else { "weak" },
             "noise_sigma_levels": NOISE_SIGMA,
             "lens_blur": "binomial [1 4 6 4 1]/16 along both axes, before noise",
+            "supersample": format!("{0}x{0} rays per pixel averaged (1 = one ray through the pixel centre)", args.supersample),
             "vignetting": VIGNETTE,
             "motion_blur": format!("line integral along the mean image flow of each frame, length {:.2} of the inter-frame motion (0 = off)", args.blur * 0.5),
         },

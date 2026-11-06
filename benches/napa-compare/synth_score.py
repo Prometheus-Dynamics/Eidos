@@ -15,6 +15,13 @@ centres, as the detector). A detection's error is its worst corner's distance af
 best of the four cyclic orders. Printed per file: detections scored, worst-corner median,
 p95 and max, the mean corner offset, and medians by tag side (smallest projected side).
 This is the corner gate next to `score.py`'s corpus numbers: no regression on either.
+
+Render the gate scene area-sampled (`synth_scene --scene room --frames 600
+--supersample 3`). The default render traces one ray through each pixel centre, so its tag
+edges alias by up to half a pixel: every refiner then reads about 0.45 px, worst on sides
+within a degree of a pixel axis. At 3x3, dev's tracked detector reads 0.272 / 0.690 px median /
+p95 (the rest, about 0.22 px even on slow frames, is not edge sampling: a turned grid gives
+the same).
 """
 import json
 import math
