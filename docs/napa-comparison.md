@@ -538,6 +538,23 @@ rounds); tracked p50 / p99 per round 0.606 / 1.140 against 0.614 / 1.125, within
 spread. At most 0.04 ms of the full search is decode and refinement of held tags, before
 paying for the window pass that would have to stand in for them: not pursued.
 
+Jitter on both sides, same session: Eidos base (dev bd8b81c3, tracked) and NAPA defaults
+(min_tag_px 32, the published binary, dumps identical to the published ones) interleaved in
+one session, 6 rounds, alternating order.
+
+| Detector | p50 / p99 per round (median of 6) | p99 range | Frames over 1.02 ms per round | Of those, frames whose minimum over the rounds is under 0.85 ms | Frames whose minimum is over 0.85 ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Eidos, tracked | 0.594 / 1.146 | 1.115-1.161 | 58-95 | 4-12 | 303 |
+| NAPA, defaults | 0.680 / 0.993 | 0.976-1.021 | 13-21 | 10-21 | 22 |
+
+Both see the same jitter: 10-20 frames a round that are fast in other rounds go over
+1.02 ms. NAPA's p99 holds at about 1.0 because almost none of its frames are slow in every
+round (minimum-of-rounds p99 0.854, no frame over 1.02). Eidos's tail is its own: about 300
+frames (the full-search frames, 0.92 ms) sit above 0.85 ms in every round, and jitter lifts
+some 50-80 of them over 1.02 ms each round. The target compares like with like, and the gap
+is the full-search frame's cost; jitter is not the gap. (Round 1's estimate of 25-40 jitter
+frames a round counted these full-search frames as jitter.)
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
