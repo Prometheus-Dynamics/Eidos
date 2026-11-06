@@ -25,16 +25,37 @@ CARGO_TARGET_DIR=... benches/napa-compare/run.sh WORK_DIR
 All timing is on one Cortex-A76 core of Raze #1 (CM5, 2.4 GHz), board image 2026.2.0-dev.931+3fde4b97
 (stock kernel modules, Styx 9d5a3bf), every group on that image. Accuracy is from the same dumps.
 
-| Detector | Recording 1280x800 p50 / p99 ms | Sightings | Consensus found | Corpus 1920x1080 p50 / p99 ms | Corpus found | Worst corner median / p95 px | All found from |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Eidos tracked (shipping default) | 0.605 / 1.150 | 3651 | 95.39% | n/a (stills) | n/a | n/a | n/a |
-| Eidos full | 1.253 / 1.947 | 3573 | 94.01% | 1.747 / 6.213 | 96.16% | 0.030 / 0.335 | 24 px |
-| NAPA | 0.671 / 1.020 | 3629 | 92.19% | 0.728 / 4.310 | 99.84% | 0.020 / 0.092 | 22 px |
-| NAPA m16 | 3.310 / 5.089 | 4119 | 98.91% | 2.676 / 14.598 | 99.96% | 0.020 / 0.092 | 12 px |
-| AprilTag c300 | 18.97 / 23.83 | 665 | 17.71% | 68.05 / 106.7 | 86.49% | 0.044 / 0.314 | 80 px |
-| AprilTag d2 | 27.42 / 33.11 | 2821 | 75.01% | 92.77 / 141.8 | 99.67% | 0.043 / 0.305 | 24 px |
-| AprilTag d1 | 85.64 / 101.2 | 3126 | 83.08% | 376.5 / 565.6 | 99.93% | 0.042 / 0.247 | 14 px |
-| OpenCV | 46.74 / 73.68 | 3152 | 83.94% | 69.74 / 511.5 | 99.35% | 0.289 / 0.739 | never |
+| Detector | Recording 1280x800 p50 / p99 ms | Sightings | Consensus found | Corpus 1920x1080 p50 / p99 ms | Live path (ISP companion) p50 / p99 ms: box2 companion, timing only | Corpus found | Worst corner median / p95 px | All found from |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eidos tracked (shipping default) | 0.605 / 1.150 | 3651 | 95.39% | n/a (stills) | recording 0.445 / 0.952 | n/a | n/a | n/a |
+| Eidos full | 1.253 / 1.947 | 3573 | 94.01% | 1.747 / 6.213 | 1920x1080 0.937 / 5.082 | 96.16% | 0.030 / 0.335 | 24 px |
+| NAPA | 0.671 / 1.020 | 3629 | 92.19% | 0.728 / 4.310 | n/a | 99.84% | 0.020 / 0.092 | 22 px |
+| NAPA m16 | 3.310 / 5.089 | 4119 | 98.91% | 2.676 / 14.598 | n/a | 99.96% | 0.020 / 0.092 | 12 px |
+| AprilTag c300 | 18.97 / 23.83 | 665 | 17.71% | 68.05 / 106.7 | n/a | 86.49% | 0.044 / 0.314 | 80 px |
+| AprilTag d2 | 27.42 / 33.11 | 2821 | 75.01% | 92.77 / 141.8 | n/a | 99.67% | 0.043 / 0.305 | 24 px |
+| AprilTag d1 | 85.64 / 101.2 | 3126 | 83.08% | 376.5 / 565.6 | n/a | 99.93% | 0.042 / 0.247 | 14 px |
+| OpenCV | 46.74 / 73.68 | 3152 | 83.94% | 69.74 / 511.5 | n/a | 99.35% | 0.289 / 0.739 | never |
+
+The live-path column is Eidos on the live camera path. There the camera ISP supplies the
+half-size level as a companion of the frame, the Daedalus nodes take it when the frame
+carries one, and the level costs no CPU. Until there are tagged frames with a real PiSP
+level, the column uses a prebuilt box2 companion, attached before the timer. It measures
+timing only: recall on PiSP levels is not gated yet, because a third of a PiSP level's pixels
+differ from box2. The detections are byte-identical to the CPU level. It was measured with
+`tag_compare_bench --companion on` against the same binary with the level built in the timed
+region, on dev 02d9095f, board image dev.934, CPU 3, in one session under the board lock, 6
+alternating rounds:
+
+| Measure | CPU level | Box2 companion | Per-round difference |
+| --- | ---: | ---: | --- |
+| Recording tracked, all frames p50 / p99 | 0.598 / 1.138 | 0.445 / 0.952 | p50 -0.193 -0.148 -0.147 -0.144 -0.140 -0.141 |
+| Recording tracked, 304 full-search frames p50 / p99 | 0.918 / 1.370 | 0.764 / 1.110 | p50 -0.194 -0.145 -0.146 -0.142 -0.151 -0.146 |
+| Corpus 1920x1080, first 300 frames, full p50 / p99 | 1.263 / 5.411 | 0.937 / 5.082 | p50 -0.360 -0.262 -0.335 -0.305 -0.377 -0.319 |
+
+The companion here was built just before the timer, so it is still in cache. A PiSP level
+arrives from DRAM: on Raze #1 Styx measured its first read at about 34-44 µs a frame more than
+a level the CPU has just built. The column moves to real PiSP frames when a tagged PiSP
+recording exists. The other detectors take no level input, hence n/a.
 
 In plain terms:
 
@@ -61,11 +82,11 @@ In plain terms:
 | Eidos full | `TrackedDetectConfig { dictionary: AprilTag36h11, ..default() }.detector()` (the stream node's default), `apply_still_into`: a full search of every frame. |
 | Eidos search | the same detector, `reset` then `apply_into` each frame (video only). |
 | Eidos tracked | the same detector, `apply_into` on consecutive frames: the shipping stream path (video only). |
-| NAPA | `napa_detect` with the Python package's defaults: `min_tag_px` 32, the layout's recommended Hamming (3), `min_contrast` 20, `min_border_cells` 22, `sharpening_x100` 25, 64 outputs (never saturated). |
-| NAPA m16 | the same with `min_tag_px` 16. |
-| AprilTag c300 | AprilTag 3.4.5, decimate 2, quad thresholds min cluster 300 px and critical angle 45° (the configuration a widely shipped wrapper uses by default and NAPA's README compares against), one thread. |
+| NAPA | `napa_detect` with the Python package's defaults: `min_tag_px` 32, the layout's recommended Hamming (3), `min_contrast` 20, `min_border_cells` 22, `sharpening_x100` 25, 64 outputs (never saturated). | | n/a
+| NAPA m16 | the same with `min_tag_px` 16. | | n/a
+| AprilTag c300 | AprilTag 3.4.5, decimate 2, quad thresholds min cluster 300 px and critical angle 45° (the configuration a widely shipped wrapper uses by default and NAPA's README compares against), one thread. | | n/a
 | AprilTag d2, d1 | AprilTag 3.4.5 with upstream defaults, decimate 2 and 1, one thread. |
-| OpenCV | OpenCV 5.0.0 ArUco, `DICT_APRILTAG_36h11`, default parameters, `CORNER_REFINE_SUBPIX`, one thread. |
+| OpenCV | OpenCV 5.0.0 ArUco, `DICT_APRILTAG_36h11`, default parameters, `CORNER_REFINE_SUBPIX`, one thread. | | n/a
 
 Eidos's time includes building the level it detects on (`with_box_pyramid_in(1, 1)`).
 
@@ -180,11 +201,11 @@ Per-frame time ratios to NAPA (median over frames of detector ms / NAPA ms; the 
 | Eidos full | 2.09 (0.71) | 2.53 (0.62) | 2.47 (0.63) | 1.88 |
 | Eidos search | n/a | n/a | n/a | 1.37 |
 | Eidos tracked | n/a | n/a | n/a | 0.89 |
-| NAPA m16 | n/a | n/a | n/a | 4.94 |
-| AprilTag c300 | 29.4 (6.5) | 51.4 (5.7) | 83.2 (7.0) | 28.1 |
-| AprilTag d2 | 42.4 (6.9) | 71.8 (7.6) | 108.9 (7.8) | 40.6 |
-| AprilTag d1 | 164.8 (18.9) | 308.0 (21.8) | 456.9 (25.4) | 126.1 |
-| OpenCV | 101.8 (16.4) | 85.4 (16.2) | 79.1 (14.0) | 69.1 |
+| NAPA m16 | n/a | n/a | n/a | 4.94 | | n/a
+| AprilTag c300 | 29.4 (6.5) | 51.4 (5.7) | 83.2 (7.0) | 28.1 | | n/a
+| AprilTag d2 | 42.4 (6.9) | 71.8 (7.6) | 108.9 (7.8) | 40.6 | | n/a
+| AprilTag d1 | 164.8 (18.9) | 308.0 (21.8) | 456.9 (25.4) | 126.1 | | n/a
+| OpenCV | 101.8 (16.4) | 85.4 (16.2) | 79.1 (14.0) | 69.1 | | n/a
 
 Median frame time of the frames with no tag, ms:
 
@@ -1264,6 +1285,32 @@ should be judged over the starts, as the mapper gate is judged over seeds.
 No scheduler defect was found, so no tracked-path fix was made. A sweep driven by the frame
 number would not drift, but it would trade the drift for aliasing with the full-search
 period. That is not a small change.
+
+### Full search front half, round 4: code alignment of the hot mask loop (2026-11-06)
+
+Round 2 found unrelated edits moving the half-level mask by 0.01-0.02 ms, which pointed at code
+placement. This round tested whether aligning the code recovers that time. CM5 Raze #1
+(dev.934), CPU 3, one session under the board lock, 6 alternating rounds, base dev 02d9095f.
+Runs (probe hash) and dumps were byte-identical in every run. Differences are the candidate's
+mean minus the base's, with the number of faster rounds of 6:
+
+| Variant | Half-level mask p50 | Full-search frames p50 (304) | All frames p50 / p99 |
+| --- | ---: | ---: | ---: |
+| Base | 0.2654 | 0.8945 | 0.573 / 1.086 |
+| Control: the base binary again (same md5) | -0.0003 (5/6) | -0.0025 (3/6) | +0.001 / -0.001 |
+| The column update and the radius-3 compact-run row kernel (NEON, stride 1) `#[inline(never)]` | -0.0004 (6/6) | +0.0028 (2/6) | +0.003 / +0.024 (0/6) |
+| `-C llvm-args=-align-loops=64`, whole program | -0.0001 | +0.0017 (2/6) | +0.003 / +0.011 |
+| The two kernels `#[inline(never)]` plus `-align-all-functions=6` (64-byte entries) | -0.0002 | +0.0084 (0/6) | +0.008 / +0.018 |
+
+Lost: no variant moves the mask by more than the control does. Two notes:
+
+- The release profile uses `lto = "fat"`, so machine code is generated only when the final
+  binary links. A codegen flag given to one library crate (here `-C llvm-args` on
+  `eidos-mask`) has no effect: that build's binary was byte-identical to the base. Any
+  alignment flag therefore applies to the whole program and belongs in the consumer's build.
+  Stable Rust has no source-level function alignment.
+- The half-level mask stays within 0.0005 ms of the base under every layout tried. The
+  0.01-0.02 ms swings in round 2 do not come from this loop's alignment.
 
 ## Notes
 
