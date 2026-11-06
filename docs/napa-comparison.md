@@ -1183,6 +1183,52 @@ unlabelled tags, most of them under 20 px a side. At 720 the picture is the same
 include real tags the labels miss, and should be read that way. The label files are
 external and were not changed.
 
+### Quad pyramid, round 3: why the trace route loses small tags (2026-11-06)
+
+Round 2's missed arm decoded about 480 / 331 / 136 real-still tags (640 / 720 / 1080) that
+the trace route loses. For each one gained at 640 and 720, the traced contour with the same
+bounding box was logged with its outcome:
+
+| Cause | 640 (481) | 720 (333) |
+| --- | ---: | ---: |
+| Douglas-Peucker leaves 5 to 9 vertices; contour under 16 level px, so no hull fallback | 428 | 247 |
+| Douglas-Peucker collapses to 2 or 3 vertices (a larger contour joined to a nearby dark edge) | 18 | 39 |
+| 5 to 9 vertices at 16 px or more, still not four after the hull fallback | 7 | 10 |
+| Not convex (a notch in the border) | 7 | 4 |
+| No matching extremes quad or traced contour, or the trace quad's box is off | 21 | 33 |
+
+The size, aspect and hole gates cost nothing: both routes see the same components. The main
+cause is small tags, about 14 to 20 px a side in the frame. Their outlines step at pixel
+scale, and the perimeter-fraction tolerance keeps those steps as extra vertices.
+
+Fixing it in the trace route, x86 (dev cost: 13.39 M instructions on the 1080p corpus, 3.43 M
+on the recording, 32.56 M on the 20-frame tail):
+
+| Hull fallback for small contours | Real stills gained, 640 / 720 / 1080 | Recording tracked | Corpus mean | Recording mean | Tail |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Dev (from 16 px) | 0 / 0 / 0 | 3651 | 0 | 0 | 0 |
+| From 8 px | +430 / +260 / +57 | 3627 | +12% | +1.9% | +36% |
+| From 4 px (1 px: the same output) | +476 / +292 / +71 | 3627 | +18% | +3.4% | +58% |
+| From 4 px, at most 5 vertices | not gated | not gated | +9.3% | +2.2% | +30% |
+| From 8 / 10 / 12 px, the contour filling 88% of the hull quad | +70 / +54 / +29 at 8 px (+29 / +20 / +9 at 12) | 3626 | +3.3% / +1.8% / +0.7% | ~0 | +8.4% / +3.6% / +0.7% |
+
+The corpus stayed at 96.16% with 0 wrong IDs, and corners and real-still wrong IDs stayed
+the same in every arm. The new real-still "false positives" grow with the gain. Like the
+round 2 ones, they are most likely the unlabelled real tags.
+
+Recording tracked sightings drop by 24 or 25 in every arm, while the full search gains up to
+45. The tracked losses are runs of frames where a tag entering the view is picked up a few
+frames later (1176 to 1185 and 1631 to 1684), so the schedule changes when the extra
+candidates appear.
+
+Lost. Hull-fitting the small contours costs about +12% on the tail before anything extra is
+decoded: the fallback with a fill check that rejects every small quad still adds 3.9 M per
+frame. The fill check that brings the cost within budget keeps only 15% of the gain, because
+a small tag's traced outline fills less of its quad than texture does. A cap on the vertex
+count does not separate tags from texture either. This agrees with the earlier hard-tags
+finding that a wider hull fallback adds cost. Its "false positives" are, at least in part,
+these real small tags.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
