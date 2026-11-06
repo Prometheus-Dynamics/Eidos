@@ -47,4 +47,24 @@ mod tests {
             daedalus_accel::dump(path, &[&REGISTRY]).expect("write the registry dump");
         }
     }
+
+    /// The fixed-function gaps on the PiSP: every one names the GREY input
+    /// rule (an NV12-sized buffer).
+    #[test]
+    fn pisp_gaps_state_the_grey_input() {
+        use daedalus_accel::{Backend, Status};
+        for k in REGISTRY.kernels {
+            let (Backend::FixedFunction, Status::Gap(reason)) = (k.backend, k.status) else {
+                continue;
+            };
+            if !reason.contains("styx-pisp") {
+                continue;
+            }
+            assert!(
+                reason.contains("NV12-sized buffer (1.5x the luma plane"),
+                "{}: no GREY input rule: {reason}",
+                k.op
+            );
+        }
+    }
 }

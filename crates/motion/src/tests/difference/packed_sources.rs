@@ -307,7 +307,7 @@ fn absolute_difference_tight_native_planes_match_strided_routes_and_metrics() {
                     .planes()
                     .pop()
                     .expect("strided output plane");
-                for row in plane.data().chunks_exact(width + 5) {
+                for row in plane.data().chunks_exact(width + 5).take(height) {
                     assert!(row[width..].iter().all(|value| *value == 0xa5));
                 }
             }
@@ -446,7 +446,7 @@ fn absolute_difference_tight_encoded_planes_match_strided_routes_and_metrics() {
                 .planes()
                 .pop()
                 .expect("strided output plane");
-            for row in plane.data().chunks_exact(width + 5) {
+            for row in plane.data().chunks_exact(width + 5).take(height) {
                 assert!(row[width..].iter().all(|value| *value == 0xa5));
             }
         }

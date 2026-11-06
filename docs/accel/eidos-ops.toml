@@ -2095,7 +2095,8 @@ scalar = ["motion/src/tests/flow/tracking.rs::lucas_kanade_tracks_a_small_rotati
 #
 # Owners: `daedalus-rga` (Daedalus's daedalus-rga crate, V4L2 mem2mem
 # rockchip-rga), `styx-pisp` (Styx's PiSP back-end m2m node, CM5; no node
-# today), `styx-isp` (Styx's ISP statistics and capture, RK35xx and K230D; no
+# today; a GREY input rides the luma plane of an NV12 image, so its buffer
+# is 1.5x the plane, the chroma unread), `styx-isp` (Styx's ISP statistics and capture, RK35xx and K230D; no
 # node today), `daedalus-k230` (Daedalus's K230D Image 2D engine and 2.5D GPU
 # (VGLite), on Lemnos M2mSession, beside daedalus-rga; no node yet).
 #
@@ -2104,55 +2105,55 @@ scalar = ["motion/src/tests/flow/tracking.rs::lucas_kanade_tracks_a_small_rotati
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["daedalus-rga", "styx-pisp", "daedalus-k230"]
-reason = "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending"
+reason = "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["mask.copy", "geometry.warp_affine_identity_copy", "geometry.crop", "geometry.flip", "geometry.rotate", "color.channel_swap", "color.in_place_channel_swap", "color.alpha_premultiply", "geometry.remap_prepared_translation_nearest", "geometry.warp_affine_translation_nearest", "sampling.extract_patch", "frame.packed_pixel_io_rows", "frame.packed_luma_alpha_rows"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp", "daedalus-rga", "daedalus-k230"]
-reason = "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending"
+reason = "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["geometry.resize_nearest", "geometry.resize_linear", "geometry.resize_area", "geometry.resize_cubic", "geometry.resize_lanczos3", "mask.downscale", "frame.color_downscale_rows", "features.feature_pyramid", "sampling.sample_cell_grid_direct"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp", "daedalus-rga"]
-reason = "PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5); the RGA downscale on RK35xx"
+reason = "PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5); the RGA downscale on RK35xx; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["filter.build_pyramid"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp"]
-reason = "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU"
+reason = "PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["filter.blur_box", "filter.blur_gaussian", "filter.convolve_luma", "filter.high_boost_sharpen", "filter.unsharp_mask"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp"]
-reason = "PiSP colour correction matrix with offsets, saturation and gamma (CM5); K230D ISP is sensor-fed and documents no DRAM input"
+reason = "PiSP colour correction matrix with offsets, saturation and gamma (CM5); K230D ISP is sensor-fed and documents no DRAM input; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["color.adjust_color"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp", "styx-isp", "daedalus-rga", "daedalus-k230"]
-reason = "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending"
+reason = "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["color.bayer_demosaic_to_rgb", "color.bayer_demosaic_bilinear_3x3_to_rgb", "color.bayer_to_luma"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["daedalus-rga", "styx-pisp", "daedalus-k230"]
-reason = "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending"
+reason = "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["color.rgb_to_ycbcr", "color.ycbcr_to_rgb", "color.yuv_to_rgb", "color.convert_to_luma"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp"]
-reason = "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root"
+reason = "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["color.rgb_to_xyz", "color.xyz_to_rgb", "color.rgb_to_lab", "color.lab_to_rgb", "color.rgb_to_luv", "color.luv_to_rgb"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp", "daedalus-rga"]
-reason = "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC"
+reason = "PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["filter.apply_lut", "filter.gamma_correction", "filter.log_intensity_correction", "filter.contrast_stretch", "mask.invert", "mask.threshold", "frame.luma_threshold_rows"]
 
 [[fixed_function.class]]
@@ -2200,7 +2201,7 @@ ops = ["color.histogram_color", "color.measure_color_stats", "color.measure_colo
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp", "daedalus-k230"]
-reason = "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending"
+reason = "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["geometry.warp_affine_linear", "geometry.warp_perspective_linear", "sampling.sample_homography_grid_direct"]
 
 [[fixed_function.class]]

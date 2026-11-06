@@ -15,7 +15,7 @@ use eidos_geometry::{LineSegment, PointF, PointI, Quad, RectI};
 use smallvec::smallvec;
 use styx_core::buffer::ExternalBacking;
 
-use crate::patterns::{fill_first_plane, pattern_value};
+use crate::patterns::{fill_after_rows, fill_first_plane, pattern_value};
 
 impl FrameFixture {
     pub fn new(size: FixtureSize) -> Self {
@@ -85,10 +85,21 @@ impl FrameFixture {
             .ok_or(EidosError::UnsupportedFormat { fourcc })?;
         let stride = row_bytes.saturating_add(self.stride_padding);
         let layout = plane_layout_with_stride(resolution.width, resolution.height, stride);
-        let pool = BufferPool::with_limits(1, layout.len.max(1), 1);
+        // GREY rides the luma plane of an NV12 buffer (a hardware block's
+        // GREY input is one): the plane runs on over the chroma rows, which
+        // hold junk an op must not read into its result.
+        let len = if self.format == FixtureFormat::Grey {
+            layout
+                .len
+                .saturating_add(stride.saturating_mul(self.size.height.div_ceil(2) as usize))
+        } else {
+            layout.len
+        };
+        let pool = BufferPool::with_limits(1, len.max(1), 1);
         let meta = FrameMeta::new(format, 0).with_mutability(self.mutability);
-        let mut frame = FrameLease::single_plane(meta, pool.lease(), layout.len, stride);
+        let mut frame = FrameLease::single_plane(meta, pool.lease(), len, stride);
         fill_first_plane(&mut frame, self.size, format_class, row_bytes, self.pattern);
+        fill_after_rows(&mut frame, layout.len, 0x5A);
         Ok(frame)
     }
 

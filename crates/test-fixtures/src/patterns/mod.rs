@@ -31,6 +31,17 @@ pub(crate) fn fill_first_plane(
     }
 }
 
+/// Fills the first plane's bytes from `start` on (past its `stride *
+/// height` rows) with `value`.
+pub(crate) fn fill_after_rows(frame: &mut FrameLease, start: usize, value: u8) {
+    let mut planes = frame.planes_mut();
+    if let Some(mut plane) = planes.pop()
+        && let Some(tail) = plane.data().get_mut(start..)
+    {
+        tail.fill(value);
+    }
+}
+
 fn fill_visible_row(
     row: &mut [u8],
     format_class: FrameFormatClass,

@@ -273,14 +273,14 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 32. `eidos.color.adjust_color` on neon64+dotprod: could use dotprod; no kernel
 33. `eidos.color.adjust_color` on neon64+i8mm: could use i8mm; no kernel
 34. `eidos.color.adjust_color` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-35. `eidos.color.adjust_color` on fixed_function: PiSP colour correction matrix with offsets, saturation and gamma (CM5); K230D ISP is sensor-fed and documents no DRAM input; owner: styx-pisp
+35. `eidos.color.adjust_color` on fixed_function: PiSP colour correction matrix with offsets, saturation and gamma (CM5); K230D ISP is sensor-fed and documents no DRAM input; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 36. `eidos.color.alpha_premultiply` on portable_simd: no CI run of eidos_color::rows::packed_rows::pixel_vector::vector_premultiply_matches_the_scalar_rounding_for_every_color_and_alpha
 37. `eidos.color.alpha_premultiply` on x86_avx2+avx512bw: could use avx512bw; no kernel
 38. `eidos.color.alpha_premultiply` on x86_avx2+avx512bw+avx512vnni: could use avx512bw+avx512vnni; no kernel
 39. `eidos.color.alpha_premultiply` on neon64+dotprod: could use dotprod; no kernel
 40. `eidos.color.alpha_premultiply` on neon64+i8mm: could use i8mm; no kernel
 41. `eidos.color.alpha_premultiply` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-42. `eidos.color.alpha_premultiply` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+42. `eidos.color.alpha_premultiply` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 43. `eidos.color.alpha_unpremultiply` on portable_simd: no portable-SIMD kernel
 44. `eidos.color.alpha_unpremultiply` on x86_avx2+avx512bw: could use avx512bw; no kernel
 45. `eidos.color.alpha_unpremultiply` on x86_avx2+avx512bw+avx512vnni: could use avx512bw+avx512vnni; no kernel
@@ -301,14 +301,14 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 60. `eidos.color.bayer_demosaic_bilinear_3x3_to_rgb` on neon64+dotprod: could use dotprod; no kernel
 61. `eidos.color.bayer_demosaic_bilinear_3x3_to_rgb` on neon64+i8mm: could use i8mm; no kernel
 62. `eidos.color.bayer_demosaic_bilinear_3x3_to_rgb` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-63. `eidos.color.bayer_demosaic_bilinear_3x3_to_rgb` on fixed_function: PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230
+63. `eidos.color.bayer_demosaic_bilinear_3x3_to_rgb` on fixed_function: PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230
 64. `eidos.color.bayer_demosaic_to_rgb` on portable_simd: no CI run of eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail
 65. `eidos.color.bayer_demosaic_to_rgb` on x86_avx2+avx512bw: could use avx512bw; no kernel
 66. `eidos.color.bayer_demosaic_to_rgb` on x86_avx2+avx512bw+avx512vnni: could use avx512bw+avx512vnni; no kernel
 67. `eidos.color.bayer_demosaic_to_rgb` on neon64+dotprod: could use dotprod; no kernel
 68. `eidos.color.bayer_demosaic_to_rgb` on neon64+i8mm: could use i8mm; no kernel
 69. `eidos.color.bayer_demosaic_to_rgb` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-70. `eidos.color.bayer_demosaic_to_rgb` on fixed_function: PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230
+70. `eidos.color.bayer_demosaic_to_rgb` on fixed_function: PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230
 71. `eidos.color.bayer_to_luma` on portable_simd: no portable-SIMD kernel
 72. `eidos.color.bayer_to_luma` on x86_sse2: no kernel on this backend yet
 73. `eidos.color.bayer_to_luma` on x86_avx2: no kernel on this backend yet
@@ -320,21 +320,21 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 79. `eidos.color.bayer_to_luma` on neon32: no kernel on this backend yet
 80. `eidos.color.bayer_to_luma` on rvv: no kernel on this backend yet
 81. `eidos.color.bayer_to_luma` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-82. `eidos.color.bayer_to_luma` on fixed_function: PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230
+82. `eidos.color.bayer_to_luma` on fixed_function: PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, styx-isp, daedalus-rga, daedalus-k230
 83. `eidos.color.channel_swap` on portable_simd: no portable-SIMD kernel
 84. `eidos.color.channel_swap` on x86_avx2+avx512bw: could use avx512bw; no kernel
 85. `eidos.color.channel_swap` on x86_avx2+avx512bw+avx512vnni: could use avx512bw+avx512vnni; no kernel
 86. `eidos.color.channel_swap` on neon64+dotprod: could use dotprod; no kernel
 87. `eidos.color.channel_swap` on neon64+i8mm: could use i8mm; no kernel
 88. `eidos.color.channel_swap` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-89. `eidos.color.channel_swap` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+89. `eidos.color.channel_swap` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 90. `eidos.color.convert_to_luma` on portable_simd: no CI run of eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail
 91. `eidos.color.convert_to_luma` on x86_avx2+avx512bw: could use avx512bw; no kernel
 92. `eidos.color.convert_to_luma` on x86_avx2+avx512bw+avx512vnni: could use avx512bw+avx512vnni; no kernel
 93. `eidos.color.convert_to_luma` on neon64+dotprod: could use dotprod; no kernel
 94. `eidos.color.convert_to_luma` on neon64+i8mm: could use i8mm; no kernel
 95. `eidos.color.convert_to_luma` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-96. `eidos.color.convert_to_luma` on fixed_function: RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+96. `eidos.color.convert_to_luma` on fixed_function: RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 97. `eidos.color.histogram_color` on portable_simd: no portable-SIMD kernel
 98. `eidos.color.histogram_color` on x86_sse2: no kernel on this backend yet
 99. `eidos.color.histogram_color` on x86_avx2: no kernel on this backend yet
@@ -372,7 +372,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 131. `eidos.color.in_place_channel_swap` on neon64+dotprod: could use dotprod; no kernel
 132. `eidos.color.in_place_channel_swap` on neon64+i8mm: could use i8mm; no kernel
 133. `eidos.color.in_place_channel_swap` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-134. `eidos.color.in_place_channel_swap` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+134. `eidos.color.in_place_channel_swap` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 135. `eidos.color.joint_histogram` on portable_simd: no portable-SIMD kernel
 136. `eidos.color.joint_histogram` on x86_sse2: no kernel on this backend yet
 137. `eidos.color.joint_histogram` on x86_avx2: no kernel on this backend yet
@@ -394,7 +394,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 153. `eidos.color.lab_to_rgb` on neon32: no kernel on this backend yet
 154. `eidos.color.lab_to_rgb` on rvv: no kernel on this backend yet
 155. `eidos.color.lab_to_rgb` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-156. `eidos.color.lab_to_rgb` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp
+156. `eidos.color.lab_to_rgb` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 157. `eidos.color.luv_to_rgb` on portable_simd: no portable-SIMD kernel
 158. `eidos.color.luv_to_rgb` on x86_sse2: no kernel on this backend yet
 159. `eidos.color.luv_to_rgb` on x86_avx2: no kernel on this backend yet
@@ -406,7 +406,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 165. `eidos.color.luv_to_rgb` on neon32: no kernel on this backend yet
 166. `eidos.color.luv_to_rgb` on rvv: no kernel on this backend yet
 167. `eidos.color.luv_to_rgb` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-168. `eidos.color.luv_to_rgb` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp
+168. `eidos.color.luv_to_rgb` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 169. `eidos.color.measure_color_percentiles` on portable_simd: no portable-SIMD kernel
 170. `eidos.color.measure_color_percentiles` on x86_sse2: no kernel on this backend yet
 171. `eidos.color.measure_color_percentiles` on x86_avx2: no kernel on this backend yet
@@ -461,7 +461,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 220. `eidos.color.rgb_to_lab` on neon32: no kernel on this backend yet
 221. `eidos.color.rgb_to_lab` on rvv: no kernel on this backend yet
 222. `eidos.color.rgb_to_lab` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-223. `eidos.color.rgb_to_lab` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp
+223. `eidos.color.rgb_to_lab` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 224. `eidos.color.rgb_to_luv` on portable_simd: no portable-SIMD kernel
 225. `eidos.color.rgb_to_luv` on x86_sse2: no kernel on this backend yet
 226. `eidos.color.rgb_to_luv` on x86_avx2: no kernel on this backend yet
@@ -473,7 +473,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 232. `eidos.color.rgb_to_luv` on neon32: no kernel on this backend yet
 233. `eidos.color.rgb_to_luv` on rvv: no kernel on this backend yet
 234. `eidos.color.rgb_to_luv` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-235. `eidos.color.rgb_to_luv` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp
+235. `eidos.color.rgb_to_luv` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 236. `eidos.color.rgb_to_xyz` on portable_simd: no portable-SIMD kernel
 237. `eidos.color.rgb_to_xyz` on x86_sse2: no kernel on this backend yet
 238. `eidos.color.rgb_to_xyz` on x86_avx2: no kernel on this backend yet
@@ -485,14 +485,14 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 244. `eidos.color.rgb_to_xyz` on neon32: no kernel on this backend yet
 245. `eidos.color.rgb_to_xyz` on rvv: no kernel on this backend yet
 246. `eidos.color.rgb_to_xyz` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-247. `eidos.color.rgb_to_xyz` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp
+247. `eidos.color.rgb_to_xyz` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 248. `eidos.color.rgb_to_ycbcr` on portable_simd: no CI run of eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value
 249. `eidos.color.rgb_to_ycbcr` on x86_avx2+avx512bw: could use avx512bw; no kernel
 250. `eidos.color.rgb_to_ycbcr` on x86_avx2+avx512bw+avx512vnni: could use avx512bw+avx512vnni; no kernel
 251. `eidos.color.rgb_to_ycbcr` on neon64+dotprod: could use dotprod; no kernel
 252. `eidos.color.rgb_to_ycbcr` on neon64+i8mm: could use i8mm; no kernel
 253. `eidos.color.rgb_to_ycbcr` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-254. `eidos.color.rgb_to_ycbcr` on fixed_function: RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+254. `eidos.color.rgb_to_ycbcr` on fixed_function: RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 255. `eidos.color.threshold_color` on portable_simd: no CI run of eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail
 256. `eidos.color.threshold_color` on x86_avx2+avx512bw: could use avx512bw; no kernel
 257. `eidos.color.threshold_color` on x86_avx2+avx512bw+avx512vnni: could use avx512bw+avx512vnni; no kernel
@@ -511,14 +511,14 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 270. `eidos.color.xyz_to_rgb` on neon32: no kernel on this backend yet
 271. `eidos.color.xyz_to_rgb` on rvv: no kernel on this backend yet
 272. `eidos.color.xyz_to_rgb` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-273. `eidos.color.xyz_to_rgb` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; owner: styx-pisp
+273. `eidos.color.xyz_to_rgb` on fixed_function: PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 274. `eidos.color.ycbcr_to_rgb` on portable_simd: no CI run of eidos_color::rows::packed_rows::ycbcr_vector::vector_ycbcr_covers_every_rgb_value
 275. `eidos.color.ycbcr_to_rgb` on x86_avx2+avx512bw: could use avx512bw; no kernel
 276. `eidos.color.ycbcr_to_rgb` on x86_avx2+avx512bw+avx512vnni: could use avx512bw+avx512vnni; no kernel
 277. `eidos.color.ycbcr_to_rgb` on neon64+dotprod: could use dotprod; no kernel
 278. `eidos.color.ycbcr_to_rgb` on neon64+i8mm: could use i8mm; no kernel
 279. `eidos.color.ycbcr_to_rgb` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-280. `eidos.color.ycbcr_to_rgb` on fixed_function: RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+280. `eidos.color.ycbcr_to_rgb` on fixed_function: RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 281. `eidos.color.yuv_to_rgb` on portable_simd: no portable-SIMD kernel
 282. `eidos.color.yuv_to_rgb` on x86_sse2: no kernel on this backend yet
 283. `eidos.color.yuv_to_rgb` on x86_avx2: no kernel on this backend yet
@@ -530,7 +530,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 289. `eidos.color.yuv_to_rgb` on neon32: no kernel on this backend yet
 290. `eidos.color.yuv_to_rgb` on rvv: no kernel on this backend yet
 291. `eidos.color.yuv_to_rgb` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-292. `eidos.color.yuv_to_rgb` on fixed_function: RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+292. `eidos.color.yuv_to_rgb` on fixed_function: RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 293. `eidos.contour.approximate_douglas_peucker` on portable_simd: no portable-SIMD kernel
 294. `eidos.contour.approximate_douglas_peucker` on x86_sse2: no kernel on this backend yet
 295. `eidos.contour.approximate_douglas_peucker` on x86_avx2: no kernel on this backend yet
@@ -817,7 +817,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 576. `eidos.features.feature_pyramid` on neon64+dotprod: could use dotprod; no kernel
 577. `eidos.features.feature_pyramid` on neon64+fp16: could use fp16; no kernel
 578. `eidos.features.feature_pyramid` on neon32: no kernel on this backend yet
-579. `eidos.features.feature_pyramid` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230
+579. `eidos.features.feature_pyramid` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230
 580. `eidos.features.good_features` on portable_simd: no portable-SIMD kernel
 581. `eidos.features.good_features` on x86_avx2+avx512bw: could use avx512bw; no kernel
 582. `eidos.features.good_features` on x86_avx2+bmi2: could use bmi2; no kernel
@@ -868,21 +868,21 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 627. `eidos.features.response_reach_scan` on fixed_function: no unit runs the iterative or model-based numerics: Newton and Gauss-Newton solves, least squares, RANSAC-style scoring, dense block search and accumulation into voxels; the fixed raster blocks have no loop-carried state
 628. `eidos.filter.apply_lut` on portable_simd: no portable-SIMD kernel
 629. `eidos.filter.apply_lut` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-630. `eidos.filter.apply_lut` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga
+630. `eidos.filter.apply_lut` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga
 631. `eidos.filter.blur_box` on portable_simd: no CI run of eidos_filter::blur::baseline::box_blur::reciprocal_divide_by_25_is_exact_for_every_box_sum
 632. `eidos.filter.blur_box` on x86_avx2+avx512bw: could use avx512bw; no kernel
 633. `eidos.filter.blur_box` on neon64+dotprod: could use dotprod; no kernel
 634. `eidos.filter.blur_box` on neon64+fp16: could use fp16; no kernel
 635. `eidos.filter.blur_box` on rvv+zba: could use zba; no kernel
 636. `eidos.filter.blur_box` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-637. `eidos.filter.blur_box` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; owner: styx-pisp
+637. `eidos.filter.blur_box` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 638. `eidos.filter.blur_gaussian` on portable_simd: no CI run of eidos_filter::blur::baseline::gaussian::binomial::five_tap_rounding_is_exact_for_every_vertical_sum
 639. `eidos.filter.blur_gaussian` on x86_avx2+avx512bw: could use avx512bw; no kernel
 640. `eidos.filter.blur_gaussian` on neon64+dotprod: could use dotprod; no kernel
 641. `eidos.filter.blur_gaussian` on neon64+fp16: could use fp16; no kernel
 642. `eidos.filter.blur_gaussian` on rvv+zba: could use zba; no kernel
 643. `eidos.filter.blur_gaussian` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-644. `eidos.filter.blur_gaussian` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; owner: styx-pisp
+644. `eidos.filter.blur_gaussian` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 645. `eidos.filter.blur_median` on portable_simd: no CI run of eidos_filter::blur::baseline::median_speckle::median3_vector::time_median_lanes_against_the_frame_rows
 646. `eidos.filter.blur_median` on x86_avx2+avx512bw: could use avx512bw; no kernel
 647. `eidos.filter.blur_median` on neon64+dotprod: could use dotprod; no kernel
@@ -904,7 +904,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 663. `eidos.filter.blur_median_radius2` on fixed_function: no unit computes a median or a sorted rank: no fixed-function block selects the middle of a window
 664. `eidos.filter.build_pyramid` on portable_simd: no CI run of eidos_filter::pyramid::tests::every_level_matches_area_oracle_and_reports_reducing_backend
 665. `eidos.filter.build_pyramid` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-666. `eidos.filter.build_pyramid` on fixed_function: PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5); the RGA downscale on RK35xx; owner: styx-pisp, daedalus-rga
+666. `eidos.filter.build_pyramid` on fixed_function: PiSP 5x5 programmable int8 filter bank in the sharpen block, and the resample block, for a Gaussian pyramid level (CM5); the RGA downscale on RK35xx; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga
 667. `eidos.filter.canny` on portable_simd: no CI run of eidos_filter::edges::baseline::packed_gradient::four_lane_scalar_kernel_matches_independent_pixel_oracle
 668. `eidos.filter.canny` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
 669. `eidos.filter.canny` on fixed_function: no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find
@@ -929,14 +929,14 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 688. `eidos.filter.compute_gradient` on fixed_function: NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)
 689. `eidos.filter.contrast_stretch` on portable_simd: no portable-SIMD kernel
 690. `eidos.filter.contrast_stretch` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-691. `eidos.filter.contrast_stretch` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga
+691. `eidos.filter.contrast_stretch` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga
 692. `eidos.filter.convolve_luma` on portable_simd: no CI run of eidos_filter::convolution::detect::exact_integral_plans_match_frozen_f32_for_strong_random_neighborhoods
 693. `eidos.filter.convolve_luma` on x86_avx2+avx512bw+avx512vnni: could use avx512bw+avx512vnni; no kernel
 694. `eidos.filter.convolve_luma` on neon64+dotprod: could use dotprod; no kernel
 695. `eidos.filter.convolve_luma` on neon64+fp16: could use fp16; no kernel
 696. `eidos.filter.convolve_luma` on neon64+i8mm: could use i8mm; no kernel
 697. `eidos.filter.convolve_luma` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-698. `eidos.filter.convolve_luma` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; owner: styx-pisp
+698. `eidos.filter.convolve_luma` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 699. `eidos.filter.convolve_luma_f32` on portable_simd: no CI run of eidos_filter::convolution::detect::exact_integral_plans_match_frozen_f32_for_strong_random_neighborhoods
 700. `eidos.filter.convolve_luma_f32` on x86_avx2+avx512bw+avx512vnni: could use avx512bw+avx512vnni; no kernel
 701. `eidos.filter.convolve_luma_f32` on neon64+dotprod: could use dotprod; no kernel
@@ -995,10 +995,10 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 754. `eidos.filter.filter_local_range_radius2` on fixed_function: NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)
 755. `eidos.filter.gamma_correction` on portable_simd: no portable-SIMD kernel
 756. `eidos.filter.gamma_correction` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-757. `eidos.filter.gamma_correction` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga
+757. `eidos.filter.gamma_correction` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga
 758. `eidos.filter.high_boost_sharpen` on portable_simd: no CI run of eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length
 759. `eidos.filter.high_boost_sharpen` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-760. `eidos.filter.high_boost_sharpen` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; owner: styx-pisp
+760. `eidos.filter.high_boost_sharpen` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 761. `eidos.filter.integral_mean_stddev_normalize` on portable_simd: no CI run of eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length
 762. `eidos.filter.integral_mean_stddev_normalize` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
 763. `eidos.filter.integral_mean_stddev_normalize` on fixed_function: K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp
@@ -1007,7 +1007,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 766. `eidos.filter.laplacian_of_gaussian` on fixed_function: NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)
 767. `eidos.filter.log_intensity_correction` on portable_simd: no portable-SIMD kernel
 768. `eidos.filter.log_intensity_correction` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-769. `eidos.filter.log_intensity_correction` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga
+769. `eidos.filter.log_intensity_correction` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga
 770. `eidos.filter.min_max_normalize` on portable_simd: no portable-SIMD kernel
 771. `eidos.filter.min_max_normalize` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
 772. `eidos.filter.min_max_normalize` on fixed_function: K230D ISP histogram and AE statistics (1-D histograms); the histogram-derived result is a gap only if the ISP accepts a memory-fed frame, which the datasheet does not document; owner: styx-isp
@@ -1040,14 +1040,14 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 799. `eidos.filter.tile_percentile_contrast_stretch` on fixed_function: no unit takes an absolute value or a square root per pixel: RGA blend and PiSP sharpen are linear with clamping; the 2.5D and Image 2D have no per-pixel arithmetic; gradient magnitude, Sauvola and Niblack thresholds need sqrt
 800. `eidos.filter.unsharp_mask` on portable_simd: no CI run of eidos_filter::adjustments::baseline::min_max::vector_min_max_matches_the_scalar_scan_at_every_length
 801. `eidos.filter.unsharp_mask` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-802. `eidos.filter.unsharp_mask` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; owner: styx-pisp
+802. `eidos.filter.unsharp_mask` on fixed_function: PiSP sharpen block: five programmable 5x5 int8 kernels with a thresholded gain (CM5); kernels up to 5x5 only, larger windows need the NPU; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp
 803. `eidos.frame.color_downscale_rows` on portable_simd: no portable-SIMD kernel
 804. `eidos.frame.color_downscale_rows` on x86_sse2: kernel exists (crates/frame/src/pixels/x86_impl/color_downscale_highlight.rs) but no test checks it against scalar
 805. `eidos.frame.color_downscale_rows` on x86_avx2: kernel exists (crates/frame/src/pixels/x86_impl/color_downscale_highlight.rs) but no test checks it against scalar
 806. `eidos.frame.color_downscale_rows` on neon64: kernel exists (crates/frame/src/pixels/neon_impl/morphology_downscale.rs) but no test checks it against scalar
 807. `eidos.frame.color_downscale_rows` on neon32: kernel exists (crates/frame/src/pixels/neon_impl/morphology_downscale.rs) but no test checks it against scalar
 808. `eidos.frame.color_downscale_rows` on rvv: the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer
-809. `eidos.frame.color_downscale_rows` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230
+809. `eidos.frame.color_downscale_rows` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230
 810. `eidos.frame.luma_difference_rows` on portable_simd: no portable-SIMD kernel
 811. `eidos.frame.luma_difference_rows` on x86_sse2: kernel exists (crates/frame/src/pixels/x86_impl/luma_difference_mask.rs) but no test checks it against scalar
 812. `eidos.frame.luma_difference_rows` on x86_avx2: kernel exists (crates/frame/src/pixels/x86_impl/luma_difference_mask.rs) but no test checks it against scalar
@@ -1061,7 +1061,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 820. `eidos.frame.luma_threshold_rows` on neon64: kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar
 821. `eidos.frame.luma_threshold_rows` on neon32: kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar
 822. `eidos.frame.luma_threshold_rows` on rvv: the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer
-823. `eidos.frame.luma_threshold_rows` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga
+823. `eidos.frame.luma_threshold_rows` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga
 824. `eidos.frame.median_rows` on portable_simd: no portable-SIMD kernel
 825. `eidos.frame.median_rows` on x86_sse2: kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar
 826. `eidos.frame.median_rows` on x86_avx2: kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar
@@ -1075,14 +1075,14 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 834. `eidos.frame.packed_luma_alpha_rows` on neon64: kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar
 835. `eidos.frame.packed_luma_alpha_rows` on neon32: kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar
 836. `eidos.frame.packed_luma_alpha_rows` on rvv: the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer
-837. `eidos.frame.packed_luma_alpha_rows` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+837. `eidos.frame.packed_luma_alpha_rows` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 838. `eidos.frame.packed_pixel_io_rows` on portable_simd: no portable-SIMD kernel
 839. `eidos.frame.packed_pixel_io_rows` on x86_sse2: kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar
 840. `eidos.frame.packed_pixel_io_rows` on x86_avx2: kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar
 841. `eidos.frame.packed_pixel_io_rows` on neon64: kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar
 842. `eidos.frame.packed_pixel_io_rows` on neon32: kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar
 843. `eidos.frame.packed_pixel_io_rows` on rvv: the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer
-844. `eidos.frame.packed_pixel_io_rows` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+844. `eidos.frame.packed_pixel_io_rows` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 845. `eidos.frame.source_stats` on portable_simd: no portable-SIMD kernel
 846. `eidos.frame.source_stats` on x86_sse2: kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar
 847. `eidos.frame.source_stats` on x86_avx2: kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar
@@ -1111,13 +1111,13 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 870. `eidos.geometry.crop` on neon32: rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls
 871. `eidos.geometry.crop` on rvv: rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls
 872. `eidos.geometry.crop` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-873. `eidos.geometry.crop` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+873. `eidos.geometry.crop` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 874. `eidos.geometry.flip` on portable_simd: no CI run of eidos_geometry::tests::transform::resize_crop::flip_rotate_and_crop_supported_paths_are_exactly_the_direct_writable_layouts
 875. `eidos.geometry.flip` on x86_avx2+avx512f: could use avx512f; no kernel
 876. `eidos.geometry.flip` on neon64+dotprod: could use dotprod; no kernel
 877. `eidos.geometry.flip` on neon64+fp16: could use fp16; no kernel
 878. `eidos.geometry.flip` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-879. `eidos.geometry.flip` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+879. `eidos.geometry.flip` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 880. `eidos.geometry.remap` on portable_simd: no portable-SIMD kernel
 881. `eidos.geometry.remap` on x86_sse2: no kernel on this backend yet
 882. `eidos.geometry.remap` on x86_avx2: no kernel on this backend yet
@@ -1185,13 +1185,13 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 944. `eidos.geometry.remap_prepared_translation_nearest` on neon32: no kernel on this backend yet
 945. `eidos.geometry.remap_prepared_translation_nearest` on rvv: no kernel on this backend yet
 946. `eidos.geometry.remap_prepared_translation_nearest` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-947. `eidos.geometry.remap_prepared_translation_nearest` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+947. `eidos.geometry.remap_prepared_translation_nearest` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 948. `eidos.geometry.resize_area` on portable_simd: no CI run of eidos_geometry::resize::fast_paths::luma_area_half_rows_match_widened_oracle_for_vector_tails
 949. `eidos.geometry.resize_area` on x86_avx2+avx512f: could use avx512f; no kernel
 950. `eidos.geometry.resize_area` on neon64+dotprod: could use dotprod; no kernel
 951. `eidos.geometry.resize_area` on neon64+fp16: could use fp16; no kernel
 952. `eidos.geometry.resize_area` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-953. `eidos.geometry.resize_area` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230
+953. `eidos.geometry.resize_area` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230
 954. `eidos.geometry.resize_cubic` on portable_simd: no portable-SIMD kernel
 955. `eidos.geometry.resize_cubic` on x86_sse2: no kernel on this backend yet
 956. `eidos.geometry.resize_cubic` on x86_avx2: no kernel on this backend yet
@@ -1202,7 +1202,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 961. `eidos.geometry.resize_cubic` on neon32: no kernel on this backend yet
 962. `eidos.geometry.resize_cubic` on rvv: no kernel on this backend yet
 963. `eidos.geometry.resize_cubic` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-964. `eidos.geometry.resize_cubic` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230
+964. `eidos.geometry.resize_cubic` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230
 965. `eidos.geometry.resize_lanczos3` on portable_simd: no portable-SIMD kernel
 966. `eidos.geometry.resize_lanczos3` on x86_sse2: no kernel on this backend yet
 967. `eidos.geometry.resize_lanczos3` on x86_avx2: no kernel on this backend yet
@@ -1213,25 +1213,25 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 972. `eidos.geometry.resize_lanczos3` on neon32: no kernel on this backend yet
 973. `eidos.geometry.resize_lanczos3` on rvv: no kernel on this backend yet
 974. `eidos.geometry.resize_lanczos3` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-975. `eidos.geometry.resize_lanczos3` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230
+975. `eidos.geometry.resize_lanczos3` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230
 976. `eidos.geometry.resize_linear` on portable_simd: no CI run of eidos_geometry::resize::fast_paths::paired_linear_double_rows_match_independent_exact_rows
 977. `eidos.geometry.resize_linear` on x86_avx2+avx512f: could use avx512f; no kernel
 978. `eidos.geometry.resize_linear` on neon64+dotprod: could use dotprod; no kernel
 979. `eidos.geometry.resize_linear` on neon64+fp16: could use fp16; no kernel
 980. `eidos.geometry.resize_linear` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-981. `eidos.geometry.resize_linear` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230
+981. `eidos.geometry.resize_linear` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230
 982. `eidos.geometry.resize_nearest` on portable_simd: no CI run of eidos_geometry::tests::transform::resize_crop::packed4_nearest_quarter_facade_matches_oracle_padding_and_scalar_route
 983. `eidos.geometry.resize_nearest` on x86_avx2+avx512f: could use avx512f; no kernel
 984. `eidos.geometry.resize_nearest` on neon64+dotprod: could use dotprod; no kernel
 985. `eidos.geometry.resize_nearest` on neon64+fp16: could use fp16; no kernel
 986. `eidos.geometry.resize_nearest` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-987. `eidos.geometry.resize_nearest` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230
+987. `eidos.geometry.resize_nearest` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230
 988. `eidos.geometry.rotate` on portable_simd: no CI run of eidos_geometry::tests::transform::resize_crop::flip_rotate_and_crop_supported_paths_are_exactly_the_direct_writable_layouts
 989. `eidos.geometry.rotate` on x86_avx2+avx512f: could use avx512f; no kernel
 990. `eidos.geometry.rotate` on neon64+dotprod: could use dotprod; no kernel
 991. `eidos.geometry.rotate` on neon64+fp16: could use fp16; no kernel
 992. `eidos.geometry.rotate` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-993. `eidos.geometry.rotate` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+993. `eidos.geometry.rotate` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 994. `eidos.geometry.warp_affine_cubic` on portable_simd: no portable-SIMD kernel
 995. `eidos.geometry.warp_affine_cubic` on x86_sse2: no kernel on this backend yet
 996. `eidos.geometry.warp_affine_cubic` on x86_avx2: no kernel on this backend yet
@@ -1253,7 +1253,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 1012. `eidos.geometry.warp_affine_identity_copy` on neon32: rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls
 1013. `eidos.geometry.warp_affine_identity_copy` on rvv: rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls
 1014. `eidos.geometry.warp_affine_identity_copy` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-1015. `eidos.geometry.warp_affine_identity_copy` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+1015. `eidos.geometry.warp_affine_identity_copy` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 1016. `eidos.geometry.warp_affine_lanczos3` on portable_simd: no portable-SIMD kernel
 1017. `eidos.geometry.warp_affine_lanczos3` on x86_sse2: no kernel on this backend yet
 1018. `eidos.geometry.warp_affine_lanczos3` on x86_avx2: no kernel on this backend yet
@@ -1270,7 +1270,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 1029. `eidos.geometry.warp_affine_linear` on neon64+dotprod: could use dotprod; no kernel
 1030. `eidos.geometry.warp_affine_linear` on neon64+fp16: could use fp16; no kernel
 1031. `eidos.geometry.warp_affine_linear` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-1032. `eidos.geometry.warp_affine_linear` on fixed_function: K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-k230
+1032. `eidos.geometry.warp_affine_linear` on fixed_function: K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-k230
 1033. `eidos.geometry.warp_affine_translation_nearest` on portable_simd: no portable-SIMD kernel
 1034. `eidos.geometry.warp_affine_translation_nearest` on x86_sse2: no kernel on this backend yet
 1035. `eidos.geometry.warp_affine_translation_nearest` on x86_avx2: no kernel on this backend yet
@@ -1281,7 +1281,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 1040. `eidos.geometry.warp_affine_translation_nearest` on neon32: no kernel on this backend yet
 1041. `eidos.geometry.warp_affine_translation_nearest` on rvv: no kernel on this backend yet
 1042. `eidos.geometry.warp_affine_translation_nearest` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-1043. `eidos.geometry.warp_affine_translation_nearest` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+1043. `eidos.geometry.warp_affine_translation_nearest` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 1044. `eidos.geometry.warp_perspective_cubic` on portable_simd: no portable-SIMD kernel
 1045. `eidos.geometry.warp_perspective_cubic` on x86_sse2: no kernel on this backend yet
 1046. `eidos.geometry.warp_perspective_cubic` on x86_avx2: no kernel on this backend yet
@@ -1309,7 +1309,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 1068. `eidos.geometry.warp_perspective_linear` on neon64+dotprod: could use dotprod; no kernel
 1069. `eidos.geometry.warp_perspective_linear` on neon64+fp16: could use fp16; no kernel
 1070. `eidos.geometry.warp_perspective_linear` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-1071. `eidos.geometry.warp_perspective_linear` on fixed_function: K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-k230
+1071. `eidos.geometry.warp_perspective_linear` on fixed_function: K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-k230
 1072. `eidos.mapping.guided_template_align` on portable_simd: no portable-SIMD kernel
 1073. `eidos.mapping.guided_template_align` on x86_sse2: no kernel on this backend yet
 1074. `eidos.mapping.guided_template_align` on x86_avx2: no kernel on this backend yet
@@ -1390,7 +1390,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 1149. `eidos.mask.copy` on neon32: rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls
 1150. `eidos.mask.copy` on rvv: rows go through the platform memcpy, already vectorised: register the copy as the kernel, checked by an asm check of the memcpy it calls
 1151. `eidos.mask.copy` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-1152. `eidos.mask.copy` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+1152. `eidos.mask.copy` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 1153. `eidos.mask.distance_transform` on portable_simd: no portable-SIMD kernel
 1154. `eidos.mask.distance_transform` on x86_sse2: no kernel on this backend yet
 1155. `eidos.mask.distance_transform` on x86_avx2: no kernel on this backend yet
@@ -1433,7 +1433,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 1192. `eidos.mask.distance_transform_signed_l2_bias128` on fixed_function: no unit does connectivity, label propagation or neighbour branching: the datapaths are fixed raster blocks with no per-pixel neighbour select, flood or union-find
 1193. `eidos.mask.downscale` on portable_simd: no CI run of eidos_mask::filters::downscale_kernel::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value
 1194. `eidos.mask.downscale` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-1195. `eidos.mask.downscale` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230
+1195. `eidos.mask.downscale` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230
 1196. `eidos.mask.fill` on portable_simd: no portable-SIMD kernel
 1197. `eidos.mask.fill` on x86_sse2: kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar
 1198. `eidos.mask.fill` on x86_avx2: kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar
@@ -1471,7 +1471,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 1230. `eidos.mask.hit_or_miss` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
 1231. `eidos.mask.hit_or_miss` on fixed_function: NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)
 1232. `eidos.mask.invert` on portable_simd: no CI run of eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count
-1233. `eidos.mask.invert` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga
+1233. `eidos.mask.invert` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga
 1234. `eidos.mask.morphology` on portable_simd: no CI run of eidos_mask::ops::baseline::basic::sparse_apply_rows_match_the_scalar_rule_and_count
 1235. `eidos.mask.morphology` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
 1236. `eidos.mask.morphology` on fixed_function: NPU, deferred: K230D KPU: INT8 and INT16 convolution and max or average pooling; no fixed-function unit does the windowed or large-kernel form (NPU, deferred)
@@ -1529,7 +1529,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 1288. `eidos.mask.threshold` on rvv+zbb: Zbb adds scalar bit counts and scans (cpop, ctz, clz), min/max, rotates and byte reversal on general registers; this op writes byte masks from vector compares and has no bit scan (only the adaptive mean ops extract runs from packed bits)
 1289. `eidos.mask.threshold` on rvv+zbs: Zbs sets, clears, flips or tests one bit at a register-held position; the threshold bits are packed whole by vector mask stores (vsm.v) and read by word scans, never one variable bit at a time
 1290. `eidos.mask.threshold` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-1291. `eidos.mask.threshold` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; owner: styx-pisp, daedalus-rga
+1291. `eidos.mask.threshold` on fixed_function: PiSP gamma and tone-map LUT on 8-bit values (CM5); RGA palette lookup of 8-bit indices: vendor kernel only (librga, /dev/rga), per SoC; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga
 1292. `eidos.mask.threshold_adaptive_gaussian` on portable_simd: no CI run of eidos_mask::threshold::adaptive::vector_tests::cascade_window_matches_the_scalar_rows
 1293. `eidos.mask.threshold_adaptive_gaussian` on x86_avx2+avx512bw: could use avx512bw; no kernel
 1294. `eidos.mask.threshold_adaptive_gaussian` on x86_avx2+bmi2: could use bmi2; no kernel
@@ -1741,10 +1741,10 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 1500. `eidos.sampling.extract_patch` on neon32: no kernel on this backend yet
 1501. `eidos.sampling.extract_patch` on rvv: no kernel on this backend yet
 1502. `eidos.sampling.extract_patch` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-1503. `eidos.sampling.extract_patch` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: daedalus-rga, styx-pisp, daedalus-k230
+1503. `eidos.sampling.extract_patch` on fixed_function: RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230
 1504. `eidos.sampling.sample_cell_grid_direct` on portable_simd: no CI run of eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes
 1505. `eidos.sampling.sample_cell_grid_direct` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-1506. `eidos.sampling.sample_cell_grid_direct` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-rga, daedalus-k230
+1506. `eidos.sampling.sample_cell_grid_direct` on fixed_function: PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230
 1507. `eidos.sampling.sample_grid` on portable_simd: no CI run of eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes
 1508. `eidos.sampling.sample_grid` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
 1509. `eidos.sampling.sample_grid` on fixed_function: no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable
@@ -1753,7 +1753,7 @@ Totals: pass 1150, impossible 159, untested 108, gap 1264.
 1512. `eidos.sampling.sample_grid_direct` on fixed_function: no fixed-function unit has an arbitrary-angle rotation or a per-pixel coordinate map: RGA rotates 90 degrees steps only, the 2.5D GPU takes one 3x3 matrix, PiSP resample is separable
 1513. `eidos.sampling.sample_homography_grid_direct` on portable_simd: no CI run of eidos_sampling::tests::clamp_bilinear_grids_match_per_point_samples_and_report_the_lanes
 1514. `eidos.sampling.sample_homography_grid_direct` on gpu: per-pixel or per-element work: possible on the GPU, no kernel yet
-1515. `eidos.sampling.sample_homography_grid_direct` on fixed_function: K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; owner: styx-pisp, daedalus-k230
+1515. `eidos.sampling.sample_homography_grid_direct` on fixed_function: K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-k230
 1516. `eidos.sampling.sample_remap` on portable_simd: no portable-SIMD kernel
 1517. `eidos.sampling.sample_remap` on x86_sse2: no kernel on this backend yet
 1518. `eidos.sampling.sample_remap` on x86_avx2: no kernel on this backend yet
