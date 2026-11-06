@@ -519,3 +519,89 @@ dropped tag than a frame-window search and decode.
   - the 22 px size: 49 of 50.
 
   They are recorded here as measured; nothing in Eidos was changed for this comparison.
+
+### Recall 1: repeated detections and the view's perspective (2026-11-06)
+
+Misses of Eidos full on the corpus at the start (212 of 5521):
+
+| Cause | All | Steep angle | Underexposed | Motion blur | Low contrast |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Candidate quad, no decode | 154 | 148 | 2 | 2 | 2 |
+| Decoded, rejected: too many corrections | 39 | 38 | | 1 | |
+| Decoded, rejected: payload mismatch | 2 | 2 | | | |
+| Decoded to another id, rejected | 7 | 7 | | | |
+| No candidate quad | 10 | 4 | 6 | | |
+
+Steep tags were missed whatever their size (up to 250 px): a tag was found when its longest side
+was under 1.5 times its shortest, and almost never above. The decoder and the validator place the
+grid's cells by the bilinear blend of the corners. On a foreshortened square that puts the middle
+cells half a cell to more than a cell off.
+
+**Kept: repeat filter.** Two kept detections of one id whose centres lie within half a side are
+one tag. The one with fewer corrected bits stays, and on a tie the first. A tag's outline can be
+found twice (1280x720 frame 663), and on a blurred tag an inner quad can decode as well. Corpus
+false positives 2 → 1; every other dump (the corpus, the real-image sets, the recording full,
+search and tracked) is byte-identical, and the 10-seed mapper gate's outputs are identical too.
+
+**Not landed: cells placed by the view's perspective.** The decoder and validator placed cells by
+the plane projection of the unit square (the corners' homogeneous weights), shrunk towards the
+bilinear grid by `d^2 / (d^2 + 1 px^2)` for a quad whose projected centre lies within about a
+pixel of its corners' mean. The NEON and RVV grid kernels took one position per cell. Projective
+sampling is an idea every detector here uses (NAPA, AprilTag and OpenCV). x86:
+
+| Set | Before | Every cell projective | Cells under 4 px bilinear |
+| --- | ---: | ---: | ---: |
+| Corpus found, pooled | 96.16% (5309) | 99.66% (5502) | 99.66% (5502) |
+| Steep angle | 118/317 | 311/317 | 311/317 |
+| Corpus wrong IDs / false positives (with the repeat filter) | 0 / 1 | 0 / 2 | 0 / 2 |
+| Range 640x480, found of 900 / all found from | 786 / 24 px | 788 / 24 px | 786 / 24 px |
+| Recording, tracked: sightings / consensus | 3651 / 95.39% | 3693 / 95.82% | 3677 / 95.66% |
+| Real subset label recall, 640 / 1280 / 1920 | 851 / 1520 / 1721 | 837 / 1512 / 1725 | 856 / 1524 / 1728 |
+| Mapper gate | | FAIL | FAIL |
+
+- **Every cell projective** failed the mapper gate. Synth error median went 0.682 → 0.826 cm
+  (rejected), and the off400 and off1200 errors rose too (p 0.008).
+  - Scored against the synth scene's ground truth, it lost 233 small tags (about 23 px,
+    mostly head-on) and gained 122 steep ones.
+  - CM5 (Raze #1, 2026.2.0-dev.931+3fde4b97, CPU 3, two rounds), p50 / p99 ms:
+    - 1080p full: 1.712-1.743 / 6.44-6.45 before, 1.732-1.738 / 6.38-6.55 after.
+    - Recording tracked: 0.598-0.603 / 1.115-1.131 before, 0.605-0.612 / 1.153-1.202 after.
+  - The board's detections matched x86's (corners within 0.0005 px).
+- **Cells under 4 px bilinear** (candidate corners on a small tag are off by a good part of a
+  cell, so the perspective read from them is noise) was synth-neutral. Synth error went
+  0.682 → 0.623, but it failed on the recording:
+  - all-tags posed 1979 → 1976 (rejected);
+  - off400 error 2.77 → 3.07 cm (rejected);
+  - off1200 posed 1582 → 1578 and error 2.10 → 2.25 cm (both rejected).
+  - The offline reference is not the cause. Regenerated with the new detector, it moves by
+    0.48 cm, and every build scores about 0.1-0.3 cm lower against it with the same ordering.
+  - With projective placement the recording gains 55 tracked sightings, mostly steep. It loses
+    29, among them ids 9 and 10 near frames 1554-1586 (about 40 px), whose candidate corners
+    read as 1.5 px of perspective.
+- **Point samples for cells under 3 or 4 px** (cell centres instead of 3x3 means; the window is
+  wider than such a cell):
+  - The detector gains are large. Range 854/900, all found from 20 px (the 22 px miss, frame
+    283 id 231, reads with 1 wrong cell from centres and 7 from means). Real label recall
+    1015 / 1600 / 1743, and every new detection outside the labels has an id of the set.
+    Recording tracked 3729 / 95.95%.
+  - It failed the mapper gate: all-tags error 1.78 → 2.47 cm and off1200 2.10 → 3.24 cm
+    (t 86 and 44), though synth error improved (0.682 → 0.644). The new sightings are real,
+    heavily blurred, distant tags (for example id 5 beside id 8 in frames 6-42), with rough
+    corners.
+- **Smaller tries** with projective placement:
+  - Shrink scale 0.5 / 2 / 3 / 4 / 6 px (1 kept), and a scale relative to the tag's side
+    (0.03 / 0.05 / 0.08): recording full sightings 3586 / 3581 / 3578, below 1 px.
+  - A sharper shrink `d^4 / (d^4 + s^4)`, s 1.5 / 2 / 2.5 px.
+  - Bilinear first with a projective retry: steep 295/317, and the recording still changes.
+  - A bilinear retry after a failed projective grid: +1 to +12% x86 instructions, recording
+    sightings unchanged.
+- **Decoy guard** (for a 2-bit decoy only the projective grid reads, 1280x720 frame 147, id 55):
+  - On cells of 6 px or more, a grid that needs a corrected bit is rejected when more than 4
+    border cells are as bright as the payload's bright cells. Measured on every validated grid
+    of the corpus, the real sets, the recording and synth, it drops only that decoy.
+  - At 4 px it also drops a real tag. Border errors plus corrections cannot separate the decoy.
+  - It waits for the projective change.
+
+Remaining misses: as at the start. The projective change would leave 19 (no candidate quad 10,
+candidate but no decode 7, too many corrections 2).
+
