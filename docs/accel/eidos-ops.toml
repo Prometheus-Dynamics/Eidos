@@ -2163,7 +2163,6 @@ node_rev = "Daedalus 5a1404c"
 
 [fixed_function.nodes]
 "geometry.resize_area" = { nodes = ["daedalus.image.resize_area"] }
-"mask.downscale" = { nodes = ["daedalus.image.resize_area"], note = "factor 2" }
 "geometry.resize_linear" = { nodes = ["daedalus.image.resize_bilinear"] }
 "geometry.crop" = { nodes = ["daedalus.image.crop"] }
 "mask.copy" = { nodes = ["daedalus.image.crop"], note = "the full-frame rectangle" }

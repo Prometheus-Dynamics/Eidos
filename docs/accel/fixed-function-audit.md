@@ -36,7 +36,7 @@ Daedalus 5a1404c has the fixed-function image nodes (`daedalus.image.*`, its `cr
 
 | Node | Units | Eidos ops |
 |---|---|---|
-| `resize_area` | rga-v4l2, librga, vglite | `geometry.resize_area`, `mask.downscale` (factor 2) |
+| `resize_area` | rga-v4l2, librga, vglite | `geometry.resize_area` |
 | `resize_bilinear` | rga-v4l2, librga, vglite | `geometry.resize_linear` |
 | `crop` | rga-v4l2, librga, vglite | `geometry.crop`; the full-frame rectangle: `mask.copy`, `geometry.warp_affine_identity_copy` |
 | `flip` | rga-v4l2, librga, vglite | `geometry.flip` |
@@ -48,7 +48,7 @@ Daedalus 5a1404c has the fixed-function image nodes (`daedalus.image.*`, its `cr
 | `blend` | librga, vglite | `draw.overlay_frame`, `overlay_frame_source_over` (SRC_OVER), `overlay_frame_replace` (SRC) |
 | `line` | vglite | one-pixel lines of `draw.draw_contours`, `draw_primitives`, `draw_pose_axes`, `draw_flow_vectors` |
 
-Not mapped: `filter.build_pyramid` and `features.feature_pyramid` (a smoothed level is not an area mean), and the gap ops no node computes yet (format swaps, colour conversion, LUTs, the PiSP and ISP rows).
+Not mapped: `filter.build_pyramid` and `features.feature_pyramid` (a smoothed level is not an area mean), `mask.downscale` (its 2x2 mean truncates; the node rounds), and the gap ops no node computes yet (format swaps, colour conversion, LUTs, the PiSP and ISP rows).
 
 ## Classes
 

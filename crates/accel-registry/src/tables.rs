@@ -7608,7 +7608,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.mask.downscale",
         Backend::FixedFunction,
         Status::Gap(
-            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230; lowers onto daedalus.image.resize_area (rga-v4l2, librga, vglite), factor 2: Daedalus 5a1404c, written, untested on board",
+            "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp, daedalus-rga, daedalus-k230",
         ),
     ),
     Kernel::implemented(
