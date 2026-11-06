@@ -999,6 +999,70 @@ fn tag_map_bundle_adjustment_matches_the_dense_solve() {
     assert!(fit.rms < 0.6, "rms {}", fit.rms);
 }
 
+#[test]
+fn rig_calibration_leaves_out_unreached_targets_and_frames() {
+    // Eight tags seen from 40 frames, and a ninth target seen alone from
+    // frames 100..105: nothing links it or its frames to the reference, so
+    // the solve cannot place them and must not report them (they were
+    // reported at the identity before).
+    let map = room_map(0.25);
+    let truth = Rig::new(vec![RigCamera::new(calibration(0.0), se3_identity())]);
+    let mut noise = Noise(5);
+    let mut views = Vec::new();
+    for frame in 0..40 {
+        let f = frame as f64;
+        let reference_from_rig = pose(ry(4.0 * f), [0.2 * (f * 0.1).sin(), 0.0, 0.0]);
+        for o in observe(&truth, &map, &reference_from_rig, 0.3, &mut noise) {
+            let target = map.tags.iter().position(|t| t.id == o.tag.id).expect("tag");
+            views.push(RigTargetView {
+                frame,
+                camera: 0,
+                target,
+                object: square_object_corners(0.25).to_vec(),
+                image: o.tag.corners.to_vec(),
+            });
+        }
+    }
+    let lone = map.tags.len();
+    let seen = views[0].image.clone();
+    for frame in 100..105 {
+        views.push(RigTargetView {
+            frame,
+            camera: 0,
+            target: lone,
+            object: square_object_corners(0.25).to_vec(),
+            image: seen
+                .iter()
+                .map(|p| PixelCoordinate {
+                    u: p.u + frame as f64,
+                    v: p.v,
+                })
+                .collect(),
+        });
+    }
+    let mut targets = vec![RigTarget::Static; lone + 1];
+    targets[0] = RigTarget::Known(se3_identity());
+    let fit = calibrate_rig(
+        &[truth.cameras[0].calibration],
+        &targets,
+        &views,
+        RigCalibrationConfig::default(),
+    )
+    .expect("solve");
+    assert!(fit.static_targets.iter().all(|t| t.target != lone));
+    assert!(fit.frame_poses.iter().all(|p| p.frame < 100));
+    assert!(
+        fit.frame_poses.len() > 30,
+        "{} frames",
+        fit.frame_poses.len()
+    );
+    assert!(
+        fit.static_targets.len() > 4,
+        "{} targets",
+        fit.static_targets.len()
+    );
+}
+
 #[cfg(feature = "serde")]
 #[test]
 fn rig_round_trips_json() {

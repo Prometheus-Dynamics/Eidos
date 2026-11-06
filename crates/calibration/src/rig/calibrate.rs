@@ -218,8 +218,13 @@ pub struct RigCalibrationFit {
     /// Moving targets' poses, ordered by frame then target.
     pub target_poses: Vec<RigTargetPose>,
     /// The rig's pose per frame with static or known targets, by frame.
+    /// Only solved frames are listed: a frame whose views link it to no
+    /// placed pose (no camera, frame or target the solve reached) is left
+    /// out.
     pub frame_poses: Vec<RigFramePose>,
-    /// Static and known targets' poses, by target.
+    /// Static and known targets' poses, by target. Only solved targets are
+    /// listed, as for [`Self::frame_poses`]: a target seen only in frames
+    /// no other placed target links to is left out.
     pub static_targets: Vec<RigStaticTargetPose>,
     /// Root mean square pixel error per camera over all its kept points
     /// (the Euclidean length of each residual); 0 for a camera with no
@@ -679,7 +684,12 @@ fn solve_rig(
     let mut target_poses = Vec::new();
     let mut frame_poses = Vec::new();
     let mut static_targets = Vec::new();
-    for (variable, pose) in variables.iter().zip(&state.poses) {
+    for ((variable, pose), reached) in variables.iter().zip(&state.poses).zip(&poses) {
+        // A pose the initialisation never reached was not solved: its
+        // views were left out, and it is not reported.
+        if reached.is_none() {
+            continue;
+        }
         match *variable {
             Variable::Camera(_) => {}
             Variable::Moving(frame, target) => target_poses.push(RigTargetPose {

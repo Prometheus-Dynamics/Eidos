@@ -1375,6 +1375,96 @@ remaining differences are one grey level, because the back end rounds after aver
 Recall on PiSP levels waits for a tagged recording, so the live-path column above keeps its
 "box2 companion, timing only" label.
 
+### Recall 3: why more correct tags make a worse map (2026-11-06)
+
+The recall build G (cells placed by the view's perspective, point samples for cells under 3 px,
+the border decoy guard; 0 wrong ids) fails the mapper gate on the recording: error `all` 1.78 to
+2.45 cm, `off1200` 2.10 to 3.25, both beyond the nulls. The user's rule is that this is a mapper
+defect. An investigation build of `live_map_replay` (not landed) dumps each frame's sightings
+and replays a dump in place of the detector. The base replaying its own dumps reproduces the gate
+base (RCB) byte for byte on all 50 runs.
+
+Attribution on seeds 0 and 1 (error `all` / `off1200`, cm; base 1.78 / 2.02 and 1.79 / 2.12, G
+2.47 / 3.23 and 2.51 / 3.24):
+
+| Replayed sightings | Seed 0 | Seed 1 |
+| --- | --- | --- |
+| Base plus G's added sightings | 2.48 / 3.23 | 2.46 / 3.07 |
+| Base with G's corners on shared sightings | 1.75 / 2.05 | 1.86 / 2.23 |
+| Base without the sightings G loses | 1.77 / 2.11 | 1.66 / 1.96 |
+| Base plus added sightings of 40-80 px only | 2.06 / 3.10 | 2.06 / 3.29 |
+| Base plus added under 40 px / 80 px and up | 1.71 / 2.04, 1.81 / 2.19 | 1.79 / 2.01, 1.79 / 2.12 |
+| Base plus 6 added sightings of tag 4 (frames 750-761, 42-51 px) | 2.03 / 3.11 | 2.06 / 3.10 |
+
+The six tag-4 sightings only place tag 4 at frame 758 instead of 766, 1.3 cm from the base's
+placement. Tag 1 (placed at 960) then lands 1.6-2.9 cm off, and the tag-map refit moves it to 7-9
+cm off. Tag 12 (placed at 1141) is placed 10 cm off. With G's trajectory no static tag 1 fits
+frames 955-1026: refitted from all 73 of its sightings, 1.4-1.5 / 7-11 px median / p90, against
+0.28 / 0.50 on the base's.
+
+The refit (`tag_map`: every keyframe's tag sightings, keyframe poses free, no points) has two
+problems:
+
+- **Unreached variables came back at the identity.** `solve_rig` initialises poses by a
+  breadth-first walk from the reference. A target or frame the walk never reaches (no co-visible
+  placed target) kept the identity and was still reported. Tags 15 and 16 "moved" 4.9 m in every
+  refit, so the consistency check failed in every refit of every run, and the refit's keyframe
+  poses were never applied. In the base, tags 1-4, 11 and 12 are also unreached; the 15 cm check
+  drops them, so they keep their live placements. Fixed: only reached variables are reported.
+- **Its flat directions.** G's extra sightings link those tags through frames that see two small
+  tags. The refit then moves the far tags along directions the pixels barely fix, and the live
+  solve follows them. Tag corners there are always kept at weight 1.
+
+Mapper arms on seeds 0 and 1 (all with the reach fix; error `all` / `off1200` for the base, then G):
+
+| Arm | Base | G | Kept? |
+| --- | --- | --- | --- |
+| Reach fix only | 1.81 / 2.18, 1.88 / 2.25 | 2.50 / 3.45, 2.45 / 3.24 | landed (10-seed gate below) |
+| Tag gate in the live solve (2 px, 20 supporting points) | | 2.41 / 3.17, 2.40 / 3.08 | lost |
+| Placement from 12 sightings | 1.71 / 2.08, 1.91 / 2.40 | 2.28 / 2.92, 2.31 / 2.96 | lost |
+| Placement from sightings of 40 px and up | 1.77 / 2.22, 1.80 / 2.17 | 2.43 / 3.18, 2.42 / 3.08 | lost |
+| Live-solve tag weight from placement sigma (1 px) | 1.66 / 1.96, 1.69 / 2.07 | 2.48 / 3.18, 2.41 / 3.09 | 10-seed gate |
+| Window adjustment tag sigma 0.1 px | 1.66 / 1.97, 1.63 / 1.86 | 2.48 / 3.10, 2.45 / 2.99 | 10-seed gate |
+| Window adjustment tag sigma 1.0 px | 1.97 / 2.52, 1.92 / 2.25 | 2.53 / 4.01, 2.61 / 3.84 | lost |
+| Refit tag moves capped at 2 cm | 1.80 / 2.00, 1.87 / 2.15 | 2.49 / 2.62, 2.62 / 2.89 | lost |
+| Refit tag moves within 2 x placement sigma | 1.82 / 2.18, 1.88 / 2.25 | 2.45 / 2.83, 2.38 / 2.73 | lost |
+| Refit off | 5.90 / 6.10, 5.61 / 5.61 | 5.25 / 5.35, 5.04 / 5.06 | lost |
+| New-tag keyframe admission off | identical | identical | no effect |
+| Refit with keyframe pose priors 0.01 / 0.03 / 0.1 m | 4.7 / 4.3 / 3.1 (`all`) | 4.6 / 3.9 / 2.4 | lost |
+| Refit with keyframe pose priors 0.2 m, 0.05 rad | 1.82 / 2.40, 1.90 / 2.52 | 1.81 / 2.25, 1.79 / 2.17 | 10-seed gate |
+| Refit with keyframe pose priors 0.5 m, 0.1 rad | 1.78 / 2.15, 1.71 / 2.05 | 2.10 / 2.21, 2.20 / 2.37 | 10-seed gate |
+
+**Landed: the reach fix** (`RigCalibrationFit::frame_poses` and `static_targets` list only
+solved poses). Gate v2 (`benches/mapper-gate`, 6058f4cb, nulls N1-N3 at bd8b81c3, 10 seeds,
+against RCB) passes. Synth error goes 0.682 to 0.642 cm, beyond every null (seed CI -0.077 to
+-0.012). The other cells don't move: `all` 1.782 to 1.767, `off400` 2.769 to 2.784, `off1200`
+2.101 to 2.070, `t300` 7.08 to 7.68 (null spread -0.08 to +2.54). With G it still fails (`all`
+2.45, `off1200` 3.25), and G also fails synth (0.682 to 0.842 cm). On synth G loses small head-on
+tags (about 23 px) to the projective grid, a detector loss rather than a mapper one.
+
+CM5 (Raze #1, 2026.2.0-dev.934+599c63cd, CPU 3, 3 interleaved rounds, whole recording, known
+intrinsics), `live_map_replay` per-call stage CSVs, base 6b352282 against the reach fix:
+
+| | Base | Reach fix |
+| --- | ---: | ---: |
+| Refit calls (23): `map optimize` total | 126.5 ms | 126.3 ms |
+| Refit calls: tick p50 / max | 18.6 / 32 ms | 17.5-18.5 / 32 ms |
+| Frame p50 / p99 | 8.29 / 26.7-27.0 ms | 8.48 / 25.8-25.9 ms |
+| Frames over 16.67 ms | 207-209 | 194-201 |
+| Frames over 8.33 ms | 1006-1012 | 1053-1069 |
+| Mean tick / run total | 10.25 ms / 20.9 s | 10.27 ms / 20.9 s |
+
+The frame p50 sits on the 8.33 ms line, so a small shift moves about 50 frames over it. The
+growth is not work the fix adds. The outputs are identical up to frame 275, and over those
+frames `map update` already costs 9.5% more (0.520 to 0.570 ms) and `BA graph` 7.2% more, with
+no refit pose applied yet. The fix changes only `solve_rig`'s output loop, which neither stage
+calls, so the difference is the binary's code layout rather than a per-frame cost.
+
+Gated at 10 seeds against RCB and lost: window adjustment tag sigma 0.1 px (synth error 0.869
+cm, though the recording improves: `all` 1.65, `off400` 2.56, `off1200` 1.98); live-solve tag
+weight from the placement sigma (posed frames fall: `all` 1979 to 1945, `off1200` 1582 to 1496,
+the synth tail fails).
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
