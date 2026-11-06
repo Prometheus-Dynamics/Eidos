@@ -8,8 +8,10 @@
 //! pixel right and one row down), so `src` must hold `size + 1` columns and
 //! rows from `origin`.
 //!
-//! The row loops take their taps as equal-length slices, so the compiler
-//! sees every access in bounds and vectorizes the zip.
+//! The row loops take their taps as equal-length slices and index them, so
+//! the compiler sees every access in bounds and vectorizes the loop (a zip
+//! of five or six slices was built out of line and copied, 144 bytes, per
+//! window row).
 
 #![cfg_attr(
     any(
@@ -63,12 +65,12 @@ pub(super) fn interp_window_pixels(
     for wy in 0..size {
         let (a, b, c, d) = taps(src, stride, origin, wy, size);
         let row = &mut out[wy * size..][..size];
-        for ((((o, &a), &b), &c), &d) in row.iter_mut().zip(a).zip(b).zip(c).zip(d) {
-            let acc = a as i16 as i32 * w00
-                + b as i16 as i32 * w01
-                + c as i16 as i32 * w10
-                + d as i16 as i32 * w11;
-            *o = round_values(acc) as i16;
+        for x in 0..size {
+            let acc = a[x] as i16 as i32 * w00
+                + b[x] as i16 as i32 * w01
+                + c[x] as i16 as i32 * w10
+                + d[x] as i16 as i32 * w11;
+            row[x] = round_values(acc) as i16;
         }
     }
 }
@@ -87,9 +89,9 @@ pub(super) fn interp_window_planes(
     for wy in 0..size {
         let (a, b, c, d) = taps(src, stride, origin, wy, size);
         let row = &mut out[wy * size..][..size];
-        for ((((o, &a), &b), &c), &d) in row.iter_mut().zip(a).zip(b).zip(c).zip(d) {
-            let acc = a as i32 * w00 + b as i32 * w01 + c as i32 * w10 + d as i32 * w11;
-            *o = round_weights(acc) as i16;
+        for x in 0..size {
+            let acc = a[x] as i32 * w00 + b[x] as i32 * w01 + c[x] as i32 * w10 + d[x] as i32 * w11;
+            row[x] = round_weights(acc) as i16;
         }
     }
 }
@@ -110,19 +112,13 @@ pub(super) fn difference_window(
     for wy in 0..size {
         let (a, b, c, d) = taps(src, stride, origin, wy, size);
         let row = wy * size..(wy + 1) * size;
-        for (((((o, &v), &a), &b), &c), &d) in out[row.clone()]
-            .iter_mut()
-            .zip(&values[row])
-            .zip(a)
-            .zip(b)
-            .zip(c)
-            .zip(d)
-        {
-            let acc = a as i16 as i32 * w00
-                + b as i16 as i32 * w01
-                + c as i16 as i32 * w10
-                + d as i16 as i32 * w11;
-            *o = (round_values(acc) - v as i32) as i16;
+        let (o, v) = (&mut out[row.clone()], &values[row]);
+        for x in 0..size {
+            let acc = a[x] as i16 as i32 * w00
+                + b[x] as i16 as i32 * w01
+                + c[x] as i16 as i32 * w10
+                + d[x] as i16 as i32 * w11;
+            o[x] = (round_values(acc) - v[x] as i32) as i16;
         }
     }
 }
