@@ -555,21 +555,6 @@ some 50-80 of them over 1.02 ms each round. The target compares like with like, 
 is the full-search frame's cost; jitter is not the gap. (Round 1's estimate of 25-40 jitter
 frames a round counted these full-search frames as jitter.)
 
-## Notes
-
-- **A bug in an earlier comparison.** The OpenCV runner used before this harness
-  (`$S/compare`, v2) read OpenCV 5's marker ids as a column (`at<int>(i, 0)`), but OpenCV 5
-  returns them as one row. So every marker in a frame got the first marker's id. The v3
-  runner here reads a `std::vector<int>`. Earlier OpenCV misdecode counts from that runner
-  are invalid.
-- **Eidos's weak spots on this corpus:**
-  - steep angles: 118 of 317 found, where every other detector finds 285-317;
-  - motion-blur corners: median 0.16-0.37 px, against NAPA's 0.02-0.03;
-  - overexposure: 0.31 px, against NAPA's 0.07-0.17;
-  - the 22 px size: 49 of 50.
-
-  They are recorded here as measured; nothing in Eidos was changed for this comparison.
-
 ### Recall 1: repeated detections and the view's perspective (2026-11-06)
 
 Misses of Eidos full on the corpus at the start (212 of 5521):
@@ -655,3 +640,70 @@ sampling is an idea every detector here uses (NAPA, AprilTag and OpenCV). x86:
 Remaining misses: as at the start. The projective change would leave 19 (no candidate quad 10,
 candidate but no decode 7, too many corrections 2).
 
+### Recall 2: mapper gate v2, calibrated against null changes (2026-11-06)
+
+Scoring the recall work on gate10 showed that changes which cannot move the map in any useful
+way still fail it. A per-observation sigma with constants that round to the old weights
+(N1) lifted off400 err by +0.256 cm, against a seed CI half-width of 0.093 cm. The mapper is
+chaotic, and the base sits at a favourable point. So v1 can't tell harm from noise on that
+cell.
+
+Gate v2 (`benches/mapper-gate/`, commit 6058f4cb) keeps v1's tests and adds a second spread.
+Three null changes are fixed once and never re-picked (`nulls/MANIFEST`, base bd8b81c3):
+
+- N1: hamming sigma 3e-4;
+- N2: weak-point weight times (1 + 1e-4);
+- N3: tag corners in reverse order.
+
+A cell fails on its median only when Holm rejects it and its mean change exceeds every null's.
+It fails on its tail only when it is beyond the v1 bound and beyond every null's second-worst.
+`gate10_v1.py` is frozen next to it, and `GATE-CHANGES.md` records the change.
+
+Null mean change per cell (10 seeds, against the base):
+
+| Cell | N1 | N2 | N3 | Seed CI half-width |
+| --- | ---: | ---: | ---: | ---: |
+| all err | -0.013 | +0.024 | -0.010 | 0.014 |
+| off400 err | +0.256 | +0.156 | +0.125 | 0.093 |
+| off1200 err | +0.002 | +0.061 | +0.004 | 0.041 |
+| t300 err | -0.08 | +1.18 | +2.54 | 1.99 |
+| t300 posed | +0.1 | -37.3 | +0.2 | 0.32 |
+| synth err | -0.003 | +0.008 | +0.006 | 0.029 |
+
+Each null passes v2 when judged against the other two.
+
+**Check: RMW1 still fails.** RMW1 is the first mapper weighting: per-tag sigma from cell size,
+obliquity and Hamming distance, in both the pose weight and the window BA. It failed v1. The
+v2 rerun used `benches/mapper-gate/run.sh judge RCB RMW1` at 6058f4cb, on the seeds 0-9 runs of
+base bd8b81c3 (RCB), RMW1 and N1-N3. The reference was `video_map_v3.json` (sha256
+d45a1e0cbb58...) and the synth scene was `synth/room`. RMW1 still fails v2, on three tails:
+
+| Cell | RMW1 2nd-worst | v1 bound | Null 2nd-worsts |
+| --- | ---: | ---: | ---: |
+| all err | 1.892 | 1.883 | 1.787-1.852 |
+| off400 err | 3.471 | 3.357 | 2.999-3.223 |
+| synth posed | 1513 | 1542 | 1558-1560 |
+
+The same verdict is reproducible from that commit and those inputs.
+
+off1200 err (+0.185 cm, p 0.004) misses Holm's 0.0033 in v1 as well. So v1 never failed it,
+and v2 doesn't either; "still fails off1200" could not hold.
+
+RMW4 (renormalised per frame) and RMW5 (excess term only) were screened on two seeds before the
+calibration was approved. Those screens are not used for any decision. Both are rescored on
+ten seeds under v2.
+
+## Notes
+
+- **A bug in an earlier comparison.** The OpenCV runner used before this harness
+  (`$S/compare`, v2) read OpenCV 5's marker ids as a column (`at<int>(i, 0)`), but OpenCV 5
+  returns them as one row. So every marker in a frame got the first marker's id. The v3
+  runner here reads a `std::vector<int>`. Earlier OpenCV misdecode counts from that runner
+  are invalid.
+- **Eidos's weak spots on this corpus:**
+  - steep angles: 118 of 317 found, where every other detector finds 285-317;
+  - motion-blur corners: median 0.16-0.37 px, against NAPA's 0.02-0.03;
+  - overexposure: 0.31 px, against NAPA's 0.07-0.17;
+  - the 22 px size: 49 of 50.
+
+  They are recorded here as measured; nothing in Eidos was changed for this comparison.
