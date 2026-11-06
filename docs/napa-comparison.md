@@ -981,6 +981,51 @@ same Styx code (0.33-0.37 ms by round): the frame's order in its round moves tha
 Tried and lost: the column-sum update fused into the threshold pass (0.344 and 0.285 ms with
 one block or one word of lookahead, against 0.276: stores forwarded into the next loads stall).
 
+### Full search front half, round 2: prefetching the mask's entering row (2026-11-06)
+
+The column update of the adaptive mask (`add_sub_u8_rows_to_u16_row`, NEON stride 1) adds the
+row entering the 7-row window and subtracts the one leaving it, about 166K cycles a half
+level. The leaving row was read 7 rows earlier and is still cached; the entering one starts a
+new stream each row. One `prfm pldl1keep` per 64 columns, 1 KB ahead in the entering row
+(about one 640-pixel row of the half level). An earlier probe found 640 to 2560 bytes alike.
+
+CM5 Raze #1 (image dev.934), CPU 3, services stopped once, one session under the board lock,
+6 alternating rounds, base dev 066def6f. Differences are candidate minus base, per round:
+
+| Measure | Base mean | Prefetch mean | Per-round difference | Rounds faster |
+| --- | ---: | ---: | --- | ---: |
+| Probe, half-level mask p50 | 0.2763 | 0.2666 | -0.008 -0.007 -0.008 -0.012 -0.015 -0.007 | 6/6 |
+| Probe, coarse mask p50 | 0.0854 | 0.0847 | -0.001 each round | 6/6 |
+| Recording tracked, 304 full-search frames, p50 | 0.922 | 0.915 | +0.007 +0.007 -0.019 -0.015 -0.013 -0.008 | 4/6 |
+| Recording tracked, all frames p50 | 0.601 | 0.597 | +0.005 +0.008 -0.018 -0.007 -0.001 -0.007 | 4/6 |
+| Recording tracked, all frames p99 | 1.165 | 1.119 | -0.201 -0.009 -0.019 -0.029 -0.050 +0.031 | 5/6 |
+
+Runs (probe hash) and dumps byte-identical in all 12 runs. Kept.
+
+Tried on top of the prefetch and lost. Same board, same method, one session each; every
+candidate's runs and dumps were byte-identical to the base:
+
+| Attempt | Half-level mask p50, per-round difference | Coarse mask | Full-search frames p50 | Result |
+| --- | --- | ---: | ---: | --- |
+| Window sums split by even and odd pixels: four `ld2` deinterleaving loads and 7 adds per 16 windows (12 before), one `umlal` per 8 pixels, the masks put back in order with `trn1` | +0.001 (5 of 6 rounds slower) | -0.0004 | +0.002 (3/6 slower) | lost: fewer vector operations, no gain. The threshold pass is not bound by its adds |
+| Run emission with two flip chains per 64-bit word (the low and the high 32 bits, four slots each without a branch) instead of one chain of eight | +0.010 (6/6 slower) | +0.002 | +0.019 (6/6 slower) | lost |
+| The NEON radius-3 kernel also on the first and last three rows (window count 28-42 in place of 49), which the portable bit route takes today | +0.012 (6/6 slower) | +0.002 | +0.018 (6/6 slower) | lost |
+
+The last two were checked against a control: an unchanged build of the base from the same
+worktree, which matched the base to 0.0004 ms. Both lose about 0.01 ms on the half level
+and 0.002 on the coarse level, by much more than the cost of the code they change. That
+points to a code-placement effect on the hot loop, which was not followed up.
+
+Fusing the coarse build into the coarse mask, so the coarse level is never written, was not
+built. The whole coarse build costs 0.019 ms, and the box filter's arithmetic stays, so
+removing the coarse level's store and reload saves less than that. The coarse level is never
+built on a full-search frame (below), so the fusion cannot move the 0.85 ms target.
+
+Where the coarse pass runs: in the tracked detector it runs on the first tracked frame after a
+full search, not on the full-search frame (`TrackedTagDetector::begin_frame_state`). The coarse
+build and coarse mask therefore do not count toward the full-search frames' 0.85 ms target;
+they count toward the frame after it and toward a still's full search (`apply_still_into`).
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
