@@ -401,6 +401,66 @@ The repeat skip takes the coarse refine from p50 0.078 / p99 0.489 ms to 0 / 0.0
 set), the three real-image sets and the recording (full, search, tracked) on the desktop;
 the board's corpus and recording dumps are identical between base and the change.
 
+### Corner refinement, round 1 (2026-11-06)
+
+The stage is `CornerRefiner` (`crates/aruco/src/detect/corner_refine.rs`), run by the
+tracked detector on the validated detections. Scored with `score.py` on the main corpus
+(pooled over the three sizes, 5309 found tags, 0 wrong ids, 2 false positives in every row:
+refinement after decode changes no detection on stills). Worst-corner error, px.
+Per-scenario cells are 640x480 / 1280x720 / 1920x1080 medians.
+
+| Attempt | Pooled median / p95 | Motion blur | Overexposed | Kept |
+| --- | ---: | ---: | ---: | --- |
+| Base (dev 9c657765): bilinear profiles, strongest step, then 1-2 gradient-centroid polishes in a tenth-of-side window | 0.0296 / 0.3347 | 0.365 / 0.155 / 0.273 | 0.313 / 0.313 / 0.306 | |
+| Bilinear gradient-lobe polish (lobe to 0.05 of peak, uniform weights) | 0.0216 / 0.2384 | | | superseded (x86 refine about 4.7x) |
+| Same, lobe floor 0.1 | 0.0233 | | | lost |
+| Same, peak weights instead of uniform | worse than uniform | | | lost |
+| Same, mid-level crossing off | | 640 p95 1.54 | | lost |
+| + clipping correction from the border width (bilinear lobe profiles) | 0.0188 / 0.0650 | | about 0.03 | superseded |
+| + shrinking final window | 0.028 | | | lost |
+| One pass of 64 profiles | 0.0196 | bad | | lost |
+| Whole-pixel axis profiles, two polishes (A2) | 0.0122 / 0.0591 | | | superseded |
+| A2 with one polish / three polishes | 0.0140 / 0.0842; no gain | | | lost |
+| Axis wide first pass (v1) | 0.0122 / 0.0590 | 0.029 / 0.016 / 0.015 | 0.027 / 0.023 / 0.021 | superseded |
+| v1, lobe floor 0.1 / 0.15 / 0.2 | 0.0146 / 0.0183 / 0.0195 | | | lost |
+| Plateau means of 2 / 3 / 8 pixels (v2 = 3) | 0.0112 / 0.0109 (p95 0.0513) / 0.0107 | 0.024 / 0.012 / 0.011 (v2) | 0.029 / 0.023 / 0.022 (v2) | v2 superseded: range sweep 12-20 px tags worse than v1, p95 0.075 to 0.242 |
+| v2, plateau pixels within 0.25 of the rise on every cell | 0.0108 / 0.0512 | | | lost: tracked signature 3500/149 to 3493/140, 16 fewer sightings |
+| v6: plateau within 0.1 of the rise only on cells under 4.1 px; a corner moved over 2 cells falls back to the decoder retry's refinement | 0.0109 / 0.0513 | 0.024 / 0.013 / 0.011 | 0.029 / 0.023 / 0.022 | not landed (gates below) |
+| v6 with a cell limit of 3.1 / 3.6 px | range 20 px median 0.0279 / 0.0278 against 0.0252 at 4.1 | | | lost |
+| v6, move guard falling back to the decoded corners instead | range 12-16 px p95 0.62-1.87 | | | lost |
+| v6, second polish of 64 / 32 / 16 profiles per side | 0.0172 / 0.0249 / 0.0356 | | | lost (CM5 refine 0.073 / 0.058 / 0.052 ms) |
+| v6, first polish of 16 profiles | 0.0108 / 0.0511 | | | CM5 refine 0.066 ms |
+| v6, no first polish (second polish sized from the wide pass's ramp) | 0.0109 / 0.0514 | 640 p95 1.21 against 1.06 | | CM5 refine 0.052 ms |
+
+v6 on the other inputs (x86): range sweep median / p95 / max 0.030 / 0.117 / 0.27 to 0.015 /
+0.078 / 0.62 px. The video and real detection sets are unchanged. Tracked signature 3541/3501/150
+to 3541/3500/149. Tracked recording: sightings 3651 to 3649; consensus found 3581 to 3580, out of
+3754 to 3753 consensus tags, so the missed count holds at 173.
+
+v6 gates that failed:
+
+- CM5 (Raze #1, dev.931+3fde4b97, CPU 3, 5 alternating rounds):
+  - Recording, tracked: p50 0.603 to 0.641 ms, p99 (median of rounds) 1.121 to 1.203 ms.
+  - Corpus, full search: 640x480 p50 0.465 to 0.546 ms; 1920x1080 p50 1.733 to 1.888 ms.
+  - Staged refine stage on the recording: 0.039 to 0.073 ms p50.
+  - x86 instruction counts showed no change in cost.
+- Mapper gate (10 seeds): FAIL.
+  - all: error median 1.78 to 2.46.
+  - off400: 2.77 to 3.55.
+  - off1200: 2.10 to 2.94.
+  - synth: posed 1564 to 1410, error 0.68 to 1.13.
+  - v1 is already worse (2 seeds: all 1.79 to 1.97, synth 0.68 to 0.99). The clipping correction makes no difference to the mapper.
+- Synth room against its ground truth (corners projected through the scene's poses and fisheye camera; tracked mode):
+  - Worst-corner median: base 0.464, v1 0.572, v2 0.649, v6 0.603 px.
+  - The errors are not tied to radius from the image centre, image flow speed or scale.
+  - The tags there are low contrast (floor about 50 grey levels, noise sigma 1.6).
+  - Lobe floor 0.1 / 0.2 / 0.35 / 0.5 gives 0.591 / 0.550 / 0.519 / 0.504 px: the 0.05 lobe takes in noise.
+
+Nothing of this round is landed. The synth room's ground-truth corner score becomes a
+standing corner gate next to the corpus (no regression on either). The next attempt
+weights the edge by its measured contrast over noise, inside the one default
+estimator, and must keep the refine stage near the base's 0.039 ms on the board.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
