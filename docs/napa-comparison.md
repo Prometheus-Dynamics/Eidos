@@ -719,6 +719,33 @@ direct decode until detections carry per-corner uncertainty; direct reads then g
 max(refinement residual, a measured direct-read floor). Round 2's direct decode judged again on
 gate v2 (6058f4cb, seeds 0-9): FAIL on synth posed only, 1564 to 1538 (median and tail).
 
+Three checks on the alignment's reads (cheaper setting):
+
+- **Corners against the synth room's truth.** The 80 added reads, against base detections of
+  the same tag 1-2 frames away:
+  - worst-corner error, paired: median +0.02 px, p75 +0.11, p90 +0.34 (three reads near
+    2.9 px);
+  - the tags are smaller: side p50 22.7 px, against 31.2 px for all base detections.
+
+  They are harder tags rather than rougher corners. The refinement already starts from the
+  aligned outline; a second refinement seeded from the first changes nothing (p50 0.557 to
+  0.564 px).
+- **Only predictions of at least 30 px a side.** 125 of the 141 reads remain. Gate v2
+  (6058f4cb) still fails:
+  - synth posed 1564 to 1560 (median only);
+  - all error 1.782 to 1.869 cm;
+  - off1200 error 2.101 to 2.519 cm.
+
+  The small tags cost the synth posed frames; the real runs' error rise is not theirs.
+- **Reference rebuilt with the alignment's detector.** `tag_map_replay` on the current code
+  with the base detector reproduces `video_map_v3.json`'s path exactly. With the alignment's
+  detector the path moves a median 0.55 cm (p90 3.99). Against that reference the build
+  still fails gate v2, and by more:
+  - all error 1.886 to 2.064 cm;
+  - off1200 error 2.661 to 3.331 cm.
+
+  The real-run error rise is the map's, not the reference's.
+
 ### Corner refinement, round 2: the bilinear lobe polish against the board budget (2026-11-06)
 
 Round 1's bilinear gradient-lobe polish with the clipping correction (e1), cut toward the base
@@ -756,6 +783,58 @@ e2 is parked on board cost: the recording p99 is already the widest gap to NAPA 
 crossing ran 1.6 times a profile before the cap. Next: lanes over four profiles under the neon
 feature (byte-identical to scalar), and the base refinement below a measured cell size, where the
 lobe polish loses on small tags. 640 motion blur stays at 0.025 against NAPA's 0.02.
+
+### Recording tracking layer, round 4: an adaptive full-search schedule (2026-11-06)
+
+What drives the base's 304 full-search frames on the recording:
+
+- the schedule (every 8 frames): 225;
+- the change cue: 46;
+- track losses: 32;
+- the start: 1.
+
+Only 14 of them start a track. Another 23 tracks start on tracked frames, for tags that come
+into view inside another tag's window.
+
+The variants back the schedule off: the interval doubles after each full search that starts
+no track, up to a cap, and returns to 8 frames when a full search starts a track. The reset
+variants also return it to 8 on:
+
+- a track started on a tracked frame;
+- a dropped track;
+- no live track.
+
+New-tag latency counts the frames from a tag's appearance until tracked reports it. An
+appearance is a frame where at least two of NAPA, AprilTag, OpenCV and Eidos full report the
+tag, with no such frame in the 15 before: 36 appearances. As references, Eidos full has mean
+latency 1.42 frames and NAPA 1.86.
+
+CM5: one session, 6 alternating rounds, same binary for all three (the variants set the cap
+and resets through the environment, an experiment only).
+
+| Variant | Full-search frames | Output (x86, recording) | New-tag latency, mean / p90 / max (frames) | Tracked p50 / p99 per round (median of 6) |
+| --- | ---: | --- | --- | ---: |
+| Base (dev 159e52db) | 304 | 3651 sightings, 3581/3754 consensus | 2.94 / 7 / 16 | 0.602 / 1.119 (1.103-1.162) |
+| Cap 16, every reset | 211 | 3627, 3562/3760 | 4.03 / 10 / 22 | 0.573 / 1.111 (1.077-1.151) |
+| Cap 32, reset on any started or dropped track | 171 | 3616, 3549/3760 | 4.83 / 14 / 23 | 0.566 / 1.118 (1.086-1.145) |
+| Cap 32, full-search starts only (x86 only) | 136 | 3583, 3515/3761 | 5.63 / 13 / 23 | - |
+| Cap 64, full-search starts only (x86 only) | 107 | 3516, 3450/3761 | 8.49 / 23 / 32 | - |
+
+Not pursued: no variant was judged on the mapper gate.
+
+- **Recall.** Every variant loses sightings. Of the 66 that the cap-32 reset variant loses,
+  48 are on tracked frames, of tags no track held: tags found later, so missed on every frame
+  in between.
+- **p99.** It does not move. The 21 slowest frames of a round are still 11-18 full searches;
+  the rest are recovery and tracked frames lifted by jitter. Full-search frames run p50
+  0.93 ms, max 1.15. p99 would only fall below them with fewer than about 20 full searches
+  over the 2042 frames.
+- **p50.** It falls 0.03-0.04 ms, by the fewer full searches.
+- **Cue check.** The change cue does not separate the scheduled full searches that find a
+  new tag: their change values were 2.9-19.1, the same range as the rest.
+
+On this recording the p99 gap is the full-search frame's cost (the speed lane's 0.85 ms
+target), not the number of full searches.
 
 ## Notes
 
