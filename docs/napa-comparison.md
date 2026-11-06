@@ -941,6 +941,43 @@ Not pursued: no variant was judged on the mapper gate.
 On this recording the p99 gap is the full-search frame's cost (the speed lane's 0.85 ms
 target), not the number of full searches.
 
+### Full search front half, round 1: the mask's run emission (2026-11-06)
+
+The full search's front half on one A76 core, per 1280x800 recording frame (dev 8d4efdb4,
+p50, counters from `perf_event_open` in a local probe):
+
+| Stage | ms | Notes |
+| --- | ---: | --- |
+| Half level (Styx `box_downscale_luma_in`) | 0.143 | 412K cycles, IPC 0.63, 15.1K last-level misses: memory-bound |
+| Half-level mask (adaptive mean, radius 3, runs) | 0.283 | 677K cycles, IPC 2.1; run emission 137K, column sums 166K |
+| Coarse level | 0.019 | |
+| Coarse mask | 0.087 | |
+
+About 7300 runs a frame on the half level. The NEON radius-3 emitter cut each 64-pixel word's
+runs with a push per run and a loop exit per word that mispredicts on busy rows. It now
+writes each flip's x straight into the run buffer, read as alternating starts and ends
+(`RowRun` is `repr(C)`), the first eight flips of a word without a branch each. The runs are
+byte-identical (`compact_runs_match_mask_runs_on_rows_of_many_words`, aarch64 under qemu).
+
+CM5 Raze #1 (image dev.934), CPU 3, services stopped, one session, 6 alternating rounds:
+
+| Measure | Base (dev 8d4efdb4) | Flat emission |
+| --- | ---: | ---: |
+| Probe, half-level mask p50 | 0.287 | 0.276 |
+| Probe, coarse mask p50 | 0.088 | 0.086 |
+| Probe 1080p, half-level mask p50 | 0.412 | 0.408 |
+| Recording tracked, 304 full-search frames, p50 (mean of 6 rounds) | 0.922 (0.918-0.930) | 0.913 (0.906-0.922) |
+| Recording tracked, all frames p50 / p99 | 0.591 / 1.121 | 0.587 / 1.142 |
+| 1080p full search (300 frames), p50 (mean of 6 rounds) | 1.332 (1.305-1.373) | 1.346 (1.324-1.364) |
+
+Dumps: byte-identical in all 12 board runs of each input, and on x86 (recording full and
+tracked). The 1080p rows move with the half level's time, which both binaries build with the
+same Styx code (0.33-0.37 ms by round): the frame's order in its round moves that by up to
+0.03 ms, more than the mask's gain at 1080p (0.004 ms in the probe).
+
+Tried and lost: the column-sum update fused into the threshold pass (0.344 and 0.285 ms with
+one block or one word of lookahead, against 0.276: stores forwarded into the next loads stall).
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness

@@ -396,6 +396,77 @@ fn append_two_bits16_compact_runs_gap1(
     append_bits_compact_runs_gap1_len(bits0 | (bits1 << 16), 32, x_start, run_start, runs);
 }
 
+/// Runs cut from 64-pixel words straight into the run buffer, which holds
+/// a row's runs as alternating starts and ends ([`RowRun`] is `repr(C)`):
+/// each flip of a word writes its x, and a word's first eight flips are
+/// written without a branch per flip (the slots past its flips are
+/// scratch the next word overwrites), so a word costs no mispredicted loop
+/// exit unless it holds more than eight flips. An open run is its start
+/// written last, with an odd count. The runs are those
+/// [`append_bits64_compact_runs`] pushes.
+struct FlatRuns {
+    base: *mut u16,
+    /// Starts and ends written.
+    count: usize,
+}
+
+impl FlatRuns {
+    const NO_RUN: usize = usize::MAX;
+
+    /// Room for `pixels` more pixels of flips (at most one per pixel) and
+    /// eight slots of scratch, the open run of `run_start` carried in.
+    #[inline(always)]
+    unsafe fn begin(runs: &mut CompactRunImage, run_start: usize, pixels: usize) -> Self {
+        let need = (pixels + 1 + 8).div_ceil(2) + 1;
+        if runs.runs.capacity() - runs.runs.len() < need {
+            runs.runs.reserve(need);
+        }
+        let base = runs.runs.as_mut_ptr().cast::<u16>();
+        let mut count = runs.runs.len() * 2;
+        if run_start != Self::NO_RUN {
+            *base.add(count) = run_start as u16;
+            count += 1;
+        }
+        Self { base, count }
+    }
+
+    /// The flips of `bits` (bit `k` is pixel `x + k`).
+    #[inline(always)]
+    unsafe fn word(&mut self, bits: u64, x: usize) {
+        let mut flips = bits ^ ((bits << 1) | (self.count & 1) as u64);
+        if flips == 0 {
+            return;
+        }
+        let total = flips.count_ones() as usize;
+        let out = self.base.add(self.count);
+        for k in 0..8 {
+            *out.add(k) = (x as u32 + flips.trailing_zeros()) as u16;
+            flips &= flips.wrapping_sub(1);
+        }
+        let mut k = 8;
+        while flips != 0 {
+            *out.add(k) = (x as u32 + flips.trailing_zeros()) as u16;
+            flips &= flips - 1;
+            k += 1;
+        }
+        self.count += total;
+    }
+
+    /// Closes the buffer: whole runs become the buffer's length, and an open
+    /// run goes back to `run_start`.
+    #[inline(always)]
+    unsafe fn end(self, runs: &mut CompactRunImage, run_start: &mut usize) {
+        let mut count = self.count;
+        if count & 1 == 1 {
+            count -= 1;
+            *run_start = usize::from(*self.base.add(count));
+        } else {
+            *run_start = Self::NO_RUN;
+        }
+        runs.runs.set_len(count / 2);
+    }
+}
+
 #[inline(always)]
 fn append_bits64_compact_runs(
     bits: u64,

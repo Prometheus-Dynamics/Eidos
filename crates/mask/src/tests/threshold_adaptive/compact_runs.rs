@@ -108,6 +108,48 @@ fn compact_runs_match_mask_runs_for_every_width_and_stride() {
     }
 }
 
+/// Rows of several 64-pixel words, where the vector kernels emit a word's
+/// runs at a time: words with no flip, with more flips than the NEON
+/// emitter writes without a branch (pixel noise, one-pixel checkers), runs
+/// open across words and into the scalar tail, at the ArUco radius and
+/// offsets beside it, into one reused run buffer (shrinking and growing
+/// between frames).
+#[test]
+fn compact_runs_match_mask_runs_on_rows_of_many_words() {
+    let mut runs = CompactRunImage::default();
+    let mut expected = CompactRunImage::default();
+    for (width, height) in [
+        (640u32, 9u32),
+        (200, 13),
+        (131, 7),
+        (962, 5),
+        (70, 8),
+        (71, 8),
+    ] {
+        for seed in 0..8u32 {
+            for offset in [2i16, 7, 10] {
+                for polarity in [ThresholdPolarity::Binary, ThresholdPolarity::BinaryInv] {
+                    let src = textured_source(
+                        FixtureFormat::R8,
+                        width,
+                        height,
+                        (seed % 3) as usize,
+                        seed,
+                    );
+                    assert_runs_match_mask(
+                        &src,
+                        AdaptiveThresholdConfig { radius: 3, offset },
+                        polarity,
+                        &mut runs,
+                        &mut expected,
+                        &format!("{width}x{height} o{offset} {polarity:?} seed {seed}"),
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn compact_runs_match_mask_runs_across_radii_offsets_and_layouts() {
     let mut runs = CompactRunImage::default();

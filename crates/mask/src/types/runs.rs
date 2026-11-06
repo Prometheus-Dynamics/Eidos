@@ -35,7 +35,10 @@ pub struct RunImage {
     pub(crate) row_offsets: Vec<usize>,
 }
 
+/// `repr(C)`: the runs of a row are also written as one `u16` array of
+/// alternating starts and ends (the NEON radius-3 emitter).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(C)]
 pub struct RowRun {
     pub start_x: u16,
     /// Exclusive end coordinate.

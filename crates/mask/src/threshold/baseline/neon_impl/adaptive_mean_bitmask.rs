@@ -257,15 +257,17 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_core<cons
     };
     let mut x = RADIUS;
     // Four blocks per emission: their masks go to one 64-bit word (bit `k`
-    // is pixel `x + k`), whose runs come out of one transition loop, instead
-    // of a zero/full test and a loop per 16 pixels. On busy frames that
-    // saves most of the loop exits that mispredict. The runs are the same:
-    // both emitters follow the same transitions with the same open run.
+    // is pixel `x + k`), whose flips go straight into the run buffer
+    // ([`FlatRuns`]: the first eight without a branch each), instead of a
+    // zero/full test and a loop per 16 pixels. On busy frames that saves
+    // most of the loop exits that mispredict. The runs are the same: every
+    // emitter follows the same transitions with the same open run.
     // The bytes are weighted by their bit and summed pairwise three times
     // (`addp`), which leaves byte `k` of the result holding the bits of
     // pixels `8k .. 8k + 8`.
     const BIT_WEIGHTS: [u8; 16] = [1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128];
     let bit_weights = vld1q_u8(BIT_WEIGHTS.as_ptr());
+    let mut flat = FlatRuns::begin(runs, *run_start, interior_end - x);
     while x + 64 <= interior_end {
         let w0 = vandq_u8(block_mask(x), bit_weights);
         let w1 = vandq_u8(block_mask(x + 16), bit_weights);
@@ -273,9 +275,10 @@ unsafe fn adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_core<cons
         let w3 = vandq_u8(block_mask(x + 48), bit_weights);
         let pairs = vpaddq_u8(vpaddq_u8(w0, w1), vpaddq_u8(w2, w3));
         let bits = vgetq_lane_u64::<0>(vreinterpretq_u64_u8(vpaddq_u8(pairs, pairs)));
-        append_bits64_compact_runs(bits, x, run_start, runs);
+        flat.word(bits, x);
         x += 64;
     }
+    flat.end(runs, run_start);
     // The rest of the interior in one word: whole blocks, then one block
     // ending at the interior's end, which overlaps pixels already in the
     // word and keeps only its new lanes (at most 48 + 15 bits in all).
