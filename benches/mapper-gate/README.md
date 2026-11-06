@@ -42,6 +42,15 @@ benches/mapper-gate/run.sh judge BASE NEW                     # exit 0 = PASS
 `MAPGATE_CORES` picks the two CPUs, and `MAPGATE_SEEDS` sets the seed count (10). `JUDGE=v1`
 judges with the old rule.
 
+## Screen: temporal side jitter
+
+`side_jitter.py BASE NEW` takes two runs' tracked detections of the recording (napa-compare's
+tracked `.jsonl` dumps or `live_map_replay --tag-log` CSVs) and prints, by tag size, the rms
+second time difference of each side's length over three frames. Smooth motion nearly cancels, so
+it reads the detector's frame-to-frame size noise, which the map takes as depth noise. It runs in
+seconds; a detector change that raises it on the 40-80 px tags (most of the recording) is worth
+fixing before a full gate run.
+
 ## Rule
 
 - **v1** (`gate10_v1.py`, frozen). Medians: a one-sided paired t-test per cell, Holm-corrected

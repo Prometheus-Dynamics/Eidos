@@ -857,6 +857,38 @@ crossing ran 1.6 times a profile before the cap. Next: lanes over four profiles 
 feature (byte-identical to scalar), and the base refinement below a measured cell size, where the
 lobe polish loses on small tags. 640 motion blur stays at 0.025 against NAPA's 0.02.
 
+### Corner refinement, round 3: why e2i's better corners make a worse map (2026-11-06)
+
+e2i is e2 with lanes over four profiles (neon feature, bit-identical to scalar) and the base
+refinement for cells under 5 px. Corpus 0.0200 / 0.0667, synth 0.2645 / 0.673, small tags back to
+base (0.023 / 0.023 / 0.022), 0 wrong ids, 1 false positive, tracked signature unchanged. Board
+(Raze #1, dev.934): refine 0.039 to 0.061 ms, recording p99 1.173 to 1.171. Targeted CI green. The
+mapper gate (`benches/mapper-gate`, v2 at 6058f4cb, nulls at bd8b81c3, 10 seeds, against the base
+RCB) fails it: error `all` +0.060 cm, `off400` +0.30, `off1200` +0.12. The rows below find the
+cause. Shift is the mean signed move of a side along its outward normal, new against base, on the
+recording's tracked detections; label mean is the same against the real-image labels, tags of 80
+px and up (640x480 / 1280x720 / 1920x1080; base -0.013 / -0.102 / -0.050).
+
+| Check | Result |
+| --- | --- |
+| Signed shift on the recording | 40-80 px tags +0.016 px (area ratio 1.0013); under 40 and 80 px and up 0. Label means of e2i +0.106 / +0.119 / +0.075 |
+| Lobe floor 0.15 / 0.25 (0.05 kept) | corpus 0.0268 / 0.0283, shift +0.015 / +0.014: lost |
+| Plateau mid-level crossing on untruncated lobes | corpus 0.0343, label means +0.077 / +0.090 / +0.054, shift unchanged: lost |
+| Clipping correction off | corpus p95 0.2321, shift unchanged: lost |
+| Truncated crossing reach 0.75 cell / crossing off | shift +0.051 / +0.018: lost, and the truncated path is not the shift's source |
+| Own calibration (e2i corners into `tag_map_replay`, fx 566.6 against 566.5) | gate fails: `all` +0.084, `off1200` +0.21 |
+| Own calibration and own offline path | gate fails: `all` +0.107 (1.786 to 1.899 cm; the base against the same path 1.786) |
+| The base with every side moved 0.016 px outward, nothing else | error unchanged in every cell (`all` -0.015); one posed tail seed (p 0.07) |
+| Temporal side jitter (`side_jitter.py`) | 40-80 px tags 0.663 to 0.688 px (+3.8%); under 40 and 80 px and up unchanged; the injected bias +0.0% |
+
+The reference is not the cause: `video_map_v3.json` is the base's own `tag_map_replay` output, and
+the base still wins on a path built from e2i's corners. Neither is the size bias: injected alone it
+costs nothing. What e2i adds is frame-to-frame noise in the apparent size of the mid-size tags
+(cells of 5-10 px), which the map reads as depth noise; the corpus and synth score each image alone
+and cannot see it. `benches/mapper-gate/side_jitter.py` now screens for it in seconds. Next: the
+base refinement up to 10 px cells, then the jitter's source in the lobe polish (window flips
+between frames, the final pass's profile set moving with pixel phase).
+
 ### Recording tracking layer, round 4: an adaptive full-search schedule (2026-11-06)
 
 What drives the base's 304 full-search frames on the recording:
