@@ -473,6 +473,38 @@ standing corner gate next to the corpus (no regression on either). The next atte
 weights the edge by its measured contrast over noise, inside the one default
 estimator, and must keep the refine stage near the base's 0.039 ms on the board.
 
+### Recording tracking layer, round 1 (2026-11-06)
+
+The tracked detector's own scheduling (`crates/detectors/src/aruco/tracked.rs`): where the
+tail of the recording comes from, and two attempts on it. CM5 Raze #1 (dev.931), CPU 3,
+the neon,simd build, one session (engine stopped once, restored under a trap, checked
+active), 6 rounds alternating base / split / split+retry. p50 / p99 are interpolated per
+round as above; the per-frame minimum over the rounds is a supporting figure only. Sightings
+and consensus are scored on x86 against the published dumps of the other detectors.
+
+Where the tail is (base, per-frame minimum of 6 rounds): the 304 full-search frames (the
+every-8 schedule plus losses) run p50 0.916 / max 1.141 ms, the same as a plain search
+(0.917), and 29 of the 34 frames over 1.02 ms are full searches. Every other frame type
+stays under 0.9 ms at p90. The rest of each round's 60-75 frames over 1.02 ms is jitter:
+frames of 0.2-0.3 ms on x86 that take 1.4-1.8 ms in one round only.
+
+Where the misses are (x86): 106 of the 173 consensus tags tracked misses, and 230 of the
+tags only NAPA m16 reports, have a tracked sighting of the same id one or two frames away:
+one-frame dropouts of held tracks, mostly 32-64 px. 121 consensus tags are found by no
+Eidos mode (detector stages, not tracking).
+
+| Attempt | Output (x86, recording) | Result | Tracked p50 / p99 per round (median of 6) | Other |
+| --- | --- | --- | ---: | --- |
+| Base (dev 1dc62318) | 3651 sightings, 3581/3754 consensus (95.39%) | - | 0.602 / 1.121 (p99 1.115-1.183) | min of rounds 0.574 / 1.042, 34 frames over 1.02 |
+| Split full search: a scheduled full search with live tracks searches the top half of the level plus every track's predicted window; the next frame searches the bottom half (96 frame rows shared about the middle), at the mask offset, with the interior rule | 3646, 3577/3752 (95.33%) | lost | 0.643 / 1.215 (1.186-1.241) | full-search frames 0.916 to 0.777 p50, but the next frame carries the other half (0.38 ms) on top of its own passes: 0.746 alone, 0.934 with the band, 0.906 with a recovery pass; 64 frames over 1.02. The two halves cost about 30% more than one whole search. Of 507 base detections on split frames 505 are found the same frame, one new tag one frame later; over the stream 15 other sightings are lost and 11 gained, from the full-resolution band sweep running a different phase. Tallest tag in the recording 152 rows, inside the shared rows |
+| Split plus a full-resolution retry: after the recovery pass, each still-missed track's window (shrunk to 32768 px) on the frame, at the window offset, at most 65536 px a frame | 3754, 3657/3806 (96.09%) | lost | 0.704 / 1.364 (1.330-1.384) | the retry costs 0.24 ms on a recovery frame (p50 0.553 to 0.797), against the 0.08 ms its area suggests: decoding the frame windows' quads dominates. +108 sightings |
+
+Nothing of this round is landed. A split pays only if no frame carries a part on top of a
+recovery pass, the band or the coarse pass, and its parts cost no more than the whole: the
+next attempt spreads the search over more, smaller parts and defers a part off frames that
+already run another pass, within a bounded delay. The retry needs a cheaper read of the
+dropped tag than a frame-window search and decode.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
