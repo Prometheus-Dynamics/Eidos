@@ -1026,6 +1026,52 @@ full search, not on the full-search frame (`TrackedTagDetector::begin_frame_stat
 build and coarse mask therefore do not count toward the full-search frames' 0.85 ms target;
 they count toward the frame after it and toward a still's full search (`apply_still_into`).
 
+### Full search front half, round 3: a noise-floor-gated tile threshold (2026-11-06)
+
+The idea: raise the radius-3 mask's offset where the image is noisy or textured, so noise
+emits fewer runs and the quad stage has fewer candidates. The floor is computed inside the
+mask pass, with no separate pass. Every fourth row adds `|p(x + 1) - p(x)|` into 16x16 tiles.
+A tile's floor is the lowest mean of the tiles in its own column and the two next to it, over
+the two complete bands above. The tile's offset is `max(7, k * floor)`, and the first band
+keeps the plain offset. The floor uses only the level's pixels and rows already read. Because
+of that it does not depend on how the level is built, and the sliced and whole-frame passes
+give the same offsets. Portable only, x86. With the gate off, all 10 inputs were
+byte-identical to dev.
+
+Recall, napa-compare gates, gate off / k = 2.0 / k = 2.5:
+
+| Measure | Off | k 2.0 | k 2.5 |
+| --- | ---: | ---: | ---: |
+| Corpus pooled found (wrong IDs 0 throughout) | 5309/5521 (96.16%) | 5301 (96.02%) | 5287 (95.76%) |
+| Steep-angle / noise / many-tags found | 118 / 314 / 906 | 115 / 312 / 904 | 114 / 311 / 901 |
+| Small-tags / motion-blur / blur found | 373 / 296 / 282 | 373 / 296 / 282 | 371 / 294 / 281 |
+| Low-contrast, range | 307/309, 786 | unchanged | unchanged |
+| Real stills label recall, 640 / 720 / 1080 | 7735 / 14626 / 16991 | 7490 / 14465 / 16883 | 7350 / 14340 / 16755 |
+| Real stills wrong IDs, 640 and 720 | 4 | 5 | 5 |
+| Recording tracked sightings, consensus | 3651, 95.39% | 3647, 95.34% | 3651, 95.42% |
+| Recording full sightings | 3573 | 3564 | 3565 |
+
+Corners did not change.
+
+Time, x86 core 10, p50 ms, median of 3 alternating rounds (front probe):
+
+| Input | Runs per frame, off / 2.0 / 2.5 | Mask, off / 2.0 / 2.5 | Quads, off / 2.0 / 2.5 |
+| --- | --- | --- | --- |
+| Noise 1080p | 30033 / 18533 / 14025 | 0.35 / 1.9 / 1.9 | 1.33 / 0.62 / 0.47 |
+| Overexposed 1080p | 15472 / 14339 / 13511 | 0.31 / 1.8 / 1.4 | 0.45 / 0.71 / 0.54 |
+| One tag 1080p | 918 / 918 / 918 | 0.19 / 0.54 / 0.51 | 0.06 / 0.07 / 0.06 |
+| Recording 1280x800 | 6838 / 6721 / 6580 | 0.15 / 0.70 / 0.67 | 0.30 / 0.29 / 0.25 |
+
+The floor alone, measured with k = 0.1 so that no tile is raised and the runs are identical:
+recording mask 0.150 to 0.221 ms (+0.07, +47%), noise 1080p 0.31 to 0.45 ms. The rest of the
+added time is the prototype's gated row kernel, which runs once per 16-pixel tile.
+
+Lost, at both k. Quad time does follow the runs on noise, but the recording frames lose only
+2 to 4% of their runs. Even with a perfect gated kernel, the floor's cost (+0.07 ms on x86)
+is larger than the best-case quad saving on those frames (0.01 to 0.05 ms). Recall also drops
+on the real stills (0.6 to 5%) and on steep angles. No SIMD kernel and no board time were
+spent on it.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
