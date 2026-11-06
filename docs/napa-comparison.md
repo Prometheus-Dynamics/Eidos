@@ -719,6 +719,44 @@ direct decode until detections carry per-corner uncertainty; direct reads then g
 max(refinement residual, a measured direct-read floor). Round 2's direct decode judged again on
 gate v2 (6058f4cb, seeds 0-9): FAIL on synth posed only, 1564 to 1538 (median and tail).
 
+### Corner refinement, round 2: the bilinear lobe polish against the board budget (2026-11-06)
+
+Round 1's bilinear gradient-lobe polish with the clipping correction (e1), cut toward the base
+refine stage's cost. Corpus as in round 1 (pooled worst corner, px; motion blur at 640x480).
+Synth is the area-sampled room (`synth_scene --scene room --frames 600 --supersample 3`,
+`synth_score.py`, tracked dump; base 0.272 / 0.690). Board: Raze #1, dev.931+3fde4b97, CPU 3,
+staged refine stage on the recording, p50 per frame. The Daedalus bench counters (local
+measurement build only) add about 0.013 ms per call, so rows marked * read high by that much.
+
+| Attempt | Corpus median / p95 | Synth median / p95 | Motion blur 640 | Board refine (ms) | Result |
+| --- | ---: | ---: | ---: | ---: | --- |
+| Base (dev eb0f5b56) | 0.0296 / 0.3347 | 0.272 / 0.690 | 0.365 | 0.039 (0.052*) | |
+| e1: 4 passes of 24 profiles, half-pixel profile step, 64-profile final pass, crossing iterated 3 times | 0.0195 / 0.0651 | 0.260 / 0.649 | 0.024 | 0.25* | superseded |
+| Profile step 1 px | 0.0195 / 0.0651 | 0.249 | | 0.187* | superseded |
+| + 8 profiles per mid pass (S1F8) | 0.0202 / 0.0677 | 0.252 / 0.626 | 0.024 | 0.127* | superseded |
+| S1F8, final pass of 32 / 24 profiles | 0.029 / 0.034 | 0.252 | 0.029 / 0.033 | 0.111* (32) | lost |
+| S1F8, 1 or 2 mid passes | 0.045-0.068 (1); 0.0203, motion blur p95 at 1280 0.050 to 0.131 (2) | | | 0.117* (2) | lost |
+| S1F8, crossing only in the final pass | 0.0202 | 0.270 | 0.026 | | lost (synth) |
+| S1F8, no crossing | 0.0199 / 0.0717 | 0.285 | 0.035, p95 1.69 | | lost |
+| Final pass sized from the previous pass's line-fit residual (target 0.01 / 0.015 px) | 0.049 / 0.059 | 0.256 | | 0.096* | lost: clean edges have a small residual but still need many profiles against pixel-phase bias |
+| Golden-ratio phase dither of the profile start | 0.0223 | 0.381 | | | lost |
+| Profile step from the cell (0.2-0.33 cell, 0.5-1 px) | 0.0203 | 0.253 | | | no gain, small tags unchanged |
+| Crossing reach 0.35 / 0.7 / 1.0 cell (0.5 kept); crossing above 0.4 / 0.9 cell (0.6 kept) | | | 0.030 / 0.085 / 0.766; 0.024 / 0.035 | | lost |
+| e2: S1F8 with one crossing iteration, reused profile buffers | 0.0201 / 0.0678 | 0.255 / 0.650 | 0.025 | 0.087 (0.103*) | parked on board cost |
+
+e2 against the base (dev eb0f5b56): 0 wrong ids and 1 false positive in both; tracked signature
+1738 tracked / 304 full unchanged; tracked sightings 3651 to 3649. Per scenario, motion blur
+1280x720 0.155 / 1.74 to 0.017 / 0.051 and overexposed 1920x1080 0.31 to 0.03, while small tags get
+worse (640x480 median 0.0215 to 0.0272, 1920x1080 p95 0.083 to 0.164). Board, 5 alternating
+rounds: recording tracked p99 (median of rounds) 1.119 to 1.167 ms, p50 0.600 to 0.645; corpus
+640x480 p99 0.966 to 1.075, 1920x1080 p99 6.14 to 6.27.
+
+e2 is parked on board cost: the recording p99 is already the widest gap to NAPA (1.12 against
+0.99 ms). About 470 lobe profiles a frame run at about 1000 instructions each on the A76; the
+crossing ran 1.6 times a profile before the cap. Next: lanes over four profiles under the neon
+feature (byte-identical to scalar), and the base refinement below a measured cell size, where the
+lobe polish loses on small tags. 640 motion blur stays at 0.025 against NAPA's 0.02.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
