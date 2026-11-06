@@ -29,7 +29,7 @@ use eidos_calibration::{
     PnpRansacConfig, PnpRefineConfig, Point2, Point3, PoseCovarianceOptions, PoseCovarianceScratch,
     ProjectionMatrix3x4, Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera, RigPoseConfig,
     RigPoseEstimate, RigPoseSolver, RigTagObservation, RigTarget, RigTargetView, RigViewCache,
-    RobustLoss, RotationMatrix3, Se3Transform, TagCorners, Translation3, calibrate_rig_cached,
+    RobustLoss, RotationMatrix3, Se3Transform, TagCorners, Translation3, calibrate_rig_cached_into,
     calibrate_rig_warm, project_camera_point, project_camera_point_checked, refine_online,
     refine_online_from, refine_pose_covariance_into, refine_pose_covariance_with, refine_pose_lm,
     refine_pose_lm_weighted, reprojection_rms, se3_adjoint_covariance, se3_compose, se3_identity,
@@ -3014,8 +3014,11 @@ struct MapState {
     map_runs: Vec<(usize, f64, f64)>,
     /// The tag map's last calibration with the tag ids its targets were.
     rig_fit: Option<(Vec<u32>, RigCalibrationFit)>,
-    /// The tag map's per-view starting poses, kept across solves.
+    /// The tag map's per-view starting poses and working storage, kept
+    /// across solves.
     rig_views: RigViewCache,
+    /// The tag map's inputs and result, in storage kept across solves.
+    rig_work: TagMapWork,
     online_calibration: bool,
     online_runs: Vec<OnlineRun>,
     /// 1-sigma of the intrinsics the map last moved to (`None` before the
@@ -3262,6 +3265,7 @@ impl LiveMapper {
                 map_runs: Vec::new(),
                 rig_fit: None,
                 rig_views: RigViewCache::default(),
+                rig_work: TagMapWork::default(),
                 online_calibration: config.online_calibration,
                 online_runs: Vec::new(),
                 online_sigma: None,
@@ -7860,6 +7864,19 @@ fn remap_fit(fit: &RigCalibrationFit, from: &[u32], to: &[u32]) -> RigCalibratio
     start
 }
 
+/// The tag map's inputs and result, kept across solves (see `tag_map`).
+#[derive(Debug, Default)]
+struct TagMapWork {
+    ids: Vec<u32>,
+    targets: Vec<RigTarget>,
+    /// The views in use are `views[..view_count]`; the rest keep their
+    /// storage for the next solve.
+    views: Vec<RigTargetView>,
+    fit: RigCalibrationFit,
+    /// The last accepted fit's storage while none is held.
+    spare: Option<(Vec<u32>, RigCalibrationFit)>,
+}
+
 fn tag_map(
     map: &mut MapState,
     front: &mut FrontEnd,
@@ -7882,6 +7899,7 @@ fn tag_map(
         ref mut points,
         ref mut rig_fit,
         ref mut rig_views,
+        ref mut rig_work,
         ref mut dirty_poses,
         ref mut dirty_points,
         ref mut dirty_tags,
@@ -7911,31 +7929,43 @@ fn tag_map(
         // "map optimize" holds "map views".
         eidos_core::stage_probe::enter("map optimize");
         let map_tick = StageLog::start("map views");
-        let ids: Vec<u32> = tags.keys().copied().collect();
-        let targets: Vec<RigTarget> = ids
-            .iter()
-            .map(|&id| {
-                if id == *reference_tag {
-                    RigTarget::Known(se3_identity())
-                } else {
-                    RigTarget::Static
-                }
-            })
-            .collect();
-        let object: Vec<Point3> = square_object_corners(side).to_vec();
-        let mut views = Vec::new();
+        let TagMapWork {
+            ids,
+            targets,
+            views,
+            fit: solved_fit,
+            spare,
+        } = rig_work;
+        ids.clear();
+        ids.extend(tags.keys().copied());
+        targets.clear();
+        targets.extend(ids.iter().map(|&id| {
+            if id == *reference_tag {
+                RigTarget::Known(se3_identity())
+            } else {
+                RigTarget::Static
+            }
+        }));
+        let object = square_object_corners(side);
+        let mut view_count = 0;
         let mut view = |f: usize, s: &Sighting| {
             if let Ok(target) = ids.binary_search(&s.id) {
-                views.push(RigTargetView {
-                    frame: f,
-                    camera: 0,
-                    target,
-                    object: object.clone(),
-                    image: s.corners.to_vec(),
-                });
+                if view_count == views.len() {
+                    views.push(RigTargetView::default());
+                }
+                let v = &mut views[view_count];
+                v.frame = f;
+                v.camera = 0;
+                v.target = target;
+                v.object.clear();
+                v.object.extend_from_slice(&object);
+                v.image.clear();
+                v.image.extend_from_slice(&s.corners);
+                view_count += 1;
             }
         };
         tag_views.sample(150, &mut view);
+        let views = &views[..view_count];
         stages.add(frame, "map views", map_tick);
         // The last solution starts this one; the tags and frames it lacks
         // are initialised as a cold solve would.
@@ -7950,12 +7980,21 @@ fn tag_map(
         let start = rig_fit
             .as_ref()
             .filter(|_| warm)
-            .map(|(old, fit)| remap_fit(fit, old, &ids));
+            .map(|(old, fit)| remap_fit(fit, old, ids));
         let solved = match &start {
-            Some(start) => calibrate_rig_warm(&[calibration], &targets, &views, config, start),
-            None => calibrate_rig_cached(&[calibration], &targets, &views, config, rig_views),
+            Some(start) => calibrate_rig_warm(&[calibration], targets, views, config, start)
+                .map(|fit| *solved_fit = fit),
+            None => calibrate_rig_cached_into(
+                &[calibration],
+                targets,
+                views,
+                config,
+                rig_views,
+                solved_fit,
+            ),
         };
-        if let Ok(fit) = solved {
+        if solved.is_ok() {
+            let fit = &*solved_fit;
             // A tag the optimization moves far from its current pose had
             // too few sightings to pin it: it keeps its pose, and the
             // keyframe poses are left alone, until more sightings come.
@@ -7969,7 +8008,14 @@ fn tag_map(
             });
             // Only an accepted solution starts the next one; after a rejected
             // one the next solve starts cold.
-            *rig_fit = consistent.then(|| (ids.clone(), fit.clone()));
+            if consistent {
+                let mut held = rig_fit.take().or_else(|| spare.take()).unwrap_or_default();
+                held.0.clone_from(ids);
+                held.1.clone_from(fit);
+                *rig_fit = Some(held);
+            } else if let Some(held) = rig_fit.take() {
+                *spare = Some(held);
+            }
             for target in &fit.static_targets {
                 if let Some(entry) = tags.get_mut(&ids[target.target])
                     && distance(

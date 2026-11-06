@@ -80,7 +80,7 @@ pub use residuals::{
 pub use rig::{
     Rig, RigCalibrationConfig, RigCalibrationFit, RigCamera, RigFramePose, RigPose, RigPoseConfig,
     RigPoseEstimate, RigPoseSolver, RigStaticTargetPose, RigTagObservation, RigTagResidual,
-    RigTarget, RigTargetPose, RigTargetView, RigViewCache, calibrate_rig, calibrate_rig_cached,
+    RigTarget, RigTargetPose, RigTargetView, RigViewCache, calibrate_rig, calibrate_rig_cached, calibrate_rig_cached_into,
     calibrate_rig_warm,
 };
 pub use stereo::calibrate::{

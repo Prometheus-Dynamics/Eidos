@@ -1473,12 +1473,11 @@ pub(crate) fn dlt_homography(pairs: &[([f64; 2], [f64; 2])]) -> Option<[[f64; 3]
 }
 
 /// `(scale, centre_x, centre_y)` of Hartley's normalisation.
-pub(crate) fn normalizing(points: impl Iterator<Item = [f64; 2]>) -> (f64, f64, f64) {
+pub(crate) fn normalizing(points: impl Iterator<Item = [f64; 2]> + Clone) -> (f64, f64, f64) {
     let mut count = 0.0;
     let mut cx = 0.0;
     let mut cy = 0.0;
-    let collected: Vec<[f64; 2]> = points.collect();
-    for p in &collected {
+    for p in points.clone() {
         cx += p[0];
         cy += p[1];
         count += 1.0;
@@ -1486,7 +1485,7 @@ pub(crate) fn normalizing(points: impl Iterator<Item = [f64; 2]>) -> (f64, f64, 
     cx /= count;
     cy /= count;
     let mut mean = 0.0;
-    for p in &collected {
+    for p in points {
         mean += ((p[0] - cx).powi(2) + (p[1] - cy).powi(2)).sqrt();
     }
     mean /= count;

@@ -56,8 +56,6 @@ use crate::{
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use alloc::collections::BTreeMap;
-use alloc::vec;
 use alloc::vec::Vec;
 
 /// One camera's view of one target in one synchronised frame.
@@ -210,7 +208,7 @@ pub struct RigStaticTargetPose {
 }
 
 /// The result of [`calibrate_rig`].
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct RigCalibrationFit {
     /// Every camera's calibration (the inputs unless refined) and solved
     /// extrinsics.
@@ -252,6 +250,30 @@ pub struct RigCalibrationFit {
     pub converged: bool,
 }
 
+impl Clone for RigCalibrationFit {
+    fn clone(&self) -> Self {
+        let mut fit = Self::default();
+        fit.clone_from(self);
+        fit
+    }
+
+    /// Copies `source` into this fit's storage.
+    fn clone_from(&mut self, source: &Self) {
+        self.rig.cameras.clone_from(&source.rig.cameras);
+        self.target_poses.clone_from(&source.target_poses);
+        self.frame_poses.clone_from(&source.frame_poses);
+        self.static_targets.clone_from(&source.static_targets);
+        self.camera_rms.clone_from(&source.camera_rms);
+        self.camera_covariance.clone_from(&source.camera_covariance);
+        self.view_rms.clone_from(&source.view_rms);
+        self.rms = source.rms;
+        self.used_views = source.used_views;
+        self.rejected_points = source.rejected_points;
+        self.iterations = source.iterations;
+        self.converged = source.converged;
+    }
+}
+
 /// What a pose variable of the joint problem is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Variable {
@@ -289,26 +311,120 @@ pub fn calibrate_rig_cached(
     config: RigCalibrationConfig,
     cache: &mut RigViewCache,
 ) -> Result<RigCalibrationFit, CalibrationSolveError> {
-    solve_rig(cameras, targets, views, config, None, Some(cache))
+    let mut fit = RigCalibrationFit::default();
+    calibrate_rig_cached_into(cameras, targets, views, config, cache, &mut fit)?;
+    Ok(fit)
+}
+
+/// [`calibrate_rig_cached`] into `fit`'s storage, with the solve's working
+/// storage kept in `cache`: repeated solves of a steady problem allocate
+/// nothing. On an error `fit` holds no meaningful result.
+pub fn calibrate_rig_cached_into(
+    cameras: &[CameraCalibration],
+    targets: &[RigTarget],
+    views: &[RigTargetView],
+    config: RigCalibrationConfig,
+    cache: &mut RigViewCache,
+    fit: &mut RigCalibrationFit,
+) -> Result<(), CalibrationSolveError> {
+    let RigViewCache {
+        cameras: cached_cameras,
+        poses,
+        previous,
+        work,
+    } = cache;
+    solve_rig_into(
+        cameras,
+        targets,
+        views,
+        config,
+        None,
+        Some((cached_cameras, poses, previous)),
+        work,
+        fit,
+    )
 }
 
 /// The per-view starting poses of the last cached solve, keyed by the bits of
-/// each view's points and pixels (see [`calibrate_rig_cached`]).
+/// each view's points and pixels (see [`calibrate_rig_cached`]), and the
+/// solve's working storage.
 #[derive(Clone, Debug, Default)]
 pub struct RigViewCache {
     cameras: Vec<CameraCalibration>,
-    poses: BTreeMap<Vec<u64>, Option<Se3Transform>>,
+    poses: ViewPoses,
+    /// The solve before: searched while `poses` is rebuilt.
+    previous: ViewPoses,
+    work: RigWork,
 }
 
-fn view_key(object: &[Point3], image: &[PixelCoordinate]) -> Vec<u64> {
-    let mut key = Vec::with_capacity(5 * object.len());
+/// Starting poses by view key, the keys in one list: `entries` holds each
+/// key's range of `keys` and its pose, sorted by key once complete.
+#[derive(Clone, Debug, Default)]
+struct ViewPoses {
+    keys: Vec<u64>,
+    entries: Vec<(usize, usize, Option<Se3Transform>)>,
+}
+
+impl ViewPoses {
+    fn clear(&mut self) {
+        self.keys.clear();
+        self.entries.clear();
+    }
+
+    fn push(&mut self, key: &[u64], pose: Option<Se3Transform>) {
+        self.entries.push((self.keys.len(), key.len(), pose));
+        self.keys.extend_from_slice(key);
+    }
+
+    /// Sorts the entries by key, for [`Self::get`].
+    fn sort(&mut self) {
+        let keys = &self.keys;
+        self.entries
+            .sort_unstable_by(|a, b| keys[a.0..a.0 + a.1].cmp(&keys[b.0..b.0 + b.1]));
+    }
+
+    fn get(&self, key: &[u64]) -> Option<Option<Se3Transform>> {
+        self.entries
+            .binary_search_by(|e| self.keys[e.0..e.0 + e.1].cmp(key))
+            .ok()
+            .map(|i| self.entries[i].2)
+    }
+}
+
+fn view_key(object: &[Point3], image: &[PixelCoordinate], key: &mut Vec<u64>) {
+    key.clear();
     for p in object {
         key.extend([p.x.to_bits(), p.y.to_bits(), p.z.to_bits()]);
     }
     for p in image {
         key.extend([p.u.to_bits(), p.v.to_bits()]);
     }
-    key
+}
+
+/// A solve's working storage (see [`calibrate_rig_cached_into`]).
+#[derive(Clone, Debug, Default)]
+struct RigWork {
+    key: Vec<u64>,
+    used: Vec<UsedView>,
+    variables: Vec<Variable>,
+    poses: Vec<Option<Se3Transform>>,
+    fixed: Vec<bool>,
+    /// Per variable, the used views whose chain holds it:
+    /// `related[related_ptr[v]..related_ptr[v + 1]]`.
+    related_ptr: Vec<usize>,
+    related: Vec<usize>,
+    slots: Vec<usize>,
+    intrinsic_columns: Vec<usize>,
+    eliminate: Vec<bool>,
+    rejected: Vec<bool>,
+    state: RigState,
+    solve: SolveWork,
+    camera_sums: Vec<(f64, usize)>,
+    column: Vec<f64>,
+    /// A view's undistorted points and plane pairs (see
+    /// `initial_view_poses`).
+    normalized: Vec<[f64; 2]>,
+    plane_pairs: Vec<([f64; 2], [f64; 2])>,
 }
 
 /// [`calibrate_rig`] started from an earlier solution `start` instead of
@@ -340,8 +456,62 @@ fn solve_rig(
     views: &[RigTargetView],
     config: RigCalibrationConfig,
     start: Option<&RigCalibrationFit>,
-    mut cache: Option<&mut RigViewCache>,
+    cache: Option<&mut RigViewCache>,
 ) -> Result<RigCalibrationFit, CalibrationSolveError> {
+    let mut fit = RigCalibrationFit::default();
+    match cache {
+        Some(cache) => calibrate_rig_cached_into(cameras, targets, views, config, cache, &mut fit)?,
+        None => solve_rig_into(
+            cameras,
+            targets,
+            views,
+            config,
+            start,
+            None,
+            &mut RigWork::default(),
+            &mut fit,
+        )?,
+    }
+    Ok(fit)
+}
+
+/// The cache's cameras, the poses it is building and the last solve's.
+type CacheParts<'a> = (
+    &'a mut Vec<CameraCalibration>,
+    &'a mut ViewPoses,
+    &'a mut ViewPoses,
+);
+
+#[allow(clippy::too_many_arguments)]
+fn solve_rig_into(
+    cameras: &[CameraCalibration],
+    targets: &[RigTarget],
+    views: &[RigTargetView],
+    config: RigCalibrationConfig,
+    start: Option<&RigCalibrationFit>,
+    mut cache: Option<CacheParts<'_>>,
+    work: &mut RigWork,
+    out: &mut RigCalibrationFit,
+) -> Result<(), CalibrationSolveError> {
+    let RigWork {
+        key,
+        used,
+        variables,
+        poses,
+        fixed,
+        related_ptr,
+        related,
+        slots,
+        intrinsic_columns,
+        eliminate,
+        rejected,
+        state,
+        solve: solve_work,
+        camera_sums,
+        column,
+        normalized,
+        plane_pairs,
+    } = work;
     let camera_count = cameras.len();
     if config.reference_camera >= camera_count {
         return Err(CalibrationSolveError::CameraOutOfRange {
@@ -383,17 +553,15 @@ fn solve_rig(
         loss: RobustLoss::Huber { delta: 2.0 },
     };
     // The cache's previous solve is searched; this solve's views replace it.
-    let previous = match cache.as_deref_mut() {
-        Some(cache) => {
-            if cache.cameras.as_slice() != cameras {
-                cache.cameras = cameras.to_vec();
-                cache.poses.clear();
-            }
-            core::mem::take(&mut cache.poses)
+    if let Some((cached_cameras, poses, previous)) = cache.as_mut() {
+        if cached_cameras.as_slice() != cameras {
+            cached_cameras.clone_from(&cameras.to_vec());
+            poses.clear();
         }
-        None => BTreeMap::new(),
-    };
-    let mut used: Vec<UsedView> = Vec::new();
+        core::mem::swap(*poses, *previous);
+        poses.clear();
+    }
+    used.clear();
     for (index, view) in views.iter().enumerate() {
         if view.object.len() < config.min_points_per_view.max(4) {
             continue;
@@ -412,8 +580,13 @@ fn solve_rig(
             continue;
         }
         let calibration = &cameras[view.camera];
-        let estimate = || {
-            let initial = initial_view_poses(&view.object, &view.image, calibration)?;
+        let mut estimate = || {
+            let initial = initial_view_poses(
+                &view.object,
+                &view.image,
+                calibration,
+                (&mut *normalized, &mut *plane_pairs),
+            )?;
             initial
                 .into_iter()
                 .flatten()
@@ -423,14 +596,14 @@ fn solve_rig(
                 .min_by(|a, b| a.rms_px.total_cmp(&b.rms_px))
                 .map(|result| result.camera_from_object)
         };
-        let camera_from_target = match cache.as_deref_mut() {
-            Some(cache) => {
-                let key = view_key(&view.object, &view.image);
-                let pose = match previous.get(&key) {
-                    Some(&pose) => pose,
+        let camera_from_target = match cache.as_mut() {
+            Some((_, poses, previous)) => {
+                view_key(&view.object, &view.image, key);
+                let pose = match previous.get(key) {
+                    Some(pose) => pose,
                     None => estimate(),
                 };
-                cache.poses.insert(key, pose);
+                poses.push(key, pose);
                 pose
             }
             None => estimate(),
@@ -446,6 +619,9 @@ fn solve_rig(
             camera_from_target,
         });
     }
+    if let Some((_, poses, _)) = cache.as_mut() {
+        poses.sort();
+    }
     if used.is_empty() {
         return Err(CalibrationSolveError::InsufficientViews {
             required: 1,
@@ -456,8 +632,9 @@ fn solve_rig(
     // The pose variables, and each view's chain of them:
     // camera_from_target = camera_from_rig * rig_from_target (moving), or
     // camera_from_rig * rig_from_reference * reference_from_target.
-    let mut variables: Vec<Variable> = (0..camera_count).map(Variable::Camera).collect();
-    for view in &used {
+    variables.clear();
+    variables.extend((0..camera_count).map(Variable::Camera));
+    for view in &*used {
         let v = &views[view.index];
         match kind(v.target) {
             RigTarget::Moving => variables.push(Variable::Moving(v.frame, v.target)),
@@ -470,7 +647,7 @@ fn solve_rig(
     variables.sort_unstable();
     variables.dedup();
     let find = |variable: Variable| variables.binary_search(&variable).unwrap_or(0);
-    for view in &mut used {
+    for view in used.iter_mut() {
         let v = &views[view.index];
         let camera = find(Variable::Camera(v.camera));
         match kind(v.target) {
@@ -491,8 +668,8 @@ fn solve_rig(
 
     // Fixed poses: the reference camera, the known targets, and without a
     // known target the lowest static one.
-    let mut poses: Vec<Option<Se3Transform>> = vec![None; variables.len()];
-    let mut fixed = vec![false; variables.len()];
+    refill(poses, variables.len(), None);
+    refill(fixed, variables.len(), false);
     poses[find(Variable::Camera(config.reference_camera))] = Some(config.reference_camera_from_rig);
     fixed[find(Variable::Camera(config.reference_camera))] = true;
     let mut anchored = false;
@@ -530,13 +707,38 @@ fn solve_rig(
     // rig's motion places it.
     // Only the views whose chain holds a variable give it a candidate or a
     // cost, so each variable walks its own views (in the views' order).
-    let mut related: Vec<Vec<usize>> = vec![Vec::new(); variables.len()];
-    for (u, view) in used.iter().enumerate() {
+    // In compressed rows: count each variable's views, then fill them in
+    // the views' order.
+    refill(related_ptr, variables.len() + 1, 0);
+    for view in used.iter() {
         for (k, &variable) in view.chain[..view.links].iter().enumerate() {
             if !view.chain[..k].contains(&variable) {
-                related[variable].push(u);
+                related_ptr[variable + 1] += 1;
             }
         }
+    }
+    for v in 0..variables.len() {
+        related_ptr[v + 1] += related_ptr[v];
+    }
+    refill(related, related_ptr[variables.len()], 0);
+    {
+        // The next free place in each variable's row.
+        let mut fill = |variable: usize, u: usize, ptr: &mut [usize]| {
+            related[ptr[variable]] = u;
+            ptr[variable] += 1;
+        };
+        for (u, view) in used.iter().enumerate() {
+            for (k, &variable) in view.chain[..view.links].iter().enumerate() {
+                if !view.chain[..k].contains(&variable) {
+                    fill(variable, u, &mut related_ptr[..]);
+                }
+            }
+        }
+        // The fill moved each row's start to the next row's: shift back.
+        for v in (1..=variables.len()).rev() {
+            related_ptr[v] = related_ptr[v - 1];
+        }
+        related_ptr[0] = 0;
     }
     #[cfg(test)]
     let all: Vec<usize> = (0..used.len()).collect();
@@ -550,10 +752,10 @@ fn solve_rig(
             let walk = if PREVIOUS_PATHS.with(|previous| previous.get()) {
                 &all
             } else {
-                &related[variable]
+                &related[related_ptr[variable]..related_ptr[variable + 1]]
             };
             #[cfg(not(test))]
-            let walk = &related[variable];
+            let walk = &related[related_ptr[variable]..related_ptr[variable + 1]];
             let views_of = || walk.iter().map(|&u| &used[u]);
             let candidates = views_of().filter_map(|view| candidate_pose(view, variable, &poses));
             let best = best_candidate(candidates, |candidate| {
@@ -571,7 +773,7 @@ fn solve_rig(
                 progressed = true;
             }
         }
-        if !progressed && !hand_eye_step(&used, &variables, &mut poses) {
+        if !progressed && !hand_eye_step(used, variables, poses) {
             break;
         }
     }
@@ -581,15 +783,17 @@ fn solve_rig(
         }
     }
     // Views of poses the walk never reached cannot be solved.
-    used.retain(|view| chain_pose(view, &poses, None).is_some());
-    let base: Vec<Se3Transform> = poses
-        .iter()
-        .map(|pose| pose.unwrap_or_else(se3_identity))
-        .collect();
+    used.retain(|view| chain_pose(view, poses, None).is_some());
+    state.poses.clear();
+    state
+        .poses
+        .extend(poses.iter().map(|pose| pose.unwrap_or_else(se3_identity)));
+    state.calibrations.clear();
+    state.calibrations.extend_from_slice(cameras);
 
     // The joint problem: a left step of every free pose (6 columns each),
     // then each camera's intrinsics and lens coefficients.
-    let mut slots = vec![usize::MAX; variables.len()];
+    refill(slots, variables.len(), usize::MAX);
     let mut columns = 0;
     for (variable, slot) in slots.iter_mut().enumerate() {
         if !fixed[variable] && poses[variable].is_some() {
@@ -597,7 +801,7 @@ fn solve_rig(
             columns += 6;
         }
     }
-    let mut intrinsic_columns = vec![usize::MAX; camera_count];
+    refill(intrinsic_columns, camera_count, usize::MAX);
     if config.refine_intrinsics {
         for (camera, calibration) in cameras.iter().enumerate() {
             intrinsic_columns[camera] = columns;
@@ -605,21 +809,19 @@ fn solve_rig(
         }
     }
     let mut first_point = 0;
-    for view in &mut used {
+    for view in used.iter_mut() {
         view.first_point = first_point;
         first_point += views[view.index].object.len();
     }
     // Frame and moving-target poses each appear in one view's chain at
     // most, beside border variables only: they are eliminated.
-    let eliminate: Vec<bool> = variables
-        .iter()
-        .map(|variable| matches!(variable, Variable::Frame(_) | Variable::Moving(..)))
-        .collect();
-    let mut rejected = vec![false; first_point];
-    let mut state = RigState {
-        poses: base,
-        calibrations: cameras.to_vec(),
-    };
+    eliminate.clear();
+    eliminate.extend(
+        variables
+            .iter()
+            .map(|variable| matches!(variable, Variable::Frame(_) | Variable::Moving(..))),
+    );
+    refill(rejected, first_point, false);
     let mut iterations = 0;
     let mut converged = false;
     // Solve, drop the points left beyond the outlier threshold, and solve
@@ -627,15 +829,15 @@ fn solve_rig(
     for _ in 0..4 {
         let problem = RigProblem {
             views,
-            used: &used,
-            rejected: &rejected,
-            slots: &slots,
-            eliminate: &eliminate,
-            intrinsic_columns: &intrinsic_columns,
+            used,
+            rejected,
+            slots,
+            eliminate,
+            intrinsic_columns,
             columns,
             loss: config.loss,
         };
-        let (steps, done) = problem.solve(&mut state, config.max_iterations);
+        let (steps, done) = problem.solve(state, config.max_iterations, solve_work);
         iterations += steps;
         converged = done;
         if config.outlier_threshold_px.is_nan() || config.outlier_threshold_px <= 0.0 {
@@ -643,7 +845,7 @@ fn solve_rig(
         }
         let threshold = config.outlier_threshold_px * config.outlier_threshold_px;
         let mut dropped = false;
-        for view in &used {
+        for view in used.iter() {
             let v = &views[view.index];
             let camera_from_target = state.chain(view);
             let calibration = &state.calibrations[v.camera];
@@ -673,18 +875,18 @@ fn solve_rig(
     }
 
     // The solution.
-    let rig_cameras: Vec<RigCamera> = (0..camera_count)
-        .map(|camera| {
-            RigCamera::new(
-                state.calibrations[camera],
-                state.poses[find(Variable::Camera(camera))],
-            )
-        })
-        .collect();
-    let mut target_poses = Vec::new();
-    let mut frame_poses = Vec::new();
-    let mut static_targets = Vec::new();
-    for ((variable, pose), reached) in variables.iter().zip(&state.poses).zip(&poses) {
+    let rig_cameras = &mut out.rig.cameras;
+    rig_cameras.clear();
+    rig_cameras.extend((0..camera_count).map(|camera| {
+        RigCamera::new(
+            state.calibrations[camera],
+            state.poses[find(Variable::Camera(camera))],
+        )
+    }));
+    out.target_poses.clear();
+    out.frame_poses.clear();
+    out.static_targets.clear();
+    for ((variable, pose), reached) in variables.iter().zip(&state.poses).zip(poses.iter()) {
         // A pose the initialisation never reached was not solved: its
         // views were left out, and it is not reported.
         if reached.is_none() {
@@ -692,34 +894,34 @@ fn solve_rig(
         }
         match *variable {
             Variable::Camera(_) => {}
-            Variable::Moving(frame, target) => target_poses.push(RigTargetPose {
+            Variable::Moving(frame, target) => out.target_poses.push(RigTargetPose {
                 frame,
                 target,
                 rig_from_target: *pose,
             }),
-            Variable::Frame(frame) => frame_poses.push(RigFramePose {
+            Variable::Frame(frame) => out.frame_poses.push(RigFramePose {
                 frame,
                 reference_from_rig: se3_inverse(*pose),
             }),
-            Variable::Static(target) => static_targets.push(RigStaticTargetPose {
+            Variable::Static(target) => out.static_targets.push(RigStaticTargetPose {
                 target,
                 reference_from_target: *pose,
             }),
         }
     }
-    let mut view_rms = vec![0.0; views.len()];
-    let mut camera_sums = vec![(0.0, 0usize); camera_count];
+    refill(&mut out.view_rms, views.len(), 0.0);
+    refill(camera_sums, camera_count, (0.0, 0usize));
     let mut total = (0.0, 0usize);
-    for view in &used {
+    for view in used.iter() {
         let v = &views[view.index];
         let camera_from_target = state.chain(view);
         let (sum, count) = squared_error_sum(
             v,
-            &rig_cameras[v.camera].calibration,
+            &out.rig.cameras[v.camera].calibration,
             &camera_from_target,
             &rejected[view.first_point..view.first_point + v.object.len()],
         );
-        view_rms[view.index] = (sum / count.max(1) as f64).sqrt();
+        out.view_rms[view.index] = (sum / count.max(1) as f64).sqrt();
         camera_sums[v.camera].0 += sum;
         camera_sums[v.camera].1 += count;
         total.0 += sum;
@@ -729,50 +931,47 @@ fn solve_rig(
     // matrix, scaled by the residual variance per axis.
     let degrees_of_freedom = (2 * total.1).saturating_sub(columns).max(1);
     let variance = total.0 / degrees_of_freedom as f64;
-    let mut camera_covariance = vec![[[0.0; 6]; 6]; camera_count];
+    refill(&mut out.camera_covariance, camera_count, [[0.0; 6]; 6]);
     let problem = RigProblem {
         views,
-        used: &used,
-        rejected: &rejected,
-        slots: &slots,
-        eliminate: &eliminate,
-        intrinsic_columns: &intrinsic_columns,
+        used,
+        rejected,
+        slots,
+        eliminate,
+        intrinsic_columns,
         columns,
         loss: config.loss,
     };
     #[cfg(test)]
-    if DENSE_REFERENCE.with(|dense| dense.get()) {
+    let dense = DENSE_REFERENCE.with(|dense| dense.get());
+    #[cfg(not(test))]
+    let dense = false;
+    #[cfg(test)]
+    if dense {
         camera_covariance_dense(
             &problem,
-            &state,
-            &slots,
-            &variables,
+            state,
+            slots,
+            variables,
             variance,
-            &mut camera_covariance,
+            &mut out.camera_covariance,
         );
-        return Ok(finish_fit(
-            rig_cameras,
-            target_poses,
-            frame_poses,
-            static_targets,
-            camera_sums,
-            camera_covariance,
-            view_rms,
-            total,
-            used.len(),
-            &rejected,
-            iterations,
-            converged,
-        ));
     }
     // The cameras are border variables: their block of the inverse normal
     // matrix is the block of the inverse of its Schur complement.
-    let mut normal = ReducedNormal::new(&problem, &state);
-    normal.accumulate(&problem, &state);
-    if columns > 0 && normal.reduce(0.0) && cholesky_factor_dense(&mut normal.s, normal.border) {
+    let normal = &mut solve_work.normal;
+    if !dense {
+        normal.rebuild(&problem, state);
+        normal.accumulate(&problem, state);
+    }
+    if !dense
+        && columns > 0
+        && normal.reduce(0.0)
+        && cholesky_factor_dense(&mut normal.s, normal.border)
+    {
         let n = normal.border;
-        let mut column = vec![0.0; n];
-        for (camera, covariance) in camera_covariance.iter_mut().enumerate() {
+        refill(column, n, 0.0);
+        for (camera, covariance) in out.camera_covariance.iter_mut().enumerate() {
             let first = slots[find(Variable::Camera(camera))];
             if first == usize::MAX {
                 continue;
@@ -781,7 +980,7 @@ fn solve_rig(
             for k in 0..6 {
                 column.fill(0.0);
                 column[first + k] = 1.0;
-                if !cholesky_substitute_dense(&normal.s, n, &mut column) {
+                if !cholesky_substitute_dense(&normal.s, n, column) {
                     break;
                 }
                 for (row, value) in covariance.iter_mut().zip(&column[first..first + 6]) {
@@ -790,61 +989,20 @@ fn solve_rig(
             }
         }
     }
-    Ok(finish_fit(
-        rig_cameras,
-        target_poses,
-        frame_poses,
-        static_targets,
-        camera_sums,
-        camera_covariance,
-        view_rms,
-        total,
-        used.len(),
-        &rejected,
-        iterations,
-        converged,
-    ))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn finish_fit(
-    rig_cameras: Vec<RigCamera>,
-    target_poses: Vec<RigTargetPose>,
-    frame_poses: Vec<RigFramePose>,
-    static_targets: Vec<RigStaticTargetPose>,
-    camera_sums: Vec<(f64, usize)>,
-    camera_covariance: Vec<[[f64; 6]; 6]>,
-    view_rms: Vec<f64>,
-    total: (f64, usize),
-    used_views: usize,
-    rejected: &[bool],
-    iterations: u32,
-    converged: bool,
-) -> RigCalibrationFit {
-    let camera_rms = camera_sums
-        .iter()
-        .map(|&(sum, count)| {
-            if count == 0 {
-                0.0
-            } else {
-                (sum / count as f64).sqrt()
-            }
-        })
-        .collect();
-    RigCalibrationFit {
-        rig: Rig::new(rig_cameras),
-        target_poses,
-        frame_poses,
-        static_targets,
-        camera_rms,
-        camera_covariance,
-        view_rms,
-        rms: (total.0 / total.1.max(1) as f64).sqrt(),
-        used_views,
-        rejected_points: rejected.iter().filter(|rejected| **rejected).count(),
-        iterations,
-        converged,
-    }
+    out.camera_rms.clear();
+    out.camera_rms.extend(camera_sums.iter().map(|&(sum, count)| {
+        if count == 0 {
+            0.0
+        } else {
+            (sum / count as f64).sqrt()
+        }
+    }));
+    out.rms = (total.0 / total.1.max(1) as f64).sqrt();
+    out.used_views = used.len();
+    out.rejected_points = rejected.iter().filter(|rejected| **rejected).count();
+    out.iterations = iterations;
+    out.converged = converged;
+    Ok(())
 }
 
 /// The cameras' covariance from the dense normal matrix: the reference of
@@ -1102,8 +1260,17 @@ fn distortion_values(calibration: &CameraCalibration) -> [f64; 5] {
     }
 }
 
+/// [`RigProblem::solve`]'s working storage: the normal, the step and the
+/// candidate state.
+#[derive(Clone, Debug, Default)]
+struct SolveWork {
+    normal: ReducedNormal,
+    step: Vec<f64>,
+    next: RigState,
+}
+
 /// The poses and calibrations the joint problem moves.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct RigState {
     /// Every pose variable's pose.
     poses: Vec<Se3Transform>,
@@ -1309,8 +1476,17 @@ impl RigProblem<'_> {
     }
 
     /// `state` moved by `step`.
+    #[cfg(test)]
     fn apply(&self, state: &RigState, step: &[f64]) -> RigState {
         let mut next = state.clone();
+        self.apply_into(state, step, &mut next);
+        next
+    }
+
+    /// `state` moved by `step`, into `next`'s storage.
+    fn apply_into(&self, state: &RigState, step: &[f64], next: &mut RigState) {
+        next.poses.clone_from(&state.poses);
+        next.calibrations.clone_from(&state.calibrations);
         for (pose, &column) in next.poses.iter_mut().zip(self.slots) {
             if column != usize::MAX {
                 *pose = left_step(pose, &step[column..column + 6]);
@@ -1332,12 +1508,11 @@ impl RigProblem<'_> {
             }
             calibration.distortion = distortion_from(&values[..lens], calibration.lens_model);
         }
-        next
     }
 
     /// Levenberg-Marquardt from `state`; returns the accepted steps and
     /// whether it converged.
-    fn solve(&self, state: &mut RigState, max_iterations: u32) -> (u32, bool) {
+    fn solve(&self, state: &mut RigState, max_iterations: u32, work: &mut SolveWork) -> (u32, bool) {
         #[cfg(test)]
         if DENSE_REFERENCE.with(|dense| dense.get()) {
             return self.solve_dense(state, max_iterations);
@@ -1346,26 +1521,31 @@ impl RigProblem<'_> {
         if n == 0 {
             return (0, true);
         }
-        let mut normal = ReducedNormal::new(self, state);
-        let mut step = vec![0.0; n];
+        let SolveWork {
+            normal,
+            step,
+            next: candidate,
+        } = work;
+        normal.rebuild(self, state);
+        refill(step, n, 0.0);
         let mut cost = self.cost(state);
         let mut lambda = 1e-4;
         let mut iterations = 0;
         while iterations < max_iterations {
             normal.accumulate(self, state);
             loop {
-                if !normal.solve(lambda, &mut step) {
+                if !normal.solve(lambda, step) {
                     lambda *= 10.0;
                     if lambda > MAX_LAMBDA {
                         return (iterations, true);
                     }
                     continue;
                 }
-                let candidate = self.apply(state, &step);
-                let candidate_cost = self.cost(&candidate);
+                self.apply_into(state, step, candidate);
+                let candidate_cost = self.cost(candidate);
                 if candidate_cost < cost {
                     let improvement = cost - candidate_cost;
-                    *state = candidate;
+                    core::mem::swap(state, candidate);
                     cost = candidate_cost;
                     iterations += 1;
                     lambda = (lambda * 0.2).max(1e-12);
@@ -1464,7 +1644,7 @@ enum Entry {
 
 /// A cell of [`ReducedNormal`]'s blocks that a pair of a view's entries
 /// sums into: its index, and the mirror cell's in the symmetric blocks.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 enum Cell {
     Local(usize, usize),
     Coupling(usize),
@@ -1484,6 +1664,7 @@ enum Cell {
 ///
 /// Every entry sums the same products in the same order as the dense
 /// matrix, so the stored values are the dense matrix's.
+#[derive(Clone, Debug, Default)]
 struct ReducedNormal {
     /// Border size.
     border: usize,
@@ -1515,14 +1696,28 @@ struct ReducedNormal {
     factors: Vec<[f64; 36]>,
     y: Vec<f64>,
     z: Vec<[f64; 6]>,
+    /// The layout's working lists (see `rebuild`).
+    local_of: Vec<usize>,
+    view_columns: Vec<usize>,
+    view_ptr: Vec<usize>,
+    pairs: Vec<(usize, usize)>,
+}
+
+/// Clears `v` and fills it with `len` copies of `value`, in its storage.
+fn refill<T: Clone>(v: &mut Vec<T>, len: usize, value: T) {
+    v.clear();
+    v.resize(len, value);
 }
 
 impl ReducedNormal {
-    fn new(problem: &RigProblem<'_>, state: &RigState) -> Self {
+    /// Lays the normal out for `problem`, in this storage.
+    fn rebuild(&mut self, problem: &RigProblem<'_>, state: &RigState) {
         let n = problem.columns;
         // Problem columns of the eliminated poses.
-        let mut local_of = vec![usize::MAX; n];
-        let mut local_columns = Vec::new();
+        let local_of = &mut self.local_of;
+        refill(local_of, n, usize::MAX);
+        let local_columns = &mut self.local_columns;
+        local_columns.clear();
         for (variable, &column) in problem.slots.iter().enumerate() {
             if column != usize::MAX && problem.eliminate[variable] {
                 for k in 0..6 {
@@ -1531,8 +1726,10 @@ impl ReducedNormal {
                 local_columns.push(column);
             }
         }
-        let mut border_of = vec![usize::MAX; n];
-        let mut border_columns = Vec::new();
+        let border_of = &mut self.border_of;
+        refill(border_of, n, usize::MAX);
+        let border_columns = &mut self.border_columns;
+        border_columns.clear();
         for column in 0..n {
             if local_of[column] == usize::MAX {
                 border_of[column] = border_columns.len();
@@ -1544,8 +1741,11 @@ impl ReducedNormal {
 
         // Each view's block columns, in the order `RigProblem::block` emits
         // them.
-        let mut view_columns: Vec<usize> = Vec::new();
-        let mut view_ptr = vec![0];
+        let view_columns = &mut self.view_columns;
+        view_columns.clear();
+        let view_ptr = &mut self.view_ptr;
+        view_ptr.clear();
+        view_ptr.push(0);
         for view in problem.used {
             for &variable in &view.chain[..view.links] {
                 let column = problem.slots[variable];
@@ -1562,8 +1762,10 @@ impl ReducedNormal {
             view_ptr.push(view_columns.len());
         }
         // Each eliminated pose's border columns: those of its views.
-        let mut pairs: Vec<(usize, usize)> = Vec::new();
-        let mut view_local = Vec::with_capacity(problem.used.len());
+        let pairs = &mut self.pairs;
+        pairs.clear();
+        let view_local = &mut self.view_local;
+        view_local.clear();
         for v in 0..problem.used.len() {
             let columns = &view_columns[view_ptr[v]..view_ptr[v + 1]];
             let local = columns
@@ -1582,8 +1784,10 @@ impl ReducedNormal {
         }
         pairs.sort_unstable();
         pairs.dedup();
-        let mut ptr = Vec::with_capacity(locals + 1);
-        let mut cols = Vec::with_capacity(pairs.len());
+        let ptr = &mut self.ptr;
+        ptr.clear();
+        let cols = &mut self.cols;
+        cols.clear();
         let mut cursor = 0;
         for l in 0..locals {
             ptr.push(cols.len());
@@ -1593,8 +1797,11 @@ impl ReducedNormal {
             }
         }
         ptr.push(cols.len());
-        let mut entries = Vec::with_capacity(view_columns.len());
-        let mut entry_ptr = vec![0];
+        let entries = &mut self.entries;
+        entries.clear();
+        let entry_ptr = &mut self.entry_ptr;
+        entry_ptr.clear();
+        entry_ptr.push(0);
         for v in 0..problem.used.len() {
             let local = view_local[v];
             for &column in &view_columns[view_ptr[v]..view_ptr[v + 1]] {
@@ -1611,27 +1818,17 @@ impl ReducedNormal {
             entry_ptr.push(entries.len());
         }
         let coupled = cols.len();
-        Self {
-            border,
-            border_of,
-            border_columns,
-            local_columns,
-            ptr,
-            cols,
-            view_local,
-            entry_ptr,
-            entries,
-            h_bb: vec![0.0; border * border],
-            g_b: vec![0.0; border],
-            h_ll: vec![[0.0; 36]; locals],
-            g_l: vec![[0.0; 6]; locals],
-            h_lb: vec![0.0; 6 * coupled],
-            s: vec![0.0; border * border],
-            rhs: vec![0.0; border],
-            factors: vec![[0.0; 36]; locals],
-            y: vec![0.0; 6 * coupled],
-            z: vec![[0.0; 6]; locals],
-        }
+        self.border = border;
+        refill(&mut self.h_bb, border * border, 0.0);
+        refill(&mut self.g_b, border, 0.0);
+        refill(&mut self.h_ll, locals, [0.0; 36]);
+        refill(&mut self.g_l, locals, [0.0; 6]);
+        refill(&mut self.h_lb, 6 * coupled, 0.0);
+        refill(&mut self.s, border * border, 0.0);
+        refill(&mut self.rhs, border, 0.0);
+        refill(&mut self.factors, locals, [0.0; 36]);
+        refill(&mut self.y, 6 * coupled, 0.0);
+        refill(&mut self.z, locals, [0.0; 6]);
     }
 
     /// The border index of a border problem column.
@@ -1961,8 +2158,9 @@ fn initial_view_poses(
     object: &[Point3],
     image: &[PixelCoordinate],
     calibration: &CameraCalibration,
+    (normalized, pairs): (&mut Vec<[f64; 2]>, &mut Vec<([f64; 2], [f64; 2])>),
 ) -> Option<[Option<Se3Transform>; 2]> {
-    let mut normalized = Vec::with_capacity(image.len());
+    normalized.clear();
     for pixel in image {
         let point = unproject_pixel(*pixel, calibration)?;
         normalized.push([point.x, point.y]);
@@ -2003,9 +2201,9 @@ fn initial_view_poses(
     // coplanar (near-planar sets, such as tags on one wall, can fit either
     // better).
     let dlt = (flatness > 1e-8 * spread && object.len() >= 6)
-        .then(|| dlt_pose(object, &normalized, centroid, spread / n))
+        .then(|| dlt_pose(object, normalized, centroid, spread / n))
         .flatten();
-    Some([planar_pose(object, &normalized, centroid, normal), dlt])
+    Some([planar_pose(object, normalized, centroid, normal, pairs), dlt])
 }
 
 /// The pose of a planar target: a homography from the plane's own 2D frame.
@@ -2014,6 +2212,7 @@ fn planar_pose(
     normalized: &[[f64; 2]],
     centroid: [f64; 3],
     normal: [f64; 3],
+    pairs: &mut Vec<([f64; 2], [f64; 2])>,
 ) -> Option<Se3Transform> {
     // Plane frame: z along the normal, x along the axis least aligned with it.
     let mut axis = [0.0; 3];
@@ -2051,9 +2250,8 @@ fn planar_pose(
             z: centroid[2],
         },
     };
-    let pairs: Vec<([f64; 2], [f64; 2])> = object
-        .iter()
-        .zip(normalized)
+    pairs.clear();
+    pairs.extend(object.iter().zip(normalized)
         .map(|(point, image)| {
             let d = [
                 point.x - centroid[0],
@@ -2067,9 +2265,8 @@ fn planar_pose(
                 ],
                 *image,
             )
-        })
-        .collect();
-    let h = dlt_homography(&pairs)?;
+        }));
+    let h = dlt_homography(pairs)?;
     let pose = initial_pose(&h, &[1.0, 1.0, 0.0, 0.0]).ok()?;
     let camera_from_plane = Se3Transform {
         rotation: rodrigues_to_matrix(pose.rotation),
