@@ -3,7 +3,7 @@
 #[allow(unused_imports)]
 use eidos_core::prelude::*;
 
-use core::sync::atomic::{AtomicU32, Ordering};
+use eidos_core::sync::{AtomicU32, Ordering};
 
 use crate::paged::Paged;
 
