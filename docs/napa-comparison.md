@@ -57,6 +57,13 @@ arrives from DRAM: on Raze #1 Styx measured its first read at about 34-44 µs a 
 a level the CPU has just built. The column moves to real PiSP frames when a tagged PiSP
 recording exists. The other detectors take no level input, hence n/a.
 
+The table's Eidos rows come from the full dev.931 run, over every group and all 1000 corpus
+frames. After the Styx pin of 23dc6803 (Styx a8fa1b4, box2 prefetch), the CPU-level path
+was re-timed against its parent on dev.934, 6 alternating rounds. Recording tracked: all
+frames p50 / p99 0.554 / 1.054 ms, the 304 full-search frames p50 / p99 0.874 / 1.207. First
+300 corpus 1920x1080 frames, full: p50 / p99 1.259 / 5.295. The detections are unchanged.
+See Rounds, "Full search front half, round 5".
+
 In plain terms:
 
 - **On stills, NAPA beats Eidos on speed and accuracy.** Its full search is about 2-2.5x
@@ -1311,6 +1318,34 @@ Lost: no variant moves the mask by more than the control does. Two notes:
   Stable Rust has no source-level function alignment.
 - The half-level mask stays within 0.0005 ms of the base under every layout tried. The
   0.01-0.02 ms swings in round 2 do not come from this loop's alignment.
+
+### Full search front half, round 5: the Styx box2 prefetch in place (2026-11-06)
+
+This round re-times the joint pin 23dc6803 (Daedalus 6d651e1, Styx a8fa1b4, which carries
+the box2 prefetch) against its parent 6b352282. CM5 Raze #1 (dev.934), CPU 3, one session
+under the board lock, 6 alternating rounds. Runs, the probe hash and the dumps were
+byte-identical in every round.
+
+| Measure | 6b352282 | 23dc6803 | Per-round difference | Rounds faster |
+| --- | ---: | ---: | --- | ---: |
+| Probe, half-level build p50 | 0.1378 | 0.1233 | -0.017 -0.014 -0.014 -0.013 -0.016 -0.013 | 6/6 |
+| Probe, coarse build p50 | 0.0197 | 0.0187 | -0.001 -0.001 -0.001 -0.001 -0.001 -0.000 | 6/6 |
+| Recording tracked, level build (median of `level_ms`) | 0.137 | 0.111 | -0.028 -0.025 -0.023 -0.029 -0.026 -0.028 | 6/6 |
+| Recording tracked, 304 full-search frames p50 | 0.9025 | 0.8744 | -0.040 -0.031 -0.020 -0.025 -0.028 -0.023 | 6/6 |
+| Recording tracked, 304 full-search frames p99 | 1.219 | 1.207 | -0.153 +0.236 +0.060 -0.096 -0.156 +0.037 | 3/6 |
+| Recording tracked, all frames p50 / p99 | 0.582 / 1.079 | 0.554 / 1.054 | p50 -0.027 -0.024 -0.030 -0.024 -0.029 -0.033 | 6/6 |
+| Corpus 1920x1080, first 300 frames, full p50 / p99 | 1.287 / 5.487 | 1.259 / 5.295 | p50 -0.098 +0.083 -0.065 -0.027 -0.037 -0.025 | 5/6 |
+
+On the board the prefetch saves 0.028 ms per recording frame, against an estimate of -0.05
+ms from the Styx micro-bench. The whole saving is in the level build: its in-place time falls
+by 0.026 ms, the same on every kind of frame. These benches copy each frame into its buffer
+just before the timer starts, so part of the frame is still in the A76's caches when the
+level is built. That leaves less for the prefetch to hide than a cold frame would. Whether the
+build also overlaps other work was not measured.
+
+On the live path the ISP supplies the level, so this saving applies only to the CPU-level path
+(stills, and cameras without an ISP level). There, the full-search frames are at 0.874 ms
+against the 0.85 target.
 
 ## Notes
 
