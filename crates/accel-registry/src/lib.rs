@@ -78,4 +78,45 @@ mod tests {
         }
         assert!(filter_rows > 0, "no 5x5 filter rows");
     }
+
+    /// The fixed-function column: the NPU-only ops are deferred, and an op
+    /// that lowers onto a Daedalus image node stays a gap until Eidos calls
+    /// the node, its reason naming a `daedalus.image.*` node.
+    #[test]
+    fn fixed_function_npu_rows_are_deferred_and_node_rows_gaps() {
+        use daedalus_accel::{Backend, Status};
+        let (mut deferred, mut nodes) = (0, 0);
+        for k in REGISTRY
+            .kernels
+            .iter()
+            .filter(|k| k.backend == Backend::FixedFunction)
+        {
+            match k.status {
+                Status::Deferred(reason) => {
+                    deferred += 1;
+                    assert!(reason.starts_with("NPU, deferred: "), "{}: {reason}", k.op);
+                }
+                Status::Gap(reason) | Status::Impossible(reason)
+                    if reason.contains("lowers onto ") =>
+                {
+                    nodes += 1;
+                    assert!(
+                        matches!(k.status, Status::Gap(_)),
+                        "{}: a node row is a gap",
+                        k.op
+                    );
+                    assert!(
+                        reason.contains("lowers onto daedalus.image."),
+                        "{}: {reason}",
+                        k.op
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert!(
+            deferred > 0 && nodes > 0,
+            "deferred {deferred}, node rows {nodes}"
+        );
+    }
 }

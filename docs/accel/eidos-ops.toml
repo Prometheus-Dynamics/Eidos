@@ -2134,17 +2134,69 @@ scalar = ["motion/src/tests/flow/tracking.rs::lucas_kanade_tracks_a_small_rotati
 # (VGLite), on Lemnos M2mSession, beside daedalus-rga; no node yet).
 #
 # Ops: `crate.op` as in the families above.
+#
+# `nodes`: the gap ops that lower onto a Daedalus fixed-function node
+# (`daedalus.image.*`, Daedalus's crates/kernels/src/registry/fixed.rs at
+# `node_rev`). Eidos never drives the unit; the lowering is the node call.
+# `node_units` lists each node's kernels by Daedalus variant: `rga-v4l2` (the
+# mainline rockchip-rga V4L2 mem2mem driver), `librga` (the vendor library,
+# /dev/rga) and `vglite` (the K230's VGLite GPU through libvg_lite). Only ops
+# whose result is the node's are mapped: a Gaussian pyramid level is not an
+# area mean, so `filter.build_pyramid` and `features.feature_pyramid` keep
+# their unmapped gaps.
+
+[fixed_function]
+node_rev = "Daedalus 5a1404c"
+
+[fixed_function.node_units]
+"daedalus.image.resize_area" = ["rga-v4l2", "librga", "vglite"]
+"daedalus.image.resize_bilinear" = ["rga-v4l2", "librga", "vglite"]
+"daedalus.image.palette" = ["librga", "vglite"]
+"daedalus.image.color_key_mask" = ["librga"]
+"daedalus.image.crop" = ["rga-v4l2", "librga", "vglite"]
+"daedalus.image.flip" = ["rga-v4l2", "librga", "vglite"]
+"daedalus.image.rotate" = ["rga-v4l2", "librga", "vglite"]
+"daedalus.image.fill" = ["librga", "vglite"]
+"daedalus.image.mask_rop" = ["librga"]
+"daedalus.image.blend" = ["librga", "vglite"]
+"daedalus.image.line" = ["vglite"]
+
+[fixed_function.nodes]
+"geometry.resize_area" = { nodes = ["daedalus.image.resize_area"] }
+"mask.downscale" = { nodes = ["daedalus.image.resize_area"], note = "factor 2" }
+"geometry.resize_linear" = { nodes = ["daedalus.image.resize_bilinear"] }
+"geometry.crop" = { nodes = ["daedalus.image.crop"] }
+"mask.copy" = { nodes = ["daedalus.image.crop"], note = "the full-frame rectangle" }
+"geometry.warp_affine_identity_copy" = { nodes = ["daedalus.image.crop"], note = "the full-frame rectangle" }
+"geometry.flip" = { nodes = ["daedalus.image.flip"] }
+"geometry.rotate" = { nodes = ["daedalus.image.rotate"] }
+"color.threshold_color" = { nodes = ["daedalus.image.color_key_mask"] }
+"mask.combine" = { nodes = ["daedalus.image.mask_rop"] }
+"color.merge_masks" = { nodes = ["daedalus.image.mask_rop"] }
+"mask.fill" = { nodes = ["daedalus.image.fill"] }
+"mask.clear_border" = { nodes = ["daedalus.image.fill"], note = "four border rectangles" }
+"detectors.tracked_window_masks" = { nodes = ["daedalus.image.fill"], note = "one rectangle per window" }
+"draw.draw_heat_map" = { nodes = ["daedalus.image.palette"] }
+"draw.draw_label_map" = { nodes = ["daedalus.image.palette"] }
+"draw.draw_component_labels" = { nodes = ["daedalus.image.palette"] }
+"draw.overlay_frame" = { nodes = ["daedalus.image.blend"] }
+"draw.overlay_frame_source_over" = { nodes = ["daedalus.image.blend"], note = "SRC_OVER" }
+"draw.overlay_frame_replace" = { nodes = ["daedalus.image.blend"], note = "SRC" }
+"draw.draw_contours" = { nodes = ["daedalus.image.line"], note = "one-pixel lines only" }
+"draw.draw_primitives" = { nodes = ["daedalus.image.line"], note = "one-pixel lines only" }
+"draw.draw_pose_axes" = { nodes = ["daedalus.image.line"], note = "one-pixel lines only" }
+"draw.draw_flow_vectors" = { nodes = ["daedalus.image.line"], note = "one-pixel lines only" }
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["daedalus-rga", "styx-pisp", "daedalus-k230"]
-reason = "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
+reason = "RGA copy, crop, flip, 90/180/270 rotation and format swap (RK35xx); PiSP crop and copy (CM5); K230D Image 2D crop, flip and rotation; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["mask.copy", "geometry.warp_affine_identity_copy", "geometry.crop", "geometry.flip", "geometry.rotate", "color.channel_swap", "color.in_place_channel_swap", "color.alpha_premultiply", "geometry.remap_prepared_translation_nearest", "geometry.warp_affine_translation_nearest", "sampling.extract_patch", "frame.packed_pixel_io_rows", "frame.packed_luma_alpha_rows"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp", "daedalus-rga", "daedalus-k230"]
-reason = "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
+reason = "PiSP resample with programmable phase coefficients and downscale (CM5); RGA resize (mainline rockchip-rga scale; exactness undocumented, expected tolerance +-1 LSB per channel against centre-aligned bilinear, per SoC RGA2/RGA3, set by a board run); K230D Image 2D resize, 2.5D bilinear and point sampling; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["geometry.resize_nearest", "geometry.resize_linear", "geometry.resize_area", "geometry.resize_cubic", "geometry.resize_lanczos3", "mask.downscale", "frame.color_downscale_rows", "features.feature_pyramid", "sampling.sample_cell_grid_direct"]
 
 [[fixed_function.class]]
@@ -2168,13 +2220,13 @@ ops = ["color.adjust_color"]
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp", "styx-isp", "daedalus-rga", "daedalus-k230"]
-reason = "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
+reason = "PiSP demosaic from a memory-fed Bayer input (CM5); RK35xx ISP and K230D ISP are sensor-fed in the documents (memory-fed path not stated); RGA and K230D Image 2D convert colour from RGB only; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["color.bayer_demosaic_to_rgb", "color.bayer_demosaic_bilinear_3x3_to_rgb", "color.bayer_to_luma"]
 
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["daedalus-rga", "styx-pisp", "daedalus-k230"]
-reason = "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
+reason = "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["color.rgb_to_ycbcr", "color.ycbcr_to_rgb", "color.yuv_to_rgb", "color.convert_to_luma"]
 
 [[fixed_function.class]]
@@ -2234,7 +2286,7 @@ ops = ["color.histogram_color", "color.measure_color_stats", "color.measure_colo
 [[fixed_function.class]]
 verdict = "gap"
 owners = ["styx-pisp", "daedalus-k230"]
-reason = "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D Image 2D and 2.5D cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
+reason = "K230D 2.5D perspective and affine transform with point or bilinear sampling (any-angle rotation, 3x3 matrix); no unit does the general per-pixel map; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread)"
 ops = ["geometry.warp_affine_linear", "geometry.warp_perspective_linear", "sampling.sample_homography_grid_direct"]
 
 [[fixed_function.class]]

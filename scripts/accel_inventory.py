@@ -1010,15 +1010,24 @@ NOT_PER_ELEMENT = {
 # manifest's `[[fixed_function.class]]` tables (docs/accel/eidos-ops.toml,
 # docs/accel/fixed-function-audit.md). `gap` (a unit computes it; the reason
 # names the unit and the owner), `npu` (only the K230D KPU could compute it:
-# a gap marked "NPU, deferred"), `impossible` (no fixed-function unit on any
-# target has the operation).
+# `Status::Deferred`, "NPU, deferred"), `impossible` (no fixed-function unit on
+# any target has the operation). `[fixed_function.nodes]` maps a gap op onto
+# the Daedalus fixed-function node it lowers onto (`daedalus.image.*`, whose
+# kernels are listed per unit in `[fixed_function.node_units]`); the reason
+# then names the node and its units.
 FIXED_FUNCTION_OWNERS = {"daedalus-rga", "styx-pisp", "styx-isp", "daedalus-k230"}
 
 
 def fixed_function_table() -> dict[str, tuple[str, str]]:
     """op id (eidos.<crate>.<op>) -> (verdict, reason), from the manifest."""
     table: dict[str, tuple[str, str]] = {}
-    for cls in load_manifest().get("fixed_function", {}).get("class", []):
+    ff = load_manifest().get("fixed_function", {})
+    units = ff.get("node_units", {})
+    nodes = ff.get("nodes", {})
+    for node in {n for spec in nodes.values() for n in spec["nodes"]}:
+        if node not in units:
+            raise SystemExit(f"fixed_function: node {node} has no [fixed_function.node_units] entry")
+    for cls in ff.get("class", []):
         verdict = cls["verdict"]
         if verdict not in ("gap", "npu", "impossible"):
             raise SystemExit(f"fixed_function: unknown verdict {verdict!r}")
@@ -1035,7 +1044,18 @@ def fixed_function_table() -> dict[str, tuple[str, str]]:
             op_id = f"{REPO}.{op}"
             if op_id in table:
                 raise SystemExit(f"fixed_function: {op} in two classes")
-            table[op_id] = (verdict, reason)
+            op_reason = reason
+            if op in nodes:
+                if verdict != "gap":
+                    raise SystemExit(f"fixed_function: {op} maps onto a node but is {verdict}")
+                spec = nodes[op]
+                named = "; ".join(f"{n} ({', '.join(units[n])})" for n in spec["nodes"])
+                note = f", {spec['note']}" if spec.get("note") else ""
+                op_reason = f"{reason}; lowers onto {named}{note}: {ff['node_rev']}, written, untested on board"
+            table[op_id] = (verdict, op_reason)
+    unknown = [op for op in nodes if f"{REPO}.{op}" not in table]
+    if unknown:
+        raise SystemExit(f"fixed_function: nodes for ops in no class: {unknown}")
     return table
 
 
@@ -1134,7 +1154,7 @@ def registry_rows(cells: list[Cell], files: dict[str, SourceFile]) -> tuple[list
             if op not in FF:
                 raise SystemExit(f"fixed_function: no verdict for {op} in the manifest")
             verdict, ff_reason = FF[op]
-            kind = "Impossible" if verdict == "impossible" else "Gap"
+            kind = {"impossible": "Impossible", "npu": "Deferred"}.get(verdict, "Gap")
             kernels.append(f"    Kernel::missing({rust_str(op)}, Backend::FixedFunction, Status::{kind}({rust_str(ff_reason)})),")
         if c.backend == "x86":
             # Portable SIMD (`simd`, the `wide` lanes) from the telemetry ledger.
