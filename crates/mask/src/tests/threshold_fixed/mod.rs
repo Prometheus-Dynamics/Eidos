@@ -374,6 +374,13 @@ fn threshold_metrics_report_portable_simd_when_it_is_the_preferred_backend() {
     } else {
         CvBackendKind::Scalar
     };
+    // The native-luma rows run the RVV kernel first when V is present.
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    let expected = if eidos_frame::rvv::available() {
+        CvBackendKind::Rvv
+    } else {
+        expected
+    };
     assert_eq!(op.metrics().selected_backend, expected);
 }
 

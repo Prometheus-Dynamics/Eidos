@@ -54,6 +54,7 @@ fn expected_median_5x5_backend(width: usize, height: usize) -> CvBackendKind {
             Median5x5RowPairBackend::X86Sse2 => CvBackendKind::X86Sse2,
             Median5x5RowPairBackend::X86Avx2 => CvBackendKind::X86Avx2,
             Median5x5RowPairBackend::Neon => eidos_frame::NEON_BACKEND,
+            Median5x5RowPairBackend::Rvv => CvBackendKind::Rvv,
             Median5x5RowPairBackend::PortableSimd => CvBackendKind::PortableSimd,
         };
     }
@@ -146,4 +147,16 @@ fn median_5x5_rayon_pairs_match_oracle_for_every_source() {
             "{format:?} backend"
         );
     }
+}
+
+/// The paired route on RVV (eidos-frame's RVV Median 5x5 leaf): the oracle
+/// cases above, whose backend assertion proves the leaf ran.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[test]
+fn rvv_median_5x5_pairs_match_oracle() {
+    crate::accel::conform(
+        "eidos.filter.blur_median_radius2",
+        daedalus_accel::Backend::Rvv,
+        median_5x5_matches_oracle_across_pair_parity_and_vector_boundaries,
+    );
 }

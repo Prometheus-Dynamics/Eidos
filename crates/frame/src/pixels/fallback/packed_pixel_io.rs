@@ -155,9 +155,15 @@ pub fn fill_u8_row_with_backend(
         x86::fill_u8_row(len, row, value),
         eidos_core::CvBackendKind::X86Sse2,
     );
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    let (start, simd_backend) = (
+        rvv::fill_u8_row(len, row, value),
+        eidos_core::CvBackendKind::Rvv,
+    );
     #[cfg(not(any(
         all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")),
-        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux")))
+        all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))),
+        all(feature = "rvv", target_arch = "riscv64")
     )))]
     let (start, simd_backend) = (0usize, eidos_core::CvBackendKind::Scalar);
     row[start..len].fill(value);
@@ -211,6 +217,10 @@ pub fn saturating_sub_constant_u8_row(width: usize, row: &mut [u8], value: u8) {
     if value == 0 {
         return;
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if rvv::saturating_sub_constant_u8_row(&mut row[..len], value) {
+        return;
+    }
     #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     let start = neon::saturating_sub_constant_u8_row(&mut row[..len], value);
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
@@ -241,6 +251,10 @@ pub fn masked_saturating_add_else_sub_u8_row(
 ) {
     let len = width.min(mask.len()).min(row.len());
     if len == 0 {
+        return;
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    if rvv::masked_saturating_add_else_sub_u8_row(&mask[..len], &mut row[..len], add_value, sub_value) {
         return;
     }
     #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]

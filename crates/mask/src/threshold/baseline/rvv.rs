@@ -4,6 +4,8 @@
 //! RVV 1.0 kernels for the adaptive mean: the stride-1 column-sum updates
 //! and the radius-3 and radius-5 interior threshold bytes. The scalar references are
 //! `packed_luma_rows.rs` (sums) and `radius3_radius5_row_runs.rs` (threshold).
+//! Also the hysteresis classification of a native or YUYV luma row
+//! (`hysteresis/mod.rs`: 2 at or above `high`, 1 at or above `low`, else 0).
 //!
 //! Each kernel is one inline asm block inside `.option arch, +v`, strip-mined
 //! with `vsetvli` at e16/m2 so a strip holds `VLEN / 8` lanes. The e8 loads and
@@ -427,6 +429,65 @@ unsafe fn pack_bits_loop(src: *const u8, dst: *mut u8, n: usize) {
     );
 }
 
+/// Hysteresis classes of `data[x * stride]` for every `x < state.len()`
+/// (`stride` 1 or 2); returns how many it wrote (0 without V).
+pub(crate) fn classify_hysteresis_row(
+    data: &[u8],
+    stride: usize,
+    low: u8,
+    high: u8,
+    state: &mut [u8],
+) -> usize {
+    let n = state.len();
+    if n == 0 || !available() {
+        return 0;
+    }
+    assert!(stride >= 1 && data.len() > (n - 1) * stride);
+    unsafe { classify_hysteresis_loop(data.as_ptr(), stride, state.as_mut_ptr(), n, low, high) };
+    n
+}
+
+/// A strided byte load (`vlse8`, stride 1 or 2), two compares and two
+/// masked merges: 0, then 1 where `>= low`, then 2 where `>= high`.
+#[inline(never)]
+unsafe fn classify_hysteresis_loop(
+    src: *const u8,
+    stride: usize,
+    dst: *mut u8,
+    n: usize,
+    low: u8,
+    high: u8,
+) {
+    asm!(
+        ".option push",
+        ".option arch, +v",
+        "2:",
+        "vsetvli {vl}, {n}, e8, m8, ta, ma",
+        "vlse8.v v8, ({src}), {stride}",
+        "vmv.v.i v16, 0",
+        "vmsgeu.vx v0, v8, {low}",
+        "vmerge.vim v16, v16, 1, v0",
+        "vmsgeu.vx v0, v8, {high}",
+        "vmerge.vim v16, v16, 2, v0",
+        "vse8.v v16, ({dst})",
+        "mul {t}, {vl}, {stride}",
+        "add {src}, {src}, {t}",
+        "add {dst}, {dst}, {vl}",
+        "sub {n}, {n}, {vl}",
+        "bnez {n}, 2b",
+        ".option pop",
+        vl = out(reg) _,
+        t = out(reg) _,
+        n = inout(reg) n => _,
+        src = inout(reg) src => _,
+        dst = inout(reg) dst => _,
+        stride = in(reg) stride,
+        low = in(reg) usize::from(low),
+        high = in(reg) usize::from(high),
+        options(nostack),
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -678,6 +739,43 @@ mod tests {
                             pack_reference(&bytes),
                             "groups={groups} round={round}"
                         );
+                    }
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn hysteresis_classes_match_scalar() {
+        crate::accel::conform(
+            "eidos.mask.threshold_hysteresis",
+            daedalus_accel::Backend::Rvv,
+            || {
+                let mut rng = Rng(0x2545_f491_4f6c_dd1d);
+                for &n in LENGTHS.iter().chain(&[0usize, 64, 129, 513]) {
+                    for stride in [1usize, 2] {
+                        let data = rng.bytes(n * stride + 1);
+                        for (low, high) in [
+                            (73u8, 151u8),
+                            (0, 0),
+                            (0, 255),
+                            (1, 2),
+                            (200, 100),
+                            (255, 255),
+                        ] {
+                            let mut got = vec![0x7f; n];
+                            let done = classify_hysteresis_row(&data, stride, low, high, &mut got);
+                            assert_eq!(done, if available() { n } else { 0 });
+                            let mut want = vec![0x7f; n];
+                            for x in 0..done {
+                                want[x] = super::super::hysteresis::classify_hysteresis_value(
+                                    data[x * stride],
+                                    low,
+                                    high,
+                                );
+                            }
+                            assert_eq!(got, want, "n={n} stride={stride} low={low} high={high}");
+                        }
                     }
                 }
             },

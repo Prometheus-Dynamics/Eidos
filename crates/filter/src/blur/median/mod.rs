@@ -334,6 +334,7 @@ fn median_5x5_backend_kind(plan: eidos_frame::row_kernels::Median5x5RowPairPlan)
         Median5x5RowPairBackend::X86Sse2 => CvBackendKind::X86Sse2,
         Median5x5RowPairBackend::X86Avx2 => CvBackendKind::X86Avx2,
         Median5x5RowPairBackend::Neon => eidos_frame::NEON_BACKEND,
+        Median5x5RowPairBackend::Rvv => CvBackendKind::Rvv,
         Median5x5RowPairBackend::PortableSimd => CvBackendKind::PortableSimd,
     }
 }

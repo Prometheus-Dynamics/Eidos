@@ -6,14 +6,14 @@ use daedalus_accel::{Backend, CallSite, Exempt, Ext, Kernel, Op, Status};
 pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.frame.vector_layer", "eidos_frame::vector: U8x/I16x/I32x/F32x lane types that every vector-layer kernel is written over", "crates/frame/src/vector/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/frame/src/vector/mod.rs", "x86::dispatch"), CallSite::new("crates/frame/src/vector/mod.rs", "neon::run"), CallSite::new("crates/frame/src/vector/mod.rs", "armv7::run"), CallSite::new("crates/frame/src/vector/mod.rs", "rvv::run")]).could_use(&[(Backend::Neon64, &[Ext::Sve2]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.frame.luma_threshold_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/pixels/fallback/luma_threshold.rs", "neon::threshold_luma_native_row")]),
-    Op::new("eidos.frame.luma_difference_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::abs_diff_packed_luma_row")]),
-    Op::new("eidos.frame.packed_pixel_io_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/pixels/fallback/packed_pixel_io.rs", "neon::fill_u8_row"), CallSite::new("crates/frame/src/pixels/fallback/packed_pixel_io.rs", "x86::fill_u8_row")]),
-    Op::new("eidos.frame.color_downscale_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::downscale_2x2_u8_row"), CallSite::new("crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::downscale_2x2_u8_row")]),
-    Op::new("eidos.frame.packed_luma_alpha_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "neon::packed_luma_difference_mask_row"), CallSite::new("crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "x86::packed_luma_difference_mask_row")]),
-    Op::new("eidos.frame.median_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/row_kernels/median5_backend.rs", "neon::median_5x5_row_pair"), CallSite::new("crates/frame/src/row_kernels/median5_backend.rs", "x86::median_5x5_row_pair_avx2")]),
-    Op::new("eidos.frame.speckle_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/row_kernels/speckle.rs", "neon::speckle_3x3_row_pair_interior"), CallSite::new("crates/frame/src/row_kernels/speckle.rs", "x86::select_speckle_3x3_row_pair_interior")]),
+    Op::new("eidos.frame.luma_difference_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::abs_diff_packed_luma_row"), CallSite::new("crates/frame/src/pixels/fallback/grayscale_difference.rs", "rvv::abs_diff_packed_luma_row")]),
+    Op::new("eidos.frame.packed_pixel_io_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/pixels/fallback/packed_pixel_io.rs", "neon::fill_u8_row"), CallSite::new("crates/frame/src/pixels/fallback/packed_pixel_io.rs", "x86::fill_u8_row"), CallSite::new("crates/frame/src/pixels/fallback/packed_pixel_io.rs", "rvv::fill_u8_row")]),
+    Op::new("eidos.frame.color_downscale_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::downscale_2x2_u8_row"), CallSite::new("crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::downscale_2x2_u8_row"), CallSite::new("crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "rvv::downscale_2x2_u8_row"), CallSite::new("crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "rvv::source_over_packed4_row"), CallSite::new("crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "rvv::additive_packed4_row")]),
+    Op::new("eidos.frame.packed_luma_alpha_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "neon::packed_luma_difference_mask_row"), CallSite::new("crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "x86::packed_luma_difference_mask_row"), CallSite::new("crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "rvv::packed_luma_difference_mask_row")]),
+    Op::new("eidos.frame.median_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/row_kernels/median5_backend.rs", "neon::median_5x5_row_pair"), CallSite::new("crates/frame/src/row_kernels/median5_backend.rs", "x86::median_5x5_row_pair_avx2"), CallSite::new("crates/frame/src/row_kernels/median5_backend.rs", "rvv::median_5x5_row_pair")]),
+    Op::new("eidos.frame.speckle_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/row_kernels/speckle.rs", "neon::speckle_3x3_row_pair_interior"), CallSite::new("crates/frame/src/row_kernels/speckle.rs", "x86::select_speckle_3x3_row_pair_interior"), CallSite::new("crates/frame/src/row_kernels/speckle.rs", "rvv::speckle_3x3_row_pair_interior")]),
     Op::new("eidos.frame.window_stats_rows", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/window_stats.rs", "dispatch(Interior {")]),
-    Op::new("eidos.frame.source_stats", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/sources/stats.rs", "sum_abs_diff_native_row(")]),
+    Op::new("eidos.frame.source_stats", "shared row kernels in eidos-frame (threshold, difference, packed I/O, colour downscale, overlay, median/speckle rows, window stats)", "crates/frame/src/pixels/mod.rs").wired_at(&[CallSite::new("crates/frame/src/sources/stats.rs", "sum_abs_diff_native_row("), CallSite::new("crates/frame/src/pixels/fallback/grayscale_difference.rs", "rvv::sum_abs_diff_native_row")]),
     Op::new("eidos.scratch.bitset_row_scan", "bitset row scans (any/all/first set) for scratch label and visit maps", "crates/scratch/src/lib.rs").not_per_element().wired_at(&[CallSite::new("crates/scratch/src/types/mod.rs", "neon::bitset_row_has_any_set"), CallSite::new("crates/scratch/src/types/mod.rs", "x86::bitset_row_has_any_set"), CallSite::new("crates/scratch/src/types/mod.rs", "rvv::bitset_row_has_any_set")]).could_use(&[(Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.color.adjust_color", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/rows/packed_rows/mod.rs", "adjust_vector::affine_bytes_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.color.alpha_premultiply", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/baseline/alpha/mod.rs", "rows::alpha_premultiply_row"), CallSite::new("crates/color/src/ops/baseline/alpha/mod.rs", "rows::alpha_unpremultiply_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
@@ -47,8 +47,8 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.filter.blur_box", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/box_blur/mod.rs", "neon::box_3tap_horizontal_row_u16"), CallSite::new("crates/filter/src/blur/median/mod.rs", "baseline::median_blur_rows_5x5_clamp_scalar_columns_native_contiguous"), CallSite::new("crates/filter/src/blur/box_blur/mod.rs", "box_blur_rows_3x3_clamp_vector(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.filter.blur_gaussian", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/gaussian/mod.rs", "neon::gaussian_3tap_vertical_row_u16"), CallSite::new("crates/filter/src/blur/median/mod.rs", "baseline::median_blur_rows_5x5_clamp_scalar_columns_native_contiguous"), CallSite::new("crates/filter/src/blur/box_blur/mod.rs", "box_blur_rows_3x3_clamp_vector(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.filter.blur_median", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/box_blur/mod.rs", "neon::box_3tap_horizontal_row_u16"), CallSite::new("crates/filter/src/blur/median/mod.rs", "baseline::median_blur_rows_5x5_clamp_scalar_columns_native_contiguous"), CallSite::new("crates/filter/src/blur/box_blur/mod.rs", "box_blur_rows_3x3_clamp_vector(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
-    Op::new("eidos.filter.blur_median_radius2", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/box_blur/mod.rs", "neon::box_3tap_horizontal_row_u16"), CallSite::new("crates/filter/src/blur/median/mod.rs", "baseline::median_blur_rows_5x5_clamp_scalar_columns_native_contiguous")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
-    Op::new("eidos.filter.denoise_speckles", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/box_blur/mod.rs", "neon::box_3tap_horizontal_row_u16"), CallSite::new("crates/filter/src/blur/median/mod.rs", "baseline::median_blur_rows_5x5_clamp_scalar_columns_native_contiguous")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.filter.blur_median_radius2", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
+    Op::new("eidos.filter.denoise_speckles", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.filter.filter_bilateral", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/bilateral/mod.rs", "bilateral_3x3_interior_row_vector(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.filter.filter_fast_guided", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/guided.rs", "backend::note_vector_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
     Op::new("eidos.filter.filter_local", "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters", "crates/filter/src/blur/mod.rs").wired_at(&[CallSite::new("crates/filter/src/blur/baseline/median_speckle/mod.rs", "median_3x3_vector_route("), CallSite::new("crates/filter/src/blur/baseline/local_filters/mod.rs", "eidos_frame::fill_u8_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zba])]),
@@ -118,7 +118,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.mask.threshold_integral_sauvola", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").wired_at(&[CallSite::new("crates/mask/src/threshold/baseline/adaptive_gaussian/mod.rs", "neon::adaptive_gaussian_radius3_offset5_threshold_row_u16"), CallSite::new("crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/bitmask_row_core.rs", "neon::adaptive_mean_box_offset_threshold_row_bitmask_shrn_u16"), CallSite::new("crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/packed_luma_rows.rs", "neon::add_sub_u8_rows_to_u16_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
     Op::new("eidos.mask.threshold_integral_niblack", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").wired_at(&[CallSite::new("crates/mask/src/threshold/baseline/adaptive_gaussian/mod.rs", "neon::adaptive_gaussian_radius3_offset5_threshold_row_u16"), CallSite::new("crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/bitmask_row_core.rs", "neon::adaptive_mean_box_offset_threshold_row_bitmask_shrn_u16"), CallSite::new("crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/packed_luma_rows.rs", "neon::add_sub_u8_rows_to_u16_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
     Op::new("eidos.mask.threshold_mean_sauvola_cascade", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").wired_at(&[CallSite::new("crates/mask/src/threshold/baseline/local_stats/row_helpers/mod.rs", "neon::add_local_stats_radius3_row"), CallSite::new("crates/mask/src/threshold/baseline/local_stats/row_helpers/mod.rs", "x86::add_local_stats_radius3_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
-    Op::new("eidos.mask.threshold_hysteresis", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").wired_at(&[CallSite::new("crates/mask/src/threshold/baseline/hysteresis/mod.rs", "neon::classify_hysteresis_native_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
+    Op::new("eidos.mask.threshold_hysteresis", "fixed, global (Otsu, triangle), adaptive mean/Gaussian, Sauvola/Niblack/Bradley, hysteresis thresholds", "crates/mask/src/derived_luma_vector.rs").wired_at(&[CallSite::new("crates/mask/src/threshold/baseline/hysteresis/mod.rs", "neon::classify_hysteresis_native_row"), CallSite::new("crates/mask/src/threshold/baseline/hysteresis/mod.rs", "rvv::classify_hysteresis_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::Rvv, &[Ext::Zbb]), (Backend::Rvv, &[Ext::Zbs])]),
     Op::new("eidos.mask.invert", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/ops/basic/mod.rs", "luma_vector::map_in_place"), CallSite::new("crates/mask/src/ops/basic/mod.rs", "luma_vector::native_or_wide")]),
     Op::new("eidos.mask.combine", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::combine_binary_mask_row"), CallSite::new("crates/frame/src/pixels/fallback/grayscale_difference.rs", "x86::combine_binary_mask_row")]),
     Op::new("eidos.mask.fill", "mask logic, morphology, hit-or-miss, grayscale arithmetic, reconstruction", "crates/mask/src/byte_mask_pixel_count.rs").wired_at(&[CallSite::new("crates/mask/src/row_threshold_runs.rs", "fill_neon_aarch64("), CallSite::new("crates/mask/src/ops/basic/mod.rs", "luma_vector::map_in_place")]),
@@ -164,10 +164,10 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.contour.approximate_douglas_peucker", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
     Op::new("eidos.contour.contour_perimeter", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
     Op::new("eidos.contour.contour_area_and_hull", "contour geometry: Douglas-Peucker farthest point, path length, area, hull", "crates/contour/src/analysis/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::open_path_length"), CallSite::new("crates/contour/src/analysis/baseline/geometry_metrics/mod.rs", "armv7::farthest_from_line")]),
-    Op::new("eidos.draw.overlay_frame", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route")]),
+    Op::new("eidos.draw.overlay_frame", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs"),
     Op::new("eidos.draw.overlay_frame_additive", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route")]),
     Op::new("eidos.draw.overlay_frame_replace", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "write_frame_overlay_row(")]),
-    Op::new("eidos.draw.overlay_frame_source_over", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "pixels::packed_vector_route")]),
+    Op::new("eidos.draw.overlay_frame_source_over", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs"),
     Op::new("eidos.draw.overlay_mask", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row(")]),
     Op::new("eidos.draw.overlay_mask_additive", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row(")]),
     Op::new("eidos.draw.overlay_mask_replace", "overlays, colourised maps and primitives", "crates/draw/src/lib.rs").wired_at(&[CallSite::new("crates/draw/src/overlays/frame_mask/mod.rs", "masked_pattern_row(")]),
@@ -187,8 +187,8 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.motion.running_variance_background", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/difference/baseline/pair_rows/mod.rs", "lanes::packed_lanes")]),
     Op::new("eidos.motion.scene_change", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/scene/scoring/mod.rs", "lanes::packed_lanes")]),
     Op::new("eidos.motion.highlight_motion", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/highlight/mod.rs", "lanes::packed_lanes")]),
-    Op::new("eidos.motion.heat_map_fade", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/difference/baseline/pair_rows/mod.rs", "lanes::packed_lanes")]),
-    Op::new("eidos.motion.trail_motion", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/difference/baseline/pair_rows/mod.rs", "lanes::packed_lanes")]),
+    Op::new("eidos.motion.heat_map_fade", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/difference/baseline/pair_rows/mod.rs", "lanes::packed_lanes"), CallSite::new("crates/motion/src/difference/heatmap/mod.rs", "eidos_frame::saturating_sub_constant_u8_row")]),
+    Op::new("eidos.motion.trail_motion", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/difference/baseline/pair_rows/mod.rs", "lanes::packed_lanes"), CallSite::new("crates/motion/src/difference/trail/mod.rs", "eidos_frame::masked_saturating_add_else_sub_u8_row")]),
     Op::new("eidos.motion.extract_regions", "frame difference, background models, scene change, motion highlight and trails", "crates/motion/src/background/mod.rs").wired_at(&[CallSite::new("crates/motion/src/summary/mod.rs", "motion_regions_into(mask")]),
     Op::new("eidos.motion.sparse_lucas_kanade", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").not_per_element().wired_at(&[CallSite::new("crates/motion/src/flow/lucas_kanade/inorder.rs", "scalar::abs_sum")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.motion.dense_block_matching", "sparse Lucas-Kanade (patch interpolation, gradient sums, residuals) and dense block matching", "crates/motion/src/flow/mod.rs").wired_at(&[CallSite::new("crates/motion/src/flow/block_matching/mod.rs", "apply_into(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
@@ -342,12 +342,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
         Backend::Rvv,
-        Status::Gap(
-            "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_frame::pixels::rvv::rvv_threshold_rows_match_scalar",
     ),
     Kernel::implemented(
         "eidos.frame.luma_threshold_rows",
@@ -400,12 +399,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.luma_difference_rows",
         Backend::Rvv,
-        Status::Gap(
-            "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_frame::pixels::rvv::rvv_packed_luma_differences_match_scalar",
     ),
     Kernel::implemented(
         "eidos.frame.luma_difference_rows",
@@ -459,12 +457,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
         Backend::Rvv,
-        Status::Gap(
-            "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_frame::pixels::rvv::rvv_fill_rows_match_scalar",
     ),
     Kernel::implemented(
         "eidos.frame.packed_pixel_io_rows",
@@ -518,12 +515,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/frame/src/pixels/neon_impl/morphology_downscale.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.color_downscale_rows",
         Backend::Rvv,
-        Status::Gap(
-            "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_frame::pixels::rvv::rvv_downscale_rows_match_scalar",
     ),
     Kernel::implemented(
         "eidos.frame.color_downscale_rows",
@@ -577,12 +573,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/frame/src/pixels/neon_impl/packed_luma_difference.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
         Backend::Rvv,
-        Status::Gap(
-            "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_frame::pixels::rvv::rvv_packed_luma_difference_masks_match_scalar",
     ),
     Kernel::implemented(
         "eidos.frame.packed_luma_alpha_rows",
@@ -607,14 +602,14 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.median_rows",
         Backend::X86Avx2,
         Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar",
+            "kernel exists (crates/frame/src/row_kernels/median.rs) but no test checks it against scalar",
         ),
     ),
     Kernel::missing(
         "eidos.frame.median_rows",
         Backend::X86Sse2,
         Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar",
+            "kernel exists (crates/frame/src/row_kernels/median.rs) but no test checks it against scalar",
         ),
     ),
     Kernel::missing(
@@ -626,22 +621,21 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.median_rows",
         Backend::Neon64,
         Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/overlay_median.rs) but no test checks it against scalar",
+            "kernel exists (crates/frame/src/row_kernels/median5_backend.rs) but no test checks it against scalar",
         ),
     ),
     Kernel::missing(
         "eidos.frame.median_rows",
         Backend::Neon32,
         Status::Gap(
-            "kernel exists (crates/frame/src/pixels/neon_impl/overlay_median.rs) but no test checks it against scalar",
+            "kernel exists (crates/frame/src/row_kernels/median5_backend.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.median_rows",
         Backend::Rvv,
-        Status::Gap(
-            "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-        ),
+        "crates/frame/src/row_kernels/median5_backend.rs",
+        "eidos_frame::row_kernels::median5_backend::rvv_median5_pair_matches_oracle",
     ),
     Kernel::implemented(
         "eidos.frame.median_rows",
@@ -666,14 +660,14 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.frame.speckle_rows",
         Backend::X86Avx2,
         Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar",
+            "kernel exists (crates/frame/src/row_kernels/speckle.rs) but no test checks it against scalar",
         ),
     ),
     Kernel::missing(
         "eidos.frame.speckle_rows",
         Backend::X86Sse2,
         Status::Gap(
-            "kernel exists (crates/frame/src/pixels/x86_impl/ssse3_downscale_highlight.rs) but no test checks it against scalar",
+            "kernel exists (crates/frame/src/row_kernels/speckle.rs) but no test checks it against scalar",
         ),
     ),
     Kernel::missing(
@@ -684,21 +678,20 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.frame.speckle_rows",
         Backend::Neon64,
-        "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
+        "crates/frame/src/row_kernels/speckle.rs",
         "eidos_frame::row_kernels::speckle::neon_speckle_pair_matches_oracle",
     ),
     Kernel::implemented(
         "eidos.frame.speckle_rows",
         Backend::Neon32,
-        "crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs",
+        "crates/frame/src/row_kernels/speckle.rs",
         "eidos_frame::row_kernels::speckle::neon_speckle_pair_matches_oracle",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.speckle_rows",
         Backend::Rvv,
-        Status::Gap(
-            "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-        ),
+        "crates/frame/src/row_kernels/speckle.rs",
+        "eidos_frame::row_kernels::speckle::rvv_speckle_pair_matches_oracle",
     ),
     Kernel::implemented(
         "eidos.frame.speckle_rows",
@@ -751,7 +744,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.frame.window_stats_rows",
         Backend::Rvv,
-        "crates/frame/src/window_stats.rs",
+        "crates/frame/src/pixels/rvv.rs",
         "eidos_frame::window_stats::window_interiors_match_the_scalar_rule_on_every_backend",
     ),
     Kernel::implemented(
@@ -806,12 +799,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/frame/src/pixels/neon_impl/luma_fill_threshold.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.frame.source_stats",
         Backend::Rvv,
-        Status::Gap(
-            "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_frame::pixels::rvv::rvv_sum_abs_diff_rows_match_scalar",
     ),
     Kernel::implemented(
         "eidos.frame.source_stats",
@@ -2571,12 +2563,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/filter/src/blur/baseline/median_speckle/mod.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.blur_median_radius2",
         Backend::Rvv,
-        Status::Gap(
-            "the 5x5 median is eidos-frame's median5 row pairs (x86/NEON, row_kernels::simd on wide): port them to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_filter::tests::median5_routes::rvv_median_5x5_pairs_match_oracle",
     ),
     Kernel::missing(
         "eidos.filter.blur_median_radius2",
@@ -2630,12 +2621,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/filter/src/blur/baseline/median_speckle/mod.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.filter.denoise_speckles",
         Backend::Rvv,
-        Status::Gap(
-            "speckle removal is eidos-frame's speckle row pairs (x86/NEON, row_kernels::simd on wide): port them to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_filter::tests::denoise::rvv_speckle_row_pairs_match_oracle",
     ),
     Kernel::missing(
         "eidos.filter.denoise_speckles",
@@ -6333,12 +6323,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/mask/src/threshold/baseline/neon_impl/gaussian_hysteresis.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.threshold_hysteresis",
         Backend::Rvv,
-        Status::Gap(
-            "hysteresis classification is hand-written x86/NEON rows, scalar elsewhere: write its vector-layer form",
-        ),
+        "crates/mask/src/threshold/baseline/rvv.rs",
+        "eidos_mask::threshold::baseline::rvv::hysteresis_classes_match_scalar",
     ),
     Kernel::missing(
         "eidos.mask.threshold_hysteresis",
@@ -6499,12 +6488,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/mask/src/ops/baseline/morphology/separable_bytes.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.mask.fill",
         Backend::Rvv,
-        Status::Gap(
-            "fills go through eidos-frame's fill rows (x86/NEON stores, the platform memset elsewhere): a vector-layer fill or a memset check",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_mask::tests::ops::basic::rvv_mask_fill_runs_the_rvv_fill_rows",
     ),
     Kernel::missing(
         "eidos.mask.fill",
@@ -8835,12 +8823,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame",
         Backend::Rvv,
-        Status::Gap(
-            "frame overlays copy or blend through eidos-frame's packed overlay rows (x86/NEON kernels, wide or scalar elsewhere): port them to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_frame::pixels::rvv::rvv_packed4_overlay_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame",
@@ -8995,12 +8982,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/draw/src/pixels/vector.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.draw.overlay_frame_source_over",
         Backend::Rvv,
-        Status::Gap(
-            "the source-over frame overlay is eidos-frame's packed overlay rows (x86/NEON, row_kernels::simd's source_over_packed4 on wide): port them to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_frame::pixels::rvv::rvv_packed4_overlay_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.draw.overlay_frame_source_over",
@@ -10059,12 +10045,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.heat_map_fade",
         Backend::Rvv,
-        Status::Gap(
-            "the fade's saturating-subtract rows are eidos-frame's row_kernels::simd (wide) and its x86/NEON kernels: port those rows to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_frame::pixels::rvv::rvv_saturating_heat_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.motion.heat_map_fade",
@@ -10118,12 +10103,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "kernel exists (crates/motion/src/lanes/mod.rs) but no test checks it against scalar",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.motion.trail_motion",
         Backend::Rvv,
-        Status::Gap(
-            "the trail's masked saturating rows are eidos-frame's row_kernels::simd (wide, and only where wide has hardware SIMD) and its x86/NEON kernels: port those rows to the vector layer",
-        ),
+        "crates/frame/src/pixels/rvv.rs",
+        "eidos_frame::pixels::rvv::rvv_saturating_heat_rows_match_scalar",
     ),
     Kernel::missing(
         "eidos.motion.trail_motion",
@@ -12835,6 +12819,10 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     },
     Exempt {
         path: "crates/frame/src/row_kernels/neon.rs",
+        reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
+    },
+    Exempt {
+        path: "crates/frame/src/row_kernels/rvv.rs",
         reason: "dispatch or helper code of frame.row_kernels; its kernels are registered under the family's ops",
     },
     Exempt {

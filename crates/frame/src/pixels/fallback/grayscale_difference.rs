@@ -130,6 +130,12 @@ pub(crate) fn sum_abs_diff_native_row(prev: &[u8], current: &[u8]) -> u64 {
             return sum;
         }
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        if let Some(sum) = rvv::sum_abs_diff_native_row(&prev[..len], &current[..len]) {
+            return sum;
+        }
+    }
     sum_abs_diff_native_row_scalar(&prev[..len], &current[..len])
 }
 
@@ -271,6 +277,12 @@ pub(crate) fn abs_diff_packed_luma_row(
     #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
     {
         if x86::abs_diff_packed_luma_row(channels, len, prev, current, &mut dst[..len]) {
+            return;
+        }
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        if rvv::abs_diff_packed_luma_row(channels, len, prev, current, &mut dst[..len]) {
             return;
         }
     }

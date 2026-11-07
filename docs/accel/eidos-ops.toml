@@ -132,26 +132,20 @@ ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "c
 x86_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
 neon_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
 armv7_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
+rvv_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "source_stats"]
+op_dirs = { speckle_rows = "row_kernels/speckle", median_rows = "row_kernels/median" }
 # GPU: daedalus/src/gpu/frame_rows.rs, every row op over a whole image.
 gpu_claims = ["daedalus/src/gpu/frame_rows.rs", "daedalus/src/gpu/shaders/frame_rows.wgsl"]
 gpu_ops = ["luma_threshold_rows", "luma_difference_rows", "packed_pixel_io_rows", "color_downscale_rows", "packed_luma_alpha_rows", "median_rows", "speckle_rows", "window_stats_rows", "source_stats"]
 named_tests.gpu = ["daedalus/tests/backend_conformance.rs::every_backend_matches_the_reference"]
-rvv_wide_ops.luma_threshold_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
-rvv_wide_ops.luma_difference_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
-rvv_wide_ops.packed_pixel_io_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
-rvv_wide_ops.color_downscale_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
-rvv_wide_ops.packed_luma_alpha_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
-rvv_wide_ops.median_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
-rvv_wide_ops.speckle_rows = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
-rvv_wide_ops.source_stats = "the row is a hand-written x86/NEON kernel, else row_kernels::simd (wide, used only where wide has hardware SIMD) or scalar: port it to the vector layer"
-wired_ops.color_downscale_rows = [["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::downscale_2x2_u8_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::downscale_2x2_u8_row"]]
-wired_ops.luma_difference_rows = [["crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::abs_diff_packed_luma_row"]]
-wired_ops.median_rows = [["crates/frame/src/row_kernels/median5_backend.rs", "neon::median_5x5_row_pair"], ["crates/frame/src/row_kernels/median5_backend.rs", "x86::median_5x5_row_pair_avx2"]]
-wired_ops.packed_pixel_io_rows = [["crates/frame/src/pixels/fallback/packed_pixel_io.rs", "neon::fill_u8_row"], ["crates/frame/src/pixels/fallback/packed_pixel_io.rs", "x86::fill_u8_row"]]
-wired_ops.speckle_rows = [["crates/frame/src/row_kernels/speckle.rs", "neon::speckle_3x3_row_pair_interior"], ["crates/frame/src/row_kernels/speckle.rs", "x86::select_speckle_3x3_row_pair_interior"]]
+wired_ops.color_downscale_rows = [["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "neon::downscale_2x2_u8_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "x86::downscale_2x2_u8_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "rvv::downscale_2x2_u8_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "rvv::source_over_packed4_row"], ["crates/frame/src/pixels/fallback/color_conversion_downscale.rs", "rvv::additive_packed4_row"]]
+wired_ops.luma_difference_rows = [["crates/frame/src/pixels/fallback/grayscale_difference.rs", "neon::abs_diff_packed_luma_row"], ["crates/frame/src/pixels/fallback/grayscale_difference.rs", "rvv::abs_diff_packed_luma_row"]]
+wired_ops.median_rows = [["crates/frame/src/row_kernels/median5_backend.rs", "neon::median_5x5_row_pair"], ["crates/frame/src/row_kernels/median5_backend.rs", "x86::median_5x5_row_pair_avx2"], ["crates/frame/src/row_kernels/median5_backend.rs", "rvv::median_5x5_row_pair"]]
+wired_ops.packed_pixel_io_rows = [["crates/frame/src/pixels/fallback/packed_pixel_io.rs", "neon::fill_u8_row"], ["crates/frame/src/pixels/fallback/packed_pixel_io.rs", "x86::fill_u8_row"], ["crates/frame/src/pixels/fallback/packed_pixel_io.rs", "rvv::fill_u8_row"]]
+wired_ops.speckle_rows = [["crates/frame/src/row_kernels/speckle.rs", "neon::speckle_3x3_row_pair_interior"], ["crates/frame/src/row_kernels/speckle.rs", "x86::select_speckle_3x3_row_pair_interior"], ["crates/frame/src/row_kernels/speckle.rs", "rvv::speckle_3x3_row_pair_interior"]]
 wired_ops.window_stats_rows = [["crates/frame/src/window_stats.rs", "dispatch(Interior {"]]
-wired_ops.packed_luma_alpha_rows = [["crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "neon::packed_luma_difference_mask_row"], ["crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "x86::packed_luma_difference_mask_row"]]
-wired_ops.source_stats = [["crates/frame/src/sources/stats.rs", "sum_abs_diff_native_row("]]
+wired_ops.packed_luma_alpha_rows = [["crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "neon::packed_luma_difference_mask_row"], ["crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "x86::packed_luma_difference_mask_row"], ["crates/frame/src/pixels/fallback/packed_luma_alpha.rs", "rvv::packed_luma_difference_mask_row"]]
+wired_ops.source_stats = [["crates/frame/src/sources/stats.rs", "sum_abs_diff_native_row("], ["crates/frame/src/pixels/fallback/grayscale_difference.rs", "rvv::sum_abs_diff_native_row"]]
 
 
 [[family.variants]]
@@ -263,8 +257,8 @@ extensions.rvv = ["zba: row address arithmetic"]
 extension_gain = 2
 crate = "filter"
 summary = "box, Gaussian, median, speckle, bilateral, guided, local min/max/range filters"
-rvv_wide_ops.blur_median_radius2 = "the 5x5 median is eidos-frame's median5 row pairs (x86/NEON, row_kernels::simd on wide): port them to the vector layer"
-rvv_wide_ops.denoise_speckles = "speckle removal is eidos-frame's speckle row pairs (x86/NEON, row_kernels::simd on wide): port them to the vector layer"
+rvv_via.denoise_speckles = ["frame.row_kernels"]
+rvv_via.blur_median_radius2 = ["frame.row_kernels"]
 claims = ["filter/src/blur/**", "filter/src/lanes.rs", "filter/src/types/**"]
 ops = [
   "blur_box", "blur_gaussian", "blur_median", "blur_median_radius2", "denoise_speckles",
@@ -407,14 +401,13 @@ claims = [
   "mask/src/tile_mean/**", "mask/src/luma_vector.rs", "mask/src/derived_luma_vector.rs",
   "mask/src/types/runs.rs",
 ]
-rvv_wide_ops.threshold_hysteresis = "hysteresis classification is hand-written x86/NEON rows, scalar elsewhere: write its vector-layer form"
 ops = [
   "threshold", "threshold_otsu", "threshold_triangle", "threshold_adaptive_mean",
   "threshold_adaptive_mean_radius5", "threshold_adaptive_mean_radius8", "threshold_adaptive_gaussian", "threshold_bradley_roth",
   "threshold_sauvola", "threshold_niblack", "threshold_integral_sauvola",
   "threshold_integral_niblack", "threshold_mean_sauvola_cascade", "threshold_hysteresis",
 ]
-rvv_ops = ["threshold_adaptive_mean", "threshold_adaptive_mean_radius5"]
+rvv_ops = ["threshold_adaptive_mean", "threshold_adaptive_mean_radius5", "threshold_hysteresis"]
 wired_ops.threshold_adaptive_mean = [["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "neon::adaptive_mean_radius3_offset_threshold_row_compact_runs_shrn_u16"], ["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "x86::adaptive_mean_radius3_offset_threshold_row_compact_runs_u16"]]
 wired_ops.threshold_adaptive_mean_radius5 = [["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "neon::adaptive_mean_box_offset_threshold_row_compact_runs_shrn_u16"], ["crates/mask/src/threshold/baseline/adaptive_mean/impl_parts/radius3_radius5_row_runs.rs", "x86::adaptive_mean_box_offset_threshold_row_compact_runs_u16"]]
 wired_ops.threshold_adaptive_mean_radius8 = [["crates/mask/src/threshold/adaptive/adaptive_mean.rs", "luma_vector::native_lanes"]]
@@ -443,7 +436,7 @@ ops = [
   "morphology_dilate_rect_radius2", "morphology_erode_rect_radius2", "hit_or_miss",
   "reconstruct_morphology",
 ]
-rvv_wide_ops.fill = "fills go through eidos-frame's fill rows (x86/NEON stores, the platform memset elsewhere): a vector-layer fill or a memset check"
+rvv_via.fill = ["frame.row_kernels"]
 plan_ops.copy = { x86 = "@memcpy", neon = "@memcpy", armv7 = "@memcpy", rvv = "@memcpy" }
 gpu_claims = ["daedalus/src/gpu/invert.rs", "daedalus/src/gpu_invert.rs", "daedalus/src/gpu/shaders/invert.wgsl"]
 gpu_ops = ["invert"]
@@ -588,8 +581,8 @@ ops = [
   "draw_heat_map", "draw_label_map", "draw_contours", "draw_primitives", "draw_pose_axes",
   "draw_component_labels", "draw_detections", "draw_flow_vectors",
 ]
-rvv_wide_ops.overlay_frame = "frame overlays copy or blend through eidos-frame's packed overlay rows (x86/NEON kernels, wide or scalar elsewhere): port them to the vector layer"
-rvv_wide_ops.overlay_frame_source_over = "the source-over frame overlay is eidos-frame's packed overlay rows (x86/NEON, row_kernels::simd's source_over_packed4 on wide): port them to the vector layer"
+rvv_via.overlay_frame = ["frame.row_kernels"]
+rvv_via.overlay_frame_source_over = ["frame.row_kernels"]
 
 # ---------------------------------------------------------------- motion
 wired_ops.draw_component_labels = [["crates/draw/src/adapters/mod.rs", "self.draw_bounds(args"]]
@@ -611,8 +604,8 @@ ops = [
   "running_variance_background", "scene_change", "highlight_motion", "heat_map_fade",
   "trail_motion", "extract_regions",
 ]
-rvv_wide_ops.trail_motion = "the trail's masked saturating rows are eidos-frame's row_kernels::simd (wide, and only where wide has hardware SIMD) and its x86/NEON kernels: port those rows to the vector layer"
-rvv_wide_ops.heat_map_fade = "the fade's saturating-subtract rows are eidos-frame's row_kernels::simd (wide) and its x86/NEON kernels: port those rows to the vector layer"
+rvv_via.trail_motion = ["frame.row_kernels"]
+rvv_via.heat_map_fade = ["frame.row_kernels"]
 wired_ops.extract_regions = [["crates/motion/src/summary/mod.rs", "motion_regions_into(mask"]]
 # Listed rather than read from the route ledger, which shows extract_regions missing on neon
 # until the board profile runs again. The labeller's row run scan is NEON now: sixteen bytes to a
@@ -1275,6 +1268,7 @@ rvv = ["draw/src/tests/vector.rs::pattern_spans_match_scalar_span_kernels"]
 x86 = ["draw/src/tests/vector.rs::pattern_spans_match_scalar_span_kernels"]
 
 [op_tests."eidos.draw.overlay_frame"]
+rvv = ["frame/src/pixels/rvv.rs::rvv_packed4_overlay_rows_match_scalar"]
 scalar = ["draw/src/tests/overlays/mod.rs::frame_overlay_blend_modes_match_expected_mixed_layouts"]
 
 [op_tests."eidos.draw.overlay_frame_additive"]
@@ -1287,6 +1281,7 @@ x86 = ["draw/src/tests/vector.rs::saturating_add_rows_match_scalar_additive_over
 scalar = ["draw/src/tests/overlays/mod.rs::frame_overlay_blend_modes_match_expected_mixed_layouts"]
 
 [op_tests."eidos.draw.overlay_frame_source_over"]
+rvv = ["frame/src/pixels/rvv.rs::rvv_packed4_overlay_rows_match_scalar"]
 scalar = ["draw/src/tests/overlays/mod.rs::frame_overlay_blend_modes_match_expected_mixed_layouts"]
 
 [op_tests."eidos.draw.overlay_mask"]
@@ -1378,6 +1373,7 @@ rvv = ["filter/src/blur/baseline/median_speckle/median3_vector.rs::median_rows_a
 x86 = ["filter/src/blur/baseline/median_speckle/median3_vector.rs::median_rows_and_frames_match_the_sorting_oracle"]
 
 [op_tests."eidos.filter.blur_median_radius2"]
+rvv = ["filter/src/tests/median5_routes.rs::rvv_median_5x5_pairs_match_oracle"]
 scalar = ["filter/src/tests/denoise.rs::median_blur_radius_two_matches_clamp_oracle"]
 
 [op_tests."eidos.filter.build_pyramid"]
@@ -1423,6 +1419,7 @@ rvv = ["filter/src/convolution/f32_vector.rs::vector_interiors_match_the_scalar_
 x86 = ["filter/src/convolution/f32_vector.rs::vector_interiors_match_the_scalar_f32_sum_for_every_tail", "filter/src/convolution/f32_vector.rs::yuyv_interiors_match_the_scalar_f32_sum_for_every_tail"]
 
 [op_tests."eidos.filter.denoise_speckles"]
+rvv = ["filter/src/tests/denoise.rs::rvv_speckle_row_pairs_match_oracle"]
 scalar = ["filter/src/tests/denoise.rs::speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases"]
 
 [op_tests."eidos.filter.difference_of_gaussians"]
@@ -1564,30 +1561,38 @@ rvv = ["filter/src/adjustments/blend_vector.rs::vector_blend_rows_match_the_scal
 x86 = ["filter/src/adjustments/blend_vector.rs::vector_blend_rows_match_the_scalar_rules_for_every_tail_and_edge_value"]
 
 [op_tests."eidos.frame.color_downscale_rows"]
+rvv = ["frame/src/pixels/rvv.rs::rvv_downscale_rows_match_scalar"]
 scalar = ["frame/src/tests/neon_frame.rs::downscale_2x2_u8_row_matches_scalar_oracle_for_tail_widths"]
 
 [op_tests."eidos.frame.luma_difference_rows"]
 neon = ["frame/src/pixels/neon_sad.rs::native_sums_match_the_scalar_oracle"]
+rvv = ["frame/src/pixels/rvv.rs::rvv_packed_luma_differences_match_scalar"]
 scalar = ["frame/src/tests/luma_motion.rs::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs"]
 
 [op_tests."eidos.frame.luma_threshold_rows"]
+rvv = ["frame/src/pixels/rvv.rs::rvv_threshold_rows_match_scalar"]
 scalar = ["frame/src/tests/luma_motion.rs::threshold_luma_native_row_matches_scalar_oracle_for_tail_widths"]
 
 [op_tests."eidos.frame.median_rows"]
+rvv = ["frame/src/row_kernels/median5_backend.rs::rvv_median5_pair_matches_oracle"]
 scalar = ["frame/src/tests/row_core.rs::median_5x5_u8_clamp_row_matches_oracle_for_borders_blocks_and_tails"]
 
 [op_tests."eidos.frame.packed_luma_alpha_rows"]
+rvv = ["frame/src/pixels/rvv.rs::rvv_packed_luma_difference_masks_match_scalar"]
 scalar = ["frame/src/tests/luma_motion.rs::packed_luma_difference_mask_row_matches_scalar_oracle_for_layout_pairs"]
 
 [op_tests."eidos.frame.packed_pixel_io_rows"]
+rvv = ["frame/src/pixels/rvv.rs::rvv_fill_rows_match_scalar"]
 scalar = ["frame/src/tests/row_core.rs::fill_rows_match_expected_values_for_tail_widths"]
 
 [op_tests."eidos.frame.source_stats"]
+rvv = ["frame/src/pixels/rvv.rs::rvv_sum_abs_diff_rows_match_scalar"]
 scalar = ["frame/src/tests/sum_morph.rs::sum_abs_diff_native_row_matches_scalar_oracle_for_tail_widths"]
 
 [op_tests."eidos.frame.speckle_rows"]
 armv7 = ["frame/src/row_kernels/speckle.rs::neon_speckle_pair_matches_oracle"]
 neon = ["frame/src/row_kernels/speckle.rs::neon_speckle_pair_matches_oracle"]
+rvv = ["frame/src/row_kernels/speckle.rs::rvv_speckle_pair_matches_oracle"]
 scalar = ["filter/src/tests/denoise.rs::speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases"]
 
 [op_tests."eidos.frame.vector_layer"]
@@ -1773,6 +1778,7 @@ rvv = ["mask/src/filters/downscale_kernel/mod.rs::vector_blocks_match_the_frame_
 x86 = ["mask/src/filters/downscale_kernel/mod.rs::vector_blocks_match_the_frame_row_for_every_tail_and_edge_value"]
 
 [op_tests."eidos.mask.fill"]
+rvv = ["mask/src/tests/ops/basic.rs::rvv_mask_fill_runs_the_rvv_fill_rows"]
 scalar = ["mask/src/tests/ops/basic.rs::mask_copy_fill_and_sparse_apply_support_roi_workflows"]
 
 [op_tests."eidos.mask.fill_holes"]
@@ -1897,6 +1903,7 @@ rvv = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scal
 x86 = ["mask/src/threshold/baseline/window_vector.rs::window_rows_match_the_scalar_rules_for_every_layout_tail_and_edge"]
 
 [op_tests."eidos.mask.threshold_hysteresis"]
+rvv = ["mask/src/threshold/baseline/rvv.rs::hysteresis_classes_match_scalar"]
 scalar = ["mask/src/tests/threshold_adaptive/hysteresis.rs::hysteresis_threshold_matches_oracle_across_bench_fixture_patterns"]
 x86 = ["mask/src/threshold/baseline/x86_impl/tests.rs::x86_hysteresis_classify_and_finalize_match_scalar_prefix"]
 
@@ -1962,6 +1969,7 @@ neon = ["motion/src/summary/runs.rs::neon_row_runs_match_the_byte_scan"]
 scalar = ["motion/src/tests/summary/mod.rs::motion_regions_match_full_mask_four_connected_oracle"]
 
 [op_tests."eidos.motion.heat_map_fade"]
+rvv = ["frame/src/pixels/rvv.rs::rvv_saturating_heat_rows_match_scalar"]
 scalar = ["motion/src/tests/difference/mod.rs::absolute_roi_threshold_and_heatmap_trail_primitives_work"]
 
 [op_tests."eidos.motion.highlight_motion"]
@@ -2000,6 +2008,7 @@ rvv = ["motion/src/lanes/tests.rs::pair_rows_match_scalar_for_every_layout_pair_
 x86 = ["motion/src/lanes/tests.rs::pair_rows_match_scalar_for_every_layout_pair_width_and_edge_threshold", "motion/src/lanes/tests.rs::hysteresis_rows_match_scalar_for_every_width"]
 
 [op_tests."eidos.motion.trail_motion"]
+rvv = ["frame/src/pixels/rvv.rs::rvv_saturating_heat_rows_match_scalar"]
 scalar = ["motion/src/tests/difference/mod.rs::motion_trail_accepts_every_nonzero_mask_byte_and_preserves_both_paddings"]
 
 [op_tests."eidos.reconstruction.marching_cubes"]

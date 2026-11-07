@@ -23,6 +23,7 @@ fn speckle_backend_kind(
         Speckle3x3RowPairBackend::X86Sse2 => CvBackendKind::X86Sse2,
         Speckle3x3RowPairBackend::X86Avx2 => CvBackendKind::X86Avx2,
         Speckle3x3RowPairBackend::Neon => eidos_frame::NEON_BACKEND,
+        Speckle3x3RowPairBackend::Rvv => CvBackendKind::Rvv,
         Speckle3x3RowPairBackend::PortableSimd => CvBackendKind::PortableSimd,
     }
 }

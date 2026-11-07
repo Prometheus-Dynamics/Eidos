@@ -732,7 +732,11 @@ def build() -> tuple[list[Cell], list[dict], list[str], dict[str, SourceFile]]:
             for spec in specs:
                 if not named_test_exists(spec, files):
                     errors.append(f"{fam['id']}: named test {spec} not found")
+        fam_evidence = evidence
         for op in fam["ops"]:
+            # Per op: an `rvv_via` op adds other families' files to its own
+            # evidence only, not to the ops after it.
+            evidence = dict(fam_evidence)
             op_id = f"{REPO}.{crate}.{op}"
             ops.append({"id": op_id, "crate": f"eidos-{crate}", "family": fam["id"], "summary": fam["summary"],
                         "scalar": f"crates/{src[0].path}" if src else ""})

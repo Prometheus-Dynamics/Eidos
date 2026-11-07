@@ -42,6 +42,45 @@ pub fn packed_luma_difference_mask_row(
             return;
         }
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        if rvv::packed_luma_difference_mask_row(
+            prev_channels,
+            current_channels,
+            width,
+            mode,
+            threshold,
+            prev,
+            current,
+            dst,
+        ) {
+            return;
+        }
+    }
+    packed_luma_difference_mask_row_scalar(
+        prev_channels,
+        current_channels,
+        width,
+        mode,
+        threshold,
+        prev,
+        current,
+        dst,
+    );
+}
+
+/// The scalar route of [`packed_luma_difference_mask_row`].
+#[allow(clippy::too_many_arguments)]
+fn packed_luma_difference_mask_row_scalar(
+    prev_channels: PackedChannels,
+    current_channels: PackedChannels,
+    width: usize,
+    mode: LumaDifferenceMode,
+    threshold: u8,
+    prev: &[u8],
+    current: &[u8],
+    dst: &mut [u8],
+) {
     match (prev_channels, current_channels) {
         (PackedChannels::Rgb, PackedChannels::Rgb) => {
             packed_luma_difference_mask_row_layout::<3, 0, 1, 2, 3, 0, 1, 2>(

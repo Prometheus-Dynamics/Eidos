@@ -219,6 +219,12 @@ pub(crate) fn classify_hysteresis_row(
                 all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
             )))]
             let start = 0usize;
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            let start = if start == 0 {
+                super::rvv::classify_hysteresis_row(row.data(), 1, low, high, state)
+            } else {
+                start
+            };
             classify_hysteresis_native_row(&row.data()[start..], low, high, &mut state[start..]);
         }
         LumaSourceKind::Yuyv => {
@@ -244,6 +250,12 @@ pub(crate) fn classify_hysteresis_row(
                 all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64"))
             )))]
             let start = 0usize;
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            let start = if start == 0 {
+                super::rvv::classify_hysteresis_row(row.data(), 2, low, high, state)
+            } else {
+                start
+            };
             classify_hysteresis_strided_row::<2>(
                 &row.data()[start.saturating_mul(2)..],
                 low,

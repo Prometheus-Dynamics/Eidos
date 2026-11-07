@@ -9,7 +9,8 @@
         all(
             feature = "neon",
             any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
-        )
+        ),
+        all(feature = "rvv", target_arch = "riscv64")
     )),
     allow(dead_code, unused_imports)
 )]
@@ -43,6 +44,8 @@ pub enum Speckle3x3RowPairBackend {
     X86Sse2,
     X86Avx2,
     Neon,
+    /// RVV 1.0, when the running core has V.
+    Rvv,
     PortableSimd,
 }
 
@@ -86,6 +89,14 @@ impl Speckle3x3RowPairInteriorPlan {
             return Some(Self {
                 kernel: super::neon::speckle_3x3_row_pair_interior,
                 backend: Speckle3x3RowPairBackend::Neon,
+            });
+        }
+
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if width >= 18 && crate::rvv::available() {
+            return Some(Self {
+                kernel: super::rvv::speckle_3x3_row_pair_interior,
+                backend: Speckle3x3RowPairBackend::Rvv,
             });
         }
 
@@ -397,6 +408,17 @@ mod tests {
             any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
         )))]
         {
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if crate::rvv::available() {
+                assert_eq!(
+                    Speckle3x3RowPairInteriorPlan::detect(18)
+                        .expect("RVV Speckle plan")
+                        .backend(),
+                    Speckle3x3RowPairBackend::Rvv
+                );
+                return;
+            }
+
             #[cfg(feature = "simd")]
             if super::super::simd::is_hardware_accelerated() {
                 assert_eq!(
@@ -469,6 +491,23 @@ mod tests {
             super::super::x86::speckle_3x3_row_pair_interior_avx2
                 as Speckle3x3RowPairInteriorKernel
         ));
+    }
+
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    #[test]
+    fn rvv_speckle_pair_matches_oracle() {
+        crate::accel::conform(
+            "eidos.frame.speckle_rows",
+            daedalus_accel::Backend::Rvv,
+            || {
+                if crate::rvv::available() {
+                    exercise_backend(
+                        super::super::rvv::speckle_3x3_row_pair_interior,
+                        super::super::rvv::U8_LANES,
+                    );
+                }
+            },
+        );
     }
 
     #[cfg(all(

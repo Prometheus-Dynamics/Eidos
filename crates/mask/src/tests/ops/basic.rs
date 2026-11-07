@@ -1747,3 +1747,23 @@ fn invert_rows_match_the_mask_rule_at_every_width_and_tail() {
         },
     );
 }
+
+/// Mask fills run eidos-frame's RVV fill rows where the core has V.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[test]
+fn rvv_mask_fill_runs_the_rvv_fill_rows() {
+    crate::accel::conform("eidos.mask.fill", daedalus_accel::Backend::Rvv, || {
+        mask_copy_fill_and_sparse_apply_support_roi_workflows();
+        for width in [1usize, 15, 16, 17, 33, 257, 1283] {
+            let mut row = vec![7u8; width + 3];
+            let backend = eidos_frame::fill_u8_row_with_backend(width, &mut row, 255);
+            assert_eq!(
+                backend == eidos_core::CvBackendKind::Rvv,
+                eidos_frame::rvv::available(),
+                "width {width}"
+            );
+            assert!(row[..width].iter().all(|&v| v == 255), "width {width}");
+            assert!(row[width..].iter().all(|&v| v == 7), "width {width}");
+        }
+    });
+}

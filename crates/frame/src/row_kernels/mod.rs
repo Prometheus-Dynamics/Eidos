@@ -14,16 +14,16 @@ pub use median::{
     median_5x5_u8_clamp_row_sorted_columns, median_7x7_u8_clamp_row,
 };
 
-#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon", feature = "rvv"))]
 mod speckle;
-#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon", feature = "rvv"))]
 pub use speckle::{
     Speckle3x3RowPairBackend, Speckle3x3RowPairInteriorKernel, Speckle3x3RowPairInteriorPlan,
 };
 
-#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon", feature = "rvv"))]
 mod median5_backend;
-#[cfg(any(feature = "simd", feature = "x86", feature = "neon"))]
+#[cfg(any(feature = "simd", feature = "x86", feature = "neon", feature = "rvv"))]
 pub use median5_backend::{
     Median5x5RowPairBackend, Median5x5RowPairKernel, Median5x5RowPairPlan,
     median_5x5_row_pair_scratch_bytes,
@@ -37,6 +37,9 @@ pub mod simd;
     any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
 ))]
 pub mod neon;
+
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+pub mod rvv;
 
 #[cfg(all(feature = "x86", any(target_arch = "x86", target_arch = "x86_64")))]
 pub mod x86;

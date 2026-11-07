@@ -9,7 +9,8 @@
         all(
             feature = "neon",
             any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
-        )
+        ),
+        all(feature = "rvv", target_arch = "riscv64")
     )),
     allow(dead_code, unused_imports)
 )]
@@ -50,6 +51,8 @@ pub enum Median5x5RowPairBackend {
     X86Sse2,
     X86Avx2,
     Neon,
+    /// RVV 1.0, when the running core has V.
+    Rvv,
     PortableSimd,
 }
 
@@ -99,6 +102,14 @@ impl Median5x5RowPairPlan {
             return Some(Self {
                 kernel: super::neon::median_5x5_row_pair,
                 backend: Median5x5RowPairBackend::Neon,
+            });
+        }
+
+        #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+        if width >= 16 && crate::rvv::available() {
+            return Some(Self {
+                kernel: super::rvv::median_5x5_row_pair,
+                backend: Median5x5RowPairBackend::Rvv,
             });
         }
 
@@ -630,6 +641,17 @@ mod tests {
             any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))
         )))]
         {
+            #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+            if crate::rvv::available() {
+                assert_eq!(
+                    Median5x5RowPairPlan::detect(16)
+                        .expect("RVV median plan")
+                        .backend(),
+                    Median5x5RowPairBackend::Rvv
+                );
+                return;
+            }
+
             #[cfg(feature = "simd")]
             if super::super::simd::is_hardware_accelerated() {
                 assert_eq!(
@@ -643,6 +665,23 @@ mod tests {
 
             assert!(Median5x5RowPairPlan::detect(16).is_none());
         }
+    }
+
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    #[test]
+    fn rvv_median5_pair_matches_oracle() {
+        crate::accel::conform(
+            "eidos.frame.median_rows",
+            daedalus_accel::Backend::Rvv,
+            || {
+                if crate::rvv::available() {
+                    exercise_backend(
+                        super::super::rvv::median_5x5_row_pair,
+                        super::super::rvv::U8_LANES,
+                    );
+                }
+            },
+        );
     }
 
     #[cfg(feature = "simd")]

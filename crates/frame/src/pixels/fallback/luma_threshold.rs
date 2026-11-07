@@ -154,6 +154,12 @@ pub fn threshold_luma_native_row_with_backend(
             return backend;
         }
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        if rvv::threshold_luma_native_row(level, &src[..len], &mut dst[..len]) {
+            return eidos_core::CvBackendKind::Rvv;
+        }
+    }
     #[cfg(feature = "simd")]
     let start = crate::row_kernels::simd::threshold_luma(level, &src[..len], &mut dst[..len]);
     #[cfg(not(feature = "simd"))]

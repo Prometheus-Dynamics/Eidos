@@ -196,6 +196,12 @@ pub fn downscale_2x2_u8_row_with_backend(
             return eidos_core::CvBackendKind::X86Ssse3;
         }
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        if rvv::downscale_2x2_u8_row(row0, row1, &mut dst[..len]) {
+            return eidos_core::CvBackendKind::Rvv;
+        }
+    }
     downscale_2x2_u8_row_scalar(row0, row1, &mut dst[..len]);
     eidos_core::CvBackendKind::Scalar
 }
@@ -473,6 +479,12 @@ pub(crate) fn source_over_packed4_row_with_backend(
             return Some(eidos_core::CvBackendKind::X86Ssse3);
         }
     }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        if rvv::source_over_packed4_row(width, src, dst) {
+            return Some(eidos_core::CvBackendKind::Rvv);
+        }
+    }
     #[cfg(feature = "simd")]
     {
         // The portable kernel writes whole groups of eight pixels; the scalar
@@ -521,6 +533,12 @@ pub(crate) fn additive_packed4_row_with_backend(
     {
         if x86::additive_packed4_row(width, src, dst) {
             return Some(eidos_core::CvBackendKind::X86Ssse3);
+        }
+    }
+    #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+    {
+        if rvv::additive_packed4_row(width, src, dst) {
+            return Some(eidos_core::CvBackendKind::Rvv);
         }
     }
     additive_packed4_row_scalar(width, src, dst);

@@ -143,109 +143,122 @@ fn median_3x3_matches_luma_oracle_for_every_declared_source_layout() {
 fn speckle_3x3_row_pairs_match_oracle_for_exact_formats_tails_strides_and_aliases() {
     crate::accel::conform_scalar(
         &["eidos.filter.denoise_speckles", "eidos.frame.speckle_rows"],
-        || {
-            for (format_index, format) in [
-                FixtureFormat::R8,
-                FixtureFormat::Grey,
-                FixtureFormat::Nv12,
-                FixtureFormat::Yuyv,
-            ]
-            .into_iter()
-            .enumerate()
-            {
-                let cases: &[(usize, usize)] = match format {
-                    FixtureFormat::R8 | FixtureFormat::Grey => &[
-                        (1, 1),
-                        (2, 1),
-                        (3, 2),
-                        (15, 3),
-                        (16, 4),
-                        (17, 5),
-                        (31, 6),
-                        (32, 7),
-                        (33, 8),
-                        (66, 1),
-                        (65, 9),
-                    ],
-                    FixtureFormat::Nv12 => &[(2, 2), (16, 2), (18, 4), (32, 6), (34, 8), (66, 10)],
-                    FixtureFormat::Yuyv => &[(2, 1), (16, 2), (18, 3), (32, 4), (34, 5), (66, 7)],
-                    _ => unreachable!("exact speckle source table"),
-                };
-                for (case_index, &(width, height)) in cases.iter().enumerate() {
-                    let src = FrameFixture::new(FixtureSize {
-                        width: width as u32,
-                        height: height as u32,
-                    })
-                    .format(format)
-                    .stride_padding(3 + case_index)
-                    .pattern(FixturePattern::DeterministicNoise {
-                        seed: 0x5E_3C_1E_u32.wrapping_add((format_index * 37 + case_index) as u32),
-                        low: 0,
-                        high: 255,
-                    })
-                    .build()
-                    .expect("speckle row-pair source");
-                    let source_before = src
-                        .planes()
-                        .into_iter()
-                        .map(|plane| plane.data().to_vec())
-                        .collect::<Vec<_>>();
-                    let luma = materialized_luma_bytes(&src);
+        speckle_3x3_row_pair_cases,
+    );
+}
 
-                    for (threshold_index, threshold) in [0, 1, 8, 127, 255].into_iter().enumerate()
-                    {
-                        let expected = speckle_3x3_clamp_oracle(&luma, width, height, threshold);
-                        for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {
-                            let stride_padding = 5 + (case_index + threshold_index) % 9;
-                            let mut dst = LumaFrame::from_frame_unchecked(
-                                FrameFixture::new(FixtureSize {
-                                    width: width as u32,
-                                    height: height as u32,
-                                })
-                                .format(output_format)
-                                .stride_padding(stride_padding)
-                                .build()
-                                .expect("speckle row-pair destination"),
-                            );
-                            let mut speckle = SpeckleDenoise::new(SpeckleDenoiseConfig {
-                                radius: 1,
-                                threshold,
-                                border: BorderMode::Clamp,
-                            });
-                            speckle
-                                .apply(FrameToFrameArgs {
-                                    src: &src,
-                                    dst: &mut dst,
-                                })
-                                .expect("speckle row-pair facade");
+/// The paired route on RVV (eidos-frame's RVV Speckle leaf), checked by the
+/// same cases; their backend assertion proves the leaf ran.
+#[cfg(all(feature = "rvv", target_arch = "riscv64"))]
+#[test]
+fn rvv_speckle_row_pairs_match_oracle() {
+    crate::accel::conform(
+        "eidos.filter.denoise_speckles",
+        daedalus_accel::Backend::Rvv,
+        speckle_3x3_row_pair_cases,
+    );
+}
 
-                            assert_eq!(
-                                visible_luma_bytes(dst.as_frame(), width, height),
-                                expected,
-                                "source {format:?}, destination {output_format:?}, \
-                         {width}x{height}, threshold {threshold}"
-                            );
-                            assert_luma_padding(dst.as_frame(), width, height, 0xA5);
-                            assert_eq!(
-                                src.planes()
-                                    .into_iter()
-                                    .map(|plane| plane.data().to_vec())
-                                    .collect::<Vec<_>>(),
-                                source_before,
-                                "source changed for {format:?}, {width}x{height}, threshold {threshold}"
-                            );
-                            assert_eq!(
-                                speckle.metrics().selected_backend,
-                                expected_speckle_3x3_backend(width, height, threshold),
-                                "backend metrics for source {format:?}, destination {output_format:?}, \
-                         {width}x{height}, threshold {threshold}"
-                            );
-                        }
-                    }
+fn speckle_3x3_row_pair_cases() {
+    for (format_index, format) in [
+        FixtureFormat::R8,
+        FixtureFormat::Grey,
+        FixtureFormat::Nv12,
+        FixtureFormat::Yuyv,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let cases: &[(usize, usize)] = match format {
+            FixtureFormat::R8 | FixtureFormat::Grey => &[
+                (1, 1),
+                (2, 1),
+                (3, 2),
+                (15, 3),
+                (16, 4),
+                (17, 5),
+                (31, 6),
+                (32, 7),
+                (33, 8),
+                (66, 1),
+                (65, 9),
+            ],
+            FixtureFormat::Nv12 => &[(2, 2), (16, 2), (18, 4), (32, 6), (34, 8), (66, 10)],
+            FixtureFormat::Yuyv => &[(2, 1), (16, 2), (18, 3), (32, 4), (34, 5), (66, 7)],
+            _ => unreachable!("exact speckle source table"),
+        };
+        for (case_index, &(width, height)) in cases.iter().enumerate() {
+            let src = FrameFixture::new(FixtureSize {
+                width: width as u32,
+                height: height as u32,
+            })
+            .format(format)
+            .stride_padding(3 + case_index)
+            .pattern(FixturePattern::DeterministicNoise {
+                seed: 0x5E_3C_1E_u32.wrapping_add((format_index * 37 + case_index) as u32),
+                low: 0,
+                high: 255,
+            })
+            .build()
+            .expect("speckle row-pair source");
+            let source_before = src
+                .planes()
+                .into_iter()
+                .map(|plane| plane.data().to_vec())
+                .collect::<Vec<_>>();
+            let luma = materialized_luma_bytes(&src);
+
+            for (threshold_index, threshold) in [0, 1, 8, 127, 255].into_iter().enumerate() {
+                let expected = speckle_3x3_clamp_oracle(&luma, width, height, threshold);
+                for output_format in [FixtureFormat::R8, FixtureFormat::Grey] {
+                    let stride_padding = 5 + (case_index + threshold_index) % 9;
+                    let mut dst = LumaFrame::from_frame_unchecked(
+                        FrameFixture::new(FixtureSize {
+                            width: width as u32,
+                            height: height as u32,
+                        })
+                        .format(output_format)
+                        .stride_padding(stride_padding)
+                        .build()
+                        .expect("speckle row-pair destination"),
+                    );
+                    let mut speckle = SpeckleDenoise::new(SpeckleDenoiseConfig {
+                        radius: 1,
+                        threshold,
+                        border: BorderMode::Clamp,
+                    });
+                    speckle
+                        .apply(FrameToFrameArgs {
+                            src: &src,
+                            dst: &mut dst,
+                        })
+                        .expect("speckle row-pair facade");
+
+                    assert_eq!(
+                        visible_luma_bytes(dst.as_frame(), width, height),
+                        expected,
+                        "source {format:?}, destination {output_format:?}, \
+                 {width}x{height}, threshold {threshold}"
+                    );
+                    assert_luma_padding(dst.as_frame(), width, height, 0xA5);
+                    assert_eq!(
+                        src.planes()
+                            .into_iter()
+                            .map(|plane| plane.data().to_vec())
+                            .collect::<Vec<_>>(),
+                        source_before,
+                        "source changed for {format:?}, {width}x{height}, threshold {threshold}"
+                    );
+                    assert_eq!(
+                        speckle.metrics().selected_backend,
+                        expected_speckle_3x3_backend(width, height, threshold),
+                        "backend metrics for source {format:?}, destination {output_format:?}, \
+                 {width}x{height}, threshold {threshold}"
+                    );
                 }
             }
-        },
-    );
+        }
+    }
 }
 
 #[test]
@@ -1430,6 +1443,7 @@ fn expected_speckle_3x3_backend(width: usize, height: usize, threshold: u8) -> C
             Speckle3x3RowPairBackend::X86Sse2 => CvBackendKind::X86Sse2,
             Speckle3x3RowPairBackend::X86Avx2 => CvBackendKind::X86Avx2,
             Speckle3x3RowPairBackend::Neon => eidos_frame::NEON_BACKEND,
+            Speckle3x3RowPairBackend::Rvv => CvBackendKind::Rvv,
             Speckle3x3RowPairBackend::PortableSimd => CvBackendKind::PortableSimd,
         };
     }
