@@ -271,6 +271,7 @@ fn main() -> Result<(), BoxError> {
             let slot = parts.get(node).copied().unwrap_or(Part::Io) as usize;
             handlers[slot] += metrics.handler_duration.as_secs_f64() * 1e3;
         }
+        host.recycle_telemetry(telemetry);
         let map = map_timing
             .as_ref()
             .and_then(|p| p.get_ref::<MapTiming>())
