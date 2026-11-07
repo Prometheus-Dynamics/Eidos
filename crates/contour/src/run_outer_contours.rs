@@ -48,16 +48,15 @@ pub(crate) struct RunComponentGate {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct RunBounds {
-    min_x: u32,
-    max_x: u32,
+    min_x: u16,
+    max_x: u16,
     min_y: u32,
     max_y: u32,
-    /// Runs of the component, and pairs of 8-adjacent runs in neighbouring
-    /// rows: the component's union of closed pixel squares is homotopic to
-    /// that run graph (runs of one row never touch, and runs two rows apart
-    /// never meet), so it encloses `links - runs + 1` holes.
-    runs: u32,
-    links: u32,
+    /// Pairs of 8-adjacent runs in neighbouring rows less runs of the
+    /// component: the component's union of closed pixel squares is
+    /// homotopic to that run graph (runs of one row never touch, and runs
+    /// two rows apart never meet), so it encloses `excess + 1` holes.
+    excess: i32,
 }
 
 impl RunBounds {
@@ -66,38 +65,46 @@ impl RunBounds {
         self.max_x = self.max_x.max(other.max_x);
         self.min_y = self.min_y.min(other.min_y);
         self.max_y = self.max_y.max(other.max_y);
-        self.runs += other.runs;
-        self.links += other.links;
+        self.excess += other.excess;
     }
 
     fn has_hole(&self) -> bool {
-        self.links >= self.runs
+        self.excess >= 0
+    }
+
+    /// The bounding box width and height.
+    #[inline(always)]
+    fn size(&self) -> (u32, u32) {
+        (
+            u32::from(self.max_x)
+                .wrapping_sub(u32::from(self.min_x))
+                .wrapping_add(1),
+            self.max_y.wrapping_sub(self.min_y).wrapping_add(1),
+        )
     }
 
     /// The box of a run on row `y`, a set of its own.
     #[inline(always)]
     fn of_run(run: RowRun, y: usize) -> Self {
         Self {
-            min_x: u32::from(run.start_x),
-            max_x: u32::from(run.end_x) - 1,
+            min_x: run.start_x,
+            max_x: run.end_x - 1,
             min_y: y as u32,
             max_y: y as u32,
-            runs: 1,
-            links: 0,
+            excess: -1,
         }
     }
 
     /// These bounds with a run on row `y` (the set's last row so far)
-    /// joined to them by one link.
+    /// joined to them by `links` links.
     #[inline(always)]
-    fn with_run(&self, run: RowRun, y: usize) -> Self {
+    fn with_run(&self, run: RowRun, y: usize, links: usize) -> Self {
         Self {
-            min_x: self.min_x.min(u32::from(run.start_x)),
-            max_x: self.max_x.max(u32::from(run.end_x) - 1),
+            min_x: self.min_x.min(run.start_x),
+            max_x: self.max_x.max(run.end_x - 1),
             min_y: self.min_y,
             max_y: y as u32,
-            runs: self.runs + 1,
-            links: self.links + 1,
+            excess: self.excess + links as i32 - 1,
         }
     }
 }
@@ -107,10 +114,15 @@ impl RunBounds {
 /// contour.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct RunOuterContourScratch {
+    /// Per run, the set it joined (a set index, not a run index); the set
+    /// may since have merged into a lower one.
+    label: Vec<u32>,
+    /// Per set, in the order the sets started (so in scan order of their
+    /// first runs): the set it merged into, or itself while it is a root.
     parent: Vec<u32>,
+    /// Per set: its bounds while it is a root.
     bounds: Vec<RunBounds>,
-    /// Every run that started a set in the last join.
-    roots: Vec<u32>,
+    /// Per set: the gate passed.
     keep: Vec<bool>,
     /// The runs of the traced components, as `(run index, row)` in scan
     /// order: the first `kept_runs` entries are this call's.
@@ -128,18 +140,18 @@ pub(crate) struct RunOuterContourScratch {
 /// was reset for the image, and the counts so far.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SliceTrace {
-    /// Roots of sets not yet closed, oldest first.
+    /// Root sets not yet closed, oldest first.
     open: Vec<u32>,
-    /// `roots` entries already moved to `open`.
+    /// Sets already moved to `open`.
     roots_seen: usize,
-    /// Per run index: the run is the root of a kept set closed in this call.
+    /// Per set: the root of a kept set closed in this call.
     closing: Vec<bool>,
     planes_ready: bool,
     report: RunOuterContourReport,
 }
 
-/// Rows `0..rows` of the current image are joined, and `root_count` runs
-/// started a set; `ns` is the join time so far.
+/// Rows `0..rows` of the current image are joined, and `root_count` sets
+/// were started; `ns` is the join time so far.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct JoinCursor {
     pub(crate) rows: usize,
@@ -191,9 +203,9 @@ pub(crate) fn join_run_rows(
     }
     let clock = PhaseClock::start();
     let RunOuterContourScratch {
+        label,
         parent,
         bounds,
-        roots,
         join,
         ..
     } = scratch;
@@ -203,9 +215,9 @@ pub(crate) fn join_run_rows(
         offsets,
         join.rows..rows_done,
         join.root_count,
+        label,
         parent,
         bounds,
-        roots,
     );
     join.rows = rows_done;
     let mut ns = 0;
@@ -245,9 +257,9 @@ where
     join_run_rows(runs, rows_done, scratch);
     let rows_done = scratch.join.rows;
     let RunOuterContourScratch {
+        label,
         parent,
         bounds,
-        roots,
         kept,
         planes,
         contour,
@@ -263,14 +275,14 @@ where
     let all_runs = runs.runs();
     let offsets = runs.row_offsets();
     let run_count = offsets[rows_done];
-    if slice.closing.len() < run_count {
-        slice.closing.resize(run_count, false);
+    if slice.closing.len() < join.root_count {
+        slice.closing.resize(join.root_count, false);
     }
     // New sets join the open list; sets merged away leave it, and sets
     // without a run on the last finished row close.
     slice
         .open
-        .extend_from_slice(&roots[slice.roots_seen..join.root_count]);
+        .extend(slice.roots_seen as u32..join.root_count as u32);
     slice.roots_seen = join.root_count;
     let last_row = (rows_done - 1) as u32;
     let finished = rows_done == height;
@@ -285,10 +297,7 @@ where
         if !finished && bounds.max_y >= last_row {
             return true;
         }
-        let (box_width, box_height) = (
-            bounds.max_x.wrapping_sub(bounds.min_x).wrapping_add(1),
-            bounds.max_y.wrapping_sub(bounds.min_y).wrapping_add(1),
-        );
+        let (box_width, box_height) = bounds.size();
         let solid_too_large =
             (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
         let traced = (box_width.max(box_height) >= gate.min_side)
@@ -316,7 +325,7 @@ where
     let mut kept_runs = 0usize;
     for y in first_row as usize..rows_done {
         for index in offsets[y]..offsets[y + 1] {
-            let root = find_root(parent, index as u32);
+            let root = find_root(parent, label[index]);
             kept[kept_runs] = (index as u32, y as u32);
             kept_runs += usize::from(closing[root as usize]);
         }
@@ -361,7 +370,7 @@ where
     }
     clock.lap(&mut report.substage_ns.trace);
     for &(index, _) in kept {
-        let root = find_root(parent, index);
+        let root = find_root(parent, label[index as usize]);
         closing[root as usize] = false;
     }
     *report
@@ -369,9 +378,9 @@ where
 
 impl RunOuterContourScratch {
     pub(crate) fn capacity_bytes(&self) -> usize {
-        self.parent.capacity() * size_of::<u32>()
+        self.label.capacity() * size_of::<u32>()
+            + self.parent.capacity() * size_of::<u32>()
             + self.bounds.capacity() * size_of::<RunBounds>()
-            + self.roots.capacity() * size_of::<u32>()
             + self.keep.capacity()
             + self.kept.capacity() * size_of::<(u32, u32)>()
             + self.planes.foreground.capacity()
@@ -460,9 +469,9 @@ where
     }
 
     let RunOuterContourScratch {
+        label,
         parent,
         bounds,
-        roots,
         keep,
         kept,
         planes,
@@ -470,35 +479,40 @@ where
         ..
     } = scratch;
     let mut clock = PhaseClock::start();
-    let root_count = join_all_components(all_runs, offsets, height, parent, bounds, roots);
+    let root_count = join_all_components(all_runs, offsets, height, label, parent, bounds);
     clock.lap(&mut report.substage_ns.join);
     let run_count = all_runs.len();
-    if keep.len() < run_count {
-        keep.resize(run_count, false);
+    if keep.len() < root_count {
+        keep.resize(root_count, false);
     }
-    // Every run that started a set, roots or not, with the gate evaluated
-    // without a branch: which of them are still roots follows the image, so
-    // a branch on it mispredicts often. A merged set's `bounds` entry is
-    // stale but always a valid box, and its `keep` entry is never read.
+    // Every set, root or not, with the gate evaluated without a branch:
+    // which of them are still roots follows the image, so a branch on it
+    // mispredicts often. A merged set's `bounds` entry is stale but always
+    // a valid box, and its `keep` is false. Sets merge into lower ones, so
+    // in order each set's parent already points at its root when the set
+    // is reached, and one step points the set there too.
     let (mut components, mut kept_components) = (0usize, 0usize);
-    for &start in &roots[..root_count] {
-        let index = start as usize;
-        let bounds = bounds[index];
-        let root = parent[index] == start;
-        let (box_width, box_height) = (
-            bounds.max_x.wrapping_sub(bounds.min_x).wrapping_add(1),
-            bounds.max_y.wrapping_sub(bounds.min_y).wrapping_add(1),
-        );
-        let solid_too_large =
-            (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
-        let traced = root
-            & (box_width.max(box_height) >= gate.min_side)
-            & (box_width >= gate.min_width)
-            & (box_height >= gate.min_height)
-            & !(solid_too_large & !bounds.has_hole());
-        keep[index] = traced;
-        components += usize::from(root);
-        kept_components += usize::from(traced);
+    {
+        let parent = &mut parent[..root_count];
+        let bounds = &bounds[..root_count];
+        let keep = &mut keep[..root_count];
+        for set in 0..root_count {
+            let bounds = bounds[set];
+            let up = parent[set];
+            let root = up == set as u32;
+            parent[set] = parent[up as usize];
+            let (box_width, box_height) = bounds.size();
+            let solid_too_large =
+                (gate.solid_max_side > 0) & (box_width.max(box_height) >= gate.solid_max_side);
+            let traced = root
+                & (box_width.max(box_height) >= gate.min_side)
+                & (box_width >= gate.min_width)
+                & (box_height >= gate.min_height)
+                & !(solid_too_large & !bounds.has_hole());
+            keep[set] = traced;
+            components += usize::from(root);
+            kept_components += usize::from(traced);
+        }
     }
     report.components = components;
     report.kept_components = kept_components;
@@ -509,21 +523,20 @@ where
 
     // The kept components' runs, in scan order, gathered without a branch
     // (every run is written, the count moves only for kept ones), so the
-    // paint and trace loops below visit only them. Parents point to lower
-    // indices, so in scan order each run's parent already points at its
-    // root when the run is reached, and one step points the run there too.
+    // paint and trace loops below visit only them. Every set now points at
+    // its root.
     if kept.len() < run_count {
         kept.resize(run_count, (0, 0));
     }
     let mut kept_runs = 0usize;
     {
-        let parent = &mut parent[..run_count];
-        let keep = &keep[..run_count];
+        let label = &label[..run_count];
+        let parent = &parent[..root_count];
+        let keep = &keep[..root_count];
         let kept = &mut kept[..run_count];
         for y in 0..height {
             for index in offsets[y]..offsets[y + 1] {
-                let root = parent[parent[index] as usize];
-                parent[index] = root;
+                let root = parent[label[index] as usize];
                 kept[kept_runs] = (index as u32, y as u32);
                 kept_runs += usize::from(keep[root as usize]);
             }
@@ -583,11 +596,11 @@ fn join_all_components(
     runs: &[RowRun],
     offsets: &[usize],
     height: usize,
+    label: &mut Vec<u32>,
     parent: &mut Vec<u32>,
     bounds: &mut Vec<RunBounds>,
-    roots: &mut Vec<u32>,
 ) -> usize {
-    for buffer in [&mut *parent, &mut *roots] {
+    for buffer in [&mut *label, &mut *parent] {
         if buffer.len() < runs.len() {
             buffer.resize(runs.len(), 0);
         }
@@ -595,9 +608,9 @@ fn join_all_components(
     if bounds.len() < runs.len() {
         bounds.resize(runs.len(), RunBounds::default());
     }
+    let label = &mut label[..runs.len()];
     let parent = &mut parent[..runs.len()];
     let bounds = &mut bounds[..runs.len()];
-    let roots = &mut roots[..runs.len()];
     let mut root_count = 0usize;
     for y in 0..height {
         let (above_start, above_end) = if y == 0 {
@@ -613,10 +626,10 @@ fn join_all_components(
             }
             let mut above = first_above;
             if above < above_end && runs[above].start_x <= run.end_x {
-                let mut root = find_root(parent, above as u32);
+                let mut root = find_root(parent, label[above]);
                 above += 1;
                 while above < above_end && runs[above].start_x <= run.end_x {
-                    let other = find_root(parent, above as u32);
+                    let other = find_root(parent, label[above]);
                     if other != root {
                         let (low, high) = (root.min(other), root.max(other));
                         parent[high as usize] = low;
@@ -626,14 +639,13 @@ fn join_all_components(
                     }
                     above += 1;
                 }
-                parent[current] = root;
+                label[current] = root;
                 let entry = &mut bounds[root as usize];
-                *entry = entry.with_run(run, y);
-                entry.links += (above - first_above - 1) as u32;
+                *entry = entry.with_run(run, y, above - first_above);
             } else {
-                parent[current] = current as u32;
-                bounds[current] = RunBounds::of_run(run, y);
-                roots[root_count] = current as u32;
+                label[current] = root_count as u32;
+                parent[root_count] = root_count as u32;
+                bounds[root_count] = RunBounds::of_run(run, y);
                 root_count += 1;
             }
         }
@@ -642,34 +654,37 @@ fn join_all_components(
 }
 
 /// Union-find over runs with 8-connectivity: a run joins every run of the
-/// row above that overlaps `[start - 1, end + 1)`. The root of a set is its
-/// lowest run index, its component's first run in scan order. Each root's
-/// [`RunBounds`] are kept up to date as runs join and sets merge. Every run
-/// that started a set is written to `roots` after the `root_count` written
-/// by earlier calls, and the new count returned (the sets still rooted
-/// there at the end are the components). Joins rows `rows`: the rows above
-/// them were joined by earlier calls, so a frame can be joined as its rows
-/// arrive.
+/// row above that overlaps `[start - 1, end + 1)`. The sets are numbered in
+/// the order they start, so in scan order of their first runs, and the
+/// root of a merged set is its lowest number, its component's first run in
+/// scan order. `label` gives each run's set, `parent` each set's parent,
+/// and each root's [`RunBounds`] are kept up to date as runs join and sets
+/// merge; all three are indexed by set number except `label`, so the
+/// per-set entries stay dense however many runs there are. Sets started by
+/// earlier calls are numbered `0..root_count`, and the new count is
+/// returned (the sets still roots at the end are the components). Joins
+/// rows `rows`: the rows above them were joined by earlier calls, so a
+/// frame can be joined as its rows arrive.
 ///
 /// A run that touches no run above starts its own set; one that does takes
 /// the first touching run's root, merges the other touching runs' sets into
 /// it, and adds its box to the root's once. Roots are found with
 /// [`find_root`], which reads at most two links in the common case.
 ///
-/// `parent`, `bounds` and `roots` are only written where they are read
+/// `label`, `parent` and `bounds` are only written where they are read
 /// later, so they are grown, never cleared. Parents always point to lower
-/// indices, so one pass in index order (the caller's gather) points every
-/// run at its root.
+/// set numbers, so one pass in order (the caller's gate) points every set
+/// at its root.
 fn join_components(
     runs: &[RowRun],
     offsets: &[usize],
     rows: core::ops::Range<usize>,
     mut root_count: usize,
+    label: &mut Vec<u32>,
     parent: &mut Vec<u32>,
     bounds: &mut Vec<RunBounds>,
-    roots: &mut Vec<u32>,
 ) -> usize {
-    for buffer in [&mut *parent, &mut *roots] {
+    for buffer in [&mut *label, &mut *parent] {
         if buffer.len() < runs.len() {
             buffer.resize(runs.len(), 0);
         }
@@ -677,9 +692,9 @@ fn join_components(
     if bounds.len() < runs.len() {
         bounds.resize(runs.len(), RunBounds::default());
     }
+    let label = &mut label[..runs.len()];
     let parent = &mut parent[..runs.len()];
     let bounds = &mut bounds[..runs.len()];
-    let roots = &mut roots[..runs.len()];
     for y in rows {
         let (above_start, above_end) = if y == 0 {
             (0, 0)
@@ -694,10 +709,10 @@ fn join_components(
             }
             let mut above = first_above;
             if above < above_end && runs[above].start_x <= run.end_x {
-                let mut root = find_root(parent, above as u32);
+                let mut root = find_root(parent, label[above]);
                 above += 1;
                 while above < above_end && runs[above].start_x <= run.end_x {
-                    let other = find_root(parent, above as u32);
+                    let other = find_root(parent, label[above]);
                     if other != root {
                         let (low, high) = (root.min(other), root.max(other));
                         parent[high as usize] = low;
@@ -707,14 +722,13 @@ fn join_components(
                     }
                     above += 1;
                 }
-                parent[current] = root;
+                label[current] = root;
                 let entry = &mut bounds[root as usize];
-                *entry = entry.with_run(run, y);
-                entry.links += (above - first_above - 1) as u32;
+                *entry = entry.with_run(run, y, above - first_above);
             } else {
-                parent[current] = current as u32;
-                bounds[current] = RunBounds::of_run(run, y);
-                roots[root_count] = current as u32;
+                label[current] = root_count as u32;
+                parent[root_count] = root_count as u32;
+                bounds[root_count] = RunBounds::of_run(run, y);
                 root_count += 1;
             }
         }

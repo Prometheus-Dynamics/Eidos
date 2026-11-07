@@ -2857,6 +2857,33 @@ Raw files:
 - scores: `x86.json`, `x86-4k.json`, `cm5.json`, `cm5-4k.json` and `synth4k.json`, with
   `$S = /mnt/nvme-wd/eidos-session`.
 
+### Quad stage join, round 1: dense set numbers for the run join (2026-11-07)
+
+Landed: the run quad tracer's union-find runs over set numbers in start order. Each run
+keeps the number of the set it joined. Parents, bounds and gate flags are per set and dense.
+The bounds shrink from 24 to 16 bytes (u16 x extent, links less runs as one count). The gate
+walks the sets in order and points each at its root, and the gather no longer writes
+per-run parents. Same sets, roots, bounds and trace order: detections byte-identical on
+locus 3840/1920, Kannala-Brandt, the 1080p corpus and the recording (tracked).
+
+Measured:
+- x86 instructions a frame: 3840 -2.64M (-1.5%), 1920 -0.68M, KB -0.54M, corpus -0.23M,
+  recording -55k; branch misses at 3840 -3.8%.
+- CM5 Raze #2 (dev.936, CPU 3, 6 alternating rounds, control = base rebuilt): locus 3840
+  p50 14.508 -> 14.058 ms (paired median -0.45, 6/6 below 0; control within +-0.4), mean
+  18.21 -> 17.63; locus 1920 3.909 -> 3.859; KB 1920 5.462 -> 5.432. The board gains more
+  than the instruction count suggests: the smaller working set misses cache less.
+
+Lost (all byte-identical, all dropped):
+- A branchless attach (a new run takes its own root through the same path): +5.2M
+  instructions a 3840 frame, no fewer branch misses.
+- Each set taking its root's keep flag in the gate, so the gather reads one array less:
+  +0.6M instructions a frame.
+- Clearing only the painted words after the trace instead of resetting the planes: +4.2M
+  instructions a 3840 frame, since about 40% of the runs pass the gate.
+- Not tried: fusing the join into the threshold's row loop. It needs a row hook in every
+  threshold route and the join state carried between the staged mask and quad nodes.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness
