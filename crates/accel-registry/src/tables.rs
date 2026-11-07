@@ -12256,7 +12256,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::implemented(
         "eidos.aruco.aruco_decode",
         Backend::Neon64,
-        "crates/aruco/src/detect/luma_plane/neon.rs",
+        "crates/aruco/src/detect/corner_refine/neon.rs",
         "eidos_aruco::detect::luma_plane::neon::neon_grids_match_scalar_exactly",
     ),
     Kernel::missing(
@@ -12662,6 +12662,10 @@ pub(crate) static KERNELS: &[Kernel] = &[
 ];
 
 pub(crate) static EXEMPT: &[Exempt] = &[
+    Exempt {
+        path: "crates/aruco/src/detect/luma_plane/neon.rs",
+        reason: "dispatch or helper code of aruco.decode; its kernels are registered under the family's ops",
+    },
     Exempt {
         path: "crates/contour/src/analysis/geometry/armv7.rs",
         reason: "dispatch or helper code of contour.analysis; its kernels are registered under the family's ops",
