@@ -2917,6 +2917,7 @@ impl LiveMapper {
     /// A mapper for `config` and `camera`. Nothing is read or allocated per
     /// frame beyond the map's growth.
     pub fn new(config: MapperConfig, camera_setup: CameraSetup) -> Self {
+        let (step_rad, step_m) = config.placement_step();
         let calibration = camera_setup.calibration();
         let rig = Rig::new(vec![RigCamera::new(calibration, se3_identity())]);
         let camera = rig.camera(0).copied().expect("the rig has one camera");
@@ -3044,10 +3045,7 @@ impl LiveMapper {
                 tag_cov: BTreeMap::new(),
                 tag_excess: BTreeMap::new(),
                 walk: [[0.0; 6]; 6],
-                step_cov: placement_step_covariance(
-                    config.placement_step_rad,
-                    config.placement_step_m,
-                ),
+                step_cov: placement_step_covariance(step_rad, step_m),
                 ba_ms: Vec::new(),
                 map_runs: Vec::new(),
                 rig_fit: None,

@@ -2038,6 +2038,32 @@ published 0.272 / 0.690 px was read the old way.
 
 Survey of public sets: see "Public datasets with corner truth". Nothing was downloaded.
 Kept.
+### Recall 5: the replay's placement step and the mapper gate reference (2026-11-06)
+
+`live_map_replay` has set the chain's placement step to 0 since ca6a2701 (`--placement-step-m`,
+`--placement-step-rad`, default 0). At the time that turned off only the reported walk covariance.
+The Daedalus node pins the mapper's defaults (2 mm, 0.6 mrad per frame). The replay now keeps the
+mapper's default, and a step that is not positive and finite means the default (0 included), since
+the tag refit's motion links (Recall 6) are weighted by it and a zero step would give them infinite
+weight.
+
+Re-baseline: mapper gate v2 (10 seeds, nulls N1-N3) on the base at the default step (DB), against
+the walk-0 reference RCB.
+
+| Cell | RCB (walk 0, before the reach fix) | DB (default step) |
+| --- | ---: | ---: |
+| all | 1.782 | 1.767 |
+| off400 | 2.769 | 2.784 |
+| off1200 | 2.101 | 2.070 |
+| t300 | 7.08 | 7.68 |
+| synth | 0.682 | 0.642 |
+
+DB's numbers are the reach fix's (Recall 3). The live, refined and point outputs are byte-identical
+to the walk-0 runs (six runs diffed), and only the tags' reported `placement_covariance` changes.
+In the live mapper the placement covariance feeds only reported covariances (the tags' and the
+alignment's).
+So the walk-0 gates stand, and DB is the reference from here, recorded alongside RCB. Fixed G at the
+default step (DGF) and the dearly arm (DDe) are the references for the link gate.
 
 ### 4K, round 1: corpus, range sweep and a rendered sequence at 3840x2160 (2026-11-06)
 

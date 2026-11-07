@@ -135,14 +135,35 @@ pub struct MapperConfig {
     /// placed at frame `f` carries the walk up to `f` as its placement
     /// covariance (see [`TagRecord::covariance`]). The step is a right
     /// perturbation of the frame's camera pose, so it enters the walk through
-    /// that pose's adjoint. 0 leaves the tag's fit alone. A dead-reckoning
-    /// model: the mapper cannot see its own drift.
+    /// that pose's adjoint. A dead-reckoning model: the mapper cannot see its
+    /// own drift. A step that is not positive and finite (0 included) means
+    /// [`DEFAULT_PLACEMENT_STEP_RAD`]: a chain never has zero drift (see
+    /// [`MapperConfig::placement_step`]).
     pub placement_step_rad: f64,
     /// The same per-frame step in metres (translation), in the camera frame.
+    /// A step that is not positive and finite means
+    /// [`DEFAULT_PLACEMENT_STEP_M`].
     pub placement_step_m: f64,
 }
 
 impl MapperConfig {
+    /// The per-frame placement step the mapper uses, radians then metres:
+    /// [`Self::placement_step_rad`] and [`Self::placement_step_m`], each
+    /// replaced by its default when it is not positive and finite.
+    pub fn placement_step(&self) -> (f64, f64) {
+        let or_default = |value: f64, default: f64| {
+            if value.is_finite() && value > 0.0 {
+                value
+            } else {
+                default
+            }
+        };
+        (
+            or_default(self.placement_step_rad, DEFAULT_PLACEMENT_STEP_RAD),
+            or_default(self.placement_step_m, DEFAULT_PLACEMENT_STEP_M),
+        )
+    }
+
     /// The simple path: tags of `tag_size_m`, `width x height` frames, the
     /// default tracker, no known layout.
     pub fn new(tag_size_m: f64, width: usize, height: usize) -> Self {
@@ -166,7 +187,8 @@ impl MapperConfig {
 /// mrad. Chosen on the test video: the step under which the two late tags
 /// (placed at frames 960 and 1141, 13.6-15.3 cm off) are covered at 1.5-1.8
 /// sigma, without making the early tags or the multi-tag NEES wildly
-/// conservative (see the CHANGELOG for the table). The poses do not depend on it.
+/// conservative (see the CHANGELOG for the table). The poses depend on it
+/// through the placement covariances (the tags' weights and gates).
 pub const DEFAULT_PLACEMENT_STEP_M: f64 = 0.002;
 /// See [`DEFAULT_PLACEMENT_STEP_M`].
 pub const DEFAULT_PLACEMENT_STEP_RAD: f64 = 0.0006;
@@ -1616,5 +1638,20 @@ mod tests {
         for (p, want) in each.poses().iter().zip(&held) {
             assert_eq!(p.pose, *want);
         }
+    }
+
+    #[test]
+    fn a_placement_step_that_is_not_positive_means_the_default() {
+        let mut config = MapperConfig::new(0.1, 64, 48);
+        let default = (DEFAULT_PLACEMENT_STEP_RAD, DEFAULT_PLACEMENT_STEP_M);
+        assert_eq!(config.placement_step(), default);
+        for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+            config.placement_step_rad = bad;
+            config.placement_step_m = bad;
+            assert_eq!(config.placement_step(), default);
+        }
+        config.placement_step_rad = 0.001;
+        config.placement_step_m = 0.003;
+        assert_eq!(config.placement_step(), (0.001, 0.003));
     }
 }
