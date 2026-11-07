@@ -11030,8 +11030,8 @@ pub(crate) static KERNELS: &[Kernel] = &[
     Kernel::missing(
         "eidos.features.response_box_sums",
         Backend::Neon32,
-        Status::Impossible(
-            "ARMv7 NEON has no f64 lanes; the box sums widen to f64 and run an f64 chain (VFP computes one double a step)",
+        Status::Gap(
+            "a VFP f64 asm kernel (vcvt.f64.f32 widening, vsub.f64 differences, the vadd.f64 running chain in the scalar order: bit-identical by construction, kept selectable and timed against the compiled scalar); NEON i64 integer sums are not exact here (the f32 products are no multiples of one step and span ~2^-60 to 2^-3)",
         ),
     ),
     Kernel::implemented(

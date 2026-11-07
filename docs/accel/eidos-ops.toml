@@ -726,9 +726,12 @@ impossible_ext.rvv.zbb = "Zbb adds scalar bit counts and scans (cpop, ctz, clz),
 # and 5.36 M (largest passing index in lanes).
 neon_compiler.response_box_sums = { symbol = "response::row_sums3", source = "crates/features/src/response/mod.rs" }
 neon_compiler.response_reach_scan = { symbol = "response::min_eigen_reach", source = "crates/features/src/response/mod.rs" }
-# ARMv7 NEON has no double-precision lanes (VFP's f64 is one value a step), and the box sums are
-# f64 throughout: the widened entering-minus-leaving differences and the running chain.
-impossible_ops.response_box_sums.armv7 = "ARMv7 NEON has no f64 lanes; the box sums widen to f64 and run an f64 chain (VFP computes one double a step)"
+# ARMv7 NEON has no f64 lanes, but that is no physical bar (VFP computes f64, and NEON has i64
+# lanes). Exact integer sums do not reproduce the scalar sums: the products are f32 roundings of
+# dx * dx, dx * dy, dy * dy with dx, dy f32 combinations of integers and scale 1/3060 (no power of
+# two), so they are no multiples of one step, and they span about 2^-60 (cancelling dy) to 2^-3,
+# past 64 bits of fixed point; the scalar running chain also rounds in f64 each step.
+plan_ops.response_box_sums.armv7 = "a VFP f64 asm kernel (vcvt.f64.f32 widening, vsub.f64 differences, the vadd.f64 running chain in the scalar order: bit-identical by construction, kept selectable and timed against the compiled scalar); NEON i64 integer sums are not exact here (the f32 products are no multiples of one step and span ~2^-60 to 2^-3)"
 # The reach scan is f32, but ARMv7 NEON flushes subnormals to zero, and its sums and differences
 # can come out subnormal (a 3x3 sum of products ~2^-98, cancelling cross products, a tiny
 # `level`), where a flushed `p`, `q`, `b * b` or `p * q` would flip a lane's flag.
