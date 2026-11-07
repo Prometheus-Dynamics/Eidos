@@ -304,6 +304,112 @@ fn bounded_region_corners_match_the_whole_rectangles() {
     });
 }
 
+/// The bound's pre-filter against the whole rectangle's exact map, on
+/// adversarial images: random noise, flat (0 and 255), saturated blocks and
+/// stripes, and a ramp; at thresholds equal to exact responses (a corner
+/// must exceed its threshold strictly), just below them, and at zero; over
+/// rectangles inside, across and on every image border. Same corners, same
+/// responses, same order.
+#[test]
+fn bounded_region_matches_the_exact_map_on_adversarial_images() {
+    let (w, h) = (97, 73);
+    let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+    let mut next = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    let images: Vec<Vec<u8>> = vec![
+        (0..w * h).map(|_| next() as u8).collect(),
+        vec![0; w * h],
+        vec![255; w * h],
+        (0..w * h)
+            .map(|i| {
+                if ((i % w) / 5 + (i / w) / 5) % 2 == 0 {
+                    0
+                } else {
+                    255
+                }
+            })
+            .collect(),
+        (0..w * h)
+            .map(|i| if (i % w) % 2 == 0 { 0 } else { 255 })
+            .collect(),
+        (0..w * h)
+            .map(|i| {
+                if (i / w) % 3 == 0 {
+                    255
+                } else {
+                    (next() % 4) as u8 + 250
+                }
+            })
+            .collect(),
+        (0..w * h).map(|i| ((i % w) * 2 + (i / w)) as u8).collect(),
+        scene(w, h, 5),
+    ];
+    let rects = [
+        (0, 0, w, h),
+        (0, 0, 32, 32),
+        (32, 0, 64, 32),
+        (64, 32, 97, 73),
+        (0, 41, 40, 73),
+        (10, 10, 13, 12),
+        (90, 0, 97, 73),
+        (1, 1, 2, 2),
+    ];
+    let mut gftt = GoodFeatures::new(GoodFeaturesConfig {
+        max_corners: 0,
+        quality_level: 1e-9,
+        min_distance: 0.0,
+        ..GoodFeaturesConfig::default()
+    });
+    let mut compared = 0;
+    for img in &images {
+        let image = BorrowedLuma::tight_grey(img, w, h).unwrap();
+        let mut map = Vec::new();
+        response_map(
+            image,
+            3,
+            CornerMeasure::MinEigenValue,
+            &mut ResponseScratch::default(),
+            Route::best(),
+            &mut map,
+        )
+        .unwrap();
+        let mut values: Vec<f32> = map.iter().copied().filter(|v| *v > 0.0).collect();
+        values.sort_unstable_by(f32::total_cmp);
+        let mut thresholds = vec![0.0f32, -1.0];
+        for k in [
+            0,
+            values.len() / 4,
+            values.len() / 2,
+            values.len().saturating_sub(1),
+        ] {
+            if let Some(&v) = values.get(k) {
+                thresholds.extend([v, f32::from_bits(v.to_bits() - 1), v * 0.999]);
+            }
+        }
+        for &threshold in &thresholds {
+            for rect in rects {
+                let (mut bounded, mut whole) = (Vec::new(), Vec::new());
+                gftt.detect_region_with(image, rect, threshold, true, &mut bounded)
+                    .unwrap();
+                gftt.detect_region_with(image, rect, threshold, false, &mut whole)
+                    .unwrap();
+                let key = |k: &KeyPoint| (k.x.to_bits(), k.y.to_bits(), k.response.to_bits());
+                assert_eq!(
+                    bounded.iter().map(key).collect::<Vec<_>>(),
+                    whole.iter().map(key).collect::<Vec<_>>(),
+                    "{rect:?} at {threshold}"
+                );
+                compared += whole.len();
+            }
+        }
+    }
+    assert!(compared > 1000, "{compared}");
+}
+
 /// `cornerSubPix` against OpenCV for both windows (`data/subpix.txt`), and
 /// `getRectSubPix` patches.
 #[test]

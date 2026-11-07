@@ -22,8 +22,8 @@ use alloc::vec::Vec;
 use eidos_frame::BorrowedLuma;
 
 use crate::response::{
-    CornerMeasure, ReachScratch, ResponseScratch, min_eigen_map, min_eigen_reach, response_map,
-    response_map_rows, validate_block_size,
+    CornerMeasure, ReachScratch, ResponseScratch, min_eigen_peaks, response_map, response_map_rows,
+    validate_block_size,
 };
 use crate::route::Route;
 use crate::{EidosResult, KeyPoint};
@@ -296,34 +296,32 @@ impl GoodFeatures {
         // a response is the full rectangle's up to three pixels in from a
         // cut edge, and the 3x3 peak test reads one past the corner.
         let bounded_path = bounded && block == 3 && measure == CornerMeasure::MinEigenValue;
-        let (last_x, last_y, mw, mh) = if bounded_path {
-            let window = (cx0 - sx0, cy0 - sy0, cx1 - sx0, cy1 - sy0);
-            match min_eigen_reach(sub, window, threshold, &mut scratch.reach, Route::best()) {
-                None => return Ok(()),
-                Some((rx, ry)) => (sx0 + rx, sy0 + ry, (rx + 4).min(sw), (ry + 4).min(sh)),
-            }
-        } else {
-            (cx1 - 1, cy1 - 1, sw, sh)
-        };
         if bounded_path {
-            min_eigen_map(
+            let window = (cx0 - sx0, cy0 - sy0, cx1 - sx0, cy1 - sy0);
+            min_eigen_peaks(
                 sub,
-                (mw, mh),
+                window,
+                threshold,
                 &mut scratch.reach,
-                &mut scratch.response,
                 Route::best(),
-                &mut scratch.region_map,
+                |x, y, value| {
+                    let mut keypoint =
+                        KeyPoint::new((sx0 + x) as f32, (sy0 + y) as f32, block as f32);
+                    keypoint.response = value;
+                    out.push(keypoint);
+                },
             );
-        } else {
-            response_map(
-                sub,
-                block,
-                measure,
-                &mut scratch.response,
-                Route::best(),
-                &mut scratch.region_map,
-            )?;
+            return Ok(());
         }
+        let (last_x, last_y, mw) = (cx1 - 1, cy1 - 1, sw);
+        response_map(
+            sub,
+            block,
+            measure,
+            &mut scratch.response,
+            Route::best(),
+            &mut scratch.region_map,
+        )?;
         let map = &scratch.region_map;
         for y in cy0..=last_y {
             let sy = y - sy0;

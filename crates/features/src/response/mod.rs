@@ -77,6 +77,9 @@ pub(crate) struct ReachScratch {
     column: [Vec<f32>; 3],
     /// One row's bounds.
     bound: Vec<f32>,
+    /// [`min_eigen_peaks`]' responses around its window, row-major
+    /// (`-inf` where the bound rules a pixel out).
+    values: Vec<f32>,
 }
 
 impl ReachScratch {
@@ -127,6 +130,9 @@ const REACH_ABSOLUTE: f32 = 1.0 / 1_073_741_824.0;
 /// [`response_map`] (whose values at these pixels are its own `f64` sums,
 /// which a conservative margin covers), so every pixel right of the column
 /// or below the row has a response of at most `threshold` there.
+// The RVV reach kernel's reference (its conformance test); the region
+// search itself now runs `min_eigen_peaks`.
+#[allow(dead_code)]
 pub(crate) fn min_eigen_reach(
     image: BorrowedLuma<'_>,
     window: (usize, usize, usize, usize),
@@ -224,10 +230,7 @@ pub(crate) fn min_eigen_reach(
             let a = (xx.0[i] + xx.1[i]) + xx.2[i];
             let b = (xy.0[i] + xy.1[i]) + xy.2[i];
             let c = (yy.0[i] + yy.1[i]) + yy.2[i];
-            let t = level - (a + c) * REACH_TRACE;
-            let (p, q) = (a - t, c - t);
-            let pass = (p > 0.0) & (q > 0.0) & (p * q * (1.0 + REACH_TRACE) >= b * b);
-            out[i] = f32::from(u8::from(pass));
+            out[i] = f32::from(u8::from(reach_pass(a, b, c, level)));
         }
         if let Some(last) = bound[..n].iter().rposition(|&v| v != 0.0) {
             let column = x0 + last;
@@ -237,37 +240,152 @@ pub(crate) fn min_eigen_reach(
     reach
 }
 
-/// The minimum-eigenvalue map (block size 3) of the first `width` columns
-/// and `height` rows of `image`, the image [`min_eigen_reach`] last
-/// bounded, from the products it kept (computing the rows it did not
-/// need). Every value up to three pixels in from the cut right and bottom
-/// edges is the cut image's [`response_map`] value (those depend only on
-/// products of columns and rows inside the cut, which are the same
-/// whether the cut or the whole image is the one reflected at its edge).
-pub(crate) fn min_eigen_map(
+/// Whether the response of a pixel with `f32` box sums `a`, `b`, `c` can
+/// exceed `level + REACH_ABSOLUTE` (see [`min_eigen_reach`]).
+#[inline(always)]
+fn reach_pass(a: f32, b: f32, c: f32, level: f32) -> bool {
+    let t = level - (a + c) * REACH_TRACE;
+    let (p, q) = (a - t, c - t);
+    (p > 0.0) & (q > 0.0) & (p * q * (1.0 + REACH_TRACE) >= b * b)
+}
+
+/// The 3x3 local maxima of the minimum-eigenvalue map (block size 3) of
+/// `image` inside `window` (`(x0, y0, x1, y1)`, ends exclusive, one pixel in
+/// from every border) whose response exceeds `threshold`, in row-major
+/// order, as `emit(x, y, response)`: the pixels [`response_map`] and a 3x3
+/// peak test find, with its values.
+///
+/// Only the pixels the [`min_eigen_reach`] bound lets through get their
+/// exact response, the rest being at most `threshold` there: a pixel above
+/// the threshold is a peak exactly when no such pixel around it is larger,
+/// since every pixel the bound rules out is below it. The exact response
+/// is the box sum of the nine products in `f64`, as `response_map`'s
+/// running sums: every product is an `f32` of magnitude at most 1/9 and
+/// (when not zero) at least the squared derivative scale, so all are
+/// multiples of `2^-47` below 1 and every sum of them is exact in `f64`,
+/// whatever its order. Pixels on the image border (whose bound would read
+/// reflected sums) always get the exact response.
+pub(crate) fn min_eigen_peaks(
     image: BorrowedLuma<'_>,
-    (width, height): (usize, usize),
-    reach: &mut ReachScratch,
-    scratch: &mut ResponseScratch,
+    window: (usize, usize, usize, usize),
+    threshold: f32,
+    scratch: &mut ReachScratch,
     route: Route,
-    out: &mut Vec<f32>,
-) -> CvBackendKind {
-    let stride = image.width();
-    let products = |y: usize, out: [&mut [f32]; 3]| {
-        reach.products(image, y, route);
-        for (c, out) in out.into_iter().enumerate() {
-            out.copy_from_slice(&reach.cov[c][y * stride..][..width]);
+    mut emit: impl FnMut(usize, usize, f32),
+) {
+    let (width, height) = (image.width(), image.height());
+    let (x0, y0, x1, y1) = window;
+    debug_assert!(x0 >= 1 && y0 >= 1 && x1 < width && y1 < height);
+    if x0 >= x1 || y0 >= y1 {
+        return;
+    }
+    for row in scratch.cov.iter_mut() {
+        row.resize(width * height, 0.0);
+    }
+    scratch.done.clear();
+    scratch.done.resize(height, false);
+    // The window and the ring of pixels around it the peak test reads.
+    let (rx0, ry0, rx1, ry1) = (x0 - 1, y0 - 1, x1 + 1, y1 + 1);
+    let rw = rx1 - rx0;
+    // Products of every row a ring pixel's box reads.
+    for y in ry0 as isize - 1..=ry1 as isize {
+        scratch.products(image, reflect101(y, height), route);
+    }
+    for row in scratch.column.iter_mut() {
+        row.resize(width, 0.0);
+    }
+    scratch.bound.resize(width, 0.0);
+    scratch.values.clear();
+    scratch.values.resize(rw * (ry1 - ry0), f32::NEG_INFINITY);
+    let level = threshold - REACH_ABSOLUTE;
+    let ReachScratch {
+        cov,
+        column,
+        bound,
+        values,
+        ..
+    } = &mut *scratch;
+    let exact = |x: usize, y: usize| {
+        let mut sums = [0.0f64; 3];
+        for dy in -1..=1isize {
+            let r = reflect101(y as isize + dy, height) * width;
+            for dx in -1..=1isize {
+                let k = r + reflect101(x as isize + dx, width);
+                for (sum, c) in sums.iter_mut().zip(cov.iter()) {
+                    *sum += f64::from(c[k]);
+                }
+            }
         }
+        respond(
+            sums[0] as f32,
+            sums[1] as f32,
+            sums[2] as f32,
+            CornerMeasure::MinEigenValue,
+        )
     };
-    response_rows(
-        (width, height),
-        3,
-        CornerMeasure::MinEigenValue,
-        scratch,
-        route,
-        out,
-        products,
-    )
+    // The interior columns of the ring, where the bound reads no reflected
+    // sum.
+    let (bx0, bx1) = (rx0.max(1), rx1.min(width - 1));
+    for y in ry0..ry1 {
+        let out = &mut values[(y - ry0) * rw..][..rw];
+        if y == 0 || y + 1 == height {
+            for (i, value) in out.iter_mut().enumerate() {
+                *value = exact(rx0 + i, y);
+            }
+            continue;
+        }
+        // Vertical sums of the columns `bx0 - 1 ..= bx1`, at 0 ..= n + 1.
+        let n = bx1 - bx0;
+        for c in 0..3 {
+            let col = &mut column[c][..n + 2];
+            let at = |r: usize| &cov[c][r * width + bx0 - 1..][..n + 2];
+            let (a, m, b) = (at(y - 1), at(y), at(y + 1));
+            for i in 0..n + 2 {
+                col[i] = (a[i] + m[i]) + b[i];
+            }
+        }
+        let [xx, xy, yy] = [0, 1, 2].map(|c| {
+            let v = &column[c][..];
+            (&v[..n], &v[1..][..n], &v[2..][..n])
+        });
+        let marks = &mut bound[..n];
+        for i in 0..n {
+            let a = (xx.0[i] + xx.1[i]) + xx.2[i];
+            let b = (xy.0[i] + xy.1[i]) + xy.2[i];
+            let c = (yy.0[i] + yy.1[i]) + yy.2[i];
+            marks[i] = f32::from(u8::from(reach_pass(a, b, c, level)));
+        }
+        for (i, &mark) in marks.iter().enumerate() {
+            if mark != 0.0 {
+                out[bx0 + i - rx0] = exact(bx0 + i, y);
+            }
+        }
+        // Ring pixels on the left or right image border.
+        if rx0 == 0 {
+            out[0] = exact(0, y);
+        }
+        if rx1 == width {
+            out[rw - 1] = exact(width - 1, y);
+        }
+    }
+    for y in y0..y1 {
+        let r = y - ry0;
+        for x in x0..x1 {
+            let c = x - rx0;
+            let value = values[r * rw + c];
+            if value <= threshold {
+                continue;
+            }
+            let is_max = (r - 1..=r + 1).all(|rr| {
+                values[rr * rw + c - 1..=rr * rw + c + 1]
+                    .iter()
+                    .all(|&v| v <= value)
+            });
+            if is_max {
+                emit(x, y, value);
+            }
+        }
+    }
 }
 
 /// The derivative scale of [`response_map`] for `block_size`.
