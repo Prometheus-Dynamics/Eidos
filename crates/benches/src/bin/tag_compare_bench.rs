@@ -9,7 +9,9 @@
 //! detector call; the level's share is written separately.
 //!
 //! The detector is the tracked detector node's default
-//! (`eidos_daedalus::aruco::TrackedDetectConfig::default()`, tag36h11):
+//! (`eidos_daedalus::aruco::TrackedDetectConfig::default()`), reading tag36h11
+//! unless `--dictionary` names another dictionary by its config name
+//! (`aruco_mip_36h12`, `aruco_6x6_250`, ...; `apriltag_36h11` is the default):
 //!
 //! - `--mode full`: every frame is a single image (`apply_still_into`: full
 //!   search and the coarse pass on the same frame, no tracks carried over);
@@ -21,7 +23,7 @@
 //! ```text
 //! tag_compare_bench --raw RAW --width W --height H --mode full|search|tracked
 //!     [--frames N] [--warmup N] [--companion on|off] [--fine-start B]
-//!     --jsonl OUT.jsonl --ms-csv OUT.csv
+//!     [--dictionary NAME] --jsonl OUT.jsonl --ms-csv OUT.csv
 //! ```
 //!
 //! `--companion on` builds the half-size level before the timer starts and
@@ -79,16 +81,19 @@ struct Args {
     jsonl: PathBuf,
     ms_csv: PathBuf,
     fine_start: usize,
+    dictionary: Dictionary,
 }
 
 const USAGE: &str = "tag_compare_bench --raw RAW --width W --height H --mode full|search|tracked \
-[--frames N] [--warmup N] [--companion on|off] [--fine-start B] --jsonl OUT.jsonl --ms-csv OUT.csv";
+[--frames N] [--warmup N] [--companion on|off] [--fine-start B] [--dictionary NAME] \
+--jsonl OUT.jsonl --ms-csv OUT.csv";
 
 fn parse_args() -> BoxResult<Args> {
     let (mut raw, mut width, mut height, mut mode) = (None, None, None, None);
     let (mut frames, mut warmup, mut jsonl, mut ms_csv) = (None, 0, None, None);
     let mut companion = false;
     let mut fine_start = 0;
+    let mut dictionary = Dictionary::AprilTag36h11;
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
         let mut value = || iter.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -118,6 +123,11 @@ fn parse_args() -> BoxResult<Args> {
             "--jsonl" => jsonl = Some(PathBuf::from(value()?)),
             "--ms-csv" => ms_csv = Some(PathBuf::from(value()?)),
             "--fine-start" => fine_start = value()?.parse()?,
+            "--dictionary" => {
+                let name = value()?;
+                dictionary = serde_json::from_value(serde_json::Value::String(name.clone()))
+                    .map_err(|_| format!("--dictionary: unknown dictionary {name}"))?;
+            }
             "--help" | "-h" => {
                 println!("{USAGE}");
                 std::process::exit(0);
@@ -137,12 +147,13 @@ fn parse_args() -> BoxResult<Args> {
         jsonl: jsonl.ok_or_else(|| missing("--jsonl"))?,
         ms_csv: ms_csv.ok_or_else(|| missing("--ms-csv"))?,
         fine_start,
+        dictionary,
     })
 }
 
-fn detector() -> TrackedTagDetector {
+fn detector(dictionary: Dictionary) -> TrackedTagDetector {
     TrackedDetectConfig {
-        dictionary: Dictionary::AprilTag36h11,
+        dictionary,
         ..TrackedDetectConfig::default()
     }
     .detector()
@@ -214,7 +225,7 @@ fn main() -> BoxResult<()> {
         level_pool: BufferPool::lazy(0, 2),
         format: MediaFormat::new(FourCc::GREY, resolution, ColorSpace::Unknown),
         width: args.width,
-        detector: detector(),
+        detector: detector(args.dictionary),
         out: TrackedTagOutput::default(),
         mode: args.mode,
         companion: args.companion,

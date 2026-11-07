@@ -665,7 +665,7 @@ The survey was done for the gaps above. Downloads wait for approval; locus-tag-b
 | Dataset | License | Size | Corner truth | Use here |
 | --- | --- | --- | --- | --- |
 | locus-tag-bench (huggingface.co/datasets/NoeFontana/locus-tag-bench) | MIT | about 850 synthetic images, 640x480 to 3840x2160 | rendered from the scene, pixel-corner coordinates | downloaded (9 subsets) and run: section "locus-tag-bench" |
-| FlyingArUco v2 (zenodo.org/records/14053985) | CC BY 4.0; backgrounds are MS COCO (Flickr licenses) | 12.2 GB (base 278 MB) | synthetic, probably exact | base downloaded, not run: ArUco dictionaries only (no 36h11); blur, noise and contrast variants |
+| FlyingArUco v2 (zenodo.org/records/14053985) | CC BY 4.0; backgrounds are MS COCO (Flickr licenses) | 12.2 GB (base 278 MB) | synthetic, probably exact | base downloaded and run (ARUCO_MIP_36h12, Eidos only): section "FlyingArUco v2" |
 | TUM-VI calib-cam (cvg.cit.tum.de/data/datasets/vi-dataset) | CC BY 4.0 (not checked on TUM's own page) | about 12 GB | board geometry plus calibration only | real fisheye distortion at 1024x1024, few small or steep tags |
 | Shadow-ArUco (zenodo.org/record/10791293) | CC BY 4.0 | 8652 frames, 800x600 | no: detector labels | lighting only |
 | TopoTag, DeepTag (herohuyongtao.github.io) | not stated | 247 GB, 104 GB | no corner labels | recall under blur and noise only |
@@ -798,12 +798,90 @@ Raw files:
 - desktop: `results/locus-x86/`, `results/locus-x86.json`;
 - board: `results/locus-raze2-v2/`, `results/locus-raze2-v2.json`.
 
-FlyingArUco v2 (base archive, 278 MB, CC BY 4.0) was downloaded too, but not run.
-- Its markers are ArUco dictionary markers, which NAPA cannot read, so it can only give
-  Eidos numbers.
-- `tag_compare_bench` reads 36h11 only; running it needs a dictionary flag.
-- Its backgrounds are MS COCO images, which keep their own Flickr licenses, so it is not
-  redistributable either.
+## FlyingArUco v2 (public, synthetic truth; desktop dumps, Eidos only)
+
+FlyingArUco v2 (zenodo.org/records/14053985) is by Berral-Soler, Muñoz-Salinas,
+Medina-Carnicer and Marín-Jiménez. It goes with "DeepArUco++", Image and Vision Computing
+105313 (2024). The base archive is 278 MB: 2500 JPEGs at 640x360, each with a JSON of marker
+ids and corners. Markers are composited over MS COCO 2017 photos, with untagged squares as
+distractors.
+
+**License caveat.** The dataset is CC BY 4.0, but the COCO backgrounds keep their own
+per-image Flickr licenses, and some are non-commercial. So it is not redistributable, and
+it is not in this repo. The archive and its checksums sit outside the repo, and nothing in
+it is run. `gate_flyingaruco.sh` reads the extracted directory from a path and skips when
+it is absent.
+
+Checked before scoring:
+- **Dictionary: ARUCO_MIP_36h12.** That is the ArUco library's 250-marker 6x6 dictionary;
+  the truth ids run 0-249. On 200 frames, OpenCV's ArUco detector with
+  `DICT_ARUCO_MIP_36h12` agrees with 894 of 1004 truth markers. Every OpenCV `DICT_*` at
+  4x4-7x7 and AprilTag 36h11 agrees with none. Eidos runs it with
+  `tag_compare_bench --dictionary aruco_mip_36h12`. NAPA and the AprilTag runners cannot
+  read it, so the numbers are Eidos's, with OpenCV (outside the repo) as a reference.
+- **Corner convention:** against the raw truth, Eidos and OpenCV (both pixel-centre) sit at
+  (-0.25, -0.25) px on all 2500 frames. `prep_flyingaruco.py` shifts the truth by -0.25 px.
+  After that, both mean offsets are under 0.005 px.
+- **Corner order:** the truth corners run anticlockwise in image coordinates. `score.py`
+  takes the best of the 8 orders.
+
+Accuracy (12970 tags in view, sides 7-142 px, Eidos at dev fb37e3e8):
+
+| Detector | Found | Wrong IDs | False positives | Worst corner median / p95 px | All found from |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Eidos full | 8768 (67.6%) | 695 | 2266 | 0.598 / 1.217 | 140 px |
+| OpenCV ArUco, `cornerSubPix` (reference) | 11631 (89.7%) | 63 | 2199 | 0.662 / 2.066 | 142 px |
+
+Found by side, Eidos against OpenCV:
+
+| Side px | Tags | Eidos | OpenCV |
+| --- | ---: | ---: | ---: |
+| 10-19 | 3756 | 36% | 83% |
+| 20-29 | 3391 | 74% | 93% |
+| 30-39 | 2064 | 82% | 95% |
+| 40-59 | 1964 | 84% | 93% |
+| 60-99 | 1228 | 88% | 92% |
+| 100+ | 549 | 84% | 84% |
+
+What the misses and errors are:
+- **Wrong IDs and false positives come from the 7-bit correction allowance.**
+  - MIP_36h12's minimum distance is 12. Eidos applies OpenCV's 60% of the table's 12 bits,
+    so up to 7 corrected bits.
+  - At 7 bits, about 15% of random 36-bit patterns lie within reach of one of the 1000
+    rotated codewords. So a quad on background texture decodes often: deck chairs and
+    pillow folds read as ids 240, 32, 94, 159 and 101 in frames 1 and 7.
+  - The wrong IDs are such misreads (652 distinct pairs, almost none repeated), not a
+    dictionary mapping error.
+- **The correction-allowance experiment.** This is a local trial, not landed.
+
+  | Bits | Found | Wrong IDs | False positives | Worst corner p95 px |
+  | ---: | ---: | ---: | ---: | ---: |
+  | 7 | 8768 | 695 | 2266 | 1.217 |
+  | 6 | 8442 | 135 | 541 | 1.141 |
+  | 5 | 8064 | 28 | 150 | 1.047 |
+  | 4 | 7663 | 5 | 81 | 0.970 |
+
+  OpenCV at 7 bits has 63 wrong IDs, so Eidos's extra decode paths (the weak-decode
+  retry, the perspective retry) are where the misreads get in. tag36h11 corrects 0 bits
+  here, which is why the 36h11 sets have no wrong IDs.
+- **The small-tag recall gap.** At 10-29 px Eidos finds 54% of tags, against OpenCV's 88%.
+  That is 2383 of the 2863 tags between them. The perimeter gate is not the cause:
+  at 640 wide it admits sides from 6 px.
+- **Clear large tags Eidos misses (293 of 40 px or more that OpenCV finds):**
+  - grey margins and grey "white" bits on a gradient: frame 11 ids 3 and 70, frame 24 id
+    109, frame 37 id 176;
+  - dark low-contrast tags: frame 10 id 78;
+  - steep views: frame 56 id 21.
+
+  Frame numbers are `truth.jsonl`'s; its `name` is the COCO image id.
+
+The gate: `gate_flyingaruco.sh` holds Eidos full to at least 8740 found, at most 700 wrong
+IDs and 2280 false positives, and corners at most 0.61 / 1.24 px. These are today's values,
+which a decode fix should beat. It skips when the dataset is absent.
+
+Raw files:
+- inputs: `inputs/flyingaruco/flyingaruco-640x360/`;
+- Eidos: `results/flyingaruco-x86/`, `results/flyingaruco-x86.json`.
 
 ## NAPA's published claims
 
@@ -2383,6 +2461,23 @@ Board note: Raze #1 was being reimaged, so the timing is from Raze #2, whose ima
 
 Lost: nothing landed in the detector. The AprilGrid bridging went to a fix lane. FlyingArUco
 is not run: it needs a dictionary flag on `tag_compare_bench`, and NAPA cannot read ArUco.
+
+### Datasets, round 3: FlyingArUco v2, Eidos only (2026-11-07)
+
+New: `tag_compare_bench --dictionary NAME`, where `apriltag_36h11` is the default and its
+detections are byte-identical to before. Also new: `prep_flyingaruco.py` and
+`gate_flyingaruco.sh`. Section "FlyingArUco v2" has the tables.
+
+Measured:
+- The markers are ARUCO_MIP_36h12, found by decoding the truth quads.
+- The truth sits +0.25 px off pixel-centre coordinates.
+- Eidos finds 67.6% of tags, against OpenCV's 89.7%. Most of the gap is 10-29 px tags.
+- Eidos reads 695 wrong IDs, against OpenCV's 63. Both have about 2200 false positives,
+  because 7 corrected bits of 36 lets random texture decode. At 5 bits Eidos keeps 92% of
+  its found tags with 28 wrong IDs and 150 false positives.
+
+Lost: nothing landed in the detector. The correction allowance and the small-tag recall go
+to the decode and recall lanes.
 
 ## Notes
 
