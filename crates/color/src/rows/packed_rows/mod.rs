@@ -26,6 +26,7 @@ pub(crate) use opencv_space_rows::{
 mod pixel_vector;
 mod stats_vector;
 mod vector_pixels;
+mod xyz_vector;
 mod ycbcr_vector;
 pub(crate) use channel_order::PackedChannelOrderPlan;
 use channel_order::{PackedColorConversionPlan, PackedConversionMode, rgba_offsets};

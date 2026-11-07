@@ -239,9 +239,9 @@ wired_ops.luv_to_rgb = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "en
 wired_ops.measure_color_percentiles = [["crates/color/src/ops/stats/mod.rs", "calculate_full_percentiles(args)"]]
 wired_ops.rgb_to_hls = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "rgb_to_encoded_hls"]]
 wired_ops.rgb_to_luv = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "rgb_to_encoded_luv"]]
-wired_ops.rgb_to_xyz = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "rgb_to_xyz8"]]
-wired_ops.xyz_to_rgb = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "xyz8_to_rgb"]]
-wired_ops.yuv_to_rgb = [["crates/color/src/ops/yuv/mod.rs", "convert_yuv(args)"]]
+wired_ops.rgb_to_xyz = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "rgb_to_xyz8"], ["crates/color/src/rows/packed_rows/opencv_space_rows.rs", "Xyz3x3("]]
+wired_ops.xyz_to_rgb = [["crates/color/src/ops/colorspace/opencv_spaces.rs", "xyz8_to_rgb"], ["crates/color/src/rows/packed_rows/opencv_space_rows.rs", "Xyz3x3("]]
+wired_ops.yuv_to_rgb = [["crates/color/src/ops/yuv/mod.rs", "convert_yuv(args)"], ["crates/color/src/ops/yuv/mod.rs", "vector::yuv_row("]]
 
 [[family]]
 id = "filter.blur"
@@ -1122,7 +1122,11 @@ x86 = ["color/src/rows/packed_rows/lab_vector.rs::vector_lab_covers_every_24_bit
 scalar = ["color/src/tests/opencv_spaces/mod.rs::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level"]
 
 [op_tests."eidos.color.rgb_to_xyz"]
+armv7 = ["color/src/rows/packed_rows/xyz_vector.rs::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout"]
+neon = ["color/src/rows/packed_rows/xyz_vector.rs::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout"]
+rvv = ["color/src/rows/packed_rows/xyz_vector.rs::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout"]
 scalar = ["color/src/tests/opencv_spaces/mod.rs::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level"]
+x86 = ["color/src/rows/packed_rows/xyz_vector.rs::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout"]
 
 [op_tests."eidos.color.rgb_to_ycbcr"]
 armv7 = ["color/src/rows/packed_rows/ycbcr_vector.rs::vector_ycbcr_covers_every_rgb_value"]
@@ -1137,7 +1141,11 @@ rvv = ["color/src/rows/packed_rows/pixel_vector.rs::vector_luma_rows_match_the_s
 x86 = ["color/src/rows/packed_rows/pixel_vector.rs::vector_luma_rows_match_the_scalar_formulas_for_every_layout_and_tail", "color/src/rows/packed_rows/pixel_vector.rs::vector_yuyv_luma_mask_matches_the_strided_scalar_row_at_every_tail"]
 
 [op_tests."eidos.color.xyz_to_rgb"]
+armv7 = ["color/src/rows/packed_rows/xyz_vector.rs::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout"]
+neon = ["color/src/rows/packed_rows/xyz_vector.rs::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout"]
+rvv = ["color/src/rows/packed_rows/xyz_vector.rs::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout"]
 scalar = ["color/src/tests/opencv_spaces/mod.rs::hls_and_xyz_match_opencv_exactly_and_luv_within_a_level"]
+x86 = ["color/src/rows/packed_rows/xyz_vector.rs::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout"]
 
 [op_tests."eidos.color.ycbcr_to_rgb"]
 armv7 = ["color/src/rows/packed_rows/ycbcr_vector.rs::vector_ycbcr_covers_every_rgb_value"]
@@ -1146,7 +1154,11 @@ rvv = ["color/src/rows/packed_rows/ycbcr_vector.rs::vector_ycbcr_covers_every_rg
 x86 = ["color/src/rows/packed_rows/ycbcr_vector.rs::vector_ycbcr_covers_every_rgb_value"]
 
 [op_tests."eidos.color.yuv_to_rgb"]
+armv7 = ["color/src/ops/yuv/vector.rs::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width"]
+neon = ["color/src/ops/yuv/vector.rs::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width"]
+rvv = ["color/src/ops/yuv/vector.rs::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width"]
 scalar = ["color/src/tests/opencv_spaces/mod.rs::every_matrix_range_and_layout_matches_the_reference"]
+x86 = ["color/src/ops/yuv/vector.rs::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width"]
 
 [op_tests."eidos.contour.approximate_douglas_peucker"]
 armv7 = ["contour/src/analysis/baseline/geometry_metrics/armv7.rs::farthest_scan_matches_strict_scan"]

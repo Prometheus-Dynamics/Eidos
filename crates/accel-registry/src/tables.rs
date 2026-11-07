@@ -33,11 +33,11 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.color.lab_to_rgb", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/rows/packed_rows/mod.rs", "vector_pixels::map_rgb_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.color.rgb_to_luv", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/colorspace/opencv_spaces.rs", "rgb_to_encoded_luv")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.color.luv_to_rgb", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/colorspace/opencv_spaces.rs", "encoded_luv_to_rgb(p.r, p.g, p.b)")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
-    Op::new("eidos.color.rgb_to_xyz", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/colorspace/opencv_spaces.rs", "rgb_to_xyz8")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
-    Op::new("eidos.color.xyz_to_rgb", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/colorspace/opencv_spaces.rs", "xyz8_to_rgb")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
+    Op::new("eidos.color.rgb_to_xyz", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/colorspace/opencv_spaces.rs", "rgb_to_xyz8"), CallSite::new("crates/color/src/rows/packed_rows/opencv_space_rows.rs", "Xyz3x3(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
+    Op::new("eidos.color.xyz_to_rgb", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/colorspace/opencv_spaces.rs", "xyz8_to_rgb"), CallSite::new("crates/color/src/rows/packed_rows/opencv_space_rows.rs", "Xyz3x3(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.color.rgb_to_ycbcr", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/rows/packed_rows/mod.rs", "vector_pixels::map_rgb_row"), CallSite::new("crates/color/src/rows/packed_rows/mod.rs", "vector_pixels::map_rgb_rows")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.color.ycbcr_to_rgb", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/rows/packed_rows/mod.rs", "vector_pixels::map_rgb_row"), CallSite::new("crates/color/src/rows/packed_rows/mod.rs", "vector_pixels::map_rgb_rows")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
-    Op::new("eidos.color.yuv_to_rgb", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/yuv/mod.rs", "convert_yuv(args)")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
+    Op::new("eidos.color.yuv_to_rgb", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/yuv/mod.rs", "convert_yuv(args)"), CallSite::new("crates/color/src/ops/yuv/mod.rs", "vector::yuv_row(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.color.threshold_color", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/mask/mod.rs", "rows::luma_lanes"), CallSite::new("crates/color/src/rows/mask_rows/mod.rs", "packed_rows::hsv_range_mask_on_lanes")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.color.merge_masks", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/merge_masks/mod.rs", "merge_tight_planes("), CallSite::new("crates/color/src/ops/merge_masks/mod.rs", "rows::lane_backend")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
     Op::new("eidos.color.histogram_color", "packed colour conversions, channel order, alpha, Bayer, luma", "crates/color/src/ops/mod.rs").wired_at(&[CallSite::new("crates/color/src/ops/histogram/mod.rs", "calculate_color_histogram(args")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::I8mm]), (Backend::X86Avx2, &[Ext::Avx512bw, Ext::Avx512vnni]), (Backend::X86Avx2, &[Ext::Avx512bw])]),
@@ -1108,7 +1108,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
         Backend::PortableSimd,
         "crates/color/src/ops/baseline/bayer_bilinear/vector.rs",
-        "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
+        "eidos_color::ops::yuv::vector::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width",
     ),
     Kernel::implemented(
         "eidos.color.bayer_demosaic_bilinear_3x3_to_rgb",
@@ -1162,7 +1162,7 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos.color.bayer_demosaic_to_rgb",
         Backend::PortableSimd,
         "crates/color/src/ops/baseline/bayer_bilinear/vector.rs",
-        "eidos_color::rows::packed_rows::adjust_vector::affine_rows_match_the_scalar_form_for_every_byte_and_tail",
+        "eidos_color::ops::yuv::vector::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width",
     ),
     Kernel::implemented(
         "eidos.color.bayer_demosaic_to_rgb",
@@ -1809,35 +1809,40 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_xyz",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_xyz",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_xyz",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_xyz",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_xyz",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.rgb_to_xyz",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
     Kernel::missing(
         "eidos.color.rgb_to_xyz",
@@ -1857,35 +1862,40 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "PiSP linearising LUT, colour correction matrix and cube-root LUT in chained back-end passes (CM5); RGA colour conversion has only the fixed BT matrices, so RK35xx cannot do an arbitrary 3x3 or cube root; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: styx-pisp",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.xyz_to_rgb",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.xyz_to_rgb",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
     Kernel::missing(
         "eidos.color.xyz_to_rgb",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.xyz_to_rgb",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.xyz_to_rgb",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.xyz_to_rgb",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::rows::packed_rows::xyz_vector::vector_xyz_rows_match_the_scalar_rule_for_every_value_and_layout",
     ),
     Kernel::missing(
         "eidos.color.xyz_to_rgb",
@@ -2013,35 +2023,40 @@ pub(crate) static KERNELS: &[Kernel] = &[
             "RGA BT.601 and BT.709 colour conversion between RGB and YUV (RK35xx); PiSP colour space conversion (CM5); K230D Image 2D NV12, I420 and packed RGB conversion; K230D 2.5D GPU cells: daedalus-vglite (Daedalus 5a1404c); Image 2D (AI2D) cells: owner Daedalus, design pending; a PiSP GREY input is an NV12-sized buffer (1.5x the luma plane, chroma unread); owner: daedalus-rga, styx-pisp, daedalus-k230",
         ),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.yuv_to_rgb",
         Backend::X86Avx2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::ops::yuv::vector::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.yuv_to_rgb",
         Backend::X86Sse2,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::ops::yuv::vector::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width",
     ),
     Kernel::missing(
         "eidos.color.yuv_to_rgb",
         Backend::PortableSimd,
         Status::Gap("no portable-SIMD kernel"),
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.yuv_to_rgb",
         Backend::Neon64,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::ops::yuv::vector::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.yuv_to_rgb",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::ops::yuv::vector::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.color.yuv_to_rgb",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/color/src/rows/packed_rows/channel_order.rs",
+        "eidos_color::ops::yuv::vector::vector_yuv_rows_match_the_scalar_rule_for_every_value_layout_and_width",
     ),
     Kernel::missing(
         "eidos.color.yuv_to_rgb",

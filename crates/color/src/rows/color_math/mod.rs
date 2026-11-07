@@ -6,8 +6,8 @@ use eidos_core::sync::OnceLock;
 mod lab_lane_tests;
 mod opencv_spaces;
 pub(crate) use opencv_spaces::{
-    encoded_hls_to_rgb, encoded_luv_to_rgb, rgb_to_encoded_hls, rgb_to_encoded_luv, rgb_to_xyz8,
-    xyz8_to_rgb,
+    RGB_TO_XYZ_FIXED, XYZ_TO_RGB_FIXED, encoded_hls_to_rgb, encoded_luv_to_rgb, rgb_to_encoded_hls,
+    rgb_to_encoded_luv, rgb_to_xyz8, xyz8_to_rgb,
 };
 
 pub fn rgb_to_hsv(r: u8, g: u8, b: u8) -> (f32, f32, f32) {

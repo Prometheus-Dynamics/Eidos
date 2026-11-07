@@ -7,8 +7,8 @@ cell on one axis.
 | Axis | covered | missing | untelemetered | inapplicable |
 | --- | ---: | ---: | ---: | ---: |
 | portable-simd | 1092 | 397 | 0 | 459 |
-| x86 | 1384 | 381 | 0 | 183 |
-| neon | 1314 | 453 | 0 | 181 |
+| x86 | 1480 | 285 | 0 | 183 |
+| neon | 1410 | 357 | 0 | 181 |
 | rayon | 1692 | 25 | 0 | 231 |
 
 ## Operations not fully covered
@@ -24,9 +24,9 @@ cell on one axis.
 | color | rgb_to_hls | 0/36 | 0/36 | 0/36 | yes |
 | color | rgb_to_lab | n/a | yes | 0/36 | yes |
 | color | rgb_to_luv | 0/36 | 0/36 | 0/36 | yes |
-| color | rgb_to_xyz | 0/36 | 0/36 | 0/36 | yes |
-| color | xyz_to_rgb | 0/36 | 0/36 | 0/36 | yes |
-| color | yuv_to_rgb | 0/24 | 0/24 | 0/24 | yes |
+| color | rgb_to_xyz | 0/36 | yes | yes | yes |
+| color | xyz_to_rgb | 0/36 | yes | yes | yes |
+| color | yuv_to_rgb | 0/24 | yes | yes | yes |
 | contour | connected_component_boundaries | 0/2 | 0/2 | 0/2 | n/a |
 | contour | connected_component_external_boundaries | 0/2 | 0/2 | 0/2 | n/a |
 | contour | link_runs_ccomp_boundaries | 0/2 | 0/2 | 0/2 | n/a |

@@ -99,10 +99,11 @@ pub(crate) fn encoded_hls_to_rgb(h: u8, l: u8, s: u8) -> Rgb8 {
 
 /// OpenCV's `sRGB2XYZ_D65` in 12-bit fixed point (`RGB2XYZ_i`), rows X, Y, Z
 /// over R, G, B.
-const RGB_TO_XYZ_FIXED: [[i32; 3]; 3] = [[1689, 1465, 739], [871, 2929, 296], [79, 488, 3892]];
+pub(crate) const RGB_TO_XYZ_FIXED: [[i32; 3]; 3] =
+    [[1689, 1465, 739], [871, 2929, 296], [79, 488, 3892]];
 /// OpenCV's `XYZ2sRGB_D65` in 12-bit fixed point (`XYZ2RGB_i`), rows R, G, B
 /// over X, Y, Z.
-const XYZ_TO_RGB_FIXED: [[i32; 3]; 3] =
+pub(crate) const XYZ_TO_RGB_FIXED: [[i32; 3]; 3] =
     [[13273, -6296, -2042], [-3970, 7684, 170], [228, -836, 4331]];
 
 #[inline]
