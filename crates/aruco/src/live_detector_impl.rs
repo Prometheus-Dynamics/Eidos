@@ -75,8 +75,8 @@ use crate::live_fastedge_runtime::{
     LiveFastedgeExternalCcRuns, LiveFastedgeOutput, LiveFastedgeRuntimeConfig, LiveFastedgeTiming,
     PredecodeVariantSource, append_component_boundary_extrema_quad_source_if_enabled,
     append_component_hull_dp_quad_source_if_enabled, aruco_detections_with_capacity,
-    aruco_quads_with_capacity, borrowed_live_luma_frame, copy_live_luma_to_frame,
-    frame_roi_from_box, live_debug_decode_quads_override_enabled, materialize_live_cc_runs_mask,
+    aruco_quads_with_capacity, borrowed_live_luma_frame, frame_roi_from_box,
+    live_debug_decode_quads_override_enabled, materialize_live_cc_runs_mask,
     new_parallel_roi_trace_workers, prepare_live_parallel_trace_rois,
     should_append_component_boundary_extrema_quad_source,
     should_append_component_hull_dp_quad_source,
@@ -4145,8 +4145,8 @@ impl LiveFastedgeDetector {
     }
 
     /// Detects in one tight grey frame (`width * height` bytes). The input
-    /// must be tight: the detector copies it into its own tight source frame
-    /// (`copy_live_luma_to_frame`), and every stage after that reads the copy
+    /// must be tight: the detector copies it into its own tight grey buffer,
+    /// which its source frame borrows, and every stage after that reads the copy
     /// at `width` stride. A strided plane therefore needs one row copy first,
     /// so the call does not take a strided view.
     pub fn detect_luma(
@@ -4199,17 +4199,10 @@ impl LiveFastedgeDetector {
             self.source_frame = None;
             self.frame.gray = raw_luma_owned;
             self.source_frame = Some(borrowed_live_luma_frame(&self.frame)?);
-        } else if live_config.zero_copy_source_frame {
+        } else {
             self.source_frame = None;
             std::sync::Arc::make_mut(&mut self.frame.gray).copy_from_slice(raw_luma);
             self.source_frame = Some(borrowed_live_luma_frame(&self.frame)?);
-        } else {
-            std::sync::Arc::make_mut(&mut self.frame.gray).copy_from_slice(raw_luma);
-            let source_frame = self
-                .source_frame
-                .as_mut()
-                .ok_or("live source frame was not initialized")?;
-            copy_live_luma_to_frame(raw_luma, self.width, source_frame)?;
         }
         let source_frame = self
             .source_frame

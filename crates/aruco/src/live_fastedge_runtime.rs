@@ -225,19 +225,6 @@ pub(crate) fn prepare_live_parallel_trace_rois(
     dst.len() >= 2
 }
 
-pub(crate) fn copy_live_luma_to_frame(
-    raw_luma: &[u8],
-    width: usize,
-    dst: &mut FrameLease,
-) -> Result<(), Box<dyn std::error::Error>> {
-    let mut rows = dst.visible_rows_mut(0)?;
-    rows.for_each_row_mut(|y, mut row| {
-        let start = y * width;
-        row.data()[..width].copy_from_slice(&raw_luma[start..start + width]);
-    });
-    Ok(())
-}
-
 pub(crate) struct LiveLumaExternalBacking {
     data: std::sync::Arc<[u8]>,
 }
@@ -707,7 +694,6 @@ pub struct LiveFastedgeComponents<'a> {
 
 #[derive(Clone, Copy)]
 pub(crate) struct LiveFastedgeRuntimeConfig {
-    pub(crate) zero_copy_source_frame: bool,
     pub(crate) base_extra_decode_enabled: bool,
     pub(crate) variant_extra_decode_enabled: bool,
     pub(crate) primary_variants_enabled: bool,

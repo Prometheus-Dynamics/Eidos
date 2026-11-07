@@ -1166,7 +1166,6 @@ pub(crate) fn live_fastedge_runtime_config()
 -> Result<crate::live_fastedge_runtime::LiveFastedgeRuntimeConfig, Box<dyn std::error::Error>> {
     let extra_decode_enabled = !env_flag("FASTEDGE_LIVE_DISABLE_EXTRA_DECODER");
     Ok(crate::live_fastedge_runtime::LiveFastedgeRuntimeConfig {
-        zero_copy_source_frame: env_flag_default("FASTEDGE_LIVE_ZERO_COPY_SOURCE_FRAME", true),
         base_extra_decode_enabled: extra_decode_enabled
             && !env_flag("FASTEDGE_LIVE_DISABLE_BASE_EXTRA_DECODER"),
         variant_extra_decode_enabled: extra_decode_enabled
