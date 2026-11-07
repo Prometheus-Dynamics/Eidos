@@ -82,6 +82,17 @@ const LOBE_MIN_CELL: f32 = 10.0;
 /// recording, so its mid-size tags keep the base refinement.
 const LOBE_BLUR_MIN_CELL: f32 = 5.0;
 const LOBE_BLUR_RAMP: f32 = 3.2;
+/// On quads whose sides are all at least [`ACUTE_MIN_SIDE`] px (4 px cells),
+/// the gradient-centroid polish starts a side's profiles past where the
+/// adjacent side enters their window: `radius / tan(angle)` from a corner
+/// under 90 degrees. Nearer the corner the other edge's falling ramp eats into
+/// the inner half of this edge's lobe and pulls its centroid outward, so on
+/// a steep view's 30 degree corners the line tilts and the corner moves by
+/// up to 0.1 px. On smaller quads the dropped profiles cost more in line
+/// noise than the bias they remove.
+const ACUTE_MIN_SIDE: f32 = 32.0;
+/// The most of a side the acute-corner trim takes from each end.
+const ACUTE_MAX_TRIM: f32 = 0.3;
 
 /// Tuning of [`CornerRefiner`].
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
@@ -457,6 +468,8 @@ fn refine_pass_timed<C: StageLapLive>(
     let mut weights = [1.0f32; MAX_SIDE_SAMPLES];
     let wide = matches!(pass, Pass::Wide(_));
     let (mut ramp_sum, mut ramp_n) = (0.0f32, 0u32);
+    let trim_acute = matches!(pass, Pass::Centroid(_))
+        && (0..4).all(|i| distance(corners[i], corners[(i + 1) % 4]) >= ACUTE_MIN_SIDE);
     for side in 0..4 {
         let (a, b) = (corners[side], corners[(side + 1) % 4]);
         let length = distance(a, b);
@@ -508,8 +521,21 @@ fn refine_pass_timed<C: StageLapLive>(
             Pass::Peak(_) => (((length / 2.0) as usize).clamp(4, max_samples), 0.7),
         };
         let mut count = 0usize;
+        let (mut first, mut span): (f32, f32) = ((1.0 - span) * 0.5, span);
+        if trim_acute {
+            let start = first.max(acute_trim(
+                a,
+                corners[(side + 3) % 4],
+                b,
+                side_radius,
+                length,
+            ));
+            let end = (1.0 - first)
+                .min(1.0 - acute_trim(b, corners[(side + 2) % 4], a, side_radius, length));
+            (first, span) = (start, end - start);
+        }
         for k in 0..samples {
-            let t = (1.0 - span) * 0.5 + span * k as f32 / (samples - 1) as f32;
+            let t = first + span * k as f32 / (samples - 1) as f32;
             let p = PointF {
                 x: (b.x - a.x) * t + a.x,
                 y: (b.y - a.y) * t + a.y,
@@ -578,6 +604,20 @@ impl StageLapLive for eidos_core::stage_timing::LapClock {
 
 impl StageLapLive for eidos_core::stage_timing::NoLapClock {
     const LIVE: bool = false;
+}
+
+/// The fraction of the side from `at` to `toward` (of `length` px) whose
+/// profiles of `radius` px reach the side from `at` to `other`: 0 when the
+/// corner at `at` is 90 degrees or more, at most [`ACUTE_MAX_TRIM`].
+fn acute_trim(at: PointF, other: PointF, toward: PointF, radius: f32, length: f32) -> f32 {
+    let (ux, uy) = (toward.x - at.x, toward.y - at.y);
+    let (vx, vy) = (other.x - at.x, other.y - at.y);
+    let cos = (ux * vx + uy * vy) / ((ux * ux + uy * uy) * (vx * vx + vy * vy)).sqrt();
+    if cos.is_nan() || cos <= 0.0 {
+        return 0.0;
+    }
+    let tan = (1.0 - cos * cos).max(f32::EPSILON).sqrt() / cos;
+    (radius / tan / length).min(ACUTE_MAX_TRIM)
 }
 
 /// Signed distance along `normal` from `p` to the dark-to-light edge within

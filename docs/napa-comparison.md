@@ -1799,6 +1799,49 @@ against the change on it:
 
 Within the rounds' spread everywhere.
 
+### Corner refinement, round 8: profiles clear of the adjacent side at acute corners (2026-11-07)
+
+The generated gate's steep p95 (0.095 px against NAPA's 0.048) is not the line offsets: on the tail
+tags the fitted sides pass within 0.01 px of the truth at their midpoints. The error sits at the
+corners under 90 degrees (29-45 degrees on a steep view), where the base refinement's
+gradient-centroid polish (cells under 10 px) starts a side's profiles 5% of the side from the
+corner. Within `radius / tan(angle)` of an acute corner (5.2 px for a 3 px window at 30 degrees) a
+profile also crosses the adjacent side, whose falling ramp eats into the inner half of this edge's
+lobe and pulls the centroid outward. The line tilts toward the corner, and the corner, where two
+lines meet at 30 degrees, moves by twice that. So on quads whose sides are all 32 px or more (4 px
+cells), each side's profiles now start past that distance from an acute end (at most 30% of the
+side). On smaller quads the dropped profiles cost more in line noise than the bias they remove.
+
+Gate, x86 worst corner, median / p95 px (paired against dev; "better / worse" counts tags that
+move by more than 0.005 px):
+
+| Variant | Steep | Steep small | Gate pooled | Result |
+| --- | ---: | ---: | ---: | --- |
+| dev (round 7) | 0.0180 / 0.0927 | 0.0785 / 0.2201 | 0.0406 / 0.2248 | |
+| trim every side, window + 0 / 1 / 2 px | 0.0180 / 0.0630; 0.0164 / 0.0646; 0.0163 / 0.0697 | 0.0766 / 0.2289; 0.0683 / 0.2417; 0.0680 / 0.2839 | 0.0398 / 0.2290; 0.0392 / 0.2362; 0.0391 / 0.2415 | lost: small steep tags' tail (46 better, 24 worse at + 0) |
+| trim by window - 0.75 / - 1.5 px | 0.0180 / 0.0874; 0.0180 / 0.0927 | 0.0785 / 0.2277; 0.0785 / 0.2201 | | lost: no steep gain |
+| trim sides of 40 px and up only | 0.0180 / 0.0630 | 0.0785 / 0.2287 (2 better, 3 worse) | 0.0403 / 0.2297 | lost: one 29 px tag's long sides |
+| **trim on quads whose sides are all 32 px and up** | **0.0180 / 0.0630 (11 better, 0 worse)** | **0.0784 / 0.2201 (4 better, 0 worse)** | **0.0400 / 0.2248** | **kept** |
+
+On the 77 steep tags both find, Eidos is now 0.0162 / 0.0466 and NAPA 0.0210 / 0.0456; the
+remaining gap over all 84 is the 7 steep tags NAPA does not find, and the 0.97 px corner (a 31 px
+tag) is unchanged. The corpus at 1280, 1920 and 4K gives the same dumps byte for byte; at 640 three
+steep-angle tags move (0.042 to 0.032, 0.0557 to 0.0577, one under 0.001), so that cell's p95 is
+0.0555 to 0.0574 (paired interval [0, +0.002]). No per-scenario p95 interval lies above dev's. Real
+image labels (medians 0.6212 to 0.6211, 0.8302 to 0.8304, 0.5199 to 0.5195), the recording's
+sightings (3681 tracked, the same as dev at d5ab9b09 after the band stride) and side jitter (40-80
+px 0.6696 to 0.6697), the range sweep and the synth room-ss3 (0.2679 / 0.6743) are unchanged.
+CM5 Raze #2 (image 2026.2.0-dev.993+e1097ec7, CPU 3, one locked session, 6 alternating rounds,
+median of rounds with the range, ms) against dev d5ab9b09:
+
+| Input | dev p50 | Trim p50 | dev p99 | Trim p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Recording 1280x800, tracked | 0.576 [0.573-0.579] | 0.576 [0.571-0.579] | 1.064 [1.054-1.078] | 1.065 [1.049-1.082] |
+| Corpus 640x480, full search | 0.451 [0.444-0.458] | 0.448 [0.444-0.454] | 0.976 [0.966-1.019] | 0.980 [0.949-1.046] |
+| Corpus 1920x1080, full search | 1.623 [1.609-1.631] | 1.635 [1.624-1.669] | 6.187 [6.125-6.291] | 6.172 [6.081-6.251] |
+
+Within the rounds' spread: the trim is four side lengths a pass and two corner cosines a side.
+
 ### Recording tracking layer, round 4: an adaptive full-search schedule (2026-11-06)
 
 What drives the base's 304 full-search frames on the recording:
