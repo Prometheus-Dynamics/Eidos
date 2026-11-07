@@ -70,6 +70,9 @@ pub(crate) fn census_distances(
     }
 }
 
+/// The set bits of each nibble.
+const NIBBLE_ONES: [u8; 16] = [0, 1, 1, 2, 1, 2, 2, 3, 1, 2, 2, 3, 2, 3, 3, 4];
+
 /// One call's inputs and output; the row and the span of pixels are set per
 /// run.
 struct CensusJob<'a> {
@@ -129,12 +132,20 @@ impl CensusJob<'_> {
         let centre_lanes = V::load(&self.padded[centre..]);
         let ones = V::splat(1);
         let mut acc = V::splat(0);
-        for (plane, &offset) in self.offsets[..self.planes].iter().enumerate() {
-            let n = V::load(&self.padded[(centre as isize + offset) as usize..]);
-            let r = V::load(&self.reference[plane * self.plane_len + ref_at..]);
-            // 1 where the neighbour is darker than the centre (`n < c`).
-            let bit = centre_lanes.saturating_sub(n).min(ones);
-            acc = acc.saturating_add(r.xor(bit));
+        // Four neighbours make a nibble (the first in its top bit, as the
+        // reference's nibble planes), whose distance to the reference's is
+        // one lookup.
+        for (quad, offsets) in self.offsets[..self.planes].chunks_exact(4).enumerate() {
+            let mut nibble = V::splat(0);
+            for &offset in offsets {
+                let n = V::load(&self.padded[(centre as isize + offset) as usize..]);
+                // 1 where the neighbour is darker than the centre (`n < c`).
+                let bit = centre_lanes.saturating_sub(n).min(ones);
+                // Below 16 before the shift, so the doubling never saturates.
+                nibble = nibble.saturating_add(nibble).or(bit);
+            }
+            let r = V::load(&self.reference[quad * self.plane_len + ref_at..]);
+            acc = acc.saturating_add(r.xor(nibble).lookup16(&NIBBLE_ONES));
         }
         // At most 48 bits per census, so the byte sums are exact.
         let mut lanes = [0u8; 32];
@@ -369,9 +380,10 @@ mod tests {
                             (0..width * height).map(|_| noise(&mut seed)).collect();
                         let mut padded = Vec::new();
                         pad_into(&image, width, height, radius, &mut padded);
-                        let mut reference = Vec::new();
                         let planes = census_bits(radius) as usize;
-                        reference.resize(planes * width * height, 0);
+                        // The nibble planes built bit by bit from the image (the
+                        // window's neighbour 4 q + j at bit 3 - j of plane q).
+                        let mut reference = vec![0u8; planes / 4 * width * height];
                         for (plane, (dy, dx)) in (-(radius as isize)..=radius as isize)
                             .flat_map(|dy| {
                                 (-(radius as isize)..=radius as isize).map(move |dx| (dy, dx))
@@ -386,10 +398,17 @@ mod tests {
                                         as usize
                                         * width
                                         + (x as isize + dx).clamp(0, width as isize - 1) as usize];
-                                    reference[(plane * height + y) * width + x] = u8::from(n < c);
+                                    reference[((plane / 4) * height + y) * width + x] |=
+                                        u8::from(n < c) << (3 - plane % 4);
                                 }
                             }
                         }
+                        let mut planar = Vec::new();
+                        crate::census::census_planes(&padded, width, height, radius, &mut planar);
+                        assert_eq!(
+                            planar, reference,
+                            "nibble planes {width}x{height} r{radius}"
+                        );
                         let tiles_x = width.div_ceil(tile);
                         let tiles_y = height.div_ceil(tile);
                         let tile_on: Vec<bool> = (0..tiles_x * tiles_y)

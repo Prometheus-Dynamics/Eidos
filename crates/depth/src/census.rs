@@ -52,9 +52,13 @@ fn window_offsets(radius: usize) -> impl Iterator<Item = (isize, isize)> {
         .filter(|&(dy, dx)| dy != 0 || dx != 0)
 }
 
-/// The census bit planes of a padded image (see [`pad_into`]): one plane of
-/// `width * height` bytes per window offset, in window order, each byte 1
-/// where that neighbour is darker than the centre and 0 otherwise.
+/// The census of a padded image (see [`pad_into`]) as nibble planes: one
+/// plane of `width * height` bytes per four window offsets, in window order
+/// ([`census_nibbles`] planes). Bit `3 - j` of plane `q`'s byte is 1 where
+/// the window's neighbour `4 q + j` is darker than the centre (the first of
+/// the four in the plane's top bit). A window has 8, 24 or 48 neighbours, so
+/// the planes are always full; four bits a byte keep a plane's Hamming
+/// distance one 16-entry lookup, and the planes a quarter of a byte a bit.
 pub(crate) fn census_planes(
     padded: &[u8],
     width: usize,
@@ -63,7 +67,7 @@ pub(crate) fn census_planes(
     out: &mut Vec<u8>,
 ) {
     out.clear();
-    out.resize(census_bits(radius) as usize * width * height, 0);
+    out.resize(census_nibbles(radius) * width * height, 0);
     census_planes_rows(padded, width, height, radius, 0..height, out);
 }
 
@@ -78,14 +82,17 @@ pub(crate) fn census_planes_rows(
     out: &mut [u8],
 ) {
     let stride = width + 2 * radius;
-    for (plane, (dy, dx)) in window_offsets(radius).enumerate() {
+    for (bit, (dy, dx)) in window_offsets(radius).enumerate() {
+        // The nibble's first bit starts its byte; the rest shift it up.
+        let first = bit % 4 == 0;
         for y in rows.clone() {
             let centre = &padded[(y + radius) * stride + radius..][..width];
             let at = (y as isize + radius as isize + dy) as usize * stride;
             let neighbour = &padded[(at as isize + radius as isize + dx) as usize..][..width];
-            let dst = &mut out[(plane * height + y) * width..][..width];
+            let dst = &mut out[((bit / 4) * height + y) * width..][..width];
             for ((d, &n), &c) in dst.iter_mut().zip(neighbour).zip(centre) {
-                *d = u8::from(n < c);
+                let low = u8::from(n < c);
+                *d = if first { low } else { (*d << 1) | low };
             }
         }
     }
@@ -128,7 +135,7 @@ pub(crate) fn census_words(
 const CHUNK: usize = 16;
 
 /// The census Hamming distance per pixel of a padded warped image against
-/// the reference's census planes ([`census_planes`]), into `out`: the number
+/// the reference's census nibble planes ([`census_planes`]), into `out`: the number
 /// of differing bits, `bits` where `seen` is false. Only the pixels of
 /// `spans` are computed; the rest of `out` is left as it was.
 #[cfg_attr(
@@ -224,15 +231,21 @@ fn census_sums<const N: usize>(
     let centre_at = centre_row + x;
     let centre: &[u8; N] = padded[centre_at..][..N].try_into().unwrap();
     let mut sum = [0u8; N];
-    for (plane, &shift) in shifts.iter().enumerate() {
+    let mut nibble = [0u8; N];
+    for (bit, &shift) in shifts.iter().enumerate() {
         let neighbour: &[u8; N] = padded[(centre_at as isize + shift) as usize..][..N]
             .try_into()
             .unwrap();
-        let refs: &[u8; N] = reference[plane * plane_len + row + x..][..N]
-            .try_into()
-            .unwrap();
         for i in 0..N {
-            sum[i] += refs[i] ^ u8::from(neighbour[i] < centre[i]);
+            nibble[i] = (nibble[i] << 1) | u8::from(neighbour[i] < centre[i]);
+        }
+        if bit % 4 == 3 {
+            let refs: &[u8; N] = reference[(bit / 4) * plane_len + row + x..][..N]
+                .try_into()
+                .unwrap();
+            for i in 0..N {
+                sum[i] += ((refs[i] ^ nibble[i]) & 15).count_ones() as u8;
+            }
         }
     }
     sum
@@ -250,7 +263,8 @@ fn census_chunk<const R: usize>(
     let centre: &[u8; CHUNK] = padded[centre_at..][..CHUNK].try_into().unwrap();
     let refs = &reference[row + x..];
     let mut sum = [0u8; CHUNK];
-    let mut plane = 0;
+    let mut nibble = [0u8; CHUNK];
+    let mut bit = 0;
     for dy in 0..=2 * R {
         let line = &padded[centre_at + dy * stride - R * stride - R..][..CHUNK + 2 * R];
         for dx in 0..=2 * R {
@@ -258,11 +272,16 @@ fn census_chunk<const R: usize>(
                 continue;
             }
             let neighbour: &[u8; CHUNK] = line[dx..dx + CHUNK].try_into().unwrap();
-            let bits: &[u8; CHUNK] = refs[plane * plane_len..][..CHUNK].try_into().unwrap();
             for i in 0..CHUNK {
-                sum[i] += bits[i] ^ u8::from(neighbour[i] < centre[i]);
+                nibble[i] = (nibble[i] << 1) | u8::from(neighbour[i] < centre[i]);
             }
-            plane += 1;
+            if bit % 4 == 3 {
+                let refs: &[u8; CHUNK] = refs[(bit / 4) * plane_len..][..CHUNK].try_into().unwrap();
+                for i in 0..CHUNK {
+                    sum[i] += ((refs[i] ^ nibble[i]) & 15).count_ones() as u8;
+                }
+            }
+            bit += 1;
         }
     }
     sum
@@ -288,6 +307,12 @@ pub(crate) use census_distances_scalar as census_distances;
 pub(crate) fn census_bits(radius: usize) -> u32 {
     let side = 2 * radius as u32 + 1;
     side * side - 1
+}
+
+/// The nibble planes of a census window of `radius` (see [`census_planes`]):
+/// a quarter of its bits, which are always a multiple of 8.
+pub(crate) fn census_nibbles(radius: usize) -> usize {
+    census_bits(radius) as usize / 4
 }
 
 /// The `(2 radius + 1)^2` box sums of `src` (a `width x height` map, rows and

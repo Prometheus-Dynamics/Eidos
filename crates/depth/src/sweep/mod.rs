@@ -32,8 +32,8 @@ use eidos_core::prelude::*;
 
 use crate::EidosResult;
 use crate::census::{
-    MAX_CENSUS_RADIUS, box_merge_seen, box_span_sums, census_bits, census_distances, census_planes,
-    census_planes_rows, census_words, pad_into, replicate_border,
+    MAX_CENSUS_RADIUS, box_merge_seen, box_span_sums, census_bits, census_distances,
+    census_nibbles, census_planes, census_planes_rows, census_words, pad_into, replicate_border,
 };
 use crate::depth_map::{DepthMap, Rays};
 use crate::image::{downsample_half, half_calibration};
@@ -412,7 +412,7 @@ pub struct PlaneSweep {
     seen: Vec<bool>,
     /// The warped image with its border replicated (see `pad_into`).
     padded: Vec<u8>,
-    /// The reference's census bit planes (see `census_planes`).
+    /// The reference's census nibble planes (see `census_planes`).
     ref_planes: Vec<u8>,
     /// Census words (see `CensusCost`): the reference's, and each view's
     /// concatenated, on the view's grid (twice as fine per axis for
@@ -935,7 +935,7 @@ impl PlaneSweep {
                     if rows.start == 0 {
                         self.ref_planes.clear();
                         self.ref_planes
-                            .resize(census_bits(config.census_radius) as usize * pixels, 0);
+                            .resize(census_nibbles(config.census_radius) * pixels, 0);
                     }
                     census_planes_rows(
                         &self.padded,
