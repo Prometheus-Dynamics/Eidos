@@ -113,6 +113,21 @@ and its `with` closure must not reach the same key again.
   Every crate on the vector layer forwards `rvv`, and `rvv` implies the
   crate's `simd` (as AArch64 builds pair `neon` with `simd`), so without V
   the vector-layer routes fall back to `wide`.
+- AArch64 Linux test binaries (`aarch64-unknown-linux-musl`) run natively on
+  an aarch64 test board through `tools/ci/aarch64-native.sh`, which takes
+  `cargo test` arguments in place of `cargo test --target ...`. It builds
+  with `--no-run`, then in one ssh session takes the board's lock, unpacks
+  the binaries and the data they read into a staging dir, runs each one from
+  its package dir inside a chroot that mirrors the host paths (so
+  `env!("CARGO_MANIFEST_DIR")` fixtures resolve as under qemu), pinned to
+  the configured CPUs with a per-binary timeout (`tools/ci/runpin.rs`), and
+  removes the staging dir. The board (ssh destination, staging dir, CPUs,
+  lock) comes from a config file outside the repo (`EIDOS_NATIVE_CONFIG`).
+  Without a config, an unreachable board, a lock not had in time or a
+  session that breaks off, it runs the same binaries under
+  `qemu-aarch64-static` and says why. `EIDOS_AARCH64_RUNNER=qemu` forces
+  qemu. The ARMv7, in-order AArch64 (`-cpu cortex-a53/a55`) and RVV lanes
+  stay on qemu.
 - The vector layer inlines into the kernels the same way in both builds
   (`scripts/check-inlined-intrinsics.sh`).
 

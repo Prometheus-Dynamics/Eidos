@@ -13,7 +13,8 @@
 #                 ACCEL_SCALAR_LANE set so each conform test records its ops
 #                 on the scalar backend
 #   x86           host x86_64, the crate's std/simd/x86 features
-#   aarch64       qemu-aarch64, std,neon,simd
+#   aarch64       the aarch64 test board (tools/ci/aarch64-native.sh), or
+#                 qemu-aarch64 without one, std,neon,simd
 #   armv7         qemu-arm -cpu cortex-a7, std,neon, built with +neon:
 #                 daedalus-accel's conform counts ARMv7 NEON (and RVV) only
 #                 when the target feature is in the rustflags (stable `cfg`
@@ -98,7 +99,14 @@ run() {
     echo "### $lane $crate: cargo $*" | tee -a "$out/$lane.log"
     local start status
     start=$(wc -l <"$out/$lane.log")
-    ACCEL_RESULTS_DIR="$out/results/$lane" cargo "$1" -p "$crate" "${@:2}" >>"$out/$lane.log" 2>&1
+    if [[ -n "${RUN_TOOL:-}" ]]; then
+        # RUN_TOOL stands in for `cargo test` (the aarch64 lane's board runner);
+        # it copies the evidence the tests write back into the lane's dir.
+        ACCEL_RESULTS_DIR="$out/results/$lane" EIDOS_NATIVE_COLLECT="$out/results/$lane" \
+            "$RUN_TOOL" -p "$crate" "${@:2}" >>"$out/$lane.log" 2>&1
+    else
+        ACCEL_RESULTS_DIR="$out/results/$lane" cargo "$1" -p "$crate" "${@:2}" >>"$out/$lane.log" 2>&1
+    fi
     status=$?
     tail -n +"$((start + 1))" "$out/$lane.log" | grep -E '^test result|FAILED' || true
     if [[ $status -ne 0 ]]; then
@@ -130,8 +138,12 @@ lane_aarch64() {
     export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld
     export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_MUSL_RUNNER=qemu-aarch64-static
     export ACCEL_TARGET=$t ACCEL_RUNNER=qemu-aarch64
+    # On the aarch64 test board when tools/ci/aarch64-native.sh has one
+    # configured (EIDOS_NATIVE_CONFIG), else under qemu; EIDOS_AARCH64_RUNNER=qemu
+    # forces qemu. On the board the evidence's runner reads "board".
     for c in "${crates[@]}"; do
-        run aarch64 "$c" test --target $t --no-default-features --features "$(features_of "$c" std neon simd)"
+        RUN_TOOL="$root_dir/tools/ci/aarch64-native.sh" \
+            run aarch64 "$c" test --no-default-features --features "$(features_of "$c" std neon simd)"
         asm_check aarch64 "$c" $t --no-default-features --features "$(features_of "$c" std neon simd)"
     done
 }
