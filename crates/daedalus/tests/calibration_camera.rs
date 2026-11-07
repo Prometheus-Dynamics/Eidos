@@ -98,8 +98,10 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
     let mut host = common::compile(&registry, builder.build());
     for index in 0..2 {
         host.push_payload(ports::FRAME, shared_frame_payload(blank(index)));
-        host.tick()
+        let telemetry = host
+            .tick()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        host.recycle_telemetry(telemetry);
         let view = host.take_payload("view").expect("view");
         let view = view.get_ref::<CalibrationFrameView>().expect("view type");
         assert!(!view.accepted);

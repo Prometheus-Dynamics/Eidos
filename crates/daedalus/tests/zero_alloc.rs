@@ -732,7 +732,8 @@ fn compile_serial(
 /// One frame through `host`: push, tick, take and drop every output.
 fn round_trip(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) -> usize {
     host.push_payload(ports::FRAME, shared_frame_payload(Arc::clone(frame)));
-    host.tick().expect("tick");
+    let telemetry = host.tick().expect("tick");
+    host.recycle_telemetry(telemetry);
     let mut detections = 0;
     for port in [
         ports::DETECTIONS,
@@ -1109,7 +1110,8 @@ fn derived_config_ports_allocate_nothing_per_frame() {
             .expect("compile");
         let mut step = || {
             host.push_payload("frame", shared_frame_payload(Arc::clone(&frame)));
-            host.tick().expect("tick");
+            let telemetry = host.tick().expect("tick");
+            host.recycle_telemetry(telemetry);
             assert!(host.take_payload("out").is_some());
         };
         for _ in 0..4 {

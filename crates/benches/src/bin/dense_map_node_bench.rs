@@ -610,8 +610,10 @@ fn main() -> Result<(), BoxError> {
                 c
             }),
         );
-        host.tick()
+        let telemetry = host
+            .tick()
             .map_err(|e| format!("tick {frame_index}: {e}"))?;
+        host.recycle_telemetry(telemetry);
         let timing = host.take_payload("timing").ok_or("timing")?;
         let timing = timing
             .get_ref::<DenseTiming>()

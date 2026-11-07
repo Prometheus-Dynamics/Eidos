@@ -661,7 +661,8 @@ fn detector_outputs_report_corners_in_marker_order() {
                 ports::FRAME,
                 styx_core::daedalus::shared_frame_payload(Arc::clone(&frame)),
             );
-            host.tick().expect("tick");
+            let telemetry = host.tick().expect("tick");
+            host.recycle_telemetry(telemetry);
             let detections = host
                 .take_payload(ports::DETECTIONS)
                 .expect("detections output")

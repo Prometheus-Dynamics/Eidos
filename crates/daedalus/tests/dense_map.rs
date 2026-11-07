@@ -247,8 +247,10 @@ fn node_graph_run(steps: Option<u32>) {
             "calibration",
             Payload::owned(CameraCalibration::TYPE_KEY, calibration()),
         );
-        host.tick()
+        let telemetry = host
+            .tick()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        host.recycle_telemetry(telemetry);
         let timing = host.take_payload("timing").expect("timing");
         let timing = timing.get_ref::<DenseTiming>().expect("timing type");
         assert_eq!(timing.state, "running");
@@ -745,8 +747,10 @@ fn the_graph_chunk_outputs_digest_for_identity() {
             "calibration",
             Payload::owned(CameraCalibration::TYPE_KEY, calibration()),
         );
-        host.tick()
+        let telemetry = host
+            .tick()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        host.recycle_telemetry(telemetry);
         let timing = host.take_payload("timing").expect("timing");
         last_submaps = timing
             .get_ref::<DenseTiming>()
@@ -844,8 +848,10 @@ fn the_submap_chunks_in_a_graph_are_consistent() {
             "calibration",
             Payload::owned(CameraCalibration::TYPE_KEY, calibration()),
         );
-        host.tick()
+        let telemetry = host
+            .tick()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        host.recycle_telemetry(telemetry);
         let timing_payload = host.take_payload("timing").expect("timing");
         let timing = timing_payload
             .get_ref::<DenseTiming>()
@@ -1006,8 +1012,10 @@ fn chunk_graph_run(steps: Option<u32>) {
             "calibration",
             Payload::owned(CameraCalibration::TYPE_KEY, calibration()),
         );
-        host.tick()
+        let telemetry = host
+            .tick()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        host.recycle_telemetry(telemetry);
         let status_payload = host.take_payload("status").expect("status");
         let status = status_payload
             .get_ref::<DenseStatus>()

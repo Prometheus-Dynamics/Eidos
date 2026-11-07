@@ -222,7 +222,8 @@ fn every_hand_off_type_is_inspectable() {
         "frame",
         styx_core::daedalus::shared_frame_payload(Arc::clone(&frame)),
     );
-    host.tick().expect("tick");
+    let telemetry = host.tick().expect("tick");
+    host.recycle_telemetry(telemetry);
     let mut seen = Vec::new();
     for (port, inspection) in host.inspect_outputs() {
         let PayloadInspection::Value { value, summary } = inspection else {
@@ -432,7 +433,8 @@ fn pose_types_are_inspectable_and_take_constants() {
         ports::FRAME,
         styx_core::daedalus::shared_frame_payload(Arc::clone(&frame)),
     );
-    host.tick().expect("tick");
+    let telemetry = host.tick().expect("tick");
+    host.recycle_telemetry(telemetry);
     let mut seen = Vec::new();
     for (port, inspection) in host.inspect_outputs() {
         let PayloadInspection::Value { value, summary } = inspection else {

@@ -393,7 +393,8 @@ fn tick(host: &mut HostGraph<HandlerRegistry>, inputs: &[Payload], outputs: usiz
     for (index, input) in inputs.iter().enumerate() {
         host.push_payload(INPUTS[index], input.clone());
     }
-    host.tick().expect("tick");
+    let telemetry = host.tick().expect("tick");
+    host.recycle_telemetry(telemetry);
     (0..outputs)
         .map(|index| {
             host.take_payload(OUTPUTS[index])
@@ -508,7 +509,8 @@ fn catalog_masks_feed_the_aruco_quad_search() {
         "frame",
         styx_core::daedalus::shared_frame_payload(Arc::clone(&frame)),
     );
-    host.tick().expect("tick");
+    let telemetry = host.tick().expect("tick");
+    host.recycle_telemetry(telemetry);
     let detections = host.take_payload("out").expect("detections");
     let ids: Vec<u32> = detections
         .get_ref::<eidos_daedalus::types::Detections>()

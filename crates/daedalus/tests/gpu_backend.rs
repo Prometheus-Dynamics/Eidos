@@ -105,7 +105,8 @@ fn run_until_image(graph: &mut HostGraph<HandlerRegistry>) -> (Vec<u8>, Vec<u8>,
         let f = frame(tick as u8);
         sent.push(expected(&f));
         graph.push_payload(ports::FRAME, shared_frame_payload(f));
-        graph.tick().expect("tick");
+        let telemetry = graph.tick().expect("tick");
+        graph.recycle_telemetry(telemetry);
         let backend = graph
             .take_payload("backend")
             .and_then(|p| p.get_ref::<String>().cloned())

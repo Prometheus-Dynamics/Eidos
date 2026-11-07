@@ -77,7 +77,8 @@ pub struct Output {
 /// Pushes `frame`, ticks once and takes the outputs.
 pub fn run_graph(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) -> Output {
     host.push_payload(ports::FRAME, shared_frame_payload(Arc::clone(frame)));
-    host.tick().expect("tick");
+    let telemetry = host.tick().expect("tick");
+    host.recycle_telemetry(telemetry);
     let mut output = Output::default();
     if let Some(payload) = host.take_payload(ports::DETECTIONS) {
         output.detections = payload

@@ -870,8 +870,10 @@ fn the_pose_nodes_run_in_a_graph_with_no_config_set() {
         .expect("pose graph");
     let mut host = common::compile(&registry, builder.build());
     host.push(ports::DETECTIONS, Detections::default());
-    host.tick()
+    let telemetry = host
+        .tick()
         .unwrap_or_else(|error| panic!("aruco.pose with no config: {error}"));
+    host.recycle_telemetry(telemetry);
     let solutions = host
         .take_payload("solutions")
         .expect("solutions output")
@@ -893,8 +895,10 @@ fn the_pose_nodes_run_in_a_graph_with_no_config_set() {
     let mut host = common::compile(&registry, builder.build());
     host.push(ports::DETECTIONS, Detections::default());
     host.push("known_tags", KnownTagPoses::default());
-    host.tick()
+    let telemetry = host
+        .tick()
         .unwrap_or_else(|error| panic!("aruco.multi_tag_pose with no config: {error}"));
+    host.recycle_telemetry(telemetry);
     let pose = host
         .take_payload("camera_pose")
         .expect("pose output")
@@ -927,8 +931,10 @@ fn the_nodes_run_in_a_graph_with_no_config_set() {
                 ports::FRAME,
                 shared_frame_payload(shifted(320, 240, dx, dy)),
             );
-            host.tick()
+            let telemetry = host
+                .tick()
                 .unwrap_or_else(|error| panic!("{id} with no config: {error}"));
+            host.recycle_telemetry(telemetry);
             let payload = host.take_payload(output).expect("output");
             if id == "eidos:features.track" {
                 let tracks = payload.get_ref::<FeatureTracks>().expect("tracks type");

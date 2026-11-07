@@ -73,7 +73,8 @@ fn run(
     frame.meta_mut().timestamp = timestamp;
     let frame: FrameLease = frame.with_box_pyramid(1, 1).expect("pyramid");
     host.push_payload(ports::FRAME, shared_frame_payload(Arc::new(frame)));
-    host.tick().expect("tick");
+    let telemetry = host.tick().expect("tick");
+    host.recycle_telemetry(telemetry);
     let detections = host
         .take_payload(ports::DETECTIONS)
         .and_then(|payload| {

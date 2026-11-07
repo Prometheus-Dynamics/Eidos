@@ -399,8 +399,10 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
     let mut host = common::compile(&registry, builder.build());
     for index in 0..3 {
         host.push_payload(ports::FRAME, shared_frame_payload(frame(index)));
-        host.tick()
+        let telemetry = host
+            .tick()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        host.recycle_telemetry(telemetry);
         let pose = host.take_payload("pose").expect("pose");
         let pose = pose.get_ref::<MapPose>().expect("pose type");
         assert_eq!(pose.state, "bootstrapping");
@@ -439,8 +441,10 @@ fn a_zero_calibration_input_is_absent_and_the_node_calibrates() {
             "calibration",
             Payload::owned(CameraCalibration::TYPE_KEY, CameraCalibration::default()),
         );
-        host.tick()
+        let telemetry = host
+            .tick()
             .unwrap_or_else(|error| panic!("tick {index}: {error}"));
+        host.recycle_telemetry(telemetry);
         let pose = host.take_payload("pose").expect("pose");
         let pose = pose.get_ref::<MapPose>().expect("pose type");
         assert!(

@@ -50,7 +50,8 @@ impl Frame {
 
 fn run(host: &mut HostGraph<HandlerRegistry>, frame: &Arc<FrameLease>) -> Frame {
     host.push_payload(ports::FRAME, shared_frame_payload(Arc::clone(frame)));
-    host.tick().expect("tick");
+    let telemetry = host.tick().expect("tick");
+    host.recycle_telemetry(telemetry);
     let mut out = Frame::default();
     let detections = host.take_payload(ports::DETECTIONS).expect("detections");
     let detections = detections.get_ref::<Detections>().expect("detections type");
@@ -658,7 +659,8 @@ fn check_one_graph(groups: &[GroupSpec]) {
     let mut detections_seen = 0;
     for (index, frame) in frames.iter().enumerate() {
         together.push_payload(ports::FRAME, shared_frame_payload(Arc::clone(frame)));
-        together.tick().expect("tick");
+        let telemetry = together.tick().expect("tick");
+        together.recycle_telemetry(telemetry);
         for (alias, host) in &mut alone {
             let expected = run(host, frame);
             let take = |host: &mut HostGraph<HandlerRegistry>, port: &str| {

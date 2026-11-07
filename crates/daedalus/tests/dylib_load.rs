@@ -190,7 +190,8 @@ fn cdylib_plugin_installs_and_runs_like_the_static_plugin() {
             ports::FRAME,
             styx_core::daedalus::shared_frame_payload(Arc::clone(&frame)),
         );
-        host.tick().expect("tick");
+        let telemetry = host.tick().expect("tick");
+        host.recycle_telemetry(telemetry);
         let inspected: Vec<_> = host
             .inspect_outputs()
             .into_iter()

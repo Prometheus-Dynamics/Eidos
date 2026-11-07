@@ -523,7 +523,8 @@ fn multi_tag_trials(placement: Option<(f64, f64)>, seed: u64) -> Trials {
         host.push("detections", detections);
         host.push("refined_corners", refined);
         host.push(ports::CAMERA, camera_input);
-        host.tick().expect("tick");
+        let telemetry = host.tick().expect("tick");
+        host.recycle_telemetry(telemetry);
         let output = host
             .take_payload(ports::MULTI_TAG_POSE)
             .expect("multi-tag pose")
@@ -570,7 +571,8 @@ fn tag_pose_trials(seed: u64) -> (Trials, Trials) {
         host.push("detections", detections);
         host.push("refined_corners", refined);
         host.push(ports::CAMERA, calibration);
-        host.tick().expect("tick");
+        let telemetry = host.tick().expect("tick");
+        host.recycle_telemetry(telemetry);
         let solutions = host
             .take_payload(ports::POSE_SOLUTIONS)
             .expect("solutions")
@@ -590,7 +592,8 @@ fn tag_pose_trials(seed: u64) -> (Trials, Trials) {
         host.push("detections", detections);
         host.push("refined_corners", refined);
         host.push(ports::CAMERA, calibration);
-        host.tick().expect("tick");
+        let telemetry = host.tick().expect("tick");
+        host.recycle_telemetry(telemetry);
         let poses = host
             .take_payload(ports::POSES)
             .expect("poses")

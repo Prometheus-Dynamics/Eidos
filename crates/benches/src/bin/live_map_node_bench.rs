@@ -331,7 +331,8 @@ fn main() -> Result<(), BoxError> {
         let frame = grey_frame(&clip.pixels, args.width, args.height, t_ns);
         let started = Instant::now();
         host.push_payload(ports::FRAME, shared_frame_payload(frame));
-        host.tick()?;
+        let telemetry = host.tick()?;
+        host.recycle_telemetry(telemetry);
         let pose_payload = host.take_payload("pose").expect("pose output");
         let delta_payload = host.take_payload("delta").expect("delta output");
         let _timing = host.take_payload("timing").expect("timing output");

@@ -756,7 +756,8 @@ fn main() -> BoxResult<()> {
                     graph.mismatches += 1;
                 }
                 let sample = tick_sample(&graph.host, &telemetry, &graph.labels);
-                drop(telemetry);
+                // Handed back so the next tick records into its buffers.
+                graph.host.recycle_telemetry(telemetry);
                 let handlers = sample.frame.handlers_ns;
                 graph.push_series("wall (push + tick + take)", wall);
                 graph.push_series("wall - handlers", wall.saturating_sub(handlers));
