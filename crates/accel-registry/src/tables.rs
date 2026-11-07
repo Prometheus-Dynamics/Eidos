@@ -201,7 +201,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.sampling.sample_remap_linear", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points")]),
     Op::new("eidos.sampling.extract_patch", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "fill_luma_patch(border")]),
     Op::new("eidos.features.fast", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/fast/mod.rs", "armv7::row_candidates")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
-    Op::new("eidos.features.good_features", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "neon::column_response"), CallSite::new("crates/features/src/response/mod.rs", "armv7::reach_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.features.good_features", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "armv7::cov_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.orb", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/orb/mod.rs", "neon::harris_sums")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.brief", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/orb/mod.rs", "neon::harris_sums")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.feature_pyramid", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/pyramid/mod.rs", "neon::plan_row"), CallSite::new("crates/features/src/pyramid/mod.rs", "blur_row(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
@@ -10763,10 +10763,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/features/src/response/neon.rs",
         "eidos_features::response::neon::neon_good_features_matches_scalar_cov_row",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.good_features",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/features/src/response/armv7.rs",
+        "eidos_features::response::armv7::armv7_good_features_matches_scalar_cov_row",
     ),
     Kernel::implemented(
         "eidos.features.good_features",

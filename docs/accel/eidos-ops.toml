@@ -731,9 +731,11 @@ neon_compiler.response_reach_scan = { symbol = "response::min_eigen_reach", sour
 # span about 2^-60 to 2^-3); the reach scan runs on NEON f32 lanes with a guard against NEON's
 # flush-to-zero (rows with an input below 2^-100 and lanes with a sum, difference or factor below
 # 2^-63 go to the VFP), so both are bit-identical to scalar.
-# The pyramid's Gaussian row and column passes run on NEON f32 lanes (no subnormal can arise:
+# Good features: the derivative products (cov_row) on NEON f32 lanes, exact without a guard (scale
+# at least 1/31620, so every value is zero or at least 2^-38, every product at least 2^-76); the
+# column response stays scalar. The pyramid's Gaussian row and column passes run on NEON f32 lanes (no subnormal can arise:
 # products of normal taps with bytes or row outputs), rounding half to even through 2^23.
-armv7_ops = ["fast", "feature_pyramid", "response_box_sums", "response_reach_scan"]
+armv7_ops = ["fast", "good_features", "feature_pyramid", "response_box_sums", "response_reach_scan"]
 
 [[family.variants]]
 # Zbb `ctz` over the FAST strip masks (riscv64), picked by riscv_hwprobe.
@@ -1370,6 +1372,7 @@ scalar = ["features/src/tests/orb.rs::pyramid_resize_matches_opencv_linear_exact
 x86 = ["features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/x86.rs::sse2_feature_pyramid_matches_scalar_blur_row", "features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/x86.rs::sse2_feature_pyramid_matches_scalar_blur_column", "features/src/pyramid/x86.rs::avx2_feature_pyramid_matches_scalar_resize_levels"]
 
 [op_tests."eidos.features.good_features"]
+armv7 = ["features/src/response/armv7.rs::armv7_good_features_matches_scalar_cov_row"]
 neon = ["features/src/response/neon.rs::neon_good_features_matches_scalar_cov_row", "features/src/response/neon.rs::neon_good_features_matches_scalar_column_response"]
 rvv = ["features/src/response/rvv.rs::rvv_good_features_matches_scalar_cov_row", "features/src/response/rvv.rs::rvv_good_features_matches_scalar_column_response"]
 scalar = ["features/src/tests/corners.rs::good_features_match_opencv"]

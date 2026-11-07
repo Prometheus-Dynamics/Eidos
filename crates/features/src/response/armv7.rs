@@ -1,7 +1,8 @@
 #![allow(unsafe_code)]
 #![allow(unsafe_op_in_unsafe_fn)]
 
-//! The corner response's box sums and reach scan on 32-bit ARM (inline
+//! The corner response's derivative products, box sums and reach scan on
+//! 32-bit ARM (inline
 //! assembly on the VFP and NEON; on by `eidos_frame::armv7`'s detection, so `EIDOS_ARMV7_NEON=0`
 //! keeps the scalar sums for A/B runs). Written, untested on board.
 //!
@@ -14,6 +15,9 @@
 //! in one loop, interleaved, and the differences go straight into the
 //! chain instead of through memory.
 //!
+//! The derivative products (`cov_row`) run on NEON, eight pixels a step,
+//! exact without a guard (see [`cov_row`]).
+//!
 //! The reach scan's rows run on NEON's `f32` lanes, four pixels a step,
 //! with a guard against NEON's flush-to-zero (see [`reach_row`]), so its
 //! flags are the scalar flags too.
@@ -22,18 +26,28 @@ use core::arch::asm;
 
 pub(super) use eidos_frame::armv7::available;
 
-/// [`super::row_sums3`]'s running sums after the first column: `dst[c][x]`
-/// for `x` in `1..n` from `dst[c][0]` (already written), adding
-/// `ext[c][x - 1 + bs] - ext[c][x - 1]` widened. Returns false (writing
-/// nothing) when the kernel is off.
+/// [`super::row_sums3`]: the first column's sums `dst[c][0]` (the first
+/// `bs` products added from zero), then the running sums `dst[c][x]` for
+/// `x` in `1..n`, adding `ext[c][x - 1 + bs] - ext[c][x - 1]` widened.
+/// Returns false (writing nothing) when the kernel is off.
 pub(super) fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) -> bool {
     if !available() {
         return false;
     }
     let [d0, d1, d2] = dst;
-    let n = d0.len();
-    assert!(d1.len() == n && d2.len() == n && n >= 1 && bs >= 1);
-    assert!(ext.iter().all(|e| e.len() + 1 >= n + bs));
+    let n = d0.len().min(d1.len()).min(d2.len());
+    let (d0, d1, d2) = (&mut d0[..n], &mut d1[..n], &mut d2[..n]);
+    if n == 0 {
+        return true;
+    }
+    assert!(bs >= 1 && ext.iter().all(|e| e.len() + 1 >= n + bs));
+    for (e, d) in ext.iter().zip([&mut *d0, &mut *d1, &mut *d2]) {
+        let mut s = 0.0f64;
+        for &v in &e[..bs] {
+            s += f64::from(v);
+        }
+        d[0] = s;
+    }
     if n == 1 {
         return true;
     }
@@ -323,6 +337,160 @@ pub(super) fn reach_row(
     Ok(bound.iter().rposition(|&v| v != 0.0))
 }
 
+/// [`super::cov_row_scalar`]'s interior columns on NEON, eight a step from
+/// column 1 while `x + 8 < width`; returns the first column it left (1 when
+/// off). The differences are exact in 16-bit lanes; the rest is `f32` in
+/// the scalar order, where NEON's flush-to-zero never acts: `scale` is at
+/// least `1 / 31620` (block sizes up to 31), so every product of it with an
+/// integer up to 2040 in magnitude is zero or a normal multiple of `2^-38`,
+/// sums and differences of those are zero or at least `2^-38`, and the
+/// products of two at least `2^-76`.
+pub(super) fn cov_row(rows: [&[u8]; 3], scale: f32, outputs: [&mut [f32]; 3]) -> usize {
+    let width = rows[1].len();
+    let [cxx, cxy, cyy] = outputs;
+    if !available()
+        || width < 10
+        || rows.iter().any(|r| r.len() < width)
+        || [&*cxx, &*cxy, &*cyy].iter().any(|o| o.len() < width)
+        || !(1.0 / 31_620.0..=1.0).contains(&scale)
+    {
+        return 1;
+    }
+    let blocks = (width - 10) / 8 + 1;
+    let s = [scale, scale * 2.0];
+    // SAFETY: NEON is present; block `i` reads `rows[_][8i..8i + 10]` (inside,
+    // `8 * blocks + 1 < width`) and writes `outputs[_][8i + 1..8i + 9]`.
+    unsafe {
+        asm!(
+            ".fpu neon",
+            "vld1.32 {{d28[], d29[]}}, [{sp}]!",
+            "vld1.32 {{d30[], d31[]}}, [{sp}]",
+            "2:",
+            // Row 0 (above) and 2 (below) at x - 1, x, x + 1; row 1 at x +- 1.
+            "vld1.8 {{d0}}, [{a}]",
+            "add {t}, {a}, #1",
+            "vld1.8 {{d2}}, [{t}]",
+            "add {t}, {a}, #2",
+            "vld1.8 {{d1}}, [{t}]",
+            "add {a}, {a}, #8",
+            "vld1.8 {{d3}}, [{m}]",
+            "add {t}, {m}, #2",
+            "vld1.8 {{d4}}, [{t}]",
+            "add {m}, {m}, #8",
+            "vld1.8 {{d5}}, [{b}]",
+            "add {t}, {b}, #1",
+            "vld1.8 {{d7}}, [{t}]",
+            "add {t}, {b}, #2",
+            "vld1.8 {{d6}}, [{t}]",
+            "add {b}, {b}, #8",
+            // outer = diff(above) + diff(below), inner = diff(centre).
+            "vsubl.u8 q8, d1, d0",
+            "vsubl.u8 q9, d6, d5",
+            "vadd.i16 q8, q8, q9",
+            "vsubl.u8 q9, d4, d3",
+            // The scaled rows' bytes in 16 bits: above l, c, r; below l, c, r.
+            "vmovl.u8 q4, d0",
+            "vmovl.u8 q5, d2",
+            "vmovl.u8 q6, d1",
+            "vmovl.u8 q7, d5",
+            "vmovl.u8 q12, d7",
+            "vmovl.u8 q13, d6",
+            // Lanes 0-3, then 4-7.
+            "vmovl.s16 q0, d16",
+            "vmovl.s16 q1, d18",
+            "vcvt.f32.s32 q0, q0",
+            "vcvt.f32.s32 q1, q1",
+            "vmul.f32 q0, q0, q14",
+            "vmul.f32 q1, q1, q15",
+            "vadd.f32 q0, q0, q1",
+            "vmovl.u16 q1, d8",
+            "vmovl.u16 q2, d10",
+            "vmovl.u16 q3, d12",
+            "vcvt.f32.u32 q1, q1",
+            "vcvt.f32.u32 q2, q2",
+            "vcvt.f32.u32 q3, q3",
+            "vmul.f32 q1, q1, q14",
+            "vmul.f32 q2, q2, q15",
+            "vmul.f32 q3, q3, q14",
+            "vadd.f32 q1, q1, q2",
+            "vadd.f32 q1, q1, q3",
+            "vmovl.u16 q2, d14",
+            "vmovl.u16 q3, d24",
+            "vmovl.u16 q10, d26",
+            "vcvt.f32.u32 q2, q2",
+            "vcvt.f32.u32 q3, q3",
+            "vcvt.f32.u32 q10, q10",
+            "vmul.f32 q2, q2, q14",
+            "vmul.f32 q3, q3, q15",
+            "vmul.f32 q10, q10, q14",
+            "vadd.f32 q2, q2, q3",
+            "vadd.f32 q2, q2, q10",
+            "vsub.f32 q1, q2, q1",
+            "vmul.f32 q2, q0, q0",
+            "vmul.f32 q3, q0, q1",
+            "vmul.f32 q1, q1, q1",
+            "vst1.32 {{d4, d5}}, [{oxx}]!",
+            "vst1.32 {{d6, d7}}, [{oxy}]!",
+            "vst1.32 {{d2, d3}}, [{oyy}]!",
+            "vmovl.s16 q0, d17",
+            "vmovl.s16 q1, d19",
+            "vcvt.f32.s32 q0, q0",
+            "vcvt.f32.s32 q1, q1",
+            "vmul.f32 q0, q0, q14",
+            "vmul.f32 q1, q1, q15",
+            "vadd.f32 q0, q0, q1",
+            "vmovl.u16 q1, d9",
+            "vmovl.u16 q2, d11",
+            "vmovl.u16 q3, d13",
+            "vcvt.f32.u32 q1, q1",
+            "vcvt.f32.u32 q2, q2",
+            "vcvt.f32.u32 q3, q3",
+            "vmul.f32 q1, q1, q14",
+            "vmul.f32 q2, q2, q15",
+            "vmul.f32 q3, q3, q14",
+            "vadd.f32 q1, q1, q2",
+            "vadd.f32 q1, q1, q3",
+            "vmovl.u16 q2, d15",
+            "vmovl.u16 q3, d25",
+            "vmovl.u16 q10, d27",
+            "vcvt.f32.u32 q2, q2",
+            "vcvt.f32.u32 q3, q3",
+            "vcvt.f32.u32 q10, q10",
+            "vmul.f32 q2, q2, q14",
+            "vmul.f32 q3, q3, q15",
+            "vmul.f32 q10, q10, q14",
+            "vadd.f32 q2, q2, q3",
+            "vadd.f32 q2, q2, q10",
+            "vsub.f32 q1, q2, q1",
+            "vmul.f32 q2, q0, q0",
+            "vmul.f32 q3, q0, q1",
+            "vmul.f32 q1, q1, q1",
+            "vst1.32 {{d4, d5}}, [{oxx}]!",
+            "vst1.32 {{d6, d7}}, [{oxy}]!",
+            "vst1.32 {{d2, d3}}, [{oyy}]!",
+            "subs {k}, {k}, #1",
+            "bne 2b",
+            a = inout(reg) rows[0].as_ptr() => _,
+            m = inout(reg) rows[1].as_ptr() => _,
+            b = inout(reg) rows[2].as_ptr() => _,
+            oxx = inout(reg) cxx.as_mut_ptr().add(1) => _,
+            oxy = inout(reg) cxy.as_mut_ptr().add(1) => _,
+            oyy = inout(reg) cyy.as_mut_ptr().add(1) => _,
+            k = inout(reg) blocks => _,
+            t = out(reg) _,
+            sp = inout(reg) s.as_ptr() => _,
+            out("d0") _, out("d1") _, out("d2") _, out("d3") _, out("d4") _, out("d5") _,
+            out("d6") _, out("d7") _, out("d8") _, out("d9") _, out("d10") _, out("d11") _,
+            out("d12") _, out("d13") _, out("d14") _, out("d15") _, out("d16") _,
+            out("d17") _, out("d18") _, out("d19") _, out("d20") _, out("d21") _,
+            out("d24") _, out("d25") _, out("d26") _, out("d27") _, out("d28") _,
+            out("d29") _, out("d30") _, out("d31") _,
+            options(nostack),
+        );
+    }
+    1 + 8 * blocks
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -366,18 +534,22 @@ mod tests {
                             products(n - 1 + bs, (bs * 97 + n * 3 + c) as u64)
                         });
                         let refs = [&ext[0][..], &ext[1][..], &ext[2][..]];
-                        let mut want: [Vec<f64>; 3] = core::array::from_fn(|_| vec![0f64; n]);
-                        let [w0, w1, w2] = &mut want;
-                        super::super::row_sums3(
-                            refs,
-                            bs,
-                            [w0, w1, w2],
-                            crate::route::Route::Scalar,
-                        );
+                        // The scalar row sums: the first `bs` products from
+                        // zero, then the widened differences added in order.
+                        let want: [Vec<f64>; 3] = core::array::from_fn(|c| {
+                            let e = refs[c];
+                            let mut s = 0.0f64;
+                            for &v in &e[..bs] {
+                                s += f64::from(v);
+                            }
+                            let mut d = vec![s];
+                            for x in 1..n {
+                                s += f64::from(e[x - 1 + bs]) - f64::from(e[x - 1]);
+                                d.push(s);
+                            }
+                            d
+                        });
                         let mut got: [Vec<f64>; 3] = core::array::from_fn(|_| vec![f64::NAN; n]);
-                        for c in 0..3 {
-                            got[c][0] = want[c][0];
-                        }
                         let [g0, g1, g2] = &mut got;
                         let done = row_sums3(refs, bs, [g0, g1, g2]);
                         assert_eq!(done, available(), "bs {bs} n {n}");
@@ -506,6 +678,70 @@ mod tests {
                 } else {
                     assert_eq!(ran, 0);
                 }
+            },
+        );
+    }
+
+    /// The NEON derivative products equal the scalar row bit for bit at every
+    /// width up to 70, for the response's block-size scales and larger ones,
+    /// on random rows and on rows of 0 and 255; no column without NEON.
+    #[test]
+    fn armv7_good_features_matches_scalar_cov_row() {
+        use super::super::cov_row_scalar;
+        crate::accel::conform(
+            "eidos.features.good_features",
+            daedalus_accel::Backend::Neon32,
+            || {
+                let mut covered = 0;
+                let scales =
+                    [1, 3, 5, 7, 31].map(|bs: u32| (1.0 / (4.0 * f64::from(bs) * 255.0)) as f32);
+                for width in 1..=70usize {
+                    for (k, &scale) in scales.iter().chain(&[0.25f32, 1.0 / 3.0]).enumerate() {
+                        let seed = (width * 13 + k) as u64;
+                        let data: [Vec<u8>; 3] = core::array::from_fn(|i| {
+                            let mut state =
+                                (seed * 3 + i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+                            (0..width)
+                                .map(|_| {
+                                    state ^= state << 13;
+                                    state ^= state >> 7;
+                                    state ^= state << 17;
+                                    if k % 2 == 1 {
+                                        if state & 1 == 0 { 0 } else { 255 }
+                                    } else {
+                                        state as u8
+                                    }
+                                })
+                                .collect()
+                        });
+                        let refs = [&data[0][..], &data[1][..], &data[2][..]];
+                        let mut want: [Vec<f32>; 3] = core::array::from_fn(|_| vec![0f32; width]);
+                        cov_row_scalar(refs, scale, 0..width, want.each_mut().map(|v| &mut v[..]));
+                        let mut got: [Vec<f32>; 3] =
+                            core::array::from_fn(|_| vec![f32::NAN; width]);
+                        cov_row_scalar(refs, scale, 0..1, got.each_mut().map(|v| &mut v[..]));
+                        let done = cov_row(refs, scale, got.each_mut().map(|v| &mut v[..]));
+                        assert!(done >= 1 && done <= width.max(1), "width {width}");
+                        covered += done - 1;
+                        cov_row_scalar(
+                            refs,
+                            scale,
+                            done..width,
+                            got.each_mut().map(|v| &mut v[..]),
+                        );
+                        let bits = |v: &[Vec<f32>; 3]| {
+                            v.iter()
+                                .map(|c| c.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
+                                .collect::<Vec<_>>()
+                        };
+                        assert_eq!(
+                            bits(&got),
+                            bits(&want),
+                            "width {width} scale {scale} done {done}"
+                        );
+                    }
+                }
+                assert_eq!(covered > 0, available(), "columns covered: {covered}");
             },
         );
     }
