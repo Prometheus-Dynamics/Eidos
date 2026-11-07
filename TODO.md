@@ -1,14 +1,26 @@
 # TODO
 
-Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest board runs; updated 2026-11-02 against dev e0f63e3a and 2026-11-03 against dev 3a09181c.
+Audited on 2026-11-01 against dev 59ac6bd2 and the result files of the latest board runs; updated 2026-11-02 against dev e0f63e3a and 2026-11-03 against dev 3a09181c; cleared 2026-11-06 against dev 89f8c99b for the architecture leap (every open item landed, owned by a lane, done, parked or dropped).
 
-**On hold since 2026-11-03.** No code, benches or board runs until the user reopens Eidos. Everything below, including each "Blocked by: nothing", waits on that. See [When Eidos reopens](#when-eidos-reopens).
+**Reopened 2026-11-06.** The user reopened Eidos and gave the GO for the [architecture leap](#architecture-leap-go-2026-11-06). Items owned by a running lane say so; the lanes are listed under [Running lanes](#running-lanes).
 
 - **Releases:** the user alone decides when and what blocks one. Nothing here is a release plan. Versions stay on the dev scheme (`1.0.1-dev`).
 - **Boards:** board work gets tested on boards before anything ships, unless the user says otherwise. **Written, untested on board** means the code exists and has passed only under qemu or on another machine.
 - **Timings** are from the CM5 (one A76 core, 1280x800, 8.33 ms a frame at 120 fps) unless stated. x86 figures are labelled.
 - **`$S`** is the session directory, `/mnt/nvme-wd/eidos-session`. It is not in the repository. The mapper gate is `$S/seeds/gate10.py`.
-- **CM5 runs** go through the coordinator's slots and the shared device lock, so the CM5 is not a blocker. Other boards are marked **[board: name]**.
+- **CM5 runs** need no approval; hold `/run/lock/raze-gpu.lock` for every timed run, so the CM5 is not a blocker. Other boards are marked **[board: name]**.
+- **Board cautions:** Raze #2 rebooted uncleanly on 2026-11-02 about a minute into a recording copy through the jump host (cause unknown, its pstore holds a kernel trace): copy recordings in pieces and stop if it happens again. Styx dropped its `pisp_be` patch, so a PiSP job costs about 120 µs to set up and region passes run one job at a time; a plan or figure that relies on cheaper jobs or batched regions needs redoing.
+
+## Running lanes
+
+Owners of the open work, 2026-11-06. An item owned by a lane names it as **[lane: name]**.
+
+- **NAPA:** the standing chase to beat NAPA on `benches/napa-compare` (`docs/napa-comparison.md`, Rounds). Three lanes: speed/pickup (tracker schedule, quad pyramid), recall/mapper (fixed G follow-ups, keyframe links in the tag refit, the `placement_step` replay default, the small-cell point read) and corners (C10, refine skip, decode early-out, candidate cap, SIMD contour).
+- **resident/ISP:** the `ResidentLuma` copy policy, a tagged PiSP recording on Raze #1.
+- **pin+graph:** the joint Daedalus 04d747d / Styx / Lemnos 80d5d1e pin, the CM5 tag A/B, dense stage speed.
+- **live_map alloc:** zero steady allocations, keyframe admission on revisit, the new-corners cell search, LK.
+- **branches:** landing or deleting the old local branches, the `wip/rvv` renames.
+- **coverage:** the RVV, NEON32 and GPU gaps, the `daedalus-accel` pin bump.
 
 ## Only on local commits, not on dev
 
@@ -299,9 +311,7 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 
 To carry into the work once the user reopens Eidos. The list comes from the coordinator's 2026-11-03 update.
 
-- **PiSP job cost:** Styx is dropping its `pisp_be` patch, so job setup returns to about 120 µs and region passes run one job at a time. Any plan or figure that relies on cheaper jobs or batched regions needs redoing.
 - **120 fps on one core:** the first [Alpha (Raze)](#alpha-raze) item, then the rest of that list in order.
-- **Raze #2 reboot:** on 2026-11-02 it rebooted uncleanly about a minute into a recording copy through the jump host. The cause isn't known; its pstore holds a kernel trace. Copy recordings in pieces and stop if it happens again.
 - **Backend matrix pin:** move `daedalus-accel` from 03cb4a8 to 5a1404c, add the fixed-function mappings and re-render.
 - **MCU and small-RAM footprint**
   - What: Eidos's exact memory for an MCU-style build, tags only and tags plus live_map, at 1280x800 and 640x400: static image, heap peak and stack.
@@ -322,9 +332,9 @@ To carry into the work once the user reopens Eidos. The list comes from the coor
   - Done when: the numbers exist and the gap to each target is listed.
   - Blocked by: Eidos reopening.
 
-## Decided, starts when the user says
+## Architecture leap (GO 2026-11-06)
 
-Decided by the user, not started. Nothing here starts until the user says so. The done-when lines are proposed, not the user's wording. Eidos's place in the stack: vision ops as Daedalus nodes on every backend. Capture, buffers and devices stay out of Eidos. Lemnos is the single owner of hardware blocks, through a Lemnos kernel module with drivers in Rust in userspace.
+The user's GO, 2026-11-06: clear this file first, then move Eidos to a `cdylib` plugin on Daedalus's stable path, with a small versioned C surface, a static Rust client wrapper, and static and shared forms. Per-frame hot loops stay inside the library: the LTO A/B showed +26% across a boundary. Not started; work starts after the clear is reported. Moved here from "Decided, starts when the user says".
 
 - **One real node on the Daedalus stable path**
   - What: one real Eidos node moved to the Daedalus stable path as a trial.
@@ -337,21 +347,25 @@ Decided by the user, not started. Nothing here starts until the user says so. Th
     5. C codecs (ABI 7, coming), `from_value` for inputs, `Bytes` to `SharedBytes`, and serde for calibration types.
   - Scope: this matters only for Eidos built as a separate plugin; a consumer that links Eidos statically is unaffected.
   - Done when: the node runs on the stable path.
-  - Blocked by: the user's go.
+  - Blocked by: nothing. Daedalus ce45a6a (stable ABI 6, locked in 1f9a1300) already carries `Local<T>` by handle (step 4) and foreign handles inline in a payload.
 
 - **Eidos as a `cdylib` plugin**
   - What: Eidos loaded as a `cdylib` plugin with LTO on, after the trial node.
   - Why: the shared-library decision, static and shared modes, with a core, surface and wrapper per dependency.
   - Now: `crates/daedalus-plugin` already builds a `cdylib`. Its aarch64-musl test fails to link (no `-ldl` through `libloading`); Eidos fixes that when this item starts.
   - Done when: the plugin loads and runs with LTO on, on the Raze's target.
-  - Blocked by: the trial node, and the user's go.
+  - Blocked by: the trial node.
 
 - **Static and shared build forms**
   - What: Eidos builds in both forms.
   - Why: the same decision.
   - Now: not started.
   - Done when: both forms build and pass the same tests.
-  - Blocked by: the user's go.
+  - Blocked by: nothing.
+
+## Decided, starts when the user says
+
+Decided by the user, not started. Nothing here starts until the user says so; the stable path, the plugin and the build forms moved to the [architecture leap](#architecture-leap-go-2026-11-06). The done-when lines are proposed, not the user's wording. Eidos's place in the stack: vision ops as Daedalus nodes on every backend. Capture, buffers and devices stay out of Eidos. Lemnos is the single owner of hardware blocks, through a Lemnos kernel module with drivers in Rust in userspace.
 
 - **Hardware blocks through one Lemnos interface**
   - What: Eidos reaches hardware blocks through one Lemnos interface and never sees a device.
