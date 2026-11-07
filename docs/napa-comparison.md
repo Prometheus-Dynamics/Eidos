@@ -361,6 +361,119 @@ separate, so it is not a false-positive count.
 | AprilTag 3.4.5, decimate 1 | 71.28% (13648/19148) / 199 | 91.17% (17457/19148) / 461 | 97.81% (18728/19148) / 718 |
 | OpenCV 5.0.0 ArUco, subpixel | 55.35% (10599/19148) / 240 | 77.17% (14777/19148) / 405 | 83.11% (15914/19148) / 511 |
 
+## Generated stills gate (desktop dumps)
+
+NAPA's corpus leaves gaps:
+- few tags under 22 px outside the 640x480 range sweep;
+- steep views only from 40 to 65 degrees;
+- no lens distortion;
+- one exposure model.
+
+Its renderer is GPL and is only run, never copied. So Eidos renders its own gate set:
+`tag_still_corpus` (crates/benches), run through `benches/napa-compare/gate_stills.sh BIN_DIR
+WORK_DIR [DETECTORS]`.
+
+How it renders:
+- 36h11 tags on a plane, under a pinhole camera (f = image width) with two-term radial
+  distortion.
+- Each pixel averages 8 x 8 rays traced to the tag plane. Each truth corner is the plane's
+  corner pushed through the same projection, so the truth is exact, distortion included.
+- Blur is applied as symmetric kernels (a Gaussian lens PSF of 0.5 px everywhere, more in
+  `blur`, a centred line in `motion-blur`), so the corners stay in place.
+- Exposure is a gain and an offset, clipped after the blur, as a sensor does.
+- The background is a smooth level, gradient and value noise.
+
+The output is `frames.raw` and `truth.jsonl` in the corpus's format, so `score.py` scores it
+unchanged. Two groups at 1280x720, seed 1:
+
+| Group, scenario | Frames | What varies |
+| --- | ---: | --- |
+| `gate-1280x720` clean | 50 | 2-4 tags, 40-160 px, tilt 0-30°, noise 1.5 |
+| steep | 50 | 1-3 tags, 60-220 px face-on, tilt 55-78° |
+| steep-small | 50 | 3-5 tags, 24-48 px, tilt 45-70° |
+| blur | 50 | Gaussian sigma 1.0-2.5 px |
+| motion-blur | 50 | centred line, 3-14 px, any direction |
+| overexposed | 50 | gain 1.5-2.6, offset 10-40, white clipped |
+| underexposed | 50 | gain 0.12-0.3 (contrast 20-60 levels), noise 1-2 |
+| noise | 50 | sigma 5-14 |
+| distortion | 50 | barrel, k1 -0.32 to -0.15, k2 0-0.05 (normalised by f), tilt 0-35° |
+| `gate-small-1280x720` | 550 | 8 tags a frame, 10-30 px in 2 px steps (50 frames, 400 tags per side), tilt 0-15° |
+
+The render is deterministic. On x86-64, `SHA256SUMS` (also in
+`/mnt/ssd-samsung/napa-bench/inputs/eidos-gate/`):
+
+```text
+10c1ada87f71c5b5022109c87dc3177615936a99a5941a22a509bf4aaebafc08  gate-1280x720/frames.raw
+a35afc78d2af30502f371d68f56f6c04b86d725fd964ed197a08a05ccd490d21  gate-1280x720/truth.jsonl
+ddcaaed17f6690f05a21419d0237902dd7f779380c208c7944685a0e92fe9de4  gate-small-1280x720/frames.raw
+8d48d5f16a9df4ca4281979390a972f03124ba6c8059e489733e31d0643b52f2  gate-small-1280x720/truth.jsonl
+```
+
+Found, then worst-corner median / p95 in px. Desktop dumps, Eidos at dev 89f8c99b (raw:
+`results/x86-gate/`, `results/x86-gate.json`). No detector has a wrong ID or a false
+positive on either group.
+
+| Scenario | Eidos full | NAPA | NAPA m16 | AprilTag d2 | AprilTag d1 | OpenCV |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| blur | 148/149, 0.093 / 0.369 | 149/149, 0.030 / 0.297 | 149/149, 0.031 / 0.296 | 149/149, 0.127 / 0.429 | 149/149, 0.066 / 0.402 | 142/149, 0.664 / 2.144 |
+| clean | 148/148, 0.015 / 0.031 | 148/148, 0.017 / 0.039 | 148/148, 0.017 / 0.042 | 148/148, 0.021 / 0.057 | 148/148, 0.021 / 0.060 | 146/148, 0.238 / 0.338 |
+| distortion | 148/148, 0.092 / 0.309 | 148/148, 0.106 / 0.355 | 148/148, 0.104 / 0.363 | 148/148, 0.100 / 0.316 | 148/148, 0.099 / 0.322 | 146/148, 0.242 / 0.328 |
+| motion-blur | 143/150, 0.602 / 2.766 | 146/150, 0.031 / 2.003 | 147/150, 0.032 / 2.062 | 143/150, 0.263 / 1.135 | 140/150, 0.098 / 1.107 | 129/150, 1.289 / 4.673 |
+| noise | 152/152, 0.063 / 0.112 | 152/152, 0.070 / 0.118 | 152/152, 0.072 / 0.123 | 152/152, 0.072 / 0.124 | 152/152, 0.076 / 0.133 | 147/152, 0.277 / 0.477 |
+| overexposed | 150/150, 0.730 / 1.045 | 150/150, 0.045 / 0.233 | 150/150, 0.043 / 0.234 | 150/150, 0.706 / 1.055 | 150/150, 0.705 / 1.032 | 150/150, 0.952 / 1.334 |
+| steep | 84/109, 0.023 / 0.095 | 81/109, 0.022 / 0.048 | 88/109, 0.025 / 0.102 | 92/109, 0.038 / 0.262 | 98/109, 0.039 / 0.347 | 96/109, 0.398 / 2.857 |
+| steep-small | 163/206, 0.078 / 0.220 | 92/206, 0.061 / 0.247 | 188/206, 0.102 / 0.366 | 112/206, 0.056 / 0.197 | 185/206, 0.094 / 0.311 | 186/206, 0.775 / 2.033 |
+| underexposed | 141/155, 0.050 / 0.098 | 151/155, 0.053 / 0.103 | 151/155, 0.056 / 0.100 | 155/155, 0.058 / 0.116 | 155/155, 0.060 / 0.120 | 153/155, 0.278 / 0.494 |
+| all nine | 1277/1367, 0.069 / 0.989 | 1217/1367, 0.044 / 0.258 | 1321/1367, 0.048 / 0.298 | 1249/1367, 0.078 / 0.856 | 1325/1367, 0.073 / 0.809 | 1295/1367, 0.397 / 2.180 |
+
+Small tags (`gate-small-1280x720`), found of 400 per nominal side:
+
+| Detector | 10 px | 12 px | 14 px | 16 px | 18 px | 20 px | 22 px | 24 px | 26 px | 28 px | 30 px | All found from | Median / p95 px |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eidos full | 0 | 20 | 160 | 218 | 354 | 392 | 400 | 400 | 400 | 400 | 400 | 22 px | 0.065 / 0.159 |
+| NAPA | 0 | 0 | 3 | 55 | 160 | 162 | 196 | 232 | 272 | 306 | 357 | never | 0.036 / 0.142 |
+| NAPA m16 | 372 | 399 | 400 | 400 | 400 | 400 | 400 | 400 | 400 | 400 | 400 | 14 px | 0.060 / 0.294 |
+| AprilTag d2 | 0 | 25 | 45 | 79 | 174 | 250 | 373 | 400 | 400 | 400 | 400 | 24 px | 0.060 / 0.646 |
+| AprilTag d1 | 228 | 396 | 400 | 400 | 400 | 400 | 400 | 400 | 400 | 400 | 400 | 14 px | 0.105 / 0.407 |
+| OpenCV | 0 | 136 | 332 | 396 | 400 | 400 | 396 | 397 | 397 | 397 | 398 | never | 0.608 / 1.287 |
+
+What the set shows, beyond NAPA's corpus:
+
+- **Overexposure is Eidos's largest corner gap.** Eidos reads 0.730 / 1.045 px, and AprilTag
+  0.71 / 1.03. NAPA reads 0.045 / 0.233. Once the white clips after the blur, an edge set
+  at a fixed threshold between the local black and white moves outward. NAPA's corners
+  stay put. How NAPA fits its edges is not studied here.
+- **Motion blur is the next gap:** a 0.602 median against NAPA's 0.031. Gaussian blur is
+  closer (0.093 against 0.030).
+- **Eidos is at least as good as NAPA** on clean, noise, distortion and steep tags at
+  median. Distortion costs every detector about 0.1 px, because each fits straight edges to
+  curved ones.
+- **Small tags:** Eidos finds all of them from 22 px, against NAPA m16 and AprilTag d1 from
+  14 px. Eidos finds 20 of 400 at 12 px and 160 at 14 px.
+- **Steep views at 55-78°:** every detector misses some (Eidos 84/109, AprilTag d1 98/109).
+  At 45-70° and 24-48 px, Eidos finds 163/206, against NAPA m16's 188/206.
+- **Underexposure:** Eidos misses 14 of 155. NAPA misses 4, and AprilTag none.
+
+These are gate inputs, like the corpus: a detector change must not lose a found tag, add a
+wrong ID or false positive, or worsen a scenario's corner median or p95 here.
+
+### Public datasets with corner truth (survey, nothing downloaded)
+
+The survey was done for the gaps above. Downloads wait for approval.
+
+| Dataset | License | Size | Corner truth | Use here |
+| --- | --- | --- | --- | --- |
+| locus-tag-bench (huggingface.co/datasets/NoeFontana/locus-tag-bench) | MIT | about 850 synthetic images, 640x480 to 3840x2160 | float corners; how they were made is not stated | best download candidate: 36h11, AprilGrid, ChArUco, two distortion models, high-ISO and low-key subsets; small and steep subsets not confirmed |
+| FlyingArUco v2 (zenodo.org/records/14053985) | CC BY 4.0 | 12.2 GB (base 278 MB) | synthetic, probably exact | ArUco dictionaries only (no 36h11); blur, noise and contrast variants |
+| TUM-VI calib-cam (cvg.cit.tum.de/data/datasets/vi-dataset) | CC BY 4.0 (not checked on TUM's own page) | about 12 GB | board geometry plus calibration only | real fisheye distortion at 1024x1024, few small or steep tags |
+| Shadow-ArUco (zenodo.org/record/10791293) | CC BY 4.0 | 8652 frames, 800x600 | no: detector labels | lighting only |
+| TopoTag, DeepTag (herohuyongtao.github.io) | not stated | 247 GB, 104 GB | no corner labels | recall under blur and noise only |
+| wt200999/apriltag-dataset (in use) | not stated | 9535 images | no: detector labels | label recall only |
+| FMAC (github.com/vernierlib/fmac) | not stated | renderer, no data | exact when rendered | a reference renderer: thin lens, OpenCV distortion, diffraction |
+
+No public set found has exact truth for 10-30 px or 55-78° tags. The generated set above
+covers both.
+
 ## NAPA's published claims
 
 NAPA's README states these. The i7, Orin Nano and CUDA ones could not be rerun here: timing
@@ -1729,6 +1842,22 @@ The live mapper's steady per-frame cost (LK 2.75, pose 1.6, map track and update
 frame 0.4) is the floor. No single stage closes the gap: at 120 fps, LK, the refill spikes and
 the dense slice all have to shrink. Raze #2 runs about 3% faster at p50 than Raze #1 on the same
 binary, so keep the two boards' tables apart.
+
+### Datasets, round 1: a generated stills gate and a public-set survey (2026-11-06)
+
+New: `tag_still_corpus` and `gate_stills.sh`, which render and score the generated stills
+gate (section "Generated stills gate"). It is checked against the same scorer as the corpus.
+On its `clean` scenario every detector reads its corpus noise-free level (Eidos 0.015 /
+0.031 px, NAPA 0.017 / 0.039). The set reproduces the corpus gaps (motion blur, overexposure)
+and widens them: overexposed corners are 0.730 / 1.045 px against NAPA's 0.045 / 0.233.
+
+`synth_score.py`'s percentiles moved from the sorted list at `int(q n)` to interpolation at
+`(n - 1) q`, as `score.py` and `scripts/run_percentiles.py` use, and it now also scores
+found, wrong IDs and false positives against the tags in full view. The synth corner gate's
+published 0.272 / 0.690 px was read the old way.
+
+Survey of public sets: see "Public datasets with corner truth". Nothing was downloaded.
+Kept.
 
 ## Notes
 

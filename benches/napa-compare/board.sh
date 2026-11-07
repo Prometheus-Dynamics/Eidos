@@ -12,6 +12,9 @@
 # as they are and logged. The whole call holds $K/run.lock, so a waiter can block on
 # it (`flock $K/run.lock true`) instead of polling. Each call's environment and `top` go to
 # env_STAMP.txt and top_*_STAMP.txt, so a later call on the same group adds to it.
+# RAZE_LOCK_HELD=1: an outer session driver already holds raze-gpu.lock (and has stopped
+# the services) for the whole session, so the per-detector flock is skipped; taking it again
+# from here would wait on that driver forever.
 set -u
 K=${KIT:-/data/tmp/eidos-napa}
 GROUP=$1; RAW=$2; W=$3; H=$4; DETS=$5; ROUNDS=${6:-1}
@@ -59,7 +62,9 @@ while [ $r -le "$ROUNDS" ]; do
         order=""; for d in $DETS; do order="$d $order"; done
     fi
     for d in $order; do
-        flock /run/lock/raze-gpu.lock env CPU=$CPU PIN="$K/bin/pincpu $CPU" \
+        lock="flock /run/lock/raze-gpu.lock"
+        [ "${RAZE_LOCK_HELD:-0}" = 1 ] && lock=""
+        $lock env CPU=$CPU PIN="$K/bin/pincpu $CPU" \
             sh "$K/run_group.sh" "$K/bin" "$RAW" "$W" "$H" "$OUT" "$d" 0 "r$r" || exit 1
     done
     r=$((r + 1))

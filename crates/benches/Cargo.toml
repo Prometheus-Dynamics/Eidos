@@ -68,6 +68,10 @@ name = "synth_scene"
 path = "src/bin/synth_scene.rs"
 
 [[bin]]
+name = "tag_still_corpus"
+path = "src/bin/tag_still_corpus.rs"
+
+[[bin]]
 name = "aruco_graph_overhead"
 path = "src/bin/aruco_graph_overhead.rs"
 required-features = ["graph"]
