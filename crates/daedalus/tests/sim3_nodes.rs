@@ -4,6 +4,7 @@
 mod common;
 
 use eidos_calibration::{Sim3Transform, sim3_compose, sim3_inverse};
+use eidos_daedalus::ids;
 use eidos_daedalus::sim3::{Sim3SolveConfig, Sim3State, sim3_pose_graph_impl};
 use eidos_daedalus::types::{
     Sigma3, Sim3Anchor, Sim3Edge, Sim3Graph, Sim3Pose, UnitQuaternion, Vector3,
@@ -154,9 +155,7 @@ fn sim3_pose_graph_declares_its_typed_ports() {
         .combined_transport_capabilities()
         .expect("capabilities")
         .nodes()
-        .get(&daedalus::registry::ids::NodeId::new(
-            "eidos:estimation.sim3_pose_graph",
-        ))
+        .get(&daedalus::registry::ids::NodeId::new(ids::SIM3_POSE_GRAPH))
         .expect("sim3_pose_graph is registered")
         .clone();
     let key = |ports: &[daedalus::registry::capability::PortDecl], name: &str| {

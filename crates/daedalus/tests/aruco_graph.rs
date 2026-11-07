@@ -4,6 +4,7 @@
 
 mod common;
 
+use eidos_daedalus::ids;
 use std::sync::Arc;
 
 use common::{
@@ -1732,7 +1733,7 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
         &base.clone().with_live_map(MappingConfig::default()),
     )
     .expect("live map graph");
-    assert_eq!(nodes(&live), [tracked, "eidos:mapping.live_map"]);
+    assert_eq!(nodes(&live), [tracked, ids::LIVE_MAP]);
     let live_wiring = wiring(&live);
     for edge in [
         "host:frame -> eidos:mapping.live_map.frame",
@@ -1763,10 +1764,7 @@ fn mapper_tails_wire_the_live_map_and_the_dense_map_to_the_tracked_tags() {
             .with_dense_map(DenseConfig::default()),
     )
     .expect("dense map graph");
-    assert_eq!(
-        nodes(&dense),
-        ["eidos:dense.map", tracked, "eidos:mapping.live_map"]
-    );
+    assert_eq!(nodes(&dense), [ids::DENSE_MAP, tracked, ids::LIVE_MAP]);
     let dense_wiring = wiring(&dense);
     for edge in [
         "eidos:mapping.live_map.pose -> eidos:dense.map.pose",

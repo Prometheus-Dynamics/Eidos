@@ -7,6 +7,7 @@
 
 mod common;
 
+use eidos_daedalus::ids;
 use std::sync::Arc;
 
 use daedalus::data::daedalus_type::DaedalusTypeExpr;
@@ -215,7 +216,7 @@ fn node_graph_run(steps: Option<u32>) {
         .graph_builder()
         .expect("builder")
         .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id("eidos:dense.map", "node"))
+        .and_then(|builder| builder.try_node_id(ids::DENSE_MAP, "node"))
         .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
         .expect("graph");
     builder = builder
@@ -706,7 +707,7 @@ fn the_graph_chunk_outputs_digest_for_identity() {
         .graph_builder()
         .expect("builder")
         .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id("eidos:dense.map", "node"))
+        .and_then(|builder| builder.try_node_id(ids::DENSE_MAP, "node"))
         .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
         .expect("graph");
     builder = builder
@@ -806,7 +807,7 @@ fn the_submap_chunks_in_a_graph_are_consistent() {
         .graph_builder()
         .expect("builder")
         .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id("eidos:dense.map", "node"))
+        .and_then(|builder| builder.try_node_id(ids::DENSE_MAP, "node"))
         .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
         .expect("graph");
     builder = builder
@@ -982,7 +983,7 @@ fn chunk_graph_run(steps: Option<u32>) {
         .graph_builder()
         .expect("builder")
         .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id("eidos:dense.map", "node"))
+        .and_then(|builder| builder.try_node_id(ids::DENSE_MAP, "node"))
         .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
         .expect("graph");
     builder = builder

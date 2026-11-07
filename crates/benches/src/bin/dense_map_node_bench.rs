@@ -51,6 +51,7 @@
 
 #![recursion_limit = "256"]
 
+use eidos_daedalus::ids;
 use std::collections::{HashMap, VecDeque};
 use std::error::Error;
 use std::fs::File;
@@ -378,7 +379,7 @@ fn main() -> Result<(), BoxError> {
         .input_typed::<FrameLease>(ports::FRAME)?
         .input_typed::<MapPose>("pose")?
         .input_typed::<CameraCalibration>("calibration")?
-        .try_node_id("eidos:dense.map", "node")?
+        .try_node_id(ids::DENSE_MAP, "node")?
         .try_connect(ports::FRAME, &node("frame"))?
         .try_connect("pose", &node("pose"))?
         .try_connect("calibration", &node("calibration"))?;

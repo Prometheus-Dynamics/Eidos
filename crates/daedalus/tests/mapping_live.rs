@@ -4,6 +4,7 @@
 
 mod common;
 
+use eidos_daedalus::ids;
 use std::sync::Arc;
 
 use daedalus::data::daedalus_type::DaedalusTypeExpr;
@@ -397,7 +398,7 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
         .graph_builder()
         .expect("builder")
         .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id("eidos:mapping.live_map", "node"))
+        .and_then(|builder| builder.try_node_id(ids::LIVE_MAP, "node"))
         .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
         .expect("graph");
     for output in ["pose", "delta", "snapshot", "timing", "delta_log"] {
@@ -434,7 +435,7 @@ fn a_zero_calibration_input_is_absent_and_the_node_calibrates() {
         .expect("builder")
         .input_typed::<FrameLease>(ports::FRAME)
         .and_then(|builder| builder.input_typed::<CameraCalibration>("calibration"))
-        .and_then(|builder| builder.try_node_id("eidos:mapping.live_map", "node"))
+        .and_then(|builder| builder.try_node_id(ids::LIVE_MAP, "node"))
         .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
         .and_then(|builder| builder.try_connect("calibration", &node("calibration")))
         .expect("graph");

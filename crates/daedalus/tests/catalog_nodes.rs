@@ -5,6 +5,7 @@
 
 mod common;
 
+use eidos_daedalus::ids;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -494,8 +495,8 @@ fn catalog_masks_feed_the_aruco_quad_search() {
         .input_typed::<eidos_core::FrameLease>("frame")
         .expect("frame input")
         .try_node_id("eidos:mask.adaptive_mean_threshold", "threshold")
-        .and_then(|builder| builder.try_node_id("eidos:aruco.quads", "quads"))
-        .and_then(|builder| builder.try_node_id("eidos:aruco.decode", "decode"))
+        .and_then(|builder| builder.try_node_id(ids::QUADS, "quads"))
+        .and_then(|builder| builder.try_node_id(ids::DECODE, "decode"))
         .and_then(|builder| builder.try_connect("frame", &port("threshold", "frame")))
         .and_then(|builder| builder.try_connect("frame", &port("decode", "frame")))
         .and_then(|builder| builder.try_connect(&port("threshold", "mask"), &port("quads", "mask")))

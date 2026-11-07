@@ -107,10 +107,6 @@ pub mod ports {
     pub const DENSE_STATUS: &str = "dense_status";
 }
 
-/// Node ids of the mapper tails.
-const LIVE_MAP_ID: &str = "eidos:mapping.live_map";
-const DENSE_MAP_ID: &str = "eidos:dense.map";
-
 /// Why a template could not be built.
 #[derive(Debug, thiserror::Error)]
 pub enum TemplateError {
@@ -691,7 +687,7 @@ fn map_tails(
         return Ok(builder);
     };
     builder = builder
-        .try_node_id(LIVE_MAP_ID, "live_map")?
+        .try_node_id(crate::ids::LIVE_MAP, "live_map")?
         .try_connect(ports::FRAME, &port("live_map", "frame"))?
         .try_connect(detections, &port("live_map", "detections"))?
         .try_connect(rejected, &port("live_map", "rejected"))?
@@ -711,7 +707,7 @@ fn map_tails(
     builder = structured_input(builder, "live_map", ports::EXTRINSICS, &live.extrinsics)?;
     if let Some(dense) = dense {
         builder = builder
-            .try_node_id(DENSE_MAP_ID, "dense_map")?
+            .try_node_id(crate::ids::DENSE_MAP, "dense_map")?
             .try_connect(ports::FRAME, &port("dense_map", "frame"))?
             .try_connect(&port("live_map", "pose"), &port("dense_map", "pose"))?
             .try_connect(&port("dense_map", "timing"), ports::DENSE_TIMING)?

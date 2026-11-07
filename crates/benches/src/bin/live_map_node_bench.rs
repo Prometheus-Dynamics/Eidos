@@ -29,6 +29,7 @@
 //!
 //! Single-core: pin it with `taskset -c N`.
 
+use eidos_daedalus::ids;
 use std::error::Error;
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Read, Write};
@@ -291,7 +292,7 @@ fn main() -> Result<(), BoxError> {
             "detector",
         )?
         .try_connect(ports::FRAME, &node("detector", "frame"))?
-        .try_node_id("eidos:mapping.live_map", "map")?
+        .try_node_id(ids::LIVE_MAP, "map")?
         .try_connect(ports::FRAME, &node("map", "frame"))?
         .try_connect(&node("detector", "detections"), &node("map", "detections"))?
         .try_connect(&node("detector", "rejected"), &node("map", "rejected"))?

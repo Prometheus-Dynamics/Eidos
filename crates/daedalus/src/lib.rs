@@ -50,6 +50,7 @@ pub mod feature_tracks;
 #[cfg(feature = "gpu")]
 pub mod gpu;
 pub mod gpu_invert;
+pub mod ids;
 pub mod mapping;
 pub mod palette;
 pub mod pnp;

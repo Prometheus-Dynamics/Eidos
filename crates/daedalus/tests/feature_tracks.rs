@@ -6,6 +6,7 @@
 
 mod common;
 
+use eidos_daedalus::ids;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -746,11 +747,11 @@ fn the_nodes_declare_their_typed_ports() {
             .type_key
             .to_string()
     };
-    let detect = decl("eidos:features.detect_points");
+    let detect = decl(ids::DETECT_POINTS);
     assert_eq!(key(&detect.inputs, "frame"), "styx:framelease");
     assert_eq!(key(&detect.inputs, "mask"), "eidos:mask");
     assert_eq!(key(&detect.outputs, "points"), "eidos:image_points");
-    let track = decl("eidos:features.track");
+    let track = decl(ids::FEATURE_TRACK);
     assert_eq!(key(&track.inputs, "frame"), "styx:framelease");
     assert_eq!(key(&track.inputs, "mask"), "eidos:mask");
     assert_eq!(key(&track.outputs, "tracks"), "eidos:feature_tracks");
@@ -864,7 +865,7 @@ fn the_pose_nodes_run_in_a_graph_with_no_config_set() {
         .graph_builder()
         .expect("builder")
         .input_typed::<Detections>(ports::DETECTIONS)
-        .and_then(|builder| builder.try_node_id("eidos:aruco.pose", "node"))
+        .and_then(|builder| builder.try_node_id(ids::POSE, "node"))
         .and_then(|builder| builder.try_connect(ports::DETECTIONS, &node(ports::DETECTIONS)))
         .and_then(|builder| builder.try_connect(&node("solutions"), "solutions"))
         .expect("pose graph");
@@ -887,7 +888,7 @@ fn the_pose_nodes_run_in_a_graph_with_no_config_set() {
         .expect("builder")
         .input_typed::<Detections>(ports::DETECTIONS)
         .and_then(|builder| builder.input_typed::<KnownTagPoses>("known_tags"))
-        .and_then(|builder| builder.try_node_id("eidos:aruco.multi_tag_pose", "node"))
+        .and_then(|builder| builder.try_node_id(ids::MULTI_TAG_POSE, "node"))
         .and_then(|builder| builder.try_connect(ports::DETECTIONS, &node(ports::DETECTIONS)))
         .and_then(|builder| builder.try_connect("known_tags", &node("known_tags")))
         .and_then(|builder| builder.try_connect(&node("camera_pose"), "camera_pose"))
@@ -913,8 +914,8 @@ fn the_pose_nodes_run_in_a_graph_with_no_config_set() {
 fn the_nodes_run_in_a_graph_with_no_config_set() {
     let registry = common::registry();
     for (id, output) in [
-        ("eidos:features.track", "tracks"),
-        ("eidos:features.detect_points", "points"),
+        (ids::FEATURE_TRACK, "tracks"),
+        (ids::DETECT_POINTS, "points"),
     ] {
         let node = |port: &str| PortHandle::new("node", port);
         let builder = registry
@@ -936,7 +937,7 @@ fn the_nodes_run_in_a_graph_with_no_config_set() {
                 .unwrap_or_else(|error| panic!("{id} with no config: {error}"));
             host.recycle_telemetry(telemetry);
             let payload = host.take_payload(output).expect("output");
-            if id == "eidos:features.track" {
+            if id == ids::FEATURE_TRACK {
                 let tracks = payload.get_ref::<FeatureTracks>().expect("tracks type");
                 assert!(!tracks.tracks.is_empty(), "{id} made no tracks");
             } else {

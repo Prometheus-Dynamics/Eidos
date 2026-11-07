@@ -3,6 +3,7 @@
 
 mod common;
 
+use eidos_daedalus::ids;
 use std::sync::Arc;
 
 use daedalus::data::daedalus_type::DaedalusTypeExpr;
@@ -80,7 +81,7 @@ fn the_node_runs_in_a_graph_with_no_config_set() {
         .graph_builder()
         .expect("builder")
         .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|builder| builder.try_node_id("eidos:calibration.camera", "node"))
+        .and_then(|builder| builder.try_node_id(ids::CALIBRATION_CAMERA, "node"))
         .and_then(|builder| builder.try_connect(ports::FRAME, &node("frame")))
         .expect("graph");
     for output in [

@@ -54,6 +54,27 @@ fn port_key<'a>(ports: &'a [daedalus::registry::capability::PortDecl], name: &st
         .as_str()
 }
 
+/// `ids` names every hand-written node by its registered id, and nothing
+/// else: the node macros spell the ids out, so the constants are checked.
+#[test]
+fn every_hand_written_id_is_registered() {
+    let registry = common::registry();
+    for id in ids::ALL {
+        decl(&registry, id);
+    }
+    let short: Vec<String> = eidos_daedalus::catalog::HAND_WRITTEN
+        .iter()
+        .chain(eidos_daedalus::catalog::HAND_WRITTEN_ONLY)
+        .map(|op| format!("eidos:{op}"))
+        .collect();
+    for id in ids::ALL {
+        assert!(
+            short.iter().any(|s| s == id),
+            "{id} is in the catalog's hand-written lists"
+        );
+    }
+}
+
 #[test]
 fn stage_nodes_carry_typed_ports_and_config_ranges() {
     let registry = common::registry();
@@ -525,9 +546,9 @@ fn main_nodes_declare_their_display_metadata() {
         meta(&tracked, "inputs.full_search_every.advanced"),
         Some(Value::Bool(false))
     ));
-    check("eidos:mapping.live_map", MappingConfig::port_names());
-    check("eidos:dense.map", DenseConfig::port_names());
-    check("eidos:calibration.camera", CalibrationConfig::port_names());
+    check(ids::LIVE_MAP, MappingConfig::port_names());
+    check(ids::DENSE_MAP, DenseConfig::port_names());
+    check(ids::CALIBRATION_CAMERA, CalibrationConfig::port_names());
 }
 
 /// Metre and pixel ports step finely enough to set their values (a
@@ -541,13 +562,13 @@ fn metre_and_pixel_ports_step_finely_and_enums_expose_their_options() {
             Some(Value::Float(step)) => step,
             other => panic!("{id}.{name} step: {other:?}"),
         };
-    assert_eq!(step("eidos:aruco.pose", "tag_size_m"), 0.0001);
-    assert_eq!(step("eidos:mapping.live_map", "tag_size_m"), 0.0001);
-    assert_eq!(step("eidos:aruco.multi_tag_pose", "focal_sigma_px"), 0.1);
-    assert_eq!(step("eidos:calibration.pnp_square", "side"), 0.0001);
-    assert_eq!(step("eidos:dense.map", "min_depth_m"), 0.01);
-    assert_eq!(step("eidos:dense.map", "max_depth_m"), 0.1);
-    assert_eq!(step("eidos:detectors.track_plan", "roi_margin"), 1.0);
+    assert_eq!(step(ids::POSE, "tag_size_m"), 0.0001);
+    assert_eq!(step(ids::LIVE_MAP, "tag_size_m"), 0.0001);
+    assert_eq!(step(ids::MULTI_TAG_POSE, "focal_sigma_px"), 0.1);
+    assert_eq!(step(ids::PNP_SQUARE, "side"), 0.0001);
+    assert_eq!(step(ids::DENSE_MAP, "min_depth_m"), 0.01);
+    assert_eq!(step(ids::DENSE_MAP, "max_depth_m"), 0.1);
+    assert_eq!(step(ids::TRACK_PLAN, "roi_margin"), 1.0);
 
     // Every enum-typed port names a registered enum whose variants are listed.
     let caps = registry

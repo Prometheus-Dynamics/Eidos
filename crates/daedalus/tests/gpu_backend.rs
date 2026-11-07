@@ -11,6 +11,7 @@
 
 mod common;
 
+use eidos_daedalus::ids;
 use std::sync::Arc;
 
 use daedalus::data::model::Value;
@@ -55,7 +56,7 @@ fn invert_graph(config: Option<InvertConfig>) -> HostGraph<HandlerRegistry> {
         .graph_builder()
         .expect("builder")
         .input_typed::<FrameLease>(ports::FRAME)
-        .and_then(|b| b.try_node_id("eidos:gpu.invert", "node"))
+        .and_then(|b| b.try_node_id(ids::GPU_INVERT, "node"))
         .and_then(|b| b.try_connect(ports::FRAME, &node("frame")))
         .and_then(|b| b.try_connect(&node("image"), "image"))
         .and_then(|b| b.try_connect(&node("backend"), "backend"))
@@ -172,9 +173,9 @@ fn the_plans_have_no_device_round_trips() {
         backend: ComputeBackend::Gpu,
     }));
     assert_no_device_transfers(&graph);
-    assert_configured_device(&graph, "eidos:gpu.invert", ComputeBackend::Gpu);
+    assert_configured_device(&graph, ids::GPU_INVERT, ComputeBackend::Gpu);
     let graph = invert_graph(None);
-    assert_configured_device(&graph, "eidos:gpu.invert", ComputeBackend::Cpu);
+    assert_configured_device(&graph, ids::GPU_INVERT, ComputeBackend::Cpu);
     // dense.map with its sweep on the GPU: frame, pose and calibration in,
     // CPU outputs; the sweep's uploads and readback are inside the node.
     let registry = common::registry();
@@ -185,7 +186,7 @@ fn the_plans_have_no_device_round_trips() {
         .input_typed::<FrameLease>(ports::FRAME)
         .and_then(|b| b.input_typed::<eidos_daedalus::mapping::MapPose>("pose"))
         .and_then(|b| b.input_typed::<eidos_daedalus::types::CameraCalibration>("calibration"))
-        .and_then(|b| b.try_node_id("eidos:dense.map", "node"))
+        .and_then(|b| b.try_node_id(ids::DENSE_MAP, "node"))
         .and_then(|b| b.try_connect(ports::FRAME, &node("frame")))
         .and_then(|b| b.try_connect("pose", &node("pose")))
         .and_then(|b| b.try_connect("calibration", &node("calibration")))
@@ -204,7 +205,7 @@ fn the_plans_have_no_device_round_trips() {
     }
     let graph = compile_with_gpu(&registry, builder.build());
     assert_no_device_transfers(&graph);
-    assert_configured_device(&graph, "eidos:dense.map", ComputeBackend::Gpu);
+    assert_configured_device(&graph, ids::DENSE_MAP, ComputeBackend::Gpu);
 }
 
 /// The plan reports the device the node's `backend` config chose: the GPU

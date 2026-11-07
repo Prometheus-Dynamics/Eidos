@@ -9,6 +9,7 @@ use eidos_calibration::{
     CameraCalibration as SolverCalibration, PnpMethod, PnpRefineConfig, RobustLoss, Se3Transform,
     project_camera_point, solve_pnp, square_object_corners, transform_point,
 };
+use eidos_daedalus::ids;
 use eidos_daedalus::pnp::{
     PnpConfig, PnpState, PoseRefineConfig, RansacPnpConfig, SquarePnpConfig, pnp_impl,
     pnp_ransac_impl, pnp_refine_impl, pnp_square_impl,
@@ -348,7 +349,7 @@ fn mismatched_point_lists_are_graph_errors() {
 
 #[test]
 fn pnp_nodes_declare_their_typed_ports() {
-    let square = decl("eidos:calibration.pnp_square");
+    let square = decl(ids::PNP_SQUARE);
     assert_eq!(port_key(&square.inputs, "corners"), "eidos:image_points");
     assert_eq!(
         port_key(&square.inputs, "camera"),
@@ -356,7 +357,7 @@ fn pnp_nodes_declare_their_typed_ports() {
     );
     assert_eq!(port_key(&square.outputs, "pose"), "eidos:pnp_pose");
 
-    let general = decl("eidos:calibration.pnp");
+    let general = decl(ids::PNP);
     assert_eq!(
         port_key(&general.inputs, "object_points"),
         "eidos:object_points"
@@ -368,9 +369,9 @@ fn pnp_nodes_declare_their_typed_ports() {
     // The solver and the RANSAC settings are fixed: no port names them.
     assert!(general.inputs.iter().all(|port| port.name != "algorithm"));
 
-    let ransac = decl("eidos:calibration.pnp_ransac");
+    let ransac = decl(ids::PNP_RANSAC);
     assert_eq!(port_key(&ransac.outputs, "pose"), "eidos:pnp_pose");
-    let refine = decl("eidos:calibration.pnp_refine");
+    let refine = decl(ids::PNP_REFINE);
     assert_eq!(port_key(&refine.inputs, "pose"), "eidos:pnp_pose");
     assert_eq!(port_key(&refine.outputs, "pose"), "eidos:pnp_pose");
 }

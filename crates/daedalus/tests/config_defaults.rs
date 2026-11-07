@@ -12,21 +12,16 @@ mod common;
 use daedalus::data::model::Value;
 use daedalus::registry::ids::NodeId;
 use daedalus::runtime::handles::PortHandle;
+use eidos_daedalus::ids;
 
 /// Node id and the config fields its `config = ...` inputs declare.
 const CONFIG_PORTS: &[(&str, &[&str])] = &[
+    (ids::PNP_SQUARE, &["side", "refine_iterations"]),
+    (ids::PNP, &["refine_iterations"]),
+    (ids::PNP_RANSAC, &["max_iterations", "refine_iterations"]),
+    (ids::PNP_REFINE, &["refine_iterations"]),
     (
-        "eidos:calibration.pnp_square",
-        &["side", "refine_iterations"],
-    ),
-    ("eidos:calibration.pnp", &["refine_iterations"]),
-    (
-        "eidos:calibration.pnp_ransac",
-        &["max_iterations", "refine_iterations"],
-    ),
-    ("eidos:calibration.pnp_refine", &["refine_iterations"]),
-    (
-        "eidos:mapping.live_map",
+        ids::LIVE_MAP,
         &[
             "tag_size_m",
             "dictionary",
@@ -38,7 +33,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:dense.map",
+        ids::DENSE_MAP,
         &[
             "key_every",
             "voxel_m",
@@ -53,11 +48,11 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
             "gpu_auto_off",
         ],
     ),
-    ("eidos:estimation.sim3_pose_graph", &["max_iterations"]),
-    ("eidos:gpu.invert", &["backend"]),
-    ("eidos:features.detect_points", &[]),
+    (ids::SIM3_POSE_GRAPH, &["max_iterations"]),
+    (ids::GPU_INVERT, &["backend"]),
+    (ids::DETECT_POINTS, &[]),
     (
-        "eidos:features.track",
+        ids::FEATURE_TRACK,
         &[
             "window_radius",
             "pyramid_levels",
@@ -67,7 +62,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:aruco.mask_prep",
+        ids::MASK_PREP,
         &[
             "radius",
             "offset",
@@ -77,7 +72,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:aruco.mask_prep_runs",
+        ids::MASK_PREP_RUNS,
         &[
             "radius",
             "offset",
@@ -87,7 +82,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:aruco.quads",
+        ids::QUADS,
         &[
             "min_width",
             "min_height",
@@ -100,7 +95,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:aruco.quads_from_runs",
+        ids::QUADS_FROM_RUNS,
         &[
             "min_width",
             "min_height",
@@ -113,7 +108,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:aruco.decode",
+        ids::DECODE,
         &[
             "dictionary",
             "sampler",
@@ -125,7 +120,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:aruco.validate",
+        ids::VALIDATE,
         &[
             "dictionary",
             "require_convex",
@@ -138,7 +133,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:aruco.refine",
+        ids::REFINE,
         &[
             "search_rate",
             "min_radius",
@@ -149,7 +144,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:aruco.pose",
+        ids::POSE,
         &[
             "tag_size_m",
             "refine_iterations",
@@ -160,7 +155,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:aruco.multi_tag_pose",
+        ids::MULTI_TAG_POSE,
         &[
             "calibration_uncertainty",
             "focal_sigma_px",
@@ -169,7 +164,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:detectors.track_plan",
+        ids::TRACK_PLAN,
         &[
             "radius",
             "offset",
@@ -223,7 +218,7 @@ const CONFIG_PORTS: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "eidos:detectors.track_windows",
+        ids::TRACK_WINDOWS,
         &[
             "radius",
             "offset",
@@ -277,7 +272,7 @@ fn a_graph_still_setting_a_removed_config_port_loads() {
     let graph = registry
         .graph_builder()
         .expect("builder")
-        .try_node_id("eidos:mapping.live_map", "node")
+        .try_node_id(ids::LIVE_MAP, "node")
         .expect("node")
         .const_input(
             &PortHandle::new("node", "map_budget_us"),
@@ -294,42 +289,30 @@ fn a_graph_still_setting_a_removed_config_port_loads() {
 fn graphs_still_setting_folded_ports_load() {
     let registry = common::registry();
     let folded: &[(&str, &str, Value)] = &[
-        ("eidos:dense.map", "window", Value::Int(45)),
-        ("eidos:dense.map", "adaptive_spacing", Value::Bool(true)),
+        (ids::DENSE_MAP, "window", Value::Int(45)),
+        (ids::DENSE_MAP, "adaptive_spacing", Value::Bool(true)),
         (
-            "eidos:features.track",
+            ids::FEATURE_TRACK,
             "detector",
             Value::String("shi_tomasi".into()),
         ),
-        ("eidos:features.track", "replenish_every", Value::Int(5)),
-        ("eidos:mapping.live_map", "lk_window", Value::Int(11)),
+        (ids::FEATURE_TRACK, "replenish_every", Value::Int(5)),
+        (ids::LIVE_MAP, "lk_window", Value::Int(11)),
+        (ids::LIVE_MAP, "placement_step_m", Value::Float(0.002)),
+        (ids::PNP, "algorithm", Value::String("sqpnp".into())),
+        (ids::PNP_RANSAC, "sample", Value::String("p3p".into())),
         (
-            "eidos:mapping.live_map",
-            "placement_step_m",
-            Value::Float(0.002),
-        ),
-        (
-            "eidos:calibration.pnp",
-            "algorithm",
-            Value::String("sqpnp".into()),
-        ),
-        (
-            "eidos:calibration.pnp_ransac",
-            "sample",
-            Value::String("p3p".into()),
-        ),
-        (
-            "eidos:estimation.sim3_pose_graph",
+            ids::SIM3_POSE_GRAPH,
             "function_tolerance",
             Value::Float(1e-10),
         ),
         (
-            "eidos:aruco.multi_tag_pose",
+            ids::MULTI_TAG_POSE,
             "inlier_threshold_px",
             Value::Float(4.0),
         ),
-        ("eidos:aruco.quads", "subpixel", Value::Bool(true)),
-        ("eidos:calibration.camera", "max_views", Value::Int(400)),
+        (ids::QUADS, "subpixel", Value::Bool(true)),
+        (ids::CALIBRATION_CAMERA, "max_views", Value::Int(400)),
     ];
     for (node, port, value) in folded {
         let graph = registry
@@ -349,29 +332,29 @@ fn graphs_still_setting_folded_ports_load() {
 /// Changing a default (or a port) is a deliberate edit here.
 const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
     (
-        "eidos:calibration.pnp_square",
+        ids::PNP_SQUARE,
         &[
             ("refine_iterations", r#"{"type":"Int","value":20}"#),
             ("side", r#"{"type":"Float","value":0.1}"#),
         ],
     ),
     (
-        "eidos:calibration.pnp",
+        ids::PNP,
         &[("refine_iterations", r#"{"type":"Int","value":20}"#)],
     ),
     (
-        "eidos:calibration.pnp_ransac",
+        ids::PNP_RANSAC,
         &[
             ("max_iterations", r#"{"type":"Int","value":100}"#),
             ("refine_iterations", r#"{"type":"Int","value":20}"#),
         ],
     ),
     (
-        "eidos:calibration.pnp_refine",
+        ids::PNP_REFINE,
         &[("refine_iterations", r#"{"type":"Int","value":20}"#)],
     ),
     (
-        "eidos:mapping.live_map",
+        ids::LIVE_MAP,
         &[
             ("delta_log_max_bytes", r#"{"type":"Int","value":1048576}"#),
             ("delta_log_max_count", r#"{"type":"Int","value":256}"#),
@@ -387,7 +370,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:dense.map",
+        ids::DENSE_MAP,
         &[
             ("backend", r#"{"type":"String","value":"auto"}"#),
             ("budget_ms", r#"{"type":"Float","value":2.0}"#),
@@ -406,12 +389,12 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:estimation.sim3_pose_graph",
+        ids::SIM3_POSE_GRAPH,
         &[("max_iterations", r#"{"type":"Int","value":100}"#)],
     ),
-    ("eidos:features.detect_points", &[]),
+    (ids::DETECT_POINTS, &[]),
     (
-        "eidos:features.track",
+        ids::FEATURE_TRACK,
         &[
             ("epsilon", r#"{"type":"Float","value":0.01}"#),
             ("max_iterations", r#"{"type":"Int","value":10}"#),
@@ -421,7 +404,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:aruco.mask_prep",
+        ids::MASK_PREP,
         &[
             ("downscale_missing", r#"{"type":"Bool","value":true}"#),
             ("invert", r#"{"type":"Bool","value":true}"#),
@@ -431,7 +414,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:aruco.mask_prep_runs",
+        ids::MASK_PREP_RUNS,
         &[
             ("downscale_missing", r#"{"type":"Bool","value":true}"#),
             ("invert", r#"{"type":"Bool","value":true}"#),
@@ -441,7 +424,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:aruco.quads",
+        ids::QUADS,
         &[
             ("dp_fraction_x1000", r#"{"type":"Int","value":50}"#),
             ("dp_min_x100", r#"{"type":"Int","value":100}"#),
@@ -454,7 +437,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:aruco.quads_from_runs",
+        ids::QUADS_FROM_RUNS,
         &[
             ("dp_fraction_x1000", r#"{"type":"Int","value":50}"#),
             ("dp_min_x100", r#"{"type":"Int","value":100}"#),
@@ -467,7 +450,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:aruco.decode",
+        ids::DECODE,
         &[
             ("dictionary", r#"{"type":"String","value":"aruco_4x4_50"}"#),
             ("max_correction_bits", r#"{"type":"Int","value":-1}"#),
@@ -479,7 +462,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:aruco.validate",
+        ids::VALIDATE,
         &[
             ("dictionary", r#"{"type":"String","value":"aruco_4x4_50"}"#),
             ("error_correction_percent", r#"{"type":"Int","value":60}"#),
@@ -495,7 +478,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:aruco.refine",
+        ids::REFINE,
         &[
             ("max_radius", r#"{"type":"Float","value":12.0}"#),
             ("max_side_samples", r#"{"type":"Int","value":32}"#),
@@ -506,7 +489,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:aruco.pose",
+        ids::POSE,
         &[
             (
                 "calibration_uncertainty",
@@ -520,7 +503,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:aruco.multi_tag_pose",
+        ids::MULTI_TAG_POSE,
         &[
             (
                 "calibration_uncertainty",
@@ -532,7 +515,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:detectors.track_plan",
+        ids::TRACK_PLAN,
         &[
             ("change_step", r#"{"type":"Int","value":8}"#),
             ("change_threshold", r#"{"type":"Float","value":24.0}"#),
@@ -592,7 +575,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:detectors.track_windows",
+        ids::TRACK_WINDOWS,
         &[
             ("downscale_missing", r#"{"type":"Bool","value":true}"#),
             ("dp_fraction_x1000", r#"{"type":"Int","value":50}"#),
@@ -610,7 +593,7 @@ const PINNED_DEFAULTS: &[(&str, &[(&str, &str)])] = &[
         ],
     ),
     (
-        "eidos:calibration.camera",
+        ids::CALIBRATION_CAMERA,
         &[("lens_model", r#"{"type":"String","value":"auto"}"#)],
     ),
 ];

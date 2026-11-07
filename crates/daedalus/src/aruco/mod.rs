@@ -82,23 +82,6 @@ pub use tracked_stages::{
     TrackWindowsNodeHandle, TrackWindowsState,
 };
 
-/// Full node ids of the ArUco stage nodes.
-pub mod ids {
-    pub const MASK_PREP: &str = "eidos:aruco.mask_prep";
-    pub const MASK_PREP_RUNS: &str = "eidos:aruco.mask_prep_runs";
-    pub const QUADS: &str = "eidos:aruco.quads";
-    pub const QUADS_FROM_RUNS: &str = "eidos:aruco.quads_from_runs";
-    pub const DECODE: &str = "eidos:aruco.decode";
-    pub const VALIDATE: &str = "eidos:aruco.validate";
-    pub const REFINE: &str = "eidos:aruco.refine";
-    pub const POSE: &str = "eidos:aruco.pose";
-    pub const MULTI_TAG_POSE: &str = "eidos:aruco.multi_tag_pose";
-    pub const TRACK_PLAN: &str = "eidos:detectors.track_plan";
-    pub const TRACK_WINDOWS: &str = "eidos:detectors.track_windows";
-    pub const TRACK_LOSS: &str = "eidos:detectors.track_loss";
-    pub const TRACK_PROBATION: &str = "eidos:detectors.track_probation";
-    pub const TRACK_COARSE: &str = "eidos:detectors.track_coarse";
-    pub const TRACK_FINE_WINDOWS: &str = "eidos:detectors.track_fine_windows";
-    pub const TRACK_FINE_BAND: &str = "eidos:detectors.track_fine_band";
-    pub const TRACK_UPDATE: &str = "eidos:detectors.track_update";
-}
+/// Full node ids of the ArUco stage nodes (and every other hand-written
+/// node, [`crate::ids`]).
+pub use crate::ids;

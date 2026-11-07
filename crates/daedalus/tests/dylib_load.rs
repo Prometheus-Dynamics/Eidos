@@ -6,6 +6,7 @@
 
 mod common;
 
+use eidos_daedalus::ids;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -151,11 +152,11 @@ fn cdylib_plugin_installs_and_runs_like_the_static_plugin() {
         eidos_nodes(&static_registry)
     );
     assert!(schema_nodes.is_subset(&eidos_nodes(&static_registry)));
-    assert!(schema_nodes.contains("eidos:aruco.decode"));
+    assert!(schema_nodes.contains(ids::DECODE));
     // The palette titles and categories come through the library too.
     for (id, label, category) in [
         ("eidos:filter.gaussian_blur", "Gaussian blur", "filter"),
-        ("eidos:detectors.track_coarse", "Coarse pass", "fiducials"),
+        (ids::TRACK_COARSE, "Coarse pass", "fiducials"),
     ] {
         let decl = dynamic_registry
             .transport_capabilities
