@@ -280,11 +280,7 @@ impl SemiDenseFilter {
         self.rays.update(calibration, width, height);
         let previous_pose = self.reference_pose;
 
-        self.reference.clear();
-        self.reference.reserve(width * height);
-        for y in 0..height {
-            self.reference.extend_from_slice(image.line(y));
-        }
+        image.copy_tight_into(&mut self.reference);
         let cell = self.config.cell_px.max(1);
         let cells_x = width.div_ceil(cell);
         let cells = cells_x * height.div_ceil(cell);

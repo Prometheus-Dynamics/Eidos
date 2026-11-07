@@ -267,3 +267,20 @@ fn grey_constructors_and_indexed_access() {
     assert_eq!(tight.line(2), &bytes[8..12]);
     assert!(BorrowedLuma::grey(&bytes, usize::MAX, 3, usize::MAX).is_err());
 }
+
+#[test]
+fn copy_tight_packs_rows_and_reuses_the_buffer() {
+    // 3 rows of 4 pixels, 6 bytes apart; the last row is not padded.
+    let bytes: Vec<u8> = (0..16).collect();
+    let view = BorrowedLuma::grey(&bytes, 4, 3, 6).expect("strided grey view");
+    let mut out = Vec::new();
+    view.copy_tight_into(&mut out);
+    assert_eq!(out, [0, 1, 2, 3, 6, 7, 8, 9, 12, 13, 14, 15]);
+    let tight = BorrowedLuma::tight_grey(&bytes[..12], 4, 3).expect("tight grey view");
+    let (count, ()) = allocations_during(|| tight.copy_tight_into(&mut out));
+    assert_eq!(count, 0, "a buffer of the size is refilled in place");
+    assert_eq!(out, &bytes[..12]);
+    let (count, ()) = allocations_during(|| view.copy_tight_into(&mut out));
+    assert_eq!(count, 0);
+    assert_eq!(out, [0, 1, 2, 3, 6, 7, 8, 9, 12, 13, 14, 15]);
+}

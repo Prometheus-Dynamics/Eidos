@@ -737,7 +737,7 @@ impl PlaneSweep {
             )
         }));
 
-        compact_into(reference.image, &mut self.warped);
+        reference.image.copy_tight_into(&mut self.warped);
         pad_into(
             &self.warped,
             width,
@@ -773,7 +773,7 @@ impl PlaneSweep {
         if words {
             self.nb_words.clear();
             for n in neighbours {
-                compact_into(n.image, &mut self.warped);
+                n.image.copy_tight_into(&mut self.warped);
                 if upsampled {
                     upsample2_into(&self.warped, width, height, &mut self.up_grey);
                     pad_into(

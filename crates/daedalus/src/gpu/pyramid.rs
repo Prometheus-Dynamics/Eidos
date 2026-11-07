@@ -136,10 +136,7 @@ impl GpuPyramid {
             return Err("pyramid: a border of at least 3 pixels".into());
         }
         let (width, height) = (image.width(), image.height());
-        self.tight.clear();
-        for row in image.rows() {
-            self.tight.extend_from_slice(&row[..width]);
-        }
+        image.copy_tight_into(&mut self.tight);
         // Level sizes and blocks (each start 4-byte aligned).
         let mut shapes = Vec::with_capacity(levels);
         let mut offset = 0usize;

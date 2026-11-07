@@ -232,7 +232,8 @@ fn main() {
     let mut samples = Vec::new();
     for i in 0..warm + runs {
         let t = Instant::now();
-        let cpu_out: Vec<u8> = frame.iter().map(|&p| 255 - p).collect();
+        let mut cpu_out = frame.clone();
+        eidos_frame::invert_mask_row(&mut cpu_out);
         std::hint::black_box(&cpu_out);
         if i >= warm {
             samples.push(t.elapsed().as_secs_f64() * 1e6);

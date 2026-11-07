@@ -1538,10 +1538,7 @@ impl GpuSweep {
             .iter_mut()
             .zip(std::iter::once(reference.image).chain(neighbours.iter().map(|n| n.image)))
         {
-            out.clear();
-            for y in 0..image.height() {
-                out.extend_from_slice(image.line(y));
-            }
+            image.copy_tight_into(out);
         }
         let poses: Vec<Se3Transform> = neighbours
             .iter()

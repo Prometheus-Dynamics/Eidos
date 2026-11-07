@@ -44,8 +44,8 @@ pub fn available() -> bool {
 #[cold]
 fn detect() -> bool {
     /// `HWCAP_NEON` from `<asm/hwcap.h>` (32-bit ARM).
-    const HWCAP_NEON: core::ffi::c_ulong = 1 << 12;
-    let present = hwcap() & HWCAP_NEON != 0 && !disabled_by_env();
+    const HWCAP_NEON: u64 = 1 << 12;
+    let present = crate::auxv::hwcap() & HWCAP_NEON != 0 && !disabled_by_env();
     STATE.store(if present { PRESENT } else { ABSENT }, Ordering::Relaxed);
     present
 }
@@ -71,17 +71,6 @@ fn disabled_by_env() -> bool {
     {
         false
     }
-}
-
-fn hwcap() -> core::ffi::c_ulong {
-    /// `AT_HWCAP` from `<linux/auxvec.h>`.
-    const AT_HWCAP: core::ffi::c_ulong = 16;
-    unsafe extern "C" {
-        fn getauxval(kind: core::ffi::c_ulong) -> core::ffi::c_ulong;
-    }
-    // SAFETY: `getauxval` reads the process's auxiliary vector and has no
-    // other preconditions.
-    unsafe { getauxval(AT_HWCAP) }
 }
 
 #[cfg(test)]

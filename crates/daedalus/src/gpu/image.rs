@@ -50,10 +50,7 @@ impl GpuDownsampleRemap {
     }
 
     fn upload(&mut self, gpu: &GpuDevice, src: BorrowedLuma<'_>) -> Result<(), String> {
-        self.tight.clear();
-        for y in 0..src.height() {
-            self.tight.extend_from_slice(&src.line(y)[..src.width()]);
-        }
+        src.copy_tight_into(&mut self.tight);
         self.kernel.write(gpu, SRC, &self.tight)
     }
 

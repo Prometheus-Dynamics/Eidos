@@ -28,26 +28,9 @@ pub fn available() -> bool {
 
 #[cold]
 fn detect() -> bool {
-    let present = hwcap() & (1 << (b'V' - b'A')) != 0;
+    let present = crate::auxv::hwcap() & (1 << (b'V' - b'A')) != 0;
     STATE.store(if present { PRESENT } else { ABSENT }, Ordering::Relaxed);
     present
-}
-
-#[cfg(target_os = "linux")]
-fn hwcap() -> core::ffi::c_ulong {
-    /// `AT_HWCAP` from `<linux/auxvec.h>`.
-    const AT_HWCAP: core::ffi::c_ulong = 16;
-    unsafe extern "C" {
-        fn getauxval(kind: core::ffi::c_ulong) -> core::ffi::c_ulong;
-    }
-    // SAFETY: `getauxval` reads the process's auxiliary vector and has no
-    // other preconditions.
-    unsafe { getauxval(AT_HWCAP) }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn hwcap() -> core::ffi::c_ulong {
-    0
 }
 
 /// Bits of `riscv_hwprobe`'s `RISCV_HWPROBE_KEY_IMA_EXT_0` (Linux

@@ -14,11 +14,7 @@ pub(crate) fn build_inverted_frame(
 ) -> Result<eidos_core::FrameLease, EidosError> {
     let mut frame = build_frame(size, fourcc)?;
     let mut rows = frame.visible_rows_mut(0)?;
-    rows.for_each_row_mut(|_, mut row| {
-        for byte in row.data().iter_mut() {
-            *byte = 255u8.saturating_sub(*byte);
-        }
-    });
+    rows.for_each_row_mut(|_, mut row| eidos_frame::invert_mask_row(row.data()));
     Ok(frame)
 }
 

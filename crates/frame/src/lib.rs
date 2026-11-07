@@ -43,6 +43,12 @@ pub mod arm_core;
 #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
 #[doc(hidden)]
 pub mod armv7;
+#[cfg(any(
+    all(feature = "rvv", target_arch = "riscv64"),
+    all(feature = "neon", target_arch = "arm", target_os = "linux"),
+    all(feature = "std", target_arch = "aarch64"),
+))]
+mod auxv;
 pub mod backend_tally;
 mod borrowed;
 pub mod catalog;

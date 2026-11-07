@@ -94,10 +94,7 @@ impl GpuCornerSubPix {
             }
         }
         let (width, height) = (image.width(), image.height());
-        self.tight.clear();
-        for row in image.rows() {
-            self.tight.extend_from_slice(&row[..width]);
-        }
+        image.copy_tight_into(&mut self.tight);
         self.kernel.write(gpu, IMAGE, &self.tight)?;
         self.kernel.write(gpu, WEIGHTS, &f32_bytes(&weights))?;
         let points: Vec<f32> = corners.iter().flat_map(|c| [c.x, c.y]).collect();

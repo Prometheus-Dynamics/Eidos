@@ -110,8 +110,8 @@ wired_ops.vector_layer = [["crates/frame/src/vector/mod.rs", "x86::dispatch"], [
 [[family]]
 id = "frame.runtime"
 crate = "frame"
-summary = "backend runtime support: armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection"
-claims = ["frame/src/armv7/**", "frame/src/rvv.rs", "frame/src/lib.rs", "frame/src/arm_core.rs"]
+summary = "backend runtime support: the AT_HWCAP reader, armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection"
+claims = ["frame/src/armv7/**", "frame/src/rvv.rs", "frame/src/lib.rs", "frame/src/arm_core.rs", "frame/src/auxv.rs"]
 infrastructure = true
 ops = []
 

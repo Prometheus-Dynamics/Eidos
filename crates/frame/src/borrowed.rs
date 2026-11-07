@@ -208,6 +208,21 @@ impl<'a> BorrowedLuma<'a> {
         }
         self.row(y).map(|row| row[x])
     }
+
+    /// The pixels packed tight (`stride == width`) into `out`, which is
+    /// cleared first: `width * height` bytes, row after row. `out` keeps its
+    /// allocation, so a reused buffer is filled without allocating.
+    pub fn copy_tight_into(&self, out: &mut alloc::vec::Vec<u8>) {
+        out.clear();
+        if self.stride == self.width {
+            out.extend_from_slice(&self.data[..self.width * self.height]);
+        } else {
+            out.reserve(self.width * self.height);
+            for row in self.rows() {
+                out.extend_from_slice(row);
+            }
+        }
+    }
 }
 
 fn luma_kind(fourcc: FourCc) -> EidosResult<LumaSourceKind> {

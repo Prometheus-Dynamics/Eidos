@@ -20,6 +20,8 @@
 
 use core::arch::asm;
 
+use crate::armv7::neon;
+
 use super::{F32x, I16x, I32x, U8Kernel, U8x, sealed::Sealed};
 
 pub(super) fn run<K: U8Kernel>(kernel: K) -> K::Output {
@@ -146,42 +148,23 @@ fn bsl(mask: D2, if_set: D2, if_clear: D2) -> D2 {
     D2(m0, m1)
 }
 
-/// Sixteen bytes from `src`.
+/// Sixteen bytes from `src` (the `vld1q_u8` shim).
 ///
 /// # Safety
 /// `src` is valid for 16 byte reads.
 #[inline(always)]
 unsafe fn load16(src: *const u8) -> D2 {
-    let (o0, o1): (f64, f64);
-    unsafe {
-        asm!(
-            ".fpu neon",
-            "vld1.8 {{{o0}}}, [{p}]!",
-            "vld1.8 {{{o1}}}, [{p}]",
-            p = inout(reg) src => _,
-            o0 = out(dreg) o0, o1 = out(dreg) o1,
-            options(pure, readonly, nostack, preserves_flags),
-        );
-    }
-    D2(o0, o1)
+    let v = unsafe { neon::vld1q_u8(src) };
+    D2(v.0, v.1)
 }
 
-/// Sixteen bytes to `dst`.
+/// Sixteen bytes to `dst` (the `vst1q_u8` shim).
 ///
 /// # Safety
 /// `dst` is valid for 16 byte writes.
 #[inline(always)]
 unsafe fn store16(dst: *mut u8, value: D2) {
-    unsafe {
-        asm!(
-            ".fpu neon",
-            "vst1.8 {{{a0}}}, [{p}]!",
-            "vst1.8 {{{a1}}}, [{p}]",
-            p = inout(reg) dst => _,
-            a0 = in(dreg) value.0, a1 = in(dreg) value.1,
-            options(nostack, preserves_flags),
-        );
-    }
+    unsafe { neon::vst1q_u8(dst, neon::uint8x16_t(value.0, value.1)) }
 }
 
 /// `vzip`/`vuzp` of the two `d` registers `x` and `y`, in place.

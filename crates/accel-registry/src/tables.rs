@@ -12835,15 +12835,15 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     },
     Exempt {
         path: "crates/frame/src/arm_core.rs",
-        reason: "backend plumbing (backend runtime support: armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
+        reason: "backend plumbing (backend runtime support: the AT_HWCAP reader, armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
     },
     Exempt {
         path: "crates/frame/src/armv7/mod.rs",
-        reason: "backend plumbing (backend runtime support: armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
+        reason: "backend plumbing (backend runtime support: the AT_HWCAP reader, armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
     },
     Exempt {
         path: "crates/frame/src/armv7/neon.rs",
-        reason: "backend plumbing (backend runtime support: armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
+        reason: "backend plumbing (backend runtime support: the AT_HWCAP reader, armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
     },
     Exempt {
         path: "crates/frame/src/pixels/neon.rs",
@@ -12879,7 +12879,7 @@ pub(crate) static EXEMPT: &[Exempt] = &[
     },
     Exempt {
         path: "crates/frame/src/rvv.rs",
-        reason: "backend plumbing (backend runtime support: armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
+        reason: "backend plumbing (backend runtime support: the AT_HWCAP reader, armv7 NEON detection and asm shim, RVV hwcap detection, Arm core (MIDR) and dotprod detection)",
     },
     Exempt {
         path: "crates/mask/src/byte_mask_pixel_count.rs",

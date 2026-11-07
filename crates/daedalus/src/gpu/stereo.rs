@@ -31,11 +31,8 @@ const SCALE: i32 = 16;
 
 /// Both images packed four bytes a word (tight rows).
 fn packed(image: BorrowedLuma<'_>) -> Vec<u8> {
-    let (width, height) = (image.width(), image.height());
-    let mut bytes = Vec::with_capacity(width * height + 3);
-    for y in 0..height {
-        bytes.extend_from_slice(&image.line(y)[..width]);
-    }
+    let mut bytes = Vec::with_capacity(image.width() * image.height() + 3);
+    image.copy_tight_into(&mut bytes);
     bytes
 }
 

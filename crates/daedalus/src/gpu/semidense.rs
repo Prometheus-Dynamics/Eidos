@@ -240,11 +240,7 @@ impl GpuSemiDense {
         slot: usize,
         image: BorrowedLuma<'_>,
     ) -> Result<(), String> {
-        self.tight.clear();
-        for y in 0..image.height() {
-            self.tight
-                .extend_from_slice(&image.line(y)[..image.width()]);
-        }
+        image.copy_tight_into(&mut self.tight);
         self.kernel.write(gpu, slot, &self.tight)
     }
 

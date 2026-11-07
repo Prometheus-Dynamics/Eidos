@@ -195,15 +195,13 @@ fn invert_tick(
 fn tight_frame(frame: &FrameLease, state: &mut InvertState) -> Result<(), NodeError> {
     wait_complete(frame)?;
     let image = BorrowedLuma::from_frame(frame).map_err(node_error)?;
-    state.tight.clear();
-    for y in 0..image.height() {
-        state.tight.extend_from_slice(image.line(y));
-    }
+    image.copy_tight_into(&mut state.tight);
     Ok(())
 }
 
 fn cpu_invert(state: &InvertState) -> Arc<Bytes> {
-    let bytes = state.tight.iter().map(|&p| 255 - p).collect();
+    let mut bytes = state.tight.clone();
+    eidos_frame::invert_mask_row(&mut bytes);
     Arc::new(Bytes { bytes })
 }
 

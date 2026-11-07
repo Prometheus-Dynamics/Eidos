@@ -63,10 +63,7 @@ impl GpuFast {
         if width > u16::MAX as usize || height > u16::MAX as usize {
             return Err("fast: an image side above 65535".into());
         }
-        self.tight.clear();
-        for row in image.rows() {
-            self.tight.extend_from_slice(&row[..width]);
-        }
+        image.copy_tight_into(&mut self.tight);
         let pixels = width * height;
         self.kernel.write(gpu, IMAGE, &self.tight)?;
         self.kernel.reserve(gpu, SCORES, (pixels * 4) as u64)?;

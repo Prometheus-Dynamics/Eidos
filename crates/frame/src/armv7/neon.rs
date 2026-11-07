@@ -32,7 +32,7 @@ macro_rules! qtypes {
     ($($t:ident)*) => {$(
         /// A 128-bit NEON value: its two 64-bit halves, low first.
         #[derive(Clone, Copy)]
-        pub struct $t(f64, f64);
+        pub struct $t(pub(crate) f64, pub(crate) f64);
     )*};
 }
 macro_rules! dtypes {

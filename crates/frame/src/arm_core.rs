@@ -197,35 +197,24 @@ mod detect {
 
     /// `HWCAP_CPUID`: the kernel (or qemu) lets user space read `MIDR_EL1`.
     const HWCAP_CPUID: u64 = 1 << 11;
-    const AT_HWCAP: u64 = 16;
 
     /// The class, or `None` when a file the probe reads could not be read
     /// (a transient error: the caller probes again later).
     pub(super) fn detect() -> Option<ArmCore> {
-        let midr = midr_el1();
-        if let Ok(Some(midr)) = midr {
+        if let Some(midr) = midr_el1() {
             return Some(ArmCore::from_midr(midr));
         }
         match cpuinfo() {
             Ok(Some(class)) => Some(class),
-            Ok(None) if midr.is_ok() => Some(ArmCore::Other),
-            _ => None,
+            Ok(None) => Some(ArmCore::Other),
+            Err(()) => None,
         }
     }
 
-    /// `MIDR_EL1` of the core the call runs on, when the kernel exposes it
-    /// (`Err`: the auxiliary vector could not be read).
-    fn midr_el1() -> Result<Option<u64>, ()> {
-        let auxv = fs::read("/proc/self/auxv").map_err(|_| ())?;
-        let Some(hwcap) = auxv.chunks_exact(16).find_map(|pair| {
-            let key = u64::from_ne_bytes(pair[..8].try_into().ok()?);
-            let value = u64::from_ne_bytes(pair[8..].try_into().ok()?);
-            (key == AT_HWCAP).then_some(value)
-        }) else {
-            return Ok(None);
-        };
-        if hwcap & HWCAP_CPUID == 0 {
-            return Ok(None);
+    /// `MIDR_EL1` of the core the call runs on, when the kernel exposes it.
+    fn midr_el1() -> Option<u64> {
+        if crate::auxv::hwcap() & HWCAP_CPUID == 0 {
+            return None;
         }
         let midr: u64;
         // SAFETY: with `HWCAP_CPUID` set the kernel emulates this read of an
@@ -237,7 +226,7 @@ mod detect {
                 options(nomem, nostack, preserves_flags)
             );
         }
-        Ok(Some(midr))
+        Some(midr)
     }
 
     /// The class of the core the process last ran on, from `/proc/cpuinfo`
