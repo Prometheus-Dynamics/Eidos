@@ -2561,6 +2561,29 @@ Measured:
 Lost: nothing landed in the detector. The correction allowance and the small-tag recall go
 to the decode and recall lanes.
 
+### Recording tracking layer, round 6: a band order that does not decide pickup (2026-11-06)
+
+On top of the probation windows (round 5), the full-resolution sweep steps by the largest
+stride up to half the band count that shares no factor with it (5 of 12 bands at 800 rows,
+8 of 17 at 1080). Every band is still visited once a sweep, but consecutive bands lie far
+apart, so a small tag entering just behind the sweep is not left waiting for a whole sweep.
+
+| Start | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| One band a step | 3707 | 3710 | 3675 | 3685 | 3674 | 3688 | 3688 | 3663 | 3663 | 3652 | 3704 | 3706 |
+| Stride 5 | 3681 | 3688 | 3678 | 3690 | 3674 | 3674 | 3695 | 3670 | 3691 | 3673 | 3688 | 3703 |
+| Lost | 27 | 24 | 6 | 7 | 0 | 23 | 19 | 12 | 6 | 1 | 22 | 12 |
+| Gained | 1 | 2 | 9 | 12 | 0 | 9 | 26 | 19 | 34 | 22 | 6 | 9 |
+
+Worst start 3652 to 3670, best 3710 to 3703, spread 58 to 33; median 3686.5 to 3684.5 and
+mean 3684.6 to 3683.8, inside the phase null (lost median 11, p95 50; the 12-start median
+moves -16 to +16 between start shifts). Consensus median 3612 to 3610, worst 3585 to 3596.
+Tags 9 and 10 have 31 or 32 sightings over frames 150 to 175 at every start. Synth room
+(supersampled, 600 frames, tracked): 1672 to 1669 scored, worst-corner median 0.2747 to
+0.2741 px, p95 0.7276 to 0.6920. Instructions on the recording +0.21% (mean over the
+starts). CM5 (one A76 core, dev.934, 6 alternating rounds): recording tracked p50 paired
+-0.004 ms, p99 -0.026 ms; full-search frames p50 -0.003 ms. Landed.
+
 ## Notes
 
 - **A bug in an earlier comparison.** The OpenCV runner used before this harness

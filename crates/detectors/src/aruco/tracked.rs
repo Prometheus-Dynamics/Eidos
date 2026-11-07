@@ -80,7 +80,9 @@
 //!   oblique 16h5 tag of 2 px cells): one band of the frame itself
 //!   ([`fine_band`], 112 rows, 48 shared with the next) on each tracked frame
 //!   light enough ([`fine_band_fits`]) that runs no second and no coarse
-//!   pass, so 12 frames sweep a 1280x800 frame; a track read from a frame
+//!   pass, so 12 frames sweep a 1280x800 frame (in an order whose
+//!   consecutive bands lie far apart, so an entering tag waits about as
+//!   long at every phase of the sweep); a track read from a frame
 //!   quad the level did not read is marked [`TagTrack::full_res`](eidos_temporal::TagTrack::full_res) until it
 //!   grows to [`FINE_RELEASE_SIDE`], and its windows are searched on the
 //!   frame (then on the level when that reads nothing), and on a full
@@ -1567,6 +1569,27 @@ pub fn fine_band_count(height: u32) -> usize {
     (height - FINE_BAND_OVERLAP).div_ceil(step) as usize
 }
 
+/// How many bands the sweep steps from one band to the next, out of
+/// `count`: the largest step up to half of `count` that shares no factor
+/// with it (5 of 12 bands at 800 rows, 8 of 17 at 1080), so a sweep still
+/// visits every band once, but consecutive bands lie far apart in the
+/// frame. A tag entering a region the sweep has just left is then reached
+/// within a few bands at every phase of the sweep, instead of waiting for
+/// the whole sweep to come back round (measured on the recording: the
+/// spread of tracked sightings over the 12 starting bands halves).
+fn fine_band_stride(count: usize) -> usize {
+    let gcd = |mut a: usize, mut b: usize| {
+        while b != 0 {
+            (a, b) = (b, a % b);
+        }
+        a
+    };
+    (1..=(count / 2).max(1))
+        .rev()
+        .find(|&step| gcd(step, count) == 1)
+        .unwrap_or(1)
+}
+
 /// Band `index` of a `frame_size` frame, full-frame pixels: the whole
 /// width, [`FINE_BAND_ROWS`] rows from `index` steps of
 /// `FINE_BAND_ROWS - FINE_BAND_OVERLAP`, the last band ending on the
@@ -1825,7 +1848,7 @@ impl FineSearch {
         let frame_size = size_of_frame(frame);
         let count = fine_band_count(frame_size.1);
         let band = self.band % count;
-        self.band = (band + 1) % count;
+        self.band = (band + fine_band_stride(count)) % count;
         let window = fine_band(band, frame_size);
         let pixels = self.search.apply_windows_mask_into(
             frame,
@@ -1846,7 +1869,8 @@ impl FineSearch {
     /// The band due next; the one after it is due from now on.
     fn take_band(&mut self, frame_size: (u32, u32)) -> usize {
         let band = self.band_due(frame_size);
-        self.band = (band + 1) % fine_band_count(frame_size.1);
+        let count = fine_band_count(frame_size.1);
+        self.band = (band + fine_band_stride(count)) % count;
         band
     }
 
@@ -2725,6 +2749,26 @@ mod tests {
         assert_eq!(windows[2].x1, 239.0);
         probation_windows_into(&[], (300, 480), 3, &mut windows);
         assert!(windows.is_empty());
+    }
+
+    #[test]
+    fn the_band_sweep_visits_every_band_once_with_distant_neighbours() {
+        assert_eq!(fine_band_count(800), 12);
+        assert_eq!(fine_band_stride(12), 5);
+        assert_eq!(fine_band_stride(fine_band_count(1080)), 8);
+        assert_eq!(fine_band_stride(15), 7);
+        assert_eq!((fine_band_stride(1), fine_band_stride(2)), (1, 1));
+        for count in 1..64 {
+            let stride = fine_band_stride(count);
+            let mut seen = vec![false; count];
+            let mut band = 0;
+            for _ in 0..count {
+                assert!(!seen[band], "count {count}: band {band} twice");
+                seen[band] = true;
+                band = (band + stride) % count;
+            }
+            assert_eq!(band, 0, "count {count}");
+        }
     }
 
     #[test]
