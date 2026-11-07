@@ -158,6 +158,12 @@ falls back to `InstallPath::Stable`, which carries no Rust types. Turn on
 the same `simd`/`neon`/`x86`/`rayon` features in the leaf as the engine
 uses for Eidos; the forwarding features above do that from one command line.
 
+**Link order.** On aarch64, link the leaf with lld, `-z pack-relative-relocs`
+and the hot-path order file ([link-order.md](link-order.md)). This keeps the
+frame path in a few 64 KB pages, where it is otherwise spread over most of
+the library: about 3.1 → 0.9 MB of resident code while a tag graph runs on
+a CM5.
+
 ### Stage records (`stage-timing`)
 
 Built with the `stage-timing` feature, every ArUco stage node records its
