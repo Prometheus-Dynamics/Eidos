@@ -726,16 +726,12 @@ impossible_ext.rvv.zbb = "Zbb adds scalar bit counts and scans (cpop, ctz, clz),
 # and 5.36 M (largest passing index in lanes).
 neon_compiler.response_box_sums = { symbol = "response::row_sums3", source = "crates/features/src/response/mod.rs" }
 neon_compiler.response_reach_scan = { symbol = "response::min_eigen_reach", source = "crates/features/src/response/mod.rs" }
-# ARMv7 NEON has no f64 lanes, but that is no physical bar (VFP computes f64, and NEON has i64
-# lanes). Exact integer sums do not reproduce the scalar sums: the products are f32 roundings of
-# dx * dx, dx * dy, dy * dy with dx, dy f32 combinations of integers and scale 1/3060 (no power of
-# two), so they are no multiples of one step, and they span about 2^-60 (cancelling dy) to 2^-3,
-# past 64 bits of fixed point; the scalar running chain also rounds in f64 each step.
-plan_ops.response_box_sums.armv7 = "a VFP f64 asm kernel (vcvt.f64.f32 widening, vsub.f64 differences, the vadd.f64 running chain in the scalar order: bit-identical by construction, kept selectable and timed against the compiled scalar); NEON i64 integer sums are not exact here (the f32 products are no multiples of one step and span ~2^-60 to 2^-3)"
-# The reach scan is f32, but ARMv7 NEON flushes subnormals to zero, and its sums and differences
-# can come out subnormal (a 3x3 sum of products ~2^-98, cancelling cross products, a tiny
-# `level`), where a flushed `p`, `q`, `b * b` or `p * q` would flip a lane's flag.
-plan_ops.response_reach_scan.armv7 = "NEON f32 lanes for the column sums and the bound, with a per-lane guard (any operand of a sum below 2^-100, or of a product below 2^-63, and nonzero) that sends the lane to the VFP scalar test, so that flush-to-zero never changes a flag"
+# ARMv7: the box sums run on the VFP's f64 unit in the scalar order (NEON has no f64 lanes, and
+# exact integer sums do not reproduce the f64 sums: the products are no multiples of one step and
+# span about 2^-60 to 2^-3); the reach scan runs on NEON f32 lanes with a guard against NEON's
+# flush-to-zero (rows with an input below 2^-100 and lanes with a sum, difference or factor below
+# 2^-63 go to the VFP), so both are bit-identical to scalar.
+armv7_ops = ["fast", "response_box_sums", "response_reach_scan"]
 
 [[family.variants]]
 # Zbb `ctz` over the FAST strip masks (riscv64), picked by riscv_hwprobe.
@@ -2174,11 +2170,13 @@ rvv = ["detectors/tests/tracked_tag_detector.rs::window_masks_match_the_scalar_b
 scalar = ["detectors/tests/tracked_tag_detector.rs::window_masks_match_the_scalar_build", "detectors/tests/tracked_tag_detector.rs::tracked_frames_report_what_full_search_reports_without_allocating"]
 
 [op_tests."eidos.features.response_box_sums"]
+armv7 = ["features/src/response/armv7.rs::armv7_row_sums_match_scalar_bit_for_bit"]
 neon = ["features/src/tests/corners.rs::response_maps_match_opencv"]
 rvv = ["features/src/response/rvv.rs::rvv_row_sum_differences_match_scalar"]
 scalar = ["features/src/tests/corners.rs::response_maps_match_opencv"]
 
 [op_tests."eidos.features.response_reach_scan"]
+armv7 = ["features/src/response/armv7.rs::armv7_reach_rows_match_scalar_with_subnormals"]
 neon = ["features/src/tests/corners.rs::bounded_region_corners_match_the_whole_rectangles"]
 rvv = ["features/src/response/rvv.rs::rvv_reach_matches_scalar"]
 scalar = ["features/src/tests/corners.rs::bounded_region_corners_match_the_whole_rectangles"]

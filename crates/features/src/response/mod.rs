@@ -28,6 +28,8 @@ use crate::route::{self, Route};
 use eidos_core::prelude::*;
 use eidos_core::{CvBackendKind, EidosError};
 
+#[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+mod armv7;
 #[cfg(all(feature = "neon", target_arch = "aarch64"))]
 mod neon;
 #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
@@ -162,6 +164,21 @@ pub(crate) fn min_eigen_reach(
             let rows = [&cov[0][..], &cov[1][..], &cov[2][..]];
             let lanes = [&mut c0[..], &mut c1[..], &mut c2[..]];
             if let Ok(last) = rvv::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes) {
+                if let Some(last) = last {
+                    let column = x0 + last;
+                    reach = Some((reach.map_or(column, |r| r.0.max(column)), y));
+                }
+                continue;
+            }
+        }
+        #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+        if matches!(route, Route::Armv7) {
+            let [c0, c1, c2] = column;
+            let rows = [&cov[0][..], &cov[1][..], &cov[2][..]];
+            let lanes = [&mut c0[..], &mut c1[..], &mut c2[..]];
+            if let Ok(last) =
+                armv7::reach_row(rows, width, x0, y, n, level, REACH_TRACE, lanes, bound)
+            {
                 if let Some(last) = last {
                     let column = x0 + last;
                     reach = Some((reach.map_or(column, |r| r.0.max(column)), y));
@@ -412,7 +429,7 @@ fn response_ring(
     // `ColumnSum` adds the first `ksize - 1` rows before any output).
     for i in 0..bs - 1 {
         let y = reflect101(i as isize - radius as isize, height);
-        sum_cov_row(y, i, width, radius, scratch, &mut products);
+        sum_cov_row(y, i, width, radius, scratch, route, &mut products);
         for channel in 0..3 {
             let (sums, rows) = (
                 &mut scratch.column_sums[channel],
@@ -430,7 +447,7 @@ fn response_ring(
         // (sequence index y + bs - 1), y - radius (index y) leaves after.
         let slot = (y + bs - 1) % bs;
         let cov_y = reflect101((y + radius) as isize, height);
-        sum_cov_row(cov_y, slot, width, radius, scratch, &mut products);
+        sum_cov_row(cov_y, slot, width, radius, scratch, route, &mut products);
         let oldest = y % bs;
         let ResponseScratch {
             row_sums,
@@ -474,6 +491,7 @@ fn sum_cov_row(
     width: usize,
     radius: usize,
     scratch: &mut ResponseScratch,
+    route: Route,
     products: &mut impl FnMut(usize, [&mut [f32]; 3]),
 ) {
     let ResponseScratch { cov, row_sums, .. } = scratch;
@@ -502,6 +520,7 @@ fn sum_cov_row(
             &mut sxy[range.clone()],
             &mut syy[range],
         ],
+        route,
     );
 }
 
@@ -519,8 +538,11 @@ fn reflect_borders(row: &mut [f32], width: usize, radius: usize) {
 /// in OpenCV's order; the differences it adds (the entering product less
 /// the leaving one, both widened) do not depend on the chain, so they are
 /// written first in one pass the compiler vectorizes, and the chain then
-/// only adds. The three chains run in one loop so they overlap.
-fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) {
+/// only adds. The three chains run in one loop so they overlap. On the
+/// ARMv7 route the VFP kernel runs the same chains with the differences
+/// fused in.
+#[allow(unused_variables)]
+fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3], route: Route) {
     let [d0, d1, d2] = dst;
     let n = d0.len().min(d1.len()).min(d2.len());
     let (d0, d1, d2) = (&mut d0[..n], &mut d1[..n], &mut d2[..n]);
@@ -530,6 +552,12 @@ fn row_sums3(ext: [&[f32]; 3], bs: usize, dst: [&mut [f64]; 3]) {
             s += f64::from(v);
         }
         d[0] = s;
+    }
+    #[cfg(all(feature = "neon", target_arch = "arm", target_os = "linux"))]
+    if matches!(route, Route::Armv7) && armv7::row_sums3(ext, bs, [&mut *d0, &mut *d1, &mut *d2]) {
+        return;
+    }
+    for (e, d) in ext.iter().zip([&mut *d0, &mut *d1, &mut *d2]) {
         let (leaving, entering) = (&e[..n - 1], &e[bs..n - 1 + bs]);
         #[cfg(all(feature = "rvv", target_arch = "riscv64"))]
         let done = rvv::widen_differences(leaving, entering, &mut d[1..]);

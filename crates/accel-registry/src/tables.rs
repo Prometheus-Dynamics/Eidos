@@ -201,7 +201,7 @@ pub(crate) static OPS: &[Op] = &[
     Op::new("eidos.sampling.sample_remap_linear", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "vector::sample_bilinear_clamp_points")]),
     Op::new("eidos.sampling.extract_patch", "grid, homography-grid, cell-mean and remap sampling", "crates/sampling/src/lib.rs").wired_at(&[CallSite::new("crates/sampling/src/luma_sampling/mod.rs", "fill_luma_patch(border")]),
     Op::new("eidos.features.fast", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/fast/mod.rs", "armv7::row_candidates")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
-    Op::new("eidos.features.good_features", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "neon::column_response")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
+    Op::new("eidos.features.good_features", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/response/mod.rs", "neon::column_response"), CallSite::new("crates/features/src/response/mod.rs", "armv7::reach_row")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.orb", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/orb/mod.rs", "neon::harris_sums")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.brief", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/orb/mod.rs", "neon::harris_sums")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
     Op::new("eidos.features.feature_pyramid", "FAST, Harris/Shi-Tomasi response, ORB orientation and rBRIEF, image pyramid", "crates/features/src/fast/mod.rs").wired_at(&[CallSite::new("crates/features/src/pyramid/mod.rs", "neon::plan_row"), CallSite::new("crates/features/src/pyramid/mod.rs", "blur_row(")]).could_use(&[(Backend::Neon64, &[Ext::Dotprod]), (Backend::Neon64, &[Ext::Fp16]), (Backend::X86Avx2, &[Ext::Avx512bw]), (Backend::X86Avx2, &[Ext::Bmi2]), (Backend::Rvv, &[Ext::Zbb])]),
@@ -11027,12 +11027,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos_features::tests::corners::response_maps_match_opencv",
     )
     .with_symbol("response::row_sums3"),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_box_sums",
         Backend::Neon32,
-        Status::Gap(
-            "a VFP f64 asm kernel (vcvt.f64.f32 widening, vsub.f64 differences, the vadd.f64 running chain in the scalar order: bit-identical by construction, kept selectable and timed against the compiled scalar); NEON i64 integer sums are not exact here (the f32 products are no multiples of one step and span ~2^-60 to 2^-3)",
-        ),
+        "crates/features/src/response/armv7.rs",
+        "eidos_features::response::armv7::armv7_row_sums_match_scalar_bit_for_bit",
     ),
     Kernel::implemented(
         "eidos.features.response_box_sums",
@@ -11084,12 +11083,11 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "eidos_features::tests::corners::bounded_region_corners_match_the_whole_rectangles",
     )
     .with_symbol("response::min_eigen_reach"),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.features.response_reach_scan",
         Backend::Neon32,
-        Status::Gap(
-            "NEON f32 lanes for the column sums and the bound, with a per-lane guard (any operand of a sum below 2^-100, or of a product below 2^-63, and nonzero) that sends the lane to the VFP scalar test, so that flush-to-zero never changes a flag",
-        ),
+        "crates/features/src/response/armv7.rs",
+        "eidos_features::response::armv7::armv7_reach_rows_match_scalar_with_subnormals",
     ),
     Kernel::implemented(
         "eidos.features.response_reach_scan",
