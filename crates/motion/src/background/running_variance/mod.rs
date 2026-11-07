@@ -105,15 +105,15 @@ impl RunningVarianceBackground {
             });
         }
         let was_initialized = self.is_initialized();
-        let (execution, noted) = backend_tally::tally_summary(
-            CvBackendKind::ScalarSpecialized,
-            || {
-                if !was_initialized {
+        let (execution, noted) =
+            backend_tally::tally_summary(CvBackendKind::ScalarSpecialized, || {
+                // A frame of another size starts the model over from it
+                // (a stream that changes resolution keeps its model op).
+                if !was_initialized
+                    || self.width != source_rows.width()
+                    || self.height != source_rows.len()
+                {
                     self.initialize(source_rows, args.dst.as_frame_mut())
-                } else if self.width != source_rows.width() || self.height != source_rows.len() {
-                    Err(EidosError::IncompatibleFrames {
-                        reason: "running-variance background model dimensions differ from source frame",
-                    })
                 } else {
                     let result = update_variance_rows(
                         self.config,
@@ -127,8 +127,7 @@ impl RunningVarianceBackground {
                     }
                     result
                 }
-            },
-        );
+            });
         if let Ok(report) = &execution {
             let backend = noted.backend;
             if noted.pixels == 0 {

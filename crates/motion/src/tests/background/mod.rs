@@ -382,7 +382,7 @@ fn running_average_background_reset_allows_new_dimensions() {
 }
 
 #[test]
-fn running_average_background_rejects_invalid_alpha_and_shape_changes() {
+fn running_average_background_rejects_invalid_alpha_and_restart_on_shape_changes() {
     let first = FrameFixture::new(FixtureSize {
         width: 2,
         height: 1,
@@ -415,14 +415,19 @@ fn running_average_background_rejects_invalid_alpha_and_shape_changes() {
             dst: &mut dst,
         })
         .expect("initialize");
+    // A frame of another size starts the model over (never an error that
+    // repeats on every later frame).
     let mut dst = motion_mask(3, 1, 0);
-    let err = model
-        .apply(RunningAverageBackgroundArgs {
-            frame: &second,
-            dst: &mut dst,
-        })
-        .expect_err("shape change should fail");
-    assert!(matches!(err, EidosError::IncompatibleFrames { .. }));
+    for _ in 0..2 {
+        model
+            .apply(RunningAverageBackgroundArgs {
+                frame: &second,
+                dst: &mut dst,
+            })
+            .expect("a new size starts the model over");
+    }
+    assert_eq!(model.dimensions(), Some((3, 1)));
+    assert_eq!(model.frame_count(), 2);
 }
 
 #[cfg(feature = "rayon")]
