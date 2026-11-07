@@ -783,6 +783,22 @@ the GPU it sweeps each keyframe there (the CPU's depth to within its f32
 neighbour check), and `timing.backend` and `timing.gpu_ms` say where and how
 long. See [`gpu.md`](gpu.md).
 
+A failing GPU is never given up. A part that fails (a lost device, a failed
+readback, a kernel or volume that cannot be made, `dense.map`'s probe) is
+dropped, the CPU serves meanwhile (`backend` / `timing.backend`
+`cpu_gpu_fault`), and the part is tried again after a backoff of 250 ms,
+doubling to a cap of 8 s, in frame time; the first success is logged as
+recovered. Each transition (failed, tried again, recovered) is one line on
+stderr and in `dense.map`'s `status.backend_detail`, never one a frame.
+`backend = cpu` is the manual off: the GPU is never tried. In `dense.map` a
+failed sweep is redone on the CPU at once; a lost GPU volume closes its submap
+(the mesh it sent stays), a fresh volume goes on on the CPU, and the GPU
+volume comes back at the first empty volume (a freeze) after the backoff
+(`status.lost_volumes` counts them). Under `auto`, a GPU that falls behind its
+measurement (three slow keyframes) goes to the CPU and is measured again after
+the same backoff, on its next keyframe alone; `gpu_auto_off` (false) is the
+explicit policy that keeps it off for the run instead.
+
 ### Dense reconstruction (`dense.map`)
 
 `dense.map` wraps `DenseMapper` (`crates/daedalus/src/dense.rs`), the keyframe
@@ -829,8 +845,10 @@ pipeline of `dense_map_replay`. Inputs: `frame` (GREY), `pose`
 - `status` (`eidos:dense_status`, every tick): `frame`, `t_ns`, `epoch`,
   `keyframes` (finished so far), `submaps` (frozen so far) and `bytes` (the
   mesh geometry the node holds: the volume's last piece, bounded by the
-  current submap; not the TSDF, which is `timing.volume_bytes`). Zero, with
-  the last epoch, while the node waits.
+  current submap; not the TSDF, which is `timing.volume_bytes`),
+  `backend_detail` (why the node runs where it does, and the last GPU
+  failure, retry or recovery) and `lost_volumes` (GPU volumes lost to a GPU
+  failure). Zero, with the last epoch, while the node waits.
 
 Epoch: a run's identity. It changes when the node creates a mapper (the first
 calibrated frame, or a new config, width or height) and when it drops one
@@ -849,7 +867,8 @@ Config: `key_every`, `voxel_m`, `min_depth_m`, `max_depth_m`, `planes` (96),
 `sweep_up` (the floor family), `sweep_opposite` (off: the ceiling family, a
 third more sweep work), `mesh_hz`, `depth_hz`, `budget_ms`, `budget_steps`
 (0: the time budget; else that many steps a tick, the same work on any
-machine, for tests and replays), `end_frame`.
+machine, for tests and replays), `end_frame`, `backend` (`auto`),
+`gpu_auto_off` (false).
 Defaults are the bench's quality run (96 planes, the floor family alone; 48
 planes and the ceiling family before), with the budget below. The other
 settings are fixed constants of the node (`dense.rs`): the neighbour window
@@ -986,7 +1005,15 @@ fits every view from Zhang's start (the same fit as the first, on more views),
 and replaces the camera only when it passes the checks, its held-out error is no larger than the
 current calibration's on the same views, and it moves some intrinsic by more
 than that intrinsic's sigma. A refit that is kept leaves `revision` and the
-camera unchanged.
+camera unchanged. A refit whose fit fails (or fails a check) keeps its view
+target and is tried again after a backoff of 250 ms, doubling to a cap of 8 s
+of frame time: a failure never uses up a refit. Self-calibration refits run
+only when no calibration is supplied: supply one to turn them off.
+
+A mapper that fails past recovery (an internal error) is dropped and rebuilt
+after the same capped backoff, never given up; meanwhile the node puts out a
+waiting pose (`mapper failed: rebuilt after its backoff`), and each failure and
+the recovery are one line on stderr.
 
 `trajectory` is the whole trajectory as a stream. The mapper holds only the
 recent frames' poses (the window's reach) and the keyframes'; the consumer keeps

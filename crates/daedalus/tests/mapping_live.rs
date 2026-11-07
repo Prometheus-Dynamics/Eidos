@@ -814,3 +814,40 @@ fn the_outputs_serialize_to_their_documented_shapes() {
             .any(|f| f.name == "valid" && f.value == Value::Bool(false))
     );
 }
+
+/// A mapper that fails past recovery (injected: three frames) is never given
+/// up: it is rebuilt after a backoff (250, 500, 1000 ms of frame time), the
+/// node putting out a waiting pose meanwhile, and the rebuilt one maps.
+#[test]
+fn a_failed_mapper_is_rebuilt_after_its_backoff() {
+    let mut state = MappingState::default();
+    state.inject_mapper_faults(3);
+    let mut errors = Vec::new();
+    for index in 0..25usize {
+        let mut f = Arc::into_inner(frame(index)).expect("one owner");
+        // 100 ms apart.
+        f.meta_mut().timestamp = index as u64 * 100_000_000;
+        let result = mapping_live_map_impl(
+            Arc::new(f),
+            Some(calibration()),
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            config(),
+            &mut state,
+        );
+        match result {
+            Err(_) => errors.push(index),
+            Ok((pose, ..)) => {
+                let waiting = pose.reason.contains("mapper failed");
+                assert_eq!(waiting, index < 18, "frame {index}: {}", pose.reason);
+            }
+        }
+    }
+    assert_eq!(errors, [0, 3, 8], "the failed frames");
+    assert_eq!(state.mapper_builds(), 4);
+}

@@ -70,36 +70,91 @@ impl ArmCore {
 
 /// The core class this process runs on (see the module docs), cached after
 /// the first call. On a big.LITTLE part it is the class of the core the first
-/// call ran on.
+/// call ran on. A probe that could not read the system's files (a transient
+/// error) is not cached: the class is [`ArmCore::Other`] meanwhile and the
+/// probe runs again after a backoff capped at 8 s.
 #[inline]
 pub fn arm_core() -> ArmCore {
     #[cfg(all(feature = "std", target_arch = "aarch64"))]
     {
-        use core::sync::atomic::{AtomicU8, Ordering};
-        static CACHE: AtomicU8 = AtomicU8::new(0);
-        let code = |c: ArmCore| match c {
-            ArmCore::Other => 1,
-            ArmCore::A53 => 2,
-            ArmCore::A55 => 3,
-            ArmCore::A72 => 4,
-            ArmCore::A76 => 5,
-        };
-        match CACHE.load(Ordering::Relaxed) {
-            2 => ArmCore::A53,
-            3 => ArmCore::A55,
-            4 => ArmCore::A72,
-            5 => ArmCore::A76,
-            1 => ArmCore::Other,
-            _ => {
-                let found = detect::detect();
-                CACHE.store(code(found), Ordering::Relaxed);
-                found
-            }
-        }
+        static PROBE: CoreProbe = CoreProbe::new();
+        static ORIGIN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        PROBE.class(
+            || {
+                ORIGIN
+                    .get_or_init(std::time::Instant::now)
+                    .elapsed()
+                    .as_millis() as u64
+            },
+            detect::detect,
+        )
     }
     #[cfg(not(all(feature = "std", target_arch = "aarch64")))]
     {
         ArmCore::Other
+    }
+}
+
+/// The cached class and the backoff of a probe that failed.
+#[cfg(any(test, all(feature = "std", target_arch = "aarch64")))]
+struct CoreProbe {
+    /// 0: not probed; 1-5: the class; 6: failed, retried at `retry_ms`.
+    code: core::sync::atomic::AtomicU8,
+    failures: core::sync::atomic::AtomicU32,
+    retry_ms: core::sync::atomic::AtomicU64,
+}
+
+#[cfg(any(test, all(feature = "std", target_arch = "aarch64")))]
+impl CoreProbe {
+    const FAILED: u8 = 6;
+    const FIRST_MS: u64 = 250;
+    const CAP_MS: u64 = 8000;
+
+    const fn new() -> Self {
+        Self {
+            code: core::sync::atomic::AtomicU8::new(0),
+            failures: core::sync::atomic::AtomicU32::new(0),
+            retry_ms: core::sync::atomic::AtomicU64::new(0),
+        }
+    }
+
+    /// The class: cached, or probed by `detect` (`None`: it could not read)
+    /// when not yet known or when a failed probe's backoff has passed by
+    /// `now_ms` (read only then).
+    fn class(&self, now_ms: impl Fn() -> u64, detect: impl FnOnce() -> Option<ArmCore>) -> ArmCore {
+        use core::sync::atomic::Ordering::Relaxed;
+        let code = self.code.load(Relaxed);
+        match code {
+            1 => return ArmCore::Other,
+            2 => return ArmCore::A53,
+            3 => return ArmCore::A55,
+            4 => return ArmCore::A72,
+            5 => return ArmCore::A76,
+            Self::FAILED if now_ms() < self.retry_ms.load(Relaxed) => return ArmCore::Other,
+            _ => {}
+        }
+        match detect() {
+            Some(found) => {
+                self.code.store(
+                    match found {
+                        ArmCore::Other => 1,
+                        ArmCore::A53 => 2,
+                        ArmCore::A55 => 3,
+                        ArmCore::A72 => 4,
+                        ArmCore::A76 => 5,
+                    },
+                    Relaxed,
+                );
+                found
+            }
+            None => {
+                let failures = self.failures.fetch_add(1, Relaxed).saturating_add(1);
+                let wait = (Self::FIRST_MS << (failures - 1).min(16)).min(Self::CAP_MS);
+                self.retry_ms.store(now_ms().saturating_add(wait), Relaxed);
+                self.code.store(Self::FAILED, Relaxed);
+                ArmCore::Other
+            }
+        }
     }
 }
 
@@ -144,23 +199,33 @@ mod detect {
     const HWCAP_CPUID: u64 = 1 << 11;
     const AT_HWCAP: u64 = 16;
 
-    pub(super) fn detect() -> ArmCore {
-        midr_el1()
-            .map(ArmCore::from_midr)
-            .or_else(cpuinfo)
-            .unwrap_or(ArmCore::Other)
+    /// The class, or `None` when a file the probe reads could not be read
+    /// (a transient error: the caller probes again later).
+    pub(super) fn detect() -> Option<ArmCore> {
+        let midr = midr_el1();
+        if let Ok(Some(midr)) = midr {
+            return Some(ArmCore::from_midr(midr));
+        }
+        match cpuinfo() {
+            Ok(Some(class)) => Some(class),
+            Ok(None) if midr.is_ok() => Some(ArmCore::Other),
+            _ => None,
+        }
     }
 
-    /// `MIDR_EL1` of the core the call runs on, when the kernel exposes it.
-    fn midr_el1() -> Option<u64> {
-        let auxv = fs::read("/proc/self/auxv").ok()?;
-        let hwcap = auxv.chunks_exact(16).find_map(|pair| {
+    /// `MIDR_EL1` of the core the call runs on, when the kernel exposes it
+    /// (`Err`: the auxiliary vector could not be read).
+    fn midr_el1() -> Result<Option<u64>, ()> {
+        let auxv = fs::read("/proc/self/auxv").map_err(|_| ())?;
+        let Some(hwcap) = auxv.chunks_exact(16).find_map(|pair| {
             let key = u64::from_ne_bytes(pair[..8].try_into().ok()?);
             let value = u64::from_ne_bytes(pair[8..].try_into().ok()?);
             (key == AT_HWCAP).then_some(value)
-        })?;
+        }) else {
+            return Ok(None);
+        };
         if hwcap & HWCAP_CPUID == 0 {
-            return None;
+            return Ok(None);
         }
         let midr: u64;
         // SAFETY: with `HWCAP_CPUID` set the kernel emulates this read of an
@@ -172,12 +237,17 @@ mod detect {
                 options(nomem, nostack, preserves_flags)
             );
         }
-        Some(midr)
+        Ok(Some(midr))
     }
 
-    /// The class of the core the process last ran on, from `/proc/cpuinfo`.
-    fn cpuinfo() -> Option<ArmCore> {
-        let text = fs::read_to_string("/proc/cpuinfo").ok()?;
+    /// The class of the core the process last ran on, from `/proc/cpuinfo`
+    /// (`Err`: the file could not be read).
+    fn cpuinfo() -> Result<Option<ArmCore>, ()> {
+        let text = fs::read_to_string("/proc/cpuinfo").map_err(|_| ())?;
+        Ok(classify(&text))
+    }
+
+    fn classify(text: &str) -> Option<ArmCore> {
         let want = last_processor();
         let (mut processor, mut implementer, mut part) = (None, None, None);
         let mut first = None;
@@ -223,6 +293,42 @@ mod detect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A probe that could not read is tried again after its backoff (250,
+    /// 500, 1000 ms, capped at 8 s), never cached as a fact; once it reads,
+    /// its class is cached.
+    #[test]
+    fn a_failed_core_probe_is_tried_again_after_its_backoff() {
+        use core::cell::Cell;
+        let probe = CoreProbe::new();
+        let now = Cell::new(0u64);
+        let probes = Cell::new(0u32);
+        let class = |fails: bool| {
+            probe.class(
+                || now.get(),
+                || {
+                    probes.set(probes.get() + 1);
+                    (!fails).then_some(ArmCore::A55)
+                },
+            )
+        };
+        let mut tries = Vec::new();
+        for ms in 0..20_000u64 {
+            now.set(ms);
+            let before = probes.get();
+            let got = class(probes.get() < 6);
+            if probes.get() > before {
+                tries.push(ms);
+            }
+            if probes.get() <= 6 {
+                assert_eq!(got, ArmCore::Other);
+            }
+        }
+        assert_eq!(tries, [0, 250, 750, 1750, 3750, 7750, 15_750]);
+        assert_eq!(class(false), ArmCore::A55);
+        assert_eq!(probes.get(), 7, "a cached class is probed again");
+        assert!((5000..=10_000).contains(&CoreProbe::CAP_MS));
+    }
 
     #[test]
     fn midr_part_numbers() {

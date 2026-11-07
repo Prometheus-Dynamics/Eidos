@@ -274,3 +274,89 @@ fn auto_is_the_default_and_needs_a_device() {
         assert_eq!(with_device, BackendStatus::Cpu);
     }
 }
+
+/// Frame `seed` taken at `t_ms` (the node's backoff runs on frame time).
+#[cfg(feature = "gpu")]
+fn timed_frame(seed: u8, t_ms: u64) -> Arc<FrameLease> {
+    let mut f = Arc::into_inner(frame(seed)).expect("one owner");
+    f.meta_mut().timestamp = t_ms * 1_000_000;
+    Arc::new(f)
+}
+
+/// A GPU that fails (injected: three tries) never stops `gpu.invert`: each
+/// tick has the CPU's image meanwhile, the GPU is tried again after 250,
+/// 500 and 1000 ms, and its images come once it works.
+#[cfg(feature = "gpu")]
+#[test]
+fn a_failing_gpu_invert_serves_the_cpu_and_recovers() {
+    use eidos_daedalus::gpu_invert::{InvertState, invert_tick};
+    let device = match eidos_daedalus::gpu::GpuDevice::open() {
+        Ok(device) => device,
+        Err(error) => {
+            eprintln!("skipping: {error}");
+            return;
+        }
+    };
+    let config = InvertConfig {
+        backend: ComputeBackend::Gpu,
+    };
+    let mut state = InvertState::default();
+    state.set_device(device);
+    state.inject_gpu_faults(3);
+    let mut tries_at = Vec::new();
+    let mut gpu_images = 0;
+    for tick in 0..2000u64 {
+        let ms = tick * 10;
+        let before = state.gpu_tries();
+        let f = timed_frame(tick as u8, ms);
+        let (image, backend) = invert_tick(Arc::clone(&f), config, &mut state)
+            .unwrap_or_else(|error| panic!("tick at {ms} ms: {error}"));
+        if state.gpu_tries() > before {
+            tries_at.push(ms);
+        }
+        if backend == "cpu_gpu_fault" {
+            let image = image.expect("the CPU's image on a failed tick");
+            assert_eq!(image.bytes, expected(&f), "at {ms} ms");
+        } else {
+            assert_eq!(backend, "gpu");
+            if image.is_some() {
+                gpu_images += 1;
+                if gpu_images == 3 {
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    assert_eq!(
+        gpu_images, 3,
+        "the GPU never recovered (tries at {tries_at:?} ms)"
+    );
+    assert_eq!(
+        &tries_at[..4],
+        [0, 250, 750, 1750],
+        "tries at {tries_at:?} ms"
+    );
+}
+
+/// `backend = cpu` is the manual off: with a GPU at hand and failures to
+/// inject, the GPU is never tried.
+#[cfg(feature = "gpu")]
+#[test]
+fn a_gpu_invert_set_to_the_cpu_never_tries_the_gpu() {
+    use eidos_daedalus::gpu_invert::{InvertState, invert_tick};
+    let Ok(device) = eidos_daedalus::gpu::GpuDevice::open() else {
+        return;
+    };
+    let mut state = InvertState::default();
+    state.set_device(device);
+    state.inject_gpu_faults(3);
+    for tick in 0..50u64 {
+        let f = timed_frame(tick as u8, tick * 100);
+        let (image, backend) =
+            invert_tick(Arc::clone(&f), InvertConfig::default(), &mut state).expect("tick");
+        assert_eq!(backend, "cpu");
+        assert_eq!(image.expect("image").bytes, expected(&f));
+    }
+    assert_eq!(state.gpu_tries(), 0);
+}

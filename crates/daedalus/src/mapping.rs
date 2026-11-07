@@ -83,6 +83,7 @@ use eidos_mapping as mapping;
 use serde::{Deserialize, Serialize};
 
 use crate::aruco::Dictionary;
+use crate::retry::Retry;
 use crate::support::{OutputPool, frame_size, node_error, wait_complete};
 use crate::types::{
     Bytes, CameraCalibration, CameraExtrinsics, Detections, KnownTagPoses, RefinedCorners,
@@ -132,6 +133,10 @@ pub enum LensSetting {
 
 /// Settings of `mapping.live_map`: the tags, the tracker's knobs, the
 /// snapshot rate and the calibration length.
+///
+/// Self-calibration refits run only when no calibration is supplied (the
+/// `calibration` input unconnected): supply one to turn them off. A refit that
+/// fails is tried again after a backoff capped at 8 s, never given up.
 #[derive(Clone, Copy, Debug, PartialEq, NodeConfig, DaedalusToValue)]
 pub struct MappingConfig {
     #[port(
@@ -1328,6 +1333,27 @@ pub struct MappingState {
     /// The frame and its levels copied once into host memory when the CPU
     /// reads them uncached; read in place otherwise.
     resident: ResidentLuma,
+    /// A mapper that failed past recovery (or could not be built): rebuilt
+    /// after a capped backoff (`crate::retry`), never given up.
+    rebuild: Retry,
+    /// Mapper failures still to inject (tests), and the mappers built.
+    inject: u32,
+    builds: u64,
+}
+
+impl MappingState {
+    /// Test hook: the next `failures` frames the mapper processes fail past
+    /// recovery (as an internal error would), the ones after succeed.
+    #[doc(hidden)]
+    pub fn inject_mapper_faults(&mut self, failures: u32) {
+        self.inject = failures;
+    }
+
+    /// Mappers built so far (the first one, and each rebuild).
+    #[doc(hidden)]
+    pub fn mapper_builds(&self) -> u64 {
+        self.builds
+    }
 }
 
 /// The `trajectory` output: this tick's changes (`delta`, of sequence
@@ -1511,6 +1537,14 @@ fn calibrating(key: &BuildKey, t_ns: i64) -> Phase {
         })),
         frames: 0,
         started_ns: t_ns,
+    }
+}
+
+/// A transition of the mapper's health (failed, recovered): one line each.
+fn log_mapping(detail: &str) {
+    #[allow(clippy::print_stderr)]
+    {
+        eprintln!("eidos mapping.live_map: {detail}");
     }
 }
 
@@ -1735,6 +1769,8 @@ pub fn mapping_live_map(
             map: map.clone(),
         };
         state.phase = Phase::Idle;
+        // A new build is tried at once.
+        state.rebuild = Retry::new();
         state.built = Some(key);
         state.frame = 0;
         state.last_snapshot_ns = None;
@@ -1748,13 +1784,20 @@ pub fn mapping_live_map(
     state.frame += 1;
     let tags = external.then_some(&state.tags);
 
-    if matches!(state.phase, Phase::Idle) {
+    if matches!(state.phase, Phase::Idle) && state.rebuild.due(t_ns) {
         // A new mapper starts a new trajectory.
+        state.builds += 1;
         state.epoch += 1;
         state.trajectory_ticks.clear();
         state.phase = match (&key.map, key.calibration) {
             (Some(map), _) => Phase::Mapping {
-                mapper: Box::new(load_mapper(&key, map)?),
+                mapper: Box::new(load_mapper(&key, map).inspect_err(|error| {
+                    let wait = state.rebuild.failed(t_ns);
+                    log_mapping(&format!(
+                        "mapper not built (try {}): {error}; built again in {wait} ms",
+                        state.rebuild.failures()
+                    ));
+                })?),
                 refiner: None,
                 revision: 0,
                 converged: false,
@@ -1803,6 +1846,10 @@ pub fn mapping_live_map(
     };
     // The window's status while it waits; `None` once the mapper runs.
     let waiting = match step {
+        // A failed mapper waiting out its backoff.
+        None if matches!(state.phase, Phase::Idle) => {
+            Some(String::from("mapper failed: rebuilt after its backoff"))
+        }
         None => None,
         Some((Ok(mapping::CalibrationStep::Fitted(fit)), _, _)) => {
             let refiner = match std::mem::take(&mut state.phase) {
@@ -1920,15 +1967,30 @@ pub fn mapping_live_map(
         Some(tags) => input.with_tags(tags),
         None => input,
     };
-    let out = match mapper.process(input) {
+    let processed = if state.inject > 0 {
+        state.inject -= 1;
+        Err(mapping::MapError::Internal("injected mapper fault".into()))
+    } else {
+        mapper.process(input)
+    };
+    let out = match processed {
         Ok(out) => out,
         Err(error) => {
             if !error.is_recoverable() {
+                // Dropped, and rebuilt after the backoff.
                 state.phase = Phase::Idle;
+                let wait = state.rebuild.failed(t_ns);
+                log_mapping(&format!(
+                    "mapper failed (try {}): {error}; rebuilt in {wait} ms",
+                    state.rebuild.failures()
+                ));
             }
             return Err(map_error(error));
         }
     };
+    if state.rebuild.recovered() {
+        log_mapping("mapper recovered");
+    }
 
     let pose = state.poses.fill(
         || Ok::<_, NodeError>(MapPose::default()),

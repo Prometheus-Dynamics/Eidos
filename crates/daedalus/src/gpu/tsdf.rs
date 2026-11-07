@@ -1064,23 +1064,33 @@ impl GpuTsdf {
     }
 
     /// True once the update in flight is done (one non-blocking poll); also
-    /// with none in flight.
+    /// with none in flight. An update that could not be encoded (a lost
+    /// device) is abandoned and counts as done; [`poll_checked`](Self::poll_checked)
+    /// says so instead.
     pub fn poll(&mut self) -> bool {
+        self.poll_checked().unwrap_or(true)
+    }
+
+    /// As [`poll`](Self::poll), with an update that could not be encoded (a
+    /// lost device) an `Err`: the update is abandoned, the volume's voxels
+    /// are not to be trusted.
+    pub fn poll_checked(&mut self) -> Result<bool, String> {
         match self.encode_next_page() {
-            Ok(true) => return false,
+            Ok(true) => return Ok(false),
             Ok(false) => {}
             Err(e) => {
-                // A page that cannot be encoded (a lost device): the update
-                // is abandoned (its ticket never comes).
                 super::trace(&format_args!("tsdf encode failed: {e}"), Instant::now());
                 self.page_queue.clear();
+                self.encoded.clear();
+                self.ticket = None;
+                return Err(format!("GPU volume update not encoded: {e}"));
             }
         }
         if !self.encoded.is_empty() {
             self.submit_part();
-            return false;
+            return Ok(false);
         }
-        match &self.ticket {
+        Ok(match &self.ticket {
             None => true,
             Some((ticket, start)) => {
                 if ticket.try_complete().is_some() {
@@ -1092,7 +1102,7 @@ impl GpuTsdf {
                     false
                 }
             }
-        }
+        })
     }
 
     /// Blocks until the update in flight is done (benches, tests, the

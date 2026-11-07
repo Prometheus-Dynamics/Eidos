@@ -1162,9 +1162,10 @@ fn the_gpu_sweep_builds_the_cpu_volume() {
     assert_eq!(polled.dropped_keyframes(), 0);
 }
 
-/// `Auto`'s fallback (`gpu` feature, an adapter): from a measurement the GPU
-/// cannot hold, three keyframes send the sweep to the CPU; the keyframes go
-/// on, the status says so, and the volume leaves the GPU at the next freeze.
+/// `Auto`'s fallback under the explicit `gpu_auto_off` policy (`gpu`
+/// feature, an adapter): from a measurement the GPU cannot hold, three
+/// keyframes send the sweep to the CPU for the run; the keyframes go on, the
+/// status says so, and the volume leaves the GPU at the next freeze.
 #[cfg(feature = "gpu")]
 #[test]
 fn auto_falls_back_to_the_cpu_when_the_gpu_falls_behind() {
@@ -1180,8 +1181,13 @@ fn auto_falls_back_to_the_cpu_when_the_gpu_falls_behind() {
         }
     };
     let cal = calibration().calibration();
+    // The explicit auto-off policy: the old latch, kept for whoever sets it.
+    let config = DenseConfig {
+        gpu_auto_off: true,
+        ..test_config()
+    };
     let mut mapper =
-        DenseMapper::new(test_config(), &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+        DenseMapper::new(config, &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
     // The CPU "takes" nothing: no GPU time can satisfy the rule.
     mapper.set_gpu_probed(
         &device,
@@ -1299,4 +1305,267 @@ fn auto_on_a_warm_start_runs_no_probe() {
         warm.backend_detail()
     );
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The build's GPU, or `None` (the test is skipped) without an adapter, or
+/// with a software one when `hardware` is asked for.
+#[cfg(feature = "gpu")]
+fn gpu_device(hardware: bool) -> Option<eidos_daedalus::gpu::GpuDevice> {
+    match eidos_daedalus::gpu::GpuDevice::open() {
+        Ok(device) if hardware && device.is_software() => {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("skipping: a software adapter\n"),
+            );
+            None
+        }
+        Ok(device) => Some(device),
+        Err(error) => {
+            let _ = std::io::Write::write_fmt(
+                &mut std::io::stderr(),
+                format_args!("skipping: {error}\n"),
+            );
+            None
+        }
+    }
+}
+
+/// Runs `frames` frames (the camera `step_m` a frame) through `mapper` as the
+/// node does: `set_gpu` on `device` before each push (never an error), and
+/// `each` after it with the frame's time in ms. Returns the backends seen.
+#[cfg(feature = "gpu")]
+fn run_on_gpu(
+    mapper: &mut DenseMapper,
+    device: &eidos_daedalus::gpu::GpuDevice,
+    frames: usize,
+    step_m: f64,
+    mut each: impl FnMut(&mut DenseMapper, i64),
+) -> Vec<&'static str> {
+    let mut seen = Vec::new();
+    for index in 0..frames {
+        let f = frame_stepped(index, step_m);
+        let image = BorrowedLuma::from_frame(&f).expect("grey");
+        mapper.set_gpu(Some(device));
+        let t_ns = index as i64 * FRAME_NS;
+        mapper
+            .push(&image, t_ns, Some(pose_stepped(index, step_m)))
+            .unwrap_or_else(|error| panic!("push {index}: {error}"));
+        let name = mapper.backend().name();
+        if seen.last() != Some(&name) {
+            seen.push(name);
+        }
+        each(mapper, t_ns / 1_000_000);
+    }
+    mapper.drain(frames as i64 * FRAME_NS).expect("drain");
+    seen
+}
+
+/// A GPU sweep that fails (injected: three keyframes' submits) never stops
+/// the keyframes: each failed one is swept on the CPU at once, the GPU sweep
+/// is made again after its backoff, and once it works the sweep is back on
+/// the GPU. The keyframes are the CPU run's.
+#[cfg(feature = "gpu")]
+#[test]
+fn a_failing_gpu_sweep_falls_back_per_keyframe_and_recovers() {
+    let Some(device) = gpu_device(false) else {
+        return;
+    };
+    let cal = calibration().calibration();
+    let frames = 160;
+    let mut cpu =
+        DenseMapper::new(test_config(), &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+    for index in 0..frames {
+        let f = frame_stepped(index, 0.01);
+        let image = BorrowedLuma::from_frame(&f).expect("grey");
+        cpu.push(
+            &image,
+            index as i64 * FRAME_NS,
+            Some(pose_stepped(index, 0.01)),
+        )
+        .expect("push");
+    }
+    cpu.drain(frames as i64 * FRAME_NS).expect("drain");
+    let mut mapper =
+        DenseMapper::new(test_config(), &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+    mapper.inject_gpu_faults(eidos_daedalus::dense::GpuPart::Sweep, 3);
+    let seen = run_on_gpu(&mut mapper, &device, frames, 0.01, |_, _| {});
+    assert!(seen.contains(&"cpu_gpu_fault"), "no failure seen: {seen:?}");
+    assert_eq!(mapper.backend().name(), "gpu", "{seen:?}");
+    assert!(
+        mapper.backend_detail().contains("recovered"),
+        "{}",
+        mapper.backend_detail()
+    );
+    assert!(mapper.gpu_tries(eidos_daedalus::dense::GpuPart::Sweep) >= 4);
+    assert_eq!(mapper.keyframes(), cpu.keyframes());
+    assert_eq!(mapper.dropped_keyframes(), cpu.dropped_keyframes());
+}
+
+/// A GPU volume that cannot be made (injected: twice) leaves the volume on
+/// the CPU; it is tried again after its backoff while the volume is empty,
+/// and once made the volume is on the GPU.
+#[cfg(feature = "gpu")]
+#[test]
+fn a_gpu_volume_that_cannot_be_made_is_tried_again() {
+    let Some(device) = gpu_device(false) else {
+        return;
+    };
+    let cal = calibration().calibration();
+    let mut mapper =
+        DenseMapper::new(test_config(), &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+    mapper.inject_gpu_faults(eidos_daedalus::dense::GpuPart::VolumeBuild, 2);
+    let mut tries_at = Vec::new();
+    let mut last = 0;
+    run_on_gpu(&mut mapper, &device, 640, 0.005, |mapper, ms| {
+        let tries = mapper.gpu_tries(eidos_daedalus::dense::GpuPart::VolumeBuild);
+        if tries > last {
+            tries_at.push(ms);
+            last = tries;
+        }
+    });
+    assert_eq!(tries_at.len(), 3, "tries at {tries_at:?} ms");
+    assert!(tries_at[1] - tries_at[0] >= 250 && tries_at[2] - tries_at[1] >= 500);
+    assert!(mapper.volume_on_gpu(), "tries at {tries_at:?} ms");
+    assert_eq!(mapper.lost_volumes(), 0);
+}
+
+/// A GPU volume update that fails (injected: once) loses the GPU volume:
+/// its submap is closed, the keyframe goes into a fresh volume on the CPU,
+/// the keyframes go on, and after the backoff the volume is back on the GPU
+/// (at the next freeze, when it is empty).
+#[cfg(feature = "gpu")]
+#[test]
+fn a_lost_gpu_volume_closes_its_submap_and_comes_back() {
+    let Some(device) = gpu_device(false) else {
+        return;
+    };
+    let cal = calibration().calibration();
+    let mut mapper =
+        DenseMapper::new(test_config(), &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+    let mut injected_at = None;
+    let mut off_gpu = false;
+    run_on_gpu(&mut mapper, &device, 640, 0.005, |mapper, _| {
+        if injected_at.is_none() && mapper.keyframes() == 3 && mapper.volume_on_gpu() {
+            mapper.inject_gpu_faults(eidos_daedalus::dense::GpuPart::VolumeUpdate, 1);
+            injected_at = Some(mapper.submaps());
+        }
+        off_gpu |= mapper.lost_volumes() == 1 && !mapper.volume_on_gpu();
+    });
+    let submaps = injected_at.expect("no fault injected: the volume never went to the GPU");
+    assert_eq!(mapper.lost_volumes(), 1);
+    assert!(off_gpu, "the lost volume was not replaced on the CPU");
+    assert!(
+        mapper.volume_on_gpu(),
+        "the volume never came back to the GPU"
+    );
+    assert!(
+        mapper.submaps() > submaps + 1,
+        "the lost submap was not closed"
+    );
+    assert!(
+        mapper.backend_detail().contains("recovered"),
+        "{}",
+        mapper.backend_detail()
+    );
+}
+
+/// `Auto`'s probe that fails (injected: twice) is tried again after its
+/// backoff, the CPU sweeping meanwhile; the third try decides.
+#[cfg(feature = "gpu")]
+#[test]
+fn a_failing_probe_is_tried_again() {
+    let Some(device) = gpu_device(true) else {
+        return;
+    };
+    let cal = calibration().calibration();
+    let mut mapper =
+        DenseMapper::new(test_config(), &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+    mapper.inject_gpu_faults(eidos_daedalus::dense::GpuPart::Probe, 2);
+    let mut tries_at = Vec::new();
+    let mut last = 0;
+    for index in 0..40 {
+        let f = frame_stepped(index, 0.005);
+        let image = BorrowedLuma::from_frame(&f).expect("grey");
+        mapper.set_gpu_auto(&device, &image);
+        let tries = mapper.gpu_tries(eidos_daedalus::dense::GpuPart::Probe);
+        if tries > last {
+            tries_at.push(index as i64 * FRAME_NS / 1_000_000);
+            last = tries;
+        }
+        if tries <= 2 {
+            assert_eq!(mapper.backend().name(), "cpu_gpu_fault");
+        }
+        mapper
+            .push(
+                &image,
+                index as i64 * FRAME_NS,
+                Some(pose_stepped(index, 0.005)),
+            )
+            .expect("push");
+    }
+    assert_eq!(tries_at.len(), 3, "probe tries at {tries_at:?} ms");
+    assert!(tries_at[1] - tries_at[0] >= 250 && tries_at[2] - tries_at[1] >= 500);
+    assert!(
+        matches!(mapper.backend().name(), "gpu" | "cpu_measured"),
+        "{}",
+        mapper.backend().name()
+    );
+    assert!(mapper.backend_detail().contains("probe recovered"));
+}
+
+/// `Auto`'s fallback by default: a GPU that falls behind its measurement is
+/// measured again after a capped backoff, on one keyframe a try, never
+/// switched off. A minute of a GPU that is always slow costs the slow
+/// keyframes counted here (printed for the record).
+#[cfg(feature = "gpu")]
+#[test]
+fn a_slow_gpu_is_measured_again_and_never_switched_off() {
+    use eidos_daedalus::gpu::probe::{GpuVariant, ProbeResult, ProbeTimes};
+    let Some(device) = gpu_device(false) else {
+        return;
+    };
+    let cal = calibration().calibration();
+    let mut mapper =
+        DenseMapper::new(test_config(), &cal, WIDTH as usize, HEIGHT as usize).expect("mapper");
+    // The CPU "takes" nothing: no GPU time can satisfy the rule.
+    mapper.set_gpu_probed(
+        &device,
+        ProbeResult {
+            times: ProbeTimes::default(),
+            variant: GpuVariant {
+                form: eidos_daedalus::gpu::SweepForm::for_device(&device),
+                sgm: eidos_daedalus::gpu::SgmKernel::for_device(&device),
+                pack: 4,
+            },
+            noisy: false,
+            stored: false,
+        },
+    );
+    // A minute of frames (100 ms apart).
+    let frames = 600;
+    run_on_gpu(&mut mapper, &device, frames, 0.005, |_, _| {});
+    let slow = mapper.slow_gpu_keyframes();
+    let trials = mapper.gpu_trials();
+    let _ = std::io::Write::write_fmt(
+        &mut std::io::stderr(),
+        format_args!(
+            "slow GPU keyframes in a minute: {slow} of {} keyframes, {trials} trials\n",
+            mapper.keyframes()
+        ),
+    );
+    assert!(
+        trials >= 6,
+        "the GPU was not measured again: {trials} trials"
+    );
+    // Three to fall back, then one a trial.
+    assert!(
+        slow <= 3 + trials + 1,
+        "{slow} slow keyframes for {trials} trials"
+    );
+    assert!(mapper.keyframes() > slow, "the keyframes stopped");
+    assert!(
+        mapper.backend_detail().contains("measur"),
+        "{}",
+        mapper.backend_detail()
+    );
 }

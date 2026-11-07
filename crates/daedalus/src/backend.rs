@@ -9,7 +9,11 @@
 //! its real kernels on both backends once per device (`gpu::probe`, with the `gpu` feature)
 //! and takes the GPU if that holds the CPU's keyframe rate at less of the
 //! vision core, and falls back to the CPU if the GPU later stops doing so
-//! ([`BackendStatus::CpuFallback`]). The measurement does not see the tick
+//! ([`BackendStatus::CpuFallback`]), measuring it again after a capped
+//! backoff (a node's explicit auto-off policy keeps it off). A GPU part that
+//! fails is never given up: the CPU serves and the part is tried again after
+//! a backoff capped at 8 s ([`BackendStatus::CpuGpuFault`]); `cpu` is the
+//! manual off. The measurement does not see the tick
 //! tail: a consumer that needs the tail proven keeps the engine's GPU off, or
 //! sets [`ComputeBackend::Cpu`], until its own A/B passes. A node with no probe
 //! (`gpu.invert`) takes the CPU under `Auto`.
@@ -75,11 +79,14 @@ pub enum BackendStatus {
     /// its measurement promised: the sweep at once, the volume from the next
     /// submap on.
     CpuFallback,
+    /// The CPU while a GPU part failed: tried again after a capped backoff,
+    /// the GPU again once it works.
+    CpuGpuFault,
 }
 
 impl BackendStatus {
-    /// `cpu`, `gpu`, `cpu_no_gpu_build`, `cpu_no_adapter`, `cpu_measured` or
-    /// `cpu_fallback`.
+    /// `cpu`, `gpu`, `cpu_no_gpu_build`, `cpu_no_adapter`, `cpu_measured`,
+    /// `cpu_fallback` or `cpu_gpu_fault`.
     pub fn name(self) -> &'static str {
         match self {
             Self::Cpu => "cpu",
@@ -88,6 +95,7 @@ impl BackendStatus {
             Self::CpuNoAdapter => "cpu_no_adapter",
             Self::CpuMeasured => "cpu_measured",
             Self::CpuFallback => "cpu_fallback",
+            Self::CpuGpuFault => "cpu_gpu_fault",
         }
     }
 

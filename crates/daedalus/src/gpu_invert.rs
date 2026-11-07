@@ -45,8 +45,8 @@ impl Default for InvertConfig {
     }
 }
 
-/// `gpu.invert`'s state: the GPU kernel and its buffers once used, and the
-/// output buffer.
+/// `gpu.invert`'s state: the device and the GPU kernel with its buffers once
+/// used, the backoff of a failed GPU, and the output buffer.
 #[derive(Default)]
 pub struct InvertState {
     /// The engine's device, looked up on the first GPU tick (`None` inside:
@@ -57,12 +57,59 @@ pub struct InvertState {
     gpu: Option<crate::gpu::GpuInvert>,
     #[cfg(feature = "gpu")]
     in_flight: bool,
+    /// A failed GPU (kernel, submit or readback): the CPU serves, and the
+    /// GPU is tried again after the backoff.
+    #[cfg(feature = "gpu")]
+    retry: crate::retry::Retry,
+    /// GPU tries (a kernel made or a frame submitted), and the failures
+    /// still to inject (tests).
+    #[cfg(feature = "gpu")]
+    tries: u64,
+    #[cfg(feature = "gpu")]
+    inject: u32,
     tight: Vec<u8>,
+}
+
+#[cfg(feature = "gpu")]
+impl InvertState {
+    /// Test hook: the device a tick without a graph runs on (a graph's comes
+    /// from its context, once).
+    #[doc(hidden)]
+    pub fn set_device(&mut self, device: crate::gpu::GpuDevice) {
+        self.device = Some(Some(device));
+    }
+
+    /// Test hook: the next `failures` GPU tries fail (as a lost device
+    /// would), the ones after succeed.
+    #[doc(hidden)]
+    pub fn inject_gpu_faults(&mut self, failures: u32) {
+        self.inject = failures;
+    }
+
+    /// GPU tries so far (kernels made, frames submitted), injected failures
+    /// included.
+    #[doc(hidden)]
+    pub fn gpu_tries(&self) -> u64 {
+        self.tries
+    }
+}
+
+/// Counts a GPU try; fails while failures are left to inject.
+#[cfg(feature = "gpu")]
+fn try_gpu(tries: &mut u64, inject: &mut u32) -> Result<(), String> {
+    *tries += 1;
+    if *inject > 0 {
+        *inject -= 1;
+        return Err("injected GPU fault".into());
+    }
+    Ok(())
 }
 
 /// The grey frame inverted, as tight bytes (`width * height`), and the
 /// backend the tick ran on (`cpu`, `gpu`, `cpu_no_gpu_build`,
-/// `cpu_no_adapter`).
+/// `cpu_no_adapter`, `cpu_gpu_fault`). A GPU that fails is never given up:
+/// the tick's image comes from the CPU and the GPU is tried again after a
+/// backoff capped at 8 s; `backend = cpu` is the manual off.
 #[node(
     id = "gpu.invert",
     summary = "The grey frame inverted (255 - p), on the CPU or the GPU (config backend); the GPU result comes a tick or more later",
@@ -77,34 +124,99 @@ pub fn gpu_invert(
     config: InvertConfig,
     state: &mut InvertState,
 ) -> Result<(Option<Arc<Bytes>>, String), NodeError> {
-    wait_complete(&frame)?;
-    let image = BorrowedLuma::from_frame(&frame).map_err(node_error)?;
+    #[cfg(feature = "gpu")]
+    if config.backend == ComputeBackend::Gpu {
+        state.device.get_or_insert_with(|| {
+            ctx.gpu
+                .as_ref()
+                .and_then(crate::gpu::GpuDevice::from_context)
+        });
+    }
+    #[cfg(not(feature = "gpu"))]
+    let _ = ctx;
+    invert_tick(frame, config, state)
+}
+
+/// One tick of `gpu.invert` on the state's device, callable without a graph
+/// (see [`InvertState::set_device`]).
+#[cfg(feature = "gpu")]
+#[doc(hidden)]
+pub fn invert_tick(
+    frame: Arc<FrameLease>,
+    config: InvertConfig,
+    state: &mut InvertState,
+) -> Result<(Option<Arc<Bytes>>, String), NodeError> {
+    tight_frame(&frame, state)?;
+    // `backend = cpu` (the default) is the manual off: the GPU is never tried.
+    let has_device = config.backend == ComputeBackend::Gpu && matches!(state.device, Some(Some(_)));
+    let status = resolve_backend(config.backend, has_device);
+    if has_device {
+        let now = frame.meta().timestamp as i64;
+        // A kernel that is up is used until it fails; a failed one is made
+        // again once its backoff has passed.
+        if state.gpu.is_some() || state.retry.due(now) {
+            match gpu_tick(state) {
+                Ok(out) => {
+                    if out.is_some() && state.retry.recovered() {
+                        log_invert("GPU recovered");
+                    }
+                    return Ok((out, status.name().to_string()));
+                }
+                Err(error) => {
+                    // Dropped: the next try makes the kernel again.
+                    state.gpu = None;
+                    state.in_flight = false;
+                    let wait = state.retry.failed(now);
+                    log_invert(&format!(
+                        "GPU failed (try {}): {error}; the CPU serves, the GPU tried again in {wait} ms",
+                        state.retry.failures()
+                    ));
+                }
+            }
+        }
+        return Ok((
+            Some(cpu_invert(state)),
+            status_name(BackendStatus::CpuGpuFault),
+        ));
+    }
+    Ok((Some(cpu_invert(state)), status_name(status)))
+}
+
+/// One tick of `gpu.invert` without a GPU build.
+#[cfg(not(feature = "gpu"))]
+fn invert_tick(
+    frame: Arc<FrameLease>,
+    config: InvertConfig,
+    state: &mut InvertState,
+) -> Result<(Option<Arc<Bytes>>, String), NodeError> {
+    tight_frame(&frame, state)?;
+    let status = resolve_backend(config.backend, false);
+    Ok((Some(cpu_invert(state)), status_name(status)))
+}
+
+/// The frame's grey rows into `state.tight`.
+fn tight_frame(frame: &FrameLease, state: &mut InvertState) -> Result<(), NodeError> {
+    wait_complete(frame)?;
+    let image = BorrowedLuma::from_frame(frame).map_err(node_error)?;
     state.tight.clear();
     for y in 0..image.height() {
         state.tight.extend_from_slice(image.line(y));
     }
-    #[cfg(feature = "gpu")]
-    let has_device = config.backend == ComputeBackend::Gpu
-        && state
-            .device
-            .get_or_insert_with(|| {
-                ctx.gpu
-                    .as_ref()
-                    .and_then(crate::gpu::GpuDevice::from_context)
-            })
-            .is_some();
-    #[cfg(not(feature = "gpu"))]
-    let _ = ctx;
-    #[cfg(feature = "gpu")]
-    let status = resolve_backend(config.backend, has_device);
-    #[cfg(not(feature = "gpu"))]
-    let status = resolve_backend(config.backend, false);
-    #[cfg(feature = "gpu")]
-    if has_device {
-        return gpu_tick(state).map(|out| (out, status.name().to_string()));
-    }
+    Ok(())
+}
+
+fn cpu_invert(state: &InvertState) -> Arc<Bytes> {
     let bytes = state.tight.iter().map(|&p| 255 - p).collect();
-    Ok((Some(Arc::new(Bytes { bytes })), status_name(status)))
+    Arc::new(Bytes { bytes })
+}
+
+/// A transition of the GPU's health (failed, recovered): one line each.
+#[cfg(feature = "gpu")]
+fn log_invert(detail: &str) {
+    #[allow(clippy::print_stderr)]
+    {
+        eprintln!("eidos gpu.invert: {detail}");
+    }
 }
 
 fn status_name(status: BackendStatus) -> String {
@@ -112,36 +224,47 @@ fn status_name(status: BackendStatus) -> String {
 }
 
 /// One GPU tick: the last submission's result if it is done, and this
-/// frame submitted when the GPU is free.
+/// frame submitted when the GPU is free. An `Err` is a failed GPU (the
+/// caller drops it and serves the CPU).
 #[cfg(feature = "gpu")]
-fn gpu_tick(state: &mut InvertState) -> Result<Option<Arc<Bytes>>, NodeError> {
-    let Some(Some(device)) = state.device.as_ref() else {
+fn gpu_tick(state: &mut InvertState) -> Result<Option<Arc<Bytes>>, String> {
+    let InvertState {
+        device,
+        gpu,
+        in_flight,
+        tries,
+        inject,
+        tight,
+        ..
+    } = state;
+    let Some(Some(device)) = device.as_ref() else {
         return Ok(None);
     };
-    let len = state.tight.len();
-    if state.gpu.as_ref().is_none_or(|kernel| kernel.len() != len) {
-        let kernel = crate::gpu::GpuInvert::new(device, len).map_err(NodeError::Handler)?;
-        state.gpu = Some(kernel);
-        state.in_flight = false;
+    if gpu
+        .as_ref()
+        .is_none_or(|kernel| kernel.len() != tight.len())
+    {
+        try_gpu(tries, inject)?;
+        *gpu = Some(crate::gpu::GpuInvert::new(device, tight.len())?);
+        *in_flight = false;
     }
-    let Some(kernel) = state.gpu.as_mut() else {
+    let Some(kernel) = gpu.as_mut() else {
         return Ok(None);
     };
     let mut out = None;
-    if state.in_flight {
+    if *in_flight {
         let mut bytes = Vec::new();
         if kernel.try_finish(&mut bytes) {
-            state.in_flight = false;
+            *in_flight = false;
             out = Some(Arc::new(Bytes { bytes }));
         } else if kernel.readback().state() == crate::gpu::ReadState::Failed {
-            return Err(NodeError::Handler("GPU readback failed".into()));
+            return Err("GPU readback failed".into());
         }
     }
-    if !state.in_flight {
-        kernel
-            .submit(device, &state.tight)
-            .map_err(NodeError::Handler)?;
-        state.in_flight = true;
+    if !*in_flight {
+        try_gpu(tries, inject)?;
+        kernel.submit(device, tight)?;
+        *in_flight = true;
     }
     Ok(out)
 }

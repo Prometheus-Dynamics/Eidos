@@ -71,6 +71,12 @@ const REFIT_VIEWS: [usize; 2] = [1000, 1500];
 /// Views added after a refused fit before the window tries again.
 const RETRY_VIEWS: usize = 25;
 
+/// A refit that fails (the fit or its checks) is tried again after this wait,
+/// doubled each time up to `REFIT_RETRY_CAP_MS`, in frame time: a failure
+/// never uses up a refit, so the refits are never given up.
+const REFIT_RETRY_FIRST_MS: i64 = 250;
+const REFIT_RETRY_CAP_MS: i64 = 8000;
+
 /// Seconds without a new view after which the tags are taken to have stopped:
 /// no more views will come, so the window tries its fit once more on the views
 /// it has (once per view count), rather than waiting for views that never come.
@@ -166,6 +172,13 @@ pub struct TagCalibrator {
     refit_views: usize,
     /// Whether the last fit or refit passed every check.
     last_passed: bool,
+    /// Refits failed in a row, and the frame time of the last failure and
+    /// of the next try.
+    refit_failures: u32,
+    refit_failed_ns: i64,
+    refit_retry_ns: i64,
+    /// Refit failures still to inject (tests).
+    refit_faults: u32,
 }
 
 impl TagCalibrator {
@@ -189,6 +202,10 @@ impl TagCalibrator {
             refits: 0,
             refit_views: 0,
             last_passed: false,
+            refit_failures: 0,
+            refit_failed_ns: 0,
+            refit_retry_ns: 0,
+            refit_faults: 0,
             config,
         }
     }
@@ -334,9 +351,17 @@ impl TagCalibrator {
 
     /// Whether a refit is due: the first refit at `REFIT_VIEWS` views, the
     /// next at the next target, and a last one when the tags stop with views
-    /// added since the previous refit. Never before the first fit.
+    /// added since the previous refit. Never before the first fit. A refit
+    /// that failed keeps its target and is due again once its backoff has
+    /// passed (in frame time; at once if the clock went back).
     pub fn refit_due(&self) -> bool {
         if self.current.is_none() {
+            return false;
+        }
+        if self.refit_failures > 0
+            && self.last_ns < self.refit_retry_ns
+            && self.last_ns >= self.refit_failed_ns
+        {
             return false;
         }
         let views = self.diversity.views;
@@ -344,6 +369,29 @@ impl TagCalibrator {
             .get(self.refits)
             .is_some_and(|&target| views >= target);
         target || (self.seconds_since_view() >= TAG_LOSS_SECONDS && views > self.refit_views)
+    }
+
+    /// Test hook: the next `failures` refits fail (as a fit that does not
+    /// converge would), the ones after run as usual.
+    #[doc(hidden)]
+    pub fn inject_refit_faults(&mut self, failures: u32) {
+        self.refit_faults = failures;
+    }
+
+    /// Refits failed in a row (0 once a refit's fit passes its checks).
+    pub fn refit_failures(&self) -> u32 {
+        self.refit_failures
+    }
+
+    /// A failed refit: its target kept, tried again after the backoff.
+    fn refit_failed(&mut self) {
+        self.refits -= 1;
+        self.refit_failures = self.refit_failures.saturating_add(1);
+        let doublings = (self.refit_failures - 1).min(16);
+        let wait_ms = (REFIT_RETRY_FIRST_MS << doublings).min(REFIT_RETRY_CAP_MS);
+        self.refit_failed_ns = self.last_ns;
+        self.refit_retry_ns = self.last_ns.saturating_add(wait_ms * 1_000_000);
+        self.last_passed = false;
     }
 
     /// True once no further refit is expected and the latest fit passed every
@@ -376,15 +424,21 @@ impl TagCalibrator {
         let lens = current.calibration.lens_model;
         let start = current.calibration;
         let config = camera_config(lens, None);
-        let Ok(fit) = calibrate_camera_from(&views, config, None) else {
-            self.last_passed = false;
+        let injected = self.refit_faults > 0;
+        self.refit_faults = self.refit_faults.saturating_sub(1);
+        let Some(fit) = calibrate_camera_from(&views, config, None)
+            .ok()
+            .filter(|_| !injected)
+        else {
+            self.refit_failed();
             return Ok(None);
         };
         let Ok(quality) = check_fit(&fit, &views, lens, width, height, None) else {
-            self.last_passed = false;
+            self.refit_failed();
             return Ok(None);
         };
         self.last_passed = true;
+        self.refit_failures = 0;
         let (training, held) = split_held_out(&views);
         let new_held = calibrate_camera_from(&training, config, None)
             .ok()
@@ -1053,5 +1107,66 @@ mod tests {
             status.contains("fit refused (calibration: focal length uncertain"),
             "{status}"
         );
+    }
+
+    /// A refit that fails keeps its target and is tried again after a
+    /// backoff that doubles (250, 500, 1000 ms, capped at 8 s), never given
+    /// up; the try after the injected failures runs as usual.
+    #[test]
+    fn a_failed_refit_is_tried_again_after_its_backoff() {
+        let mut c = calibrator();
+        let pose = |view: usize| {
+            let k = view as f64;
+            let a = k * 0.6;
+            (
+                rotation(0.6 * (k * 0.9).sin(), 0.5 * (k * 1.3).cos(), k * 0.4),
+                [0.5 * a.cos(), 0.35 * a.sin(), 1.0 + 0.3 * (k * 0.37).sin()],
+            )
+        };
+        feed(&mut c, 240, 30.0, 6, pose);
+        silence(&mut c, 2.0, 30.0);
+        let CalibrationStep::Fitted(_) = c.step(false).expect("step") else {
+            panic!("the diverse window stayed open");
+        };
+        // The first refit's target reached (the views it fits are the
+        // window's: what is tested is the schedule).
+        c.diversity.views = REFIT_VIEWS[0];
+        c.inject_refit_faults(3);
+        let start = c.last_ns;
+        let frame_ns = 1_000_000_000 / 30;
+        let mut tries = Vec::new();
+        for frame in 1..=600i64 {
+            let t_ns = start + frame * frame_ns;
+            c.record(t_ns, Vec::new());
+            if c.refit_due() {
+                tries.push(t_ns);
+                c.refit().expect("refit");
+            }
+        }
+        assert_eq!(tries.len(), 4, "tries at {tries:?}");
+        for (gap, wait_ms) in tries.windows(2).map(|w| w[1] - w[0]).zip([250, 500, 1000]) {
+            assert!(
+                gap >= wait_ms * 1_000_000,
+                "{gap} ns before a try, {wait_ms} ms due"
+            );
+            assert!(gap < wait_ms * 1_000_000 + 2 * frame_ns, "{gap} ns late");
+        }
+        assert_eq!(c.refit_failures(), 0);
+        assert_eq!(c.refits, 1, "the target was used up by a failure");
+        assert!(c.last_passed);
+    }
+
+    /// The refit backoff's wait doubles to its cap (within 5-10 s).
+    #[test]
+    fn the_refit_backoff_is_capped() {
+        let mut c = calibrator();
+        c.refits = 1;
+        for n in 1..=12u32 {
+            c.refits += 1;
+            c.refit_failed();
+            let wait = (c.refit_retry_ns - c.refit_failed_ns) / 1_000_000;
+            assert_eq!(wait, (250i64 << (n - 1).min(16)).min(8000), "failure {n}");
+        }
+        assert!((5000..=10_000).contains(&REFIT_RETRY_CAP_MS));
     }
 }

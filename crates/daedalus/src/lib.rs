@@ -53,6 +53,7 @@ pub mod gpu_invert;
 pub mod mapping;
 pub mod palette;
 pub mod pnp;
+mod retry;
 pub mod sim3;
 mod support;
 pub mod templates;
