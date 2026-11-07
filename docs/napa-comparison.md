@@ -22,85 +22,105 @@ CARGO_TARGET_DIR=... benches/napa-compare/run.sh WORK_DIR
 
 ## Summary
 
-All timing is on one Cortex-A76 core of Raze #1 (CM5, 2.4 GHz), board image 2026.2.0-dev.931+3fde4b97
-(stock kernel modules, Styx 9d5a3bf), every group on that image. Accuracy is from the same dumps.
+Every number in this section is from one run on 2026-11-07:
+- **Eidos:** dev b0c54991, the aarch64 build `graph,neon,simd` with `target-cpu=cortex-a76`.
+- **The other detectors:** the same NAPA, AprilTag and OpenCV binaries as the dev.931 run
+  (section "Builds").
+- **Board:** Raze #2 (CM5, 2.4 GHz), board image 2026.2.0-dev.993+e1097ec7, one Cortex-A76
+  core (CPU 3).
+- **Procedure:** each group ran in short slots under the board lock with the vision service
+  stopped, all in one session on that image.
+- **Accuracy:** from desktop dumps of the same sha. The board's detection counts match them
+  on every group.
+
+Earlier summaries were from Raze #1 (dev.931 and dev.934), so their timing is not directly
+comparable with these: the boards and images differ. Rounds, "Full rerun 2026-11-07", lists
+what moved.
 
 | Detector | Recording 1280x800 p50 / p99 ms | Sightings | Consensus found | Corpus 1920x1080 p50 / p99 ms | Live path (ISP companion) p50 / p99 ms: box2 companion, timing only | Corpus found | Worst corner median / p95 px | All found from |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Eidos tracked (shipping default) | 0.605 / 1.150 | 3615 (3590-3651) | 94.38% | n/a (stills) | recording 0.445 / 0.952 | n/a | n/a | n/a |
-| Eidos full | 1.253 / 1.947 | 3573 | 94.01% | 1.747 / 6.213 | 1920x1080 0.937 / 5.082 | 96.16% | 0.030 / 0.335 | 24 px |
-| NAPA | 0.671 / 1.020 | 3629 | 92.19% | 0.728 / 4.310 | n/a | 99.84% | 0.020 / 0.092 | 22 px |
-| NAPA m16 | 3.310 / 5.089 | 4119 | 98.91% | 2.676 / 14.598 | n/a | 99.96% | 0.020 / 0.092 | 12 px |
-| AprilTag c300 | 18.97 / 23.83 | 665 | 17.71% | 68.05 / 106.7 | n/a | 86.49% | 0.044 / 0.314 | 80 px |
-| AprilTag d2 | 27.42 / 33.11 | 2821 | 75.01% | 92.77 / 141.8 | n/a | 99.67% | 0.043 / 0.305 | 24 px |
-| AprilTag d1 | 85.64 / 101.2 | 3126 | 83.08% | 376.5 / 565.6 | n/a | 99.93% | 0.042 / 0.247 | 14 px |
-| OpenCV | 46.74 / 73.68 | 3152 | 83.94% | 69.74 / 511.5 | n/a | 99.35% | 0.289 / 0.739 | never |
+| Eidos tracked (shipping default) | 0.548 / 1.026 | 3684.5 (3670-3703) | 95.28% | n/a (stills) | recording 0.451 / 0.934 | n/a | n/a | n/a |
+| Eidos full | 1.212 / 1.474 | 3626 | 94.43% | 1.693 / 6.311 | 1920x1080 1.339 / 5.806 | 99.44% | 0.019 / 0.067 | 20 px |
+| NAPA | 0.612 / 0.825 | 3629 | 91.77% | 0.691 / 4.634 | n/a | 99.84% | 0.020 / 0.092 | 22 px |
+| NAPA m16 | 3.116 / 4.453 | 4119 | 98.84% | 2.487 / 14.377 | n/a | 99.96% | 0.020 / 0.092 | 12 px |
+| AprilTag c300 | 19.10 / 22.80 | 665 | 17.55% | 65.94 / 104.1 | n/a | 86.49% | 0.044 / 0.314 | 80 px |
+| AprilTag d2 | 27.02 / 32.46 | 2821 | 74.32% | 91.57 / 141.1 | n/a | 99.67% | 0.043 / 0.305 | 24 px |
+| AprilTag d1 | 83.25 / 99.08 | 3126 | 82.40% | 365.6 / 556.9 | n/a | 99.93% | 0.042 / 0.247 | 14 px |
+| OpenCV | 46.11 / 72.68 | 3152 | 83.14% | 66.55 / 507.5 | n/a | 99.35% | 0.289 / 0.739 | never |
+
+How the columns are made:
+- **Recording and corpus timing:** round r1 of `board.sh`, 1000 corpus frames, all 2042
+  recording frames. The recording ran two rounds in alternating order, with identical dumps.
+- **Sightings and consensus:** from the desktop dumps.
+  - Eidos tracked is the median of its 12 sweep starts, with the worst and best in brackets.
+  - The consensus has 3789 tags, against 3754 in the dev.931 run, because Eidos now reports
+    35 more tags that another family confirms.
+  - So NAPA's, AprilTag's and OpenCV's shares are lower than in the dev.931 table, although
+    their dumps are byte for byte the same.
+- **Corpus found and corners:** the three main sizes pooled (5521 tags), with the range sweep
+  at 640x480.
+- **Wrong IDs and false positives:** Eidos has 0 wrong IDs and 1 false positive (the decoy
+  that almost every detector reports). The dev.931 run had 2 false positives.
 
 The live-path column is Eidos on the live camera path. There the camera ISP supplies the
-half-size level as a companion of the frame, the Daedalus nodes take it when the frame
-carries one, and the level costs no CPU. Until there are tagged frames with a real PiSP
-level, the column uses a prebuilt box2 companion, attached before the timer. It measures
-timing only: recall on PiSP levels is not gated yet, because a third of a PiSP level's pixels
-differ from box2. The detections are byte-identical to the CPU level. It was measured with
-`tag_compare_bench --companion on` against the same binary with the level built in the timed
-region, on dev 02d9095f, board image dev.934, CPU 3, in one session under the board lock, 6
-alternating rounds:
+half-size level as a companion of the frame, so the level costs no CPU. Until there are
+tagged frames with a real PiSP level, the column uses a prebuilt box2 companion, attached
+before the timer. It measures timing only, and the detections are byte-identical to the CPU
+level.
 
-| Measure | CPU level | Box2 companion | Per-round difference |
-| --- | ---: | ---: | --- |
-| Recording tracked, all frames p50 / p99 | 0.598 / 1.138 | 0.445 / 0.952 | p50 -0.193 -0.148 -0.147 -0.144 -0.140 -0.141 |
-| Recording tracked, 304 full-search frames p50 / p99 | 0.918 / 1.370 | 0.764 / 1.110 | p50 -0.194 -0.145 -0.146 -0.142 -0.151 -0.146 |
-| Corpus 1920x1080, first 300 frames, full p50 / p99 | 1.263 / 5.411 | 0.937 / 5.082 | p50 -0.360 -0.262 -0.335 -0.305 -0.377 -0.319 |
+It was measured in this session with `tag_compare_bench --companion on|off`, 3 alternating
+rounds, as the median of the rounds. Against the CPU level in the same slot:
 
-The companion here was built just before the timer, so it is still in cache. A PiSP level
-arrives from DRAM: on Raze #1 Styx measured its first read at about 34-44 µs a frame more than
-a level the CPU has just built. The column moves to real PiSP frames when a tagged PiSP
-recording exists. The other detectors take no level input, hence n/a.
+| Measure | CPU level | Box2 companion | Difference |
+| --- | ---: | ---: | ---: |
+| Recording tracked, all 2042 frames, p50 / p99 | 0.549 / 1.042 | 0.451 / 0.934 | -18% / -10% |
+| Corpus 1920x1080, all 1000 frames, full, p50 / p99 | 1.626 / 6.135 | 1.339 / 5.806 | -18% / -5% |
 
-The table's Eidos rows come from the full dev.931 run, over every group and all 1000 corpus
-frames. After the Styx pin of 23dc6803 (Styx a8fa1b4, box2 prefetch), the CPU-level path
-was re-timed against its parent on dev.934, 6 alternating rounds. Recording tracked: all
-frames p50 / p99 0.554 / 1.054 ms, the 304 full-search frames p50 / p99 0.874 / 1.207. First
-300 corpus 1920x1080 frames, full: p50 / p99 1.259 / 5.295. The detections are unchanged.
-See Rounds, "Full search front half, round 5".
-
-Accuracy is from that run too. On dev with the perspective retry and the 12 px hull fallback
-(Rounds, recall 4 and quad pyramid round 5), desktop dumps give Eidos tracked a 12-start
-median of 3677.5 sightings (3652-3710) with 3604 of 3790 consensus tags found, Eidos full
-3626, the corpus 99.44% with 0 wrong IDs, and real stills 8741 / 15179 / 17175.
+The dev.934 measurement used the corpus's first 300 frames. This one uses all 1000, like the
+corpus column. A PiSP level arrives from DRAM, not from cache: on Raze #1 Styx measured its
+first read at about 34-44 µs a frame more than a level the CPU has just built.
 
 In plain terms:
 
-- **On stills, NAPA beats Eidos on speed and accuracy.** Its full search is about 2-2.5x
-  faster on the median frame (per-frame ratio 2.09 at 640x480, 2.53 at 1280x720, 2.47 at
-  1920x1080). Eidos is faster on 14-21 frames in 1000.
-- **NAPA also finds more tags.** It finds 99.84% of the corpus's tags against Eidos's
-  96.16%, mostly through steep angles: Eidos finds 118 of 317 there.
-- **NAPA's corners are tighter.** The worst-corner median is 0.020 px against Eidos's
-  0.030, and the p95 0.092 against 0.335.
+- **On stills, NAPA is still faster than Eidos.**
+  - Per frame, Eidos full search takes a median 2.51x NAPA's time at 1920x1080, and Eidos
+    is faster on 24 frames in 1000.
+  - At 4K, it is 2.66x.
+- **On the corpus, the two now find about as many tags.**
+  - Eidos finds 99.44% of the corpus's tags, against NAPA's 99.84% (96.16% on dev.931).
+  - Steep angles went from 118 to 299 of 317.
+  - Eidos's remaining misses: steep-angle 18, underexposed 8, motion-blur 3, low-contrast 2.
+- **On the corpus, Eidos's corners are now tighter than NAPA's.**
+  - The worst-corner median is 0.019 px against NAPA's 0.020, and the p95 0.067 against
+    0.092. On dev.931 they were 0.030 and 0.335.
+  - Eidos's largest error is still the 16.3 px steep-angle corner (NAPA 3.4 px).
+  - Eidos finds every size from 20 px, NAPA from 22.
 - **On the recording, Eidos's shipping tracked path has the fastest median frame here.**
-  NAPA's p99 is lower (1.02 vs 1.15 ms). Eidos's median frame takes 0.89x NAPA's (faster on 1253 of 2042 frames), with about
-  as many sightings (a median of 3615 over the tracked path's 12 sweep starts, 3590 to 3651,
-  vs 3629) and a higher consensus share (94.4% vs 92.2%). Eidos's full search per frame is
-  1.88x NAPA's.
-- **NAPA m16 finds the most** (4119 sightings, 98.9% of consensus tags), at 4.9x NAPA's
-  default time.
-- **Every AprilTag and OpenCV configuration is 28x or more slower than NAPA** on the
-  median frame.
+  - Per frame, it takes 0.91x NAPA's time and is faster on 1245 of 2042 frames.
+  - NAPA's p99 is lower: 0.83 against 1.03 ms.
+  - Eidos tracked has more sightings (a median of 3684.5 against 3629) and a higher
+    consensus share (95.3% against 91.8%).
+  - Eidos's full search per frame is 1.97x NAPA's.
+- **NAPA m16 finds the most** (4119 sightings, 98.8% of consensus tags), at 5.1x NAPA's
+  default time per frame.
+- **Every AprilTag and OpenCV configuration is 30x or more slower than NAPA** on the
+  recording's median frame.
 
 ### 4K (3840x2160)
 
-CM5 timing is one A76 core (CPU 3) of Raze #1, image dev.934+599c63cd, under the board lock
-with the vision service stopped. Eidos is dev 2a619403, which has the lobe corner refinement
-of 29dbadca. Accuracy is from desktop dumps, which match the board's. Section "4K" has the
-inputs and the details.
+The same run: Raze #2, image dev.993+e1097ec7, Eidos dev b0c54991, one A76 core (CPU 3).
+- **Corpus:** one round, the whole 1000 frames in one file.
+- **Sequence:** two rounds in alternating order, with identical dumps, the tracked path
+  continuous over all 600 frames.
+- **Accuracy:** from desktop dumps, which have the board's detection counts. Section "4K"
+  has the inputs. Its detailed tables are from the earlier Raze #1 pass.
 
 | Detector | Corpus p50 / p99 ms | Corpus found | Wrong IDs, false pos. | Worst corner median / p95 px | All found from | Sequence p50 / p99 ms | Sequence found | Sequence wrong IDs, false pos. |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Eidos tracked | n/a (stills) | n/a | n/a | n/a | n/a | 2.528 / 5.551 | 77.44% (2111/2726) | 0, 0 |
-| Eidos full | 4.756 / 25.970 | 98.30% (1855/1887) | 0, 0 | 0.0195 / 0.0659 | 40 px | 5.644 / 8.150 | 82.10% (2238/2726) | 0, 0 |
-| NAPA | 2.003 / 19.401 | 100.00% (1887/1887) | 0, 0 | 0.0187 / 0.1822 | 22 px | 2.774 / 4.142 | 83.93% (2288/2726) | 0, 0 |
-| NAPA m16 | 9.854 / 67.270 | 99.89% (1885/1887) | 0, 0 | 0.0183 / 0.1799 | 12 px | 14.902 / 19.719 | 84.19% (2295/2726) | 0, 0 |
+| Eidos tracked | n/a (stills) | n/a | n/a | n/a | n/a | 2.566 / 5.414 | 77.44% (2111/2726) | 0, 0 |
+| Eidos full | 4.926 / 25.712 | 98.30% (1855/1887) | 0, 0 | 0.0167 / 0.0604 | 40 px | 5.622 / 7.607 | 82.10% (2238/2726) | 0, 0 |
+| NAPA | 1.893 / 18.603 | 100.00% (1887/1887) | 0, 0 | 0.0187 / 0.1822 | 22 px | 2.604 / 3.424 | 83.93% (2288/2726) | 0, 0 |
+| NAPA m16 | 8.998 / 66.110 | 99.89% (1885/1887) | 0, 0 | 0.0183 / 0.1799 | 12 px | 14.378 / 17.197 | 84.19% (2295/2726) | 0, 0 |
 
 What the columns are:
 - **Corpus:** NAPA's renderer at 3840x2160 with NAPA's own seed scheme: 1000 new frames, not
@@ -110,15 +130,61 @@ What the columns are:
   frames). Its found counts are tags in full view.
 
 In plain terms:
-- At 4K, NAPA's median frame is 2.4x faster than Eidos's full search (per-frame ratio 2.42;
-  Eidos is faster on 32 frames of 1000).
-- Eidos's corners are the tightest at the p95: 0.066 against NAPA's 0.182 px.
-- Eidos misses 32 of 1887 tags, and sees no tag under 36 px. Its validation gate scales
-  with the frame (section "4K").
-- On the sequence, the tracked path's median frame is 0.91x NAPA's (2.53 against 2.77 ms),
-  with 5% fewer tags found. Its p99 is 1.34x NAPA's.
-- On locus-tag-bench's public 4K renders (section "locus-tag-bench at 3840x2160"), every
-  detector finds all 50 tags. Eidos's median frame is 2.33x NAPA's, on Raze #2.
+- **Speed on the corpus.** At 4K, NAPA's median frame is 2.66x faster than Eidos's full search
+  per frame, and Eidos is faster on 29 frames of 1000.
+- **Corners.** Eidos's corners are the tightest: 0.0167 / 0.0604 px against NAPA's
+  0.0187 / 0.1822.
+- **Small tags.** Eidos misses 32 of 1887 tags and sees no tag under 36 px. Its validation
+  gate scales with the frame (section "4K").
+- **The sequence.**
+  - The tracked path's median frame is 0.99x NAPA's (2.57 against 2.60 ms), with 5% fewer
+    tags found. Its p99 is 1.58x NAPA's.
+  - Corners on the sequence (fisheye, so they measure the lens more than the detector):
+    Eidos tracked 0.311 / 1.588 px, full 0.321 / 1.940, NAPA 0.394 / 2.523.
+- **locus-tag-bench.** On its public 4K renders (section "locus-tag-bench at 3840x2160"),
+  every detector finds all 50 tags. Eidos's median frame is 2.33x NAPA's, on Raze #2 at
+  dev.936.
+
+### Earlier summary: dev.931 and dev.934 on Raze #1
+
+Kept for the record; the tables above replace it.
+
+The dev.931 Summary (Raze #1, image 2026.2.0-dev.931+3fde4b97, Styx 9d5a3bf):
+
+| Detector | Recording 1280x800 p50 / p99 ms | Sightings | Consensus found | Corpus 1920x1080 p50 / p99 ms | Corpus found | Worst corner median / p95 px | All found from |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Eidos tracked (shipping default) | 0.605 / 1.150 | 3615 (3590-3651) | 94.38% | n/a (stills) | n/a | n/a | n/a |
+| Eidos full | 1.253 / 1.947 | 3573 | 94.01% | 1.747 / 6.213 | 96.16% | 0.030 / 0.335 | 24 px |
+| NAPA | 0.671 / 1.020 | 3629 | 92.19% | 0.728 / 4.310 | 99.84% | 0.020 / 0.092 | 22 px |
+| NAPA m16 | 3.310 / 5.089 | 4119 | 98.91% | 2.676 / 14.598 | 99.96% | 0.020 / 0.092 | 12 px |
+| AprilTag c300 | 18.97 / 23.83 | 665 | 17.71% | 68.05 / 106.7 | 86.49% | 0.044 / 0.314 | 80 px |
+| AprilTag d2 | 27.42 / 33.11 | 2821 | 75.01% | 92.77 / 141.8 | 99.67% | 0.043 / 0.305 | 24 px |
+| AprilTag d1 | 85.64 / 101.2 | 3126 | 83.08% | 376.5 / 565.6 | 99.93% | 0.042 / 0.247 | 14 px |
+| OpenCV | 46.74 / 73.68 | 3152 | 83.94% | 69.74 / 511.5 | 99.35% | 0.289 / 0.739 | never |
+
+The live-path A/B, on dev 02d9095f, board image dev.934, CPU 3, in one session under the
+board lock, 6 alternating rounds:
+
+| Measure | CPU level | Box2 companion | Per-round difference |
+| --- | ---: | ---: | --- |
+| Recording tracked, all frames p50 / p99 | 0.598 / 1.138 | 0.445 / 0.952 | p50 -0.193 -0.148 -0.147 -0.144 -0.140 -0.141 |
+| Recording tracked, 304 full-search frames p50 / p99 | 0.918 / 1.370 | 0.764 / 1.110 | p50 -0.194 -0.145 -0.146 -0.142 -0.151 -0.146 |
+| Corpus 1920x1080, first 300 frames, full p50 / p99 | 1.263 / 5.411 | 0.937 / 5.082 | p50 -0.360 -0.262 -0.335 -0.305 -0.377 -0.319 |
+
+After the Styx pin of 23dc6803 (Styx a8fa1b4, box2 prefetch), the CPU-level path was
+re-timed against its parent on dev.934, in 6 alternating rounds, with unchanged detections:
+- recording tracked: all frames p50 / p99 0.554 / 1.054 ms, the 304 full-search frames
+  0.874 / 1.207;
+- first 300 corpus 1920x1080 frames, full: p50 / p99 1.259 / 5.295.
+
+The 4K summary of the Raze #1 pass (image dev.934+599c63cd, Eidos dev 2a619403):
+
+| Detector | Corpus p50 / p99 ms | Corpus found | Worst corner median / p95 px | Sequence p50 / p99 ms | Sequence found |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Eidos tracked | n/a | n/a | n/a | 2.528 / 5.551 | 77.44% (2111/2726) |
+| Eidos full | 4.756 / 25.970 | 98.30% (1855/1887) | 0.0195 / 0.0659 | 5.644 / 8.150 | 82.10% (2238/2726) |
+| NAPA | 2.003 / 19.401 | 100.00% (1887/1887) | 0.0187 / 0.1822 | 2.774 / 4.142 | 83.93% (2288/2726) |
+| NAPA m16 | 9.854 / 67.270 | 99.89% (1885/1887) | 0.0183 / 0.1799 | 14.902 / 19.719 | 84.19% (2295/2726) |
 
 ## Detectors
 
@@ -157,7 +223,8 @@ Python there, see "Not measured").
   back). It mmaps or reads one frame and times only the detect call. Loading, the first
   (warm-up) call and output writing are outside the clock.
 - **Timing (CM5 only).**
-  - Raze #1 (CM5, Cortex-A76 at 2.4 GHz, performance governor).
+  - Raze #1 (CM5, Cortex-A76 at 2.4 GHz, performance governor); the 2026-11-07 Summary is
+    Raze #2, the same CM5 module type.
   - One core: CPU 3, pinned with `pincpu`.
   - Each detector runs under `flock /run/lock/raze-gpu.lock`.
   - The board's vision service is stopped for each group (under a trap that restarts it).
@@ -232,6 +299,9 @@ Python there, see "Not measured").
     detectors see.
 
 ## CM5 timing (one A76 core, dev.931)
+
+From the dev.931 run on Raze #1, before the 2026-11-07 rerun: the Summary has that run's
+numbers for the recording and the 1920x1080 corpus.
 
 Raw: `/mnt/ssd-samsung/napa-bench/results/cm5/<group>/` (`*_r1_ms.csv`, `*_dets.jsonl`,
 `env_*.txt`), scored in `results/cm5.json`, tables in `results/tables.md`.
@@ -315,11 +385,14 @@ Its label agreement, from the board's dumps:
 
 ## Accuracy on NAPA's corpus (desktop dumps)
 
-Pooled over the three sizes (5521 tags). Worst-corner error in px.
+Pooled over the three sizes (5521 tags). Worst-corner error in px. This table and the
+range sweep's Eidos row are from the 2026-11-07 rerun (dev b0c54991). The other detectors'
+binaries and dumps are those of the dev.931 run. The per-scenario tables below are from the
+dev.931 run.
 
 | Detector | Found | Wrong IDs | False pos. | Median | p95 | Max | All found from |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Eidos, full search (single image) | 96.16% (5309/5521) | 0 | 2 | 0.030 | 0.335 | 16.33 | 24 px |
+| Eidos, full search (single image) | 99.44% (5490/5521) | 0 | 1 | 0.019 | 0.067 | 16.33 | 20 px |
 | NAPA, defaults (min_tag_px 32) | 99.84% (5512/5521) | 0 | 1 | 0.020 | 0.092 | 3.39 | 22 px |
 | NAPA, min_tag_px 16 | 99.96% (5519/5521) | 0 | 1 | 0.020 | 0.092 | 3.69 | 12 px |
 | AprilTag 3.4.5, d2, cluster 300 px, 45° | 86.49% (4775/5521) | 0 | 0 | 0.045 | 0.314 | 0.92 | 80 px |
@@ -329,7 +402,7 @@ Pooled over the three sizes (5521 tags). Worst-corner error in px.
 
 The one false positive almost everyone shares is a decoy in NAPA's `decoys` scenario that
 decodes as a valid code. The "Max" column is the largest worst-corner error of any found
-tag. NAPA's is on motion blur. Eidos's 16.3 and 12.9 px are on steep angles: right id and
+tag. NAPA's is on motion blur. Eidos's 16.3 and 12.9 px (dev.931) are on steep angles: right id and
 centre, corners far off (not inspected further).
 
 Found per scenario, all three sizes (only rows where someone misses):
@@ -365,11 +438,12 @@ Worst-corner median per scenario where the detectors differ most, px (640x480 / 
 | overexposed | 0.313/0.313/0.306 | 0.066/0.092/0.173 | 0.065/0.094/0.176 | 0.334/0.299/0.303 | 0.336/0.299/0.303 | 0.348/0.307/0.305 | 0.618/0.540/0.550 |
 | steep-angle | 0.022/0.023/0.021 | 0.019/0.017/0.012 | 0.020/0.016/0.013 | 0.049/0.044/0.035 | 0.046/0.044/0.035 | 0.045/0.041/0.031 | 0.304/0.293/0.275 |
 
-Range sweep at 640x480, tags found of 50 per nominal side:
+Range sweep at 640x480, tags found of 50 per nominal side. The Eidos row is the 2026-11-07
+rerun's (dev.931: 2, 9, 31, 45, 50, 49, then 50 from 24 px):
 
 | Detector (of 50 per size) | 12 px | 14 px | 16 px | 18 px | 20 px | 22 px | 24 px | 28 px | 32 px | 36 px | 40 px | 48 px | 56 px | 64 px | 72 px | 80 px | 88 px | 96 px |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Eidos, full search (single image) | 2 | 9 | 31 | 45 | 50 | 49 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
+| Eidos, full search (single image) | 12 | 26 | 38 | 47 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
 | NAPA, defaults (min_tag_px 32) | 0 | 0 | 14 | 37 | 47 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
 | NAPA, min_tag_px 16 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 | 50 |
 | AprilTag 3.4.5, d2, cluster 300 px, 45° | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 26 | 39 | 48 | 50 | 50 | 50 |
@@ -381,11 +455,13 @@ Range sweep at 640x480, tags found of 50 per nominal side:
 
 Label recall, then detections with no matching label (wrong IDs plus unlabelled detections).
 The second number mixes tags the labels miss with false positives, which this set cannot
-separate, so it is not a false-positive count.
+separate, so it is not a false-positive count. The Eidos row is the 2026-11-07 rerun's (dev
+b0c54991; dev.931: 7735 / 163, 14626 / 627, 16991 / 1072). The other rows are the dev.931
+run's, from the same binaries.
 
 | Detector | 640x480: label recall / not in labels | 1280x720: label recall / not in labels | 1920x1080: label recall / not in labels |
 | --- | ---: | ---: | ---: |
-| Eidos, full search (single image) | 40.40% (7735/19148) / 163 | 76.38% (14626/19148) / 627 | 88.74% (16991/19148) / 1072 |
+| Eidos, full search (single image) | 45.65% (8741/19148) / 203 | 79.27% (15179/19148) / 696 | 89.70% (17175/19148) / 1135 |
 | NAPA, defaults (min_tag_px 32) | 29.29% (5608/19148) / 98 | 64.83% (12414/19148) / 468 | 82.10% (15721/19148) / 754 |
 | NAPA, min_tag_px 16 | 74.00% (14169/19148) / 695 | 93.84% (17969/19148) / 1218 | 97.96% (18757/19148) / 1836 |
 | AprilTag 3.4.5, d2, cluster 300 px, 45° | 6.38% (1222/19148) / 9 | 15.29% (2928/19148) / 18 | 28.71% (5498/19148) / 62 |
@@ -429,6 +505,8 @@ separate, so it is not a false-positive count.
 
 ### Timing (CM5, one A76 core)
 
+From the Raze #1 pass. The 2026-11-07 rerun's 4K timing on Raze #2 is in the Summary.
+
 Board, build and procedure:
 - Raze #1, image 2026.2.0-dev.934+599c63cd, CPU 3, pinned with `pincpu`.
 - Builds: Eidos dev 2a619403, `graph,neon,simd`, `target-cpu=cortex-a76`, aarch64 musl; NAPA
@@ -464,6 +542,9 @@ Board, build and procedure:
   timing.
 
 ### Accuracy (desktop dumps)
+
+From the Raze #1 pass's desktop dumps (dev 2a619403). The 2026-11-07 rerun's are in the
+Summary.
 
 Corpus, all 1000 frames:
 - The board's dumps have the same detections as the desktop's, with corners within 0.008 px.
@@ -935,6 +1016,8 @@ So the desktop accuracy tables hold for the board.
   - Every number above is from a full rerun on 2026.2.0-dev.931+3fde4b97 (stock kernel
     modules, Styx 9d5a3bf), recorded in each group's `env_*.txt`.
   - The two images agree: the same detections, and p50s within 2%.
+  - The 2026-11-07 rerun (Raze #2) also lost a first pass to a deploy, from dev.936 to
+    dev.993. Its Summary is entirely from dev.993 (Rounds, "Full rerun 2026-11-07").
 
 ## Rounds
 
@@ -2641,6 +2724,85 @@ Tags 9 and 10 have 31 or 32 sightings over frames 150 to 175 at every start. Syn
 0.2741 px, p95 0.7276 to 0.6920. Instructions on the recording +0.21% (mean over the
 starts). CM5 (one A76 core, dev.934, 6 alternating rounds): recording tracked p50 paired
 -0.004 ms, p99 -0.026 ms; full-search frames p50 -0.003 ms. Landed.
+
+### Full rerun 2026-11-07
+
+This round is a fresh pass of every Summary group on one sha and one board session, which
+replaces the dev.931 Summary. Pins:
+- Eidos dev b0c54991, which includes the lobe polish on blurred mid-size tags.
+- The NAPA, AprilTag and OpenCV binaries of the dev.931 run: their sources and runners are
+  unchanged.
+- Raze #2, image 2026.2.0-dev.993+e1097ec7, CPU 3.
+
+Slots:
+- Each slot held `raze-gpu.lock`, stopped the vision service, and ran `board.sh` with
+  `RAZE_LOCK_HELD=1`.
+- After each slot the service was restored and checked active.
+- The slots were: recording (Eidos and NAPA), recording (AprilTag c300 and d2), recording
+  (AprilTag d1), recording (OpenCV), the companion A/B, 1920x1080 (Eidos, NAPA, AprilTag c300
+  and d2), 1920x1080 (AprilTag d1), 1920x1080 (OpenCV), the 4K corpus and the 4K sequence.
+
+The image changed during the session:
+- A first pass began on image dev.936+429a89d7.
+- After four of its slots, a deploy rebooted the board into dev.993.
+- Those slots are kept apart and are in no table. On the recording and the 1080p corpus,
+  their p50s are within 5% of the dev.993 ones.
+- Every slot was then rerun on dev.993.
+
+Desktop dumps of the same sha:
+- the three main sizes and the 640x480 range sweep, every detector;
+- the recording, every detector and the 12 tracked sweep starts;
+- the 4K corpus, range and sequence: Eidos and NAPA;
+- the three real-image sets: Eidos only.
+
+The board's detection counts match the desktop's on every group.
+
+What moved since the dev.931 Summary (Raze #1):
+
+| Measure | dev.931, Raze #1 | b0c54991, Raze #2 |
+| --- | ---: | ---: |
+| Corpus found, Eidos full | 96.16% (5309/5521) | 99.44% (5490/5521) |
+| Steep-angle found | 118/317 | 299/317 |
+| Worst corner median / p95, Eidos full | 0.030 / 0.335 px | 0.019 / 0.067 px |
+| All found from (640x480 range) | 24 px | 20 px |
+| False positives, Eidos full | 2 | 1 |
+| Recording sightings, Eidos tracked (12-start median) | 3615 | 3684.5 |
+| Recording sightings, Eidos full | 3573 | 3626 |
+| Real stills label recall, Eidos | 7735 / 14626 / 16991 | 8741 / 15179 / 17175 |
+| Recording tracked p50 / p99 ms | 0.605 / 1.150 | 0.548 / 1.026 |
+| Recording full p50 / p99 ms | 1.253 / 1.947 | 1.212 / 1.474 |
+| Corpus 1920x1080 full p50 / p99 ms | 1.747 / 6.213 | 1.693 / 6.311 |
+| NAPA recording p50 / p99 ms | 0.671 / 1.020 | 0.612 / 0.825 |
+| NAPA corpus 1920x1080 p50 / p99 ms | 0.728 / 4.310 | 0.691 / 4.634 |
+| 4K corpus, Eidos full p50 / p99 ms (Raze #1 at dev.934) | 4.756 / 25.970 | 4.926 / 25.712 |
+| 4K corpus, NAPA p50 / p99 ms (Raze #1 at dev.934) | 2.003 / 19.401 | 1.893 / 18.603 |
+
+Worse, or no better:
+- **Per-frame ratios to NAPA are a little worse on this board.**
+  - The ratios: 1920x1080 2.47 to 2.51, 4K corpus 2.42 to 2.66, recording full search 1.88
+    to 1.97, recording tracked 0.89 to 0.91.
+  - NAPA itself runs 5-9% faster on Raze #2 at dev.993 than on Raze #1 at dev.931 (recording
+    p50 0.671 to 0.612 ms).
+  - Eidos's own times fell less (recording full 1.253 to 1.212), or rose: the 4K corpus p50
+    went from 4.756 to 4.926 ms, against a Raze #1 dev.934 number.
+  - The boards and images differ, so this round cannot split the board from the code. A
+    same-board A/B of b0c54991 against the dev.931 sha is the test that would.
+- **Small regressions on the 1080p corpus and the 4K sequence.**
+  - The 1080p corpus p99 rose from 6.213 to 6.311 ms.
+  - The 4K sequence's tracked p50 rose from 2.528 to 2.566 ms.
+  - Its p99 fell, from 5.551 to 5.414.
+- **The recall gaps that remain.**
+  - Eidos still misses 32 of 1887 4K tags (under 36 px, the validation gate) and 18
+    steep-angle tags.
+  - Its largest corner error is still 16.3 px on a steep angle.
+- **What the consensus shares mean.** The recording's consensus grew from 3754 to 3789 tags,
+  so the other detectors' shares fell (NAPA 92.19% to 91.77%) with identical dumps.
+
+Raw files:
+- board: `$S/napa-run/cm5/results/`, with the dev.936 pass in `$S/napa-run/cm5-dev936/`;
+- desktop: `$S/napa-run/x86/` and `x86-4k/`;
+- scores: `x86.json`, `x86-4k.json`, `cm5.json`, `cm5-4k.json` and `synth4k.json`, with
+  `$S = /mnt/nvme-wd/eidos-session`.
 
 ## Notes
 
