@@ -682,7 +682,6 @@ neon_ops = [
   "sample_grid", "sample_grid_direct", "sample_cell_grid_direct",
   "sample_homography_grid_direct", "sample_remap_linear", "extract_patch",
 ]
-neon_own_ops = ["extract_patch"]
 op_dirs = { extract_patch = "patch_rows" }
 
 # ---------------------------------------------------------------- features
@@ -2087,7 +2086,9 @@ x86 = ["reconstruction/src/integrate.rs::fisheye_block_matches_f64_projection_an
 scalar = ["reconstruction/tests/shapes.rs::raycasting_from_a_new_pose_matches_the_scene"]
 
 [op_tests."eidos.sampling.extract_patch"]
+armv7 = ["sampling/src/luma_sampling/patch_rows.rs::armv7_patch_rows_copy_exactly"]
 neon = ["sampling/src/luma_sampling/patch_rows.rs::neon_patch_rows_copy_exactly"]
+rvv = ["sampling/src/luma_sampling/patch_rows.rs::rvv_patch_rows_copy_exactly"]
 scalar = ["sampling/src/tests/color_patches.rs::packed_patch_extraction_covers_rgb_bgr_rgba_and_bgra_formats"]
 
 [op_tests."eidos.sampling.sample_cell_grid_direct"]

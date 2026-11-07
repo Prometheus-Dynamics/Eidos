@@ -10654,15 +10654,17 @@ pub(crate) static KERNELS: &[Kernel] = &[
         "crates/sampling/src/luma_sampling/patch_rows.rs",
         "eidos_sampling::luma_sampling::patch_rows::neon_patch_rows_copy_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.extract_patch",
         Backend::Neon32,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/sampling/src/luma_sampling/patch_rows.rs",
+        "eidos_sampling::luma_sampling::patch_rows::armv7_patch_rows_copy_exactly",
     ),
-    Kernel::missing(
+    Kernel::implemented(
         "eidos.sampling.extract_patch",
         Backend::Rvv,
-        Status::Gap("no kernel on this backend yet"),
+        "crates/sampling/src/luma_sampling/patch_rows.rs",
+        "eidos_sampling::luma_sampling::patch_rows::rvv_patch_rows_copy_exactly",
     ),
     Kernel::missing(
         "eidos.sampling.extract_patch",
