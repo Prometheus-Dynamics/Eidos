@@ -5,6 +5,7 @@ All notable changes to this workspace should be documented in this file.
 The format is based on Keep a Changelog and Eidos follows Semantic Versioning.
 
 ## [Unreleased]
+- **Frame: the strided luma copy keeps the last pixel of an unpadded row.** `luma_strided_row` sized a row by `src.len() / stride` (a floor), the same fault 042420c9 fixed in `threshold_luma_strided_row`: a row that ends at its last pixel lost that pixel. The row is now `ceil(src.len() / stride)` pixels, the vector loads stay bounded by the floor, and the scalar, SSE2 and NEON stride-2 kernels agree. Test `strided_luma_keeps_every_pixel_of_an_unpadded_last_row`. Padded rows are unchanged.
 - **Daedalus GPU and benches (breaking): names that duplicated or collided with other Eidos names are merged or renamed (API audit N5, N11, N6).** Same behaviour. Old → new:
   - `eidos_daedalus::gpu::SweepPoll` → `eidos_daedalus::gpu::ReadState` (the readback state it duplicated; `GpuSweep::poll` and `wait` return `Result<ReadState, String>`, `Idle`, `Pending` and `Ready` as before, and a failure stays an `Err`, never `ReadState::Failed`).
   - `eidos_daedalus::gpu::PAGE_BLOCKS` → `eidos_daedalus::gpu::TSDF_PAGE_BLOCKS` (it collided with eidos-reconstruction's CPU `PAGE_BLOCKS`, a different value).

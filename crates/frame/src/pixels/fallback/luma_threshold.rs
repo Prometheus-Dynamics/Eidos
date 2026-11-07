@@ -914,7 +914,8 @@ pub fn luma_strided_row(stride: usize, width: usize, src: &[u8], dst: &mut [u8])
     if stride == 0 {
         return;
     }
-    let len = width.min(dst.len()).min(src.len() / stride);
+    // Pixel x sits at src[x * stride], so an unpadded last row holds ceil(len / stride) pixels.
+    let len = width.min(dst.len()).min(src.len().div_ceil(stride));
     #[cfg(all(feature = "neon", any(target_arch = "aarch64", all(target_arch = "arm", target_os = "linux"))))]
     {
         if neon::luma_strided_row(stride, len, src, &mut dst[..len]) {

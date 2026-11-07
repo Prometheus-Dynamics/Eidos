@@ -242,8 +242,8 @@ unsafe fn threshold_luma_strided2_row_avx2(level: u8, width: usize, src: &[u8], 
 
 #[target_feature(enable = "sse2")]
 unsafe fn luma_strided2_row_sse2(width: usize, src: &[u8], dst: &mut [u8]) {
-    let len = width.min(dst.len()).min(src.len() / 2);
-    let simd_len = len & !7;
+    let len = width.min(dst.len()).min(src.len().div_ceil(2));
+    let simd_len = len.min(src.len() / 2) & !7;
     let keep_luma = _mm_set1_epi16(0x00ff);
     let zero = _mm_setzero_si128();
     let mut x = 0usize;

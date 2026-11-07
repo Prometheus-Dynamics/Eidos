@@ -331,8 +331,8 @@ unsafe fn threshold_luma_strided2_row_neon(level: u8, width: usize, src: &[u8], 
 }
 
 unsafe fn luma_strided2_row_neon(width: usize, src: &[u8], dst: &mut [u8]) {
-    let len = width.min(dst.len()).min(src.len() / 2);
-    let simd_len = len & !15;
+    let len = width.min(dst.len()).min(src.len().div_ceil(2));
+    let simd_len = len.min(src.len() / 2) & !15;
     let mut x = 0usize;
     while x < simd_len {
         let lo = unsafe { load_u8x16(src, x * 2) };

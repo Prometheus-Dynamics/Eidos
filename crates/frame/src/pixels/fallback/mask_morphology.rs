@@ -225,8 +225,7 @@ fn luma_strided_row_scalar(stride: usize, width: usize, src: &[u8], dst: &mut [u
 /// even-byte packing instead of carrying a runtime multiply through the row.
 #[inline(never)]
 fn luma_strided2_row_scalar(width: usize, src: &[u8], dst: &mut [u8]) {
-    let len = width.min(dst.len()).min(src.len() / 2);
-    let src = &src[..len * 2];
+    let len = width.min(dst.len()).min(src.len().div_ceil(2));
     let dst = &mut dst[..len];
     for (src, dst) in src.iter().step_by(2).zip(dst.iter_mut()) {
         *dst = *src;
