@@ -37,12 +37,13 @@ Owners of the open work, 2026-11-06. An item owned by a lane names it as **[lane
 
 ## Alpha (Raze)
 
-The next release is an alpha for the Raze hardware only (CM5, OV9782), set by the user on 2026-11-02. When Eidos reopens, these items come first. CM5 runs go through the coordinator's board slots. Other boards follow right after it and stay under Open.
+The next release is an alpha for the Raze hardware only (CM5, OV9782), set by the user on 2026-11-02. These items come first. Other boards follow right after it and stay under Open. Cleared 2026-11-06: `ComputeBackend::Auto` and the lone-tag pose ambiguity moved to Done.
 
-- **Tags + live_map + dense at 120 fps on one core**
+- **Tags + live_map + dense at 120 fps on one core** [lane: pin+graph, live_map alloc]
   - What: the whole vision graph on one A76 core, every frame.
   - Why: the product runs 1280x800 at 120 fps with all of it on one core.
-  - Now, each part measured alone. No run of the whole graph exists on the current dev.
+  - Now, whole graph (89f8c99b, `whole_graph_bench`, the deployed `tracked_detector_graph` at default configs, one tick per frame, CPU 3, recording at 120 fps): p50 / p99 / max 11.5 / 29.9 / 36-38 ms on Raze #1 (dev.934) and 11.1 / 29.5 / 35-36 ms on Raze #2 (dev.936), against 8.33 ms; 1976-1989 of 2042 frames over. The p99 drivers are the GFTT refill (17.7 ms), LK forward and backward (about 6.6 ms in the tail) and the dense slice (2 ms). Tables in `docs/napa-comparison.md`, Rounds. The live_map alloc lane owns the refill and LK, pin+graph the dense stage and the board runs.
+  - Each part measured alone, before the whole-graph bench:
 
     | Part | p50 | p90 | p99 | Max | Measured at |
     |---|---|---|---|---|---|
@@ -71,16 +72,16 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
 
     The front end (good-features refill, then LK) sets the frames over 16.67 ms; the back end's every-frame cost is the pose solve, map track and map update (about 2.6 ms), and its spikes are the window solve and the map optimize. The `stage-trace` feature splits `pose solve` and `window BA` for the next board profile. On x86 a perf profile also puts 10.8% of the replay's time in memcpy (the replay's pyramid build and frame reader) and 4.2% in memset (zero-filling buffers leased from the frame pool), both front end or bench.
   - Done when: an interleaved CM5 run of the whole graph at 1280x800 holds a per-frame p99 of at most 8.33 ms on the vision core, and the mapper gate holds.
-  - Blocked by: nothing. The next step is a CM5 run of live_map on current dev, then the whole graph.
+  - Blocked by: nothing.
 
-- **Faster dense planes stage (CPU)**
+- **Faster dense planes stage (CPU)** [lane: pin+graph]
   - What: the sweep's plane stage, with byte-identical output.
   - Why: it is the largest part of a CPU keyframe, and CPU dense is what limits the keyframe rate.
-  - Now: planes are 68-69% of the real-time step time on the whole recording, about 2.43 s of 3.5 s, then TSDF update 14-15% and aggregate 4% (`$S/gpu/boardrun/cpusteps`). A 150-frame callgrind profile is in `$S/cpufill`. Nothing on dev yet; a NEON interior warp is on local `arm-planes`, with no full-keyframe figure.
+  - Now: planes are 68-69% of the real-time step time on the whole recording, about 2.43 s of 3.5 s, then TSDF update 14-15% and aggregate 4% (`$S/gpu/boardrun/cpusteps`). A 150-frame callgrind profile is in `$S/cpufill`. Nothing on dev yet; a NEON interior warp is on local `arm-planes` [lane: branches], with no full-keyframe figure.
   - Done when: fewer instructions on the planes stage (`perf stat -e instructions:u`), the depth output byte-identical, and a CM5 run showing the lower vision core per keyframe.
   - Blocked by: nothing.
 
-- **Dense keyframe rate at 3 to 4 times the CPU rate**
+- **Dense keyframe rate at 3 to 4 times the CPU rate** [lane: pin+graph]
   - What: more keyframes reach depth and mesh in the same recording, at 96-plane quality for 48-plane cost.
   - Why: depth has to be much faster and more frequent (user, 2026-10-24).
   - Now, whole recording of 2040 frames in real time: CPU 6 keyframes processed, GPU 7, so 1.17x. That is 0.35 and 0.41 keyframes a second. The CPU spends 704-708 ms of vision core per keyframe. The probe puts the GPU's ceiling at 0.74 keyframes a second (1354 ms a keyframe).
@@ -88,14 +89,14 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
   - Done when: on the whole recording, keyframes processed and mesh delivered reach at least 3x the CPU's 6 (18), with the dense quality gate holding.
   - Blocked by: nothing. The two levers are the planes stage above and the V3D sweep, which is 1204 ms of the GPU's 1354 ms.
 
-- **Point budget: worst tick**
+- **Point budget: worst tick**: written, untested on board **[board: CM5]**
   - What: the bound on the map point budget's per-tick cost.
   - Why: a slow tick costs the frame budget.
   - Now, x86, pinned, minimum of 4 runs per tick (a single run's max, 5-7 ms, is preemption): point budget p50 0.063, p99 0.271, max 0.638 ms; 51 ticks over the 0.3 ms target, all of them ticks that freed; the free alone (101 calls) p50 0.137, max 0.279 ms; the budget without its free at most 0.359 ms (one tick over 0.3). Split: d2323830 moves the free to the next frame's map work, off the keyframe tick that runs the window solve (same output). CM5 at e0f63e3a, before the split: point budget max 0.26 ms, point free max 0.19 ms.
   - Done when: a CM5 run at d2323830 or later gives the `max per tick` of both against the base (entry in `$S/cm5-pending.md`).
-  - Blocked by: a CM5 slot.
+  - Blocked by: nothing for code (d2323830 is on dev); the timing step waits on a CM5 run.
 
-- **GPU dense on V3D: the offload gate**
+- **GPU dense on V3D: the offload gate**: round 11 written, untested on board **[board: CM5 V3D]**
   - What: GPU dense as an offload on the CM5. V3D loses every sweep stage to one A76 core, so the gain is vision core freed, not speed.
   - Why: 170-186 ms of vision core a keyframe instead of about 700 ms.
   - On dev: M0 to M2 and rounds 1 to 10f (46d61906 to 43599d6f).
@@ -116,17 +117,9 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
     - v3d17 (b2f7dca9), for the record: keyframes 6 / 7, mesh 5-6 / 6, latency 346-384 / 377-408, tick max 3.51-3.75 / 4.45-6.36 ms, over 4 ms 0 / 3 (whole recording, CPU / GPU); mesh on 700 frames 2 / 1.
   - Done when, on real frames: keyframes processed and mesh delivered at or above the CPU, depth latency at or below it, tick p99, max, over 8.33 ms and over 4 ms at or below it, and the vision core saved reported. The application then turns it on for the CM5.
   - Next: round 11 (the mesh load read before the next sweep; steps over 1 ms past the deadline wait a tick) is on dev, measured on x86 only (throttled whole recording: latency 373-381 → 156-307 ticks, mesh 5 → 6-7); `docs/gpu-dense-log.md`. The v3d19 run compares it with v3d18 and the CPU, every arm twice pinned to core 3 and once unpinned, to tell preemption from the node's own work.
-  - Blocked by: one CM5 slot for v3d19 (`$S/cm5-pending.md`).
+  - Blocked by: nothing for code; the v3d19 run (`$S/cm5-pending.md`) is the timing step.
 
-- **Automatic backend (`ComputeBackend::Auto`)**
-  - What: the default backend chosen by measuring the real kernels once per device, with explicit `cpu` and `gpu` overrides and a runtime fallback (`BackendStatus::CpuFallback`).
-  - Why: user rule of 2026-11-01. One best path, no hand-set default.
-  - Now: on dev, f8d0ef8c and 43599d6f; the `dense.map` default is `auto`. The CM5 done-when is met (v3d18, 2026-11-02): the cold start measured in 7.26 s (v3d17: 27.5 s on every start) and picked the GPU; warm starts 2 and 3 used the stored probe (setup 229-230 ms, no sweeps) and picked the same; the store sits beside the pipeline cache (`*.eidos-backends`). The fallback test passes (`tests/dense_map.rs`).
-    - Probe on the Raze: t_cpu 556.9 ms (sweep 375.9, fill 22.0, integrate 158.9), t_gpu 1365.5 ms (sweep 1204.3, update 161.2), v_gpu 42.6 ms; rate 0.43 against 0.73 keyframes a second.
-  - Done when: met. What remains is the application's: its GPU switch (`wants_gpu`, `engine/src/execution/graph.rs:194`, explicit `backend: gpu` only) extended to `auto`, agreed for after the offload gate above passes.
-  - Blocked by: the offload gate, for the application's switch only.
-
-- **Mapper robustness to tag-placement timing**
+- **Mapper robustness to tag-placement timing** [lane: NAPA recall/mapper]
   - What: a narrower spread across noise seeds.
   - Why: sub-0.1 px corner changes swing the mapper's output.
   - Now, 20 seeds at ec721356 (FP1), median and second-worst:
@@ -139,27 +132,16 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
     | t300 | 1250, 1250 | 6.787, 12.34 |
     | synth | 1564, 1560 | 0.682, 0.761 |
 
-    Not started. Small-tag point sampling is waiting on this.
+    Owned by the recall/mapper lane (the `placement_step` replay default, keyframe links in the tag refit). Small-tag point sampling is waiting on this.
   - Done when: the second-worst narrows on these runs without a worse median, and the CHANGELOG records before and after.
   - Blocked by: nothing.
 
-- **Lone-tag pose ambiguity**
-  - What: a lone tag's pose taking the wrong branch of its two-fold ambiguity.
-  - Why: a wrong branch sends the pose 50 cm or more off.
-  - Now:
-    - On dev: fe385046 fuses a lone small tag with the last pose after a relocalisation. Over 6 seeds, flips 2, 3, 0, 0, 0, 0 → 0 and max 71.9 → 22.4 cm on seed 0.
-    - On dev: the hold of a lone tag under 30 px below 4 points. Over 30 turnaway seeds, wrong-branch commits 78 of 20,216 → 1 of 19,965, worst position 211.2 → 59.6 cm, worst rotation 30.7° → 9.1°; the room is identical.
-    - On dev: a lone tag of any size on fewer than 4 points is held when its pose fits worse than 1.5 px. Without the far-point rule, seed 27 goes from 75.0 to 38.9 cm; with it, nothing changes on these inputs.
-    - All on x86. fe385046 is not timed on the CM5.
-  - Done when: a lone-tag one-point commit that fits its corners well (under 1.5 px) is shown to take the wrong branch on some input, or the item closes.
-  - Blocked by: nothing.
-
-- **Map save/load plus relocalize on the Raze**
+- **Map save/load plus relocalize on the Raze**: written, untested on board **[board: CM5 with live OV9782 frames]**
   - What: the closed save/load (a1fa3976) and relocalization after loss (2cfe86a9, 4b5d5dc2), checked on the Raze CM5 with its OV9782 camera: save a map, restart, load, relocalize at the start and after a forced loss.
   - Why: alpha scope (Raze only). Both landed and pass on recorded input; neither has run on the Raze with live frames.
   - Now: x86 and recorded input only.
   - Done when: on the Raze, a saved map reloads and relocalizes at the start and after a forced loss, with timing per frame from `--track-log`.
-  - Blocked by: a coordinator board slot.
+  - Blocked by: nothing for code (a1fa3976, 2cfe86a9, 4b5d5dc2); the board run is the remaining step.
 
 - **API dedup and review**
   - What: rerun the 2026-10-29 public-API audit (`$S/api-audit.md`) and merge duplicates.
@@ -404,6 +386,11 @@ These only say what gets run when the user calls a release.
 - Every CHANGELOG entry carries its measured numbers.
 
 ## Done
+
+### 2026-11-06 (TODO clear)
+
+- **`ComputeBackend::Auto`:** f8d0ef8c, 43599d6f, 337ec02e; the `dense.map` default is `auto`. The CM5 done-when was met on v3d18 (2026-11-02): the cold start measured in 7.26 s (v3d17: 27.5 s on every start) and picked the GPU; warm starts used the stored probe (setup 229-230 ms, no sweeps); the store sits beside the pipeline cache (`*.eidos-backends`); the fallback test passes (`tests/dense_map.rs`). Probe on the Raze: t_cpu 556.9 ms (sweep 375.9, fill 22.0, integrate 158.9), t_gpu 1365.5 ms (sweep 1204.3, update 161.2), v_gpu 42.6 ms; rate 0.43 against 0.73 keyframes a second. Left to the application: its GPU switch (`wants_gpu`) extended to `auto` once the offload gate passes.
+- **Lone-tag pose ambiguity:** fe385046 (a lone small tag fused with the last pose after a relocalisation; flips 2, 3, 0, 0, 0, 0 → 0 over 6 seeds, max 71.9 → 22.4 cm on seed 0), 35471794 (a lone tag under 30 px on fewer than 4 points is held; turnaway wrong-branch commits 78 of 20,216 → 1 of 19,965 over 30 seeds, worst 211.2 → 59.6 cm and 30.7° → 9.1°), 6399cc1a and b772baad (held when its pose fits worse than 1.5 px; seed 27 75.0 → 38.9 cm without the far-point rule). x86 only. Closed: no input shows a well-fitting (under 1.5 px) one-point commit on the wrong branch; reopen if one turns up.
 
 ### 2026-11-06
 
