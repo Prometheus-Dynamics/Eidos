@@ -490,21 +490,48 @@ struct StageClock {
 #[cfg(feature = "std")]
 const STAGES: usize = 16;
 
+/// Each [`Stage`]'s name at a bench's stage probe (`eidos_core::stage_probe`),
+/// by `Stage as usize`; the units of a stage in a row are one probe stage.
+#[cfg(feature = "std")]
+const SWEEP_STAGE_NAMES: [&str; 12] = [
+    "sweep.idle",
+    "sweep.coarse",
+    "sweep.reference",
+    "sweep.rays",
+    "sweep.prologue",
+    "sweep.planes",
+    "sweep.transpose",
+    "sweep.aggregate",
+    "sweep.candidates",
+    "sweep.pick",
+    "sweep.output",
+    "sweep.done",
+];
+
 #[cfg(feature = "std")]
 impl StageClock {
     /// Ends the unit in progress (adding its time to its stage) and starts
     /// one of `stage`.
     fn mark(&mut self, stage: Stage) {
         let now = std::time::Instant::now();
-        if let Some((at, since)) = self.last {
-            self.ns[at] += now.duration_since(since).as_nanos() as u64;
+        let next = stage as usize;
+        match self.last {
+            Some((at, since)) => {
+                self.ns[at] += now.duration_since(since).as_nanos() as u64;
+                if at != next {
+                    eidos_core::stage_probe::leave(SWEEP_STAGE_NAMES[at]);
+                    eidos_core::stage_probe::enter(SWEEP_STAGE_NAMES[next]);
+                }
+            }
+            None => eidos_core::stage_probe::enter(SWEEP_STAGE_NAMES[next]),
         }
-        self.last = Some((stage as usize, now));
+        self.last = Some((next, now));
     }
 
     fn stop(&mut self) {
         if let Some((at, since)) = self.last.take() {
             self.ns[at] += since.elapsed().as_nanos() as u64;
+            eidos_core::stage_probe::leave(SWEEP_STAGE_NAMES[at]);
         }
     }
 }

@@ -48,6 +48,12 @@
 //! `--warmup N` runs the first N frames once, untimed, before the timed pass
 //! (in tracked mode the detector is reset afterwards). Prints one summary
 //! line: frames, p50, p99, max and the detection count.
+//!
+//! With the `stage-metrics` feature, `--stage-metrics OUT.csv` writes the
+//! timed pass's per-stage hardware counters, allocations and analytic bytes
+//! (`docs/stage-metrics.md`): the frame (`tag.frame`), its level
+//! (`tag.level`) and the detector call (`tag.detect`) with the detector's
+//! own stages inside it.
 #![allow(clippy::print_stdout, clippy::print_stderr)]
 
 use std::{
@@ -57,11 +63,17 @@ use std::{
     time::Instant,
 };
 
+use eidos_core::stage_probe::StageScope;
 use eidos_core::{BufferPool, ColorSpace, FourCc, FrameLease, FrameMeta, MediaFormat, Resolution};
 use eidos_daedalus::aruco::{Dictionary, TrackedDetectConfig};
 use eidos_detectors::aruco::{TrackedTagArgs, TrackedTagDetector, TrackedTagOutput};
 
 type BoxResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+#[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+#[global_allocator]
+static ALLOC: eidos_benches::stage_metrics::CountingAlloc =
+    eidos_benches::stage_metrics::CountingAlloc;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -82,11 +94,12 @@ struct Args {
     ms_csv: PathBuf,
     fine_start: usize,
     dictionary: Dictionary,
+    stage_metrics: Option<String>,
 }
 
 const USAGE: &str = "tag_compare_bench --raw RAW --width W --height H --mode full|search|tracked \
 [--frames N] [--warmup N] [--companion on|off] [--fine-start B] [--dictionary NAME] \
---jsonl OUT.jsonl --ms-csv OUT.csv";
+[--stage-metrics OUT.csv] --jsonl OUT.jsonl --ms-csv OUT.csv";
 
 fn parse_args() -> BoxResult<Args> {
     let (mut raw, mut width, mut height, mut mode) = (None, None, None, None);
@@ -94,6 +107,7 @@ fn parse_args() -> BoxResult<Args> {
     let mut companion = false;
     let mut fine_start = 0;
     let mut dictionary = Dictionary::AprilTag36h11;
+    let mut stage_metrics = None;
     let mut iter = std::env::args().skip(1);
     while let Some(arg) = iter.next() {
         let mut value = || iter.next().ok_or_else(|| format!("{arg} needs a value"));
@@ -123,6 +137,12 @@ fn parse_args() -> BoxResult<Args> {
             "--jsonl" => jsonl = Some(PathBuf::from(value()?)),
             "--ms-csv" => ms_csv = Some(PathBuf::from(value()?)),
             "--fine-start" => fine_start = value()?.parse()?,
+            "--stage-metrics" => {
+                if !cfg!(all(feature = "stage-metrics", target_os = "linux")) {
+                    return Err("--stage-metrics needs the stage-metrics feature (Linux)".into());
+                }
+                stage_metrics = Some(value()?);
+            }
             "--dictionary" => {
                 let name = value()?;
                 dictionary = serde_json::from_value(serde_json::Value::String(name.clone()))
@@ -148,6 +168,7 @@ fn parse_args() -> BoxResult<Args> {
         ms_csv: ms_csv.ok_or_else(|| missing("--ms-csv"))?,
         fine_start,
         dictionary,
+        stage_metrics,
     })
 }
 
@@ -190,15 +211,19 @@ impl Runner {
         buffer.as_mut_slice().copy_from_slice(pixels);
         let meta = FrameMeta::new(self.format, index as u64);
         let frame = FrameLease::single_plane(meta, buffer, pixels.len(), self.width);
+        let _frame_stage = StageScope::enter("tag.frame");
         let t0 = Instant::now();
+        let level_stage = StageScope::enter("tag.level");
         let frame = frame.with_box_pyramid_in(1, 1, &self.level_pool)?;
+        drop(level_stage);
         let t1 = Instant::now();
         let level = frame.pyramid_level(1).ok_or("frame has no pyramid level")?;
         let args = TrackedTagArgs {
             frame: &frame,
             level,
         };
-        match self.mode {
+        let detect_stage = StageScope::enter("tag.detect");
+        let report = match self.mode {
             Mode::Full => self.detector.apply_still_into(args, &mut self.out)?,
             Mode::Search => {
                 self.detector.reset();
@@ -206,7 +231,24 @@ impl Runner {
             }
             Mode::Tracked => self.detector.apply_into(args, &mut self.out)?,
         };
+        drop(detect_stage);
         let t2 = Instant::now();
+        #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+        {
+            use eidos_benches::stage_metrics::needed;
+            // The level reads the frame once and writes a quarter of it; the
+            // mask passes threshold every searched pixel of the level, the
+            // coarse level and the frame windows once.
+            let pixels = pixels.len() as u64;
+            needed("tag.level", pixels, pixels / 4);
+            needed(
+                "tag.mask",
+                report.level_pixels + report.coarse_pixels + report.fine_pixels,
+                0,
+            );
+        }
+        #[cfg(not(all(feature = "stage-metrics", target_os = "linux")))]
+        let _ = report;
         let start = if self.companion { t1 } else { t0 };
         Ok((
             (t2 - start).as_secs_f64() * 1e3,
@@ -252,9 +294,16 @@ fn main() -> BoxResult<()> {
     writeln!(csv, "frame,ms,detections,level_ms")?;
     let mut times = Vec::with_capacity(count);
     let mut total = 0usize;
+    #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+    if args.stage_metrics.is_some() {
+        let counted = eidos_benches::stage_metrics::start()?;
+        eprintln!("stage metrics: counting {counted:?}");
+    }
     for index in 0..count {
         file.read_exact(&mut pixels)?;
         let (ms, level_ms) = runner.frame(index, &pixels)?;
+        #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+        eidos_benches::stage_metrics::frame_done();
         times.push(ms);
         let kept = &runner.out.validated.kept.items;
         total += kept.len();
@@ -277,6 +326,16 @@ fn main() -> BoxResult<()> {
     }
     jsonl.flush()?;
     csv.flush()?;
+    #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+    if let Some(path) = &args.stage_metrics {
+        let mode = match args.mode {
+            Mode::Full => "full",
+            Mode::Search => "search",
+            Mode::Tracked => "tracked",
+        };
+        let label = format!("tag_compare_bench {mode} {}x{}", args.width, args.height);
+        eidos_benches::stage_metrics::write_csv(path, &label)?;
+    }
     times.sort_by(f64::total_cmp);
     println!(
         "frames {count} mode {} companion {} p50 {:.4} p99 {:.4} max {:.4} detections {total}",

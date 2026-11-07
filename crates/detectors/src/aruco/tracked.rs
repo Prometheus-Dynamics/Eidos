@@ -113,6 +113,7 @@ use eidos_aruco::{
     MarkerValidator, PointF, QuadDetectionDecoder, RefinedCorners, RefinedQuad, RunQuadSlices,
     ValidatedDetections, rescale_quads_subpixel,
 };
+use eidos_core::stage_probe::StageScope;
 use eidos_core::{EidosError, FrameLease};
 use eidos_frame::FrameRoi;
 use eidos_temporal::{
@@ -806,6 +807,7 @@ impl TrackedTagDetector {
             });
         }
         let tracking = self.tracker.config();
+        let plan_stage = StageScope::enter("tag.plan");
         let change = match slices.as_deref_mut() {
             // Measured as the level's rows arrived.
             Some(slices) if slices.cue_on => {
@@ -823,6 +825,7 @@ impl TrackedTagDetector {
             _ => None,
         };
         let plan = self.tracker.plan_frame(frame_size.0, frame_size.1, change);
+        drop(plan_stage);
         // Whether this frame, if tracked, has room for a due coarse pass
         // (decided on the planned windows, before any search).
         let coarse_room = coarse_fits(self.tracker.rois(), frame_size, level_size);
@@ -978,6 +981,7 @@ impl TrackedTagDetector {
             let early = slices.map(|slices| &mut slices.fine);
             self.fine_band_pass(args, &mut report, early, out)?;
         }
+        let update_stage = StageScope::enter("tag.update");
         report.update = self.tracker.update(detection_pairs(out));
         if let Some(fine) = self.fine.as_ref() {
             self.tracker
@@ -989,6 +993,7 @@ impl TrackedTagDetector {
         } else {
             self.tracker.mark_tracked_sightings();
         }
+        drop(update_stage);
         report.plan = self.tracker.plan();
         report.tracks = self.tracker.tracks().len();
         Ok(report)
@@ -1051,6 +1056,7 @@ impl TrackedTagDetector {
         early: Option<&mut CoarseSlices>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
+        let _stage = StageScope::enter("tag.coarse");
         let Some(coarse) = self.coarse.as_mut() else {
             return Ok(());
         };
@@ -1107,6 +1113,7 @@ impl TrackedTagDetector {
         report: &mut TrackedFrameReport,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<u64> {
+        let _stage = StageScope::enter("tag.windows");
         let frame_size = size_of_frame(args.frame);
         let level_size = size_of_frame(args.level);
         let (early, fine_early) = match early {
@@ -1164,6 +1171,7 @@ impl TrackedTagDetector {
         report: &mut TrackedFrameReport,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
+        let _stage = StageScope::enter("tag.fine windows");
         let Some(fine) = self.fine.as_mut() else {
             return Ok(());
         };
@@ -1193,6 +1201,7 @@ impl TrackedTagDetector {
         early: Option<&mut FineEarly>,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
+        let _stage = StageScope::enter("tag.fine band");
         let Some(fine) = self.fine.as_mut() else {
             return Ok(());
         };
@@ -1385,6 +1394,7 @@ impl TrackedTagDetector {
         report: &mut TrackedFrameReport,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<usize> {
+        let _stage = StageScope::enter("tag.probation");
         let windows = core::mem::take(&mut self.probation);
         let mut window = core::mem::take(&mut self.recovered);
         let result = self.probation_detections_into(args, &windows, &mut window);
@@ -1474,11 +1484,14 @@ impl DecodeStages {
         quads: &RefinedCorners,
         out: &mut TrackedTagOutput,
     ) -> EidosResult<()> {
+        let stage = StageScope::enter("tag.decode");
         self.decoder.apply_subpixel_into(
             DecodeSubpixelQuadsArgs { frame, quads },
             &mut self.decoded,
             &mut self.decoded_corners,
         )?;
+        drop(stage);
+        let stage = StageScope::enter("tag.validate");
         self.validator.apply_subpixel_into(
             MarkerValidateSubpixelArgs {
                 frame,
@@ -1488,6 +1501,8 @@ impl DecodeStages {
             &mut out.validated,
             &mut out.corners,
         )?;
+        drop(stage);
+        let _stage = StageScope::enter("tag.refine");
         self.refiner.apply_corners_into(
             CornerRefineCornersArgs {
                 frame,
@@ -2234,9 +2249,13 @@ impl TrackWindowSearch {
             } else {
                 &mut self.mask_prep
             };
+            let stage = StageScope::enter("tag.mask");
             mask.apply_runs_roi_into(level, *roi, &mut self.runs)?;
+            drop(stage);
+            let stage = StageScope::enter("tag.quads");
             self.quad_finder
                 .apply_runs_into(&self.runs, &mut self.roi_quads)?;
+            drop(stage);
             let interior = Interior::of(*roi, level_size, band);
             for quad in &self.roi_quads.items {
                 if !quad.corners.iter().all(|c| interior.contains(c.x, c.y)) {
@@ -2306,9 +2325,13 @@ impl TrackWindowSearch {
         } else {
             &mut self.mask_prep
         };
+        let stage = StageScope::enter("tag.mask");
         mask.apply_runs_roi_into(level, roi, &mut self.runs)?;
+        drop(stage);
+        let stage = StageScope::enter("tag.quads");
         self.quad_finder
             .apply_runs_into(&self.runs, &mut self.roi_quads)?;
+        drop(stage);
         let interior = Interior::of(roi, level_size, band);
         for quad in &self.roi_quads.items {
             if !quad.corners.iter().all(|c| interior.contains(c.x, c.y)) {
@@ -2390,7 +2413,10 @@ impl TrackWindowSearch {
         quads: &mut ArucoQuads,
     ) -> EidosResult<u64> {
         self.rois.clear();
+        let stage = StageScope::enter("tag.mask");
         self.full_mask_prep.apply_runs_into(level, &mut self.runs)?;
+        drop(stage);
+        let _stage = StageScope::enter("tag.quads");
         self.quad_finder.apply_runs_into(&self.runs, quads)?;
         let (width, height) = size_of_frame(level);
         Ok(u64::from(width) * u64::from(height))

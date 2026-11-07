@@ -9,7 +9,8 @@
 //! also holds the pieces every Eidos crate shares across those builds:
 //! [`math`] (Styx's float methods over `libm`), [`sync`] (locks, once-cells,
 //! atomics, [`thread_local!`]), [`time`] (stage timings), [`stage_timing`] (the opt-in sub-step timers'
-//! clocks, join key and scratch/copy counters) and
+//! clocks, join key and scratch/copy counters), [`stage_probe`] (stage
+//! boundaries a bench's probe can measure) and
 //! [`x86_feature_detected!`] (SIMD selection), plus [`prelude`].
 // Unit tests link std (the harness) while the code under test takes the
 // `no_std` paths.
@@ -42,6 +43,7 @@ mod features;
 pub mod math;
 mod metrics;
 pub mod prelude;
+pub mod stage_probe;
 pub mod stage_timing;
 pub mod sync;
 pub mod time;

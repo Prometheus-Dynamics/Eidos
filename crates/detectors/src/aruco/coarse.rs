@@ -21,6 +21,7 @@ use eidos_aruco::{
     ArucoMaskPrep, ArucoMaskPrepConfig, ArucoQuads, CandidateQuadFinder, CandidateQuadFinderConfig,
     CompactRunImage, CompactRunSlices, RefinedCorners, RunQuadSlices, rescale_quads_subpixel,
 };
+use eidos_core::stage_probe::StageScope;
 use eidos_core::{BufferPool, EidosError, FrameLease, box_downscale_luma_in, box2_row};
 
 /// A coarse search of a level whose rows arrive top to bottom
@@ -83,6 +84,7 @@ impl CoarseSearch {
         let provided =
             (1..=4u8).find_map(|k| frame.pyramid_level(k).filter(|l| size_of(l) == want));
         if provided.is_none() {
+            let _stage = StageScope::enter("tag.coarse level");
             let built = box_downscale_luma_in(level, 1, &self.pool).map_err(|_| {
                 EidosError::InvalidFrameDescriptor {
                     reason: "coarse level could not be built from the level",
@@ -100,9 +102,13 @@ impl CoarseSearch {
                 })?,
         };
         let (cw, ch) = size_of(coarse);
+        let stage = StageScope::enter("tag.mask");
         self.mask_prep.apply_runs_into(coarse, &mut self.runs)?;
+        drop(stage);
+        let stage = StageScope::enter("tag.quads");
         self.quad_finder
             .apply_runs_into(&self.runs, &mut self.quads)?;
+        drop(stage);
         rescale_quads_subpixel(
             &self.quads,
             (cw as usize, ch as usize),

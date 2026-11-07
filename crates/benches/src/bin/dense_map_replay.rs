@@ -36,6 +36,13 @@
 //! (`GpuTsdf`; the CPU walks the image and allocates), the updated blocks
 //! read back after each keyframe for the bench's meshes.
 //!
+//! With the `stage-metrics` feature, `--stage-metrics OUT.csv` writes the
+//! per-stage hardware counters, allocations and analytic bytes of the run
+//! (`docs/stage-metrics.md`): each keyframe (`dense.keyframe`) with its
+//! steps (`sweep`, `consistency`, `integrate`, ...) and the sweep's stages
+//! (`sweep.planes`, `sweep.aggregate`, ...) inside them, and the frames'
+//! halving (`read frame`); per-frame columns are per keyframe.
+//!
 //! `MAP_JSON` is the output of `live_map_replay` (its `live` poses) or of
 //! `tag_map_replay` (its `smoothed` poses), with the camera it calibrated.
 //! The frames are halved (`downsample_half`, `half_calibration`). Every
@@ -80,6 +87,11 @@ use eidos_reconstruction::{
 };
 
 type BoxError = Box<dyn std::error::Error>;
+
+#[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+#[global_allocator]
+static ALLOC: eidos_benches::stage_metrics::CountingAlloc =
+    eidos_benches::stage_metrics::CountingAlloc;
 
 struct Args {
     map: String,
@@ -140,6 +152,8 @@ struct Args {
     depth_dir: String,
     /// Runs of each keyframe's sweep (the fastest is reported).
     sweep_repeat: usize,
+    /// Per-stage hardware metrics (`stage-metrics` feature).
+    stage_metrics: Option<String>,
     /// `--backend cpu|gpu`: where the sweep runs (the GPU needs the `gpu` feature).
     gpu_sweep: bool,
     /// `--compare-sweep`: run both sweeps and report their agreement.
@@ -257,6 +271,7 @@ fn parse_args() -> Result<Args, BoxError> {
         fill_planes: false,
         depth_dir: String::new(),
         sweep_repeat: 1,
+        stage_metrics: None,
         gpu_sweep: false,
         compare_sweep: false,
         gpu_profile: false,
@@ -374,6 +389,12 @@ fn parse_args() -> Result<Args, BoxError> {
                 });
             }
             "--sweep-repeat" => args.sweep_repeat = value.parse::<usize>()?.max(1),
+            "--stage-metrics" => {
+                if !cfg!(all(feature = "stage-metrics", target_os = "linux")) {
+                    return Err("--stage-metrics needs the stage-metrics feature (Linux)".into());
+                }
+                args.stage_metrics = Some(value);
+            }
             #[cfg(feature = "gpu")]
             "--gpu-form" => {
                 args.sweep_form = match value.as_str() {
@@ -818,6 +839,7 @@ fn measured<R>(
     warm: bool,
     call: impl FnOnce() -> R,
 ) -> R {
+    let _stage = eidos_core::stage_probe::StageScope::enter(name);
     match heap {
         Some(counter) => {
             let (result, stats) = counter.measure_call(call);
@@ -1133,6 +1155,11 @@ fn main() -> Result<(), BoxError> {
     let mut posed_count = 0usize;
     let mut frame = 0usize;
     let started = Instant::now();
+    #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+    if args.stage_metrics.is_some() {
+        let counted = eidos_benches::stage_metrics::start()?;
+        eprintln!("stage metrics: counting {counted:?}");
+    }
     loop {
         let more = loop {
             if reader >= readers.len() || frame >= args.end {
@@ -1200,6 +1227,16 @@ fn main() -> Result<(), BoxError> {
             };
             if chosen.is_empty() {
                 continue;
+            }
+            eidos_core::stage_probe::enter("dense.keyframe");
+            #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+            {
+                // The sweep reads the key and its neighbours once at sweep
+                // size and writes the depth map (depth and confidence f32,
+                // views u8) once.
+                let pixels = (hw * hh) as u64;
+                let read = pixels * (1 + chosen.len() as u64) * args.sweep_repeat as u64;
+                eidos_benches::stage_metrics::needed("sweep", read, pixels * 9);
             }
             let image = |f: usize| -> Result<BorrowedLuma<'_>, BoxError> {
                 let k = kept.iter().find(|k| k.frame == f).ok_or("frame not kept")?;
@@ -1461,6 +1498,9 @@ fn main() -> Result<(), BoxError> {
             }
             serde_json::to_writer(&mut keyframe_out, &record)?;
             keyframe_count += 1;
+            eidos_core::stage_probe::leave("dense.keyframe");
+            #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+            eidos_benches::stage_metrics::frame_done();
             if keyframe_count == 1 || keyframe_count == 50 || keyframe_count == 200 {
                 rss_checkpoint("keyframe", keyframe_count);
             }
@@ -1573,6 +1613,12 @@ fn main() -> Result<(), BoxError> {
         args.min_weight,
     );
     rss_checkpoint("end of frames", keyframe_count);
+    #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+    if let Some(path) = &args.stage_metrics {
+        let label = format!("dense_map_replay {}x{}", args.width, args.height);
+        eidos_benches::stage_metrics::write_csv(path, &label)?;
+        eprintln!("wrote {path}");
+    }
     let mut mesh = TriangleMesh::default();
     let tick = Instant::now();
     extractor.extract(

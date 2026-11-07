@@ -17,6 +17,11 @@
 //! `window BA` is the whole window step and overlaps the `BA solve` steps of
 //! its run. The output is unchanged.
 //!
+//! With the `stage-metrics` feature, `--stage-metrics OUT.csv` writes the
+//! per-stage hardware counters, allocations and analytic bytes of the run
+//! (`docs/stage-metrics.md`): the bench's pyramid (`map.levels`) and each
+//! `process` call (`map.process`) with the mapper's stages inside it.
+//!
 //! `--intrinsics FILE` holds a fixed camera (`fx`, `fy`, `cx`, `cy`, `k`:
 //! four distortion terms, as a live output's `camera` object) and skips the
 //! self-calibration. `--prior FILE` starts the self-calibration from a prior
@@ -52,6 +57,11 @@ use eidos_mapping::{
 
 type BoxError = Box<dyn std::error::Error>;
 
+#[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+#[global_allocator]
+static ALLOC: eidos_benches::stage_metrics::CountingAlloc =
+    eidos_benches::stage_metrics::CountingAlloc;
+
 fn main() -> Result<(), BoxError> {
     run(parse()?)
 }
@@ -62,6 +72,8 @@ struct Args {
     tag_log: Option<String>,
     /// Per-call stage times in long CSV form (see the module docs).
     stage_csv: Option<String>,
+    /// Per-stage hardware metrics (`stage-metrics` feature).
+    stage_metrics: Option<String>,
     width: usize,
     height: usize,
     tag_size: f64,
@@ -166,6 +178,7 @@ fn parse() -> Result<Args, BoxError> {
         out: "live_map.json".into(),
         tag_log: None,
         stage_csv: None,
+        stage_metrics: None,
         // 11x11 windows and 250 tracks pose as many frames as 21x21 and 350
         // on the test video, as close to the offline path, in half the time.
         lk_window: 11,
@@ -199,6 +212,12 @@ fn parse() -> Result<Args, BoxError> {
             "--out" => args.out = value,
             "--tag-log" => args.tag_log = Some(value),
             "--stage-csv" => args.stage_csv = Some(value),
+            "--stage-metrics" => {
+                if !cfg!(all(feature = "stage-metrics", target_os = "linux")) {
+                    return Err("--stage-metrics needs the stage-metrics feature (Linux)".into());
+                }
+                args.stage_metrics = Some(value);
+            }
             "--lk-window" => args.lk_window = value.parse()?,
             "--lk-levels" => args.lk_levels = value.parse()?,
             "--tracks" => args.target_tracks = value.parse()?,
@@ -622,6 +641,11 @@ fn run(args: Args) -> Result<(), BoxError> {
     };
     // Tags are the mapper's own detections, or none (an empty detector output).
     let no_tags = TrackedTagOutput::default();
+    #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+    if args.stage_metrics.is_some() {
+        let counted = eidos_benches::stage_metrics::start()?;
+        eprintln!("stage metrics: counting {counted:?}");
+    }
     while frame < args.frames && reader.next(&mut pixels) {
         if let Some(seed) = args.noise_seed {
             flip_low_bits(&mut pixels, seed, frame as u64);
@@ -636,7 +660,9 @@ fn run(args: Args) -> Result<(), BoxError> {
             PyramidSource::None => None,
             source => {
                 let t = Instant::now();
+                eidos_core::stage_probe::enter("map.levels");
                 let built = build_levels(source, &pixels, args.width, args.height, args.lk_levels)?;
+                eidos_core::stage_probe::leave("map.levels");
                 build_s += t.elapsed().as_secs_f64();
                 Some(built)
             }
@@ -689,7 +715,11 @@ fn run(args: Args) -> Result<(), BoxError> {
                 refiner = None;
             }
         }
+        eidos_core::stage_probe::enter("map.process");
         let output = mapper.process(input)?;
+        eidos_core::stage_probe::leave("map.process");
+        #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+        eidos_benches::stage_metrics::frame_done();
         // The output's frame numbers are the mapper's (a map continues its own;
         // a cold start with --skip numbers from 0), so the records are keyed by it.
         let mapped = output.frame;
@@ -987,6 +1017,12 @@ fn run(args: Args) -> Result<(), BoxError> {
     }
     if let (Some(mut log), Some(path)) = (tag_log, &args.tag_log) {
         log.flush()?;
+        eprintln!("wrote {path}");
+    }
+    #[cfg(all(feature = "stage-metrics", target_os = "linux"))]
+    if let Some(path) = &args.stage_metrics {
+        let label = format!("live_map_replay {}x{}", args.width, args.height);
+        eidos_benches::stage_metrics::write_csv(path, &label)?;
         eprintln!("wrote {path}");
     }
     eprintln!("wrote {}", args.out);

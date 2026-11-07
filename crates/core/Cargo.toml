@@ -30,6 +30,10 @@ std = ["styx-core/std", "thiserror/std"]
 critical-section = ["styx-core/critical-section", "spin/portable_atomic"]
 labels = []
 metrics = []
+# Stage boundaries call a probe a bench installs (`stage_probe::install`):
+# per-stage hardware counters and allocations in `eidos-benches`'s
+# `stage-metrics`. Bench-only; off, the boundaries compile to nothing.
+stage-probe = ["std"]
 serde = ["std", "dep:serde"]
 
 [lints]

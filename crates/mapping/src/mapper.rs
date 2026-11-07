@@ -1007,6 +1007,7 @@ fn lk_pass(
     if starts.is_empty() {
         return Ok(());
     }
+    eidos_core::stage_probe::enter(labels[0]);
     #[cfg(feature = "stage-trace")]
     let mut lk_counters = flow.stage_stats();
     flow.set_guess_levels(levels);
@@ -1056,6 +1057,7 @@ fn lk_pass(
     }
     let t_back = Instant::now();
     stages.add_ms(frame, labels[0], (t_back - t_track).as_secs_f64() * 1e3);
+    eidos_core::stage_probe::enter(labels[1]);
     #[cfg(feature = "stage-trace")]
     let traced = trace_lk(
         stages,
@@ -1133,7 +1135,9 @@ fn lk_pass(
             }
         }
     }
-    if checked.iter().any(|&c| c) {
+    if !checked.iter().any(|&c| c) {
+        eidos_core::stage_probe::leave(labels[1]);
+    } else {
         stages.add(frame, labels[1], t_back);
         #[cfg(feature = "stage-trace")]
         trace_lk(
@@ -1244,8 +1248,21 @@ impl StageLog {
     }
 
     fn add_ms(&mut self, frame: usize, name: &'static str, ms: f64) {
+        eidos_core::stage_probe::leave(name);
+        self.push(frame, name, ms);
+    }
+
+    fn push(&mut self, frame: usize, name: &'static str, ms: f64) {
         self.current.push((name, ms));
         self.frames.push(frame);
+    }
+
+    /// The start of stage `name`, ended by [`Self::add`] or [`Self::add_ms`]
+    /// under the same name: the clock now, and the stage's begin edge for a
+    /// bench's probe (`eidos_core::stage_probe`, nothing without it).
+    fn start(name: &'static str) -> Instant {
+        eidos_core::stage_probe::enter(name);
+        Instant::now()
     }
 
     /// A finer stage inside a timed one (see [`TraceClock`]): logged under
@@ -1253,7 +1270,7 @@ impl StageLog {
     #[inline(always)]
     fn trace(&mut self, frame: usize, name: &'static str, ms: f64) {
         #[cfg(feature = "stage-trace")]
-        self.add_ms(frame, name, ms);
+        self.push(frame, name, ms);
         #[cfg(not(feature = "stage-trace"))]
         let _ = (frame, name, ms);
     }
@@ -3315,10 +3332,10 @@ impl LiveMapper {
             ..
         } = *map;
         let tick = Instant::now();
-        let t = Instant::now();
+        let t = StageLog::start("frame+level");
         let current = lease(grey, pools, frame, provided)?;
         stages.add(frame, "frame+level", t);
-        let t = Instant::now();
+        let t = StageLog::start("tag detect");
         let sightings: Vec<Sighting> = match external {
             Some(found) => sightings_of(found),
             None => detect_tags(detector, out, &current)?,
@@ -3401,7 +3418,7 @@ impl LiveMapper {
                     ["LK scouts", "LK backward"],
                     Some(&mut *scout_px),
                 )?;
-                let t_scout = Instant::now();
+                let t_scout = StageLog::start("scout pose");
                 // The scouts' pose: the prediction refined on the scouts that
                 // tracked, gated as the frame's pose solve gates.
                 let (mut object, mut image, mut weight) = (Vec::new(), Vec::new(), Vec::new());
@@ -3457,7 +3474,7 @@ impl LiveMapper {
                 }
             }
             if let Some(pose) = scouted {
-                let t_align = Instant::now();
+                let t_align = StageLog::start("map track");
                 let camera_from_map = se3_compose(camera.camera_from_rig, se3_inverse(pose));
                 let l0 = BorrowedLuma::from_frame(&current)?;
                 let l1 = BorrowedLuma::from_frame(current.pyramid_level(1).ok_or("level 1")?)?;
@@ -3516,7 +3533,7 @@ impl LiveMapper {
             )?;
         }
 
-        let t_pose = Instant::now();
+        let t_pose = StageLog::start("pose solve");
         // The finer stages of the pose solve (`stage-trace` only): the tag
         // solve, the pose refinements and their covariances.
         let (mut refine_ms, mut covariance_ms) = (0.0, 0.0);
@@ -3817,7 +3834,7 @@ impl LiveMapper {
         // global match is for the other candidates and for the search itself.
         let tag_pending = reloc_candidate.as_ref().is_some_and(|c| c.tag_based);
         if tag_pending && map_desc.len() >= RELOC_MIN_MAP_POINTS {
-            let t_guided = Instant::now();
+            let t_guided = StageLog::start("relocalize");
             good.detect_frame(&current, &mut *detected)?;
             *detected_frame = Some(frame);
             reloc_corners.clone_from(&*detected);
@@ -3866,7 +3883,7 @@ impl LiveMapper {
             && map_desc.len() >= RELOC_MIN_MAP_POINTS
             && (pending || t_ns >= *reloc_due_ns)
         {
-            let t_reloc = Instant::now();
+            let t_reloc = StageLog::start("relocalize");
             good.detect_frame(&current, &mut *detected)?;
             *detected_frame = Some(frame);
             reloc_corners.clone_from(&*detected);
@@ -3951,7 +3968,7 @@ impl LiveMapper {
         // and tags made on the way move with their keyframes.
         // The tags' pose for the loop: an unambiguous one, else the
         // candidate of an ambiguous single tag nearest the prediction.
-        let t_loop = Instant::now();
+        let t_loop = StageLog::start("loop correction");
         let closing = tag_pose.or_else(|| {
             let prediction = predicted?;
             alternates.iter().map(|a| a.1).min_by(|a, b| {
@@ -5038,7 +5055,7 @@ impl LiveMapper {
         // Mature tracks seen this frame take their reference here, at the
         // frame's pose: new ones, and those whose warp has left the old one.
         if let Some(record) = live.back().filter(|l| l.frame == frame) {
-            let t_ref = Instant::now();
+            let t_ref = StageLog::start("reference");
             let camera_from_map = se3_compose(camera.camera_from_rig, se3_inverse(record.pose));
             let l0 = BorrowedLuma::from_frame(&current)?;
             let l1 = BorrowedLuma::from_frame(current.pyramid_level(1).ok_or("level 1")?)?;
@@ -5075,7 +5092,7 @@ impl LiveMapper {
                 .filter(|t| t.alive)
                 .map(|t| t.obs.last().expect("observed").px()),
         );
-        let t_new = Instant::now();
+        let t_new = StageLog::start("new corners");
         let t_detect = TraceClock::start();
         // The tracks' cells: a cell with `CELL_FULL` tracks needs no new
         // corner.
@@ -6025,7 +6042,7 @@ fn map_work(
     // (every reader skips invalid points), so the slots and outputs are the
     // same as freeing them there.
     if map.free_due {
-        let t_free = Instant::now();
+        let t_free = StageLog::start("point free");
         free_dead_points(map);
         front.stages.add(frame, "point free", t_free);
     }
@@ -6182,7 +6199,7 @@ fn commit_job(
         height,
         ..
     } = *ctx;
-    let t_map = Instant::now();
+    let t_map = StageLog::start("map update");
     let image = BorrowedLuma::from_frame(&current)?;
     let pose = committed.pose;
     poses.insert(frame, pose);
@@ -6467,7 +6484,7 @@ fn window_build(
     let MapCtx {
         calibration, side, ..
     } = *ctx;
-    let ba_start = Instant::now();
+    let ba_start = StageLog::start("BA graph");
     let feature_only = last_tag_frame.is_none_or(|t| frame.saturating_sub(t) > FEATURE_ONLY_FRAMES);
     let window_keyframes = if feature_only {
         FEATURE_WINDOW_KEYFRAMES
@@ -6655,7 +6672,7 @@ fn window_solve(
         return Ok(());
     }
     let n = (*ba_left).min(ctx.ba_slice);
-    let solve_tick = Instant::now();
+    let solve_tick = StageLog::start("BA solve");
     solver.resume(&mut *ba_graph, &window_config(), n);
     *ba_left = if solver.finished() { 0 } else { *ba_left - n };
     *ba_ms_run += solve_tick.elapsed().as_secs_f64() * 1e3;
@@ -6912,7 +6929,7 @@ fn budget_points(map: &mut MapState, front: &mut FrontEnd, frame: usize) -> Resu
     let Some(&pose) = map.poses.get(&frame) else {
         return Ok(());
     };
-    let t_budget = Instant::now();
+    let t_budget = StageLog::start("point budget");
     let MapState {
         ref mut points,
         ref mut cells,
@@ -7438,7 +7455,9 @@ fn tag_map(
     let map_due =
         !tags.is_empty() && keyframes.len() >= 10 && (placed_now || frame.is_multiple_of(150));
     if map_due {
-        let map_tick = Instant::now();
+        // "map optimize" holds "map views".
+        eidos_core::stage_probe::enter("map optimize");
+        let map_tick = StageLog::start("map views");
         let ids: Vec<u32> = tags.keys().copied().collect();
         let targets: Vec<RigTarget> = ids
             .iter()
@@ -7537,7 +7556,7 @@ fn tag_map(
     // their current value, and the points are re-triangulated after a move.
     let mut new_calibration = None;
     if map_due && online_calibration {
-        let map_tick = Instant::now();
+        let map_tick = StageLog::start("online calibration");
         // With a budget the refinement starts from the last applied one (its
         // iterations stay uncapped: a cap of a few cost accuracy, and the warm
         // start alone saves little); by default each call starts cold.
@@ -7612,7 +7631,7 @@ fn tag_map(
         }
     }
     if let Some(calibration) = new_calibration.as_ref() {
-        let t_re = Instant::now();
+        let t_re = StageLog::start("reanchor");
         reanchor_points(
             &mut *points,
             &mut *tracks,

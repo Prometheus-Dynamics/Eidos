@@ -119,6 +119,9 @@ The frames carry their index as sequence number; `--fps F` stamps them
 check of every stage (the `tools/heap_counter` shim, and
 `crates/detectors/tests/aruco_stage_allocations.rs`) is unchanged.
 
+Hardware counters per stage (IPC, cache fills and DRAM traffic next to these
+analytic bytes) and allocations are in [stage-metrics.md](stage-metrics.md).
+
 `aruco_video_staged --quads OUT.jsonl` also writes every frame's candidate
 quads (mask-level corners), to check that a change leaves the quad stage's
 output alone.
