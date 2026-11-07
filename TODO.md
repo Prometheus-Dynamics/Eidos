@@ -24,20 +24,20 @@ Owners of the open work, 2026-11-06. An item owned by a lane names it as **[lane
 
 ## Only on local commits, not on dev [lane: branches]
 
-The branches lane lands or deletes each of these. `wip/gpu-2026-11-02` and `wip/arm-2026-11-02` had lost their branches and worktrees; fe87630c and a6a7461b now sit on local `archive/gpu-2026-11-02` and `archive/arm-2026-11-02` so a `git gc` keeps them.
+The branches lane lands or deletes each of these. `wip/gpu-2026-11-02` and `wip/arm-2026-11-02` had lost their branches and worktrees; fe87630c and a6a7461b are kept by the pushed tags `archive/wip-gpu-2026-11-02-2026-11-06` and `archive/wip-arm-2026-11-02-2026-11-06`.
 
 | Where | State | What it holds | What is left to land it |
 |---|---|---|---|
 | `wip/front-alpha-2026-11-02` bece4eae (`$S/wt-front-alpha`) | Clippy clean, seen in a 400-frame replay; no targeted CI | Front-end `stage-trace` timers (corner detect and select, LK sub-stages) | Targeted CI |
-| `archive/gpu-2026-11-02` fe87630c | Not built or tested | Paired and four-line SGM aggregate kernels; the startup probe times them against the existing two | Build, conformance, bench coverage, a V3D measurement |
-| `archive/arm-2026-11-02` a6a7461b | Each part passed CI on an older base; the combined run was stopped | NEON fill and features, plus a TODO note | Rebase on dev, targeted CI |
+| tag `archive/wip-gpu-2026-11-02-2026-11-06` fe87630c | Not built or tested | Paired and four-line SGM aggregate kernels; the startup probe times them against the existing two | Build, conformance, bench coverage, a V3D measurement |
+| tag `archive/wip-arm-2026-11-02-2026-11-06` a6a7461b | Each part passed CI on an older base; the combined run was stopped | NEON fill and features, plus a TODO note | Rebase on dev, targeted CI |
 | `arm-map` 0fa81ee2 (`$S/wt-arm4`) | Old base, CI incomplete | Guided template, PnP normal equations, frame, mask, filter and motion conformance pins | Rebase, full CI |
 | `arm-planes` e5075422 (`$S/wt-arm7`) | Micro-measured only; matches scalar bytes in its conformance test | NEON interior warp for the planes stage: 11.9 instructions a sample against 36.2 for compiled scalar | Full-keyframe count, then a CM5 run |
 | `arm-x86runs` 827eb65f (`$S/wt-arm6`) | Tests pass, not measured | x86 version of the motion row runs | A measurement |
 
 ## Alpha (Raze)
 
-The next release is an alpha for the Raze hardware only (CM5, OV9782), set by the user on 2026-11-02. These items come first. Other boards follow right after it and stay under Open. Cleared 2026-11-06: `ComputeBackend::Auto` and the lone-tag pose ambiguity moved to Done.
+The next release is an alpha for the Raze hardware only (CM5, OV9782), set by the user on 2026-11-02. These items come first. Other boards follow right after it and stay under Open. Cleared 2026-11-06: `ComputeBackend::Auto` and the lone-tag pose ambiguity moved to Done; the API dedup moved to the [architecture leap](#architecture-leap-go-2026-11-06).
 
 - **Tags + live_map + dense at 120 fps on one core** [lane: pin+graph, live_map alloc]
   - What: the whole vision graph on one A76 core, every frame.
@@ -142,13 +142,6 @@ The next release is an alpha for the Raze hardware only (CM5, OV9782), set by th
   - Now: x86 and recorded input only.
   - Done when: on the Raze, a saved map reloads and relocalizes at the start and after a forced loss, with timing per frame from `--track-log`.
   - Blocked by: nothing for code (a1fa3976, 2cfe86a9, 4b5d5dc2); the board run is the remaining step.
-
-- **API dedup and review**
-  - What: rerun the 2026-10-29 public-API audit (`$S/api-audit.md`) and merge duplicates.
-  - Why: frozen-list items 7 and 9. The GPU, RVV and armv7 additions and the new ports came after it.
-  - Now: rerun on 2026-11-02 at dev 26ff2840 (same method; data in `$S/api-audit2/`). 14,302 pub definitions (13,693 before), 6,371 reachable; the application still names the same items (54 counting one test import the old extractor missed). From the first audit, D5 and D7 are resolved, D1 mostly, D3, D4 and D15 partly; the rest are open. New duplicates N1 to N12 were proposed. Landed: the breaking renames N5 (`gpu::SweepPoll` into `ReadState`), N11 (`gpu::{PAGE_BLOCKS, WindowStats, GpuDepthImage}`) and N6 (the benches' `backend_kind_label` into `CvBackendKind::label`), 0fdee0dc, signed off 2026-11-06; and the `frame::luma_strided_row` floor (the top-10 #1 sibling), 0621a22c. Open, non-breaking: ray tables (N1), half downscale and halving (N2), tight copies of a `BorrowedLuma` (N3), pyramid weights (N4), node ids and port names as pub consts (N7), test conform helpers (N8), `AT_HWCAP` readers (N9), armv7 shims (N10), grey invert (N12). Also open: `dense.rs` leaks one string per backend note (`Box::leak` into `DenseStatus::backend_detail`, a `&'static str`, kept so the status output does not allocate); the fix changes that public member's type. No lane owns this item; it overlaps the leap's C surface, which trims the same public surface.
-  - Done when: the audit shows no new duplicates and the application compiles against the result.
-  - Blocked by: nothing.
 
 ## Open (after the alpha: RVV, Rockchip, Mali, armv7, K230D and the rest)
 
@@ -319,6 +312,22 @@ The user's GO, 2026-11-06: clear this file first, then move Eidos to a `cdylib` 
   - Done when: both forms build and pass the same tests.
   - Blocked by: nothing.
 
+- **API dedup and review: before the C surface freezes**
+  - What: rerun the 2026-10-29 public-API audit (`$S/api-audit.md`) and merge duplicates.
+  - Why: frozen-list items 7 and 9. The GPU, RVV and armv7 additions and the new ports came after it.
+  - Now: rerun on 2026-11-02 at dev 26ff2840 (same method; data in `$S/api-audit2/`). 14,302 pub definitions (13,693 before), 6,371 reachable; the application still names the same items (54 counting one test import the old extractor missed). From the first audit, D5 and D7 are resolved, D1 mostly, D3, D4 and D15 partly; the rest are open. New duplicates N1 to N12 were proposed. Landed: the breaking renames N5 (`gpu::SweepPoll` into `ReadState`), N11 (`gpu::{PAGE_BLOCKS, WindowStats, GpuDepthImage}`) and N6 (the benches' `backend_kind_label` into `CvBackendKind::label`), 0fdee0dc, signed off 2026-11-06; and the `frame::luma_strided_row` floor (the top-10 #1 sibling), 0621a22c. Open, non-breaking: ray tables (N1), half downscale and halving (N2), tight copies of a `BorrowedLuma` (N3), pyramid weights (N4), node ids and port names as pub consts (N7), test conform helpers (N8), `AT_HWCAP` readers (N9), armv7 shims (N10), grey invert (N12). Also open: `dense.rs` leaks one string per backend note (`Box::leak` into `DenseStatus::backend_detail`, a `&'static str`, kept so the status output does not allocate); the fix changes that public member's type. Folded into the leap (user, 2026-11-06): the leap fixes the public surface anyway, so these merges land before the C surface freezes.
+  - Done when: the audit shows no new duplicates and the application compiles against the result.
+  - Blocked by: nothing.
+
+### Follow-ups (after the leap)
+
+- **no_std (alloc-only) tag detection for riscv32 and thumb MCUs**
+  - What: tag detection built with `alloc` and without `std`, for MCU targets such as the ESP32-P4 (riscv32, at most 32 MB of PSRAM, no RVV).
+  - Why: the user asked for it on 2026-11-06, after the MCU footprint figures (the tag heap fits in PSRAM: 2.61 MiB at 1280x800, 1.47 MiB at 640x400).
+  - Now: not started. Known blockers: `eidos-aruco` and `eidos-detectors` need `std`, and riscv32 has no std target, so nothing is measured on riscv32.
+  - Done when: tags build and pass their tests on a riscv32 and a thumb no_std target, with the heap and stack figures measured there.
+  - Blocked by: the leap, by order.
+
 ## Decided, starts when the user says
 
 Decided by the user, not started. Nothing here starts until the user says so; the stable path, the plugin and the build forms moved to the [architecture leap](#architecture-leap-go-2026-11-06). The done-when lines are proposed, not the user's wording. Eidos's place in the stack: vision ops as Daedalus nodes on every backend. Capture, buffers and devices stay out of Eidos. Lemnos is the single owner of hardware blocks, through a Lemnos kernel module with drivers in Rust in userspace.
@@ -365,6 +374,7 @@ These only say what gets run when the user calls a release.
 - **"120 fps on one core"** under When Eidos reopens: a duplicate of the first Alpha (Raze) item.
 - **"PiSP job cost"** under When Eidos reopens: a caution, not a task; kept as a header note.
 - **"Raze #2 reboot"** under When Eidos reopens: a caution, not a task; kept as a header note.
+- **Dense allocation band of 0.08** (Backlog): 15% fewer blocks for 3.5% of vertices moving beyond 2 cm, a quality loss for memory; it predates the dense chunk ports and the open-volume-only store (peak RSS 224 to 195 MB), and dev has no such setting.
 - **The "When Eidos reopens" section:** Eidos reopened on 2026-11-06; its other items moved (the matrix pin landed in 5c84c1cc, the MCU footprint to Done).
 
 ## Done
@@ -444,12 +454,11 @@ These only say what gets run when the user calls a release.
 
 ## Backlog
 
-Figures here are from when each was tried and have not been re-measured.
+Triaged 2026-11-06 against dev ffa3b7b6. Figures here are from when each was tried and have not been re-measured. Folded into lanes: map tilt bias and the triangulation tail [lane: NAPA recall/mapper], packing the census planes [lane: pin+graph]; dropped: the dense allocation band (see Dropped 2026-11-06).
 
-- **Dense depth outliers:** on the HQ film export, mesh-against-keyframe residual median 76-123 mm but p90 0.4-2.7 m. Consider confidence or consistency filtering in the live path.
-- **Map tilt bias** as the camera backs away from a lone tag.
-- **Triangulation tail:** about 10% of first-pass points reproject 11 to 22 px off on later passes.
-- **Descriptor linking at track birth:** t300 improved from 6.8 to 5.2 cm median, but it failed on jumps in `all` and off1200. Revisit it under the 20-seed gate.
-- **Map optimize tolerance 1e-9 (TT9):** 22% faster on x86. It lost a room relocalisation on 2 of 5 seeds under the old gate; re-judge it under the 20-seed gate.
-- **Dense allocation band of 0.08:** 15% fewer blocks, and 3.5% of vertices move beyond 2 cm.
-- **Packing the sweep's census planes:** about 2.4 MiB.
+- **Map tilt bias** as the camera backs away from a lone tag [lane: NAPA recall/mapper]: a mapper accuracy defect, hunted with the other mapper bugs.
+- **Triangulation tail** [lane: NAPA recall/mapper]: about 10% of first-pass points reproject 11 to 22 px off on later passes.
+- **Packing the sweep's census planes** [lane: pin+graph, dense stage speed]: about 2.4 MiB. `census_planes` still stores one byte per bit plane (`ref_planes`).
+- **Dense depth outliers:** on the HQ film export, mesh-against-keyframe residual median 76-123 mm but p90 0.4-2.7 m. `eidos-depth` has `depth_consistency`, but the live dense path does not run it. Re-measure on current dev before choosing a filter.
+- **Descriptor linking at track birth:** t300 improved from 6.8 to 5.2 cm median, but it failed on jumps in `all` and off1200. Revisit it under mapper gate v2 (`benches/mapper-gate`); related to attaching new tracks to projected map points (point reuse, under K230D RAM fit).
+- **Map optimize tolerance 1e-9 (TT9):** 22% faster on x86. It lost a room relocalisation on 2 of 5 seeds under the old gate. The figure predates the cached cold solve (map optimize p50 5.6 to 2.9 ms); re-measure, then re-judge under mapper gate v2.
