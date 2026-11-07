@@ -1648,6 +1648,64 @@ session, 6 alternating rounds, median of rounds with the range, ms) against dev 
 
 Within the rounds' spread everywhere: the noise sum runs once per quad's first measuring pass.
 
+### Corner refinement, round 7: the lobe polish on blurred mid-size tags (2026-11-07)
+
+The generated gate's blur tail (p95 0.369 px, NAPA 0.297) is all tags under 80 px (cells under 10
+px) behind a lens blur of sigma about 2.3: the base refinement's gradient-centroid polish keeps a
+window of 0.1 of the side, at most 3 px, and cuts off a ramp that wide (median 0.143 px there,
+against 0.018 on the larger tags). The 640 corpus's motion blur (median 0.033, NAPA 0.020; p95
+1.66) is the same case. The lobe polish (round 4) handles wide ramps, but taking it down to 5 px
+cells on every quad widens the recording's 40-80 px side jitter by 4.8%. So the base path's first
+(wide) pass now also measures each accepted profile's contrast over its steepest one-pixel rise,
+the ramp width in pixels, averaged over the quad: about 1.5 on a sharp edge, 2.3-2.9 (p99) on the
+recording's tags and over 4 on the gate's and corpus's blur. A quad from 5 px cells whose ramp
+reads over 3.2 takes the lobe polish. The measure is a min/max over values the pass already loads,
+so it costs nothing measurable; approach studied in NAPA (it refines blurred edges over the whole
+ramp).
+
+x86 worst corner, median / p95 px, against dev a48d9d50 (Q2). Every row has 0 wrong ids and found
+tags unchanged.
+
+| Variant | Corpus pooled | Gate | Recording 40-80 px jitter | Result |
+| --- | ---: | ---: | ---: | --- |
+| Q2 (dev) | 0.0187 / 0.0686 | 0.0433 / 0.2835 | 0.6693 | |
+| lobe polish from 5 px cells, every quad | | | +4.8% | lost |
+| from 5 px cells after a probe pass reads a lobe of 5+ samples | | | +0.4% | lost: an extra pass a quad |
+| **ramp gate 3.2** | **0.0186 / 0.0665** | **0.0406 / 0.2257** | **-0.0%** | **kept** |
+| ramp gate 3.6 / 4.2 | 0.0187 / 0.0667; 0.0187 / 0.0671 | 0.0411 / 0.2300; 0.0427 / 0.2374 | 0.0% | less gain |
+
+Per scenario (Q2 / ramp gate), the cells that move; every other cell of the corpus at 640, 1280,
+1920 and 4K is unchanged to the fourth decimal:
+
+| Cell | Q2 | Ramp gate |
+| --- | ---: | ---: |
+| Gate blur | 0.0267 / 0.3688 | 0.0220 / 0.2149 |
+| Gate motion blur | 0.0332 / 1.651 | 0.0259 / 1.081 |
+| 640 blur | 0.0212 / 0.1477 | 0.0193 / 0.0794 |
+| 640 motion blur | 0.0331 / 1.665 | 0.0242 / 0.8213 |
+| 1280 blur | 0.0156 / 0.0389 | 0.0156 / 0.0344 |
+| 1280 motion blur | 0.0169 / 0.3578 | 0.0165 / 0.0499 |
+
+No per-scenario p95 interval lies above Q2's (`$S/corners2/crit.py`). The gate's blur p95 is now
+under NAPA's (0.215 against 0.297). The 640 motion-blur median is at 0.024 against NAPA's 0.020, and
+the gate's steep p95 (0.095 against 0.048: one 0.97 px corner and the small steep tags) is untouched;
+both stay open. Real-image labels: medians unchanged to the fourth decimal, p95 1280 1.847 to 1.821,
+1920 3.015 to 2.885, 640 0.988 to 0.989. The range sweep, the recording's sightings (3707 tracked)
+and its side jitter (40-80 px 0.6693 to 0.6691, 80 px and up 1.1914 unchanged) are unchanged; the
+synth room-ss3 improves (0.2749 / 0.7295 to 0.2689 / 0.7148). On dev f65cd076 (the staged group's
+probation windows and the joint lock) both arms give the same dumps byte for byte. CM5 Raze #1
+(image 2026.2.0-dev.980+7dc8031f, a new image: not comparable with the dev.934 or dev.969 tables;
+CPU 3, one locked session, 6 alternating rounds, median of rounds with the range, ms), a48d9d50
+against the change on it:
+
+| Input | Q2 p50 | Ramp gate p50 | Q2 p99 | Ramp gate p99 |
+| --- | ---: | ---: | ---: | ---: |
+| Recording 1280x800, tracked | 0.581 [0.578-0.586] | 0.582 [0.579-0.595] | 1.073 [1.062-1.087] | 1.071 [1.059-1.088] |
+| Corpus 640x480, full search | 0.446 [0.439-0.468] | 0.451 [0.444-0.458] | 0.957 [0.952-1.071] | 0.966 [0.946-1.079] |
+| Corpus 1920x1080, full search | 1.641 [1.619-1.692] | 1.641 [1.633-1.646] | 6.267 [6.205-6.459] | 6.234 [6.070-6.277] |
+
+Within the rounds' spread everywhere.
+
 ### Recording tracking layer, round 4: an adaptive full-search schedule (2026-11-06)
 
 What drives the base's 304 full-search frames on the recording:

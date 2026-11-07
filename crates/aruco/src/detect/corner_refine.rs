@@ -24,7 +24,8 @@
 //! trimmed by a ramp width), then one pass of up to 64 profiles a pixel
 //! apart. A ramp wider than 0.6 cell that runs past its window (motion
 //! blur) is located at the crossing of the mid level between the plateaus
-//! half a cell either side.
+//! half a cell either side. The lobe polish runs on cells of 10 px and up,
+//! and from 5 px when the first pass reads a blurred edge.
 //!
 //! Decoded markers whose quiet zone or border reads clipped get the
 //! clipping correction ([`CornerRefiner::with_marker_cells`]): a clipped
@@ -73,6 +74,14 @@ const POLISH_DENSITY: f32 = 0.5;
 /// as accurate per image but its apparent tag size jitters more from frame
 /// to frame on video, which a map reads as depth noise.
 const LOBE_MIN_CELL: f32 = 10.0;
+/// From [`LOBE_BLUR_MIN_CELL`] px cells a quad whose first pass reads a ramp
+/// wider than [`LOBE_BLUR_RAMP`] px (a blurred edge, which the
+/// gradient-centroid polish truncates) also gets the lobe polish. The ramp
+/// is each first-pass profile's contrast over its steepest one-pixel step,
+/// averaged over the quad: about 1.5 on a sharp edge and 2.3-2.9 on the
+/// recording, so its mid-size tags keep the base refinement.
+const LOBE_BLUR_MIN_CELL: f32 = 5.0;
+const LOBE_BLUR_RAMP: f32 = 3.2;
 
 /// Tuning of [`CornerRefiner`].
 #[derive(Clone, Copy, Debug, PartialEq, eidos_core::OpParams)]
@@ -295,7 +304,7 @@ fn refine_from(
 ) -> RefinedQuad {
     let mut clock = crate::stage_record::StageClock::start();
     let phases = &mut report.substage_ns;
-    let Some(first) = refine_pass_timed(
+    let Some((first, ramp)) = refine_pass_timed(
         plane,
         coarse.corners,
         Pass::Wide(STAGE_WIDE_DENSITY),
@@ -314,7 +323,9 @@ fn refine_from(
         let min_side = (0..4)
             .map(|k| distance(first[k], first[(k + 1) % 4]))
             .fold(f32::MAX, f32::min);
-        let polished = if min_side >= 8.0 * LOBE_MIN_CELL {
+        let lobe = min_side >= 8.0 * LOBE_MIN_CELL
+            || (min_side >= 8.0 * LOBE_BLUR_MIN_CELL && ramp > LOBE_BLUR_RAMP);
+        let polished = if lobe {
             lobe_polish(plane, first, config)
         } else {
             polish(plane, first, config, &mut clock, &mut report.substage_ns)
@@ -346,7 +357,7 @@ fn polish<C: StageLapLive>(
     phases: &mut crate::RefineSubstageNs,
 ) -> Option<[PointF; 4]> {
     let pass = Pass::Centroid(config.polish_radius);
-    let mut current = refine_pass_timed(plane, corners, pass, config, clock, phases)?;
+    let mut current = refine_pass_timed(plane, corners, pass, config, clock, phases)?.0;
     let perimeter = (0..4)
         .map(|k| distance(current[k], current[(k + 1) % 4]))
         .sum::<f32>();
@@ -357,7 +368,7 @@ fn polish<C: StageLapLive>(
     };
     for _ in 1..passes {
         match refine_pass_timed(plane, current, pass, config, clock, phases) {
-            Some(next) => current = next,
+            Some((next, _)) => current = next,
             None => break,
         }
     }
@@ -417,11 +428,13 @@ fn refine_pass(
         &mut eidos_core::stage_timing::NoLapClock,
         &mut crate::RefineSubstageNs::default(),
     )
+    .map(|(corners, _)| corners)
 }
 
 /// [`refine_pass`], lapping `clock` into `phases` after each side's edge
 /// profiles, after each line fit and after the intersections; counts the
-/// profile loads when the clock is live.
+/// profile loads when the clock is live. Also returns the mean ramp width of
+/// a [`Pass::Wide`]'s profiles ([`LOBE_BLUR_RAMP`]), 0 for the other passes.
 fn refine_pass_timed<C: StageLapLive>(
     plane: StridedLuma<'_>,
     corners: [PointF; 4],
@@ -429,7 +442,7 @@ fn refine_pass_timed<C: StageLapLive>(
     config: CornerRefinerConfig,
     clock: &mut C,
     phases: &mut crate::RefineSubstageNs,
-) -> Option<[PointF; 4]> {
+) -> Option<([PointF; 4], f32)> {
     let max_samples = config.max_side_samples.clamp(4, MAX_SIDE_SAMPLES);
     let centre = PointF {
         x: (corners[0].x + corners[1].x + corners[2].x + corners[3].x) * 0.25,
@@ -442,6 +455,8 @@ fn refine_pass_timed<C: StageLapLive>(
     }; 4];
     let mut points = [PointF::default(); MAX_SIDE_SAMPLES];
     let mut weights = [1.0f32; MAX_SIDE_SAMPLES];
+    let wide = matches!(pass, Pass::Wide(_));
+    let (mut ramp_sum, mut ramp_n) = (0.0f32, 0u32);
     for side in 0..4 {
         let (a, b) = (corners[side], corners[(side + 1) % 4]);
         let length = distance(a, b);
@@ -504,9 +519,17 @@ fn refine_pass_timed<C: StageLapLive>(
                 phases.sample_loads +=
                     4 * (((2.0 * side_radius / PROFILE_STEP) as u64 + 1).min(MAX_PROFILE as u64));
             }
-            if let Some((offset, weight)) =
-                edge_offset(plane, p, normal, side_radius, config.min_step, centroid)
-            {
+            if let Some((offset, weight, ramp)) = edge_offset(
+                plane,
+                p,
+                normal,
+                side_radius,
+                config.min_step,
+                centroid,
+                wide,
+            ) {
+                ramp_sum += ramp;
+                ramp_n += 1;
                 points[count] = PointF {
                     x: normal.x * offset + p.x,
                     y: normal.y * offset + p.y,
@@ -535,7 +558,12 @@ fn refine_pass_timed<C: StageLapLive>(
         }
     }
     clock.lap(&mut phases.intersect);
-    Some(refined)
+    let ramp = if ramp_n > 0 {
+        ramp_sum / ramp_n as f32
+    } else {
+        0.0
+    };
+    Some((refined, ramp))
 }
 
 /// A lap clock that says whether it measures, so the timed pass counts its
@@ -555,8 +583,9 @@ impl StageLapLive for eidos_core::stage_timing::NoLapClock {
 /// Signed distance along `normal` from `p` to the dark-to-light edge within
 /// `radius`, and the edge's weight: with `centroid`, the centroid of the
 /// positive gradient and its sum, else the strongest step with parabolic
-/// sub-sample interpolation and its height. `None` when the strongest step
-/// is under `min_step`.
+/// sub-sample interpolation and its height. With `ramp`, also the profile's
+/// contrast over its strongest step (the ramp width in pixels), else 0.
+/// `None` when the strongest step is under `min_step`.
 fn edge_offset(
     plane: StridedLuma<'_>,
     p: PointF,
@@ -564,7 +593,8 @@ fn edge_offset(
     radius: f32,
     min_step: f32,
     centroid: bool,
-) -> Option<(f32, f32)> {
+    ramp: bool,
+) -> Option<(f32, f32, f32)> {
     let n = ((2.0 * radius / PROFILE_STEP) as usize + 1).min(MAX_PROFILE);
     if n < 3 {
         return None;
@@ -604,6 +634,16 @@ fn edge_offset(
     if peak.is_nan() || peak < min_step {
         return None;
     }
+    let width = if ramp {
+        let (mut low, mut high) = (f32::MAX, f32::MIN);
+        for &value in &values[..n] {
+            low = low.min(value);
+            high = high.max(value);
+        }
+        (high - low) / peak
+    } else {
+        0.0
+    };
     if centroid {
         let (mut sum, mut moment) = (0.0f32, 0.0f32);
         for g in 0..gradient_len {
@@ -613,7 +653,7 @@ fn edge_offset(
                 moment += value * (g + 1) as f32;
             }
         }
-        return Some((-radius + moment / sum * PROFILE_STEP, sum));
+        return Some((-radius + moment / sum * PROFILE_STEP, sum, width));
     }
     let mut shift = 0.0f32;
     if best > 0 && best + 1 < gradient_len {
@@ -626,6 +666,7 @@ fn edge_offset(
     Some((
         -radius + (best + 1) as f32 * PROFILE_STEP + shift * PROFILE_STEP,
         peak,
+        width,
     ))
 }
 
